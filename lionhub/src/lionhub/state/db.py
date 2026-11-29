@@ -2074,8 +2074,10 @@ class StateDB:
             )
             if not stamp_only:
                 await self._apply_schema_changes(conn)
+            if self.dialect == "postgresql":
+                repaired = await self._align_message_type_sequence(conn)
             if self._migration_allowed:
-                repaired = await self._backfill_session_ended_at_once(conn)
+                repaired = await self._backfill_session_ended_at_once(conn) or repaired
             elif version is None:
                 # Initialize the marker on a new store. Pre-versioned stores
                 # that still have historical work also need explicit migration.
@@ -2154,6 +2156,35 @@ class StateDB:
                 "ON CONFLICT (type_id) DO NOTHING"
             )
         )
+
+    @staticmethod
+    async def _align_message_type_sequence(conn: AsyncConnection) -> bool:
+        """Explicit seed IDs do not advance the PostgreSQL column's owned sequence."""
+        sequence = await conn.scalar(
+            text("SELECT pg_get_serial_sequence('message_types', 'type_id')")
+        )
+        if sequence is None:
+            return False
+        # pg_get_serial_sequence returns a server-quoted, schema-qualified SQL identifier.
+        blocked_at = text(
+            f"SELECT highest FROM {sequence}, "  # noqa: S608
+            "(SELECT max(type_id) AS highest FROM message_types) AS stored "
+            "WHERE last_value < highest OR (last_value = highest AND NOT is_called)"
+        )
+        if await conn.scalar(blocked_at) is None:
+            return False
+
+        # Inserts acquire ROW EXCLUSIVE before allocating a type ID. Check again
+        # after acquiring the table lock to preserve any intervening allocation.
+        await conn.execute(text("LOCK TABLE message_types IN SHARE ROW EXCLUSIVE MODE"))
+        highest = await conn.scalar(blocked_at)
+        if highest is None:
+            return False
+        # RESTART makes the adjustment transactional if later migration work fails.
+        # Consume the occupied high-water mark, including at the integer type limit.
+        await conn.exec_driver_sql(f"ALTER SEQUENCE {sequence} RESTART WITH {int(highest)}")
+        await conn.scalar(text("SELECT nextval(CAST(:seq AS regclass))"), {"seq": sequence})
+        return True
 
     async def _stamp_schema_version(self, conn: AsyncConnection) -> None:
         await conn.execute(

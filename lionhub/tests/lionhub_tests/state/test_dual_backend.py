@@ -2172,7 +2172,7 @@ async def test_postgres_recent_run_summary_projects_both_trigger_facts(pg_url, m
 
 
 @pytest_asyncio.fixture(loop_scope="function")
-async def isolated_consumer_postgres(pg_url, monkeypatch):
+async def isolated_native_postgres(pg_url, monkeypatch):
     from sqlalchemy import event, text
 
     import lionhub.state.db as db_module
@@ -2206,7 +2206,7 @@ async def isolated_consumer_postgres(pg_url, monkeypatch):
             patch.setattr(db_module, "make_engine", scoped_engine)
             state = StateDB(url=pg_url)
             await state.open()
-        yield state
+            yield state
     finally:
         try:
             if state is not None:
@@ -2218,6 +2218,82 @@ async def isolated_consumer_postgres(pg_url, monkeypatch):
                         await conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))  # noqa: S608
             finally:
                 await admin.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_first_custom_message_type_avoids_seeded_ids(isolated_native_postgres):
+    db = isolated_native_postgres
+    await db.insert_message(
+        {
+            "id": "custom",
+            "role": "user",
+            "created_at": 1.0,
+            "content": {"text": "hello"},
+            "node_metadata": {"lion_class": "example.Custom"},
+        }
+    )
+    assert (await db.get_message("custom"))["content"] == {"text": "hello"}
+    row = await db.fetch_one(
+        "SELECT type_id FROM message_types WHERE lion_class = :name", {"name": "example.Custom"}
+    )
+    assert row["type_id"] > 5
+
+
+@pytest.mark.asyncio
+async def test_postgres_message_type_repair_rolls_back_with_schema_work(isolated_native_postgres):
+    from sqlalchemy import text
+
+    db = isolated_native_postgres
+    await db.execute("SELECT setval(pg_get_serial_sequence('message_types', 'type_id'), 2, false)")
+    async with db._engine.connect() as conn:
+        transaction = await conn.begin()
+        assert await db._align_message_type_sequence(conn)
+        await transaction.rollback()
+        assert (
+            await conn.scalar(
+                text("SELECT nextval(pg_get_serial_sequence('message_types', 'type_id'))")
+            )
+            == 2
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("next_id", "expected"), [(2, 41), (80, 80)])
+async def test_postgres_existing_custom_message_ids_survive_reopen(
+    isolated_native_postgres, next_id, expected
+):
+    db = isolated_native_postgres
+    await db.execute(
+        "INSERT INTO message_types (type_id, lion_class) VALUES (40, 'existing.Custom')"
+    )
+    await db.insert_message(
+        {
+            "id": "kept",
+            "role": "user",
+            "created_at": 1.0,
+            "content": {"text": "kept"},
+            "node_metadata": {},
+        }
+    )
+    await db.execute("UPDATE messages SET lion_class = 40 WHERE id = 'kept'")
+    await db.execute(
+        "SELECT setval(pg_get_serial_sequence('message_types', 'type_id'), :next, false)",
+        {"next": next_id},
+    )
+    await db.close()
+    await db.open()
+    await db.insert_message(
+        {
+            "id": "new",
+            "role": "user",
+            "created_at": 2.0,
+            "content": {"text": "new"},
+            "node_metadata": {"lion_class": "new.Custom"},
+        }
+    )
+    rows = await db.fetch_all("SELECT id, lion_class FROM messages ORDER BY id")
+    assert rows == [{"id": "kept", "lion_class": 40}, {"id": "new", "lion_class": expected}]
+    assert (await db.get_message("kept"))["content"] == {"text": "kept"}
 
 
 async def _consumer_test_fact(db: StateDB, ident: str, *, timestamp: float = 5.0) -> None:
@@ -2284,13 +2360,13 @@ async def test_sqlite_consumer_replay_contract(sqlite_db):
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_postgres_consumer_replay_contract(isolated_consumer_postgres):
-    await _consumer_replay_contract(isolated_consumer_postgres)
+async def test_postgres_consumer_replay_contract(isolated_native_postgres):
+    await _consumer_replay_contract(isolated_native_postgres)
 
 
 @pytest.mark.asyncio(loop_scope="function")
 async def test_postgres_registration_now_excludes_an_uncommitted_older_transition(
-    isolated_consumer_postgres,
+    isolated_native_postgres,
 ):
     import asyncio
 
@@ -2298,7 +2374,7 @@ async def test_postgres_registration_now_excludes_an_uncommitted_older_transitio
 
     from lionhub.state.lifecycle.deliveries import reconcile_unacknowledged, register_consumer
 
-    db = isolated_consumer_postgres
+    db = isolated_native_postgres
     await _consumer_test_fact(db, "already-committed", timestamp=10.0)
     # The writer really inserts before enrollment but does not commit until
     # enrollment finishes. Its old event timestamp is not a replay watermark.
@@ -2327,7 +2403,7 @@ async def test_postgres_registration_now_excludes_an_uncommitted_older_transitio
 @pytest.mark.parametrize("starts", [("now", "now"), ("all", "all"), ("now", "all")])
 @pytest.mark.asyncio(loop_scope="function")
 async def test_postgres_concurrent_same_consumer_registration_and_ack(
-    isolated_consumer_postgres, monkeypatch, starts
+    isolated_native_postgres, monkeypatch, starts
 ):
     """Both registration snapshots precede the competing writes; ACKs really block on a row."""
     import asyncio
@@ -2336,7 +2412,7 @@ async def test_postgres_concurrent_same_consumer_registration_and_ack(
 
     from lionhub.state.lifecycle import deliveries
 
-    db = isolated_consumer_postgres
+    db = isolated_native_postgres
     await _consumer_test_fact(db, "before-a", timestamp=1.0)
     await _consumer_test_fact(db, "before-b", timestamp=2.0)
     original_check = deliveries._check_schema
