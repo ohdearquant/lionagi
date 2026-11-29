@@ -230,9 +230,9 @@ selection reads it: the D4 ledger.
    - An earlier one-hour mark in those tiers (a caller's own, or the placement's read or probe of
      an older one-hour entry, `lionhub/src/lionhub/providers/anthropic/_prompt_cache.py::place`) ends a shorter entry. When the stable block also carries a one-hour mark,
      the stable block is the key. When the stable block's mark is refused or kept at five minutes
-     (`ttl_order:stable`, `lionhub/src/lionhub/providers/anthropic/_prompt_cache.py::place`) or there is no mark left for it (`MAX_MARKS`, `lionhub/src/lionhub/providers/anthropic/_prompt_cache.py::place.free`,
-     `lionhub/src/lionhub/providers/anthropic/_prompt_cache.py::place`), the last earlier one-hour mark is the key. That is still the entry the provider holds
-     for an hour.
+     (`ttl_order:stable`, `lionhub/src/lionhub/providers/anthropic/_prompt_cache.py::_Marks.stable`) or its slot is unavailable
+     (`MAX_MARKS`, `lionhub/src/lionhub/providers/anthropic/_prompt_cache.py::_Marks.has_slot`), the last
+     earlier one-hour mark is the key. That is still the entry the provider holds for an hour.
    - A request with no one-hour mark in its tools or system tiers has no certificate and takes no
      part in this amendment: it neither reads nor writes the index.
    - `router.begin` computes it from the final payload it freezes, the dict `request_ttls` reads
