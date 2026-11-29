@@ -64,12 +64,74 @@ def test_state_migrate_upgrades_the_configured_store(temp_db_path, monkeypatch, 
         assert updated.rowcount == 1
 
     assert main(["state", "migrate"]) == 0
-    assert capsys.readouterr().out == f"State store schema version {SCHEMA_VERSION}.\n"
+    previous = int(SCHEMA_VERSION) - 1
+    assert (
+        capsys.readouterr().out
+        == f"Migrated state store schema from {previous} to {SCHEMA_VERSION}.\n"
+    )
     with contextlib.closing(sqlite3.connect(store)) as conn:
         assert conn.execute("SELECT value FROM schema_meta WHERE key = 'version'").fetchone() == (
             SCHEMA_VERSION,
         )
     assert not temp_db_path.exists()
+
+
+def test_migrate_reports_creation_current_repair_and_reconciliation(temp_db_path, capsys):
+    from lionhub.serve.cli.main import main
+
+    assert main(["state", "migrate"]) == 0
+    assert "Initialized" in capsys.readouterr().out
+    assert main(["state", "migrate"]) == 0
+    assert "nothing to migrate" in capsys.readouterr().out
+    with contextlib.closing(sqlite3.connect(temp_db_path)) as conn, conn:
+        conn.execute("DELETE FROM schema_meta WHERE key = 'migration.session_ended_at_backfill'")
+    assert main(["state", "migrate"]) == 0
+    assert "Repaired" in capsys.readouterr().out
+    with contextlib.closing(sqlite3.connect(temp_db_path)) as conn, conn:
+        conn.execute("DROP INDEX idx_sessions_terminal_missing_end")
+    assert main(["state", "migrate"]) == 0
+    assert "Repaired" in capsys.readouterr().out
+
+
+def test_state_version_reads_without_initializing_or_migrating(temp_db_path, capfd):
+    from lionhub.serve.cli.main import main
+
+    def version():
+        assert main(["state", "version", "--machine"]) == 0
+        envelope = json.loads(capfd.readouterr().out)
+        assert envelope["ok"]
+        assert envelope["data"]["target_version"] == SCHEMA_VERSION
+        return envelope["data"]
+
+    assert version()["status"] == "missing"
+    assert not temp_db_path.exists()
+    assert main(["state", "migrate"]) == 0
+    capfd.readouterr()
+    with contextlib.closing(sqlite3.connect(temp_db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        assert version()["status"] == "current"
+        conn.rollback()
+        conn.execute("DELETE FROM schema_meta WHERE key = 'migration.session_ended_at_backfill'")
+        conn.commit()
+        assert version()["status"] == "repair_pending"
+        assert not conn.execute(
+            "SELECT 1 FROM schema_meta WHERE key = 'migration.session_ended_at_backfill'"
+        ).fetchone()
+        newer = str(int(SCHEMA_VERSION) + 1)
+        for recorded, status in ((str(int(SCHEMA_VERSION) - 1), "older"), (newer, "newer")):
+            conn.execute("UPDATE schema_meta SET value=? WHERE key='version'", (recorded,))
+            conn.commit()
+            result = version()
+            assert (result["recorded_version"], result["status"]) == (recorded, status)
+        conn.execute("UPDATE schema_meta SET value='foreign-fixture' WHERE key='lineage'")
+        conn.commit()
+        assert main(["state", "version", "--machine"]) == 0
+        captured = capfd.readouterr()
+        assert not json.loads(captured.out)["ok"]
+        assert "foreign-fixture" not in captured.out + captured.err
+        assert conn.execute("SELECT value FROM schema_meta WHERE key='version'").fetchone() == (
+            newer,
+        )
 
 
 def test_state_migrate_masks_a_store_failure(monkeypatch, capsys):
