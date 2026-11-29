@@ -308,3 +308,37 @@ class TestADeeplyNestedGlobalConfigReadsAsNoEffort:
         )
 
         assert "reasoning_effort" not in model.endpoint.config.kwargs
+
+
+@pytest.mark.parametrize(
+    ("environment", "explicit", "expected"),
+    [
+        ("inherit", None, "low"),
+        ("child", None, "medium"),
+        ("empty", None, "high"),
+        ("empty", "medium", "medium"),
+    ],
+)
+def test_chat_model_effort_uses_the_environment_passed_to_the_child(
+    tmp_path, monkeypatch, codex_home, environment, explicit, expected
+):
+    from lionhub.providers.openai import _codex_profile
+
+    child = tmp_path / "child"
+    account = tmp_path / "account"
+    child.mkdir()
+    (account / ".codex").mkdir(parents=True)
+    for home, effort in ((codex_home, "low"), (child, "medium"), (account / ".codex", "high")):
+        _write_global(home, f'model_reasoning_effort = "{effort}"\n')
+    monkeypatch.setattr(_codex_profile, "_account_home", lambda: account)
+    env = {"inherit": None, "child": {"CODEX_HOME": str(child)}, "empty": {}}[environment]
+    model = build_chat_model(
+        provider="codex",
+        model="gpt-5.3-codex-spark",
+        yolo=False,
+        verbose=False,
+        theme=None,
+        env=env,
+        effort=explicit,
+    )
+    assert model.endpoint.config.kwargs["reasoning_effort"] == expected
