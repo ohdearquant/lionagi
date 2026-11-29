@@ -121,7 +121,10 @@ resolved preset ID and its canonical engine session retains that ID. Historical 
 without this association have no preset history entry. State schema 8 adds the nullable
 column and lookup index. Upgrade an existing writable store with `li state migrate`.
 
-Workflow remains hidden from the Library catalog. The
+Workflow remains hidden from the Library catalog. This boundary comes from
+`UNFINISHED_KINDS` in `apps/studio/frontend/src/routes/library.tsx`, currently
+containing `workflow`. Update this sentence when entries are removed, and remove
+it when the set is empty. The
 [Studio information architecture decision](../adr/ADR-0080-studio-six-space-cockpit-information-architecture.md)
 describes the navigation and its implementation boundaries.
 
