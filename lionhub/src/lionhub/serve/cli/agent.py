@@ -49,6 +49,7 @@ from lionagi.ln.concurrency import (
 from lionagi.protocols.generic.log import DataLoggerConfig
 from lionagi.protocols.messages import ActionRequest, AssistantResponse
 from lionagi.service._api_telemetry import collect_api_turn
+from lionagi.service._output_limit import _anthropic_output_settings
 from lionagi.service.imodel import _endpoint_routing_enabled
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
 from lionhub.orchestration.arguments import BoundedInt
@@ -371,8 +372,7 @@ _API_INSTALLED_OUTPUT_KEY = "api_installed_output"
 
 def _api_default_output_limit(kwargs: dict) -> int:
     """The output limit an Anthropic leg sends when neither its model nor its profile names one."""
-    output_config = kwargs.get("output_config")
-    effort = output_config.get("effort") if isinstance(output_config, dict) else None
+    _, effort = _anthropic_output_settings(kwargs)
     if effort in _API_HIGH_EFFORTS:
         return _API_HIGH_EFFORT_MAX_OUTPUT_TOKENS
     return _API_MAX_OUTPUT_TOKENS
@@ -936,6 +936,12 @@ def _install_api_input_cap(
                     if k != "max_tokens"
                 }
             selected.endpoint.config.timeout = new_timeout
+        if getattr(config, "provider", None) == "anthropic":
+            limit, effort = _anthropic_output_settings(selected.endpoint.config.kwargs or {})
+            if limit is not None:
+                hint(
+                    f"[api] output limit ({role}) {limit:,} tokens, effort {effort or 'unspecified'}"
+                )
         models[id(api_model)] = selected
     if installed:
         branch.metadata[_API_INSTALLED_OUTPUT_KEY] = installed
@@ -1087,7 +1093,7 @@ async def _run_api_turn(
         raise refusal
     if failed is not None:
         details: dict[str, Any] = {"continued": round_resumes}
-        refused = _first_refusal(_pass_responses(branch, before))
+        refused = _first_refusal(_new_assistant_replies(branch, before)[-2:])
         if refused is not None:
             details["stop_reason"] = refused[0]
             details.update(_refusal_details(refused[1]))
@@ -1120,7 +1126,7 @@ def _failed_round(branch, before: set, rounds: list) -> tuple[str, str] | None:
     """
     from lionagi.operations.types import UnparsedResponse
 
-    window = _pass_responses(branch, before)
+    window = _new_assistant_replies(branch, before)[-2:]
     refused = _first_refusal(window)
     if refused is not None:
         marker, response = refused
@@ -1133,11 +1139,16 @@ def _failed_round(branch, before: set, rounds: list) -> tuple[str, str] | None:
             _API_REFUSED_RESUME_PROMPT,
             f"the provider refused the response (stop reason: {marker})",
         )
-    if any(_stopped_at_output_limit_with_nothing(response) for response in window):
-        return (
-            _API_CAPPED_RESUME_PROMPT,
-            "a response stopped at its output token limit with no text and no tool call",
-        )
+    for reply in window:
+        if _stopped_at_output_limit_with_nothing(reply.model_response):
+            settings = reply.metadata.get("output_settings")
+            detail = ""
+            if settings:
+                detail = f" (max_tokens {settings['max_tokens']}, effort {settings['effort'] or 'unspecified'})"
+            return (
+                _API_CAPPED_RESUME_PROMPT,
+                f"a response stopped at its output token limit{detail} with no text and no tool call",
+            )
     last_round = rounds[-2] if len(rounds) > 1 else None
     if isinstance(last_round, UnparsedResponse):
         if last_round.validation_error is not None:
@@ -1149,7 +1160,7 @@ def _failed_round(branch, before: set, rounds: list) -> tuple[str, str] | None:
             from lionagi.service._output_limit import read_output_limit_stop
 
             reason = "no JSON object could be read from it"
-            if len(window) > 1 and read_output_limit_stop(window[-2])[0]:
+            if len(window) > 1 and read_output_limit_stop(window[-2].model_response)[0]:
                 reason = "the response stopped at its output token limit, so its text is incomplete"
         return _API_UNPARSED_RESUME_PROMPT.format(reason=reason), f"a reply did not parse: {reason}"
     # An answer turn whose reply had no text, cut off or not, ends ReAct with that empty text.
@@ -1181,17 +1192,10 @@ def _new_assistant_replies(branch: Branch, before: set) -> list[AssistantRespons
     ]
 
 
-def _pass_responses(branch, before: set) -> list:
-    """The raw provider responses a pass ended on: the last two it added, the round that ended
-    the loop and the answer turn after it. ``before`` holds the ids of the branch's messages
-    before the pass."""
-    return [m.model_response for m in _new_assistant_replies(branch, before)[-2:]]
-
-
-def _first_refusal(responses: list) -> tuple[str, Any] | None:
-    """The refusal marker and the raw response of the first refused response in ``responses``,
-    or None when none was refused."""
-    for response in responses:
+def _first_refusal(replies: list[AssistantResponse]) -> tuple[str, Any] | None:
+    """The stop marker and raw response for the first refused reply in the pass window."""
+    for reply in replies:
+        response = reply.model_response
         marker = _provider_refusal(response)
         if marker is not None:
             return marker, response
