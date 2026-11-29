@@ -17,7 +17,7 @@ from lionhub.state.db import SCHEMA_VERSION, SchemaTooNewError, StateDB
 from lionhub.state.reasons import RunReasons, SessionReasons
 from lionhub.state.schema_migrations import MIGRATION_COLUMNS, MIGRATION_INDEXES
 
-from .test_compatibility_owner_ops import _manage, _profile, _session
+from ._managed_store import _manage, _profile, _session
 
 _V4_SCHEMA = Path(__file__).parent / "fixtures" / "state_schema_v4.sql"
 _GENERATION = "2c0ec3f5-241b-4b31-b371-99598dd089d1"
