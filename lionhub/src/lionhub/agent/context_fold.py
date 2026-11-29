@@ -267,8 +267,7 @@ class ContextFold:
     def estimate(self) -> int:
         return int(self._estimate(self.branch) * self._provider_scale() * self._scale)
 
-    def _estimate_view(self, messages: list[Any]) -> int:
-        """Count a candidate without adding its messages to the durable record or view."""
+    def _candidate_branch(self, messages: list[Any]) -> Branch:
         from lionagi.protocols.generic.progression import Progression
         from lionagi.protocols.messages.manager import MessageManager
 
@@ -279,16 +278,71 @@ class ContextFold:
         candidate.metadata["current_progression"] = Progression(
             order=[message.id for message in messages]
         )
-        from lionagi.protocols.messages._result_projection import (
-            _projection_authority,
-            _projection_session,
-        )
+        return candidate
 
-        projection = _projection_session(self.branch, self.branch.chat_model)
+    def _estimate_candidate(self, candidate: Branch, projection: Any) -> int:
+        from lionagi.protocols.messages._result_projection import _projection_authority
+
         if projection is not None:
             with _projection_authority(candidate, projection):
                 return int(self._estimate(candidate) * self._provider_scale() * self._scale)
         return int(self._estimate(candidate) * self._provider_scale() * self._scale)
+
+    def _estimate_view(self, messages: list[Any]) -> int:
+        """Count a candidate without adding its messages to the durable record or view."""
+        from lionagi.protocols.messages._result_projection import _projection_session
+
+        projection = _projection_session(self.branch, self.branch.chat_model)
+        return self._estimate_candidate(self._candidate_branch(messages), projection)
+
+    def _clip_counter(self, view: list[Any], projection: Any = None) -> Callable:
+        """Price one replacement against the accepted view using the complete request."""
+        from lionagi.libs.schema.minimal_yaml import _scalar_analyses
+        from lionagi.protocols.messages import ActionResponse
+
+        candidate = None
+        previous_slot = None
+        analyses = {}
+        # An injected estimator may mutate or retain the branch it receives. A repeated
+        # active id also needs a separate ordered view over its deduplicated message pile.
+        isolated = self._estimate is not estimate_next_request_tokens or len(
+            {m.id for m in view}
+        ) != len(view)
+
+        def measure(slot, response):
+            nonlocal candidate, previous_slot
+            if isolated:
+                trial = view.copy()
+                trial[slot] = response
+                return self._estimate_candidate(self._candidate_branch(trial), projection)
+            if candidate is None:
+                candidate = self._candidate_branch(view)
+                candidate.metadata["current_progression"] = candidate.msgs.progression
+                if projection is None:
+                    for message in view:
+                        if isinstance(message, ActionResponse):
+                            output = message.content.output
+                            values = output.values() if type(output) is dict else (output,)
+                            for value in values:
+                                if type(value) is str and len(value) > 1024:
+                                    analyses[value] = None
+            pile = candidate.msgs.messages
+            # The previous price may have been rejected, or the measured floor may have
+            # won over the last trial. Carry exactly the accepted response into the next slot.
+            if previous_slot is not None and previous_slot != slot:
+                if pile.progression[previous_slot] != view[previous_slot].id:
+                    pile[previous_slot] = view[previous_slot]
+            if pile.progression[slot] != response.id:
+                pile[slot] = response
+            previous_slot = slot
+            token = _scalar_analyses.set(analyses) if analyses else None
+            try:
+                return self._estimate_candidate(candidate, projection)
+            finally:
+                if token is not None:
+                    _scalar_analyses.reset(token)
+
+        return measure
 
     async def on_api_pre_call(self, **_kw: Any) -> None:
         """API_PRE_CALL handler: fold when the next request would pass ``fold_at`` of the cap."""
@@ -509,16 +563,13 @@ class ContextFold:
         return self._compact
 
     async def _clip_bounded_once(self, reason: str, projection: Any) -> bool:
-        """Reduce effective original-source allowances; count every proposed full view."""
-        from lionagi.protocols.generic.progression import Progression
+        """Reduce original-source allowances and price distinct proposals as complete requests."""
         from lionagi.protocols.messages import ActionResponse
-        from lionagi.protocols.messages._result_projection import (
-            _projection_authority,
-            _ProjectionError,
-        )
+        from lionagi.protocols.messages._result_projection import _ProjectionError
 
         pile = self.branch.msgs.messages
         view = [pile[uid] for uid in self.branch.progression]
+        price = self._clip_counter(view, projection)
         before = self.estimate()
         target = self.target * self.cap
         count = before
@@ -560,7 +611,7 @@ class ContextFold:
                 "initial": list(kept),
                 "slot": slot,
                 "index": source.index,
-                "response": message,
+                "lengths": [metric.original_length for metric in projected.bodies],
             }
             specs[original.id] = spec
             for number, metric in enumerate(projected.bodies):
@@ -588,13 +639,7 @@ class ContextFold:
 
         def measure(spec, projected):
             response = build(spec, projected)
-            candidate_view = list(view)
-            candidate_view[spec["slot"]] = response
-            # Reuse the authoritative originals/positions and descriptor cache for this pass.
-            # The inner scope in _estimate_view keys that authority to the temporary branch.
-            with _projection_authority(self.branch, projection):
-                estimate = self._estimate_view(candidate_view)
-            return estimate, response
+            return price(spec["slot"], response), response
 
         for _negative_length, _index, number, original_id, base_floor in sorted(candidates):
             if count <= target:
@@ -668,14 +713,15 @@ class ContextFold:
                         current - max(1, math.ceil((count - target) / ratio)),
                     )
                     allowance = min(allowance, current - 1)
-                    try:
-                        trial = project(allowance, floor)
-                    except _ProjectionError:
-                        trial = None
-                    if trial is not None:
-                        after, response = measure(spec, trial)
-                        if after < count:
-                            chosen = (after, response, trial)
+                    if allowance != floor or self._estimate is not estimate_next_request_tokens:
+                        try:
+                            trial = project(allowance, floor)
+                        except _ProjectionError:
+                            trial = None
+                        if trial is not None:
+                            after, response = measure(spec, trial)
+                            if after < count:
+                                chosen = (after, response, trial)
                     # A discontinuous marker or tokenizer can defeat the interpolation.
                     # The measured legal floor is a valid fallback, never an empty probe.
                     if chosen is None:
@@ -693,52 +739,10 @@ class ContextFold:
                 # its original-derived allowance and its complete request strictly shrink.
                 view[spec["slot"]] = response
                 spec["kept"] = actual
-                spec["response"] = response
                 count = after
                 current = actual[number]
 
-        changed = [spec for spec in specs.values() if spec["kept"] != spec["initial"]]
-        landed = bool(changed) and count < before
-        clipped = []
-        for spec in changed:
-            for number, metric in enumerate(spec["metrics"]):
-                if spec["kept"][number] != spec["initial"][number]:
-                    clipped.append(
-                        {
-                            "index": spec["index"],
-                            "chars": metric.original_length,
-                            "kept": spec["kept"][number],
-                        }
-                    )
-        if landed:
-            for spec in changed:
-                response = await self.branch.msgs._a_add_built_response(spec["response"])
-                view[spec["slot"]] = response
-            self.branch.metadata["current_progression"] = Progression(
-                order=[message.id for message in view]
-            )
-        self.records.append(
-            {
-                "at": time.time(),
-                "reason": reason,
-                "stage": "clip",
-                "kept_tail": None,
-                "messages_folded": 0,
-                "tool_calls": [],
-                "tool_calls_total": 0,
-                "summary_source": None,
-                "summary_usage": None,
-                "estimate_before": before,
-                "estimate_after": count if landed else before,
-                "cap": self.cap,
-                "input_scale": round(self._provider_scale() * self._scale, 4),
-                "outcome": "landed" if landed else "rolled_back",
-                "target_reached": (count if landed else before) <= target,
-                "clipped": clipped[:_MAX_RECORDED_CALLS] if landed else [],
-                "clipped_total": len(clipped) if landed else 0,
-            }
-        )
-        return landed
+        return await self._finish_tool_clip(reason, view, specs, before, count, target)
 
     async def _clip_once(self, reason: str) -> bool:
         from lionagi.protocols.messages._result_projection import _projection_session
@@ -747,13 +751,13 @@ class ContextFold:
         if projection is not None:
             return await self._clip_bounded_once(reason, projection)
 
-        from lionagi.protocols.generic.progression import Progression
         from lionagi.protocols.messages import ActionResponse
         from lionhub.tools.context.context import _result_text
 
         active = list(self.branch.progression)
         pile = self.branch.msgs.messages
         view = [pile[uid] for uid in active]
+        price = self._clip_counter(view)
         before = self.estimate()
         target = self.target * self.cap
         specs = {}
@@ -800,6 +804,7 @@ class ContextFold:
                 "original": original,
                 "text": text,
                 "bodies": bodies,
+                "lengths": lengths,
                 "kept": kept,
                 "initial": list(kept),
                 "slot": slot,
@@ -881,9 +886,7 @@ class ContextFold:
                 break
             spec = specs[original_id]
             current = spec["kept"][number]
-            empty_view = list(view)
-            empty_view[spec["slot"]] = build(spec, empty=number)
-            contribution = count - self._estimate_view(empty_view)
+            contribution = count - price(spec["slot"], build(spec, empty=number))
             if contribution <= 0:
                 continue
             ratio = contribution / current
@@ -892,7 +895,7 @@ class ContextFold:
             while True:
                 spec["kept"][number] = proposal
                 view[spec["slot"]] = build(spec)
-                after = self._estimate_view(view)
+                after = price(spec["slot"], view[spec["slot"]])
                 if after <= target or proposal == floor:
                     break
                 proposal = max(floor, proposal - max(1, math.ceil((after - target) / ratio)))
@@ -901,26 +904,40 @@ class ContextFold:
             else:
                 spec["kept"][number] = current
                 view[spec["slot"]] = previous_message
+        # A custom estimator may have changed its candidate. Preserve the unbounded
+        # path's fresh copy for those callers; the built-in estimator only reads it.
+        rebuild = build if self._estimate is not estimate_next_request_tokens else None
+        return await self._finish_tool_clip(reason, view, specs, before, count, target, rebuild)
+
+    async def _finish_tool_clip(
+        self, reason, view, specs, before, count, target, rebuild=None
+    ) -> bool:
+        from lionagi.protocols.generic.progression import Progression
+
         changed = [spec for spec in specs.values() if spec["kept"] != spec["initial"]]
         landed = bool(changed) and count < before
         clipped = []
         for spec in changed:
-            for number, body in enumerate(spec["bodies"]):
+            for number, length in enumerate(spec["lengths"]):
                 if spec["kept"][number] != spec["initial"][number]:
                     clipped.append(
                         {
                             "index": spec["index"],
-                            "chars": body.end - body.start,
+                            "chars": length,
                             "kept": spec["kept"][number],
                         }
                     )
         if landed:
             for spec in changed:
-                response = await self.branch.msgs._a_add_built_response(build(spec))
-                view[spec["slot"]] = response
+                response = view[spec["slot"]] if rebuild is None else rebuild(spec)
+                view[spec["slot"]] = await self.branch.msgs._a_add_built_response(response)
             self.branch.metadata["current_progression"] = Progression(
                 order=[message.id for message in view]
             )
+        self._record_clip(reason, before, count, target, landed, clipped)
+        return landed
+
+    def _record_clip(self, reason, before, count, target, landed, clipped) -> None:
         self.records.append(
             {
                 "at": time.time(),
@@ -942,7 +959,6 @@ class ContextFold:
                 "clipped_total": len(clipped) if landed else 0,
             }
         )
-        return landed
 
     async def _clip_runaway_once(self, reason: str) -> bool:
         """Clip assistant texts that stopped at their output limit into shorter copies.
@@ -1041,27 +1057,7 @@ class ContextFold:
             self.branch.metadata["current_progression"] = Progression(
                 order=[message.id for message in view]
             )
-        self.records.append(
-            {
-                "at": time.time(),
-                "reason": reason,
-                "stage": "clip",
-                "kept_tail": None,
-                "messages_folded": 0,
-                "tool_calls": [],
-                "tool_calls_total": 0,
-                "summary_source": None,
-                "summary_usage": None,
-                "estimate_before": before,
-                "estimate_after": count if landed else before,
-                "cap": self.cap,
-                "input_scale": round(self._provider_scale() * self._scale, 4),
-                "outcome": "landed" if landed else "rolled_back",
-                "target_reached": (count if landed else before) <= target,
-                "clipped": clipped[:_MAX_RECORDED_CALLS],
-                "clipped_total": len(clipped),
-            }
-        )
+        self._record_clip(reason, before, count, target, landed, clipped)
         return landed
 
     async def _fold_once(self, stage: str, keep_tail: int, reason: str) -> bool:
