@@ -85,6 +85,9 @@ REVIEWED_PATHS = frozenset(
         "schedule validate",
         "state ls",
         "state stats",
+        # Read-only: reads the recorded schema version over a read-only
+        # connection, and never creates, migrates or repairs the store.
+        "state version",
         # Read-only open; unsupported backends refused: no writes, creation, or migration.
         "state terminal-consumer list",
         "stats runs",

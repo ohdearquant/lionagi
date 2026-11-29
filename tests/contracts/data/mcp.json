@@ -91,8 +91,8 @@
   ],
   "available_path_count": 88,
   "catalog": {
-    "verb_count": 73,
-    "available_count": 46,
+    "verb_count": 74,
+    "available_count": 47,
     "max_ops": 8,
     "verb_names": [
       "account.list",
@@ -161,6 +161,7 @@
       "state.stats",
       "state.terminal-consumer.list",
       "state.vacuum",
+      "state.version",
       "stats.runs",
       "studio.start",
       "team.create",
@@ -210,6 +211,7 @@
       "state.ls",
       "state.stats",
       "state.terminal-consumer.list",
+      "state.version",
       "stats.runs",
       "team.create",
       "team.list",
@@ -269,7 +271,7 @@
           "summary",
           "verb"
         ],
-        18
+        19
       ]
     ]
   },

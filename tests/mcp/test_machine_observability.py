@@ -20,6 +20,7 @@ import sys
 import pytest
 
 from lionhub.serve.mcp import config, dispatch, verbs
+from lionhub.state.db import SCHEMA_VERSION
 
 # Every verb in the tranche that answers with no arguments, so one parametrized
 # call covers the whole set the same way a caller would reach it.
@@ -104,6 +105,28 @@ def test_a_store_that_does_not_exist_is_not_reported_as_zero_rows(home, verb):
     assert wrapper["available"] is False
     assert wrapper["reason_code"] == "not_found"
     assert str(home) in wrapper["detail"]
+
+
+def test_state_version_reads_a_missing_store_without_creating_it(home):
+    op = run_op("state.version")
+    assert op["ok"] is True, op
+    assert op["result"]["data"] == {
+        "target_version": SCHEMA_VERSION,
+        "recorded_version": None,
+        "status": "missing",
+    }
+    assert not list(home.rglob("state.db*"))
+
+
+def test_state_version_reports_a_store_this_build_wrote_as_current(home):
+    seed_invocation()
+    op = run_op("state.version")
+    assert op["ok"] is True, op
+    assert op["result"]["data"] == {
+        "target_version": SCHEMA_VERSION,
+        "recorded_version": SCHEMA_VERSION,
+        "status": "current",
+    }
 
 
 def test_no_team_directory_at_all_is_a_definitive_zero(home):
