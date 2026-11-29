@@ -27,6 +27,7 @@ from lionagi.protocols.messages import ActionResponse, Instruction, Message
 from lionagi.service._prompt_cache import cache_anchors, protection
 from lionagi.service.imodel import iModel
 from lionagi.session.branch import Branch
+from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS
 from lionhub.agent.context_fold import ContextFold, estimate_next_request_tokens
 from lionhub.providers.anthropic.messages import (
     AnthropicMessagesEndpoint,
@@ -47,13 +48,6 @@ from .test_agent_api_provider import (
     _text,
 )
 
-_NEW_KEYS = (
-    "tool_result_max_chars",
-    "context_fold_at",
-    "context_fold_target",
-    "context_fold_tail_margin",
-    "prompt_caching",
-)
 _TIME = 1_700_000_000.0
 _EVIDENCE = ("evidence é🦁 0123456789 " * 6000)[:100045]
 _ANNOTATION = "Context status: continue with the recorded evidence."
@@ -262,7 +256,7 @@ async def test_unset_api_leg_payload_bytes(
     assert context_tool.postprocessor is not None
     schemas_before = _json_bytes([tool.tool_schema for tool in bound_tools])
     profile = _profile(api_tools="read", api_loop=loop, max_input_tokens="none")
-    assert not any(key in profile.extra for key in _NEW_KEYS)
+    assert not any(key in profile.extra for key in API_LAUNCH_SETTINGS)
     launch = _profile_api_launch(profile)
     branch.metadata["api_launch"] = dict(launch)
     assert _install_api_input_cap(branch, launch["max_input_tokens"]) is None
@@ -428,7 +422,9 @@ async def test_unset_api_leg_payload_bytes(
         assert original.to_dict() == original_before
         assert _json_bytes([tool.tool_schema for tool in bound_tools]) == schemas_before
         assert {label for label, _raw in sent} == set(_PHASES)
-        assert all(key not in json.loads(raw) for _label, raw in sent for key in _NEW_KEYS)
+        assert all(
+            key not in json.loads(raw) for _label, raw in sent for key in API_LAUNCH_SETTINGS
+        )
         metadata = {
             "loop": loop,
             "profile_extra": profile.extra,
