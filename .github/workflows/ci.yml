@@ -48,15 +48,18 @@ permissions:
 # .git/config for that code to read; no step here needs it there.
 
 concurrency:
-  # A new push to a PR supersedes its own earlier run; pushes to a branch and
-  # manual runs are never cancelled, because those results are a record.
+  # A new push to a PR cancels its own earlier run. A run for a push to a branch,
+  # or a manual run, is never cancelled once it has started, because those
+  # results are a record. A concurrency group holds one pending run, though, so
+  # a newer run that queues behind a running one replaces any older run still
+  # waiting, and that older run never starts.
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
     - uses: actions/checkout@v7
       with:
@@ -83,10 +86,16 @@ jobs:
     - name: Check changed data files
       if: ${{ github.event_name == 'pull_request' }}
       run: scripts/ci.sh lint-data-files --base HEAD^1
+    # The environment above has every extra and ripgrep, which is all the
+    # marketplace lint needs. It runs even when an earlier lint step failed, so
+    # one red does not hide the other.
+    - name: Lint marketplace
+      if: ${{ !cancelled() }}
+      run: scripts/ci.sh lint-marketplace
 
   core-install:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
     - uses: actions/checkout@v7
       with:
@@ -101,8 +110,9 @@ jobs:
     # transitive tree, is indistinguishable from a properly declared
     # dependency: it is always present, so nothing ever fails. Installing the
     # base dependency set by itself is the only configuration in which that
-    # distinction is observable, which is why this job exists separately
-    # rather than as another step somewhere green.
+    # distinction is observable, which is why these checks run first, in an
+    # environment nothing else has installed into, rather than as another step
+    # somewhere green.
     - name: Install with no extras
       run: |
         uv venv
@@ -152,25 +162,14 @@ jobs:
         assert sys.modules["lionhub.agent.casts"].__file__.startswith(venv + os.sep)
         print("core surface imported with base dependencies only")
         PY
-
-  # ADR-0138's proof that local schedule validation and export need no backend,
-  # run against the built wheel: installed with the studio extra into a new
-  # environment outside the checkout, with the application's imports refused
-  # (tests/packaging/test_studio_backend_boundary.py, installed arm). The test
-  # runner is the checkout's environment; the assertions run in the new one, and
-  # the test fails unless lionagi and lionhub load from it and its package files
-  # match the RECORD of the wheel built here.
-  studio-wheel:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    # ADR-0138's proof that local schedule validation and export need no backend,
+    # run against the built wheel: installed with the studio extra into a new
+    # environment outside the checkout, with the application's imports refused
+    # (tests/packaging/test_studio_backend_boundary.py, installed arm). The test
+    # runner is the checkout's environment; the assertions run in the new one, and
+    # the test fails unless lionagi and lionhub load from it and its package files
+    # match the RECORD of the wheel built here. These steps stay after the
+    # no-extras checks above: the test runner's sync adds every extra to .venv.
     - name: Build the wheel
       run: uv build --wheel --out-dir "$RUNNER_TEMP/dist"
     - name: Install the wheel with the studio extra into a new environment
@@ -184,9 +183,7 @@ jobs:
         echo "LIONAGI_STUDIO_WHEEL=$1" >> "$GITHUB_ENV"
         echo "LIONAGI_STUDIO_WHEEL_PYTHON=$RUNNER_TEMP/wheel-env/bin/python" >> "$GITHUB_ENV"
     - name: Install the test runner
-      run: |
-        uv venv
-        uv sync --all-extras
+      run: uv sync --all-extras
     - name: Schedule validate and export from the installed wheel
       run: |
         test -f "$LIONAGI_STUDIO_WHEEL"
@@ -275,9 +272,10 @@ jobs:
     # Unbounded, that leg runs to the six-hour job limit, and because runs on a
     # pushed branch share one concurrency group and are never cancelled, every
     # push in the meantime queues behind it and all but the newest are cancelled
-    # without running. A leg takes 11 to 29 minutes; the coverage leg, which
-    # runs only on pushes, has taken 22 to 44 minutes on main (on 3.10; per-run
-    # times in issue #4121). The plain test step stops at 45 and the coverage
+    # without running. Before the suite was sharded a leg took 11 to 29 minutes
+    # and the coverage leg, which runs only on pushes, 22 to 44 minutes on main
+    # (on 3.10; per-run times in issue #4121); a pull request's shard now takes
+    # about 6 to 7 minutes. The plain test step stops at 45 and the coverage
     # step at 60, both before the job's 75; the steps around them take under a
     # minute, so a stopped leg still runs the failure telemetry and the peak-RSS
     # report, which names the test a crashed worker was running.
@@ -291,17 +289,19 @@ jobs:
         #     version, 3.11. Not zero: the suite reads documentation (ADR
         #     citation pins, numbering, status sets, API-doc drift), so a
         #     docs-only change can still fail it.
+        #   - a pull request into main runs the full supported set, so what
+        #     reaches main has passed on every version before it merges.
         #   - every other pull request runs the two ends, 3.11 and 3.14.
         #   - pushes to main and develop, and manual runs unless they ask for
         #     `endpoints`, run the full supported set.
-        # A failure exclusive to 3.12 or 3.13 is therefore found on the push
-        # that follows the merge, or by the nightly dev/lionagi matrix, and not
-        # on the pull request; the release workflow runs the full set before it
-        # publishes. Every leg waits for a runner from the account's shared
+        # A failure exclusive to 3.12 or 3.13 in a pull request into
+        # dev/lionagi is therefore found by the pull request that takes
+        # dev/lionagi into main, or by the nightly dev/lionagi matrix; the
+        # release workflow runs the full set before it publishes. Every leg waits for a runner from the account's shared
         # concurrency, and the full set on each pull request held that queue
         # for hours on a busy day. If `changes` fails or is skipped its outputs
         # are empty, which selects the two ends on a pull request.
-        python-version: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.python-matrix == 'endpoints') && '["3.11","3.14"]' || (github.event_name == 'pull_request' && needs.changes.outputs.code == 'false' && github.base_ref == 'dev/lionagi') && '["3.11"]' || (github.event_name == 'pull_request') && '["3.11","3.14"]' || '["3.11","3.12","3.13","3.14"]') }}
+        python-version: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.python-matrix == 'endpoints') && '["3.11","3.14"]' || (github.event_name == 'pull_request' && needs.changes.outputs.code == 'false' && github.base_ref == 'dev/lionagi') && '["3.11"]' || (github.event_name == 'pull_request' && github.base_ref != 'main') && '["3.11","3.14"]' || '["3.11","3.12","3.13","3.14"]') }}
         # Each version runs as these shards, one job each: a hosted runner has
         # two physical cores, so the whole suite in one job took 26 to 39
         # minutes whatever the xdist worker count. scripts/test_shards.py says what
@@ -794,16 +794,17 @@ jobs:
   # one convenient top-level import at a time, and nothing else in CI
   # notices: core-install proves the bare package IMPORTS with base
   # dependencies, not that the heavy modules stay unloaded or that import
-  # time holds a budget. These two jobs used to live in a standalone
+  # time holds a budget. These two checks used to live in a standalone
   # workflow, where a red could not block a merge — a separate workflow
   # cannot join a `needs:` list across files — so they moved here, onto the
-  # aggregate, path-gated the same way studio-docker is.
+  # aggregate, path-gated the same way studio-docker is. Both run in one job,
+  # the bare-install check first.
   minimal-import:
-    name: Bare install imports within budget
+    name: Bare install imports within budget, full install stays lazy
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.imports == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -848,25 +849,11 @@ jobs:
           if best > BUDGET:
               raise SystemExit(f"import took {best:.3f}s, budget is {BUDGET}s — something heavy became eager")
           EOF
-
-  no-eager-heavies:
-    name: Full install stays lazy
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.imports == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Install uv
-        run: |
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      # The full-install check uses the same environment once the timed import
+      # above has measured the runtime-only one: syncing every extra onto it
+      # gives the package set a fresh full sync would.
       - name: Install everything
-        run: |
-          uv venv
-          uv sync --all-extras
+        run: uv sync --all-extras
       - name: Bare import must not load heavy modules
         # The list is what a bare import measurably does NOT load today. A
         # name appearing in sys.modules after `import lionagi` means someone
@@ -1079,25 +1066,6 @@ jobs:
     - name: Test
       run: npm run test
 
-  marketplace:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
-    - name: Install ripgrep
-      run: sudo apt-get install -y ripgrep
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.local/bin" >> $GITHUB_PATH
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-    - name: Install dependencies
-      run: uv sync --frozen
-    - name: Lint marketplace
-      run: scripts/ci.sh lint-marketplace
-
   # The core suite (tests/) with every lionhub import refused. lionhub still ships
   # in the lionagi wheel and core finds its providers through it, so part of the
   # core suite needs it. That part is named in tests/hub_dependent_modules.txt,
@@ -1161,14 +1129,14 @@ jobs:
   # the event (a manual run can ask for a subset of Python versions) and a renamed leg would
   # strand PRs on a check that never reports. Fail-closed: every hard gate must
   # report success; a skipped, failed, or cancelled hard gate fails the aggregate.
-  # The conditional jobs (studio-docker, minimal-import, no-eager-heavies,
-  # compat-deps, lionrs, lion1, core-without-hub) may
+  # The conditional jobs (studio-docker, minimal-import, compat-deps, lionrs,
+  # lion1, core-without-hub) may
   # skip only when the changes path-filter job itself succeeded and reported
   # their inputs unchanged; any other skip, failure, or cancellation fails the
   # aggregate.
   ci-gate:
     if: ${{ always() }}
-    needs: [lint, core-install, studio-wheel, docs, test, frontend, studio-e2e, changes, studio-docker, minimal-import, no-eager-heavies, compat-deps, lionrs, lion1, vscode, marketplace, core-without-hub]
+    needs: [lint, core-install, docs, test, frontend, studio-e2e, changes, studio-docker, minimal-import, compat-deps, lionrs, lion1, vscode, core-without-hub]
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
@@ -1185,14 +1153,12 @@ jobs:
         hard_gates = [
             "lint",
             "core-install",
-            "studio-wheel",
             "docs",
             "test",
             "frontend",
             "studio-e2e",
             "changes",
             "vscode",
-            "marketplace",
         ]
 
         bad = [
@@ -1206,7 +1172,6 @@ jobs:
         conditional_gates = {
             "studio-docker": "studio",
             "minimal-import": "imports",
-            "no-eager-heavies": "imports",
             "compat-deps": "compat",
             "lionrs": "lionrs",
             "lion1": "lion1",

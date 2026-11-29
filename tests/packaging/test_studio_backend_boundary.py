@@ -22,7 +22,7 @@ It has two arms.
   environment's ``li`` console script, from a directory outside the checkout, with no
   checkout path on ``sys.path``. ``lionagi`` and ``lionhub`` must load from that
   environment, and every package file on disk must hash to the digest the wheel's
-  RECORD gives it. CI's ``studio-wheel`` job runs it.
+  RECORD gives it. CI's ``core-install`` job runs it.
 
 The 1.x wheel bundles the application, so both arms refuse its imports with a
 meta-path blocker rather than rely on its absence. The 2.0 arm, with the application
