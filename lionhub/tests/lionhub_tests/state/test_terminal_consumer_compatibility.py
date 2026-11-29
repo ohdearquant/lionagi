@@ -23,7 +23,7 @@ from lionhub.state.lifecycle.deliveries import (
     retire_consumer,
 )
 
-from .test_compatibility_owner_ops import _INSERTS, _managed_store, _profile
+from ._managed_store import _INSERTS, _managed_store, _profile
 from .test_terminal_eligibility_migration import make_v5_sqlite
 
 pytestmark = pytest.mark.unit
