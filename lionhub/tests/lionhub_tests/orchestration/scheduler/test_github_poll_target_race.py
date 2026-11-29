@@ -30,8 +30,9 @@ from .test_github_poll_stagnation import stores as stores
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("filtered", [False, True], ids=["dispatchable", "filtered"])
+@pytest.mark.parametrize("refresh_snapshot", [False, True], ids=["original-row", "refreshed-row"])
 async def test_old_poll_cannot_dispatch_or_advance_a_retargeted_schedule(
-    stores, client, process, monkeypatch, filtered
+    stores, client, process, monkeypatch, filtered, refresh_snapshot
 ):
     db, editor, reader = stores
     initial = github_module._cursor_for("2026-10-24T10:00:00Z", 0)
@@ -67,6 +68,8 @@ async def test_old_poll_cannot_dispatch_or_advance_a_retargeted_schedule(
         retargeted = await _row(reader)
         assert retargeted["github_cursor"] == initial
         assert retargeted["poller_target_generation"] == 1
+        if refresh_snapshot:
+            schedule.update(retargeted)
         release.set()
         await asyncio.wait_for(task, timeout=5)
     finally:
