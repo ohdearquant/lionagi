@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import sys
 import uuid
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +69,35 @@ def patched_svc(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(db_mod, "DEFAULT_DB_PATH", db_path)
     return svc, db_path
+
+
+@pytest.mark.parametrize(
+    "service",
+    ["lionagi_studio.services.engine_defs", "lionhub.serve.daemon.services.schedules"],
+)
+def test_optional_model_and_identifier_validation_at_each_service(service, monkeypatch):
+    module = import_module(service)
+    with monkeypatch.context() as empty:
+        empty.setitem(sys.modules, "lionhub.orchestration.schedule.action_validation", None)
+        empty.setitem(sys.modules, "lionhub.orchestration.schedule.parsing", None)
+        for value in (None, ""):
+            module._svc_validate_action_model(value)
+            module._svc_validate_identifier(value, "name")
+
+    module._svc_validate_action_model("group/model-v2")
+    module._svc_validate_identifier("example.v2", "name")
+    with pytest.raises(ValueError) as model:
+        module._svc_validate_action_model("bad model")
+    assert str(model.value) == (
+        "action_model 'bad model' contains characters not allowed in a model identifier. "
+        "Allowed: letters, digits, '_', '.', '/', ':', '@', '-'."
+    )
+    with pytest.raises(ValueError) as label:
+        module._svc_validate_identifier("bad name", "name")
+    assert str(label.value) == (
+        "name 'bad name' contains characters not allowed in an identifier. "
+        "Allowed: letters, digits, '_', '.', '/', ':', '@', '-'."
+    )
 
 
 async def test_list_returns_empty_when_db_absent(patched_svc):

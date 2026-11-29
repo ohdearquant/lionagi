@@ -145,6 +145,25 @@ __all__ = (
 )
 
 
+def _svc_validate_action_model(model: str | None) -> None:
+    """Service-boundary check: reject action_model values that inject CLI flags."""
+    if not model:
+        return
+    from lionhub.orchestration.schedule.action_validation import _validate_action_model
+
+    _validate_action_model(model)
+
+
+def _svc_validate_identifier(value: str | None, field_name: str) -> None:
+    """Service-boundary check: reject identifier fields (agent/project/playbook)
+    starting with '-' — a leading '-' would make argparse treat it as a flag."""
+    if not value:
+        return
+    from lionhub.orchestration.schedule.parsing import _validate_identifier
+
+    _validate_identifier(value, field_name)
+
+
 def _svc_validate_command_args(args: list | None) -> None:
     """Service-boundary check: action_command_args must be a list. Elements are
     ``{{var}}`` templates rendered against trigger_context at fire time, not here."""

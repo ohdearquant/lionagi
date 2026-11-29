@@ -12,6 +12,7 @@ claim-time rejection surfacing test) lives in test_worker_admission.py.
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 
@@ -134,6 +135,20 @@ async def test_capability_mismatch_defers_not_terminal(db: StateDB) -> None:
     assert decision.admitted is False
     assert decision.terminal is False
     assert decision.reason_code is None
+
+
+@pytest.mark.parametrize("raw", [None, "", [], '["lean-toolchain"]', ["lean-toolchain"]])
+async def test_admission_accepts_either_capability_column_representation(db, raw):
+    worker = WorkerCaps(advertised_capabilities=["lean-toolchain"])
+    assert await admit({"required_capabilities": raw}, worker, db) == AdmissionDecision(
+        admitted=True
+    )
+
+
+async def test_admission_preserves_the_json_error(db):
+    with pytest.raises(json.JSONDecodeError) as error:
+        await admit({"required_capabilities": "["}, WorkerCaps(advertised_capabilities=[]), db)
+    assert error.value.doc == "[" and error.value.pos == 1
 
 
 async def test_capability_match_and_no_holder_admits(db: StateDB) -> None:
