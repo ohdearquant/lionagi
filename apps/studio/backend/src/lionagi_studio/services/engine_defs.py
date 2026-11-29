@@ -9,6 +9,7 @@ import math
 import re
 import sqlite3
 import time
+from itertools import accumulate
 from typing import Any
 
 from fastapi import HTTPException, Query
@@ -23,6 +24,7 @@ from lionhub.serve.daemon.services.engine_lookup import (  # noqa: F401
     is_registered_engine_kind,
 )
 from lionhub.state.db import (
+    _CATALOG_OPTIONS_MAX_BYTES,
     StateDB,
     _get_engine_def_for_update_in_tx,
     _update_engine_def_in_tx,
@@ -343,9 +345,13 @@ async def delete_engine_def_route(def_id: str) -> dict[str, Any]:
 
 
 _CATALOG_CURSOR_ID_BYTES = 4096
-_CATALOG_OPTIONS_MAX_BYTES = 65536
 _CATALOG_OPTIONS_MAX_DEPTH = 32
 _CATALOG_JSON_STRING = r'"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"'
+# The depth preflight skips whole quoted strings, including unterminated ones.
+# Escape validity is classified by the JSON decoder after checking the depth.
+_CATALOG_QUOTED = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"?', re.DOTALL)
+_CATALOG_DEPTH_STEPS = bytes.maketrans(b"{[}]", b"\x01\x01\xff\xff")
+_CATALOG_NON_BRACKETS = bytes(range(256)).translate(None, b"{[}]")
 _CATALOG_CURSOR_SHAPE = re.compile(
     rf'\{{"v":1,"after":{_CATALOG_JSON_STRING},"kind":(?:null|{_CATALOG_JSON_STRING})\}}'
 )
@@ -409,30 +415,20 @@ def _catalog_options(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
         if len(raw) > _CATALOG_OPTIONS_MAX_BYTES:
             return None, "options_undecodable"
         try:
-            if len(raw.encode("utf-8")) > _CATALOG_OPTIONS_MAX_BYTES:
+            utf8 = raw.encode("utf-8")
+            if len(utf8) > _CATALOG_OPTIONS_MAX_BYTES:
                 return None, "options_undecodable"
         except UnicodeEncodeError:
             return None, "options_undecodable"
-        # Check depth before decoding: json.loads itself can recurse on deeply nested input.
-        depth = 0
-        quoted = False
-        escaped = False
-        for char in raw:
-            if quoted:
-                if escaped:
-                    escaped = False
-                elif char == "\\":
-                    escaped = True
-                elif char == '"':
-                    quoted = False
-            elif char == '"':
-                quoted = True
-            elif char in "[{":
-                depth += 1
-                if depth > _CATALOG_OPTIONS_MAX_DEPTH:
-                    return None, "options_undecodable"
-            elif char in "]}":
-                depth -= 1
+        # Only inputs with enough openers to exceed the limit need a depth pass.
+        if utf8.count(b"{") + utf8.count(b"[") > _CATALOG_OPTIONS_MAX_DEPTH:
+            # Each unquoted opener contributes +1 and each closer -1. Using the
+            # running sum preserves the old depth result even for malformed JSON.
+            steps = _CATALOG_QUOTED.sub(b"", utf8).translate(
+                _CATALOG_DEPTH_STEPS, _CATALOG_NON_BRACKETS
+            )
+            if _CATALOG_OPTIONS_MAX_DEPTH + 1 in accumulate(memoryview(steps).cast("b")):
+                return None, "options_undecodable"
 
         class NonJsonConstantError(ValueError):
             pass
@@ -481,7 +477,11 @@ def _catalog_annotate_row(row: dict[str, Any]) -> dict[str, Any]:
             isinstance(value, float) and not math.isfinite(value)
         ):
             result[field] = None
-    options, options_reason = _catalog_options(result.pop("options", None))
+    raw = result.pop("options", None)
+    if result.pop("had_options", False) and raw is None:
+        options, options_reason = None, "options_undecodable"
+    else:
+        options, options_reason = _catalog_options(raw)
     result["options"] = options
     result["unused_option_keys"] = None
     result["stored_option_keys"] = None
