@@ -9,6 +9,34 @@
   referenced from ADR-0057 D2 and D4, ADR-0064 D5, ADR-0070 D3 and D4, ADR-0071 D3, and ADR-0095
   (Native upgrade and maintenance)
 
+## Amendment 1 (2026-11-29): D3 seeding goes through the existing occurrence writers
+
+D3 first gave the scheduler state service three dedicated methods for seeded
+creation, beside the three ordinary ones: skipped insertion, failed
+create-and-advance and failed tombstone-and-replace. Each pair ran the same
+StateDB transaction and differed only in the seeding flag. D3 now puts that
+flag on the ordinary methods instead: `create_schedule_run`,
+`create_schedule_run_and_advance` and `tombstone_and_replace_schedule_run` take a
+keyword-only `seed_chain_decision`, false by default, and forward it to their
+shared private StateDB transactions.
+
+What stays as D3 had it:
+
+- Only scheduler skip creation and occurrence setup failure request seeding.
+- Only a new `skipped` or `failed` row receives the decision, and only once D5
+  enables recording. A `queued` or `running` row is never seeded, whatever the
+  flag says.
+- Replacement seeds its newly inserted row only.
+- The public StateDB signatures are unchanged, and direct SDK calls keep the
+  original evidence shape.
+- A later same-status update that appends evidence carries the decision forward
+  under D1.
+
+Tests: each of the three service methods, called without the flag, writes no
+decision; called with it, the method seeds a new `skipped` or `failed` row and
+leaves a `running` row unseeded; the skip and setup-failure call sites pass the
+flag, and no other scheduler call site does.
+
 ## Context
 
 ADR-0070 D4 (`docs/adr/ADR-0070-studio-scheduling-and-dispatch-delivery.md:442-476@45fd503ecf2af299d48b762cd895a2b8e650ced5`) lets a schedule declare `on_success` and `on_fail`. After a run's child process exits, the scheduler fires at most one follow-up. Two components decide which branch applies, and they read different inputs. Only the scheduler launches the follow-up. The monitor (`li monitor run`) decides whether to keep waiting for it. Nothing records the scheduler's choice, so the monitor derives it again.
@@ -287,26 +315,29 @@ initial history entry in
 The initializer takes a keyword-only `seed_chain_decision` flag, off by
 default. Keep the public StateDB creation signatures. Each public method
 shares its transaction implementation with a private StateDB entry point
-and calls it with seeding disabled. Keep the ordinary scheduler state service
-creation methods unseeded as well. Give the scheduler service dedicated
-internal methods for skipped insertion, failed create-and-advance and failed
-tombstone-and-replace. Only those methods call the private StateDB entry
-points with seeding enabled. The initializer applies the flag to a new
-`schedule_run` only if D5 enables recording and its initial status is
-`skipped` or `failed`. Direct SDK creation and all `queued` or `running`
-rows keep the original evidence shape.
+and calls it with seeding disabled. The scheduler state service's three
+occurrence writers, `create_schedule_run`, `create_schedule_run_and_advance`
+and `tombstone_and_replace_schedule_run`, each take a keyword-only
+`seed_chain_decision` flag, off by default, and forward it to the private
+StateDB entry point of the same transaction (Amendment 1). Only scheduler skip
+creation and occurrence setup failure pass it as true. The initializer applies
+the flag to a new `schedule_run` only if D5 enables recording and its initial
+status is `skipped` or `failed`. Direct SDK creation and all `queued` or
+`running` rows keep the original evidence shape.
 
 - `lionhub/src/lionhub/orchestration/scheduler/scheduler_state.py::create_skipped_run`
-  uses the dedicated skipped-insertion service method, which calls the
-  private counterpart of `lionhub/src/lionhub/state/db.py::StateDB.create_schedule_run`.
+  calls the service's `create_schedule_run` with seeding enabled, which reaches
+  the private counterpart of `lionhub/src/lionhub/state/db.py::StateDB.create_schedule_run`.
 - Setup failure in `lionhub/src/lionhub/orchestration/scheduler/engine.py::SchedulerEngine._fire_inner`
   records a failed row through
   `lionhub/src/lionhub/orchestration/scheduler/engine.py::SchedulerEngine._write_occurrence`.
-  Only that setup-failure call selects the dedicated failed-creation service
-  methods in the occurrence writer. Those methods use the private counterpart of
-  `lionhub/src/lionhub/state/db.py::StateDB.create_schedule_run_and_advance` for a normal
-  occurrence or of `lionhub/src/lionhub/state/db.py::StateDB.tombstone_and_replace_schedule_run`
-  when replacing an undispatched orphan. The latter seeds the new failed row only.
+  Only that setup-failure call asks the occurrence writer for seeding. The
+  writer passes it to `create_schedule_run_and_advance`, which uses the private
+  counterpart of `lionhub/src/lionhub/state/db.py::StateDB.create_schedule_run_and_advance`,
+  for a normal occurrence, or to `tombstone_and_replace_schedule_run`, which uses
+  the private counterpart of `lionhub/src/lionhub/state/db.py::StateDB.tombstone_and_replace_schedule_run`,
+  when replacing an undispatched orphan. Replacement seeds its newly inserted row
+  only; the tombstoned orphan is handled as the terminal-writer table says.
 - The later `update_status` appends its reason and schedule evidence as a
   same-status write and carries forward the seeded decision under the D1 lock.
 
