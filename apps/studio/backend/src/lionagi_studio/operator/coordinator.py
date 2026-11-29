@@ -772,7 +772,10 @@ class OperatorCoordinator:
                             UnrecognizedStoreError,
                         ),
                     ):
-                        # Preserve the native store's explanation and remedy in the turn.
+                        # The recovery opens the store natively, and a store another application
+                        # manages, one at a later schema than this package, or one holding tables
+                        # this package never creates refuses that open. A store requiring explicit
+                        # migration also refuses until the operator runs the migration.
                         refusal = recovery_exc
             if live is not None:
                 run_id = live["session_id"]
@@ -789,13 +792,17 @@ class OperatorCoordinator:
                 evidence = "run recovery did not complete"
                 details = {}
             if refusal is not None:
+                # The store refused a write in compatibility mode (ADR-0128 D6), including
+                # one of the setup writes themselves, or refused the recovery's native open as
+                # a store another application manages or at a later schema: stopping here did not
+                # need a retry, and the turn's own run details point at the refused write's run.
                 await record(
                     "failed",
                     {
                         "code": "store_refused",
                         "message": (
                             f"{refusal}; run recovery did not complete"
-                            if not recovery_complete and original_refusal is None
+                            if not recovery_complete and refusal is not original_refusal
                             else str(refusal)
                         ),
                         "retryable": False,
