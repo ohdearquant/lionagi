@@ -84,6 +84,14 @@ Create a schedule, enable or disable it, open its definition, edit it, request
 a fire, and inspect recent fire history. A fire with a linked invocation can
 open the corresponding execution view.
 
+Schedules support the action kinds `agent`, `command`, `fanout`, `flow`,
+`flow_yaml`, and `play`. Engines are launch-only. Start an engine on demand
+with `li engine run <kind> <input>`.
+
+A legacy engine schedule can still be renamed. If its engine kind becomes
+unavailable, a manual trigger returns HTTP 400 and an automatic fire records
+a failed occurrence. Restoring the kind permits subsequent fires.
+
 Backend area: schedules owns definitions, fire requests, history, and limits.
 See [Automate work with schedules](../guides/studio-schedules.md).
 
