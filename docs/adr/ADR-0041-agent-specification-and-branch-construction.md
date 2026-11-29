@@ -497,7 +497,11 @@ Decision:
   Antigravity CLI 1.5.19 keeps its sign-in in the login keychain and reads it through
   `/usr/bin/security`, so under this policy every turn fails to sign in. `child_sandbox.agy_keychain`
   in the global settings, off by default and refused in an `extends` file or a `profiles` entry,
-  gives the gemini-cli policy alone the lookup again; no other policy takes it.
+  gives the gemini-cli policy alone the lookup again, and leaves `~/Library/Keychains` readable to
+  it where a `deny_read` entry of the settings names that folder or a file in it:
+  `/usr/bin/security` reads the folder's metadata before it asks the service, so with the folder
+  denied the lookup alone does not sign the CLI in (measured with Antigravity CLI 1.5.20). An agent
+  profile's `deny_read` entry for the folder still holds. No other policy takes either.
 - **The gemini-cli policy.** On a host with the sandbox, lionagi runs the whole CLI process under
   a policy built by `SeatbeltPolicy.for_workspace`, and leaves the CLI's own `--sandbox` flag out,
   since macOS refuses a second sandbox inside the first. Writes go under the working directory,

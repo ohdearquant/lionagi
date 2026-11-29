@@ -72,16 +72,24 @@ _AGY_STATE_DIRS: tuple[str, ...] = ("~/.gemini/antigravity-cli",)
 #: Every other entry stays unreadable to it.
 _AGY_SIGN_IN_READS: frozenset[str] = frozenset()
 
+#: The login keychain folder. ``/usr/bin/security`` reads its metadata before it asks the
+#: keychain service, so with ``child_sandbox.agy_keychain`` the agy policy leaves it readable: an
+#: unreadable-list entry of the settings that names it, or a file in it, is left out of that policy
+#: alone. An agent profile's ``deny_read`` entry for it still holds.
+_AGY_KEYCHAIN_DIR = "~/Library/Keychains"
+
 #: What agy reports when it cannot sign in. agy 1.5.19 keeps its sign-in in the macOS login
 #: keychain and reads it through ``/usr/bin/security``. The sandbox gives agy the keychain
-#: service only with ``child_sandbox.agy_keychain``, so without it agy cannot read a sign-in
-#: made at the console, and signing in again or retrying does not change that.
+#: service, and read of ``_AGY_KEYCHAIN_DIR``, only with ``child_sandbox.agy_keychain``, so
+#: without it agy cannot read a sign-in made at the console, and signing in again or retrying does
+#: not change that.
 _AGY_SIGN_IN_FAILED = re.compile(r"authentication\s+failed\s+or\s+timed\s+out", re.IGNORECASE)
 _AGY_KEYCHAIN_SIGN_IN = (
     "agy reads its sign-in from the macOS login keychain through /usr/bin/security, and the "
-    "sandbox lionagi runs it in gives it no keychain service, so signing in again does not "
-    "help. To give it the service, set `child_sandbox: {agy_keychain: true}` in "
-    "~/.lionagi/settings.yaml; any command agy runs can then ask /usr/bin/security for any "
+    "sandbox lionagi runs it in keeps the keychain service out of its reach, so signing in again "
+    "does not help. To let it in, set `child_sandbox: {agy_keychain: true}` in "
+    "~/.lionagi/settings.yaml; agy can then read ~/Library/Keychains, even where "
+    "child_sandbox.deny_read names it, and any command agy runs can ask /usr/bin/security for any "
     "keychain item whose access list admits that tool."
 )
 
@@ -114,10 +122,12 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
     writable; the CLI and its commands get a new, empty one through ``UV_CACHE_DIR``, so a
     workspace's environment is synced before the CLI starts. The locations a CLI child may not
     read, the settings' ``child_sandbox.deny_read`` entries included, are unreadable to it too,
-    except ``_AGY_SIGN_IN_READS``.
+    except ``_AGY_SIGN_IN_READS``, and except ``_AGY_KEYCHAIN_DIR`` and what lies in it when the
+    global settings set ``child_sandbox.agy_keychain``.
     The agent profile's ``deny_read`` entries are unreadable to it as well. The keychain service
-    stays out of reach unless the global settings set ``child_sandbox.agy_keychain``
-    (``agy_keychain_allowed``), since agy reads its sign-in from the login keychain.
+    stays out of reach, and the login keychain folder as unreadable as the settings make it, unless
+    the global settings set ``child_sandbox.agy_keychain`` (``agy_keychain_allowed``), since agy
+    reads its sign-in from the login keychain.
     On a host without the sandbox a ``yolo`` request is refused, and so is one carrying the
     profile's ``deny_read`` entries, since nothing would hold them. Any other request is refused
     there too while the child sandbox is enabled, since agy's headless print mode creates new
@@ -131,7 +141,7 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
         configured_deny_read,
         resolve_child_sandbox,
     )
-    from lionhub.tools._seatbelt import SeatbeltPolicy, seatbelt_available
+    from lionhub.tools._seatbelt import SeatbeltPolicy, _within, seatbelt_available
 
     profile_reads = _path_list("profile deny_read", list(request.profile_deny_read))
     if not seatbelt_available():
@@ -163,7 +173,14 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
         path = Path(os.path.expanduser(directory))
         path.mkdir(parents=True, exist_ok=True)
         state.append(path)
-    deny_read = [p for p in configured_deny_read() if p not in _AGY_SIGN_IN_READS]
+    keychain = agy_keychain_allowed()
+    keychain_dir = Path(os.path.expanduser(_AGY_KEYCHAIN_DIR))
+    deny_read = [
+        p
+        for p in configured_deny_read()
+        if p not in _AGY_SIGN_IN_READS
+        and not (keychain and _within(Path(os.path.expanduser(p)), keychain_dir))
+    ]
     deny_read += [p for p in profile_reads if p not in deny_read]
     if "=" in binary:
         # /usr/bin/env would read the path as one more variable to set.
@@ -175,7 +192,7 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
         pty=True,
         deny_read=deny_read,
         per_leg_uv_cache=True,
-        keychain=agy_keychain_allowed(),
+        keychain=keychain,
     )
     env = [f"{name}={value}" for name, value in policy.child_env]
     return policy.wrap(["/usr/bin/env", *env, binary, *request._cmd_args(native_sandbox=False)])
@@ -1054,6 +1071,9 @@ class GeminiCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
                 if status in ("SUCCESS", ""):
                     named.append(c.content)
                 elif error:
+                    # The raised error is what a run reports, so it carries the hint too.
+                    if _AGY_SIGN_IN_FAILED.search(error) and (hint := _agy_sign_in_hint()):
+                        error = f"{error}. {hint}"
                     named.append(error)
                 else:
                     statuses.append(f"agy returned status={status}")

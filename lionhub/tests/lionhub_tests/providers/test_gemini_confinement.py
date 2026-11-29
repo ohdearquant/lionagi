@@ -90,6 +90,51 @@ def test_agy_keychain_gives_the_keychain_service_to_the_agy_policy_alone(monkeyp
     assert "com.apple.SecurityServer" not in other.profile()
 
 
+def _denied(argv):
+    """The paths a wrapped argv denies reading, resolved."""
+    return {os.path.realpath(v) for k, v in _params(argv).items() if k.startswith("DENY_READ_")}
+
+
+_KEYCHAIN_READS = ["~/Library/Keychains", "~/Library/Keychains/login.keychain-db", "~/Library/Mail"]
+
+
+def test_agy_keychain_leaves_the_login_keychain_folder_readable_to_agy(
+    monkeypatch, tmp_path, _home
+):
+    # /usr/bin/security reads the folder's metadata before it asks the keychain service, so a
+    # settings entry denying the folder would keep agy signed out with the service allowed.
+    block = {"agy_keychain": True, "deny_read": _KEYCHAIN_READS}
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": block})
+    work = tmp_path / "work"
+    work.mkdir()
+    denied = _denied(_confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work)))
+    folder = os.path.realpath(_home / "Library" / "Keychains")
+    assert not [p for p in denied if p == folder or p.startswith(folder + os.sep)]
+    assert os.path.realpath(_home / "Library" / "Mail") in denied
+    assert os.path.realpath(_home / ".ssh") in denied
+
+
+@pytest.mark.parametrize(
+    ("block", "profile_reads"),
+    [
+        ({"deny_read": _KEYCHAIN_READS}, []),
+        ({"agy_keychain": True}, ["~/Library/Keychains"]),
+    ],
+    ids=["setting-off", "profile-entry"],
+)
+def test_the_login_keychain_folder_stays_unreadable_where_the_setting_does_not_reach(
+    monkeypatch, tmp_path, _home, block, profile_reads
+):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": block})
+    work = tmp_path / "work"
+    work.mkdir()
+    request = GeminiCodeRequest(prompt="hi", repo=work, profile_deny_read=profile_reads)
+    denied = _denied(_confined_agy_command(AGY, request))
+    assert os.path.realpath(_home / "Library" / "Keychains") in denied
+
+
 @pytest.mark.parametrize(
     "block",
     [

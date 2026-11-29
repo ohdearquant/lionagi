@@ -202,6 +202,35 @@ async def test_a_failed_sign_in_names_no_setting_when_the_sandbox_is_not_the_cau
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("settings", "hinted"),
+    [({}, True), ({"child_sandbox": {"agy_keychain": True}}, False)],
+    ids=["keychain-off", "keychain-allowed"],
+)
+async def test_the_raised_sign_in_failure_carries_the_same_hint(monkeypatch, settings, hinted):
+    """A run reports the error the provider call raises, not the streamed chunk, so the hint
+    rides on the raised error as well, and the error stays a sign-in failure either way."""
+    from lionhub.providers.google.gemini_code import GeminiCLIEndpoint
+
+    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: settings)
+
+    async def refusal(_request):
+        yield _success_obj(status="ERROR", response="", error=_SIGN_IN_FAILED)
+
+    with patch(
+        "lionhub.providers.google.gemini_code.stream_gemini_cli_events", side_effect=refusal
+    ):
+        with pytest.raises(ProviderAuthError) as info:
+            await GeminiCLIEndpoint()._call({"request": _make_request()}, {})
+    assert info.value.retryable is False
+    text = str(info.value)
+    assert text.startswith(_SIGN_IN_FAILED)
+    assert ("`child_sandbox: {agy_keychain: true}`" in text) is hinted
+    assert "\n" not in text
+
+
+@pytest.mark.asyncio
 async def test_another_failed_status_does_not_name_the_keychain():
     chunks = await _run_chunks([_success_obj(status="ERROR", response="", error="quota exceeded")])
     errors = [c for c in chunks if c.type == "error"]

@@ -933,15 +933,19 @@ def _agy_keychain_value(block: dict) -> bool:
 
 
 def agy_keychain_allowed(settings: dict | None = None) -> bool:
-    """Whether the confined Antigravity CLI may reach the macOS keychain service.
+    """Whether the confined Antigravity CLI may reach the macOS keychain service and read the
+    login keychain folder.
 
     ``child_sandbox.agy_keychain`` in the global settings, off by default. agy keeps its
     sign-in in the login keychain and reads it through ``/usr/bin/security``, which asks the
     keychain service (``com.apple.SecurityServer``), so without the service a confined run cannot
     sign in. With it, any command agy runs can ask ``/usr/bin/security`` for any keychain item
     whose access list admits that tool, whatever the unreadable list says, since the service
-    reads the keychain file and the command does not. Every other sandbox policy stays without
-    the service.
+    reads the keychain file and the command does not. The tool reads the metadata of
+    ``~/Library/Keychains`` before it asks the service, so the gemini-cli policy also leaves that
+    folder readable, a ``deny_read`` entry of these settings that names it or a file in it
+    included; an agent profile's ``deny_read`` entry for it still holds. Every other sandbox
+    policy stays without the service and keeps the folder as the settings make it.
 
     Only the global settings block is read, as for ``enabled``: the project layer is never read,
     and an ``extends`` file or a ``profiles`` entry that carries the key is refused.
