@@ -1685,22 +1685,26 @@ class TestTheContinuationKeepsTheCallersOwnRecorder:
             def __init__(self):
                 self.seen: list = []
 
+            def __deepcopy__(self, _memo):
+                raise AssertionError("a live supervisor cannot be copied")
+
             def observe(self, spawned):
                 self.seen.append(spawned)
 
         supervisor = Supervisor()
         seen_requests: list = []
 
-        async def fake_stream(request, session, **handlers):
+        async def fake_stream(request):
             # Record the request each leg was given, then hand the recorder the
             # identity it would get from a real spawn.
             seen_requests.append(request)
             on_spawn = getattr(request, "on_spawn", None)
             if on_spawn is not None:
                 on_spawn(f"leg-{len(seen_requests)}")
-            yield cc.StreamChunk(type="system", metadata={})
+            yield {"type": "system", "session_id": "first-session"}
+            yield {"type": "result", "result": "" if len(seen_requests) == 1 else "finished"}
 
-        monkeypatch.setattr(cc, "stream_claude_code_cli", fake_stream)
+        monkeypatch.setattr(cc, "stream_cc_cli_events", fake_stream)
 
         endpoint = cc.ClaudeCodeCLIEndpoint()
         request = cc.ClaudeCodeRequest(prompt="ok", auto_finish=True, on_spawn=supervisor.observe)
