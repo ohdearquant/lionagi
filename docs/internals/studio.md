@@ -370,7 +370,8 @@ immediately before spawn, closing the window where an awaited DB call
 between `build_argv()` and this function gives a revoked
 `LIONAGI_SCHEDULER_COMMAND_ALLOWLIST` env var a scheduling point to land in.
 A command child also gets the daemon's environment without
-`LIONAGI_STATE_DB_URL`, in any letter case (`env_without_state_db_url` in
+`LIONAGI_STATE_DB_URL` or `LIONAGI_STATE_AUTO_MIGRATE`, in any letter case
+(`env_without_state_store_settings` in
 `lionagi/ln/_proc.py`). A command often runs another interpreter with its own
 lionagi, and an inherited store URL would let that build open the daemon's
 store. A migration by a newer build can leave the daemon unable to write.
@@ -383,9 +384,12 @@ Studio connection check and the MCP connection pool), the commands run through
 an agent runs through lionagi's own shell tool. A command that needs the
 daemon's store names it itself, in its argv or its own environment; an
 environment a caller hands a command explicitly (a server's configured `env`, a
-sandbox cell's `env`) is passed as given. Every `li`
-child (the other action kinds) still inherits the URL, so its run records into
-the daemon's store.
+sandbox cell's `env`) is passed as given. Managed `li` workers launched by the
+scheduler or by MCP job submission inherit both state settings so they record
+into the operator's store under the selected migration policy. When a worker
+starts an external Claude Code, Codex, Antigravity CLI (`agy`) or Pi process, that provider
+child receives neither setting, including when a provider-specific environment
+or a configured lookup supplied it.
 
 Two limits remain. A command that runs in the daemon's working directory (one
 given no `cwd` of its own) reads the `.env`, `.env.local` and `.secrets.env`

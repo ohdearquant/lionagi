@@ -22,6 +22,12 @@ from lionhub.tools.command_env import scrub_command_env
 
 TOKEN = "example-bearer-value"  # noqa: S105 — a test value, never a real credential
 _NAMES = ("LIONAGI_STUDIO_AUTH_TOKEN", "LIONAGI_REMOTE_LEGBOX_TOKEN", "lionagi_remote_other")
+_STATE_SETTINGS = (
+    "LIONAGI_STATE_DB_URL",
+    "lionagi_state_db_url",
+    "LIONAGI_STATE_AUTO_MIGRATE",
+    "LionAGI_State_Auto_Migrate",
+)
 _PRINT_ENV = (
     "import json, os, sys; "
     "names = json.loads(sys.argv[1]); "
@@ -32,7 +38,9 @@ _PRINT_ENV = (
 
 async def _child_sees(**kwargs) -> dict:
     stream = ndjson_from_cli(
-        [sys.executable, "-c", _PRINT_ENV, json.dumps([*_NAMES])], engine="codex", **kwargs
+        [sys.executable, "-c", _PRINT_ENV, json.dumps([*_NAMES, *_STATE_SETTINGS])],
+        engine="codex",
+        **kwargs,
     )
     async with contextlib.aclosing(stream):
         [line] = [obj async for obj in stream]
@@ -40,23 +48,29 @@ async def _child_sees(**kwargs) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_an_inherited_studio_credential_does_not_reach_the_child(monkeypatch):
-    for name in _NAMES:
+async def test_inherited_studio_credentials_and_state_settings_do_not_reach_the_child(monkeypatch):
+    for name in (*_NAMES, *_STATE_SETTINGS):
         monkeypatch.setenv(name, TOKEN)
     monkeypatch.setenv("LIONAGI_TEST_CONTROL", "kept")
 
     seen = await _child_sees()
 
     assert seen == {"seen": [], "control": "kept"}
+    assert all(os.environ[name] == TOKEN for name in _STATE_SETTINGS)
 
 
 @pytest.mark.asyncio
-async def test_a_studio_credential_in_a_passed_environment_does_not_reach_the_child():
-    env = {**os.environ, **dict.fromkeys(_NAMES, TOKEN), "LIONAGI_TEST_CONTROL": "kept"}
+async def test_an_explicit_provider_environment_also_excludes_server_settings():
+    env = {
+        **os.environ,
+        **dict.fromkeys((*_NAMES, *_STATE_SETTINGS), TOKEN),
+        "LIONAGI_TEST_CONTROL": "kept",
+    }
 
     seen = await _child_sees(env=env)
 
     assert seen == {"seen": [], "control": "kept"}
+    assert all(env[name] == TOKEN for name in _STATE_SETTINGS)
 
 
 def test_the_command_scrub_removes_remote_tokens():
@@ -115,6 +129,30 @@ async def _names_seen(names, **kwargs) -> list[str]:
     async with contextlib.aclosing(stream):
         [line] = [obj async for obj in stream]
     return line["seen"]
+
+
+@pytest.mark.asyncio
+async def test_state_settings_supplied_during_lookup_do_not_reach_the_provider(monkeypatch):
+    async def fill(env):
+        return {**env, **dict.fromkeys(_STATE_SETTINGS, "synthetic-marker")}, _STATE_SETTINGS
+
+    monkeypatch.setattr("lionhub.providers._cli_subprocess.fill_declared_secrets_and_names", fill)
+    seen = await _child_sees(
+        env={"LIONAGI_TEST_CONTROL": "kept"}, auth_env=frozenset(_STATE_SETTINGS)
+    )
+    assert seen == {"seen": [], "control": "kept"}
+
+
+def test_the_legacy_environment_filter_keeps_its_copy_semantics():
+    from lionagi.ln._proc import env_without_state_db_url, env_without_state_store_settings
+
+    source = {**dict.fromkeys(_STATE_SETTINGS, "marker"), "CONTROL": "kept"}
+    assert (
+        env_without_state_db_url(source)
+        == env_without_state_store_settings(source)
+        == {"CONTROL": "kept"}
+    )
+    assert all(name in source for name in _STATE_SETTINGS)
 
 
 def _set_all(monkeypatch, names) -> None:
@@ -184,7 +222,7 @@ async def test_a_claude_child_gets_its_login_and_no_other_credential(tmp_path, m
     """Launched through the Claude Code provider itself, with a stub ``claude`` on the path."""
     from lionhub.providers.anthropic import claude_code as cc
 
-    names = (*_CREDENTIALS, *_NAMES, "LIONAGI_TEST_CONTROL")
+    names = (*_CREDENTIALS, *_NAMES, *_STATE_SETTINGS, "LIONAGI_TEST_CONTROL")
     stub = tmp_path / "stub-cli"
     stub.write_text(
         f"#!{sys.executable} -I\n"
@@ -262,10 +300,19 @@ async def test_each_provider_names_its_own_login_to_the_spawn(tmp_path, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_a_withheld_value_stays_redacted_when_the_command_is_built_late(monkeypatch):
+@pytest.mark.parametrize("name", ["GH_TOKEN", "LIONAGI_STATE_DB_URL"])
+async def test_a_withheld_value_stays_redacted_when_the_command_is_built_late(monkeypatch, name):
     """A provider that renders its command against the final environment re-reads the redactor's
     values; a credential withheld from the child is still one of them."""
-    monkeypatch.setenv("GH_TOKEN", TOKEN)
+    monkeypatch.setenv(name, TOKEN)
+    if name == "LIONAGI_STATE_DB_URL":
+
+        async def fill(env):
+            return env, (name,)
+
+        monkeypatch.setattr(
+            "lionhub.providers._cli_subprocess.fill_declared_secrets_and_names", fill
+        )
     leak = f"import sys; sys.stderr.write('child saw ' + {TOKEN!r}); sys.exit(3)"
 
     stream = ndjson_from_cli(
