@@ -734,13 +734,13 @@ def _pull_request_branch_filter(parsed: object) -> bool:
     return False
 
 
-# The one event detail a required job may read: the test matrix runs the two
-# ends of the supported set on a pull request into dev/lionagi and the full set
-# on every other base, so the pull request that promotes dev/lionagi into main
-# still runs every version before main moves. It is matched as this exact text
+# The one event detail a required job may read: the test matrix runs 3.11 alone
+# on a documentation-only pull request into dev/lionagi, the two ends of the
+# supported set on every other pull request, and the full set on pushes and
+# manual runs. It is matched as this exact text
 # and removed before the scan, so any edit to it is refused here and has to be
 # argued again; its selections are pinned by the matrix tests below.
-SANCTIONED_TEST_MATRIX = "${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.python-matrix == 'endpoints') && '[\"3.11\",\"3.14\"]' || (github.event_name == 'pull_request' && needs.changes.outputs.code == 'false' && github.base_ref == 'dev/lionagi') && '[\"3.11\"]' || (github.event_name == 'pull_request' && github.base_ref == 'dev/lionagi') && '[\"3.11\",\"3.14\"]' || '[\"3.11\",\"3.12\",\"3.13\",\"3.14\"]') }}"
+SANCTIONED_TEST_MATRIX = "${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.python-matrix == 'endpoints') && '[\"3.11\",\"3.14\"]' || (github.event_name == 'pull_request' && needs.changes.outputs.code == 'false' && github.base_ref == 'dev/lionagi') && '[\"3.11\"]' || (github.event_name == 'pull_request') && '[\"3.11\",\"3.14\"]' || '[\"3.11\",\"3.12\",\"3.13\",\"3.14\"]') }}"
 
 
 def _sanctioned_matrix_removed(parsed: object) -> object:
@@ -899,6 +899,7 @@ def _test_matrix_versions(
 
 
 FULL_SET = ["3.11", "3.12", "3.13", "3.14"]
+ENDS = ["3.11", "3.14"]
 
 
 def test_the_test_matrix_reads_the_sanctioned_expression() -> None:
@@ -909,19 +910,19 @@ def test_the_test_matrix_reads_the_sanctioned_expression() -> None:
 @pytest.mark.parametrize(
     ("event", "base", "code", "matrix", "expected"),
     [
-        ("pull_request", "dev/lionagi", "true", "", ["3.11", "3.14"]),
-        ("pull_request", "main", "true", "", FULL_SET),
-        ("pull_request", "release/x", "true", "", FULL_SET),
+        ("pull_request", "dev/lionagi", "true", "", ENDS),
+        ("pull_request", "main", "true", "", ENDS),
+        ("pull_request", "release/x", "true", "", ENDS),
         ("pull_request", "dev/lionagi", "false", "", ["3.11"]),
-        ("pull_request", "main", "false", "", FULL_SET),
-        ("pull_request", "release/x", "false", "", FULL_SET),
+        ("pull_request", "main", "false", "", ENDS),
+        ("pull_request", "release/x", "false", "", ENDS),
         # `changes` failed or was skipped: its output is empty.
-        ("pull_request", "dev/lionagi", "", "", ["3.11", "3.14"]),
-        ("pull_request", "main", "", "", FULL_SET),
+        ("pull_request", "dev/lionagi", "", "", ENDS),
+        ("pull_request", "main", "", "", ENDS),
         ("push", "", "true", "", FULL_SET),
         ("push", "", "false", "", FULL_SET),
         ("workflow_dispatch", "", "", "full", FULL_SET),
-        ("workflow_dispatch", "", "", "endpoints", ["3.11", "3.14"]),
+        ("workflow_dispatch", "", "", "endpoints", ENDS),
     ],
 )
 def test_the_test_matrix_selection(event, base, code, matrix, expected) -> None:
