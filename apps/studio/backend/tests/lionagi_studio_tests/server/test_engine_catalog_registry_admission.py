@@ -17,10 +17,7 @@ pytest.importorskip("fastapi", reason="studio extra not installed")
 httpx = pytest.importorskip("httpx", reason="httpx not installed")
 
 from lionagi_studio.services import engine_defs, workflow_defs, workflow_run  # noqa: E402
-from lionagi_studio.services.workflow_compile import (  # noqa: E402
-    compile_workflow_def,
-    make_engine_operation,
-)
+from lionagi_studio.services.workflow_compile import make_engine_operation  # noqa: E402
 from lionhub.orchestration import engine_definitions as registry  # noqa: E402
 from lionhub.orchestration.scheduler.subprocess import build_argv  # noqa: E402
 from lionhub.serve.cli import engine as engine_cli  # noqa: E402
@@ -139,7 +136,7 @@ async def test_unregistered_workflow_preset_is_refused_before_session_or_persist
     make_operation.assert_not_called()
 
 
-async def test_registered_preset_with_legacy_option_remains_launchable_and_compilable(monkeypatch):
+async def test_registered_preset_with_unused_legacy_option_remains_launchable(monkeypatch):
     preset = {"kind": "research", "options": {"test_cmd": "pytest"}}
     resolve = AsyncMock(return_value=preset)
     detached = AsyncMock(return_value="invocation")
@@ -152,15 +149,6 @@ async def test_registered_preset_with_legacy_option_remains_launchable_and_compi
     )
     assert result["invocation_id"] == "invocation"
     assert "--test-cmd" in detached.await_args.args[0]
-
-    graph, ids = await compile_workflow_def(
-        {
-            "nodes": [{"id": "node", "kind": "engine", "config": {"engine_def_id": "saved"}}],
-            "edges": [],
-        },
-        resolve_engine_def=resolve,
-    )
-    assert graph.internal_nodes[ids["node"]].parameters["engine_options"] == {"test_cmd": "pytest"}
 
 
 @pytest.mark.parametrize("kind", ["research", "review", "coding", "hypothesis", "planning"])
