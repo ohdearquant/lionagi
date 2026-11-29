@@ -28,6 +28,11 @@ from lionhub.state.reasons import RunReasons
 _log = logging.getLogger("lionagi.studio.services.scheduler_state")
 
 
+def _target_generation_kwargs(generation: int | None) -> dict[str, int]:
+    """Keep generation zero fenced and omit the optional claim for legacy unfenced writes."""
+    return {} if generation is None else {"expect_target_generation": generation}
+
+
 class SchedulerStateService(Protocol):
     """Protocol satisfied by both the real DB-backed service and test mocks."""
 
@@ -243,11 +248,7 @@ class _DBSchedulerStateService:
                 guard_cursor_forward=guard_cursor_forward,
                 expect_next_fire_at=expect_next_fire_at,
                 expect_github_cursor=expect_github_cursor,
-                **(
-                    {"expect_target_generation": expect_target_generation}
-                    if expect_target_generation is not None
-                    else {}
-                ),
+                **_target_generation_kwargs(expect_target_generation),
                 audit_context=audit_context,
                 reason=reason,
                 **fields,
@@ -324,11 +325,7 @@ class _DBSchedulerStateService:
                 schedule_fields=schedule_fields,
                 expect_next_fire_at=expect_next_fire_at,
                 expect_github_cursor=expect_github_cursor,
-                **(
-                    {"expect_target_generation": expect_target_generation}
-                    if expect_target_generation is not None
-                    else {}
-                ),
+                **_target_generation_kwargs(expect_target_generation),
                 audit_context=audit_context,
                 reason=reason,
             )
@@ -350,7 +347,7 @@ class _DBSchedulerStateService:
                 schedule_fields=schedule_fields,
                 expect_next_fire_at=expect_next_fire_at,
                 expect_github_cursor=expect_github_cursor,
-                expect_target_generation=expect_target_generation,
+                **_target_generation_kwargs(expect_target_generation),
                 seed_chain_decision=True,
             )
 
