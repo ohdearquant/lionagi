@@ -18,7 +18,7 @@ from lionhub.orchestration.runs import _make_message_handler
 from lionhub.state.compat import StateCompatibilityRefused
 from lionhub.state.db import StateDB
 
-from .test_compatibility_owner_ops import (
+from ._managed_store import (
     OWNER,
     _execute,
     _managed_store,

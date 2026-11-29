@@ -116,6 +116,12 @@ async for msg in branch.run("Refactor this function:", chat_model=claude_model):
 `Branch.operate()` detects `is_cli=True` and routes to `run_and_collect` instead of `communicate`.
 See [operations.md](../api/operations.md#middle-protocol) for routing details.
 
+Claude Code's buffered endpoint calls accept `auto_finish=True`. When the CLI reports a
+successful empty text result and identifies its saved session, the endpoint resumes that
+session once to ask for the final answer. With the default `False`, the empty result is
+returned immediately. Cancellation, a terminal error, and a stream ending without a result
+all end the call. A session with persistence disabled or without a reported ID cannot resume.
+
 ## Search and scraping providers
 
 These providers integrate as callable tools via `branch.connect()` — not as chat models.

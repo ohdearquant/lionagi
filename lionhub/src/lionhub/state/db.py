@@ -21,7 +21,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -219,10 +219,10 @@ _IMPORTED_ROLE_LABEL_BACKFILL_KEY = "migration.imported_role_label_backfill"
 _SESSION_ENDED_AT_BACKFILL_KEY = "migration.session_ended_at_backfill"
 _TERMINAL_ELIGIBILITY_BACKFILL_KEY = "migration.terminal_delivery_eligibility"
 _SESSION_ENDED_AT_BACKFILL_BATCH_SIZE = 500
-_SESSION_ENDED_AT_BACKFILL_FILTER = (
-    "ended_at IS NULL AND status IN "
-    "('completed','completed_empty','failed','timed_out','aborted','cancelled')"
+_SESSION_TERMINAL_FILTER = (
+    "status IN ('completed','completed_empty','failed','timed_out','aborted','cancelled')"
 )
+_SESSION_ENDED_AT_BACKFILL_FILTER = f"ended_at IS NULL AND {_SESSION_TERMINAL_FILTER}"
 # The ``schema_meta.version`` values a lionagi release writes: a whole number, no sign or padding.
 _RECORDED_VERSION = re.compile(r"[1-9][0-9]*")
 # The Studio Operator store keeps its tables in the StateDB file and creates them itself, so they can
@@ -317,6 +317,8 @@ TERMINAL_RUN_STATUSES: tuple[str, ...] = ("completed", "failed", "cancelled", "t
 EXECUTED_RUN_STATUSES: tuple[str, ...] = ("running", *TERMINAL_RUN_STATUSES)
 
 _VALID_STATUS_SOURCES: frozenset[str] = frozenset({"executor", "agent", "admin", "system"})
+
+_insert_message_operation = _operation("insert_message")
 
 _MESSAGE_UPSERT_FIELDS = (
     "node_metadata",
@@ -866,6 +868,9 @@ class _StoreRows(NamedTuple):
     # Every table in a SQLite store; None for a server database, which holds other applications'
     # tables beside lionagi's.
     tables: frozenset[str] | None
+    # An otherwise admissible SQLite store without schema_meta still needs an explicit migration
+    # when a terminal session lacks an end time.
+    unversioned_repair_pending: bool = False
 
     @property
     def lineage(self) -> Any:
@@ -890,7 +895,21 @@ def _sqlite_store_rows(
             return _StoreRows(None, None)
     names = frozenset(row[0] for row in execute(_SQLITE_TABLE_NAMES))
     if "schema_meta" not in names:
-        return _StoreRows(None, names)
+        pending = False
+        if "sessions" in names and names <= _LIONAGI_TABLES:
+            columns = {
+                row[0] for row in execute("SELECT lower(name) FROM pragma_table_info('sessions')")
+            }
+            # Reconciliation adds either missing column with a NULL default: no status is
+            # terminal, and every terminal row without an ended_at column needs repair.
+            if "status" in columns:
+                predicate = (
+                    _SESSION_ENDED_AT_BACKFILL_FILTER
+                    if "ended_at" in columns
+                    else _SESSION_TERMINAL_FILTER
+                )
+                pending = bool(execute(f"SELECT 1 FROM sessions WHERE {predicate} LIMIT 1"))  # noqa: S608
+        return _StoreRows(None, names, pending)
     if not {"key", "value"} <= {row[0] for row in execute(_SQLITE_SCHEMA_META_COLUMNS)}:
         return _StoreRows(None, names)
     return _StoreRows(dict(execute(_SCHEMA_META_GUARD_ROWS)), names)
@@ -1868,7 +1887,7 @@ class StateDB:
         Return the recognized version after admission, or None if there is no schema metadata.
         """
         where = self._store_named_for_an_operator()
-        meta, tables = store
+        meta, tables = store.meta, store.tables
         if meta is None:
             if tables is None:
                 return
@@ -1880,6 +1899,8 @@ class StateDB:
                 )
             foreign = sorted(tables - _LIONAGI_TABLES)
             if not foreign:
+                if store.unversioned_repair_pending and not self._migration_allowed:
+                    self._raise_end_time_migration_required()
                 return
             raise UnrecognizedStoreError(
                 f"{where} has no schema_meta table and holds tables lionagi never creates "
@@ -2362,10 +2383,9 @@ class StateDB:
                 # duration_ms is cleared by the same write that sets the bit. A legacy row can carry
                 # a duration from an older writer, and keeping it beside an approximate end asserts
                 # a measured length for an end nobody measured.
-                "UPDATE sessions SET ended_at = :ended_at, "
+                "UPDATE sessions SET ended_at = :ended_at, "  # noqa: S608
                 "ended_at_is_approximate = 1, duration_ms = NULL "
-                "WHERE id = :id AND ended_at IS NULL AND status IN "
-                "('completed','completed_empty','failed','timed_out','aborted','cancelled')"
+                f"WHERE id = :id AND {_SESSION_ENDED_AT_BACKFILL_FILTER}"
             ),
             repairs,
         )
@@ -2937,7 +2957,7 @@ class StateDB:
                 "rows"
             )
 
-    @_operation("insert_message")
+    @_insert_message_operation
     async def insert_message(self, msg: dict[str, Any]) -> None:
         self._validate_message(msg)
 
@@ -2946,24 +2966,30 @@ class StateDB:
         async with self._tx() as conn:
             await self._insert_message_in_tx(conn, msg)
 
-    async def get_message(self, message_id: str) -> dict[str, Any] | None:
+    async def _read_row(self, sql: str, params: dict[str, Any]) -> dict[str, Any] | None:
         async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text(
-                            """SELECT m.*, mt.lion_class AS lion_class_str
+            row = (await conn.execute(text(sql), params)).mappings().first()
+        return self._row_to_dict(row) if row else None
+
+    async def _read_rows(
+        self,
+        sql: str,
+        params: dict[str, Any] | None = None,
+        *,
+        connection: AsyncConnection | None = None,
+    ) -> list[dict[str, Any]]:
+        async with self._read_connection(connection) as conn:
+            rows = (await conn.execute(text(sql), params)).mappings().all()
+        return [self._row_to_dict(row) for row in rows]
+
+    async def get_message(self, message_id: str) -> dict[str, Any] | None:
+        return await self._read_row(
+            """SELECT m.*, mt.lion_class AS lion_class_str
                            FROM messages m
                            LEFT JOIN message_types mt ON m.lion_class = mt.type_id
-                           WHERE m.id = :id"""
-                        ),
-                        {"id": message_id},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return self._row_to_dict(row) if row else None
+                           WHERE m.id = :id""",
+            {"id": message_id},
+        )
 
     async def get_messages(self, message_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
         """Read many messages in one query per 500 ids, keyed by id; absent ids are missing.
@@ -3183,7 +3209,7 @@ class StateDB:
         self,
         msgs: Sequence[dict[str, Any]],
         *,
-        progression_ids: Sequence[str] = (),
+        progression_ids: Iterable[str] = (),
         session_id: str | None = None,
         activity_at: float | None = None,
     ) -> None:
@@ -3199,18 +3225,18 @@ class StateDB:
         statement one id at a time. New message IDs are validated before opening the
         transaction. ``session_id`` moves that session's activity clock in the same transaction.
         """
-        for msg in msgs:
-            self._validate_message(msg)
-            if progression_ids:
-                for progression_id in progression_ids:
-                    self.validate_progression_message_id(progression_id, msg["id"])
         if not msgs:
             return
+        targets = tuple(progression_ids)
+        for msg in msgs:
+            self._validate_message(msg)
+            if targets:
+                self.validate_progression_message_id(targets[0], msg["id"])
         message_ids = [msg["id"] for msg in msgs]
         async with self._tx() as conn:
             for msg in msgs:
                 await self._insert_message_in_tx(conn, msg)
-            for progression_id in progression_ids:
+            for progression_id in targets:
                 await self._extend_progression_in_tx(conn, progression_id, message_ids)
             if session_id is not None:
                 await self._touch_session_activity_in_tx(conn, session_id, at=activity_at)
@@ -3785,68 +3811,27 @@ class StateDB:
                 return bool(result.rowcount)
 
     async def get_session(self, session_id: str) -> dict[str, Any] | None:
-        async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM sessions WHERE id = :id"),
-                        {"id": session_id},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return self._row_to_dict(row) if row else None
+        return await self._read_row("SELECT * FROM sessions WHERE id = :id", {"id": session_id})
 
     async def get_sessions_for_run(self, run_id: str) -> list[dict[str, Any]]:
         """Every session recorded against CLI run *run_id*, oldest first."""
-        async with self._read() as conn:
-            rows = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT * FROM sessions WHERE run_id = :run_id "
-                            "ORDER BY created_at ASC, id ASC"
-                        ),
-                        {"run_id": run_id},
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [self._row_to_dict(row) for row in rows]
+        return await self._read_rows(
+            "SELECT * FROM sessions WHERE run_id = :run_id ORDER BY created_at ASC, id ASC",
+            {"run_id": run_id},
+        )
 
     async def get_session_by_cc_id(self, cc_session_id: str) -> dict[str, Any] | None:
-        async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM sessions WHERE cc_session_id = :cc_session_id LIMIT 1"),
-                        {"cc_session_id": cc_session_id},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return self._row_to_dict(row) if row else None
+        return await self._read_row(
+            "SELECT * FROM sessions WHERE cc_session_id = :cc_session_id LIMIT 1",
+            {"cc_session_id": cc_session_id},
+        )
 
     async def sessions_by_source_kind(self, source_kind: str) -> list[dict[str, Any]]:
         """Minimal rows (id, node_metadata) for one source_kind, for importer sweeps."""
-        async with self._read() as conn:
-            rows = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT id, node_metadata FROM sessions "
-                            "WHERE source_kind = :source_kind"
-                        ),
-                        {"source_kind": source_kind},
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [self._row_to_dict(row) for row in rows]
+        return await self._read_rows(
+            "SELECT id, node_metadata FROM sessions WHERE source_kind = :source_kind",
+            {"source_kind": source_kind},
+        )
 
     async def delete_imported_session(self, session_id: str, *, require_source_kind: str) -> bool:
         """Delete a mirror-imported session and all the mirror wrote for it."""
@@ -5190,9 +5175,7 @@ class StateDB:
         query += " ORDER BY updated_at DESC LIMIT :limit OFFSET :offset"
         params["limit"] = limit
         params["offset"] = offset
-        async with self._read() as conn:
-            rows = (await conn.execute(text(query), params)).mappings().all()
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(query, params)
 
     async def count_sessions(self, *, status: str | None = None) -> int:
         if status:
@@ -5585,32 +5568,10 @@ class StateDB:
         return stmt, params
 
     async def get_schedule(self, schedule_id: str) -> dict[str, Any] | None:
-        async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM schedules WHERE id = :id"),
-                        {"id": schedule_id},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return self._row_to_dict(row) if row else None
+        return await self._read_row("SELECT * FROM schedules WHERE id = :id", {"id": schedule_id})
 
     async def get_schedule_by_name(self, name: str) -> dict[str, Any] | None:
-        async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM schedules WHERE name = :name"),
-                        {"name": name},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return self._row_to_dict(row) if row else None
+        return await self._read_row("SELECT * FROM schedules WHERE name = :name", {"name": name})
 
     async def get_schedule_history(
         self, schedule_id: str, *, limit: int = 100, offset: int = 0
@@ -5653,18 +5614,9 @@ class StateDB:
         return {"available": True, "events": events}
 
     async def list_schedules_by_owner_key(self, owner_key: str) -> list[dict[str, Any]]:
-        async with self._read() as conn:
-            rows = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM schedules WHERE owner_key = :owner_key"),
-                        {"owner_key": owner_key},
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(
+            "SELECT * FROM schedules WHERE owner_key = :owner_key", {"owner_key": owner_key}
+        )
 
     async def apply_schedule_set(
         self,
@@ -5843,9 +5795,7 @@ class StateDB:
             query += " LIMIT :limit OFFSET :offset"
             params["limit"] = limit
             params["offset"] = offset
-        async with self._read() as conn:
-            rows = (await conn.execute(text(query), params)).mappings().all()
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(query, params)
 
     # Fields update_schedule(), and create_schedule_run_and_advance()'s folded-in schedule update,
     # may write. A single choke point so the two write paths cannot drift on what is allowed.
@@ -6424,9 +6374,7 @@ class StateDB:
         query += " ORDER BY fired_at DESC, id DESC LIMIT :limit OFFSET :offset"
         params["limit"] = limit
         params["offset"] = offset
-        async with self._read() as conn:
-            rows = (await conn.execute(text(query), params)).mappings().all()
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(query, params)
 
     async def count_schedule_runs(
         self,
@@ -6775,86 +6723,35 @@ class StateDB:
 
     async def list_undispatched_schedule_runs(self) -> list[dict[str, Any]]:
         """Occurrence rows that committed but whose external process launch was never confirmed."""
-        async with self._read() as conn:
-            rows = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT * FROM schedule_runs WHERE status = 'running' "
-                            "AND dispatched_at IS NULL AND schedule_id IS NOT NULL"
-                        )
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(
+            "SELECT * FROM schedule_runs WHERE status = 'running' "
+            "AND dispatched_at IS NULL AND schedule_id IS NOT NULL"
+        )
 
     async def list_dispatched_running_schedule_runs(self) -> list[dict[str, Any]]:
         """Occurrence rows dispatched but never terminal; candidates, not a liveness verdict."""
-        async with self._read() as conn:
-            rows = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT * FROM schedule_runs WHERE status = 'running' "
-                            "AND dispatched_at IS NOT NULL AND schedule_id IS NOT NULL "
-                            "AND invocation_id IS NOT NULL"
-                        )
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(
+            "SELECT * FROM schedule_runs WHERE status = 'running' "
+            "AND dispatched_at IS NOT NULL AND schedule_id IS NOT NULL "
+            "AND invocation_id IS NOT NULL"
+        )
 
     async def get_schedule_run(self, run_id: str) -> dict[str, Any] | None:
-        async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM schedule_runs WHERE id = :id"),
-                        {"id": run_id},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return self._row_to_dict(row) if row else None
+        return await self._read_row("SELECT * FROM schedule_runs WHERE id = :id", {"id": run_id})
 
     async def get_schedule_run_by_invocation(self, invocation_id: str) -> dict[str, Any] | None:
         """Look up the schedule_run that fired a given invocation."""
-        async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT * FROM schedule_runs WHERE invocation_id = :invocation_id "
-                            "ORDER BY COALESCE(created_at, 0) DESC, id DESC LIMIT 1"
-                        ),
-                        {"invocation_id": invocation_id},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return self._row_to_dict(row) if row else None
+        return await self._read_row(
+            "SELECT * FROM schedule_runs WHERE invocation_id = :invocation_id "
+            "ORDER BY COALESCE(created_at, 0) DESC, id DESC LIMIT 1",
+            {"invocation_id": invocation_id},
+        )
 
     async def list_running_schedule_runs(self, schedule_id: str) -> list[dict[str, Any]]:
-        async with self._read() as conn:
-            rows = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT * FROM schedule_runs WHERE schedule_id = :sid AND status = 'running'"
-                        ),
-                        {"sid": schedule_id},
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(
+            "SELECT * FROM schedule_runs WHERE schedule_id = :sid AND status = 'running'",
+            {"sid": schedule_id},
+        )
 
     # Invocations
 
@@ -6953,18 +6850,9 @@ class StateDB:
                 await conn.execute(stmt, params)
 
     async def get_invocation(self, invocation_id: str) -> dict[str, Any] | None:
-        async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM invocations WHERE id = :id"),
-                        {"id": invocation_id},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return self._row_to_dict(row) if row else None
+        return await self._read_row(
+            "SELECT * FROM invocations WHERE id = :id", {"id": invocation_id}
+        )
 
     async def list_invocations(
         self,
@@ -7029,9 +6917,7 @@ class StateDB:
         query += " ORDER BY inv.updated_at DESC LIMIT :limit OFFSET :offset"
         params["limit"] = limit
         params["offset"] = offset
-        async with self._read_connection(connection) as conn:
-            rows = (await conn.execute(text(query), params)).mappings().all()
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(query, params, connection=connection)
 
     async def list_running_invocations_for_reaping(
         self,
@@ -7069,9 +6955,7 @@ class StateDB:
             params["after_id"] = after_id
         query += " ORDER BY inv.started_at ASC, inv.id ASC LIMIT :limit"
 
-        async with self._read() as conn:
-            rows = (await conn.execute(text(query), params)).mappings().all()
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(query, params)
 
     async def count_invocations(
         self,
@@ -7101,20 +6985,10 @@ class StateDB:
         return row["n"]
 
     async def list_sessions_for_invocation(self, invocation_id: str) -> list[dict[str, Any]]:
-        async with self._read() as conn:
-            rows = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT * FROM sessions WHERE invocation_id = :id ORDER BY created_at ASC"
-                        ),
-                        {"id": invocation_id},
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(
+            "SELECT * FROM sessions WHERE invocation_id = :id ORDER BY created_at ASC",
+            {"id": invocation_id},
+        )
 
     async def list_sessions_for_invocations(
         self,
@@ -7214,50 +7088,19 @@ class StateDB:
         return row["id"]
 
     async def list_artifacts_for_invocation(self, invocation_id: str) -> list[dict[str, Any]]:
-        async with self._read() as conn:
-            rows = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT * FROM artifacts WHERE invocation_id = :id ORDER BY created_at ASC"
-                        ),
-                        {"id": invocation_id},
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(
+            "SELECT * FROM artifacts WHERE invocation_id = :id ORDER BY created_at ASC",
+            {"id": invocation_id},
+        )
 
     async def list_artifacts_for_session(self, session_id: str) -> list[dict[str, Any]]:
-        async with self._read() as conn:
-            rows = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT * FROM artifacts WHERE session_id = :id ORDER BY created_at ASC"
-                        ),
-                        {"id": session_id},
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(
+            "SELECT * FROM artifacts WHERE session_id = :id ORDER BY created_at ASC",
+            {"id": session_id},
+        )
 
     async def get_artifact(self, artifact_id: str) -> dict[str, Any] | None:
-        async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM artifacts WHERE id = :id"),
-                        {"id": artifact_id},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return self._row_to_dict(row) if row else None
+        return await self._read_row("SELECT * FROM artifacts WHERE id = :id", {"id": artifact_id})
 
     # Admin events
 
@@ -7313,9 +7156,7 @@ class StateDB:
             query += " WHERE " + " AND ".join(conds)
         query += " ORDER BY created_at DESC LIMIT :limit"
         params["limit"] = limit
-        async with self._read() as conn:
-            rows = (await conn.execute(text(query), params)).mappings().all()
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(query, params)
 
     # Branches
 
@@ -7370,18 +7211,7 @@ class StateDB:
         )
 
     async def get_branch(self, branch_id: str) -> dict[str, Any] | None:
-        async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM branches WHERE id = :id"),
-                        {"id": branch_id},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return self._row_to_dict(row) if row else None
+        return await self._read_row("SELECT * FROM branches WHERE id = :id", {"id": branch_id})
 
     @_operation("update_branch")
     async def update_branch(self, branch_id: str, **fields: Any) -> None:
@@ -7508,18 +7338,9 @@ class StateDB:
         return row["progression_id"]
 
     async def list_branches(self, session_id: str) -> list[dict[str, Any]]:
-        async with self._read() as conn:
-            rows = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM branches WHERE session_id = :id ORDER BY created_at"),
-                        {"id": session_id},
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(
+            "SELECT * FROM branches WHERE session_id = :id ORDER BY created_at", {"id": session_id}
+        )
 
     async def get_branch_messages(self, branch_id: str) -> list[dict[str, Any]]:
         branch = await self.get_branch(branch_id)
@@ -7586,56 +7407,18 @@ class StateDB:
                 )
 
     async def get_show(self, show_id: str) -> dict[str, Any] | None:
-        async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM shows WHERE id = :id"),
-                        {"id": show_id},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return self._row_to_dict(row) if row else None
+        return await self._read_row("SELECT * FROM shows WHERE id = :id", {"id": show_id})
 
     async def get_show_by_topic(self, topic: str) -> dict[str, Any] | None:
-        async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM shows WHERE topic = :topic"),
-                        {"topic": topic},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return self._row_to_dict(row) if row else None
+        return await self._read_row("SELECT * FROM shows WHERE topic = :topic", {"topic": topic})
 
     async def list_shows(self, *, status: str | None = None) -> list[dict[str, Any]]:
         if status:
-            async with self._read() as conn:
-                rows = (
-                    (
-                        await conn.execute(
-                            text(
-                                "SELECT * FROM shows WHERE status = :status ORDER BY updated_at DESC"
-                            ),
-                            {"status": status},
-                        )
-                    )
-                    .mappings()
-                    .all()
-                )
-        else:
-            async with self._read() as conn:
-                rows = (
-                    (await conn.execute(text("SELECT * FROM shows ORDER BY updated_at DESC")))
-                    .mappings()
-                    .all()
-                )
-        return [self._row_to_dict(r) for r in rows]
+            return await self._read_rows(
+                "SELECT * FROM shows WHERE status = :status ORDER BY updated_at DESC",
+                {"status": status},
+            )
+        return await self._read_rows("SELECT * FROM shows ORDER BY updated_at DESC")
 
     async def update_show(
         self,
@@ -7740,34 +7523,13 @@ class StateDB:
                 )
 
     async def get_play(self, play_id: str) -> dict[str, Any] | None:
-        async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM plays WHERE id = :id"),
-                        {"id": play_id},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return self._row_to_dict(row) if row else None
+        return await self._read_row("SELECT * FROM plays WHERE id = :id", {"id": play_id})
 
     async def list_plays(self, show_id: str) -> list[dict[str, Any]]:
-        async with self._read() as conn:
-            rows = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT * FROM plays WHERE show_id = :id ORDER BY sort_order, created_at"
-                        ),
-                        {"id": show_id},
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [self._row_to_dict(r) for r in rows]
+        return await self._read_rows(
+            "SELECT * FROM plays WHERE show_id = :id ORDER BY sort_order, created_at",
+            {"id": show_id},
+        )
 
     async def update_play(
         self,

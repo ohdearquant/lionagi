@@ -42,8 +42,11 @@ Decision:
   loopback stand-in for the model API, so that request is readable
   (`lionhub/src/lionhub/providers/anthropic/claude_read_probe.py`, module docstring;
   `lionhub/src/lionhub/providers/openai/codex_sandbox_probe.py`, module docstring).
-  - claude_code: `--tools ""`, `--strict-mcp-config`, `--mcp-config` naming the host-written file
-    of D3, and `--allowed-tools mcp__<server>`. A probe writes a record to
+  - claude_code: `--settings '{"env":{"ENABLE_TOOL_SEARCH":"false"}}'`, `--tools ""`,
+    `--strict-mcp-config`, `--mcp-config` naming the host-written file of D3, and
+    `--allowed-tools mcp__<server>` (`claude_tools_probe.tools_off_flags`). With tool search on,
+    Claude Code offers a placeholder for the tools it would load later even under `--tools ""`, so
+    the launch owns `--settings` and refuses a second one. A probe writes a record to
     `LIONAGI_HOME/claude-tools-probes`, keyed by the binary's resolved path, version and bytes. Its
     arms:
     1. every model request in the run, the first and each later one, offers exactly the stand-in
@@ -59,14 +62,30 @@ Decision:
     holds the same tool flags as the launch. As a second check, the host ends a leg whose stream's
     init event lists a tool outside `mcp__<server>__`. That event is the CLI's own report, so it
     never stands in for the record.
+
+    Measured on Claude Code 2.1.332 with these flags: both model requests of the run offered
+    `mcp__probe__ping` and nothing else, and the same run without `--tools ""` offered `Bash` and
+    the other built-in tools. Every arm passes.
   - codex: refused until a record with the same four arms passes. The stand-in reads codex's
-    Responses `tools` array, so the record is taken the same way. Which codex settings, if any,
-    remove its shell, patch and web search tools from that array is measured and recorded in this
-    amendment before it is accepted. Until a record passes, the refusal reads "no measured switch
-    turns this provider's native tools off".
+    Responses `tools` array, so the record is taken the same way
+    (`lionhub/src/lionhub/providers/openai/codex_tools_probe.py`). Measured on codex 0.162.1,
+    each candidate under `--strict-config` after the contained launch's MCP flags:
+    - `-c mcp_servers.<server>.tools.<tool>.approval_mode="approve"`: read, and the one server
+      connects and answers its call;
+    - `-c mcp_servers.<server>.default_tools_approval_mode="approve"`: the same;
+    - the first with `--disable collaboration_modes`: the same.
+
+    Every run kept the ambient servers out, and every run still offered four tools of codex's own
+    beside the server's: `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource`
+    and `request_user_input`. No setting found removes them, so no record passes and codex stays
+    refused, with the refusal "no measured switch turns this provider's native tools off". The
+    approval key is needed in any case: under approval policy `never`, codex refuses every MCP
+    tool call its configuration does not approve.
   - gemini-cli: refused. lionagi passes the CLI no tool switch
     (`lionhub/src/lionhub/providers/google/gemini_code.py`, `GeminiCodeRequest._cmd_args`) and has
     no stand-in for its service, so nothing on the host can show which tools it offers its model.
+    The Antigravity CLI 1.5.19 also keeps its sign-in in the macOS keychain, which the child
+    sandbox denies, so under the sandbox it cannot sign in.
 
   Open: under these rules a caller whose leg profile runs on codex or gemini-cli can launch no leg
   at all, since none runs on the caller's machine either. That narrows the usual verbs for those

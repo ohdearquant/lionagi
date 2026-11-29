@@ -541,6 +541,7 @@ export type OperatorErrorCode =
   | "stale_context"
   | "rate_limited"
   | "model_failure"
+  | "store_refused"
   | "provider_unavailable"
   | "service_failure"
   | "service_restarted"

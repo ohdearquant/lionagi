@@ -13,8 +13,10 @@ from tests._shared_conftest import (  # noqa: F401
     mock_streaming_response,
     mock_sync_response,
     mod_paths,
+    offline_cli_teardown,
     openai_endpoint_config,
     plugin_home,
+    reject_next_cli_task,
     write_plugin,
 )
 

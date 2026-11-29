@@ -95,7 +95,11 @@ if "lionagi._paths" in sys.modules:
         "LIONAGI_HOME; the run directory used by this session is not isolated."
     )
 
+import asyncio
 import json
+import signal
+import socket
+import subprocess
 import types
 
 import pytest
@@ -437,3 +441,50 @@ def mock_streaming_response():
                 yield chunk
 
     return MockStreamingResponse()
+
+
+@pytest.fixture
+def offline_cli_teardown(monkeypatch):
+    """Block process creation, signals and network calls in opted-in teardown tests."""
+
+    def forbid(*_args, **_kwargs):
+        raise AssertionError("real subprocess, signal or network operation in an offline CLI test")
+
+    for target, names in (
+        (subprocess, ("Popen", "run", "call", "check_call", "check_output")),
+        (asyncio, ("create_subprocess_exec", "create_subprocess_shell")),
+        (socket.socket, ("connect", "connect_ex", "sendto")),
+        (socket, ("create_connection",)),
+    ):
+        for name in names:
+            monkeypatch.setattr(target, name, forbid)
+    for name in ("kill", "killpg", "getpgid", "system"):
+        monkeypatch.setattr(os, name, forbid, raising=False)
+    for name in ("pthread_kill", "raise_signal"):
+        if hasattr(signal, name):
+            monkeypatch.setattr(signal, name, forbid)
+
+
+@pytest.fixture
+def reject_next_cli_task(request):
+    """Fail one task creation on the running loop and restore its previous task factory."""
+
+    def install(error):
+        loop = asyncio.get_running_loop()
+        previous = loop.get_task_factory()
+        rejected = []
+
+        def reject(_loop, coro, **_kwargs):
+            loop.set_task_factory(previous)
+            rejected.append(coro)
+            raise error
+
+        def restore():
+            if loop.get_task_factory() is reject:
+                loop.set_task_factory(previous)
+
+        loop.set_task_factory(reject)
+        request.addfinalizer(restore)
+        return rejected
+
+    return install

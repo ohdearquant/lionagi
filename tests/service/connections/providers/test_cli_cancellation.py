@@ -251,49 +251,24 @@ class TestCancellationSkipsAutoFinish:
             assert stream_call_count == 1, "Task.cancel() must not trigger auto_finish"
 
     @pytest.mark.asyncio
-    async def test_normal_completion_still_triggers_auto_finish(self):
-        from lionhub.providers.anthropic.claude_code import (
-            ClaudeCodeCLIEndpoint,
-            ClaudeSession,
-        )
+    async def test_cancellation_after_an_empty_result_skips_auto_finish(self, monkeypatch):
+        from lionhub.providers.anthropic import claude_code
 
-        stream_call_count = 0
-        mock_session = MagicMock(spec=ClaudeSession)
-        mock_session.session_id = "test"
-        mock_session.chunks = []
-        mock_session.result = "done"
+        legs = []
 
-        async def normal_stream(*args, **kwargs):
-            nonlocal stream_call_count
-            stream_call_count += 1
-            if stream_call_count == 1:
-                # First call: partial result (not a ClaudeSession)
-                yield MagicMock(text="partial response")
-            else:
-                # Second call (auto_finish): return session
-                yield mock_session
+        async def cancelled(request):
+            legs.append(request)
+            yield {"type": "system", "session_id": "first-session"}
+            yield {"type": "result", "result": ""}
+            raise asyncio.CancelledError()
 
-        with patch(
-            "lionhub.providers.anthropic.claude_code.stream_claude_code_cli",
-            side_effect=normal_stream,
-        ):
-            endpoint = ClaudeCodeCLIEndpoint()
-
-            mock_request = MagicMock()
-            mock_request.auto_finish = True
-            mock_request.cli_include_summary = False
-            mock_request.model_copy = MagicMock(
-                return_value=MagicMock(
-                    prompt="finish",
-                    max_turns=1,
-                    continue_conversation=True,
-                )
+        monkeypatch.setattr(claude_code, "stream_cc_cli_events", cancelled)
+        request = claude_code.ClaudeCodeRequest(prompt="hello", auto_finish=True)
+        with pytest.raises(asyncio.CancelledError):
+            await claude_code.ClaudeCodeCLIEndpoint().call(
+                {"request": request}, skip_payload_creation=True
             )
-
-            result = await endpoint._call({"request": mock_request}, {})
-
-            # auto_finish SHOULD trigger normally
-            assert stream_call_count == 2, "auto_finish should fire on normal completion"
+        assert legs == [request]
 
 
 class TestNdjsonCleanupPropagation:

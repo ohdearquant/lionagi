@@ -21,14 +21,20 @@ from lionhub.providers import _cli_subprocess as cs
 
 _GRACE = 1.0
 
+# Teardown sends SIGTERM to the group and then to the leader itself. The
+# leader exits through os._exit: interpreter shutdown restores SIGTERM's
+# default action, so a second SIGTERM landing during shutdown would end the
+# leader by signal instead of with the status this test reads.
 _LEADER = """
+import os
 import signal
 import subprocess
 import sys
 
 signal.signal(signal.SIGTERM, lambda *_: None)
-with subprocess.Popen([sys.executable, "-c", *sys.argv[1:]]) as descendant:
-    descendant.wait()
+descendant = subprocess.Popen([sys.executable, "-c", *sys.argv[1:]])
+descendant.wait()
+os._exit(0)
 """
 
 _DESCENDANT = """

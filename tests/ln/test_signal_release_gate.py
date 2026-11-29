@@ -7,30 +7,13 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
-import socket
-import subprocess
 import threading
 
 import pytest
 
 from lionagi.ln import _proc
 
-
-def _forbid(*_args, **_kwargs):
-    raise AssertionError("test forbids real subprocesses, OS signals, and networking")
-
-
-@pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    for name in ("Popen", "run", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, _forbid)
-    for name in ("create_subprocess_exec", "create_subprocess_shell"):
-        monkeypatch.setattr(asyncio, name, _forbid)
-    for name in ("kill", "killpg", "system"):
-        monkeypatch.setattr(os, name, _forbid, raising=False)
-    for name in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, name, _forbid)
-    monkeypatch.setattr(socket, "create_connection", _forbid)
+pytestmark = pytest.mark.usefixtures("offline_cli_teardown")
 
 
 class ReleaseAfter(_proc.SignalGate):
