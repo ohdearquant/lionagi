@@ -1495,77 +1495,77 @@ def test_dynamic_getattr_executor_construction_is_discovered_by_ast_scan(tmp_pat
     )
 
 
-def test_rebound_alias_is_not_misreported_as_executor_construction(tmp_path):
-    """A name that once aliased the executor but was rebound to something
-    else must not be reported as an executor construction: the call resolves
-    to the later binding, and flagging it would let the parity gate block a
-    legitimate module over a name it no longer holds."""
-    benign = tmp_path / "rebound_alias.py"
-    benign.write_text(
-        "from lionagi.operations.flow import DependencyAwareExecutor\n\n\n"
-        "class LocalRunner:\n"
-        "    async def execute(self):\n"
-        "        return None\n\n\n"
-        "GraphRunner = DependencyAwareExecutor\n"
-        "GraphRunner = LocalRunner\n\n\n"
-        "class OrdinaryCaller:\n"
-        "    async def run(self):\n"
-        "        return await GraphRunner().execute()\n"
-    )
+_IMPORTLIB_EXECUTOR_CALL = (
+    '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
+    '"DependencyAwareExecutor")(session, graph).execute()\n'
+)
+_DOTTED_EXECUTOR_CALL = (
+    '    return await getattr(lionagi.operations.flow, "DependencyAwareExecutor")(\n'
+    "        session, graph\n"
+    "    ).execute()\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("filename", "qualname", "source"),
+    [
+        pytest.param(
+            "rebound_alias.py",
+            "OrdinaryCaller.run",
+            "from lionagi.operations.flow import DependencyAwareExecutor\n\n\n"
+            "class LocalRunner:\n"
+            "    async def execute(self):\n"
+            "        return None\n\n\n"
+            "GraphRunner = DependencyAwareExecutor\n"
+            "GraphRunner = LocalRunner\n\n\n"
+            "class OrdinaryCaller:\n"
+            "    async def run(self):\n"
+            "        return await GraphRunner().execute()\n",
+            id="test_rebound_alias_is_not_misreported_as_executor_construction",
+        ),
+        pytest.param(
+            "plugin_getattr.py",
+            "PluginHost.run",
+            "class PluginHost:\n"
+            "    async def run(self, plugin, session, graph):\n"
+            '        runner = getattr(plugin, "DependencyAwareExecutor")\n'
+            "        await runner(session, graph).execute()\n"
+            '        return await getattr(plugin, "DependencyAwareExecutor")(session, graph).execute()\n',
+            id="test_getattr_on_arbitrary_object_is_not_misreported_as_executor_construction",
+        ),
+        pytest.param(
+            "shadowed_root.py",
+            "run",
+            "lionagi = plugin\nasync def run(session, graph):\n" + _DOTTED_EXECUTOR_CALL,
+            id="test_shadowed_lionagi_name_dotted_getattr_is_not_misreported",
+        ),
+        pytest.param(
+            "aliased_non_flow.py",
+            "run",
+            "import lionagi as SDK\n\n\n"
+            "async def run(session, graph):\n"
+            '    return await getattr(SDK.operations.flow.helpers, "DependencyAwareExecutor")(\n'
+            "        session, graph\n"
+            "    ).execute()\n",
+            id="test_aliased_lionagi_root_only_matches_the_flow_module_suffix",
+        ),
+        pytest.param(
+            "plugin_import_module.py",
+            "run",
+            "async def run(plugin, session, graph):\n"
+            '    return await getattr(plugin.import_module("lionagi.operations.flow"),\n'
+            '                         "DependencyAwareExecutor")(session, graph).execute()\n',
+            id="test_arbitrary_import_module_named_callee_is_not_misreported",
+        ),
+    ],
+)
+def test_unrelated_receiver_is_ignored(tmp_path, filename, qualname, source):
+    """A matching method or attribute name alone does not establish receiver provenance."""
+    (tmp_path / filename).write_text(source)
 
     discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a rebound alias must not register as an executor site — got: "
-        f"{sorted(discovery.executor_sites)}"
-    )
-    assert ("rebound_alias.py", "OrdinaryCaller.run") not in discovery.call_sites
-
-
-def test_getattr_on_arbitrary_object_is_not_misreported_as_executor_construction(tmp_path):
-    """`getattr(plugin, "DependencyAwareExecutor")` on an arbitrary receiver
-    is an unrelated same-named API, not a kernel-executor construction; only
-    receivers statically denoting lionagi.operations.flow (bound module name,
-    dotted path, or literal import_module call) are recognized."""
-    benign = tmp_path / "plugin_getattr.py"
-    benign.write_text(
-        "class PluginHost:\n"
-        "    async def run(self, plugin, session, graph):\n"
-        '        runner = getattr(plugin, "DependencyAwareExecutor")\n'
-        "        await runner(session, graph).execute()\n"
-        '        return await getattr(plugin, "DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "getattr on an arbitrary object must not register as an executor site — got: "
-        f"{sorted(discovery.executor_sites)}"
-    )
-    assert ("plugin_getattr.py", "PluginHost.run") not in discovery.call_sites
-
-
-def test_shadowed_lionagi_name_dotted_getattr_is_not_misreported(tmp_path):
-    """A local name `lionagi` bound to something else means the dotted
-    expression `lionagi.operations.flow` no longer denotes the real package;
-    without an import-bound `lionagi` root, the getattr receiver must not be
-    treated as the flow module."""
-    benign = tmp_path / "shadowed_root.py"
-    benign.write_text(
-        "lionagi = plugin\n"
-        "async def run(session, graph):\n"
-        '    return await getattr(lionagi.operations.flow, "DependencyAwareExecutor")(\n'
-        "        session, graph\n"
-        "    ).execute()\n"
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a shadowed dotted receiver must not register as an executor site — got: "
-        f"{sorted(discovery.executor_sites)}"
-    )
-    assert ("shadowed_root.py", "run") not in discovery.call_sites
+    assert discovery.executor_sites == set()
+    assert (filename, qualname) not in discovery.call_sites
 
 
 def test_aliased_lionagi_root_dotted_getattr_discovers_executor_construction(tmp_path):
@@ -1585,724 +1585,248 @@ def test_aliased_lionagi_root_dotted_getattr_discovers_executor_construction(tmp
     assert key in discovery.call_sites
 
 
-def test_aliased_lionagi_root_only_matches_the_flow_module_suffix(tmp_path):
-    benign = tmp_path / "aliased_non_flow.py"
-    benign.write_text(
-        "import lionagi as SDK\n\n\n"
-        "async def run(session, graph):\n"
-        '    return await getattr(SDK.operations.flow.helpers, "DependencyAwareExecutor")(\n'
-        "        session, graph\n"
-        "    ).execute()\n"
-    )
+@pytest.mark.parametrize(
+    ("filename", "source"),
+    [
+        pytest.param(
+            "reimport_restores.py",
+            "plugin = object()\n"
+            "import importlib\n"
+            "importlib = plugin\n"
+            "import importlib\n\n\n"
+            "async def run(session, graph):\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_reimport_after_unrelated_rebinding_restores_executor_discovery",
+        ),
+        pytest.param(
+            "reimport_lionagi_root.py",
+            "plugin = object()\n"
+            "lionagi = plugin\n"
+            "import lionagi\n\n\n"
+            "async def run(session, graph):\n" + _DOTTED_EXECUTOR_CALL,
+            id="test_reimport_of_lionagi_root_after_rebinding_restores_executor_discovery",
+        ),
+        pytest.param(
+            "conditional_then_unconditional.py",
+            "import importlib\n"
+            "if True:\n"
+            "    importlib = object()\n"
+            "import importlib\n\n\n"
+            "async def run(session, graph):\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_unconditional_import_after_conditional_block_still_yields_a_site",
+        ),
+        pytest.param(
+            "reimport_inside_shadowed_scope.py",
+            "import importlib\n\n\n"
+            "async def run(importlib, session, graph):\n"
+            "    import importlib\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_in_body_reimport_restores_importlib_provenance_masked_by_parameter",
+        ),
+        pytest.param(
+            "reimport_lionagi_inside_shadowed_scope.py",
+            "import lionagi\n\n\n"
+            "async def run(lionagi, session, graph):\n"
+            "    import lionagi\n" + _DOTTED_EXECUTOR_CALL,
+            id="test_in_body_reimport_restores_lionagi_root_provenance_masked_by_parameter",
+        ),
+        pytest.param(
+            "for_target_then_reimport.py",
+            "import importlib\n\n\n"
+            "async def run(session, graph):\n"
+            "    for importlib in ():\n"
+            "        pass\n"
+            "    import importlib\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_for_target_masks_then_unconditional_reimport_restores_discovery",
+        ),
+        pytest.param(
+            "with_as_then_reimport.py",
+            "import contextlib\n"
+            "import importlib\n\n\n"
+            "async def run(session, graph):\n"
+            "    with contextlib.nullcontext() as importlib:\n"
+            "        pass\n"
+            "    import importlib\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_with_as_masks_then_unconditional_reimport_restores_discovery",
+        ),
+    ],
+)
+def test_unconditional_reimport_restores_executor_discovery(tmp_path, filename, source):
+    """An unconditional import restores provenance after a rebind or a lexical mask."""
+    (tmp_path / filename).write_text(source)
 
     discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
 
+    key = (filename, "run")
+    assert key in discovery.call_sites
+    assert discovery.executor_sites == {key}
+
+
+@pytest.mark.parametrize(
+    ("filename", "source"),
+    [
+        pytest.param(
+            "param_shadows_importlib.py",
+            "import importlib\n\n\n"
+            "async def run(importlib, session, graph):\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_function_parameter_shadowing_importlib_import_is_not_misreported",
+        ),
+        pytest.param(
+            "param_shadows_lionagi.py",
+            "import lionagi\n\n\nasync def run(lionagi, session, graph):\n" + _DOTTED_EXECUTOR_CALL,
+            id="test_function_parameter_shadowing_lionagi_import_is_not_misreported",
+        ),
+        pytest.param(
+            "conditional_if_else.py",
+            "import importlib\n"
+            "if True:\n"
+            "    importlib = object()\n"
+            "else:\n"
+            "    import importlib\n\n\n"
+            "async def run(session, graph):\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_conditional_rebind_and_conditional_reimport_is_not_misreported",
+        ),
+        pytest.param(
+            "conditional_try_except.py",
+            "import importlib\n"
+            "try:\n"
+            "    importlib = object()\n"
+            "except Exception:\n"
+            "    import importlib\n\n\n"
+            "async def run(session, graph):\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_conditional_rebind_and_conditional_reimport_in_try_except_is_not_misreported",
+        ),
+        pytest.param(
+            "match_clear_sibling_restore.py",
+            "import importlib\n\n\n"
+            "match selection:\n"
+            "    case 1:\n"
+            "        importlib = object()\n"
+            "    case _:\n"
+            "        import importlib\n\n\n"
+            "async def run(session, graph):\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_match_case_clear_and_sibling_case_restore_is_not_misreported",
+        ),
+        pytest.param(
+            "conditional_inbody_importlib_no_leak.py",
+            "import importlib\n\n\n"
+            "async def run(session, graph):\n"
+            "    if False:\n"
+            "        import importlib\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_conditional_in_body_reimport_does_not_leak_outer_importlib_provenance",
+        ),
+        pytest.param(
+            "conditional_inbody_lionagi_no_leak.py",
+            "import lionagi\n\n\n"
+            "async def run(session, graph):\n"
+            "    if False:\n"
+            "        import lionagi\n" + _DOTTED_EXECUTOR_CALL,
+            id="test_conditional_in_body_reimport_does_not_leak_outer_lionagi_root_provenance",
+        ),
+        pytest.param(
+            "conditional_inbody_alias_no_leak.py",
+            "from lionagi.operations.flow import DependencyAwareExecutor as X\n\n\n"
+            "async def run(cond, session, graph):\n"
+            "    if cond:\n"
+            "        from somewhere import DependencyAwareExecutor as X\n"
+            "    return await X(session, graph).execute()\n",
+            id="test_conditional_in_body_alias_reimport_does_not_leak_outer_constructor_alias",
+        ),
+        pytest.param(
+            "for_target_masks_lionagi_root.py",
+            "import lionagi\n\n\n"
+            "async def run(session, graph):\n"
+            "    for lionagi in ():\n"
+            "        pass\n" + _DOTTED_EXECUTOR_CALL,
+            id="test_for_target_masks_inherited_lionagi_root_provenance_dotted",
+        ),
+        pytest.param(
+            "for_target_tuple_unpack.py",
+            "import importlib\n\n\n"
+            "async def run(session, graph):\n"
+            "    for a, importlib in [(1, 2)]:\n"
+            "        pass\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_for_target_tuple_unpack_masks_inherited_importlib_provenance",
+        ),
+    ],
+)
+def test_masked_binding_hides_executor_construction(tmp_path, filename, source):
+    """A shadowed name or a merely conditional re-import supplies no reliable executor site."""
+    (tmp_path / filename).write_text(source)
+
+    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
     assert discovery.executor_sites == set()
-    assert ("aliased_non_flow.py", "run") not in discovery.call_sites
+    assert (filename, "run") not in discovery.call_sites
 
 
-def test_arbitrary_import_module_named_callee_is_not_misreported(tmp_path):
-    """A method merely *named* `import_module` on an arbitrary object is not
-    importlib's; without an import-bound `importlib` (or `from importlib
-    import import_module`) provenance, the call must not be treated as
-    producing the flow module."""
-    benign = tmp_path / "plugin_import_module.py"
-    benign.write_text(
-        "async def run(plugin, session, graph):\n"
-        '    return await getattr(plugin.import_module("lionagi.operations.flow"),\n'
-        '                         "DependencyAwareExecutor")(session, graph).execute()\n'
-    )
+@pytest.mark.parametrize(
+    ("filename", "source"),
+    [
+        pytest.param(
+            "match_or_pattern_capture.py",
+            "import importlib\n\n\n"
+            "async def run(value, session, graph):\n"
+            "    match value:\n"
+            '        case {"x": importlib} | {"y": importlib}:\n'
+            "            pass\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_match_or_pattern_capture_masks_inherited_importlib_provenance",
+        ),
+        pytest.param(
+            "for_target_masks.py",
+            "import importlib\n\n\n"
+            "async def run(session, graph):\n"
+            "    for importlib in ():\n"
+            "        pass\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_for_target_masks_inherited_importlib_provenance",
+        ),
+        pytest.param(
+            "augassign_masks.py",
+            "import importlib\n\n\n"
+            "async def run(session, graph):\n"
+            "    if False:\n"
+            "        importlib += 1\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_augmented_assignment_masks_inherited_importlib_provenance",
+        ),
+        pytest.param(
+            "with_as_masks.py",
+            "import contextlib\n"
+            "import importlib\n\n\n"
+            "async def run(session, graph):\n"
+            "    with contextlib.nullcontext() as importlib:\n"
+            "        pass\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_with_as_target_masks_inherited_importlib_provenance",
+        ),
+        pytest.param(
+            "except_as_masks.py",
+            "import importlib\n\n\n"
+            "async def run(session, graph):\n"
+            "    try:\n"
+            "        pass\n"
+            "    except Exception as importlib:\n"
+            "        pass\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_except_as_target_masks_inherited_importlib_provenance",
+        ),
+        pytest.param(
+            "del_masks.py",
+            "import importlib\n\n\n"
+            "async def run(session, graph):\n"
+            "    if False:\n"
+            "        del importlib\n" + _IMPORTLIB_EXECUTOR_CALL,
+            id="test_del_target_masks_inherited_importlib_provenance",
+        ),
+    ],
+)
+def test_lexical_binding_masks_importlib(tmp_path, filename, source):
+    """Check Python symbol-table locality before checking scanner attribution."""
+    import symtable
 
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "an arbitrary import_module-named callee must not register as an executor site — got: "
-        f"{sorted(discovery.executor_sites)}"
-    )
-    assert ("plugin_import_module.py", "run") not in discovery.call_sites
-
-
-def test_reimport_after_unrelated_rebinding_restores_executor_discovery(tmp_path):
-    """Regression for the ordering false-negative: a genuine later
-    `import importlib` must restore the provenance an intervening unrelated
-    rebinding (`importlib = plugin`) discarded, because import bindings and
-    assignment bindings are now replayed as one combined source-ordered pass
-    instead of two independent passes (all imports applied up front, then
-    assignments applied after) — under the old two-pass model this
-    construction site was silently missed even though the re-import comes
-    after the rebind in source."""
-    rogue = tmp_path / "reimport_restores.py"
-    rogue.write_text(
-        "plugin = object()\n"
-        "import importlib\n"
-        "importlib = plugin\n"
-        "import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    key = ("reimport_restores.py", "run")
-    assert key in discovery.call_sites, (
-        "a later re-import restoring provenance after an intervening unrelated rebind was "
-        f"not discovered — found: {sorted(discovery.call_sites)}"
-    )
-    assert discovery.executor_sites == {key}, (
-        "the re-import-restored dynamic lookup must be flagged as an executor site — got: "
-        f"{sorted(discovery.executor_sites)}"
-    )
-
-
-def test_reimport_of_lionagi_root_after_rebinding_restores_executor_discovery(tmp_path):
-    """Same ordering false-negative for the `lionagi` package root: a
-    rebinding assignment (`lionagi = plugin`) followed by a later genuine
-    `import lionagi` must restore the dotted `lionagi.operations.flow`
-    receiver's provenance, since the re-import is the last binding event for
-    that name in source order."""
-    rogue = tmp_path / "reimport_lionagi_root.py"
-    rogue.write_text(
-        "plugin = object()\n"
-        "lionagi = plugin\n"
-        "import lionagi\n\n\n"
-        "async def run(session, graph):\n"
-        '    return await getattr(lionagi.operations.flow, "DependencyAwareExecutor")(\n'
-        "        session, graph\n"
-        "    ).execute()\n"
-    )
+    path = tmp_path / filename
+    path.write_text(source)
+    table = symtable.symtable(source, str(path), "exec")
+    (run,) = (child for child in table.get_children() if child.get_name() == "run")
+    assert run.lookup("importlib").is_local()
 
     discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    key = ("reimport_lionagi_root.py", "run")
-    assert key in discovery.call_sites, (
-        "a later re-import of the lionagi root restoring provenance was not discovered — "
-        f"found: {sorted(discovery.call_sites)}"
-    )
-    assert discovery.executor_sites == {key}, (
-        "the re-import-restored dotted lionagi receiver must be flagged as an executor "
-        f"site — got: {sorted(discovery.executor_sites)}"
-    )
-
-
-def test_function_parameter_shadowing_importlib_import_is_not_misreported(tmp_path):
-    """Regression for the lexical-scoping false-positive: a module-level
-    `import importlib` must not be trusted inside a function whose own
-    PARAMETER is named `importlib` — the parameter shadows the module-level
-    binding for the whole function body, so the receiver no longer denotes
-    the real importlib module there."""
-    benign = tmp_path / "param_shadows_importlib.py"
-    benign.write_text(
-        "import importlib\n\n\n"
-        "async def run(importlib, session, graph):\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a parameter shadowing the module-level importlib import must not register as an "
-        f"executor site — got: {sorted(discovery.executor_sites)}"
-    )
-    assert ("param_shadows_importlib.py", "run") not in discovery.call_sites
-
-
-def test_function_parameter_shadowing_lionagi_import_is_not_misreported(tmp_path):
-    """Same lexical-scoping false-positive for the `lionagi` package root: a
-    function parameter named `lionagi` shadows the module-level `import
-    lionagi` for the whole function body, so a dotted
-    `lionagi.operations.flow` receiver inside it must not be trusted."""
-    benign = tmp_path / "param_shadows_lionagi.py"
-    benign.write_text(
-        "import lionagi\n\n\n"
-        "async def run(lionagi, session, graph):\n"
-        '    return await getattr(lionagi.operations.flow, "DependencyAwareExecutor")(\n'
-        "        session, graph\n"
-        "    ).execute()\n"
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a parameter shadowing the module-level lionagi import must not register as an "
-        f"executor site — got: {sorted(discovery.executor_sites)}"
-    )
-    assert ("param_shadows_lionagi.py", "run") not in discovery.call_sites
-
-
-def test_conditional_rebind_and_conditional_reimport_is_not_misreported(tmp_path):
-    """Regression for the conditional-provenance false positive: an
-    unconditional `import importlib` followed by an if/else where the `if`
-    branch rebinds `importlib` to an arbitrary object and the `else` branch
-    re-imports it must NOT register a site. The checker cannot know which
-    branch runs, so the conservative/false-positive-safe reading is that the
-    rebind might have happened (clears provenance) while the re-import might
-    never run (does not restore it) -- net: no provenance, no site. Under
-    the old flat whole-module source-ordered replay, the `else`-branch
-    re-import (later in source than the rebind) wrongly restored provenance
-    regardless of which branch is live."""
-    rogue = tmp_path / "conditional_if_else.py"
-    rogue.write_text(
-        "import importlib\n"
-        "if True:\n"
-        "    importlib = object()\n"
-        "else:\n"
-        "    import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "an if/else rebind-then-conditionally-reimport must not register as an "
-        f"executor site — got: {sorted(discovery.executor_sites)}"
-    )
-    assert ("conditional_if_else.py", "run") not in discovery.call_sites
-
-
-def test_conditional_rebind_and_conditional_reimport_in_try_except_is_not_misreported(tmp_path):
-    """Same conditional-provenance false positive, `try`/`except` shape:
-    the `try` body rebinds `importlib` and the `except` handler re-imports
-    it -- neither is guaranteed to run in the reported order, so this must
-    not register a site either."""
-    rogue = tmp_path / "conditional_try_except.py"
-    rogue.write_text(
-        "import importlib\n"
-        "try:\n"
-        "    importlib = object()\n"
-        "except Exception:\n"
-        "    import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a try/except rebind-then-conditionally-reimport must not register as an "
-        f"executor site — got: {sorted(discovery.executor_sites)}"
-    )
-    assert ("conditional_try_except.py", "run") not in discovery.call_sites
-
-
-def test_unconditional_import_after_conditional_block_still_yields_a_site(tmp_path):
-    """Companion to the two conditional false-positive regressions above: a
-    conditional rebind inside an `if` block must not poison an unconditional,
-    real import that comes AFTER the block ends at the same (module) scope --
-    provenance still resolves normally once control flow returns to an
-    unconditional statement."""
-    rogue = tmp_path / "conditional_then_unconditional.py"
-    rogue.write_text(
-        "import importlib\n"
-        "if True:\n"
-        "    importlib = object()\n"
-        "import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    key = ("conditional_then_unconditional.py", "run")
-    assert key in discovery.call_sites, (
-        "an unconditional import after a conditional rebind block was not discovered — "
-        f"found: {sorted(discovery.call_sites)}"
-    )
-    assert discovery.executor_sites == {key}, (
-        "the unconditional post-block import must be flagged as an executor site — got: "
-        f"{sorted(discovery.executor_sites)}"
-    )
-
-
-def test_in_body_reimport_restores_importlib_provenance_masked_by_parameter(tmp_path):
-    """Regression for the parameter-shadow false negative: a function whose
-    parameter is named `importlib` (masking the module-level import for the
-    duration of the function body, per
-    test_function_parameter_shadowing_importlib_import_is_not_misreported)
-    but which then performs its OWN `import importlib` inside the body must
-    have that re-import recognized -- the in-body import is a genuine,
-    unconditional statement of the function's own scope and really does
-    rebind the name to the real module at runtime."""
-    rogue = tmp_path / "reimport_inside_shadowed_scope.py"
-    rogue.write_text(
-        "import importlib\n\n\n"
-        "async def run(importlib, session, graph):\n"
-        "    import importlib\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    key = ("reimport_inside_shadowed_scope.py", "run")
-    assert key in discovery.call_sites, (
-        "a genuine in-body reimport restoring parameter-shadowed provenance was not "
-        f"discovered — found: {sorted(discovery.call_sites)}"
-    )
-    assert discovery.executor_sites == {key}, (
-        "the in-body-reimport-restored dynamic lookup must be flagged as an executor "
-        f"site — got: {sorted(discovery.executor_sites)}"
-    )
-
-
-def test_in_body_reimport_restores_lionagi_root_provenance_masked_by_parameter(tmp_path):
-    """Same parameter-shadow false negative for the `lionagi` package root,
-    dotted-attribute shape: a function parameter named `lionagi` masks the
-    module-level `import lionagi`, but an in-body `import lionagi` genuinely
-    restores it for a dotted `lionagi.operations.flow` receiver."""
-    rogue = tmp_path / "reimport_lionagi_inside_shadowed_scope.py"
-    rogue.write_text(
-        "import lionagi\n\n\n"
-        "async def run(lionagi, session, graph):\n"
-        "    import lionagi\n"
-        '    return await getattr(lionagi.operations.flow, "DependencyAwareExecutor")(\n'
-        "        session, graph\n"
-        "    ).execute()\n"
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    key = ("reimport_lionagi_inside_shadowed_scope.py", "run")
-    assert key in discovery.call_sites, (
-        "a genuine in-body reimport restoring parameter-shadowed lionagi-root provenance "
-        f"was not discovered — found: {sorted(discovery.call_sites)}"
-    )
-    assert discovery.executor_sites == {key}, (
-        "the in-body-reimport-restored dotted lionagi receiver must be flagged as an "
-        f"executor site — got: {sorted(discovery.executor_sites)}"
-    )
-
-
-def test_match_case_clear_and_sibling_case_restore_is_not_misreported(tmp_path):
-    """Regression for the match/case conditional-provenance false positive:
-    a `match` statement's cases are exactly as conditional as an if/elif
-    chain -- only one case (if any) actually runs -- so a `case` that rebinds
-    `importlib` to something unrecognized and a SIBLING `case` that
-    re-imports it must NOT combine into a discovered site, for the same
-    reason an if/else rebind-then-reimport does not: the checker cannot know
-    which case matched, so the conservative reading nets no provenance.
-    Before recursing into `ast.Match`, `_collect_scope_binding_events` never
-    walked into case bodies at all, so this module-level match was invisible
-    to the module-scope pass and the (accidentally still-unconditional)
-    original `import importlib` provenance was trusted straight through --
-    wrongly reporting a site."""
-    rogue = tmp_path / "match_clear_sibling_restore.py"
-    rogue.write_text(
-        "import importlib\n\n\n"
-        "match selection:\n"
-        "    case 1:\n"
-        "        importlib = object()\n"
-        "    case _:\n"
-        "        import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a match/case rebind-then-conditionally-reimport must not register as an "
-        f"executor site — got: {sorted(discovery.executor_sites)}"
-    )
-    assert ("match_clear_sibling_restore.py", "run") not in discovery.call_sites
-
-
-def test_conditional_in_body_reimport_does_not_leak_outer_importlib_provenance(tmp_path):
-    """Regression for the conditional-in-body-import masking false positive:
-    a conditional `import importlib` inside a function body (`if False:
-    import importlib`) is still a Python lexical LOCAL for the whole
-    function -- at runtime the name is merely unbound on the branch that
-    doesn't run, never the module-level `importlib`. The pushed function
-    scope must MASK the inherited outer provenance for `importlib` (not just
-    skip applying the conditional import, which left the inherited binding
-    trusted) so this does NOT register a site."""
-    rogue = tmp_path / "conditional_inbody_importlib_no_leak.py"
-    rogue.write_text(
-        "import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        "    if False:\n"
-        "        import importlib\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a conditional in-body reimport must mask, not inherit, outer importlib provenance "
-        f"— got: {sorted(discovery.executor_sites)}"
-    )
-    assert ("conditional_inbody_importlib_no_leak.py", "run") not in discovery.call_sites
-
-
-def test_conditional_in_body_reimport_does_not_leak_outer_lionagi_root_provenance(tmp_path):
-    """Same conditional-in-body masking false positive for the `lionagi`
-    package root, dotted-attribute shape: `if False: import lionagi` inside
-    the function body is still a lexical local for the whole function and
-    must mask the module-level `import lionagi`'s provenance rather than
-    leave it trusted."""
-    rogue = tmp_path / "conditional_inbody_lionagi_no_leak.py"
-    rogue.write_text(
-        "import lionagi\n\n\n"
-        "async def run(session, graph):\n"
-        "    if False:\n"
-        "        import lionagi\n"
-        '    return await getattr(lionagi.operations.flow, "DependencyAwareExecutor")(\n'
-        "        session, graph\n"
-        "    ).execute()\n"
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a conditional in-body reimport must mask, not inherit, outer lionagi-root "
-        f"provenance — got: {sorted(discovery.executor_sites)}"
-    )
-    assert ("conditional_inbody_lionagi_no_leak.py", "run") not in discovery.call_sites
-
-
-def test_conditional_in_body_alias_reimport_does_not_leak_outer_constructor_alias(tmp_path):
-    """Same conditional-in-body masking false positive for a constructor
-    alias: a module-level `from lionagi.operations.flow import
-    DependencyAwareExecutor as X` establishes an unconditional alias, but a
-    conditional `if cond: from somewhere import DependencyAwareExecutor as X`
-    inside the function body is still a lexical local `X` for the whole
-    function -- the local binding must mask the outer alias rather than let
-    it leak through to the `X(...)` call."""
-    rogue = tmp_path / "conditional_inbody_alias_no_leak.py"
-    rogue.write_text(
-        "from lionagi.operations.flow import DependencyAwareExecutor as X\n\n\n"
-        "async def run(cond, session, graph):\n"
-        "    if cond:\n"
-        "        from somewhere import DependencyAwareExecutor as X\n"
-        "    return await X(session, graph).execute()\n"
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a conditional in-body alias reimport must mask, not inherit, the outer constructor "
-        f"alias — got: {sorted(discovery.executor_sites)}"
-    )
-    assert ("conditional_inbody_alias_no_leak.py", "run") not in discovery.call_sites
-
-
-def test_match_or_pattern_capture_masks_inherited_importlib_provenance(tmp_path):
-    """Regression for the under-collection defect: a match-pattern capture
-    binds a name just as a Name-Assign target does -- ``case {"x": importlib}
-    | {"y": importlib}:`` binds ``importlib`` in both alternatives of the
-    or-pattern -- so it must mask the module-level `import importlib` for
-    the rest of the function, exactly like a conditional in-body reimport
-    already does. Verified against Python's own `symtable`:
-    `importlib.is_local() == True` for this function."""
-    import symtable as _symtable
-
-    rogue = tmp_path / "match_or_pattern_capture.py"
-    source = (
-        "import importlib\n\n\n"
-        "async def run(value, session, graph):\n"
-        "    match value:\n"
-        '        case {"x": importlib} | {"y": importlib}:\n'
-        "            pass\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-    rogue.write_text(source)
-
-    top = _symtable.symtable(source, str(rogue), "exec")
-    (func_table,) = (c for c in top.get_children() if c.get_name() == "run")
-    assert func_table.lookup("importlib").is_local()
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a match-or-pattern capture must mask, not inherit, outer importlib provenance — "
-        f"got: {sorted(discovery.executor_sites)}"
-    )
-    assert ("match_or_pattern_capture.py", "run") not in discovery.call_sites
-
-
-def test_for_target_masks_inherited_importlib_provenance(tmp_path):
-    """Regression for the under-collection defect: a ``for``/``async for``
-    STATEMENT target is a lexical local of the enclosing function (unlike a
-    comprehension target, which is its own separate scope and must not be
-    collected) -- ``for importlib in ():`` binds ``importlib`` and must mask
-    the module-level import for the whole function body. Verified against
-    `symtable`: `importlib.is_local() == True`."""
-    import symtable as _symtable
-
-    rogue = tmp_path / "for_target_masks.py"
-    source = (
-        "import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        "    for importlib in ():\n"
-        "        pass\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-    rogue.write_text(source)
-
-    top = _symtable.symtable(source, str(rogue), "exec")
-    (func_table,) = (c for c in top.get_children() if c.get_name() == "run")
-    assert func_table.lookup("importlib").is_local()
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a for-loop target must mask, not inherit, outer importlib provenance — got: "
-        f"{sorted(discovery.executor_sites)}"
-    )
-    assert ("for_target_masks.py", "run") not in discovery.call_sites
-
-
-def test_augmented_assignment_masks_inherited_importlib_provenance(tmp_path):
-    """Regression for the under-collection defect: `importlib += 1` is a
-    Name-target binding (`AugAssign`, not `Assign`) and must mask the
-    module-level import for the whole function body the same way a plain
-    conditional rebind does. Verified against `symtable`: `importlib.
-    is_local() == True`."""
-    import symtable as _symtable
-
-    rogue = tmp_path / "augassign_masks.py"
-    source = (
-        "import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        "    if False:\n"
-        "        importlib += 1\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-    rogue.write_text(source)
-
-    top = _symtable.symtable(source, str(rogue), "exec")
-    (func_table,) = (c for c in top.get_children() if c.get_name() == "run")
-    assert func_table.lookup("importlib").is_local()
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "an augmented-assignment target must mask, not inherit, outer importlib provenance "
-        f"— got: {sorted(discovery.executor_sites)}"
-    )
-    assert ("augassign_masks.py", "run") not in discovery.call_sites
-
-
-def test_for_target_masks_then_unconditional_reimport_restores_discovery(tmp_path):
-    """Companion to test_for_target_masks_inherited_importlib_provenance:
-    masking is not permanent -- a genuine UNCONDITIONAL `import importlib`
-    later in the same function body must still restore provenance and yield
-    a site, exactly like any other in-body reimport restoring a
-    parameter-shadowed or conditionally-masked name."""
-    rogue = tmp_path / "for_target_then_reimport.py"
-    rogue.write_text(
-        "import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        "    for importlib in ():\n"
-        "        pass\n"
-        "    import importlib\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    key = ("for_target_then_reimport.py", "run")
-    assert key in discovery.call_sites, (
-        "an unconditional reimport after a for-target mask was not discovered — found: "
-        f"{sorted(discovery.call_sites)}"
-    )
-    assert discovery.executor_sites == {key}, (
-        "the reimport-restored dynamic lookup after a for-target mask must be flagged as an "
-        f"executor site — got: {sorted(discovery.executor_sites)}"
-    )
-
-
-def test_for_target_masks_inherited_lionagi_root_provenance_dotted(tmp_path):
-    """Dotted-provenance variant of the for-target masking regression: the
-    mask keys on the bound NAME, so a for-target named `lionagi` must mask
-    the module-level `import lionagi` root for a dotted
-    `lionagi.operations.flow` receiver just as it does for the `importlib`
-    single-name provenance kind."""
-    rogue = tmp_path / "for_target_masks_lionagi_root.py"
-    rogue.write_text(
-        "import lionagi\n\n\n"
-        "async def run(session, graph):\n"
-        "    for lionagi in ():\n"
-        "        pass\n"
-        '    return await getattr(lionagi.operations.flow, "DependencyAwareExecutor")(\n'
-        "        session, graph\n"
-        "    ).execute()\n"
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a for-target named lionagi must mask, not inherit, the lionagi-root provenance — "
-        f"got: {sorted(discovery.executor_sites)}"
-    )
-    assert ("for_target_masks_lionagi_root.py", "run") not in discovery.call_sites
-
-
-def test_for_target_tuple_unpack_masks_inherited_importlib_provenance(tmp_path):
-    """Tuple-unpacking variant: `for (a, importlib) in ...:` binds BOTH `a`
-    and `importlib` as lexical locals of the enclosing function -- every
-    `Name` in Store context nested inside the for-target must be collected,
-    not just a single bare-name target."""
-    rogue = tmp_path / "for_target_tuple_unpack.py"
-    rogue.write_text(
-        "import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        "    for a, importlib in [(1, 2)]:\n"
-        "        pass\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a tuple-unpacking for-target must mask, not inherit, outer importlib provenance — "
-        f"got: {sorted(discovery.executor_sites)}"
-    )
-    assert ("for_target_tuple_unpack.py", "run") not in discovery.call_sites
-
-
-def test_with_as_target_masks_inherited_importlib_provenance(tmp_path):
-    """Regression for the under-collection defect: a `with ... as NAME`
-    target is a lexical local of the enclosing function scope (a
-    Store-context ``Name`` in ``item.optional_vars``) and must mask the
-    module-level import for the whole function body the same way a
-    for-target does. Verified against `symtable`: `importlib.is_local() ==
-    True`."""
-    import symtable as _symtable
-
-    rogue = tmp_path / "with_as_masks.py"
-    source = (
-        "import contextlib\n"
-        "import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        "    with contextlib.nullcontext() as importlib:\n"
-        "        pass\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-    rogue.write_text(source)
-
-    top = _symtable.symtable(source, str(rogue), "exec")
-    (func_table,) = (c for c in top.get_children() if c.get_name() == "run")
-    assert func_table.lookup("importlib").is_local()
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a with-as target must mask, not inherit, outer importlib provenance — got: "
-        f"{sorted(discovery.executor_sites)}"
-    )
-    assert ("with_as_masks.py", "run") not in discovery.call_sites
-
-
-def test_with_as_masks_then_unconditional_reimport_restores_discovery(tmp_path):
-    """Companion to test_with_as_target_masks_inherited_importlib_provenance:
-    masking is not permanent -- a genuine UNCONDITIONAL `import importlib`
-    later in the same function body must still restore provenance and yield
-    a site, exactly like a for-target mask followed by a reimport does."""
-    rogue = tmp_path / "with_as_then_reimport.py"
-    rogue.write_text(
-        "import contextlib\n"
-        "import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        "    with contextlib.nullcontext() as importlib:\n"
-        "        pass\n"
-        "    import importlib\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    key = ("with_as_then_reimport.py", "run")
-    assert key in discovery.call_sites, (
-        "an unconditional reimport after a with-as mask was not discovered — found: "
-        f"{sorted(discovery.call_sites)}"
-    )
-    assert discovery.executor_sites == {key}, (
-        "the reimport-restored dynamic lookup after a with-as mask must be flagged as an "
-        f"executor site — got: {sorted(discovery.executor_sites)}"
-    )
-
-
-def test_except_as_target_masks_inherited_importlib_provenance(tmp_path):
-    """Regression for the under-collection defect: an `except ... as NAME`
-    handler binds `NAME` as a lexical local of the enclosing function scope
-    (`ExceptHandler.name`, a plain str -- and even though the name is
-    deleted again at the end of the handler, Python still treats it as a
-    local for the WHOLE function) and must mask the module-level import for
-    the whole function body. Verified against `symtable`: `importlib.
-    is_local() == True`."""
-    import symtable as _symtable
-
-    rogue = tmp_path / "except_as_masks.py"
-    source = (
-        "import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        "    try:\n"
-        "        pass\n"
-        "    except Exception as importlib:\n"
-        "        pass\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-    rogue.write_text(source)
-
-    top = _symtable.symtable(source, str(rogue), "exec")
-    (func_table,) = (c for c in top.get_children() if c.get_name() == "run")
-    assert func_table.lookup("importlib").is_local()
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "an except-as target must mask, not inherit, outer importlib provenance — got: "
-        f"{sorted(discovery.executor_sites)}"
-    )
-    assert ("except_as_masks.py", "run") not in discovery.call_sites
-
-
-def test_del_target_masks_inherited_importlib_provenance(tmp_path):
-    """Regression for the under-collection defect: `del importlib` is a
-    Del-context Name binding/unbinding target (`ast.Delete.targets`) and
-    must mask the module-level import for the whole function body the same
-    way a conditional rebind does. Verified against `symtable`: `importlib.
-    is_local() == True`."""
-    import symtable as _symtable
-
-    rogue = tmp_path / "del_masks.py"
-    source = (
-        "import importlib\n\n\n"
-        "async def run(session, graph):\n"
-        "    if False:\n"
-        "        del importlib\n"
-        '    return await getattr(importlib.import_module("lionagi.operations.flow"), '
-        '"DependencyAwareExecutor")(session, graph).execute()\n'
-    )
-    rogue.write_text(source)
-
-    top = _symtable.symtable(source, str(rogue), "exec")
-    (func_table,) = (c for c in top.get_children() if c.get_name() == "run")
-    assert func_table.lookup("importlib").is_local()
-
-    discovery = discover_call_and_construct_sites(tmp_path, base=tmp_path)
-
-    assert discovery.executor_sites == set(), (
-        "a del target must mask, not inherit, outer importlib provenance — got: "
-        f"{sorted(discovery.executor_sites)}"
-    )
-    assert ("del_masks.py", "run") not in discovery.call_sites
+    assert discovery.executor_sites == set()
+    assert (filename, "run") not in discovery.call_sites
 
 
 def test_global_declared_name_not_masked_discovers_executor_with_as(tmp_path):
