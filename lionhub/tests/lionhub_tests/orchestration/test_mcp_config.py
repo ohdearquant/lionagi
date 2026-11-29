@@ -191,3 +191,38 @@ def test_mcp_config_read_refuses_non_standard_json_constants(tmp_path, token):
     )
     ok = resolve_spawn_mcp_servers(launch_dir=tmp_path)
     assert ok.servers == {"x": {"command": "y", "timeout": 1.5, "retries": None}}
+
+
+@pytest.mark.parametrize(
+    ("origin", "path_kind", "disabled", "has_other", "valid"),
+    [
+        ("explicit", "absolute", False, False, True),
+        ("submit_snapshot", "absolute", False, False, True),
+        ("explicit", "relative", False, False, False),
+        ("submit_snapshot", "blank", False, False, False),
+        ("explicit", "absent", False, False, False),
+        ("submit_snapshot", "integer", False, False, False),
+        ("explicit", "absolute", False, True, False),
+        ("submit_snapshot", "absolute", False, True, False),
+        ("explicit", "absolute", True, False, False),
+        ("explicit", "absolute", None, False, False),
+        ("submit_snapshot", "absolute", 0, False, False),
+        ("submit_snapshot", "absolute", "false", False, False),
+        (None, "absolute", False, False, False),
+        ("unknown", "absolute", False, False, False),
+    ],
+)
+def test_recorded_file_choice(origin, path_kind, disabled, has_other, valid, tmp_path):
+    from lionhub.orchestration.mcp_config import _valid_recorded_mcp_origin
+
+    paths = {
+        "absolute": str(tmp_path / "choice.json"),
+        "relative": "choice.json",
+        "blank": "  ",
+        "absent": None,
+        "integer": 3,
+    }
+    second = str(tmp_path / "other.json") if has_other else None
+    assert (
+        _valid_recorded_mcp_origin(origin, paths[path_kind], disabled, other_path=second) is valid
+    )

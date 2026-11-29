@@ -168,6 +168,7 @@ async def test_agent_resume_replays_submitted_snapshot_origin(monkeypatch, tmp_p
 @pytest.mark.parametrize(
     "record",
     [
+        {"mcp_config_origin": "explicit", "mcp_config": 3, "no_mcp_config": False},
         {"mcp_config_origin": "submit_snapshot", "mcp_config": None},
         {"mcp_config_origin": "submit_snapshot", "mcp_config": ""},
         {"mcp_config_origin": "submit_snapshot", "mcp_config": 42},
