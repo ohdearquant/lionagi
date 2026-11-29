@@ -8,7 +8,74 @@
   amendment notes marking what changed and why. The amendments settle questions
   the implementation surfaced: the outcome value, the fifth attribution source,
   and what a mutation does when it cannot be serialized.
+  2026-11-29 — Amendment 1 (Proposed): the process-cleanup fact recorded
+  beside a delivery that timed out.
 - **Relations**: extends ADR-0095, ADR-0106
+
+## Amendment 1 (2026-11-29): the cleanup outcome of a delivery that timed out
+
+- **Status**: Proposed
+
+### Context
+
+When a configured notifier runs past its supervised timeout, the outcome
+recorded as `notify_delivery` is `attempted: true`, `ok: false`,
+`failure_class: "timeout"`, `delivery_verified: false` and
+`unverified_reason: "delivery_timed_out"`
+(`lionhub/src/lionhub/serve/mcp/_notify_hook.py::_delivery_failure`). The
+delivery leads its own process group, and the timeout path ends that group and
+reaps the leader within a bounded window
+(`_notify_hook.py::_kill_delivery_group`). Group members are signalled only when
+the leader's creation time was read at spawn. Without it there are no group
+witnesses and only the direct child is signalled. Either way the record says
+nothing about whether the group is gone, so a descendant that outlives the
+notifier leaves no trace in the run's record.
+
+### Decisions
+
+1. **The field.** A timed-out delivery outcome may carry `process_cleanup`,
+   with the value `confirmed_empty` or `unconfirmed`. It is written only on the
+   timeout path, in the same `notify_delivery` write as the rest of that
+   outcome. Every other outcome, and every record written before this
+   amendment, omits it. An absent field means no observation was made. It never
+   stands for either value.
+2. **`confirmed_empty`.** Written only when the delivery's group ownership was
+   established at spawn, meaning the leader's creation time was read and bound
+   to the group, and an independent kernel check made after the kill reports
+   that the group has no members. Nothing else admits it: not the direct
+   child's exit, not elapsed time, and not a signal call that failed.
+3. **`unconfirmed`.** Written in every other timeout case: no group ownership
+   was established; the membership check could not be read; the group still had
+   members; or the observation window ran out before an answer. These cases
+   share one value because no reader acts differently on them.
+4. **What it does not change.** The field grants no signalling authority to any
+   reader. It does not change `ok`, `delivery_verified`, `unverified_reason`,
+   `failure_class` or the one-word delivery state that `job.list` reports. It
+   never causes a resend: a timed-out delivery stays `unknown` in that state,
+   as it is today, because whether the notice went out is still not known.
+5. **Readers.** `job.status` returns the field inside the full
+   `notify_delivery` object. `job.list` and the monitor report it on its own,
+   beside the delivery state and never folded into it. The public MCP reference
+   defines the field, its two values and the meaning of its absence in the same
+   change.
+6. **Budget.** The observation runs inside the existing reap window
+   (`_REAP_TIMEOUT_S`) and adds no wait to the terminal path. When that window
+   is spent the value is `unconfirmed`, and the outcome is still written inside
+   the time reserved for writing it.
+
+### Verify by
+
+1. A timeout with no leader creation time records `unconfirmed`, and only the
+   direct child is signalled.
+2. A timeout with established ownership records `confirmed_empty` only when
+   the kernel check reports the group empty. A live member and an unreadable
+   check each record `unconfirmed`.
+3. A spent observation window records `unconfirmed`, and the outcome is still
+   written.
+4. Outcomes other than a timeout, and records written before this amendment,
+   carry no `process_cleanup`. Readers report them as having no observation.
+5. In every case above, the delivery state, `delivery_verified` and resend
+   behaviour are the same as without the field.
 
 ## Context
 
