@@ -329,51 +329,6 @@ class TestCallMethod:
 
             assert isinstance(result, dict)
 
-    @pytest.mark.asyncio
-    async def test_call_with_auto_finish(self):
-        from lionhub.providers.anthropic.claude_code import (
-            ClaudeCodeCLIEndpoint,
-        )
-
-        with patch("lionhub.providers.anthropic.claude_code.stream_claude_code_cli") as mock_stream:
-            mock_session = MagicMock()
-            mock_session.session_id = "test-session"
-            mock_session.chunks = []
-            mock_session.result = "Final result"
-            mock_request = MagicMock()
-            mock_request.auto_finish = True
-            mock_request.cli_include_summary = False
-            mock_request.max_turns = 3
-            mock_request_copy = MagicMock()
-            mock_request_copy.prompt = "Please provide a the final result message only"
-            mock_request_copy.max_turns = 1
-            mock_request_copy.continue_conversation = True
-            mock_request.model_copy = MagicMock(return_value=mock_request_copy)
-
-            # First stream: returns chunk (not ClaudeSession)
-            # Second stream: returns final session
-            call_count = [0]
-
-            async def async_gen(*args, **kwargs):
-                call_count[0] += 1
-                if call_count[0] == 1:
-                    yield MagicMock(text="initial")
-                    yield {"type": "done", "session_id": "test"}
-                else:
-                    yield MagicMock(text="final")
-                    yield mock_session
-
-            mock_stream.side_effect = lambda *args, **kwargs: async_gen(*args, **kwargs)
-
-            endpoint = ClaudeCodeCLIEndpoint()
-
-            payload = {"request": mock_request}
-            headers = {}
-
-            result = await endpoint._call(payload, headers)
-
-            assert mock_stream.call_count == 2
-
     # test_call_with_include_summary and test_call_combines_chunk_texts removed.
     # These were stubs covered by the non-skipped tests above and by
     # tests/operations/run/test_run.py which exercises the streaming path

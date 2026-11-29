@@ -12,6 +12,7 @@ import shutil
 import stat
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from copy import deepcopy
 from pathlib import Path
 from textwrap import shorten
 from typing import Any, Literal
@@ -451,7 +452,9 @@ class ClaudeCodeRequest(BaseModel):
     auto_finish: bool = Field(
         default=False,
         exclude=True,
-        description="Automatically finish the conversation after the first response",
+        description=(
+            "Resume the same saved session once for a final answer after an empty successful result"
+        ),
     )
     verbose_output: bool = Field(default=False, exclude=True)
     cli_display_theme: Literal["light", "dark"] = Field(default="light", exclude=True)
@@ -909,6 +912,12 @@ class ClaudeCodeRequest(BaseModel):
 ClaudeSession = CLISession
 
 
+class _BufferedClaudeSession(CLISession):
+    # Only a text result can opt into another turn. The public session normalizes
+    # missing and non-text values to the same empty string.
+    explicit_empty_result = False
+
+
 # --------------------------------------------------------------------------- NDJSON stream
 
 
@@ -1342,6 +1351,17 @@ async def stream_claude_code_cli(  # noqa: C901
                 saw_result = True
                 result = obj.get("result")
                 session.result = result.strip() if isinstance(result, str) else ""
+                if (
+                    isinstance(result_session_id := obj.get("session_id"), str)
+                    and result_session_id
+                ):
+                    session.session_id = result_session_id
+                if isinstance(session, _BufferedClaudeSession):
+                    session.explicit_empty_result = (
+                        isinstance(result, str)
+                        and not session.result
+                        and obj.get("subtype", "success") == "success"
+                    )
                 session.usage = obj.get("usage", {})
                 # modelUsage is whole-agent-tree (includes Task-tool subagent
                 # spawns); the flat `usage` above is top-level-loop-only.
@@ -1485,50 +1505,36 @@ class ClaudeCodeCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
         headers: dict,  # type: ignore[unused-argument]
         **kwargs,
     ):
-        responses = []
         request: ClaudeCodeRequest = payload["request"]
-        session: CLISession = CLISession()
-        system_meta: dict | None = None
-        _cancelled = False
+        session = _BufferedClaudeSession()
         handlers = self._runtime_handlers(kwargs)
 
-        try:
+        for leg in range(2):
             async with contextlib.aclosing(
                 stream_claude_code_cli(request, session, **handlers)
             ) as gen:
-                async for chunk in gen:
-                    if isinstance(chunk, StreamChunk) and chunk.type == "system":
-                        system_meta = chunk.metadata
-                    responses.append(chunk)
-        except BaseException:
-            _cancelled = True
-            raise
-
-        if (
-            not _cancelled
-            and request.auto_finish
-            and responses
-            and not isinstance(responses[-1], CLISession)
-        ):
-            # Deep copy, then put env/on_spawn back BY IDENTITY: a deep-copied
-            # bound method rebinds to a copied receiver, so the continuation's
-            # supervisor callback would otherwise silently stop being the
-            # original one that holds the durable process accounting.
-            req2 = request.model_copy(deep=True)
-            for _runtime_field in ("env", "on_spawn", "secret_fill_skip"):
-                object.__setattr__(req2, _runtime_field, getattr(request, _runtime_field))
-            req2.prompt = "Please provide a the final result message only"
-            req2.max_turns = 1
-            req2.continue_conversation = True
-            if system_meta:
-                req2.resume = system_meta.get("session_id")
-
-            async with contextlib.aclosing(stream_claude_code_cli(req2, session)) as gen2:
-                async for chunk in gen2:
-                    responses.append(chunk)
-                    if isinstance(chunk, CLISession):
-                        break
-        cc_log.info(f"Session {session.session_id} finished with {len(responses)} chunks")
+                async for _ in gen:
+                    pass  # The parser accumulates each leg in the shared session.
+            if (
+                leg
+                or not request.auto_finish
+                or request.no_session_persistence
+                or session.is_error
+                or not session.explicit_empty_result
+                or not session.session_id
+            ):
+                break
+            # Preserve the caller's live runtime state, including the bound supervisor
+            # callback and its receiver, while copying the rest of the request.
+            runtime_state = (getattr(request, name) for name in self._runtime_state_fields)
+            request = deepcopy(request, {id(value): value for value in runtime_state})
+            request.prompt = "Please provide the final result message only"
+            request.max_turns = 1
+            request.resume = session.session_id
+            request.session_id = None
+            request.continue_conversation = False
+            request.fork_session = False
+        cc_log.info(f"Session {session.session_id} finished with {len(session.chunks)} chunks")
         if session.is_error:
             # Classified on the result event's own text: the assistant text joined
             # below can name a different failure than the one that ended the run.
