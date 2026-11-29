@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.schema import CreateTable
 
 from lionhub.state import (
+    SchemaMigrationRequiredError,
     SchemaTooNewError,
     StateDB,
     UnreadableStoreError,
@@ -31,6 +32,10 @@ from lionhub.state.schema_meta import metadata
 _REPO = Path(__file__).resolve().parents[4]
 _STUDIO = _REPO / "apps" / "studio" / "backend" / "src" / "lionagi_studio"
 _CREATE_TABLE = re.compile(r"CREATE TABLE IF NOT EXISTS\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+_PREVERSIONED_SESSIONS = (
+    "CREATE TABLE sessions (id TEXT PRIMARY KEY, created_at REAL NOT NULL, "
+    "progression_id TEXT NOT NULL, status TEXT);"
+)
 
 
 def _rows(path: Path, sql: str) -> list[tuple]:
@@ -207,15 +212,25 @@ def _rows_only_in_the_log(path: Path, script: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "script",
+    ("script", "refusal"),
     [
-        "CREATE TABLE app_users (id INTEGER PRIMARY KEY); INSERT INTO app_users VALUES (1);",
-        "CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
-        "CREATE TABLE sessions (id TEXT PRIMARY KEY);",
+        (
+            "CREATE TABLE app_users (id INTEGER PRIMARY KEY); INSERT INTO app_users VALUES (1);",
+            UnrecognizedStoreError,
+        ),
+        (
+            "CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY);",
+            UnrecognizedStoreError,
+        ),
+        (
+            _PREVERSIONED_SESSIONS + "INSERT INTO sessions VALUES ('s', 1, 'p', 'failed');",
+            SchemaMigrationRequiredError,
+        ),
     ],
-    ids=["foreign-table", "no-version"],
+    ids=["foreign-table", "no-version", "preversioned-history"],
 )
-async def test_a_store_refused_on_rows_only_in_its_log_keeps_its_log(tmp_path, script):
+async def test_a_store_refused_on_rows_only_in_its_log_keeps_its_log(tmp_path, script, refusal):
     """The rows are read from the log before any writable connection exists, so the refusal does
     not leave a connection whose close would fold the log into the file."""
     path = tmp_path / "logged.db"
@@ -223,10 +238,29 @@ async def test_a_store_refused_on_rows_only_in_its_log_keeps_its_log(tmp_path, s
     before = _files(path)
     assert set(before) == {"logged.db", "logged.db-wal"}
     db = StateDB(path)
-    with pytest.raises(UnrecognizedStoreError):
+    with pytest.raises(refusal):
         await db.open()
     assert db._engine is None
     assert _files(path) == before
+
+
+async def test_schema_lock_rechecks_history_since_preflight(tmp_path, monkeypatch):
+    path = tmp_path / "state.db"
+    _execute(path, _PREVERSIONED_SESSIONS + "INSERT INTO sessions VALUES ('s', 1, 'p', 'running');")
+    labels = StateDB._sqlite_rebuild_backup_labels
+
+    async def finish_session_after_connection(store, driver):
+        assert await labels(store, driver) == ()
+        _execute(path, "UPDATE sessions SET status = 'completed';")
+        return ()
+
+    async def unexpected_schema(*_args):
+        pytest.fail("a terminal row is already committed before the schema lock")
+
+    monkeypatch.setattr(StateDB, "_sqlite_rebuild_backup_labels", finish_session_after_connection)
+    monkeypatch.setattr(StateDB, "_apply_schema_changes", unexpected_schema)
+    with pytest.raises(SchemaMigrationRequiredError, match="li state migrate"):
+        await _open_and_close(path)
 
 
 async def test_a_store_with_a_legacy_table_and_no_version_is_refused_before_its_backup(tmp_path):
