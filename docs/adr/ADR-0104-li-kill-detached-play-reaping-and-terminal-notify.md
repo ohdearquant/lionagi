@@ -500,9 +500,12 @@ behavior until each adopts this object in its own change.
    (field 22 of `/proc/<pid>/stat`), read by one native routine in one pass. Neither value is
    converted to or compared as an epoch time, so a wall-clock adjustment cannot change either.
 2. **Storage.** A new native schema version adds two nullable columns to `cli_worker_spawns`,
-   `pid_boot_id` (text) and `pid_start_ticks` (integer), and a process identity mode
-   `linux-boot-v1`. A table constraint requires both columns to be non-null in that mode and
-   both to be null in mode `local`. The existing identity columns are still written. Nothing is
+   `pid_boot_id` (text) and `pid_start_ticks`, and a process identity mode `linux-boot-v1`.
+   `pid_start_ticks` is one signed 64-bit value: `BIGINT` on PostgreSQL and `INTEGER` on
+   SQLite. A 32-bit column would overflow after about 248 days of uptime at 100 ticks a second,
+   and the comparison in Decision 4 is exact, so no narrower type, rounding or fallback value is
+   allowed. A table constraint requires both columns to be non-null in that mode and both to be
+   null in mode `local`. The existing identity columns are still written. Nothing is
    backfilled.
 3. **Producers.** On Linux every new spawn record uses `linux-boot-v1`. When the native read
    fails, the spawn is ended through its witnessed group teardown and fails, as Amendment 4
