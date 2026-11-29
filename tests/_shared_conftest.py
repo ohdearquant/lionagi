@@ -520,8 +520,8 @@ def mod_paths():
     import os
 
     return {
-        "chunk_mod": os.getenv("UUT_CHUNK_MOD", "lionagi.libs.file.chunk"),
-        "api_mod": os.getenv("UUT_API_MOD", "lionagi.libs.file.process"),
+        "chunk_mod": os.getenv("UUT_CHUNK_MOD", "lionhub.tools.chunking.chunk"),
+        "api_mod": os.getenv("UUT_API_MOD", "lionhub.tools.chunking.process"),
         "schema_mod": os.getenv(
             "UUT_SCHEMA_MOD",
             "lionagi.libs.schema.load_pydantic_model_from_schema",

@@ -1492,6 +1492,7 @@ CONTRACTS: tuple[MoveContract, ...] = (
         public_names=frozenset({"create_lionagi_async_postgres_adapter"}),
         shared_values=frozenset({"LionAGIAsyncPostgresAdapter"}),
     ),
+    MoveContract(old="lionagi.libs.file", new="lionhub.tools.chunking", kind="package"),
 )
 
 
