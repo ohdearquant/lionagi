@@ -104,10 +104,22 @@ STATE_DB_URL_ENV = "LIONAGI_STATE_DB_URL"
 _STATE_STORE_ENV_NAMES = frozenset({STATE_DB_URL_ENV, "LIONAGI_STATE_AUTO_MIGRATE"})
 
 
+def _pop_state_store_settings(env: dict[str, str]) -> dict[str, str]:
+    """Remove and return state settings so a launch can keep their values in its log redactor."""
+    names = [name for name in env if name.upper() in _STATE_STORE_ENV_NAMES]
+    return {name: env.pop(name) for name in names}
+
+
+def env_without_state_store_settings(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Copy the environment without LIONAGI_STATE_DB_URL or LIONAGI_STATE_AUTO_MIGRATE in any case."""
+    child = dict(os.environ if env is None else env)
+    _pop_state_store_settings(child)
+    return child
+
+
 def env_without_state_db_url(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Copy *env*, or this process's environment, without either state-store setting in any case."""
-    source = os.environ if env is None else env
-    return {k: v for k, v in source.items() if k.upper() not in _STATE_STORE_ENV_NAMES}
+    """Compatibility spelling for env_without_state_store_settings."""
+    return env_without_state_store_settings(env)
 
 
 def prepare_process_group_env(
@@ -1417,7 +1429,7 @@ async def communicate_in_process_group(
     anything it started keeps running once it is given up on. The timeout raises the
     event loop's timeout error, ``asyncio.TimeoutError`` before Python 3.11.
     """
-    child_env, group_marker = prepare_process_group_env(env_without_state_db_url())
+    child_env, group_marker = prepare_process_group_env(env_without_state_store_settings())
     proc = None
     leader_created = None
     try:
