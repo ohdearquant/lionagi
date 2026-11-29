@@ -1,10 +1,134 @@
 # ADR-0073: Fixed workflow-definition execution
 
-- **Status**: Accepted
+- **Status**: Accepted; Amendment 1 (2026-11-29) Proposed
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0102, v0-0103
+
+## Amendment 1 (2026-11-29) — immutable workflow revisions and declared input and output binding
+
+**Status: Proposed.** Origin: #3116 and #3117. This amendment decides delta 2 and delta 6 of the
+delta table below. Deltas 1, 3, 4 and 5 are unchanged, and so is every decision for a version 1
+spec that A2 does not name.
+
+A definition today is one mutable row. `update_workflow_def` rewrites `spec_json` in place
+(`lionhub/src/lionhub/state/db.py`), and a run records only `workflow_def_id`,
+`workflow_def_name` and `early_graph` (`apps/studio/backend/src/lionagi_studio/services/workflow_run.py`,
+`run_workflow_def`). An edit therefore makes the exact definition of every earlier run
+unrecoverable (D1, D6). D1 also validates `inputs` and `outputs` as string lists that the compiler
+never reads. An engine node takes its main input from the first truthy `*_result` key in the flow
+context, else from every primitive value joined (`workflow_compile.py`, `_derive_engine_input`), so
+with two predecessors its input depends on dictionary insertion order.
+
+### A1 — revisions
+
+The choice left open under "Promote `workflow_defs` versus widen `definitions`" is made for
+promoting `workflow_defs`. The `definitions` table admits only agent and playbook kinds with
+file-oriented fields, and a workflow definition is a database-current JSON graph.
+
+- `workflow_defs` keeps one row per logical definition and gains `namespace` (default `''`),
+  `head_revision_id` and `deleted_at`. Uniqueness moves from `name` to `(namespace, name)` and
+  holds among rows whose `deleted_at` is null. A create under a deleted name makes a new
+  definition id, and the deleted definition's revisions stay readable by id.
+- Nothing in this amendment sets `namespace`: every row holds `''` and the column is reserved, so
+  no caller supplies one.
+- A new `workflow_revisions` table holds `id`, `workflow_def_id`, `version` (1, 2, ... per
+  definition), `spec_json`, `content_hash`, `source_kind`, `source_session_id`,
+  `source_playbook_name`, `source_plan_hash`, `message` and `created_at`, unique on
+  `(workflow_def_id, version)`. A revision row is never updated, and never deleted while a run
+  refers to it.
+- `content_hash` is SHA-256 over one canonical JSON encoding of the validated spec: sorted keys, no
+  insignificant whitespace, UTF-8. The encoding is written once in code and pinned by a test.
+  Equivalent JSON hashes the same; any changed value hashes differently.
+- Create writes revision 1. Update appends revision N+1 and moves head in one transaction. An update
+  may carry `expected_version`; when head has moved past it the answer is 409 and nothing is
+  written. Two concurrent saves against one head give one successor and one 409, never two rows
+  with one version and never a lost update. An update without `expected_version` still appends, and
+  its response keeps its shape. An update whose `content_hash` equals head's appends nothing and
+  returns head with its version.
+- A read without a version returns head, in today's response shape plus `version` and
+  `content_hash`. A read by version or by hash is explicit and returns that revision unchanged.
+- Delete sets `deleted_at` and hides the definition from lists and name lookup. Revisions a run
+  refers to stay readable by id.
+- A run resolves one frozen revision before it compiles, and records `workflow_revision_id`,
+  `workflow_version` and `workflow_content_hash` beside `workflow_def_id` and `workflow_def_name`.
+  The compiler takes that resolved revision, never a mutable row, so a run admitted on version 2
+  executes version 2 even if head moves before compilation. Run detail returns the revision and can
+  load its graph after later edits.
+- Provenance records the source kind, session, playbook name and plan hash where they exist. It
+  copies no prompt text, runtime input value or secret. Pinning a spec does not pin the profiles,
+  models and tools it names: their resolved identities are recorded separately or not claimed.
+- One idempotent migration writes each existing row as its revision 1 and sets head, leaving the
+  row's id, its name and every current read response unchanged. Sessions recorded before the
+  migration keep their id and name and are marked unpinned; no hash is invented for them.
+- These are tables of the state store that Studio and the daemon read. The migration bumps the
+  store's schema version, and the change is announced to the store's readers before it merges.
+
+### A2 — declared inputs and outputs (spec version 2)
+
+A version 1 spec keeps today's behaviour exactly: inputs become shared context, no output is
+selected, and an engine node uses `_derive_engine_input`. A spec with `"version": 2` opts in to
+binding.
+
+- `inputs` is an object mapping a name to a declaration: `type` (string, integer, number, boolean,
+  object or array), `required`, `default`, and the bounds that type takes (`max_length`,
+  `minimum`, `maximum`, `max_items`, `max_depth`). A default is definition data and cannot be
+  marked sensitive. A declared default must satisfy its own type and bounds, or the save is refused;
+  it is never first checked at run. An input marked `sensitive` is refused until a resolver for secret references
+  exists.
+- A placeholder keeps the narrow form `{identifier}`. Braces around anything else stay literal.
+  There are no expressions, attribute access, filters, includes or evaluation. Every placeholder must
+  name a declared input, every required input must be supplied, and an undeclared input is refused.
+- The order is: validate the inputs, render the templates, then check the assembled prompt against
+  its length limit, so a small template with an oversized input fails. Object and array values
+  render as canonical JSON. Zero, false and the empty string are values, never absence.
+- A chat node keeps `config.prompt` as its template. A version 2 engine node names its input with
+  exactly one of `config.input`, a template over declared inputs, or `config.input_from`, the id of
+  one authored predecessor joined to it by an edge. A version 2 spec never reaches
+  `_derive_engine_input`.
+- `outputs` is an object mapping a name to `{from_node, type, required}`, where `from_node` names
+  an authored node. A run returns only declared outputs and checks their types. A missing required
+  output fails the run with the node and the output named; a missing optional one is returned under
+  its name with the value null. No declared output type admits null, so null always means absent.
+- Every binding failure happens before a session is created and names the field and the node,
+  never the rejected value. The node is null where none applies, as for an undeclared input or a
+  missing required input that no node uses. Bound values are data: they are never evaluated and never reach an edge
+  expression.
+- The compiled graph receives the rendered prompts. The persisted early graph keeps the templates
+  and redacted binding metadata, never the values, and no revision holds a runtime value.
+- Playbook arguments come onto the same binder in steps. The playbook scan in
+  `lionhub/src/lionhub/serve/cli/orchestrate/__init__.py` finds `{identifier}` placeholders and
+  leaves an unmatched one literal. Existing playbooks keep that rendering and gain warnings for
+  undeclared or unbound placeholders. A playbook with `strict_args: true` has undeclared and unbound
+  placeholders refused, over the playbook's existing argument types (str, int, float, bool) and
+  defaults. The six declaration types and their bounds are not added to playbooks here, and making
+  strict the default is a later decision.
+
+Out of scope: branching or merging of revisions, automatic semantic versions, a file watcher,
+Jinja or JSONPath, a secret manager, and the planned lane's unforwarded assignment inputs (#2942).
+
+Acceptance, in the implementing changes' tests:
+
+- create then two saves give versions 1, 2 and 3, each old revision readable byte for byte;
+- a run admitted on version 2 executes version 2 when head advances before compilation, and its
+  detail returns that revision and loads its graph after later edits;
+- two concurrent saves against one head give one successor and one 409;
+- saving the same spec twice leaves one version;
+- delete then create under the same name gives a new definition id, and the revisions of both
+  definitions stay readable by id;
+- every row's `namespace` is `''` after create and after the migration;
+- a string default on an integer input is refused at save, never at run;
+- canonically equal JSON hashes the same, and a semantic change hashes differently;
+- the migration turns each existing row into revision 1 with its id, name and read response
+  unchanged, and a referenced revision survives deletion of its definition;
+- missing, undeclared, wrong-type, over-length, over-depth and unresolved-placeholder inputs fail
+  before session creation, naming field and node;
+- zero, false and the empty string bind; object values render as canonical JSON; an oversized input
+  in a small template fails the assembled-prompt limit;
+- only declared outputs are returned, and a required output of the wrong type fails with evidence;
+- no runtime value appears in a revision or in the early graph;
+- version 1 specs and existing playbooks behave as today, with playbook warnings.
 
 ## Context
 
