@@ -66,6 +66,111 @@ def test_the_command_is_wrapped_in_the_sandbox(monkeypatch, tmp_path, _home):
     assert "/dev/ttys" in profile
 
 
+def test_the_keychain_service_is_out_of_the_agy_policy_by_default(monkeypatch, tmp_path):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
+    work = tmp_path / "work"
+    work.mkdir()
+    argv = _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work))
+    assert "com.apple.SecurityServer" not in _profile(argv)
+
+
+def test_agy_keychain_gives_the_keychain_service_to_the_agy_policy_alone(monkeypatch, tmp_path):
+    # agy reads its sign-in from the login keychain through /usr/bin/security, which asks the
+    # keychain service; the setting restores that lookup for agy and for no other policy.
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(
+        child_sandbox, "_global_settings", lambda: {"child_sandbox": {"agy_keychain": True}}
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    argv = _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work))
+    assert '(global-name "com.apple.SecurityServer")' in _profile(argv)
+    other = SeatbeltPolicy.for_workspace(work, network=True, pty=True, per_leg_uv_cache=True)
+    assert "com.apple.SecurityServer" not in other.profile()
+
+
+def _denied(argv):
+    """The paths a wrapped argv denies reading, resolved."""
+    return {os.path.realpath(v) for k, v in _params(argv).items() if k.startswith("DENY_READ_")}
+
+
+_KEYCHAIN_READS = ["~/Library/Keychains", "~/Library/Keychains/login.keychain-db", "~/Library/Mail"]
+
+
+def test_agy_keychain_leaves_the_login_keychain_folder_readable_to_agy(
+    monkeypatch, tmp_path, _home
+):
+    # /usr/bin/security reads the folder's metadata before it asks the keychain service, so a
+    # settings entry denying the folder would keep agy signed out with the service allowed.
+    block = {"agy_keychain": True, "deny_read": _KEYCHAIN_READS}
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": block})
+    work = tmp_path / "work"
+    work.mkdir()
+    denied = _denied(_confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work)))
+    folder = os.path.realpath(_home / "Library" / "Keychains")
+    assert not [p for p in denied if p == folder or p.startswith(folder + os.sep)]
+    assert os.path.realpath(_home / "Library" / "Mail") in denied
+    assert os.path.realpath(_home / ".ssh") in denied
+
+
+@pytest.mark.parametrize(
+    ("block", "profile_reads"),
+    [
+        ({"deny_read": _KEYCHAIN_READS}, []),
+        ({"agy_keychain": True}, ["~/Library/Keychains"]),
+    ],
+    ids=["setting-off", "profile-entry"],
+)
+def test_the_login_keychain_folder_stays_unreadable_where_the_setting_does_not_reach(
+    monkeypatch, tmp_path, _home, block, profile_reads
+):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": block})
+    work = tmp_path / "work"
+    work.mkdir()
+    request = GeminiCodeRequest(prompt="hi", repo=work, profile_deny_read=profile_reads)
+    denied = _denied(_confined_agy_command(AGY, request))
+    assert os.path.realpath(_home / "Library" / "Keychains") in denied
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"profiles": {"scout": {"agy_keychain": True}}},
+        {"profiles": {"scout": {"allow_read": [], "agy_keychain": True}}},
+    ],
+)
+def test_agy_keychain_in_a_profile_entry_is_refused(monkeypatch, tmp_path, block):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": block})
+    with pytest.raises(ConfigurationError, match=r"unknown keys \['agy_keychain'\]"):
+        _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=tmp_path))
+
+
+def test_agy_keychain_in_an_extends_file_is_refused(monkeypatch, tmp_path):
+    layer = tmp_path / "layer.yaml"
+    layer.write_text("agy_keychain: true\n", encoding="utf-8")
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(
+        child_sandbox, "_global_settings", lambda: {"child_sandbox": {"extends": [str(layer)]}}
+    )
+    with pytest.raises(ConfigurationError, match=r"unknown keys \['agy_keychain'\]"):
+        _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=tmp_path))
+
+
+def test_agy_keychain_must_be_true_or_false(monkeypatch, tmp_path):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(
+        child_sandbox, "_global_settings", lambda: {"child_sandbox": {"agy_keychain": "yes"}}
+    )
+    with pytest.raises(ConfigurationError, match="agy_keychain must be true or false"):
+        _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=tmp_path))
+    with pytest.raises(ConfigurationError, match="agy_keychain must be true or false"):
+        child_sandbox.agy_keychain_allowed()
+
+
 def test_the_state_directory_is_created_before_it_is_resolved(monkeypatch, tmp_path, _home):
     monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
     work = tmp_path / "work"
@@ -80,11 +185,36 @@ def test_yolo_without_the_sandbox_is_refused(monkeypatch, tmp_path):
         _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=tmp_path, yolo=True))
 
 
-def test_a_request_without_yolo_runs_as_before_where_there_is_no_sandbox(monkeypatch, tmp_path):
+_SANDBOX_OFF = {"child_sandbox": {"enabled": False}}
+
+
+def test_a_request_without_yolo_is_refused_where_there_is_no_sandbox(monkeypatch, tmp_path):
+    # agy's headless print mode creates new files and reads outside the working directory
+    # without asking, so with the child sandbox enabled a run nothing can hold is refused.
     monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: False)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
+    request = GeminiCodeRequest(prompt="hi", repo=tmp_path, workload="light")
+    with pytest.raises(ConfigurationError, match="needs the macOS sandbox") as refused:
+        _confined_agy_command(AGY, request)
+    assert "Auto mode" in str(refused.value)
+    assert "child_sandbox: {enabled: false}" in str(refused.value)
+
+
+def test_a_request_without_yolo_runs_unconfined_once_the_child_sandbox_is_off(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: False)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: _SANDBOX_OFF)
     request = GeminiCodeRequest(prompt="hi", repo=tmp_path, workload="light")
     assert _confined_agy_command(AGY, request) == [AGY, *request.as_cmd_args()]
     assert "--sandbox" in request.as_cmd_args()
+
+
+def test_yolo_without_the_sandbox_is_refused_with_the_child_sandbox_off(monkeypatch, tmp_path):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: False)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: _SANDBOX_OFF)
+    with pytest.raises(ConfigurationError, match="needs the macOS sandbox"):
+        _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=tmp_path, yolo=True))
 
 
 def test_a_light_request_under_the_sandbox_leaves_out_agys_own(monkeypatch, tmp_path):

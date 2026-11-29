@@ -39,6 +39,7 @@ __all__ = (
     "DEFAULT_DENY_READ",
     "PROJECT_CONFIG_NAMES",
     "ChildSandboxPolicy",
+    "agy_keychain_allowed",
     "check_claude_cli_floor",
     "check_sandbox_backend",
     "claude_settings_argument",
@@ -177,7 +178,11 @@ PROJECT_CONFIG_NAMES: tuple[str, ...] = (
 #: Programs Claude Code's sandbox needs on Linux and WSL2.
 _LINUX_BACKEND_PROGRAMS: tuple[str, ...] = ("bwrap", "socat")
 
-_ROOT_KEYS = frozenset({"enabled", "deny_read", "allow_write", "deny_edit", "profiles", "extends"})
+# ``enabled`` and ``agy_keychain`` are read from the global settings block only: an ``extends``
+# file holds the layer keys, and a ``profiles`` entry holds ``allow_read``, so either refuses them.
+_ROOT_KEYS = frozenset(
+    {"enabled", "agy_keychain", "deny_read", "allow_write", "deny_edit", "profiles", "extends"}
+)
 _LAYER_KEYS = frozenset({"deny_read", "allow_write", "deny_edit", "profiles"})
 
 #: Project settings files already warned about, so each is reported once per process.
@@ -848,6 +853,7 @@ def resolve_child_sandbox(profile: str | None, settings: dict | None = None) -> 
     enabled = raw.get("enabled", True)
     if not isinstance(enabled, bool):
         raise _refusal("child_sandbox: enabled must be true or false")
+    _agy_keychain_value(raw)
 
     layers = [("child_sandbox", {k: v for k, v in raw.items() if k in _LAYER_KEYS})]
     extends = _read_extends(raw.get("extends", []))
@@ -917,6 +923,41 @@ def resolve_child_sandbox(profile: str | None, settings: dict | None = None) -> 
         ),
         profile=profile or None,
     )
+
+
+def _agy_keychain_value(block: dict) -> bool:
+    value = block.get("agy_keychain", False)
+    if not isinstance(value, bool):
+        raise _refusal("child_sandbox: agy_keychain must be true or false")
+    return value
+
+
+def agy_keychain_allowed(settings: dict | None = None) -> bool:
+    """Whether the confined Antigravity CLI may reach the macOS keychain service and read the
+    login keychain folder.
+
+    ``child_sandbox.agy_keychain`` in the global settings, off by default. agy keeps its
+    sign-in in the login keychain and reads it through ``/usr/bin/security``, which asks the
+    keychain service (``com.apple.SecurityServer``), so without the service a confined run cannot
+    sign in. With it, any command agy runs can ask ``/usr/bin/security`` for any keychain item
+    whose access list admits that tool, whatever the unreadable list says, since the service
+    reads the keychain file and the command does not. The tool reads the metadata of
+    ``~/Library/Keychains`` before it asks the service, so the gemini-cli policy also leaves that
+    folder readable, a ``deny_read`` entry of these settings that names it or a file in it
+    included; an agent profile's ``deny_read`` entry for it still holds. Every other sandbox
+    policy stays without the service and keeps the folder as the settings make it.
+
+    Only the global settings block is read, as for ``enabled``: the project layer is never read,
+    and an ``extends`` file or a ``profiles`` entry that carries the key is refused.
+
+    Raises:
+        ConfigurationError: the value is not true or false, or the global settings file cannot
+            be read.
+    """
+    if settings is None:
+        settings = _global_settings()
+    raw = (settings or {}).get("child_sandbox")
+    return _agy_keychain_value(_mapping("block", {} if raw is None else raw))
 
 
 def _home_relative(path: str) -> str:

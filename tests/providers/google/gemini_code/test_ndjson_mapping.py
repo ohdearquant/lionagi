@@ -16,7 +16,11 @@ from unittest.mock import patch
 
 import pytest
 
+import lionhub.agent.child_sandbox as child_sandbox
+import lionhub.tools._seatbelt as _seatbelt
 from lionagi._provider_errors import (
+    ProviderAdapterError,
+    ProviderAuthError,
     ProviderTeardownError,
     classify_provider_error,
 )
@@ -125,8 +129,7 @@ async def test_no_object_flagged_error():
 async def test_empty_success_response_is_an_error():
     """A SUCCESS carrying no content must not read as a successful empty answer.
 
-    Headless print mode cannot prompt for a tool permission, so it auto-denies
-    the call and still reports SUCCESS with an empty response. Passing that
+    agy can report SUCCESS with an empty response and name no cause. Passing that
     through as a completed-but-empty turn fails open: a caller using this engine
     for a second opinion receives silence stamped success and reads it as assent.
     """
@@ -153,6 +156,87 @@ async def test_empty_success_emits_no_text_or_result_chunk():
     types = [c.type for c in chunks]
     assert "text" not in types
     assert "result" not in types
+
+
+_SIGN_IN_FAILED = "authentication failed or timed out"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_sign_in_under_the_sandbox_names_the_keychain_setting(monkeypatch):
+    """agy reads its sign-in from the macOS keychain, which the sandbox leaves out unless the
+    global settings set agy_keychain, so signing in again does not cure the failure: the error is
+    one line naming the setting and what it exposes, and it is not retryable."""
+    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
+    chunks = await _run_chunks([_success_obj(status="ERROR", response="", error=_SIGN_IN_FAILED)])
+    errors = [c for c in chunks if c.type == "error"]
+    assert len(errors) == 1
+    content = errors[0].content
+    assert content.startswith(f"agy returned status=ERROR: {_SIGN_IN_FAILED}. ")
+    assert "\n" not in content
+    assert "`child_sandbox: {agy_keychain: true}` in ~/.lionagi/settings.yaml" in content
+    assert "any keychain item whose access list admits that tool" in content
+    cause = classify_provider_error(content)
+    assert type(cause) is ProviderAuthError
+    assert cause.retryable is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sandbox", "settings"),
+    [(True, {"child_sandbox": {"agy_keychain": True}}), (False, {})],
+    ids=["keychain-allowed", "no-sandbox"],
+)
+async def test_a_failed_sign_in_names_no_setting_when_the_sandbox_is_not_the_cause(
+    monkeypatch, sandbox, settings
+):
+    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: sandbox)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: settings)
+    chunks = await _run_chunks([_success_obj(status="ERROR", response="", error=_SIGN_IN_FAILED)])
+    errors = [c for c in chunks if c.type == "error"]
+    assert len(errors) == 1
+    assert errors[0].content == f"agy returned status=ERROR: {_SIGN_IN_FAILED}"
+    cause = classify_provider_error(errors[0].content)
+    assert type(cause) is ProviderAuthError
+    assert cause.retryable is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("settings", "hinted"),
+    [({}, True), ({"child_sandbox": {"agy_keychain": True}}, False)],
+    ids=["keychain-off", "keychain-allowed"],
+)
+async def test_the_raised_sign_in_failure_carries_the_same_hint(monkeypatch, settings, hinted):
+    """A run reports the error the provider call raises, not the streamed chunk, so the hint
+    rides on the raised error as well, and the error stays a sign-in failure either way."""
+    from lionhub.providers.google.gemini_code import GeminiCLIEndpoint
+
+    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: settings)
+
+    async def refusal(_request):
+        yield _success_obj(status="ERROR", response="", error=_SIGN_IN_FAILED)
+
+    with patch(
+        "lionhub.providers.google.gemini_code.stream_gemini_cli_events", side_effect=refusal
+    ):
+        with pytest.raises(ProviderAuthError) as info:
+            await GeminiCLIEndpoint()._call({"request": _make_request()}, {})
+    assert info.value.retryable is False
+    text = str(info.value)
+    assert text.startswith(_SIGN_IN_FAILED)
+    assert ("`child_sandbox: {agy_keychain: true}`" in text) is hinted
+    assert "\n" not in text
+
+
+@pytest.mark.asyncio
+async def test_another_failed_status_does_not_name_the_keychain():
+    chunks = await _run_chunks([_success_obj(status="ERROR", response="", error="quota exceeded")])
+    errors = [c for c in chunks if c.type == "error"]
+    assert len(errors) == 1
+    assert "keychain" not in errors[0].content
+    assert type(classify_provider_error(errors[0].content)) is ProviderAdapterError
 
 
 @pytest.mark.asyncio

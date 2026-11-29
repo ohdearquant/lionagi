@@ -132,8 +132,8 @@ ADAPTERS: list[Adapter] = [
         binary_attr="AGY_CLI",
         failing=Fixture([dict(_GEMINI_TERMINAL)], AUTHORED),
         # A SUCCESS with empty content is treated as an error by this parser on
-        # purpose (an auto-denied tool call looks like that), so the healthy
-        # fixture must carry content or it would not be healthy.
+        # purpose (a turn that produced nothing never reads as an answer), so the
+        # healthy fixture must carry content or it would not be healthy.
         healthy=Fixture(
             [{**_GEMINI_TERMINAL, "status": "SUCCESS", "response": "hello", "error": ""}],
             AUTHORED,
