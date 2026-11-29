@@ -995,6 +995,24 @@ in that zone), and the next plan reports `UNCHANGED`.
   from `status_transitions` to `dispatch_outbox` (ADR-0057 D2), and the
   dispatch transition trail is the compact audit record this delta exists to
   keep, not the high-volume history the session branch cascades away.
+- **PostgreSQL session archives.** Explicit and age-based pruning select the
+  ZIP members in a repeatable read snapshot, close the snapshot and publish
+  the verified archive. A new transaction checks row identities, preimages
+  and lineage under lock. When it can remove messages, it holds a write lock
+  on progressions while checking all surviving JSON references. It then
+  locks consumer enrollment and acknowledgments, rechecks debt and deletes
+  the verified rows. A changed candidate or a retryable lock conflict rolls
+  the transaction back and discards that attempt's ZIP. Three unsuccessful
+  attempts raise `PruneArchiveRetryExhaustedError`. If a concurrent write
+  makes a collection unreadable between publication and final verification,
+  the verifier discards the ZIP and reports the database error. An interrupted
+  commit can leave a verified ZIP in place, so a ZIP alone cannot establish deletion.
+  Age-based prune events list the archive IDs of committed deletions.
+- **PostgreSQL delivery lock timing.** Each grant logs a candidate count,
+  `wait_ms` until the consumer-table lock is acquired and `hold_ms` from
+  that grant through transaction completion. The hold includes the wait for
+  the delivery-table lock. Root count is capped by `PRUNE_CHUNK_ROWS`.
+  The number of dependent rows and concurrent writers also affect elapsed time.
 - **Orphan cleanup** — Scoped to pruned lineage only; never touches rows
   outside it, to avoid a newborn-orphan race where `_persist.py` commits a
   progression before the session row exists.
@@ -1031,9 +1049,9 @@ in that zone), and the next plan reports `UNCHANGED`.
   was nothing to do. The event is written only after the checkpoint
   returns, so this can record a slow checkpoint but never a hung one.
 - **`prune_old_data`** — All three root kinds (sessions, `schedule_runs`,
-  `dispatch_outbox`) are pruned the same way: chunks of at most
-  `PRUNE_CHUNK_ROWS` candidate ids are archived (if `PRUNE_ARCHIVE_DIR` is
-  set) and deleted in their own short transaction, so the write lock
+  `dispatch_outbox`) are pruned in chunks of at most `PRUNE_CHUNK_ROWS`
+  candidate ids. Each chunk is archived if `PRUNE_ARCHIVE_DIR` is set.
+  Deletion commits in its own transaction, so the write lock
   releases between chunks and an interrupted run keeps every chunk that
   already committed. A chunk's archive write commits durably before its
   DELETE runs; a failed archive write aborts the remainder of the whole
@@ -1047,12 +1065,13 @@ in that zone), and the next plan reports `UNCHANGED`.
   chunk rather than the number of terminal sessions in the store. A session
   chunk that still has candidate messages after its rechecks makes two reads
   that cover the whole store. It may delete a message only when nothing that
-  survives still names it, so its message DELETE reads every surviving
-  progression's collection and every session's and branch's message
-  references. Before anything is archived, it counts every progression whose
-  collection is not an array; that count parses every collection, so malformed
-  JSON fails the chunk there rather than in the DELETE after the archive is
-  written. A chunk with no candidate messages makes neither read, so a
+  survives still names it. PostgreSQL archived session chunks resolve those
+  references before locking delivery tables. Other session chunks read them
+  in the message DELETE. Before publishing an archive, the chunk counts
+  non-array progressions and rejects malformed collections visible in that
+  snapshot. The PostgreSQL archive verifier also counts non-arrays while
+  reading the final surviving references, so its warning reflects concurrent
+  changes since publication. A chunk with no candidate messages makes neither read, so a
   malformed collection outside its sessions' history does not stop it. After
   each committed chunk, including one that deleted nothing (its write
   transaction still held the lock), the pass waits
