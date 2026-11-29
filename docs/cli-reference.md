@@ -46,8 +46,17 @@ worker.
 | `li stats runs` | Aggregate run reporting from StateDB |
 | `li mirror` | Mirror Claude Code transcripts into StateDB/Studio |
 | `li mcp` | Serve an MCP server that submits `li` runs as background jobs ([details](#li-mcp)) |
+| `li profile show NAME [--check-availability]` | Inspect the configured agent model and its resolved Antigravity CLI name. Add `--machine` for the profile record. |
 | `li doctor` | Check installation, dependencies, Studio reachability, and writable state |
 | `li doctor --probe-anthropic-account NAME` | Send one billed request on a named account blocked for low credit or its spend limit and clear its block only on a 2xx response; runs only from an interactive terminal |
+
+For a Gemini CLI profile, ordinary inspection reports `cli_model.name` and
+`cli_model.availability` (`not_checked`). Add `--check-availability` to run
+`agy models` using the workspace and login a run would use. The result is `available` when
+the model is listed, `unavailable` when the CLI returns a complete recognized list that
+omits it, and `unknown` when the CLI is missing, refuses the probe, times out, or produces
+an inconclusive response. Inspection sends no prompt. The model list and account credentials
+are absent from the result.
 
 `play`, `skill`, and `wait` are compatibility-friendly top-level conveniences handled
 before the normal argparse registry, so they may not appear in the command list printed

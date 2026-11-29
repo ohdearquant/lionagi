@@ -566,6 +566,7 @@ _REGISTERED: tuple[Verb, ...] = (
         ),
         executor="roster",
         own_schema=_PROFILE_SHOW_SCHEMA,
+        cli_path="profile show",
     ),
     Verb(
         name="account.list",

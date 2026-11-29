@@ -501,6 +501,9 @@
       "machine_result",
       "run_plugin"
     ],
+    "lionhub/src/lionhub/serve/cli/profile.py": [
+      "machine_result"
+    ],
     "lionhub/src/lionhub/serve/cli/registration.py": [
       "CliBuild",
       "CliDeclaration",

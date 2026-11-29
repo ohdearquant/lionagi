@@ -184,3 +184,29 @@ def resolve_agy_model(
     if target is None:
         return model
     return (_with_tier(target, effort) or target) if effort is not None else target
+
+
+def _cli_model_report(model: str | None, effort: str | None) -> dict[str, object] | None:
+    if not isinstance(model, str) or not model:
+        return None
+    from lionagi.service.connections.registry import EndpointRegistry
+    from lionhub.providers.model_spec import (
+        BACKENDS,
+        PROVIDERS_EFFORT_VIA_MODEL_NAME,
+        parse_model_spec,
+    )
+
+    provider, separator, _ = BACKENDS.get(model, model).partition("/")
+    if (
+        not separator
+        or EndpointRegistry.canonical_provider(provider) not in PROVIDERS_EFFORT_VIA_MODEL_NAME
+    ):
+        return None
+
+    selection = parse_model_spec(model)
+    _, _, name = selection.model.partition("/")
+    return {
+        "name": resolve_agy_model(name, effort=effort or selection.effort),
+        "availability": "not_checked",
+        "check_command": ["agy", "models"],
+    }

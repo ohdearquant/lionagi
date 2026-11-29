@@ -43,6 +43,8 @@
     "plugin info",
     "plugin list",
     "plugin trust",
+    "profile",
+    "profile show",
     "remote",
     "remote cancel",
     "remote output",
@@ -89,7 +91,7 @@
     "team send",
     "team show"
   ],
-  "available_path_count": 88,
+  "available_path_count": 90,
   "catalog": {
     "verb_count": 74,
     "available_count": 47,
@@ -2971,9 +2973,37 @@
           "team"
         ]
       }
+    },
+    "profile show": {
+      "path": "profile show",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "profile show",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Agent profile name.",
+            "x-positional": true
+          },
+          "check_availability": {
+            "type": "boolean",
+            "description": "Ask the signed-in Antigravity CLI whether its account lists the resolved model.",
+            "default": false,
+            "x-flag": "--check-availability"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "x-positional-order": [
+          "name"
+        ]
+      }
     }
   },
-  "projection_count": 68,
+  "projection_count": 69,
   "projection_errors": {
     "dispatch": {
       "kind": "SchemaProjectionError",
@@ -3074,9 +3104,14 @@
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
       "message": "cannot project 'team' action 'team_command': path stops at an unresolved subcommand; name one of ['create', 'list', 'ls', 'receive', 'recv', 'send', 'show']"
+    },
+    "profile": {
+      "kind": "SchemaProjectionError",
+      "class": "unresolved_subcommand",
+      "message": "cannot project 'profile' action 'profile_command': path stops at an unresolved subcommand; name one of ['show']"
     }
   },
-  "projection_error_count": 20,
+  "projection_error_count": 21,
   "absent_verbs": [
     {
       "name": "casts",

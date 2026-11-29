@@ -231,6 +231,10 @@ python -c "from lionhub.serve.mcp import verbs as v; print(len(v.VERBS)); [print
 
 <!-- mcp-catalog:available:end -->
 
+For an Antigravity (Gemini CLI) profile, `profile.show` adds `cli_model.name`, the display name
+passed to `agy --model`, and `cli_model.availability` set to `not_checked`. Run `li profile show NAME --check-availability` from the same working directory and login
+to ask the provider CLI about that account.
+
 There is deliberately **no parameter table here**. A verb's parameters are
 projected from the CLI parser at call time, so a table written by hand would
 drift away from what the server actually accepts. Ask for the parameters

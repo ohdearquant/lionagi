@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import json
 import logging
 import math
 import os
@@ -113,7 +115,26 @@ def _agy_sign_in_hint() -> str | None:
 
 
 def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
-    """The agy argv for ``request``, run under the macOS sandbox where the host has one.
+    return _confined_agy_argv(
+        binary,
+        workspace=request.cwd(),
+        profile_deny_read=request.profile_deny_read,
+        yolo=request.yolo,
+        argv=lambda native: (
+            request.as_cmd_args() if native else request._cmd_args(native_sandbox=False)
+        ),
+    )
+
+
+def _confined_agy_argv(
+    binary: str,
+    *,
+    workspace: Path,
+    profile_deny_read: tuple[str, ...],
+    yolo: bool,
+    argv: Callable[[bool], list[str]],
+) -> list[str]:
+    """The agy argv run under the macOS sandbox where the host has one.
 
     agy's own ``--sandbox`` restricts its terminal but not where a command writes, so lionagi
     confines the whole process the way it confines the API-route tools: writes only under the
@@ -143,14 +164,14 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
     )
     from lionhub.tools._seatbelt import SeatbeltPolicy, _within, seatbelt_available
 
-    profile_reads = _path_list("profile deny_read", list(request.profile_deny_read))
+    profile_reads = _path_list("profile deny_read", list(profile_deny_read))
     if not seatbelt_available():
         if profile_reads:
             raise ConfigurationError(
                 f"the agent profile declares deny_read, which this run cannot hold: "
                 f"{_GEMINI_NO_SEATBELT}; remove deny_read from the profile"
             )
-        if request.yolo:
+        if yolo:
             raise ConfigurationError(
                 "gemini-cli with yolo needs the macOS sandbox (/usr/bin/sandbox-exec) to keep its "
                 "commands inside the working directory, and this host has none; it is refused even "
@@ -167,7 +188,7 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
                 "without the sandbox, set `child_sandbox: {enabled: false}` in "
                 "~/.lionagi/settings.yaml."
             )
-        return [binary, *request.as_cmd_args()]
+        return [binary, *argv(True)]
     state = []
     for directory in _AGY_STATE_DIRS:
         path = Path(os.path.expanduser(directory))
@@ -186,7 +207,7 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
         # /usr/bin/env would read the path as one more variable to set.
         raise ConfigurationError(f"the agy path {binary!r} contains '='; install it elsewhere")
     policy = SeatbeltPolicy.for_workspace(
-        request.cwd(),
+        workspace,
         network=True,
         extra_roots=state,
         pty=True,
@@ -195,7 +216,7 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
         keychain=keychain,
     )
     env = [f"{name}={value}" for name, value in policy.child_env]
-    return policy.wrap(["/usr/bin/env", *env, binary, *request._cmd_args(native_sandbox=False)])
+    return policy.wrap(["/usr/bin/env", *env, binary, *argv(False)])
 
 
 log = logging.getLogger("antigravity-cli")
@@ -458,6 +479,105 @@ GeminiChunk = StreamChunk
 
 
 # --------------------------------------------------------------------------- subprocess seam
+
+
+_MODEL_LIST_TIMEOUT = 10.0
+_MODEL_LIST_MAX_BYTES = 64 * 1024
+
+
+def _listed_model_availability(output: bytes, model: str) -> str:
+    """Interpret a complete, recognized models listing. Other CLI output is inconclusive."""
+
+    def unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("Duplicate field in model listing")
+        return fields
+
+    report = json.loads(output, object_pairs_hook=unique_fields)
+    if not isinstance(report, dict) or report.get("status") != "SUCCESS" or report.get("error"):
+        return "unknown"
+    command = report.get("command")
+    if not isinstance(command, dict) or command.get("name") != "models":
+        return "unknown"
+    data = command.get("data")
+    if not isinstance(data, dict) or data.keys() != {"models"}:
+        return "unknown"
+    rows = data["models"]
+    if not isinstance(rows, list) or not rows:
+        return "unknown"
+    names = set()
+    for row in rows:
+        if not isinstance(row, dict) or row.keys() - {"id", "label"}:
+            return "unknown"
+        model_id, label = row.get("id"), row.get("label", "")
+        if not isinstance(model_id, str) or not model_id.strip() or not isinstance(label, str):
+            return "unknown"
+        names.add(model_id)
+        if label:
+            names.add(label)
+    return "available" if model in names else "unavailable"
+
+
+async def _probe_agy_model(model: str, profile: dict[str, Any]) -> str:
+    """Check the selected run's model using its own CLI, account and child policy."""
+    from lionhub.agent.child_sandbox import resolve_child_sandbox, with_profile_deny_read
+    from lionhub.agent.subscription_accounts import resolve_leg_account
+
+    if not AGY_CLI:
+        return "unknown"
+    output = bytearray()
+
+    def receive(chunk: bytes) -> None:
+        if len(output) + len(chunk) > _MODEL_LIST_MAX_BYTES:
+            raise ValueError("Model list exceeded the output limit")
+        output.extend(chunk)
+
+    def clean_exit(stderr: str, incomplete: str | None) -> None:
+        if stderr or incomplete:
+            raise ValueError("Model listing reported a diagnostic or incomplete output")
+
+    try:
+        async with asyncio.timeout(_MODEL_LIST_TIMEOUT):
+            leg = resolve_leg_account(
+                "gemini_code", account=profile.get("account"), codex_home=profile.get("codex_home")
+            )
+            reads = profile.get("deny_read", ())
+            if reads:
+                with_profile_deny_read(resolve_child_sandbox(None), reads)
+            workspace = Path.cwd()
+            workload = profile.get("workload", DEFAULT_WORKLOAD)
+            command = _confined_agy_argv(
+                AGY_CLI,
+                workspace=workspace,
+                profile_deny_read=tuple(reads),
+                yolo=bool(profile.get("yolo") or profile.get("bypass")),
+                argv=lambda native: [
+                    "--output-format=json",
+                    *(["--sandbox"] if native and workload == "light" else []),
+                    "models",
+                ],
+            )
+            async with contextlib.aclosing(
+                ndjson_from_cli(
+                    command,
+                    cwd=workspace,
+                    engine="gemini",
+                    workload=workload,
+                    env=leg.env if leg else None,
+                    secret_fill_skip=leg.secret_fill_skip if leg else frozenset(),
+                    auth_env=GEMINI_AUTH_ENV,
+                    on_clean_exit=clean_exit,
+                    _stdout_chunk=receive,
+                )
+            ) as stream:
+                async for _ in stream:
+                    pass
+            return _listed_model_availability(bytes(output), model)
+    except Exception:
+        # A refused account or policy, timeout, unparseable output or child failure
+        # yields no evidence that this account lacks the model.
+        return "unknown"
 
 
 async def _ndjson_from_cli(request: GeminiCodeRequest):

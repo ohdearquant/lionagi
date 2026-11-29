@@ -14,6 +14,7 @@
     "mirror",
     "monitor",
     "dispatch",
+    "profile",
     "doctor",
     "stats",
     "plugin",
@@ -24,7 +25,7 @@
     "lifecycle",
     "mcp"
   ],
-  "registry_count": 23,
+  "registry_count": 24,
   "name_map": {
     "agent": "agent",
     "casts": "casts",
@@ -50,9 +51,10 @@
     "state": "state",
     "stats": "stats",
     "studio": "studio",
-    "team": "team"
+    "team": "team",
+    "profile": "profile"
   },
-  "name_map_count": 25,
+  "name_map_count": 26,
   "top_level": [
     {
       "name": "orchestrate",
@@ -126,6 +128,11 @@
     {
       "name": "dispatch",
       "help": "Inspect and acknowledge durable dispatch_outbox rows.",
+      "aliases": []
+    },
+    {
+      "name": "profile",
+      "help": "Inspect agent profiles and their resolved models.",
       "aliases": []
     },
     {
@@ -1644,6 +1651,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -2125,6 +2133,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -2190,6 +2216,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -2837,6 +2864,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -2902,6 +2947,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -3664,6 +3710,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -3729,6 +3793,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -4403,6 +4468,24 @@
         },
         "mcp": {
           "prog": "li mcp",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
           "actions": [
             {
               "option_strings": [
@@ -5553,6 +5636,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -6445,6 +6529,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -6510,6 +6612,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -7153,6 +7256,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -7218,6 +7339,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -7769,6 +7891,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -7834,6 +7974,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -8376,6 +8517,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -8441,6 +8600,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -9158,6 +9318,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -9223,6 +9401,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -9890,6 +10069,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -9955,6 +10152,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -10438,6 +10636,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -10503,6 +10719,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -11027,6 +11244,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -11092,6 +11327,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -11706,6 +11942,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -11771,6 +12025,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -12360,6 +12615,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -12425,6 +12698,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -12983,6 +13257,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -13048,6 +13340,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -13520,6 +13813,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -13585,6 +13896,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -14068,6 +14380,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -14133,6 +14463,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -14614,6 +14945,24 @@
             }
           ],
           "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
         }
       }
     },
@@ -14679,6 +15028,7 @@
             "o",
             "orchestrate",
             "plugin",
+            "profile",
             "remote",
             "runs",
             "schedule",
@@ -15148,6 +15498,92 @@
                 "serve"
               ],
               "help": "What to do: 'serve' (the default and only value) runs the server on stdin/stdout until the client disconnects."
+            }
+          ],
+          "subparsers": {}
+        },
+        "profile": {
+          "prog": "li profile",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            }
+          ],
+          "subparsers": {}
+        }
+      }
+    },
+    "profile": {
+      "prog": "li profile",
+      "actions": [
+        {
+          "option_strings": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "required": false,
+          "nargs": 0,
+          "default": "==SUPPRESS==",
+          "choices": null,
+          "help": "show this help message and exit"
+        },
+        {
+          "option_strings": [],
+          "dest": "profile_command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "show"
+          ],
+          "help": null
+        }
+      ],
+      "subparsers": {
+        "show": {
+          "prog": "li profile show",
+          "actions": [
+            {
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "required": false,
+              "nargs": 0,
+              "default": "==SUPPRESS==",
+              "choices": null,
+              "help": "show this help message and exit"
+            },
+            {
+              "option_strings": [],
+              "dest": "name",
+              "required": true,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Agent profile name."
+            },
+            {
+              "option_strings": [
+                "--check-availability"
+              ],
+              "dest": "check_availability",
+              "required": false,
+              "nargs": 0,
+              "default": false,
+              "choices": null,
+              "help": "Ask the signed-in Antigravity CLI whether its account lists the resolved model."
             }
           ],
           "subparsers": {}

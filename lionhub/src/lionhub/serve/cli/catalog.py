@@ -102,6 +102,11 @@ _CLI_SEEDS: tuple[CliSeed, ...] = (
         module="lionhub.serve.cli.dispatch",
     ),
     CliSeed(
+        name="profile",
+        help="Inspect agent profiles and their resolved models.",
+        module="lionhub.serve.cli.profile",
+    ),
+    CliSeed(
         name="doctor",
         help="Check the lionagi CLI environment/install for common failure modes.",
         module="lionhub.serve.cli.doctor",
