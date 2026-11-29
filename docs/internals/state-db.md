@@ -23,7 +23,10 @@ connection's settings change the file. Read-only opens apply no migration.
 
 By default, an ordinary native writable open refuses both a recognized
 older store and a current-version store with incomplete historical
-session end-time repair.
+session end-time repair. A SQLite store that predates `schema_meta` can
+initialize on ordinary open when its terminal sessions already have end
+times. If one needs repair, the open refuses before rebuilding tables or
+writing rebuild backups.
 During the offline cutover, close ordinary client admission, stop writers,
 and verify that their open handles have been closed. Run `li state migrate` with
 the upgraded build against the configured store, or call `await StateDB.migrate()`

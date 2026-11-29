@@ -219,10 +219,10 @@ _IMPORTED_ROLE_LABEL_BACKFILL_KEY = "migration.imported_role_label_backfill"
 _SESSION_ENDED_AT_BACKFILL_KEY = "migration.session_ended_at_backfill"
 _TERMINAL_ELIGIBILITY_BACKFILL_KEY = "migration.terminal_delivery_eligibility"
 _SESSION_ENDED_AT_BACKFILL_BATCH_SIZE = 500
-_SESSION_ENDED_AT_BACKFILL_FILTER = (
-    "ended_at IS NULL AND status IN "
-    "('completed','completed_empty','failed','timed_out','aborted','cancelled')"
+_SESSION_TERMINAL_FILTER = (
+    "status IN ('completed','completed_empty','failed','timed_out','aborted','cancelled')"
 )
+_SESSION_ENDED_AT_BACKFILL_FILTER = f"ended_at IS NULL AND {_SESSION_TERMINAL_FILTER}"
 # The ``schema_meta.version`` values a lionagi release writes: a whole number, no sign or padding.
 _RECORDED_VERSION = re.compile(r"[1-9][0-9]*")
 # The Studio Operator store keeps its tables in the StateDB file and creates them itself, so they can
@@ -866,6 +866,9 @@ class _StoreRows(NamedTuple):
     # Every table in a SQLite store; None for a server database, which holds other applications'
     # tables beside lionagi's.
     tables: frozenset[str] | None
+    # An otherwise admissible SQLite store without schema_meta still needs an explicit migration
+    # when a terminal session lacks an end time.
+    unversioned_repair_pending: bool = False
 
     @property
     def lineage(self) -> Any:
@@ -890,7 +893,21 @@ def _sqlite_store_rows(
             return _StoreRows(None, None)
     names = frozenset(row[0] for row in execute(_SQLITE_TABLE_NAMES))
     if "schema_meta" not in names:
-        return _StoreRows(None, names)
+        pending = False
+        if "sessions" in names and names <= _LIONAGI_TABLES:
+            columns = {
+                row[0] for row in execute("SELECT lower(name) FROM pragma_table_info('sessions')")
+            }
+            # Reconciliation adds either missing column with a NULL default: no status is
+            # terminal, and every terminal row without an ended_at column needs repair.
+            if "status" in columns:
+                predicate = (
+                    _SESSION_ENDED_AT_BACKFILL_FILTER
+                    if "ended_at" in columns
+                    else _SESSION_TERMINAL_FILTER
+                )
+                pending = bool(execute(f"SELECT 1 FROM sessions WHERE {predicate} LIMIT 1"))  # noqa: S608
+        return _StoreRows(None, names, pending)
     if not {"key", "value"} <= {row[0] for row in execute(_SQLITE_SCHEMA_META_COLUMNS)}:
         return _StoreRows(None, names)
     return _StoreRows(dict(execute(_SCHEMA_META_GUARD_ROWS)), names)
@@ -1868,7 +1885,7 @@ class StateDB:
         Return the recognized version after admission, or None if there is no schema metadata.
         """
         where = self._store_named_for_an_operator()
-        meta, tables = store
+        meta, tables = store.meta, store.tables
         if meta is None:
             if tables is None:
                 return
@@ -1880,6 +1897,8 @@ class StateDB:
                 )
             foreign = sorted(tables - _LIONAGI_TABLES)
             if not foreign:
+                if store.unversioned_repair_pending and not self._migration_allowed:
+                    self._raise_end_time_migration_required()
                 return
             raise UnrecognizedStoreError(
                 f"{where} has no schema_meta table and holds tables lionagi never creates "
@@ -2362,10 +2381,9 @@ class StateDB:
                 # duration_ms is cleared by the same write that sets the bit. A legacy row can carry
                 # a duration from an older writer, and keeping it beside an approximate end asserts
                 # a measured length for an end nobody measured.
-                "UPDATE sessions SET ended_at = :ended_at, "
+                "UPDATE sessions SET ended_at = :ended_at, "  # noqa: S608
                 "ended_at_is_approximate = 1, duration_ms = NULL "
-                "WHERE id = :id AND ended_at IS NULL AND status IN "
-                "('completed','completed_empty','failed','timed_out','aborted','cancelled')"
+                f"WHERE id = :id AND {_SESSION_ENDED_AT_BACKFILL_FILTER}"
             ),
             repairs,
         )
