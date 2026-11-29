@@ -94,9 +94,9 @@ def specialized_cases(_specialized_snapshot):
     return deepcopy(_specialized_snapshot)
 
 
-def test_http_route_count_is_152():
+def test_http_route_count_is_153():
     live = _capture.capture_http()
-    assert live["count"] == 152
+    assert live["count"] == 153
 
 
 def _routes_by_key(payload: dict) -> dict[str, dict]:

@@ -124,6 +124,7 @@ _GOLDEN_ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", "/api/sessions/{session_id}"),
     ("GET", "/api/sessions/{session_id}/signals"),
     ("GET", "/api/sessions/{session_id}/signals/page"),
+    ("GET", "/api/sessions/{session_id}/stats"),
     ("GET", "/api/sessions/{session_id}/stream"),
     ("GET", "/api/shows/"),
     ("GET", "/api/shows/gated-plays"),
@@ -287,7 +288,7 @@ def test_golden_route_table_matches_pinned_snapshot():
 
 
 def test_golden_route_count_pinned():
-    assert len(_GOLDEN_ROUTES) == 148
+    assert len(_GOLDEN_ROUTES) == 149
 
 
 def _compiled_match_shape(path_template: str) -> str:

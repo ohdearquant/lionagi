@@ -1,0 +1,87 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { it, expect, vi } from "vitest";
+import { useSessionStatistics } from "./useSessionStatistics";
+import { getSessionStatistics } from "./api";
+import type { SessionDetail, SessionStatistics } from "./api";
+vi.mock("./api", () => ({ getSessionStatistics: vi.fn() }));
+
+it("tracks independent snapshots, retries, and discards a reply from the previous session", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  const frontier = (n: number) => ({ progression_id: "p", length: n, anchor: String(n) });
+  const detail = (id: string, n: number): SessionDetail => ({
+    id,
+    name: id,
+    created_at: 0,
+    updated_at: 0,
+    stats: { state: "deferred", href: "/stats" },
+    branches: [{ id: "b", name: "branch", created_at: 0, messages: [], frontier: frontier(n) }],
+  });
+  const totals = (n: number): SessionStatistics => ({
+    message_total: n,
+    message_count: n,
+    roles: { user: n },
+    tool_call_count: 0,
+    error_count: 0,
+    files: [],
+    first_message_at: 0,
+    last_message_at: 0,
+    branches: { b: { frontier: frontier(n), message_count: n } },
+  });
+  function View({ page }: { page: SessionDetail }) {
+    const result = useSessionStatistics(page);
+    return (
+      <button type="button" onClick={result.retry}>
+        {result.stats === null
+          ? "failed"
+          : result.stats === undefined
+            ? "loading"
+            : String(result.stats.message_count)}
+        {result.changed ? " changed" : ""}
+      </button>
+    );
+  }
+  let accept!: (s: SessionStatistics) => void;
+  vi.mocked(getSessionStatistics)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          accept = resolve;
+        }),
+    )
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(totals(5));
+  try {
+    await act(async () => root.render(<View page={detail("one", 3)} />));
+    expect(element.textContent).toBe("loading");
+    const previousSignal = vi.mocked(getSessionStatistics).mock.calls[0]![1];
+    await act(async () => root.render(<View page={detail("two", 4)} />));
+    expect(previousSignal?.aborted).toBe(true);
+    expect(element.textContent).toBe("failed");
+    await act(async () => accept(totals(8)));
+    expect(element.textContent).toBe("failed");
+    await act(async () => element.querySelector("button")!.click());
+    expect(element.textContent).toBe("5 changed");
+    vi.mocked(getSessionStatistics).mockResolvedValueOnce(totals(5));
+    await act(async () => root.render(<View page={detail("two", 5)} />));
+    expect(element.textContent).toBe("5");
+    const reopened = detail("two", 5);
+    await act(async () => root.render(<View page={{ ...reopened, stats: undefined }} />));
+    vi.mocked(getSessionStatistics).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          accept = resolve;
+        }),
+    );
+    await act(async () => root.render(<View page={reopened} />));
+    expect(element.textContent).toBe("loading");
+    await act(async () => accept(totals(5)));
+    expect(element.textContent).toBe("5");
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  }
+});

@@ -1,5 +1,5 @@
 {
-  "count": 152,
+  "count": 153,
   "routes": [
     {
       "ordinal": 0,
@@ -6936,6 +6936,54 @@
         "module": "lionhub.serve.daemon.services.launches",
         "qualname": "launch_result"
       }
+    },
+    {
+      "ordinal": 152,
+      "path": "/api/sessions/{session_id}/stats",
+      "methods": [
+        "GET"
+      ],
+      "name": "get_session_stats",
+      "response_model": "builtins.dict",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Response Get Session Stats Api Sessions  Session Id  Stats Get"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "status_code": null,
+      "tags": [
+        "sessions"
+      ],
+      "summary": null,
+      "description": null,
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionhub.serve.daemon.services.sessions",
+        "qualname": "get_session_stats_route"
+      }
     }
   ],
   "openapi": {
@@ -12615,6 +12663,20 @@
                 "type": "string",
                 "title": "Session Id"
               }
+            },
+            {
+              "name": "stats",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "enum": [
+                  "inline",
+                  "deferred"
+                ],
+                "type": "string",
+                "default": "inline",
+                "title": "Stats"
+              }
             }
           ],
           "responses": {
@@ -14043,9 +14105,52 @@
             }
           }
         }
+      },
+      "/api/sessions/{session_id}/stats": {
+        "get": {
+          "tags": [
+            "sessions"
+          ],
+          "summary": "Get Session Stats",
+          "parameters": [
+            {
+              "name": "session_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Session Id"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "title": "Response Get Session Stats Api Sessions  Session Id  Stats Get"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
-    "path_count": 118,
+    "path_count": 119,
     "schemas": {
       "AcknowledgeEffectRequest": {
         "properties": {

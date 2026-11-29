@@ -182,10 +182,10 @@ class _StatsMeter:
             async with open_db(path) as db:
                 execute = db.execute
 
-                async def counted_execute(sql, params=()):
+                def counted_execute(sql, params=()):
                     if self.active:
                         self.binds.append((self.active, tuple(params)))
-                    return await execute(sql, params)
+                    return execute(sql, params)
 
                 def step():
                     if self.active:
@@ -369,3 +369,191 @@ async def test_lone_surrogate_member_keeps_the_existing_encoding_error(store, mo
         await svc.get_session("session")
 
     assert meter.binds == [] and meter.encodes == []
+
+
+@pytest.mark.asyncio
+async def test_deferred_page_skips_lifetime_aggregates_and_carries_read_frontier(
+    store, monkeypatch
+):
+    await _seed(
+        store,
+        [["a", "b", "a", "pruned", "c"], ["c", "b"]],
+        rows=[
+            ("a", "assistant", 10.0),
+            ("b", "user", 20.0),
+            ("c", "assistant", 30.0),
+        ],
+    )
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("deferred page called a lifetime statistics helper")
+
+    for name in (
+        "_fetch_action_messages",
+        "_fetch_action_file_paths",
+        "_fetch_role_counts",
+        "_fetch_message_bounds",
+    ):
+        monkeypatch.setattr(svc, name, forbidden)
+    page = await svc.get_session("session", stats="deferred", message_limit=3)
+    assert page["stats"] == {"state": "deferred", "href": "/api/sessions/session/stats"}
+    assert "message_stats" not in page and "last_message_at" not in page
+    first, second = page["branches"]
+    assert "first_message_at" not in first and "message_stats" not in first
+    assert first["frontier"] == {"progression_id": "branch-0-pool", "length": 5, "anchor": "c"}
+    assert [m["id"] for m in first["messages"]] == ["a", "c"]
+    assert [m["id"] for m in second["messages"]] == ["c", "b"]
+    older = await svc.get_session(
+        "session", stats="deferred", message_limit=3, message_cursor=page["message_next_cursor"]
+    )
+    assert [m["id"] for m in older["branches"][0]["messages"]] == ["a", "b"]
+    assert older["branches"][1]["messages"] == []
+
+
+@pytest.mark.asyncio
+async def test_deferred_statistics_report_their_own_snapshot_after_an_append(store):
+    await _seed(store, [["a", "missing"]], rows=[("a", "user", 10.0), ("b", "assistant", 20.0)])
+    page = await svc.get_session("session", stats="deferred", message_limit=1)
+    async with StateDB(store) as db:
+        await db.append_to_progression("branch-0-pool", "b")
+    stats = await svc.get_session_stats("session")
+    assert stats["message_count"] == 2
+    assert stats["message_total"] == 3
+    assert stats["roles"] == {"assistant": 1, "user": 1}
+    branch = stats["branches"]["branch-0"]
+    assert branch["frontier"]["length"] == page["branches"][0]["frontier"]["length"] + 1
+    assert branch["frontier"]["anchor"] == "b"
+    assert (stats["first_message_at"], stats["last_message_at"]) == (10.0, 20.0)
+    assert await svc.get_session_stats("absent") is None
+
+
+async def test_exact_action_counts_outlive_samples_and_require_same_branch_responses(
+    store, monkeypatch
+):
+    await _seed(store, [["q", "r", "q", "missing"], ["q"], ["q2", "r2"]], rows=[])
+    async with StateDB(store) as db:
+        messages = []
+        for key in ("", "2"):
+            messages.extend(
+                [
+                    {
+                        "id": f"q{key}",
+                        "created_at": 11.0,
+                        "role": "action",
+                        "sender": "worker",
+                        "content": {
+                            "function": "Write",
+                            "action_response_id": f"r{key}",
+                            "arguments": {"path": f"/sample/{key or 'one'}"},
+                        },
+                        "node_metadata": {
+                            "lion_class": "lionagi.protocols.messages.action_request.ActionRequest"
+                        },
+                    },
+                    {
+                        "id": f"r{key}",
+                        "created_at": 12.0,
+                        "role": "action",
+                        "content": {"output": "process exited with code 1."},
+                        "node_metadata": {
+                            "lion_class": "lionagi.protocols.messages.action_response.ActionResponse"
+                        },
+                    },
+                ]
+            )
+        await db.insert_messages(messages)
+    unbounded = await svc.get_session_stats("session")
+    inline = (await svc.get_session("session"))["message_stats"]
+    for field in ("message_count", "roles", "tool_call_count", "error_count", "files", "errors"):
+        assert unbounded[field] == inline[field]
+    monkeypatch.setattr(svc, "MAX_HYDRATED_ACTION_MESSAGES", 1)
+    monkeypatch.setattr(svc, "MAX_ACTION_FILE_PATHS", 1)
+    exact = await svc.get_session_stats("session")
+    assert exact["message_total"] == 7
+    assert exact["message_count"] == 6
+    assert exact["tool_call_count"] == 4
+    assert exact["error_count"] == 3
+    assert len(exact["errors"]) == len(exact["files"]) == 1
+    assert exact["bounded"] and exact["files_bounded"]
+    assert exact["branches"]["branch-1"]["error_count"] == 0
+
+
+async def test_deferred_window_keeps_the_snapshot_open_through_hydration(store, monkeypatch):
+    await _seed(store, [["a", "b", "c"]])
+    fetch = svc._fetch_messages_by_ids
+
+    async def append_after_window(db, ids, **kwargs):
+        async with StateDB(store) as writer:
+            await writer.append_to_progression("branch-0-pool", "new")
+        return await fetch(db, ids, **kwargs)
+
+    monkeypatch.setattr(svc, "_fetch_messages_by_ids", append_after_window)
+    page = await svc.get_session("session", stats="deferred", message_limit=2)
+    assert page["branches"][0]["frontier"] == {
+        "progression_id": "branch-0-pool",
+        "length": 3,
+        "anchor": "c",
+    }
+    assert [m["id"] for m in page["branches"][0]["messages"]] == ["b", "c"]
+    assert (await svc.get_session_stats("session"))["branches"]["branch-0"]["frontier"][
+        "length"
+    ] == 4
+
+
+async def test_deferred_and_inline_accept_each_others_cursor_format(store):
+    await _seed(store, [["a", "b", "c", "d"]])
+    for first, second in (("inline", "deferred"), ("deferred", "inline")):
+        page = await svc.get_session("session", stats=first, message_limit=2)
+        older = await svc.get_session(
+            "session", stats=second, message_limit=2, message_cursor=page["message_next_cursor"]
+        )
+        assert [m["id"] for m in older["branches"][0]["messages"]] == ["a", "b"]
+
+
+async def test_deferred_honors_positions_if_sqlite_yields_an_unordered_window(store, monkeypatch):
+    await _seed(store, [["a", "b", "c", "d"]])
+    fallback = False
+    execute = aiosqlite.Connection.execute
+
+    def reordered(db, sql, *args, **kwargs):
+        nonlocal fallback
+        if "SELECT j.key, j.value" in sql:
+            # An alternative eligible plan enumerates rows in reverse. Never use an
+            # unchecked OFFSET result as an occurrence anchor.
+            sql = sql.replace("LIMIT ? OFFSET ?", "ORDER BY j.key DESC LIMIT ? OFFSET ?")
+        elif "SELECT j.value" in sql and "j.key >= ?" in sql:
+            fallback = True
+        return execute(db, sql, *args, **kwargs)
+
+    monkeypatch.setattr(aiosqlite.Connection, "execute", reordered)
+    page = await svc.get_session("session", stats="deferred", message_limit=2)
+    assert fallback
+    assert [m["id"] for m in page["branches"][0]["messages"]] == ["c", "d"]
+
+
+@pytest.mark.parametrize("size", [1_000, 10_000, 100_000])
+async def test_deferred_page_hydrates_only_its_window_at_scale(
+    store, monkeypatch, size, record_property
+):
+    members = [f"{i:032x}" for i in range(size)]
+    raw = json.dumps(members, separators=(",", ":"))
+    await _seed(store, [members], raw_by_branch=[raw])
+    meter = _StatsMeter(monkeypatch, {raw})
+    window_sizes = []
+    hydrate = svc._fetch_messages_by_ids
+
+    async def measured_hydrate(db, msg_ids, *, budget):
+        window_sizes.append(len(msg_ids))
+        return await hydrate(db, msg_ids, budget=budget)
+
+    monkeypatch.setattr(svc, "_fetch_messages_by_ids", measured_hydrate)
+    page = await svc.get_session("session", stats="deferred", message_limit=200)
+    branch = page["branches"][0]
+    assert branch["message_total"] == size
+    assert [message["id"] for message in branch["messages"]] == members[-200:]
+    assert window_sizes == [200]
+    assert not meter.binds and not meter.decoded_bytes
+    record_property(
+        "deferred_page_work",
+        json.dumps({"members": size, "hydrated_ids": window_sizes, **meter.cost(size)}),
+    )

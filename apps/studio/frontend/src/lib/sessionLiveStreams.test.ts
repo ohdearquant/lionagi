@@ -49,8 +49,11 @@ describe("session live bootstrap and explicit signal pages", () => {
     );
     expect(queries[0]!.get("live_snapshot")).toBe("true");
     expect(queries[0]!.get("message_cursor")).toBeNull();
-    expect([...queries[1]!]).toEqual([]);
-    expect([...queries[2]!]).toEqual([["message_cursor", "older-only"]]);
+    expect([...queries[1]!]).toEqual([["stats", "deferred"]]);
+    expect([...queries[2]!]).toEqual([
+      ["stats", "deferred"],
+      ["message_cursor", "older-only"],
+    ]);
   });
 
   it.each([

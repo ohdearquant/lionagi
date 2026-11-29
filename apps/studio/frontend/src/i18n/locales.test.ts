@@ -262,8 +262,9 @@ describe("messages — leaf-key parity across all 16 locales", () => {
   // so it adds nothing to the identity-leak baseline.
   // 1118 = 1116 + the schedule-disable reason and its hint, both natively
   // translated in all 16 locales.
-  it("en.json has 1118 leaves", () => {
-    expect(EN_LEAVES.size).toBe(1118);
+  // Four labels report the independent session-statistics request and its snapshot.
+  it("en.json has 1122 leaves", () => {
+    expect(EN_LEAVES.size).toBe(1122);
   });
 
   it.each(LOCALES.map((l) => l.code))(

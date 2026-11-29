@@ -52,6 +52,16 @@ run kinds produce an explained refusal. See the
 [Operator guide](../guides/studio-operator.md#follow-work-into-fleet-and-runs)
 for live-run queuing, branch selection, and the CLI escape hatch.
 
+Fleet loads the message page first and requests lifetime statistics separately.
+`GET /api/sessions/{id}?stats=deferred` returns the newest message window with
+a per-branch progression ID, length and last member. Follow the returned statistics
+link to read exact message, tool-call and error counts. The error and file samples
+have separate truncation flags. Each response describes its own read transaction.
+Fleet marks statistics from a different snapshot when the session changes between
+the two reads. A request without `stats`, or with `stats=inline`, retains the
+existing response and its historical cost. SQLite still parses the stored
+progression JSON when it selects a window.
+
 Backend areas: runs and sessions provide execution history and branch detail;
 runs also handles follow-ups, and invocations records launch context.
 

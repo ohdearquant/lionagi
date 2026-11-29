@@ -29,6 +29,7 @@ import { useReportOperatorProject } from "@/components/operator/OperatorProjectC
 import RunStepCard, { extractFilePaths } from "@/components/RunStepCard";
 import { IconChevronDown, IconChevronRight } from "@/components/ui/icons";
 import { ApiError, getInvocation, getSession, streamSession, streamSignals } from "@/lib/api";
+import { useSessionStatistics } from "@/lib/useSessionStatistics";
 import { loadSessionLiveBootstrap } from "@/lib/sessionStreamBootstrap";
 import type { SessionLiveBootstrap } from "@/lib/sessionStreamBootstrap";
 import type {
@@ -903,9 +904,9 @@ interface OverviewData {
   inputTokens?: number | null;
   outputTokens?: number | null;
   branchCount: number;
-  messageCount: number;
-  toolCallCount: number;
-  errorCount: number;
+  messageCount: number | null;
+  toolCallCount: number | null;
+  errorCount: number | null;
   /** The two counts above are lower bounds: the server's action-message pass
    * stopped at its bound, so they describe this run's most recent activity
    * rather than all of it. Changes what the tiles are labelled. */
@@ -931,23 +932,29 @@ function OverviewSection({ data }: { data: OverviewData }) {
       ? [{ label: t("statTokensOut"), value: formatTokenCount(data.outputTokens) }]
       : []),
     { label: t("statBranches"), value: String(data.branchCount) },
-    { label: t("statMessages"), value: String(data.messageCount) },
+    {
+      label: t("statMessages"),
+      value: data.messageCount == null ? "—" : String(data.messageCount),
+    },
     {
       label: data.countsAreFloors ? t("statToolCallsRecent") : t("statToolCalls"),
-      value: String(data.toolCallCount),
+      value: data.toolCallCount == null ? "—" : String(data.toolCallCount),
     },
     {
       label: data.countsAreFloors ? t("statErrorsRecent") : t("statErrors"),
-      value: String(data.errorCount),
+      value: data.errorCount == null ? "—" : String(data.errorCount),
       // A zero that only covers recent activity is not a clean run, and the
       // green tone is what says it is. Keep the number, drop the judgement.
-      tone: data.countsAreFloors
-        ? data.errorCount > 0
-          ? ("error" as const)
-          : undefined
-        : data.errorCount > 0
-          ? ("error" as const)
-          : ("ok" as const),
+      tone:
+        data.errorCount == null
+          ? undefined
+          : data.countsAreFloors
+            ? data.errorCount > 0
+              ? ("error" as const)
+              : undefined
+            : data.errorCount > 0
+              ? ("error" as const)
+              : ("ok" as const),
     },
   ];
 
@@ -1920,6 +1927,7 @@ export interface RunDetailProps {
 export default function RunDetail({ id }: RunDetailProps) {
   const t = useTranslations("history.detail");
   const [session, setSession] = useState<SessionDetail | null>(null);
+  const statistics = useSessionStatistics(session);
   const [runGraph, setRunGraph] = useState<WorkerGraph | null>(null);
   // Execution-graph panel height, driven by the LAYOUT's bounding box rather
   // than node count: a linear pipeline stays short however many steps it has,
@@ -2806,13 +2814,16 @@ export default function RunDetail({ id }: RunDetailProps) {
   // a file touched earlier in a long session can't resolve from steps alone
   // — seed/merge with the server's full-session union (message_stats.files),
   // which is computed over every branch's full progression, not the window.
+  const filesBounded = statistics.deferred
+    ? (statistics.stats?.files_bounded ?? true)
+    : session?.message_stats?.files_bounded;
   const runFiles = useMemo(() => {
-    const set = new Set<string>(session?.message_stats?.files ?? []);
+    const set = new Set<string>(statistics.stats?.files ?? session?.message_stats?.files ?? []);
     for (const step of steps) {
       for (const p of extractFilePaths(step.messages ?? [])) set.add(p);
     }
     return Array.from(set).sort();
-  }, [steps, session]);
+  }, [steps, session, statistics.stats]);
 
   const errors = useMemo(() => {
     const errs: ErrorEntry[] = [];
@@ -3066,10 +3077,12 @@ export default function RunDetail({ id }: RunDetailProps) {
     inputTokens: session.input_tokens ?? null,
     outputTokens: session.output_tokens ?? null,
     branchCount: session.branches.length,
-    messageCount: totalMessages,
-    toolCallCount,
-    errorCount,
-    countsAreFloors,
+    messageCount: statistics.deferred ? (statistics.stats?.message_count ?? null) : totalMessages,
+    toolCallCount: statistics.deferred
+      ? (statistics.stats?.tool_call_count ?? null)
+      : toolCallCount,
+    errorCount: statistics.deferred ? (statistics.stats?.error_count ?? null) : errorCount,
+    countsAreFloors: statistics.deferred ? false : countsAreFloors,
     showTopic: (session as unknown as Record<string, unknown>).show_topic as
       | string
       | null
@@ -3104,6 +3117,20 @@ export default function RunDetail({ id }: RunDetailProps) {
       </div>
 
       <OverviewSection data={overviewData} />
+      {statistics.deferred && (!statistics.stats || statistics.changed) && (
+        <div role="status" className="text-meta text-content-secondary">
+          {statistics.stats === null ? (
+            <>
+              {t("statsUnavailable")}{" "}
+              <button type="button" className="underline" onClick={statistics.retry}>
+                {t("statsRetry")}
+              </button>
+            </>
+          ) : (
+            t(statistics.changed ? "statsDifferentSnapshot" : "statsLoading")
+          )}
+        </div>
+      )}
       {controlKind && hasAnyExecutablePath() && (
         <RunControls
           runId={session.id}
@@ -3311,7 +3338,7 @@ export default function RunDetail({ id }: RunDetailProps) {
             runId={session.id}
             artifactRoot={session.artifacts_path}
             runFiles={runFiles}
-            runFilesBounded={session.message_stats?.files_bounded}
+            runFilesBounded={filesBounded}
             onLoadOlder={handleLoadOlder}
             olderMessagesRemaining={hiddenOlderCount}
             loadingOlder={loadingOlder}
@@ -3361,7 +3388,7 @@ export default function RunDetail({ id }: RunDetailProps) {
             runId={session.id}
             artifactRoot={session.artifacts_path}
             runFiles={runFiles}
-            runFilesBounded={session.message_stats?.files_bounded}
+            runFilesBounded={filesBounded}
             onLoadOlder={handleLoadOlder}
             olderMessagesRemaining={hiddenOlderCount}
             loadingOlder={loadingOlder}
@@ -3370,11 +3397,7 @@ export default function RunDetail({ id }: RunDetailProps) {
         </>
       )}
       <ErrorsSection errors={errors} partial={partialWindow} gateOutcome={gateOutcome} />
-      <FilesSection
-        files={runFiles}
-        partial={partialWindow}
-        unionBounded={session.message_stats?.files_bounded}
-      />
+      <FilesSection files={runFiles} partial={partialWindow} unionBounded={filesBounded} />
       <EventsSection
         events={signalSnapshot.events}
         totalCount={signalSnapshot.totalCount}
