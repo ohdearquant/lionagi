@@ -93,6 +93,17 @@ def package_imports(
     persisted class-name strings are data, not imports. Aliases are conservative
     syntactic candidates: this is not an interprocedural binding analysis.
     """
+    return package_imports_many(path, (f"{top}.{target}",), source, root=root)
+
+
+def package_imports_many(
+    path: Path,
+    prefixes: tuple[str, ...],
+    source: str | None = None,
+    *,
+    root: Path = ROOT,
+) -> list[str]:
+    """Scan once, reporting the first name per statement in each requested prefix's order."""
     text = path.read_text(encoding="utf-8") if source is None else source
     package = ".".join(path.relative_to(root).with_suffix("").parts[:-1])
     tree = ast.parse(text, filename=str(path))
@@ -107,8 +118,7 @@ def package_imports(
             if alias.name == "import_module" and alias.asname
         }
     )
-    prefix = f"{top}.{target}"
-    hits = []
+    hits: dict[str, list[str]] = {prefix: [] for prefix in prefixes}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
@@ -121,7 +131,11 @@ def package_imports(
             names = [name] if name else []
         else:
             continue
-        matches = [name for name in names if name == prefix or name.startswith(prefix + ".")]
-        if matches:
-            hits.append(f"{path.relative_to(root)}:{node.lineno}: {matches[0]}")
-    return hits
+        if not names:
+            continue
+        for prefix, matches in hits.items():
+            for name in names:
+                if name == prefix or name.startswith(prefix + "."):
+                    matches.append(f"{path.relative_to(root)}:{node.lineno}: {name}")
+                    break
+    return [hit for prefix in prefixes for hit in hits[prefix]]
