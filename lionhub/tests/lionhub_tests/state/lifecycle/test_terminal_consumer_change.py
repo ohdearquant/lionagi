@@ -20,6 +20,7 @@ from lionhub.state.lifecycle.deliveries import (
     change_consumer,
     is_acknowledged,
     register_consumer,
+    retire_consumer,
 )
 
 
@@ -57,6 +58,34 @@ async def _seed(db):
         ("session", sid, "failed"),
     )
     return row["id"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rich_first", [False, True], ids=["boolean-first", "snapshot-first"])
+async def test_both_retire_paths_change_a_registration_once(tmp_path, monkeypatch, rich_first):
+    from lionhub.state.lifecycle import deliveries
+
+    async with StateDB(tmp_path / "state.db") as db:
+        assert not await retire_consumer(db, "missing")
+        await register_consumer(db, "known", start="all")
+        if rich_first:
+            assert (await change_consumer(db, "known", action="retire")).changed
+        else:
+            assert await retire_consumer(db, "known")
+        before = await db.fetch_one("SELECT retired_at FROM terminal_consumers WHERE name='known'")
+        assert before["retired_at"] is not None
+
+        def unexpected_count(*args):
+            pytest.fail("a repeated retirement scanned delivery history")
+
+        monkeypatch.setattr(deliveries, "_unacknowledged_count", unexpected_count)
+        assert not await retire_consumer(db, "known")
+        with pytest.raises(ConsumerAlreadyRetiredError):
+            await change_consumer(db, "known", action="retire")
+        assert (
+            await db.fetch_one("SELECT retired_at FROM terminal_consumers WHERE name='known'")
+            == before
+        )
 
 
 @pytest.mark.asyncio
