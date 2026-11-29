@@ -42,9 +42,11 @@ async def test_routed_cost_uses_the_tier_in_the_wire_request(monkeypatch, tmp_pa
     assert "service_tier" not in routed.REQUEST and wire["service_tier"] == "standard_only"
     cost, revision = estimate_response_cost(routed.MODEL, raw_usage, wire)
     assert cost is not None and revision is not None
-    (row,) = collector.close()["requests"]
+    usage = collector.close()
+    (row,) = usage["requests"]
     assert (row["input_tokens"], row["output_tokens"]) == (100, 5)
-    assert (row["estimated_cost_nusd"], row["price_table_version"]) == (cost, revision)
+    assert row["estimated_cost_nusd"] == cost
+    assert usage["price_table_version"] == revision
 
 
 @pytest.mark.asyncio
