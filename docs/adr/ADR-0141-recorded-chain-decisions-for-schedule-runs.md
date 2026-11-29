@@ -29,7 +29,7 @@ Decision table:
 
 | Concern | Decision |
 |---------|----------|
-| Which branch a run selected (P1, P2, P4) | D1: the scheduler records the selection as one `chain_decision` ref in its terminal write, computed before the compare-and-set |
+| Which branch a run selected (P1, P2, P4) | D1: the scheduler selects from the resolved invocation status, chain configuration and depth before its terminal compare-and-set. The winning write records one `chain_decision` ref |
 | Whether the follow-up fires (P3) | D2: the follow-up fires only when that compare-and-set won |
 | Runs that are terminal at creation | D3: they record the `none` selection in the write that first carries their refs |
 | What the monitor waits for (P1, P2, P5) | D4: the monitor follows a usable v1 ref; without one it decides from the run's stored status |
