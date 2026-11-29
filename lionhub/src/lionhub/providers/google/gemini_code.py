@@ -44,7 +44,7 @@ from lionhub.providers._cli_subprocess import (
 from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, SubagentWorkload
 
 # CONTEXT_WINDOWS is defined in ._config and re-exported here.
-from ._agy_models import resolve_agy_model
+from ._agy_models import _DEFAULT_MODEL, resolve_agy_model
 from ._config import GEMINI_CODE_CONTEXT_WINDOWS as CONTEXT_WINDOWS  # noqa: F401
 from ._config import GeminiCodeConfigs
 
@@ -325,7 +325,7 @@ class GeminiCodeRequest(BaseModel):
 
     # -- runtime & safety ----------------------------------------------------
     model: str | None = Field(
-        default="gemini-4-argon",
+        default=_DEFAULT_MODEL,
         description=(
             "Model spec; mapped onto an `agy --model` name by resolve_agy_model. "
             "Accepts gemini-4-argon, gemini-4-neon, gemini-4-carbon and gemini-4-hydrogen "

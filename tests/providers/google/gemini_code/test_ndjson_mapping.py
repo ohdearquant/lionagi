@@ -12,6 +12,7 @@ usage/turns captured, and non-SUCCESS status flagged as an error.
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import patch
 
 import pytest
@@ -987,3 +988,62 @@ async def test_account_quota_from_cli_event_reaches_the_provider_call():
         with pytest.raises(ProviderQuotaExhaustedError) as info:
             await GeminiCLIEndpoint()._call({"request": _make_request()}, {})
     assert info.value.retry_after_seconds == 3723 and info.value.retryable is False
+
+
+def test_every_short_name_in_models_yaml_resolves_to_its_display_name():
+    from lionhub.providers.google._agy_models import _AGY_DATA
+
+    aliases = _AGY_DATA.string_map("aliases")
+    assert aliases
+    for name, display in aliases.items():
+        assert resolve_agy_model(name) == display, name
+        assert resolve_agy_model(f"  {name.upper()} ") == display, name
+
+
+def test_a_family_added_to_the_data_resolves_without_a_code_change(monkeypatch):
+    import lionhub.providers.google._agy_models as agy
+
+    monkeypatch.setitem(agy._FAMILY_TIERS, "Gemini 5 Krypton", ("Low", "High"))
+    monkeypatch.setattr(
+        agy, "_AGY_MODELS", agy._AGY_MODELS | {"Gemini 5 Krypton (Low)", "Gemini 5 Krypton (High)"}
+    )
+    monkeypatch.setitem(agy._MODEL_ALIASES, "krypton", "Gemini 5 Krypton (High)")
+    assert agy.resolve_agy_model("krypton") == "Gemini 5 Krypton (High)"
+    # medium asks for Medium, then High: the family has no Medium
+    assert agy.resolve_agy_model("krypton", effort="medium") == "Gemini 5 Krypton (High)"
+    assert agy.resolve_agy_model("krypton-low") == "Gemini 5 Krypton (Low)"
+    # a qualifier with no tier takes the family's first tier when it has no Medium
+    assert agy.resolve_agy_model("krypton-preview") == "Gemini 5 Krypton (Low)"
+    assert agy.resolve_agy_model("Gemini 5 Krypton (Low)", effort="high", reapply_effort=True) == (
+        "Gemini 5 Krypton (High)"
+    )
+
+
+@pytest.mark.parametrize(
+    "data,reader,message",
+    [
+        ({"aliases": {"x": "Gemini 9 Foo (High)"}}, "_agy_aliases", "not a display name"),
+        ({"spellings": {"gemini-x": "x"}}, "_agy_spellings", "not a short name"),
+        ({"tier_suffixes": ["highest"]}, "_qualified_alias", "not an effort level"),
+        ({"families": {"Gemini 9 Foo": []}}, "_agy_families", "at least one tier"),
+    ],
+)
+def test_models_yaml_entries_that_name_nothing_are_refused(monkeypatch, data, reader, message):
+    import lionhub.providers.google._agy_models as agy
+    from lionhub.providers._model_data import ModelDataError, ProviderModels
+
+    monkeypatch.setattr(agy, "_AGY_DATA", ProviderModels(data, "models.yaml.gemini_code"))
+    with pytest.raises(ModelDataError, match=message):
+        getattr(agy, reader)()
+
+
+def test_an_effort_is_not_folded_into_an_unlisted_name(caplog):
+    with caplog.at_level(logging.WARNING, logger="antigravity-cli"):
+        assert resolve_agy_model("gemini-5-foo", effort="high") == "gemini-5-foo"
+    assert "is not listed in models.yaml" in caplog.text
+
+
+def test_an_unlisted_name_without_an_effort_logs_nothing(caplog):
+    with caplog.at_level(logging.WARNING, logger="antigravity-cli"):
+        assert resolve_agy_model("gemini-5-foo") == "gemini-5-foo"
+    assert caplog.text == ""

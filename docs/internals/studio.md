@@ -1743,8 +1743,8 @@ functions the request-build path applies (`_clamp_claude_effort`,
 `_clamp_codex_effort`, `_clamp_gemini_effort`), rather than restating a
 second copy of the ceilings: an effort is offered only when clamping it
 for that model is a no-op. This matters because the request path clamps
-silently — a non-Opus Claude model turns `xhigh` into `high`, most Codex
-models turn `max`/`ultra` into `xhigh`, Gemini Pro has no Medium tier — and
+silently — Claude turns `ultra` into `max`, most Codex models turn
+`max`/`ultra` into `xhigh`, Gemini Pro has no Medium tier — and
 offering a value the request would silently change is worse than not
 offering it: the operator picks one level and a different one runs with
 nothing said. `resolve_selection` validates a client's requested

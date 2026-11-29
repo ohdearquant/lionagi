@@ -5,6 +5,7 @@ from enum import Enum
 
 from lionagi.service.connections.provider_config import LazyType, ProviderConfig
 from lionagi.service.connections.registry import EndpointType
+from lionhub.providers._model_data import provider_models
 
 
 class AnthropicConfigs(ProviderConfig, Enum):
@@ -36,41 +37,15 @@ ClaudeCodeConfigs._PROVIDER = "claude_code"
 ClaudeCodeConfigs._PROVIDER_ALIASES = ["claude-code", "claude"]
 
 
-ANTHROPIC_CONTEXT_WINDOWS: dict[str, int] = {
-    "claude-fable-5-1": 1_000_000,
-    "claude-mythos-5-1": 1_000_000,
-    "claude-opus-5-5": 1_000_000,
-    "claude-sonnet-5-5": 1_000_000,
-    "claude-haiku-5-5": 1_000_000,
-    "claude-opus-4-7": 1_000_000,
-    "claude-opus-4-6": 1_000_000,
-    "claude-sonnet-4-6": 1_000_000,
-    "claude-sonnet-4-5": 200_000,
-    "claude-haiku-4-5": 200_000,
-    "claude-3-5-sonnet": 200_000,
-    "claude-3-5-haiku": 200_000,
-    "claude-3-opus": 200_000,
-}
+# The windows are data in this package's models.yaml.
+ANTHROPIC_CONTEXT_WINDOWS: dict[str, int] = provider_models(
+    __package__, "anthropic"
+).context_windows()
 
 
-CLAUDE_CODE_CONTEXT_WINDOWS: dict[str, int] = {
-    "fable-5-1": 1_000_000,
-    "mythos-5-1": 1_000_000,
-    "opus-5-5": 1_000_000,
-    "sonnet-5-5": 1_000_000,
-    "haiku-5-5": 1_000_000,
-    "opus-4-7": 1_000_000,
-    "opus-4-6": 1_000_000,
-    "opus": 1_000_000,
-    "sonnet-5": 1_000_000,
-    "sonnet-4-6": 1_000_000,
-    "sonnet-4-5": 200_000,
-    "sonnet": 1_000_000,
-    "haiku-4-5": 200_000,
-    "haiku": 200_000,
-    "fable-5": 1_000_000,
-    "fable": 1_000_000,
-}
+CLAUDE_CODE_CONTEXT_WINDOWS: dict[str, int] = provider_models(
+    __package__, "claude_code"
+).context_windows()
 
 __all__ = (
     "AnthropicConfigs",

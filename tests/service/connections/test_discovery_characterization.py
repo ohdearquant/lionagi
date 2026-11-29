@@ -180,6 +180,7 @@ _EXPECTED_PROVIDER_MODULES = frozenset(
         "lionhub.providers._agentic_handlers",
         "lionhub.providers._cli_subprocess",
         "lionhub.providers._empty_turn",
+        "lionhub.providers._model_data",
         "lionhub.providers._multipart",
         "lionhub.providers._subagent_admission",
         "lionhub.providers.ag2",

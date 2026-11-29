@@ -1,0 +1,59 @@
+# What lionagi knows about Anthropic's models. Nothing here limits which model a
+# request may name: a model this file does not list is sent to the provider as
+# written, and the provider says whether it exists. A model Anthropic ships needs
+# an edit here, never a code change, and only when one of these facts matters for
+# it.
+
+anthropic:
+  # Input tokens a model accepts. A model name is matched against the longest
+  # entry it contains, so "claude-opus-5-5-20261001" reads the claude-opus-5-5
+  # row. A model no entry matches is budgeted at the 128000-token estimate.
+  context_windows:
+    claude-fable-5-1: 1000000
+    claude-mythos-5-1: 1000000
+    claude-opus-5-5: 1000000
+    claude-sonnet-5-5: 1000000
+    claude-haiku-5-5: 1000000
+    claude-opus-4-7: 1000000
+    claude-opus-4-6: 1000000
+    claude-sonnet-4-6: 1000000
+    claude-sonnet-4-5: 200000
+    claude-haiku-4-5: 200000
+    claude-3-5-sonnet: 200000
+    claude-3-5-haiku: 200000
+    claude-3-opus: 200000
+
+claude_code:
+  # The model a spec naming only the provider runs, and the specs that do so.
+  default_model: sonnet
+  bare_specs: [claude, claude-code, claude_code]
+
+  # Model family words. The Claude Code CLI takes each bare word ("opus") as its
+  # own alias. A longer name that starts with one ("opus-4-7") is sent with the
+  # "claude-" prefix the CLI expects ("claude-opus-4-7"). Any other name is sent
+  # as written.
+  model_families: [opus, sonnet, haiku, fable, mythos]
+
+  # lionagi effort levels Claude has no tier for, and the tier sent in their
+  # place. Every other level is sent as asked, on every model: a model that does
+  # not take that level is refused by the CLI, never moved to another level here.
+  effort_aliases:
+    ultra: max
+
+  context_windows:
+    fable-5-1: 1000000
+    mythos-5-1: 1000000
+    opus-5-5: 1000000
+    sonnet-5-5: 1000000
+    haiku-5-5: 1000000
+    opus-4-7: 1000000
+    opus-4-6: 1000000
+    opus: 1000000
+    sonnet-5: 1000000
+    sonnet-4-6: 1000000
+    sonnet-4-5: 200000
+    sonnet: 1000000
+    haiku-4-5: 200000
+    haiku: 200000
+    fable-5: 1000000
+    fable: 1000000

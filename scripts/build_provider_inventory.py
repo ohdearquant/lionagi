@@ -15,6 +15,8 @@ from collections.abc import Callable
 from importlib.util import resolve_name
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 HUB = "lionhub/src/lionhub/providers"
 CORE = "lionagi/service/connections"
@@ -134,6 +136,32 @@ def endpoint_row(node, members, config, kinds, defaults, manifest):
     }
 
 
+def context_windows(
+    node: ast.expr, package: str, read_source: Callable[[str], str]
+) -> list[tuple[str, int]]:
+    """Read the windows a provider's configuration loads from its models.yaml."""
+    method = node.func if isinstance(node, ast.Call) else None
+    if not (
+        isinstance(method, ast.Attribute)
+        and method.attr == "context_windows"
+        and not node.args
+        and not node.keywords
+    ):
+        raise ValueError(f"Unexpected context-window declaration {ast.unparse(node)}")
+    source = call(method.value, "provider_models")
+    if source.keywords or len(source.args) != 2 or ast.unparse(source.args[0]) != "__package__":
+        raise ValueError(f"Unexpected model-data source {ast.unparse(source)}")
+    section = ast.literal_eval(source.args[1])
+    path = f"{HUB}/{package}/models.yaml"
+    data = yaml.safe_load(read_source(path))
+    windows = data[section]["context_windows"] if isinstance(data, dict) else None
+    if not isinstance(windows, dict) or not all(
+        isinstance(name, str) and type(size) is int and size > 0 for name, size in windows.items()
+    ):
+        raise ValueError(f"{path} has no valid context_windows for {section!r}")
+    return list(windows.items())
+
+
 def signature(node: ast.FunctionDef) -> str:
     annotation = f" -> {ast.unparse(node.returns)}" if node.returns else ""
     return f"({ast.unparse(node.args)}){annotation}"
@@ -243,7 +271,7 @@ def collect(read_source: Callable[[str], str]) -> dict:
                 "default_endpoint": endpoints[0]["endpoint"],
                 "endpoints": endpoints,
                 "context_windows_source": window,
-                "context_windows": list(ast.literal_eval(config[window]).items())
+                "context_windows": context_windows(config[window], package, read_source)
                 if window
                 else None,
             }

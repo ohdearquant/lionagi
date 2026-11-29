@@ -20,6 +20,25 @@ PROVIDERS = ROOT / "lionagi" / "service" / "providers.py"
 MODEL_SPEC = ROOT / "lionhub" / "src" / "lionhub" / "providers" / "model_spec.py"
 KEPT = frozenset({"EFFORT_LEVELS", "normalize_effort", "_EFFORT_SUFFIX_RE", "split_effort_suffix"})
 FORWARD = frozenset({"__all__", "_MODEL_SPEC_OLD_MODULE", "_MODEL_SPEC_NAMES", "__getattr__"})
+# The hub module's model-data loaders came after the move, so no old import path ever named them.
+HUB_ONLY = frozenset(
+    {
+        "_ANTHROPIC_PACKAGE",
+        "_GOOGLE_PACKAGE",
+        "_OPENAI_PACKAGE",
+        "_PI_PACKAGE",
+        "_CLAUDE_MODELS",
+        "_CLAUDE_EFFORT_ALIASES",
+        "_CODEX_MODELS",
+        "_CODEX_CEILING_LEVELS",
+        "_codex_ceilings",
+        "_GEMINI_EFFORT_TIERS",
+        "_GEMINI_THREE_TIERS",
+        "_gemini_effort_tiers",
+        "_gemini_tier",
+        "_backends",
+    }
+)
 
 
 def _defined(path: Path) -> set[str]:
@@ -28,7 +47,9 @@ def _defined(path: Path) -> set[str]:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names.add(node.name)
         elif isinstance(node, ast.Assign):
-            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+            for target in node.targets:
+                elts = target.elts if isinstance(target, ast.Tuple) else [target]
+                names.update(t.id for t in elts if isinstance(t, ast.Name))
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             names.add(node.target.id)
     return names
@@ -66,7 +87,8 @@ def test_the_forward_serves_exactly_what_the_hub_module_defines():
     assert exported - forwarded == {"EFFORT_LEVELS", "normalize_effort", "split_effort_suffix"}
     assert not forwarded & KEPT
     # ``_overlap`` is a module-level check the hub module deletes once it has run.
-    assert forwarded == _defined(MODEL_SPEC) - {"__all__", "_overlap"}
+    assert not forwarded & HUB_ONLY
+    assert forwarded == _defined(MODEL_SPEC) - {"__all__", "_overlap"} - HUB_ONLY
 
 
 def test_no_core_module_imports_a_moved_name():

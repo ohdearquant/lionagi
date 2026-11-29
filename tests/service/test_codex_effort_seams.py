@@ -108,7 +108,8 @@ class TestReclampOnModelChange:
         assert reclamp_effort_for_model("codex", "ultra", "gpt-5.6-sol") == "ultra"
 
     def test_claude_models_reclamp_on_their_own_table(self):
-        assert reclamp_effort_for_model("claude_code", "xhigh", "claude-sonnet-4-5") == "high"
+        assert reclamp_effort_for_model("claude_code", "xhigh", "claude-sonnet-4-5") == "xhigh"
+        assert reclamp_effort_for_model("claude_code", "ultra", "claude-sonnet-4-5") == "max"
         assert reclamp_effort_for_model("claude_code", "xhigh", "sonnet-5-5") == "xhigh"
         assert reclamp_effort_for_model("claude_code", "xhigh", "opus-5") == "xhigh"
 
