@@ -123,6 +123,35 @@ async def _transition_columns(conn):
     )
 
 
+async def test_migration_outcome_tracks_changes_inside_the_transaction(store_url):
+    async def migrate():
+        db = StateDB(url=store_url)
+        try:
+            assert await db.migrate() is None
+            return db._migration_result
+        finally:
+            await db.close()
+
+    inspection = await StateDB(url=store_url)._inspect_schema_version()
+    assert inspection["status"] in ("missing", "uninitialized")
+    assert await migrate() == (None, True)
+    current = int(state_db.SCHEMA_VERSION)
+    assert await migrate() == (current, False)
+    db = StateDB(url=store_url)
+    assert (await db._inspect_schema_version())["status"] == "current"
+    async with db, db.transaction() as conn:
+        await conn.exec_driver_sql("DROP INDEX idx_sessions_terminal_missing_end")
+    assert await migrate() == (current, True)
+    assert await migrate() == (current, False)
+    async with db, db.transaction() as conn:
+        await conn.execute(
+            text("UPDATE schema_meta SET value=:old WHERE key='version'"), {"old": str(current - 1)}
+        )
+    assert (await db._inspect_schema_version())["status"] == "older"
+    outcomes = await asyncio.gather(migrate(), migrate())
+    assert sorted(outcomes) == [(current - 1, True), (current, False)]
+
+
 async def _migrate(url):
     store = StateDB(url=url)
     try:

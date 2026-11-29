@@ -871,6 +871,10 @@ class _StoreRows(NamedTuple):
     def lineage(self) -> Any:
         return None if self.meta is None else self.meta.get(_LINEAGE_KEY)
 
+    @property
+    def repair_pending(self) -> bool:
+        return self.meta is not None and _SESSION_ENDED_AT_BACKFILL_KEY not in self.meta
+
 
 def _sqlite_store_rows(
     execute: Callable[[str], Sequence[Any]], *, tables: bool = True
@@ -1040,6 +1044,8 @@ class StateDB:
         # retry of an interrupted open clears the flag and reads the store again.
         self._schema_committed = False
         self._migration_allowed = False
+        self._explicit_migration = False
+        self._migration_result: tuple[int | None, bool | None] | None = None
         # Whether a close() of this handle is in progress. Set on entry to _close(), before the
         # disposal, and cleared only once the engine is gone: a close a second native cancel
         # interrupts leaves the engine set and this flag set, so the next open or close finishes
@@ -1181,6 +1187,7 @@ class StateDB:
     async def _open_with_schema_policy(self, *, explicit: bool, close_on_failure: bool) -> None:
         async with self._holding_open_lock():
             self._migration_allowed = explicit or os.getenv("LIONAGI_STATE_AUTO_MIGRATE") == "1"
+            self._explicit_migration = explicit
             try:
                 await self._open()
             except BaseException:
@@ -1192,6 +1199,7 @@ class StateDB:
                 raise
             finally:
                 self._migration_allowed = False
+                self._explicit_migration = False
 
     @asynccontextmanager
     async def _holding_open_lock(self):
@@ -1846,7 +1854,7 @@ class StateDB:
             "profile for that application."
         )
 
-    def _refuse_unless_native(self, store: _StoreRows) -> int | None:
+    def _native_schema_version(self, store: _StoreRows, *, refuse_newer: bool) -> str | None:
         """Refuse a store a native migration must not touch (ADR-0128 D7).
 
         A SQLite store with no ``schema_meta`` table is this package's when every table in it is
@@ -1896,7 +1904,8 @@ class StateDB:
                 f"{where} records schema version {str(recorded)[:40]!r}{lineage_note}. "
                 "No lionagi release writes that version. Open it read-only to inspect it."
             )
-        self._raise_if_schema_too_new(recorded)
+        if refuse_newer:
+            self._raise_if_schema_too_new(recorded)
         if not native and tables is not None and "sessions" not in tables:
             foreign = sorted(tables - _LIONAGI_TABLES)
             if foreign:
@@ -1906,9 +1915,13 @@ class StateDB:
                     "every lionagi release creates with the version row, so lionagi did not create "
                     "it. Open it read-only to inspect it."
                 )
-        return self._admit_schema_migration(
-            int(recorded), repair_pending=_SESSION_ENDED_AT_BACKFILL_KEY not in meta
-        )
+        return recorded
+
+    def _refuse_unless_native(self, store: _StoreRows) -> int | None:
+        recorded = self._native_schema_version(store, refuse_newer=True)
+        if recorded is None:
+            return None
+        return self._admit_schema_migration(int(recorded), repair_pending=store.repair_pending)
 
     def _admit_schema_migration(self, version: int, *, repair_pending: bool) -> int:
         if self._migration_allowed:
@@ -1945,31 +1958,78 @@ class StateDB:
             "Upgrade lionagi to open it, or open it read-only to inspect it."
         )
 
-    async def _refuse_newer_schema(self, conn) -> int | None:
-        """Refuse to open a database a native migration must not touch (``_refuse_unless_native``),
-        reading its rows under the write lock and the lineage first."""
+    async def _schema_rows(self, conn, *, lock: bool) -> _StoreRows:
         if self.dialect == "sqlite":
-            # A SQLite file is a store of its own, so every table in it is someone's.
-            store = await conn.run_sync(
+            return await conn.run_sync(
                 lambda c: _sqlite_store_rows(lambda statement: c.exec_driver_sql(statement).all())
             )
-            return self._refuse_unless_native(store)
-        if self.dialect == "postgresql":
-            # The version table may not exist yet, so a row lock cannot serialize first-time schema
-            # creation; this database-local lock predates any schema object.
+        if lock:
+            # The version table may not exist yet; first-time migrations need a database lock.
             await conn.execute(
                 text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                 {"key": _SCHEMA_MIGRATION_LOCK_KEY},
             )
         if not await conn.run_sync(lambda c: inspect(c).has_table("schema_meta")):
-            # A server database may hold other applications' tables beside the ones lionagi
-            # creates there, so one without schema_meta is new.
-            return
-        query = _SCHEMA_META_GUARD_ROWS
-        if self.dialect == "postgresql":
-            query += " FOR UPDATE"
-        meta = dict((await conn.execute(text(query))).all())
-        return self._refuse_unless_native(_StoreRows(meta, None))
+            return _StoreRows(None, None)
+        query = _SCHEMA_META_GUARD_ROWS + (" FOR UPDATE" if lock else "")
+        return _StoreRows(dict((await conn.execute(text(query))).all()), None)
+
+    async def _refuse_newer_schema(self, conn) -> int | None:
+        """Read the native admission evidence under the migration lock."""
+        return self._refuse_unless_native(await self._schema_rows(conn, lock=True))
+
+    async def _inspect_schema_version(self) -> dict[str, str | None]:
+        """Read one consistent snapshot of the configured store, without acquiring migration locks."""
+        result: dict[str, str | None] = {
+            "target_version": SCHEMA_VERSION,
+            "recorded_version": None,
+            "status": "missing",
+        }
+        if self.dialect == "sqlite":
+            path = self.path
+            if path is None or str(path) == ":memory:" or not path.exists():
+                return result
+            engine = make_readonly_engine(self.url)
+        else:
+            engine = make_engine(self.url)
+        try:
+            async with engine.begin() as conn:
+                if self.dialect == "sqlite":
+                    await conn.exec_driver_sql("BEGIN")
+                else:
+                    await conn.exec_driver_sql(
+                        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+                    )
+                store = await self._schema_rows(conn, lock=False)
+                recorded = self._native_schema_version(store, refuse_newer=False)
+        finally:
+            with CancelScope(shield=True):
+                await engine.dispose()
+        if recorded is None:
+            result["status"] = "uninitialized"
+        else:
+            result["recorded_version"] = recorded
+            if recorded == SCHEMA_VERSION:
+                result["status"] = "repair_pending" if store.repair_pending else "current"
+            elif (len(recorded), recorded) < (len(SCHEMA_VERSION), SCHEMA_VERSION):
+                result["status"] = "older"
+            else:
+                result["status"] = "newer"
+        return result
+
+    async def _migration_changes(self, conn: AsyncConnection) -> int | None:
+        """Transaction-local data and schema writes, including same-version reconciliation."""
+        if self.dialect == "sqlite":
+            return await conn.scalar(
+                text("SELECT total_changes() + schema_version FROM pragma_schema_version")
+            )
+        # With statistics disabled, a completed reconciliation cannot establish a no-op.
+        return await conn.scalar(
+            text(
+                "SELECT CASE WHEN current_setting('track_counts')::boolean "
+                "THEN sum(n_tup_ins + n_tup_upd + n_tup_del) END FROM pg_stat_xact_all_tables"
+            )
+        )
 
     @asynccontextmanager
     async def _schema_transaction(self) -> AsyncIterator[AsyncConnection]:
@@ -1999,6 +2059,13 @@ class StateDB:
         self._refuse_in_compatibility("migration", "the store's schema belongs to its manager")
         async with self._schema_transaction() as conn:
             version = await self._refuse_newer_schema(conn)
+            current = version == int(SCHEMA_VERSION)
+            before = (
+                await self._migration_changes(conn)
+                if self._explicit_migration and current
+                else None
+            )
+            repaired = False
             # The chain-decision preservation step does not change the
             # preceding version's schema. A completed store only needs a stamp.
             stamp_only = (
@@ -2008,7 +2075,7 @@ class StateDB:
             if not stamp_only:
                 await self._apply_schema_changes(conn)
             if self._migration_allowed:
-                await self._backfill_session_ended_at_once(conn)
+                repaired = await self._backfill_session_ended_at_once(conn)
             elif version is None:
                 # Initialize the marker on a new store. Pre-versioned stores
                 # that still have historical work also need explicit migration.
@@ -2021,7 +2088,12 @@ class StateDB:
                 await self._mark_session_ended_at_repaired(conn)
             if version != int(SCHEMA_VERSION):
                 await self._stamp_schema_version(conn)
+            changed: bool | None = not current or repaired
+            if self._explicit_migration and current and not repaired:
+                changed = None if before is None else before != await self._migration_changes(conn)
         self._schema_committed = True
+        if self._explicit_migration:
+            self._migration_result = version, changed
 
     async def _apply_schema_changes(self, conn: AsyncConnection) -> None:
         await self._reconcile_columns(conn)
@@ -2210,7 +2282,7 @@ class StateDB:
         if claimed.rowcount:
             await self._backfill_dispatched_at(conn)
 
-    async def _backfill_session_ended_at_once(self, conn: AsyncConnection) -> None:
+    async def _backfill_session_ended_at_once(self, conn: AsyncConnection) -> bool:
         """Repair terminal sessions in bounded batches inside the migration transaction."""
         marker = (
             await conn.execute(
@@ -2219,12 +2291,13 @@ class StateDB:
             )
         ).first()
         if marker is not None:
-            return
+            return False
 
         while await self._backfill_session_ended_at_batch(conn):
             pass
 
         await self._mark_session_ended_at_repaired(conn)
+        return True
 
     async def _mark_session_ended_at_repaired(self, conn: AsyncConnection) -> None:
         await conn.execute(
