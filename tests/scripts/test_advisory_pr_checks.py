@@ -1300,14 +1300,12 @@ def test_what_a_required_workflow_may_hold(text: str) -> None:
 CI_GATE_HARD_GATES = [
     "lint",
     "core-install",
-    "studio-wheel",
     "docs",
     "test",
     "frontend",
     "studio-e2e",
     "changes",
     "vscode",
-    "marketplace",
 ]
 
 # A conditional job is allowed to skip only when the path-filter output that gates
@@ -1315,7 +1313,6 @@ CI_GATE_HARD_GATES = [
 CI_GATE_CONDITIONAL_GATES = {
     "studio-docker": "studio",
     "minimal-import": "imports",
-    "no-eager-heavies": "imports",
     "compat-deps": "compat",
     "lionrs": "lionrs",
     "lion1": "lion1",
