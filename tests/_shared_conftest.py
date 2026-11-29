@@ -95,8 +95,12 @@ if "lionagi._paths" in sys.modules:
         "LIONAGI_HOME; the run directory used by this session is not isolated."
     )
 
+import asyncio
 import inspect
 import json
+import signal
+import socket
+import subprocess
 import types
 
 import pytest
@@ -621,3 +625,127 @@ def mock_streaming_response():
                 yield chunk
 
     return MockStreamingResponse()
+
+
+@pytest.fixture
+def offline_cli_teardown(monkeypatch):
+    """Block process creation, signals and network calls in opted-in teardown tests."""
+
+    def forbid(*_args, **_kwargs):
+        raise AssertionError("real subprocess, signal or network operation in an offline CLI test")
+
+    for target, names in (
+        (subprocess, ("Popen", "run", "call", "check_call", "check_output")),
+        (asyncio, ("create_subprocess_exec", "create_subprocess_shell")),
+        (socket.socket, ("connect", "connect_ex", "sendto")),
+        (socket, ("create_connection",)),
+    ):
+        for name in names:
+            monkeypatch.setattr(target, name, forbid)
+    for name in ("kill", "killpg", "getpgid", "system"):
+        monkeypatch.setattr(os, name, forbid, raising=False)
+    for name in ("pthread_kill", "raise_signal"):
+        if hasattr(signal, name):
+            monkeypatch.setattr(signal, name, forbid)
+
+
+@pytest.fixture
+def fake_observer_boundary(offline_cli_teardown, monkeypatch):
+    """Exercise the CLI observer with a fake process, admission lease and cleanup."""
+    import anyio
+
+    from lionhub.providers import _cli_subprocess as cli
+
+    class FakeProcess:
+        pid = 42424242
+        returncode = None
+        stdout = None
+        stderr = None
+        stdin = None
+
+        def kill(self):
+            pytest.fail("fake process kill must not be called")
+
+        def terminate(self):
+            pytest.fail("fake process terminate must not be called")
+
+    class FakeLease:
+        slots = (types.SimpleNamespace(pool="fake"),)
+
+        def __init__(self):
+            self.released = 0
+            self.recorded = []
+
+        def record_child(self, pid, create_time):
+            self.recorded.append((pid, create_time))
+
+        def release(self):
+            self.released += 1
+
+    process = FakeProcess()
+    lease = FakeLease()
+    seen = {"spawned": 0, "cleanup_started": 0, "cleanup_completed": 0, "interrupted": None}
+
+    async def fake_spawn(*_args, **_kwargs):
+        seen["spawned"] += 1
+        return process
+
+    async def fake_admit(**_kwargs):
+        return lease
+
+    async def fake_secrets(env):
+        return env, set()
+
+    async def fake_end(child, *, spawned=None, **_kwargs):
+        assert child is process
+        assert spawned is not None and spawned.pid == process.pid
+        seen["cleanup_started"] += 1
+        try:
+            await anyio.sleep(0)
+        except BaseException as exc:
+            seen["interrupted"] = type(exc).__name__
+            raise
+        seen["cleanup_completed"] += 1
+        return cli._ChildGroupCleanup.CONFIRMED_EMPTY
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_spawn)
+    monkeypatch.setattr(cli, "refuse_nested_agent", lambda _engine: None)
+    monkeypatch.setattr(cli, "fill_declared_secrets_and_names", fake_secrets)
+    monkeypatch.setattr(cli, "prepare_process_group_env", lambda _env: ({}, "fake-marker"))
+    monkeypatch.setattr(cli, "child_agent_depth", lambda: 0)
+    monkeypatch.setattr(cli, "admit_subagent", fake_admit)
+    monkeypatch.setattr(cli, "_require_cli_executable", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(cli, "_get_cli_worker_recorder", lambda: None)
+    monkeypatch.setattr(
+        cli,
+        "observe_spawned",
+        lambda pid, **_kwargs: cli.SpawnedProcess(pid, pid, 1.0, "fake-marker"),
+    )
+    monkeypatch.setattr(cli, "end_child_group", fake_end)
+    monkeypatch.setattr(cli, "_witnesses_for_spawn", lambda *_: ((process.pid, 1.0),))
+    return process, lease, seen
+
+
+@pytest.fixture
+def reject_next_cli_task(request):
+    """Fail one task creation on the running loop and restore its previous task factory."""
+
+    def install(error):
+        loop = asyncio.get_running_loop()
+        previous = loop.get_task_factory()
+        rejected = []
+
+        def reject(_loop, coro, **_kwargs):
+            loop.set_task_factory(previous)
+            rejected.append(coro)
+            raise error
+
+        def restore():
+            if loop.get_task_factory() is reject:
+                loop.set_task_factory(previous)
+
+        loop.set_task_factory(reject)
+        request.addfinalizer(restore)
+        return rejected
+
+    return install
