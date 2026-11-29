@@ -78,6 +78,17 @@ SIGNAL_PERSISTENCE_DEGRADED_AT_FIELD = "signal_persistence_degraded_at"
 _SETUP_RECOVERY_TIMEOUT_SECONDS = 2.0
 
 
+class _RunningSessionAdmissionError(_WorkerSpawnAdmissionError):
+    """The stored branch belongs to a running session that this setup cannot join."""
+
+    def __init__(self, session_id: str) -> None:
+        self.session_id = session_id
+        super().__init__(
+            f"Session {session_id} is still running in the state store. "
+            "Resuming it requires its execution continuation."
+        )
+
+
 class _SubscriptionFallbackResumeError(ValueError):
     """The saved branch moved to a subscription route that cannot be replayed."""
 
@@ -2251,9 +2262,7 @@ async def setup_agent_persist(
                     raise _WorkerSpawnAdmissionError("the continuation does not own this branch")
             elif existing_session is not None:
                 if existing_session.get("status") == "running":
-                    raise _WorkerSpawnAdmissionError(
-                        "a running session requires an execution continuation"
-                    )
+                    raise _RunningSessionAdmissionError(existing_branch["session_id"])
                 await _reopen_session_for_resume(
                     db,
                     existing_branch["session_id"],
