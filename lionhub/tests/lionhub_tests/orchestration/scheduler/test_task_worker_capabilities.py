@@ -418,10 +418,17 @@ def test_normalize_json_list_postgres_shape_is_a_native_list():
     # asyncpg + SQLAlchemy's JSON type deserialize Postgres JSON columns to
     # native Python values before the row ever reaches this module -- no
     # json.loads() is needed, and calling it on a list raises TypeError.
-    assert _normalize_json_list(["lean-toolchain", "gpu-exclusive"]) == [
-        "lean-toolchain",
-        "gpu-exclusive",
-    ]
+    native = ["lean-toolchain", "gpu-exclusive"]
+    decoded = _normalize_json_list(native)
+    assert decoded == native
+    assert decoded is not native
+
+
+def test_matching_candidates_preserves_the_json_error():
+    row = {"required_capabilities": "[", "execution_target": "host"}
+    with pytest.raises(json.JSONDecodeError) as error:
+        _matching_candidates([row], advertised=[], targets={"host"})
+    assert error.value.doc == "[" and error.value.pos == 1
 
 
 def test_matching_candidates_accepts_native_list_row_shape():
