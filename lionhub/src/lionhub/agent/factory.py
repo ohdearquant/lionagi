@@ -845,14 +845,14 @@ def _chain_pre_hooks(
     after) so a user hook cannot rewrite args past an already-approved
     control. See docs/internals/runtime.md.
     """
-    from .gate import GateDeniedError, adapt_legacy_hook, run_gate_pass
+    from .gate import GateDeniedError, adapt_tool_hook, run_gate_pass
 
     user_hooks = user_hooks or []
     if not security_hooks and not user_hooks:
         return None
 
     evaluators = [
-        adapt_legacy_hook(getattr(hook, "__name__", "security_control"), hook)
+        adapt_tool_hook(getattr(hook, "__name__", "security_control"), hook)
         for hook in security_hooks
     ]
 

@@ -9,7 +9,7 @@ from dataclasses import fields, replace
 
 import pytest
 
-from lionagi.protocols.action.gate import GateResult, adapt_legacy_hook, run_gate_pass
+from lionagi.protocols.action.gate import GateResult, adapt_tool_hook, run_gate_pass
 from tests._gate_results import built_around_construction
 
 _SECRET = "sensitive-return-content-7195"
@@ -69,7 +69,7 @@ async def test_a_subclass_cannot_waive_the_rules_for_the_adapter():
     async def hook(_tool_name, _action, _args):
         return claims_valid
 
-    denied = await adapt_legacy_hook("policy", hook)("bash", "run", {})
+    denied = await adapt_tool_hook("policy", hook)("bash", "run", {})
 
     assert denied.allowed is False and denied.errored is True
     assert denied.reason == "invalid GateResult: allowed must be a bool, not int"
@@ -141,7 +141,7 @@ async def test_invalid_gate_result_is_an_errored_denial_without_disclosing_conte
 
     with caplog.at_level(logging.DEBUG, logger="lionagi.agent.gate"):
         final_args, denied = await run_gate_pass(
-            [adapt_legacy_hook("policy", hook), later], "bash", "run", args
+            [adapt_tool_hook("policy", hook), later], "bash", "run", args
         )
 
     assert final_args == args
@@ -156,23 +156,6 @@ async def test_invalid_gate_result_is_an_errored_denial_without_disclosing_conte
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("legacy_result", "expected_args"),
-    [
-        (None, {"command": "original"}),
-        ({}, {}),
-        ({"command": "rewritten"}, {"command": "rewritten"}),
-    ],
-    ids=["none", "empty-rewrite", "rewrite"],
-)
-async def test_valid_legacy_results_preserve_allow_and_rewrite(legacy_result, expected_args):
-    evaluate = adapt_legacy_hook("policy", lambda *_args: legacy_result)
-    args, denied = await run_gate_pass([evaluate], "bash", "run", {"command": "original"})
-    assert denied is None
-    assert args == expected_args
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
     "verdict",
     [
         GateResult(True, "policy", "bash", "run", "allowed"),
@@ -183,7 +166,7 @@ async def test_valid_legacy_results_preserve_allow_and_rewrite(legacy_result, ex
     ids=["allow", "allow-rewrite", "deny", "fault"],
 )
 async def test_valid_gate_results_keep_their_verdict(verdict):
-    result = await adapt_legacy_hook("policy", lambda *_args: verdict)(
+    result = await adapt_tool_hook("policy", lambda *_args: verdict)(
         "bash", "run", {"command": "original"}
     )
     assert result == verdict
@@ -197,7 +180,7 @@ def _raises(*_args):
 @pytest.mark.parametrize("hook", [lambda *_args: None, _raises], ids=["allowing", "raising"])
 async def test_a_call_with_a_non_string_action_is_refused_instead_of_raising(hook):
     args, denied = await run_gate_pass(
-        [adapt_legacy_hook("policy", hook)], "bash", 5, {"command": "original"}
+        [adapt_tool_hook("policy", hook)], "bash", 5, {"command": "original"}
     )
     assert args == {"command": "original"}
     assert denied is not None
@@ -210,8 +193,8 @@ async def test_a_call_with_a_non_string_action_is_refused_instead_of_raising(hoo
 async def test_a_rewrite_that_sets_a_non_string_action_is_refused_by_the_next_control():
     later_hook_calls = []
     evaluators = [
-        adapt_legacy_hook("rewriter", lambda *_args: {"action": 5}),
-        adapt_legacy_hook("policy", lambda *args: later_hook_calls.append(args)),
+        adapt_tool_hook("rewriter", lambda *_args: {"action": 5}),
+        adapt_tool_hook("policy", lambda *args: later_hook_calls.append(args)),
     ]
 
     args, denied = await run_gate_pass(evaluators, "bash", "run", {"command": "original"})
