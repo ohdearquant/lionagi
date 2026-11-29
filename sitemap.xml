@@ -613,6 +613,10 @@
          <lastmod>2026-11-29</lastmod>
     </url>
     <url>
+         <loc>https://ohdearquant.github.io/lionagi/governance/standards/release-notes/</loc>
+         <lastmod>2026-11-29</lastmod>
+    </url>
+    <url>
          <loc>https://ohdearquant.github.io/lionagi/governance/standards/test-style/</loc>
          <lastmod>2026-11-29</lastmod>
     </url>
@@ -838,6 +842,10 @@
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/reference/troubleshooting/</loc>
+         <lastmod>2026-11-29</lastmod>
+    </url>
+    <url>
+         <loc>https://ohdearquant.github.io/lionagi/releases/v1.1.0/</loc>
          <lastmod>2026-11-29</lastmod>
     </url>
 </urlset>
