@@ -119,6 +119,7 @@ from lionhub.state.reasons import (
 from lionhub.state.reasons import (
     validate_reason_code as _validate_reason_code,
 )
+from lionhub.state.schema_meta import _ENGINE_DEF_IDENTITY_CHECK, _ENGINE_DEF_IDENTITY_EXPRESSION
 from lionhub.state.schema_meta import definitions as _definitions_table
 from lionhub.state.schema_meta import metadata
 from lionhub.state.schema_meta import schedules as _schedules_table
@@ -210,8 +211,12 @@ CursorClaim = float | str | None | NoCursorClaim
 
 # Shape and write guarantees of the schema. Creation and migration stamp the version only
 # after the required changes are ready.
-SCHEMA_VERSION = "7"
+SCHEMA_VERSION = "8"
 _CHAIN_DECISION_SCHEMA_VERSION = 7
+_ENGINE_DEF_IDENTITY_SCHEMA_VERSION = 8
+_ENGINE_DEF_IDENTITY_GUARD = (
+    f"CONSTRAINT {_ENGINE_DEF_IDENTITY_CHECK} CHECK ({_ENGINE_DEF_IDENTITY_EXPRESSION})"
+)
 _SCHEMA_MIGRATION_LOCK_KEY = "lionhub.state.schema.migration"
 _DISPATCHED_AT_BACKFILL_KEY = "migration.dispatched_at_backfill"
 _ATTENTION_DISPOSITIONS_BACKFILL_KEY = "migration.attention_dispositions_backfill"
@@ -2072,6 +2077,12 @@ class StateDB:
                 version == _CHAIN_DECISION_SCHEMA_VERSION - 1
                 and int(SCHEMA_VERSION) == _CHAIN_DECISION_SCHEMA_VERSION
             )
+            if (
+                self.dialect == "sqlite"
+                and (version is None or version < _ENGINE_DEF_IDENTITY_SCHEMA_VERSION)
+                and _ENGINE_DEF_IDENTITY_SCHEMA_VERSION <= int(SCHEMA_VERSION)
+            ):
+                await self._migrate_engine_def_identity(conn)
             if not stamp_only:
                 await self._apply_schema_changes(conn)
             if self._migration_allowed:
@@ -2490,6 +2501,7 @@ class StateDB:
         *,
         repair_updated_at: bool = False,
         preserve_triggers: bool = False,
+        preserve_rowid: bool = False,
     ) -> None:
         """Rebuild one table on the caller's locked migration connection.
 
@@ -2499,6 +2511,8 @@ class StateDB:
         """
         cols_rows = (await conn.exec_driver_sql(f"PRAGMA table_info({table})")).mappings()
         cols = [row["name"] for row in cols_rows]
+        if preserve_rowid:
+            cols.insert(0, "rowid")
         col_list = ", ".join(cols)
         select_list = ", ".join(
             "COALESCE(updated_at, created_at, strftime('%s','now')) AS updated_at"
@@ -2818,7 +2832,7 @@ class StateDB:
         """Read which tables need a backup before starting the rebuild transaction."""
         cursor = await driver.execute(
             "SELECT name, sql FROM sqlite_master WHERE type='table' "
-            "AND name IN ('schedule_runs', 'definitions')"
+            "AND name IN ('schedule_runs', 'definitions', 'engine_defs')"
         )
         try:
             create_sql = dict(await cursor.fetchall())
@@ -2830,7 +2844,62 @@ class StateDB:
             labels.append("schedule_runs")
         if self._definitions_rebuild_needed(create_sql.get("definitions")):
             labels.append("definitions")
+        engine_ddl = create_sql.get("engine_defs")
+        if (
+            self._migration_allowed
+            and int(SCHEMA_VERSION) >= _ENGINE_DEF_IDENTITY_SCHEMA_VERSION
+            and engine_ddl
+            and _ENGINE_DEF_IDENTITY_GUARD not in engine_ddl
+        ):
+            labels.append("engine_defs")
         return tuple(labels)
+
+    async def _migrate_engine_def_identity(self, conn: AsyncConnection) -> None:
+        create_sql = await self._sqlite_table_sql(conn, "engine_defs")
+        if create_sql is None:
+            return
+        columns = (await conn.exec_driver_sql("PRAGMA table_info(engine_defs)")).mappings()
+        id_not_null = next(column["notnull"] for column in columns if column["name"] == "id")
+        if id_not_null and _ENGINE_DEF_IDENTITY_GUARD in create_sql:
+            return
+        if not self._migration_allowed:
+            raise SchemaMigrationRequiredError(
+                "This unversioned engine_defs table needs text identity constraints. "
+                "Run li state migrate before opening the store for writing."
+            )
+        invalid = await conn.scalar(
+            text(
+                "SELECT 1 FROM engine_defs "
+                "WHERE typeof(id) <> 'text' OR typeof(kind) <> 'text' LIMIT 1"
+            )
+        )
+        if invalid:
+            raise SchemaMigrationRequiredError(
+                "Cannot migrate engine_defs: the store contains a NULL or non-text ID or kind. "
+                "Back up the store and inspect rowid, typeof(id), typeof(kind), hex(id) and "
+                "hex(kind) read-only. Recover the intended text and its references from "
+                "authoritative records before retrying li state migrate."
+            )
+        # Both shipped SQLite declarations start with this column. Keep the rest of
+        # the original table definition, including any extra columns or constraints.
+        header = re.match(
+            r'^CREATE\s+TABLE\s+(?:"engine_defs"|engine_defs)\s*\(\s*(?:"id"|id)\s+TEXT\b',
+            create_sql,
+            re.IGNORECASE,
+        )
+        if header is None:
+            raise SchemaMigrationRequiredError(
+                "Cannot safely rebuild this engine_defs table declaration. Back up the store "
+                "and inspect its schema read-only before migration."
+            )
+        required = "" if id_not_null else " NOT NULL"
+        ddl = (
+            f"CREATE TABLE engine_defs_new (id TEXT{required} {_ENGINE_DEF_IDENTITY_GUARD}"
+            + create_sql[header.end() :]
+        )
+        await self._sqlite_rebuild_table(
+            conn, "engine_defs", ddl, preserve_triggers=True, preserve_rowid=True
+        )
 
     async def _drop_legacy_definitions_kind_check(self, conn: AsyncConnection) -> None:
         """Rebuild definitions if it still carries the pre-skill-editor kind CHECK."""
