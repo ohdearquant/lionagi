@@ -1223,18 +1223,20 @@ def test_a_dev_launch_looks_for_a_running_daemon_on_the_host_it_binds(
 def test_the_health_probe_asks_where_a_client_reaches_the_bind_host(monkeypatch, host, url):
     import lionhub.serve.cli.studio as studio_mod
     from lionagi.ln import _ssrf
+    from lionhub.serve.cli.studio_client import STUDIO_TOKEN_ENV
 
+    monkeypatch.setenv(STUDIO_TOKEN_ENV, "synthetic-health-test")
     asked = []
 
     def refuse(target, timeout=None):
-        asked.append(target)
+        asked.append((target.full_url, target.get_header("Authorization")))
         raise OSError("connection refused")
 
     monkeypatch.setattr(_ssrf, "open_url", refuse)
     kwargs = {} if host is None else {"host": host}
 
     assert studio_mod._daemon_health(8765, **kwargs) is None
-    assert asked == [url]
+    assert asked == [(url, None)]
 
 
 @pytest.mark.parametrize(
