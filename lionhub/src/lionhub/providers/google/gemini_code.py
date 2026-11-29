@@ -328,14 +328,11 @@ class GeminiCodeRequest(BaseModel):
         default=_DEFAULT_MODEL,
         description=(
             "Model spec; mapped onto an `agy --model` name by resolve_agy_model. "
-            "Accepts gemini-4-argon, gemini-4-neon, gemini-4-carbon and gemini-4-hydrogen "
-            "(default to the High tier; -low/-medium/-high suffixes, and -xhigh for neon and "
-            "hydrogen), "
-            "gemini-3.8-flash (defaults to the Medium tier), "
-            "gemini-3.6-flash (defaults to the High tier), gemini-3.5-flash, "
-            "gemini-3.1-pro, legacy Gemini CLI names (gemini-3-flash-preview, "
-            "gemini-3-pro-preview), bare family names (flash/pro), or an exact agy "
-            "display name."
+            "An agy display name is used as written. A short name listed in "
+            "lionhub/providers/google/models.yaml (gemini-4-argon, gemini-4-neon, "
+            "gemini-3.8-flash, flash, pro, ...) becomes its display name, and takes a "
+            "-low/-medium/-high/-xhigh suffix for each tier its family has. Any other "
+            "name is sent to agy as written."
         ),
     )
     yolo: bool = Field(

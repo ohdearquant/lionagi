@@ -4,17 +4,16 @@
 
 What agy serves is data, in this package's models.yaml under ``gemini_code``: each
 Gemini family with the tiers agy serves for it, the display names that take no tier, the
-short names, their other spellings, and the model a request that names none runs. A name
+short names, and the model a request that names none runs. A name
 none of it lists is passed to agy as written, and agy says whether it serves it.
 """
 
 from __future__ import annotations
 
 import logging
-import re
 
 from lionhub.providers._model_data import provider_models
-from lionhub.providers.model_spec import _GEMINI_EFFORT_TIERS, _gemini_tier
+from lionhub.providers.model_spec import _gemini_tier
 
 __all__ = ("resolve_agy_model",)
 
@@ -55,55 +54,36 @@ def _family_and_tier(name: str) -> tuple[str, str] | None:
 
 
 def _agy_aliases() -> dict[str, str]:
-    """Each short name, lowercased, to the display name it stands for."""
+    """Each short name, lowercased, to its display name; and a short name whose display
+    name has a tier, with each of its family's tiers as a suffix, to that tier."""
+    listed = _AGY_DATA.string_map("aliases")
     aliases: dict[str, str] = {}
-    for name, target in _AGY_DATA.string_map("aliases").items():
-        if target not in _AGY_MODELS:
-            raise _AGY_DATA.invalid(
-                f"aliases.{name}", f"{target!r} is not a display name this file lists"
-            )
-        key = name.strip().lower()
+
+    def add(key: str, target: str) -> None:
         if aliases.get(key, target) != target:
             raise _AGY_DATA.invalid(
                 "aliases", f"{key!r} stands for both {aliases[key]!r} and {target!r}"
             )
         aliases[key] = target
+
+    for name, target in listed.items():
+        if target not in _AGY_MODELS:
+            raise _AGY_DATA.invalid(
+                f"aliases.{name}", f"{target!r} is not a display name this file lists"
+            )
+        add(name.strip().lower(), target)
+    for name, target in listed.items():
+        parsed = _family_and_tier(target)
+        if parsed is None:
+            continue
+        family = parsed[0]
+        for tier in _FAMILY_TIERS[family]:
+            add(f"{name.strip().lower()}-{tier.lower()}", f"{family} ({tier})")
     return aliases
 
 
 # Short names, matched lowercased and without surrounding spaces.
 _MODEL_ALIASES: dict[str, str] = _agy_aliases()
-
-
-def _agy_spellings() -> dict[str, str]:
-    """Each other spelling of a short name to that short name."""
-    spellings = _AGY_DATA.string_map("spellings")
-    for spelling, name in spellings.items():
-        if name not in _MODEL_ALIASES:
-            raise _AGY_DATA.invalid(
-                f"spellings.{spelling}", f"{name!r} is not a short name this file lists"
-            )
-    return spellings
-
-
-_AGY_SPELLINGS: dict[str, str] = _agy_spellings()
-
-
-def _qualified_alias() -> re.Pattern[str]:
-    """A short name or spelling, then an optional release qualifier, then an optional tier."""
-    qualifiers = _AGY_DATA.strings("qualifiers")
-    tiers = _AGY_DATA.strings("tier_suffixes")
-    for tier in tiers:
-        if tier not in _GEMINI_EFFORT_TIERS:
-            raise _AGY_DATA.invalid(
-                "tier_suffixes", f"{tier!r} is not an effort level effort_tiers lists"
-            )
-    qualifier = "|".join(re.escape(word) for word in qualifiers) or "(?!)"
-    tier = "|".join(re.escape(word) for word in tiers) or "(?!)"
-    return re.compile(rf"(.+?)(?:-(?:{qualifier}))?(?:-({tier}))?")
-
-
-_AGY_QUALIFIED_ALIAS: re.Pattern[str] = _qualified_alias()
 
 
 def _with_tier(name: str, effort: str) -> str | None:
@@ -118,31 +98,15 @@ def _with_tier(name: str, effort: str) -> str | None:
 def _agy_alias_target(model: str) -> str | None:
     """The display name ``model`` stands for, or None when models.yaml does not list it.
 
-    A display name stands for itself and a short name for its display name. A short name
-    or one of its spellings, with spaces or underscores for hyphens, may end in a release
-    qualifier and then a tier suffix; it stands for its family at that tier. With a
-    qualifier and no tier it takes Medium, or its family's first tier when the family has
-    no Medium. A short name for a display name with no tier takes neither.
+    A display name stands for itself. A short name, matched with case and surrounding
+    spaces ignored, stands for its display name, and with a suffix naming one of its
+    family's tiers (``gemini-4-neon-xhigh``) for its family at that tier. No other name
+    is read as one of these: a retired id, a release qualifier or a tier the family does
+    not have is sent to agy as written.
     """
     if model in _AGY_MODELS:
         return model
-    key = model.strip().lower()
-    if key in _MODEL_ALIASES:
-        return _MODEL_ALIASES[key]
-    match = _AGY_QUALIFIED_ALIAS.fullmatch(re.sub(r"[ _]+", "-", key))
-    if match is None:
-        return None
-    stem, tier = match.groups()
-    target = _MODEL_ALIASES.get(_AGY_SPELLINGS.get(stem, stem))
-    if target is None:
-        return None
-    parsed = _family_and_tier(target)
-    if parsed is None:
-        return None
-    if tier is None:
-        tiers = _FAMILY_TIERS[parsed[0]]
-        return f"{parsed[0]} ({'Medium' if 'Medium' in tiers else tiers[0]})"
-    return _with_tier(target, tier)
+    return _MODEL_ALIASES.get(model.strip().lower())
 
 
 def resolve_agy_model(

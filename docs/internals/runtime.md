@@ -1462,7 +1462,7 @@ compat even though the underlying binary is `agy`.
 - **`resolve_agy_model` resolution/precedence rules.** The names agy serves are data, in
   `google/models.yaml` under `gemini_code`, read by `google/_agy_models.py`: `families` (each
   display name without its tier, with the tiers agy serves for it), `untiered_models`,
-  `aliases` (short names), `spellings`, `qualifiers`, `tier_suffixes` and `default_model`.
+  `aliases` (short names) and `default_model`.
   Effort is expressed via a tier suffix baked into the model display name: Low/Medium/High,
   plus XHigh for the Gemini 4 Neon and Hydrogen families. lionagi's effort scale
   (`none|minimal|low|medium|high|xhigh|max|ultra`) maps onto a family's tiers through
@@ -1473,8 +1473,9 @@ compat even though the underlying binary is `agy`.
   `model` (a concrete agy display name) wins over `effort` by default. `reapply_effort=True`
   exists specifically to let a new `effort` replace the suffix baked into a *persisted* prior
   resolution (e.g. `li agent -r ... --effort ...`), while a `model` the caller explicitly typed
-  in the current turn still wins regardless. Known aliases also accept release qualifiers such as `preview` and
-  supported tier words. A new version, unknown family, custom model or unfamiliar display name
+  in the current turn still wins regardless. A retired id, a release qualifier such as
+  `-preview`, another spelling or a tier the family does not have is not read as a listed name:
+  it is sent as written. A new version, unknown family, custom model or unfamiliar display name
   passes verbatim to agy, even when its name contains `pro`, `flash` or an effort suffix, and
   an effort given with such a name is not applied to it: a warning on the `antigravity-cli`
   logger says so. A model agy starts serving needs an entry in `models.yaml`, not a code
