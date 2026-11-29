@@ -8,6 +8,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [1.1.0] - 2026-11-29
 
+lionagi 1.1.0 moves the async PostgreSQL Node adapter into `lionhub` and changes four behaviors to check when upgrading from 1.0.0:
+
+- Probe the Codex sandbox again after upgrading: `python -m lionhub.providers.openai.codex_sandbox_probe`. Probe records written before 1.1.0 (format 6 or earlier) no longer let a Codex child launch under lionagi's permission profile. The probe now opens every denied location in `child_sandbox.deny_read` that exists on the host, and a launch refuses a record whose deny check opened none.
+- A profile or Studio library file whose first line starts with `---` but is not a bare `---` (such as `--- # agent` or `---settings`) has no frontmatter. Settings below such a line are no longer read: loading the profile warns that they are ignored, or refuses it when they set `tools`, `deny_read` or `mcp`, and the strict save-time check refuses the file. Make the first line a bare `---` to keep those settings.
+- Requesting the `lionagi_async_pg` adapter from `Node.adapt_to_async` or `Node.adapt_from_async` raises the `ImportError` that names the `postgres` extra when the extra or lionhub is missing. Before, nothing was registered and the request failed later, at the adapter lookup. The adapter's import path is now `lionhub.integrations.postgres_adapter`; `lionagi.adapters.async_postgres_adapter` still works with a deprecation warning until 2.0.0.
+- `CredentialLedger.adjust()` raises `AccountRoutingError(budget_exhausted)`, the same refusal every other ledger write gives, where it raised `ValueError` for an adjustment that would take an account's month past the signed 64-bit range. Code that caught `ValueError` for that case should catch `AccountRoutingError`. An adjustment that would make settled spend negative still raises `ValueError`.
+
 ### Added
 
 - `global/NAME` runs `~/.lionagi/playbooks/NAME.playbook.yaml` even when a project-local playbook of the same name would hide it, from `li play` and `play.submit` alike. An active plugin named `global` that declares `NAME` keeps that token.
