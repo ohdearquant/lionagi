@@ -39,8 +39,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from lionagi._errors import RequireHooksRefusedError
-from lionagi._provider_errors import ProviderEmptyTurnError, ProviderError
+from lionagi._errors import RequireHooksRefusedError, _find_cause
+from lionagi._provider_errors import (
+    ProviderEmptyTurnError,
+    ProviderError,
+    ProviderQuotaExhaustedError,
+)
 from lionhub.serve.mcp import config
 
 __all__ = [
@@ -134,19 +138,6 @@ def provider_status(exc: BaseException) -> tuple[str, int | None]:
 _RECORDED = (ProviderError, RequireHooksRefusedError)
 
 
-def _provider_error_in(exc: BaseException) -> BaseException:
-    """*exc*, or the provider error (or require_hooks refusal) it wraps. iModel re-raises
-    every stream failure as a ``ValueError`` whose ``__cause__`` is the provider's typed
-    error, so this is the same walk the run row's reason takes
-    (``lionhub.orchestration.runs``)."""
-    cause: BaseException | None = exc
-    seen: set[int] = set()
-    while cause is not None and not isinstance(cause, _RECORDED) and id(cause) not in seen:
-        seen.add(id(cause))
-        cause = cause.__cause__
-    return cause if isinstance(cause, _RECORDED) else exc
-
-
 def write_terminal_cause(exc: BaseException) -> None:
     """Record *exc*'s class, retry hint and provider status, if this run has a cause file.
 
@@ -163,7 +154,7 @@ def write_terminal_cause(exc: BaseException) -> None:
     if not target:
         return
     try:
-        exc = _provider_error_in(exc)
+        exc = _find_cause(exc, _RECORDED) or exc
         # Read off the class, never the instance: `retryable` is a ClassVar
         # classification hint, and an instance attribute shadowing it would be
         # some other subsystem's runtime state, not this classification.
@@ -180,6 +171,8 @@ def write_terminal_cause(exc: BaseException) -> None:
         # code and a code can never be confused with its own absence.
         if code is not None:
             record["provider_status"] = code
+        if isinstance(exc, ProviderQuotaExhaustedError) and exc.retry_after_seconds is not None:
+            record["retry_after_seconds"] = exc.retry_after_seconds
         if isinstance(exc, (ProviderEmptyTurnError, RequireHooksRefusedError)):
             record["detail"] = str(exc)[:DETAIL_CHARS]
         Path(target).write_text(json.dumps(record))
@@ -222,6 +215,9 @@ def read_terminal_cause(path: str | os.PathLike[str] | None) -> dict[str, Any] |
         "retryable": loaded.get("retryable") is True,
         "status_source": source,
     }
+    delay = loaded.get("retry_after_seconds")
+    if name == "ProviderQuotaExhaustedError" and type(delay) is int and delay >= 0:
+        cause["retry_after_seconds"] = delay
     code = loaded.get("provider_status")
     # A code is carried only alongside the state that claims one, and only as an
     # int. `isinstance(True, int)` is True in Python, so bools are excluded

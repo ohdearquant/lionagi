@@ -66,10 +66,17 @@ def test_a_verbose_run_does_not_write_the_streamed_text_twice(capsys):
 
 
 def test_an_error_before_any_text_keeps_the_existing_exit(capsys):
-    with pytest.raises(ProviderAdapterError):
-        _main(["agent", "gemini", "do it"], _ended_after(None))
+    assert _main(["agent", "gemini", "do it"], _ended_after(None)) == EXIT_CODE_BY_STATUS["failed"]
     _out, err = capsys.readouterr()
     assert "output is partial" not in err
+
+
+def test_debug_requests_the_classified_provider_traceback(capsys):
+    code = _main(["agent", "gemini", "--debug", "do it"], _ended_after(None))
+    _, err = capsys.readouterr()
+    assert code == EXIT_CODE_BY_STATUS["failed"]
+    assert "Traceback (most recent call last)" in err
+    assert "run.failed.provider_retryable" in err
 
 
 @pytest.mark.asyncio

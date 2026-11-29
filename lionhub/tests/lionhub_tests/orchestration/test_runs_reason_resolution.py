@@ -65,7 +65,7 @@ class TestTeardownReasonResolution:
             ("ProviderCapacityError", "model is at capacity", "retryable"),
             ("ProviderStreamDisconnectError", "stream disconnected before completion", "retryable"),
             ("ProviderAdapterError", "agy returned status=ERROR", "retryable"),
-            ("ProviderAuthError", "not logged in", "nonretryable"),
+            ("ProviderAuthError", "not logged in", "auth"),
             ("ProviderContextError", "context window exceeded", "nonretryable"),
             ("ProviderUnsupportedModelError", "model is not supported", "nonretryable"),
             ("ProviderSafetyError", "flagged for cybersecurity risk", "nonretryable"),
@@ -85,12 +85,7 @@ class TestTeardownReasonResolution:
         error_cls = getattr(provider_errors, cls_name)
         code, summary, _ = _resolve_run_reason(status="failed", exception=error_cls(message))
 
-        expected_code = (
-            RunReasons.FAILED_PROVIDER_RETRYABLE
-            if expected == "retryable"
-            else RunReasons.FAILED_PROVIDER_NONRETRYABLE
-        )
-        assert code == expected_code
+        assert code == f"run.failed.provider_{expected}"
         assert code in VALID_REASON_CODES
         assert cls_name in summary
 
@@ -116,3 +111,62 @@ class TestTeardownReasonResolution:
         assert (
             _resolve_run_reason(status="failed", exception=plain)[0] == RunReasons.FAILED_EXCEPTION
         )
+
+
+@pytest.mark.parametrize(
+    ("message", "error_name", "code", "delay"),
+    [
+        (
+            'invalid model selection (--model "Example"): model Example is not recognized as a known model',
+            "ProviderInvalidModelError",
+            "run.failed.provider_invalid_model",
+            None,
+        ),
+        (
+            "Individual quota reached. Please upgrade your subscription. Resets in 97h24m28s.",
+            "ProviderQuotaExhaustedError",
+            "run.failed.provider_quota_exhausted",
+            350668,
+        ),
+        (
+            "Individual quota reached. Resets in 2m.",
+            "ProviderQuotaExhaustedError",
+            "run.failed.provider_quota_exhausted",
+            120,
+        ),
+        (
+            "Individual quota reached. Resets in 1hXYZ.",
+            "ProviderQuotaExhaustedError",
+            "run.failed.provider_quota_exhausted",
+            None,
+        ),
+        (
+            "authentication failed or timed out",
+            "ProviderAuthError",
+            "run.failed.provider_auth",
+            None,
+        ),
+    ],
+)
+def test_agy_terminal_error_carries_the_run_reason_and_reset(
+    message, error_name, code, delay, tmp_path, monkeypatch
+):
+    from lionagi._provider_errors import classify_provider_error
+    from lionhub.orchestration.runs import resolve_run_reason
+    from lionhub.serve.mcp import config
+    from lionhub.serve.mcp._terminal_cause import read_terminal_cause, write_terminal_cause
+
+    cause = classify_provider_error(f"agy returned status=ERROR: {message}", status="ERROR")
+    assert type(cause).__name__ == error_name
+    assert cause.retryable is False
+    assert getattr(cause, "retry_after_seconds", None) == delay
+    wrapped = ValueError("stream closed")
+    wrapped.__cause__ = cause
+    assert resolve_run_reason(status="failed", exception=wrapped)[0] == code
+    path = tmp_path / "cause.json"
+    monkeypatch.setenv(config.CAUSE_FILE_ENV_VAR, str(path))
+    write_terminal_cause(wrapped)
+    recorded = read_terminal_cause(path)
+    assert recorded["class"] == error_name
+    assert recorded["retryable"] is False
+    assert recorded.get("retry_after_seconds") == delay

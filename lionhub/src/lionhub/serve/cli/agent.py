@@ -27,9 +27,15 @@ from lionagi._errors import (
     FailedRoundError,
     InputTokenCapError,
     RequireHooksRefusedError,
+    _find_cause,
 )
 from lionagi._errors import TimeoutError as LionTimeoutError
-from lionagi._provider_errors import ProviderError, ProviderSafetyError, _WorkerSpawnAdmissionError
+from lionagi._provider_errors import (
+    ProviderError,
+    ProviderQuotaExhaustedError,
+    ProviderSafetyError,
+    _WorkerSpawnAdmissionError,
+)
 from lionagi.ln.concurrency import (
     CancelScope,
     SigtermInterrupt,
@@ -1742,14 +1748,7 @@ async def _tombstone_pending_steers(
 def _admission_refusal(exc: BaseException) -> SubagentAdmissionRefusedError | None:
     """The admission refusal *exc* is or wraps: iModel re-raises a stream failure as a
     ``ValueError`` caused by the provider's own error."""
-    cause: BaseException | None = exc
-    seen: set[int] = set()
-    while cause is not None and id(cause) not in seen:
-        if isinstance(cause, SubagentAdmissionRefusedError):
-            return cause
-        seen.add(id(cause))
-        cause = cause.__cause__
-    return None
+    return _find_cause(exc, SubagentAdmissionRefusedError)
 
 
 def _first_request_route_refusal(exc: BaseException, branch, usage) -> Exception | None:
@@ -1769,15 +1768,7 @@ def _first_request_route_refusal(exc: BaseException, branch, usage) -> Exception
     """
     from lionagi.service.accounts._types import AccountRoutingError, RouterErrorCode
 
-    refusal: AccountRoutingError | None = None
-    cause: BaseException | None = exc
-    seen: set[int] = set()
-    while cause is not None and id(cause) not in seen:
-        if isinstance(cause, AccountRoutingError):
-            refusal = cause
-            break
-        seen.add(id(cause))
-        cause = cause.__cause__
+    refusal = _find_cause(exc, AccountRoutingError)
     if refusal is None or refusal.code not in (
         RouterErrorCode.BUDGET_EXHAUSTED,
         RouterErrorCode.ACCOUNT_BLOCKED,
@@ -4001,10 +3992,12 @@ async def _run_agent(
             # tail, where the status is still being decided.
             _propagating = True
             if _terminal_status == "failed":
-                # Default traceback printing is unreliable under SIGTERM/process
-                # death — leave a one-line diagnostic before it propagates.
-                shown = _admission_refusal(exc) or exc
-                log_error(f"{type(shown).__name__}: {shown}")
+                # Admission has a distinct exit. Other classified provider failures are
+                # rendered once by run_agent, after the run has recorded their cause.
+                refusal = _admission_refusal(exc)
+                if refusal is not None or _find_cause(exc, ProviderError) is None:
+                    shown = refusal or exc
+                    log_error(f"{type(shown).__name__}: {shown}")
             raise
         finally:
             # See docs/internals/cli.md for why an about-to-auto-resume leg must
@@ -4181,7 +4174,13 @@ async def _run_agent(
                     run_manifest["error"] = (
                         _error or "The run failed; no reason was recorded for it."
                     )
-                    if isinstance(_terminal_exc, ProviderError) and _terminal_exc.partial_text:
+                    provider_error = _find_cause(_terminal_exc, ProviderError)
+                    if (
+                        isinstance(provider_error, ProviderQuotaExhaustedError)
+                        and provider_error.retry_after_seconds is not None
+                    ):
+                        run_manifest["retry_after_seconds"] = provider_error.retry_after_seconds
+                    if provider_error is not None and provider_error.partial_text:
                         # The turn delivered text before the provider error ended it. The text
                         # is in the saved branch and the command writes it out; the status
                         # stays failed.
@@ -4351,6 +4350,9 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argu
             "Use --context-from to hand a new agent distilled context from a "
             "prior session/branch/run/file."
         ),
+    )
+    agent.add_argument(
+        "--debug", action="store_true", help="Show tracebacks for classified provider failures."
     )
     agent.add_argument(
         "query",
@@ -4727,13 +4729,29 @@ def run_agent(args: argparse.Namespace) -> int:
         if _admission_refusal(exc) is not None:
             # The run already printed the one refusal line and recorded the cause on its row.
             return EXIT_CODE_SUBAGENT_REFUSED
-        if isinstance(exc, ProviderError) and exc.partial_text:
-            # The run recorded it as failed with partial=true. Write out what the turn
-            # delivered (a verbose run already streamed it), then one line naming the error.
-            if not args.verbose:
-                print(f"\n{exc.partial_text}", flush=True)
-            log_error(f"output is partial: the turn ended on {type(exc).__name__}: {exc}")
-            return EXIT_CODE_PARTIAL_OUTPUT
+        provider_error = _find_cause(exc, ProviderError)
+        if provider_error is not None:
+            partial = provider_error.partial_text
+            if partial and not args.verbose:
+                print(f"\n{partial}", flush=True)
+            code, _, _ = resolve_run_reason(status="failed", exception=provider_error)
+            # CLIs can append model inventories or detailed transcripts to the refusal.
+            message = next(
+                (line.strip() for line in str(provider_error).splitlines() if line.strip()), ""
+            )
+            prefix = "output is partial: " if partial else ""
+            log_error(f"{prefix}{type(provider_error).__name__}: {message} [{code}]")
+            if getattr(args, "debug", False):
+                import traceback
+
+                from lionhub.state.engine import mask_credentials
+
+                print(
+                    mask_credentials("".join(traceback.format_exception(exc))),
+                    file=sys.stderr,
+                    end="",
+                )
+            return EXIT_CODE_PARTIAL_OUTPUT if partial else EXIT_CODE_BY_STATUS["failed"]
         log_error(f"{type(exc).__name__}: {exc}")
         raise
 

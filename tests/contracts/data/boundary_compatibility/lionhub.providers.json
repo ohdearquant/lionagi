@@ -110,7 +110,7 @@
       "__all__ = (\"DeepseekChatCompletionsRequest\", \"DeepseekChatEndpoint\")"
     ],
     "lionhub/src/lionhub/providers/errors.py": [
-      "__all__ = (\n    \"ProviderError\",\n    \"ProviderQuotaError\",\n    \"ProviderAuthError\",\n    \"ProviderContextError\",\n    \"ProviderCapacityError\",\n    \"ProviderUnsupportedModelError\",\n    \"ProviderSafetyError\",\n    \"ProviderStreamDisconnectError\",\n    \"ProviderTeardownError\",\n    \"ProviderPermissionError\",\n    \"ProviderAdapterError\",\n    \"ProviderEmptyTurnError\",\n    \"WorkerLivenessError\",\n    \"SubagentAdmissionRefusedError\",\n    \"NestedAgentRefusedError\",\n)"
+      "__all__ = (\n    \"ProviderError\",\n    \"ProviderQuotaError\",\n    \"ProviderQuotaExhaustedError\",\n    \"ProviderAuthError\",\n    \"ProviderContextError\",\n    \"ProviderCapacityError\",\n    \"ProviderUnsupportedModelError\",\n    \"ProviderInvalidModelError\",\n    \"ProviderSafetyError\",\n    \"ProviderStreamDisconnectError\",\n    \"ProviderTeardownError\",\n    \"ProviderPermissionError\",\n    \"ProviderAdapterError\",\n    \"ProviderEmptyTurnError\",\n    \"WorkerLivenessError\",\n    \"SubagentAdmissionRefusedError\",\n    \"NestedAgentRefusedError\",\n)"
     ],
     "lionhub/src/lionhub/providers/exa/__init__.py": [
       "from lionagi.ln._lazy_init import lazy_import",
@@ -159,6 +159,9 @@
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"GeminiCLIEndpoint\": (\"gemini_code\", None),\n    \"GeminiChatEndpoint\": (\"chat\", None),\n    \"GeminiChunk\": (\"gemini_code\", None),\n    \"GeminiCodeRequest\": (\"gemini_code\", None),\n    \"GeminiSession\": (\"gemini_code\", None),\n    \"OpenAIChatCompletionsRequest\": (\"chat\", None),\n    \"stream_gemini_cli\": (\"gemini_code\", None),\n}",
       "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
       "__all__ = tuple(sorted(_LAZY_MAP))"
+    ],
+    "lionhub/src/lionhub/providers/google/_agy_models.py": [
+      "__all__ = (\"resolve_agy_model\",)"
     ],
     "lionhub/src/lionhub/providers/google/_config.py": [
       "__all__ = (\n    \"GeminiChatConfigs\",\n    \"GeminiCodeConfigs\",\n    \"GEMINI_CONTEXT_WINDOWS\",\n    \"GEMINI_CODE_CONTEXT_WINDOWS\",\n)"
@@ -548,6 +551,9 @@
       "FirecrawlScrapeEndpoint",
       "FirecrawlScrapeRequest"
     ],
+    "lionhub/src/lionhub/providers/google/_agy_models.py": [
+      "resolve_agy_model"
+    ],
     "lionhub/src/lionhub/providers/google/_config.py": [
       "GeminiChatConfigs",
       "GeminiCodeConfigs"
@@ -560,7 +566,6 @@
       "GeminiCodeRequest",
       "derive_print_timeout",
       "format_print_timeout",
-      "resolve_agy_model",
       "stream_gemini_cli",
       "stream_gemini_cli_events"
     ],
