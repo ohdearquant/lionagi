@@ -214,6 +214,8 @@ _AUTH_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"invalid[\s._-]?api[\s._-]?key", re.IGNORECASE),
     re.compile(r"not\s+logged\s+in", re.IGNORECASE),
     re.compile(r"401.*unauthorized", re.IGNORECASE),
+    # The Antigravity CLI's report that it could not sign in.
+    re.compile(r"authentication\s+failed\s+or\s+timed\s+out", re.IGNORECASE),
 ]
 
 _CONTEXT_PATTERNS: list[re.Pattern[str]] = [

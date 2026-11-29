@@ -72,6 +72,18 @@ _AGY_STATE_DIRS: tuple[str, ...] = ("~/.gemini/antigravity-cli",)
 #: Every other entry stays unreadable to it.
 _AGY_SIGN_IN_READS: frozenset[str] = frozenset()
 
+#: What agy reports when it cannot sign in. agy 1.5.19 keeps its sign-in in the macOS login
+#: keychain and reads it through ``/usr/bin/security``; the sandbox gives no process the keychain
+#: service, so under it agy cannot read a sign-in made at the console, and signing in again or
+#: retrying does not change that.
+_AGY_SIGN_IN_FAILED = re.compile(r"authentication\s+failed\s+or\s+timed\s+out", re.IGNORECASE)
+_AGY_KEYCHAIN_SIGN_IN = (
+    "agy keeps its sign-in in the macOS keychain and reads it through /usr/bin/security, and "
+    "the sandbox lionagi runs it in denies the keychain by design, so a sign-in made outside "
+    "the run does not reach it. This provider works only on a host where agy's sign-in is "
+    "kept outside the keychain."
+)
+
 
 def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
     """The agy argv for ``request``, run under the macOS sandbox where the host has one.
@@ -85,11 +97,18 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
     read, the settings' ``child_sandbox.deny_read`` entries included, are unreadable to it too,
     except ``_AGY_SIGN_IN_READS``.
     The agent profile's ``deny_read`` entries are unreadable to it as well.
-    On a host without the sandbox a ``yolo`` request is refused, since it would run commands
-    unconfined, and so is one carrying the profile's ``deny_read`` entries, since nothing would
-    hold them; any other request runs as before with agy's own flags.
+    On a host without the sandbox a ``yolo`` request is refused, and so is one carrying the
+    profile's ``deny_read`` entries, since nothing would hold them. Any other request is refused
+    there too while the child sandbox is enabled, since agy's headless print mode creates new
+    files and reads outside the working directory without asking; with
+    ``child_sandbox: {enabled: false}`` in the global settings it runs with agy's own flags.
     """
-    from lionhub.agent.child_sandbox import _GEMINI_NO_SEATBELT, _path_list, configured_deny_read
+    from lionhub.agent.child_sandbox import (
+        _GEMINI_NO_SEATBELT,
+        _path_list,
+        configured_deny_read,
+        resolve_child_sandbox,
+    )
     from lionhub.tools._seatbelt import SeatbeltPolicy, seatbelt_available
 
     profile_reads = _path_list("profile deny_read", list(request.profile_deny_read))
@@ -102,7 +121,19 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
         if request.yolo:
             raise ConfigurationError(
                 "gemini-cli with yolo needs the macOS sandbox (/usr/bin/sandbox-exec) to keep its "
-                "commands inside the working directory, and this host has none; run without yolo"
+                "commands inside the working directory, and this host has none; it is refused even "
+                "with the child sandbox switched off"
+            )
+        # The global setting only: a profile cannot switch the child sandbox off, and yolo,
+        # refused above, never reaches this line.
+        if resolve_child_sandbox(None).enabled:
+            raise ConfigurationError(
+                "gemini-cli needs the macOS sandbox (/usr/bin/sandbox-exec), and this host has "
+                "none. agy's headless print mode starts in its Auto mode, which by agy's own "
+                "account creates new files and reads outside the working directory without "
+                "asking, so nothing here would hold a run to it. To run gemini-cli children "
+                "without the sandbox, set `child_sandbox: {enabled: false}` in "
+                "~/.lionagi/settings.yaml."
             )
         return [binary, *request.as_cmd_args()]
     state = []
@@ -788,9 +819,13 @@ async def stream_gemini_cli(
                     session.duration_ms = int(float(duration) * 1000)
                 session.is_error = status not in ("SUCCESS", "")
 
-                # A success with no content is indistinguishable from a turn whose
-                # tool calls were all auto-denied (headless mode can't prompt for
-                # permission), so treat it as an error rather than fail open.
+                # A success with no content is treated as an error rather than
+                # accepted, so a turn that produced nothing never reads as a complete
+                # answer. A denied tool call is one cause, but headless print mode
+                # creates new files without asking (measured on agy 1.5.19), so nothing
+                # here bounds a run's writes: the Seatbelt policy `_confined_agy_command`
+                # builds is what keeps them inside the working directory and the state
+                # roots.
                 empty_success = not session.is_error and not response
                 if empty_success:
                     session.is_error = True
@@ -820,11 +855,12 @@ async def stream_gemini_cli(
                 if session.is_error:
                     if empty_success:
                         msg = (
-                            "agy reported status=SUCCESS with no response content. "
-                            "A tool call was most likely auto-denied, because headless "
-                            "print mode cannot prompt for a tool permission. Re-run with "
-                            "yolo to auto-approve tools, or add an allow-rule under "
-                            "permissions.allow in the agy settings."
+                            "agy reported status=SUCCESS with no response content, and "
+                            "named no cause. A refused new file is not it: headless print "
+                            "mode creates new files without asking. A tool call auto-denied for "
+                            "want of a permission prompt is a cause this cannot rule out; "
+                            "re-run with yolo to auto-approve tools, or add an allow-rule "
+                            "under permissions.allow in the agy settings."
                         )
                         if cli_error:
                             msg = f"{msg} CLI error: {cli_error}"
@@ -836,6 +872,8 @@ async def stream_gemini_cli(
                         msg = f"agy returned status={status or 'UNKNOWN'}"
                         if detail:
                             msg = f"{msg}: {detail}"
+                        if _AGY_SIGN_IN_FAILED.search(detail):
+                            msg = f"{msg}. {_AGY_KEYCHAIN_SIGN_IN}"
                     sc = StreamChunk(type="error", content=msg, is_error=True, metadata=obj)
                     session.chunks.append(sc)
                     yield sc

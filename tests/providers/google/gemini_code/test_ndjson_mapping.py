@@ -17,6 +17,8 @@ from unittest.mock import patch
 import pytest
 
 from lionagi._provider_errors import (
+    ProviderAdapterError,
+    ProviderAuthError,
     ProviderTeardownError,
     classify_provider_error,
 )
@@ -125,8 +127,7 @@ async def test_no_object_flagged_error():
 async def test_empty_success_response_is_an_error():
     """A SUCCESS carrying no content must not read as a successful empty answer.
 
-    Headless print mode cannot prompt for a tool permission, so it auto-denies
-    the call and still reports SUCCESS with an empty response. Passing that
+    agy can report SUCCESS with an empty response and name no cause. Passing that
     through as a completed-but-empty turn fails open: a caller using this engine
     for a second opinion receives silence stamped success and reads it as assent.
     """
@@ -153,6 +154,33 @@ async def test_empty_success_emits_no_text_or_result_chunk():
     types = [c.type for c in chunks]
     assert "text" not in types
     assert "result" not in types
+
+
+@pytest.mark.asyncio
+async def test_a_failed_sign_in_says_the_sandbox_denies_the_keychain():
+    """agy keeps its sign-in in the macOS keychain, which the sandbox denies, so a sign-in
+    failure under it is not cured by signing in again: the error says why and is not retryable."""
+    chunks = await _run_chunks(
+        [_success_obj(status="ERROR", response="", error="authentication failed or timed out")]
+    )
+    errors = [c for c in chunks if c.type == "error"]
+    assert len(errors) == 1
+    content = errors[0].content
+    assert content.startswith("agy returned status=ERROR: authentication failed or timed out. ")
+    assert "denies the keychain by design" in content
+    assert "sign-in is kept outside the keychain" in content
+    cause = classify_provider_error(content)
+    assert type(cause) is ProviderAuthError
+    assert cause.retryable is False
+
+
+@pytest.mark.asyncio
+async def test_another_failed_status_does_not_name_the_keychain():
+    chunks = await _run_chunks([_success_obj(status="ERROR", response="", error="quota exceeded")])
+    errors = [c for c in chunks if c.type == "error"]
+    assert len(errors) == 1
+    assert "keychain" not in errors[0].content
+    assert type(classify_provider_error(errors[0].content)) is ProviderAdapterError
 
 
 @pytest.mark.asyncio

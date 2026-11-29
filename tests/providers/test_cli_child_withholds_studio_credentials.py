@@ -233,8 +233,12 @@ async def test_each_provider_names_its_own_login_to_the_spawn(tmp_path, monkeypa
     from lionhub.providers.google import gemini_code
     from lionhub.providers.openai import codex
     from lionhub.providers.pi import cli as pi
+    from lionhub.tools import _seatbelt
 
     monkeypatch.setattr(gemini_code, "AGY_CLI", "agy")
+    # A gemini run is built only under the macOS sandbox; the spawn is replaced, so the policy is
+    # built and never applied, on any host.
+    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: True)
     seen = _capture_spawn_kwargs(monkeypatch, gemini_code)
     await _drain(
         gemini_code._ndjson_from_cli(gemini_code.GeminiCodeRequest(prompt="hi", repo=tmp_path))

@@ -80,11 +80,36 @@ def test_yolo_without_the_sandbox_is_refused(monkeypatch, tmp_path):
         _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=tmp_path, yolo=True))
 
 
-def test_a_request_without_yolo_runs_as_before_where_there_is_no_sandbox(monkeypatch, tmp_path):
+_SANDBOX_OFF = {"child_sandbox": {"enabled": False}}
+
+
+def test_a_request_without_yolo_is_refused_where_there_is_no_sandbox(monkeypatch, tmp_path):
+    # agy's headless print mode creates new files and reads outside the working directory
+    # without asking, so with the child sandbox enabled a run nothing can hold is refused.
     monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: False)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
+    request = GeminiCodeRequest(prompt="hi", repo=tmp_path, workload="light")
+    with pytest.raises(ConfigurationError, match="needs the macOS sandbox") as refused:
+        _confined_agy_command(AGY, request)
+    assert "Auto mode" in str(refused.value)
+    assert "child_sandbox: {enabled: false}" in str(refused.value)
+
+
+def test_a_request_without_yolo_runs_unconfined_once_the_child_sandbox_is_off(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: False)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: _SANDBOX_OFF)
     request = GeminiCodeRequest(prompt="hi", repo=tmp_path, workload="light")
     assert _confined_agy_command(AGY, request) == [AGY, *request.as_cmd_args()]
     assert "--sandbox" in request.as_cmd_args()
+
+
+def test_yolo_without_the_sandbox_is_refused_with_the_child_sandbox_off(monkeypatch, tmp_path):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: False)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: _SANDBOX_OFF)
+    with pytest.raises(ConfigurationError, match="needs the macOS sandbox"):
+        _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=tmp_path, yolo=True))
 
 
 def test_a_light_request_under_the_sandbox_leaves_out_agys_own(monkeypatch, tmp_path):
