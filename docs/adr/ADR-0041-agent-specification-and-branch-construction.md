@@ -2,11 +2,51 @@
 
 - **Status**: Accepted, amended 2026-10-17, 2026-10-25, 2026-10-27, 2026-11-20 and 2026-11-21 (see
   Amendments 1 to 5); Amendment 6 (2026-11-22) accepted 2026-11-23; Amendment 7 (2026-11-23)
-  Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed
+  Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
+  Amendment 10 (2026-11-29) Proposed
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 10 (2026-11-29) — a coding sub-agent keeps its parent's command grant only under the parent's confinement
+
+**Status: Proposed.**
+
+Amendment 3 makes the command-environment opt-in an operator setting on the specification and on
+the coding toolkit. The toolkit's `subagent` tool (`lionhub/src/lionhub/tools/coding.py`,
+`subagent`) composes a child specification with no opt-in and builds a fresh coding toolkit for
+it, so the child's commands run with the default environment even when the operator granted names
+to the parent. This amendment decides when the child keeps the parent's grant.
+
+Decision:
+
+- **Inheritance.** The child specification carries the parent's opt-in names unchanged when all
+  three hold at the call: the child's working directory, resolved, is the resolved workspace root
+  of the toolkit serving the call; the child's permission preset is the parent's; and the child
+  runs under the parent's operating-system confinement (Amendment 2's sandbox on or off, with the
+  same policy). The names are read from the toolkit instance that serves the call, never looked up
+  again by name. A parent whose permissions are not one of the `subagent` presets never passes its
+  grant.
+- **Otherwise the default.** When any of the three differs, the child gets Amendment 3's default
+  environment and nothing from the parent. The `subagent` result names the condition that
+  differed.
+- **Arguments only narrow.** `cwd` and `permissions` are tool-call arguments. Under this rule they
+  can only make a child lose the parent's grant. No argument names a variable, and no argument
+  value gives a child a name the operator did not grant the parent. Amendment 3's sentence that no
+  tool-call argument can change the grant holds unchanged.
+- **Nothing is added.** The child's set is the parent's set, not combined with any other list.
+  `LIONAGI_STATE_DB_URL` stays excluded as in Amendment 3.
+
+Required checks use isolated settings and synthetic values:
+
+- A child with the parent's root, preset and confinement sees exactly the granted name in `env`.
+- One check per condition: a child given another working directory, a child with a wider preset
+  (for example `allow_all` under a `safe` parent), and a child under other confinement each see no
+  granted name, and each result names its condition.
+- A mutation that makes the condition always true turns at least one of those checks red.
+
+Limits: Amendment 3's limits apply to the child as they do to the parent.
 
 ## Amendment 9 (2026-11-27) — a leg host whose legs reach only their caller's computer
 
