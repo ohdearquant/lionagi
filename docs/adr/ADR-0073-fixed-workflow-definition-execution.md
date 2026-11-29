@@ -39,29 +39,38 @@ file-oriented fields, and a workflow definition is a database-current JSON graph
   `(workflow_def_id, version)`. A revision row is never updated, and never deleted while a run
   refers to it.
 - `content_hash` is SHA-256 over one canonical JSON encoding of the validated spec: sorted keys, no
-  insignificant whitespace, UTF-8. The encoding is written once in code and pinned by a test.
-  Equivalent JSON hashes the same; any changed value hashes differently.
+  insignificant whitespace, UTF-8, a number with an integral value written as an integer (`1.0` as
+  `1`), and any other number in its shortest round-trip form. Validation adds and fills nothing, so
+  the hash covers the spec exactly as saved; defaults stay in their declarations and apply at
+  binding. The encoding is written once in code and pinned by a test. Specs equal after this
+  encoding hash the same; any changed value hashes differently.
 - Create writes revision 1. Update appends revision N+1 and moves head in one transaction. An update
-  may carry `expected_version`; when head has moved past it the answer is 409 and nothing is
-  written. Two concurrent saves against one head give one successor and one 409, never two rows
-  with one version and never a lost update. An update without `expected_version` still appends, and
-  its response keeps its shape. An update whose `content_hash` equals head's appends nothing and
-  returns head with its version.
+  may carry `expected_version`. The rules apply in order: an `expected_version` that is not head's
+  version, behind head or beyond it, is answered 409 and nothing is written; then an update whose
+  `content_hash` equals head's appends nothing and returns head with its version. Two concurrent
+  saves carrying the same `expected_version` give one successor and one 409, never two rows with
+  one version and never a lost update. An update without `expected_version` skips the first rule;
+  when its hash differs from head's it appends, and its response keeps its shape. Concurrent saves
+  without it each append in turn, and no two rows share a version.
 - A read without a version returns head, in today's response shape plus `version` and
-  `content_hash`. A read by version or by hash is explicit and returns that revision unchanged.
+  `content_hash`. A read by version or by hash is explicit and returns that revision unchanged. A
+  read by hash is scoped to one definition and returns the newest revision with that hash: after an
+  edit from A to B and back to A, one hash names two revisions, because the no-op above compares
+  with head only.
 - Delete sets `deleted_at` and hides the definition from lists and name lookup. Revisions a run
   refers to stay readable by id.
 - A run resolves one frozen revision before it compiles, and records `workflow_revision_id`,
   `workflow_version` and `workflow_content_hash` beside `workflow_def_id` and `workflow_def_name`.
-  The compiler takes that resolved revision, never a mutable row, so a run admitted on version 2
-  executes version 2 even if head moves before compilation. Run detail returns the revision and can
+  The compiler takes that resolved revision, never a mutable row, so a run admitted on revision 2
+  executes revision 2 even if head moves before compilation. Run detail returns the revision and can
   load its graph after later edits.
 - Provenance records the source kind, session, playbook name and plan hash where they exist. It
   copies no prompt text, runtime input value or secret. Pinning a spec does not pin the profiles,
-  models and tools it names: their resolved identities are recorded separately or not claimed.
+  models and tools it names: their resolved identities are not claimed by this amendment.
 - One idempotent migration writes each existing row as its revision 1 and sets head, leaving the
-  row's id, its name and every current read response unchanged. Sessions recorded before the
-  migration keep their id and name and are marked unpinned; no hash is invented for them.
+  row's id, its name and every current field of the read response unchanged. Sessions recorded
+  before the migration keep their id and name and are unpinned: their `workflow_revision_id` is
+  null, and no hash is invented for them.
 - These are tables of the state store that Studio and the daemon read. The migration bumps the
   store's schema version, and the change is announced to the store's readers before it merges.
 
@@ -77,24 +86,27 @@ binding.
   marked sensitive. A declared default must satisfy its own type and bounds, or the save is refused;
   it is never first checked at run. An input marked `sensitive` is refused until a resolver for secret references
   exists.
-- A placeholder keeps the narrow form `{identifier}`. Braces around anything else stay literal.
+- A placeholder keeps the narrow form `{identifier}`. Braces around anything else stay literal, and
+  a literal `{identifier}` is not representable in a version 2 template.
   There are no expressions, attribute access, filters, includes or evaluation. Every placeholder must
   name a declared input, every required input must be supplied, and an undeclared input is refused.
 - The order is: validate the inputs, render the templates, then check the assembled prompt against
   its length limit, so a small template with an oversized input fails. Object and array values
   render as canonical JSON. Zero, false and the empty string are values, never absence.
-- A chat node keeps `config.prompt` as its template. A version 2 engine node names its input with
-  exactly one of `config.input`, a template over declared inputs, or `config.input_from`, the id of
-  one authored predecessor joined to it by an edge. A version 2 spec never reaches
+- A chat node keeps `config.prompt` as its template. An engine node in a version 2 spec names its
+  input with exactly one of `config.input`, a template over declared inputs, or `config.input_from`,
+  the id of one authored predecessor joined to it by an edge. A version 2 spec never reaches
   `_derive_engine_input`.
 - `outputs` is an object mapping a name to `{from_node, type, required}`, where `from_node` names
   an authored node. A run returns only declared outputs and checks their types. A missing required
   output fails the run with the node and the output named; a missing optional one is returned under
   its name with the value null. No declared output type admits null, so null always means absent.
-- Every binding failure happens before a session is created and names the field and the node,
+- Every input binding failure happens before a session is created and names the field and the node,
   never the rejected value. The node is null where none applies, as for an undeclared input or a
   missing required input that no node uses. Bound values are data: they are never evaluated and never reach an edge
   expression.
+- An output failure happens after the run, names the output and its node, and never carries the
+  produced value.
 - The compiled graph receives the rendered prompts. The persisted early graph keeps the templates
   and redacted binding metadata, never the values, and no revision holds a runtime value.
 - Playbook arguments come onto the same binder in steps. The playbook scan in
@@ -110,23 +122,27 @@ Jinja or JSONPath, a secret manager, and the planned lane's unforwarded assignme
 
 Acceptance, in the implementing changes' tests:
 
-- create then two saves give versions 1, 2 and 3, each old revision readable byte for byte;
-- a run admitted on version 2 executes version 2 when head advances before compilation, and its
+- create then two saves give revisions 1, 2 and 3, each old revision readable byte for byte;
+- a run admitted on revision 2 executes revision 2 when head advances before compilation, and its
   detail returns that revision and loads its graph after later edits;
-- two concurrent saves against one head give one successor and one 409;
-- saving the same spec twice leaves one version;
+- two concurrent saves carrying the same `expected_version` against one head give one successor
+  and one 409, and an `expected_version` beyond head is a 409;
+- saving the same spec twice leaves one revision;
+- after saves of A, B and A again, a read by A's hash returns revision 3;
 - delete then create under the same name gives a new definition id, and the revisions of both
   definitions stay readable by id;
 - every row's `namespace` is `''` after create and after the migration;
 - a string default on an integer input is refused at save, never at run;
-- canonically equal JSON hashes the same, and a semantic change hashes differently;
-- the migration turns each existing row into revision 1 with its id, name and read response
-  unchanged, and a referenced revision survives deletion of its definition;
+- specs equal after the canonical encoding hash the same (`1.0` and `1` included), and a semantic
+  change hashes differently;
+- the migration turns each existing row into revision 1 with its id, name and every read
+  response field unchanged, and a referenced revision survives deletion of its definition;
 - missing, undeclared, wrong-type, over-length, over-depth and unresolved-placeholder inputs fail
   before session creation, naming field and node;
 - zero, false and the empty string bind; object values render as canonical JSON; an oversized input
   in a small template fails the assembled-prompt limit;
-- only declared outputs are returned, and a required output of the wrong type fails with evidence;
+- only declared outputs are returned, and a required output of the wrong type fails naming the
+  output, its node and its declared type, never the produced value;
 - no runtime value appears in a revision or in the early graph;
 - version 1 specs and existing playbooks behave as today, with playbook warnings.
 
