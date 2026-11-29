@@ -504,6 +504,7 @@
       "compute_files_overlap"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/db_maintenance.py": [
+      "PruneArchiveRetryExhaustedError",
       "PruneRaceError",
       "checkpoint_state_db",
       "get_db_size_alert",
