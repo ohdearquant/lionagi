@@ -86,7 +86,7 @@ async def test_events_returned_newest_first(db: StateDB):
     assert [e["id"] for e in events][1] == a
 
 
-@pytest_asyncio.fixture(params=["sqlite", "postgres"])
+@pytest_asyncio.fixture(params=["sqlite", "postgres"], loop_scope="function")
 async def audit_db(request, tmp_path):
     if request.param == "postgres":
         store = StateDB(url=request.getfixturevalue("pg_url"))
