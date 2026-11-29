@@ -252,11 +252,11 @@ class TestConcurrentRegistrationAndRemoval:
         """A plugin entry whose canonical provider collides with a built-in
         (openai) is dropped by ``_reject_builtin_collisions``; its otherwise
         unique alias must not stay claimed in ``_alias_owners`` afterward.
-        ``register`` refuses a name the bundled catalog declares, so the entry
-        is registered while the catalog cannot be read."""
+        ``register`` refuses a name the bundled catalog declares, so the test catalog
+        deliberately declares none of these names."""
 
         with monkeypatch.context() as patch:
-            _install_catalog(patch, _missing_hub())
+            _install_catalog(patch, SimpleNamespace(fragment=lambda name: None))
 
             @EndpointRegistry.register(
                 provider="openai",
@@ -296,14 +296,14 @@ class TestConcurrentRegistrationAndRemoval:
         generated module supplies. The entry carries the activation's
         provenance but a different ``__module__``, and the built-in must
         still win. ``register`` refuses a name the bundled catalog declares,
-        so the entry is registered while the catalog cannot be read."""
+        so the test catalog declares none of these names."""
 
         class _HelperSuppliedEndpoint(Endpoint):
             pass
 
         _HelperSuppliedEndpoint.__module__ = "helper_plugin._generated_endpoints"
         with monkeypatch.context() as patch:
-            _install_catalog(patch, _missing_hub())
+            _install_catalog(patch, SimpleNamespace(fragment=lambda name: None))
             EndpointRegistry.register(
                 provider="openai",
                 endpoint="chat",

@@ -81,10 +81,12 @@ def _isolate_endpoint_registry():
     """
     EndpointRegistry._ensure_loaded()
     saved_entries = list(EndpointRegistry._entries)
+    saved_owners = EndpointRegistry._alias_owners.copy()
     saved_loaded = EndpointRegistry._loaded
     _clear_plugin_modules()
     yield
     EndpointRegistry._entries = saved_entries
+    EndpointRegistry._alias_owners = saved_owners
     EndpointRegistry._loaded = saved_loaded
     _clear_plugin_modules()
 
@@ -118,6 +120,34 @@ def _write_provider_plugin(
     if trust:
         _trust(dir_name)
     return bundle
+
+
+def test_repeated_plugin_alias_collision_keeps_its_diagnostic(write_plugin, caplog):
+    from lionagi.service.connections.endpoint import Endpoint
+    from lionagi.service.connections.registry import register_endpoint
+
+    @register_endpoint(provider="local-owner", endpoint="chat", provider_aliases=["local-alias"])
+    class LocalEndpoint(Endpoint):
+        pass
+
+    source = PROVIDER_MODULE.replace(
+        'provider="{provider}", endpoint="chat"',
+        'provider="local-plugin", endpoint="chat", provider_aliases=["local-alias"]',
+    )
+    write_plugin(
+        "conflicting-names",
+        MANIFEST.format(name="conflicting-names"),
+        files={"providers/endpoint.py": source},
+    )
+    _trust("conflicting-names")
+    for _ in range(2):
+        caplog.clear()
+        with pytest.raises(ProviderNotFoundError):
+            match_endpoint("unregistered-probe", "chat")
+        assert any(
+            "conflicting-names" in r.message and "local-alias" in r.message for r in caplog.records
+        )
+        assert type(match_endpoint("local-owner", "chat")) is LocalEndpoint
 
 
 class TestPluginProviderHit:
