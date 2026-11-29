@@ -372,8 +372,9 @@ def _persisted_action_kind(kind: str) -> str:
 
     canonical_kind = _ALIAS_ACTION_KINDS.get(kind, kind)
     if canonical_kind not in _PERSISTED_ACTION_KINDS:
+        hint = " Engines are launch-only." if canonical_kind == "engine" else ""
         raise ValueError(
-            f"Invalid schedule action_kind {kind!r}. Supported kinds: "
+            f"Invalid schedule action_kind {kind!r}.{hint} Supported kinds: "
             f"{', '.join(sorted(_PERSISTED_ACTION_KINDS))}"
         )
     return canonical_kind
