@@ -21,7 +21,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -317,6 +317,8 @@ TERMINAL_RUN_STATUSES: tuple[str, ...] = ("completed", "failed", "cancelled", "t
 EXECUTED_RUN_STATUSES: tuple[str, ...] = ("running", *TERMINAL_RUN_STATUSES)
 
 _VALID_STATUS_SOURCES: frozenset[str] = frozenset({"executor", "agent", "admin", "system"})
+
+_insert_message_operation = _operation("insert_message")
 
 _MESSAGE_UPSERT_FIELDS = (
     "node_metadata",
@@ -2937,7 +2939,7 @@ class StateDB:
                 "rows"
             )
 
-    @_operation("insert_message")
+    @_insert_message_operation
     async def insert_message(self, msg: dict[str, Any]) -> None:
         self._validate_message(msg)
 
@@ -3183,7 +3185,7 @@ class StateDB:
         self,
         msgs: Sequence[dict[str, Any]],
         *,
-        progression_ids: Sequence[str] = (),
+        progression_ids: Iterable[str] = (),
         session_id: str | None = None,
         activity_at: float | None = None,
     ) -> None:
@@ -3199,18 +3201,18 @@ class StateDB:
         statement one id at a time. New message IDs are validated before opening the
         transaction. ``session_id`` moves that session's activity clock in the same transaction.
         """
-        for msg in msgs:
-            self._validate_message(msg)
-            if progression_ids:
-                for progression_id in progression_ids:
-                    self.validate_progression_message_id(progression_id, msg["id"])
         if not msgs:
             return
+        targets = tuple(progression_ids)
+        for msg in msgs:
+            self._validate_message(msg)
+            if targets:
+                self.validate_progression_message_id(targets[0], msg["id"])
         message_ids = [msg["id"] for msg in msgs]
         async with self._tx() as conn:
             for msg in msgs:
                 await self._insert_message_in_tx(conn, msg)
-            for progression_id in progression_ids:
+            for progression_id in targets:
                 await self._extend_progression_in_tx(conn, progression_id, message_ids)
             if session_id is not None:
                 await self._touch_session_activity_in_tx(conn, session_id, at=activity_at)
