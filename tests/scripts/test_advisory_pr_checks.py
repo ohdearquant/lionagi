@@ -1341,6 +1341,7 @@ CI_CHANGES_FILTERS = {
         "pyproject.toml",
         "README.md",
         "LICENSE",
+        "examples/playbooks/**",
         "marketplace/**",
         ".claude-plugin/**",
         ".dockerignore",

@@ -263,6 +263,14 @@ def _installed_arm() -> tuple[Path, Path] | None:
 def _wheel_record(wheel: Path) -> dict[str, str]:
     """Each package file the wheel's RECORD lists, with its digest."""
     with zipfile.ZipFile(wheel) as archive:
+        prefix = "lionagi_studio/builtin_playbooks/"
+        templates = {
+            name.removeprefix(prefix): archive.read(name)
+            for name in archive.namelist()
+            if name.startswith(prefix) and name.endswith(".playbook.yaml")
+        }
+        examples = (ROOT / "examples" / "playbooks").glob("*.playbook.yaml")
+        assert templates == {path.name: path.read_bytes() for path in examples}
         (record,) = [name for name in archive.namelist() if name.endswith(".dist-info/RECORD")]
         lines = archive.read(record).decode().splitlines()
     digests = {}
