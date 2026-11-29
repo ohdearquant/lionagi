@@ -9,7 +9,6 @@ import uuid
 from inspect import isawaitable
 
 import pytest
-import pytest_asyncio
 
 from lionhub.orchestration.scheduler import terminal_reconciliation as terminal
 from lionhub.state.db import StateDB
@@ -17,16 +16,9 @@ from lionhub.state.lifecycle import notify_settings, settings_delivery
 from lionhub.state.lifecycle.callbacks import TerminalCallbackRegistry
 from lionhub.state.lifecycle.deliveries import is_acknowledged
 from lionhub.state.lifecycle.reconciler import DeliveryOutcome, TerminalReconciler
+from tests import _state_db_fixtures
 
-
-@pytest_asyncio.fixture
-async def db():
-    state = StateDB(":memory:")
-    await state.open()
-    try:
-        yield state
-    finally:
-        await state.close()
+db = _state_db_fixtures.managed_memory_db
 
 
 def _id() -> str:

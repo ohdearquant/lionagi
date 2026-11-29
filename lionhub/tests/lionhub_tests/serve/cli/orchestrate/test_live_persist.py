@@ -20,6 +20,7 @@ from lionhub.serve.cli.orchestrate._orchestration import (
     stop_live_persist,
 )
 from lionhub.state.db import StateDB
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 from .._aiosqlite_threads import (
     aiosqlite_threads,
@@ -32,13 +33,6 @@ from .._import_guard import (
 )
 
 # Fixtures
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
 
 
 def _minimal_env(orc_branch: Branch | None = None) -> OrchestrationEnv:

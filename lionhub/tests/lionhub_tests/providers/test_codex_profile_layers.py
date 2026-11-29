@@ -20,6 +20,7 @@ from lionhub.providers.openai import codex as codex_module
 from lionhub.providers.openai import codex_sandbox_probe as probe_module
 from lionhub.providers.openai._codex_permissions import REQUIRED_ARMS
 from lionhub.providers.openai.codex import CodexCodeRequest
+from tests._provider_cli_fixtures import sandbox_on as sandbox_on
 
 
 def _home(tmp_path: Path, config: str = "", **profile_files: str) -> dict[str, str]:
@@ -30,14 +31,6 @@ def _home(tmp_path: Path, config: str = "", **profile_files: str) -> dict[str, s
     for name, text in profile_files.items():
         (home / f"{name}.config.toml").write_text(text)
     return {"CODEX_HOME": str(home)}
-
-
-@pytest.fixture
-def sandbox_on(monkeypatch):
-    """The child sandbox on with the default policy (the suite switches it off by default)."""
-    import lionhub.agent.child_sandbox as child_sandbox
-
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
 
 
 @pytest.fixture

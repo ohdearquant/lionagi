@@ -2,16 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """A failed group signal still attempts direct-child cleanup."""
 
-import asyncio
-import os
-import socket
-import subprocess
 from types import SimpleNamespace
 
 import pytest
 
 from lionagi.ln import _proc
 from lionhub.providers import _cli_subprocess as cli
+from tests._offline_effects import forbid_external_effects
 
 
 def _forbid(*_args, **_kwargs):
@@ -20,15 +17,7 @@ def _forbid(*_args, **_kwargs):
 
 @pytest.fixture(autouse=True)
 def _offline(monkeypatch):
-    for name in ("Popen", "run", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, _forbid)
-    for name in ("create_subprocess_exec", "create_subprocess_shell"):
-        monkeypatch.setattr(asyncio, name, _forbid)
-    for name in ("kill", "killpg", "system"):
-        monkeypatch.setattr(os, name, _forbid, raising=False)
-    for name in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, name, _forbid)
-    monkeypatch.setattr(socket, "create_connection", _forbid)
+    forbid_external_effects(monkeypatch, _forbid)
 
 
 @pytest.mark.asyncio

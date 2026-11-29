@@ -5,10 +5,8 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
-import pytest_asyncio
 
 from lionhub.state.codex_mirror import (
     ID_FIELD,
@@ -20,7 +18,9 @@ from lionhub.state.codex_mirror import (
     session_db_id,
     turn_context,
 )
-from lionhub.state.db import StateDB
+from tests import _state_db_fixtures
+
+db = _state_db_fixtures.url_db
 
 
 def _rec(rtype: str, payload: dict, ts: str = "2026-07-29T12:00:00Z") -> dict:
@@ -84,13 +84,6 @@ def test_a_tool_output_consumes_its_call_name() -> None:
     content = json.loads(content) if isinstance(content, str) else content
     assert content["function"] == "shell"
     assert names == {}
-
-
-@pytest_asyncio.fixture
-async def db(tmp_path: Path):
-    state = StateDB(f"sqlite+aiosqlite:///{tmp_path / 'state.db'}")
-    async with state:
-        yield state
 
 
 async def _mirror(db, records, *, turn=None, unparseable=0, source_path="/tmp/rollout-x.jsonl"):
