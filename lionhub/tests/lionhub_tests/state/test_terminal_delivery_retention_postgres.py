@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager, contextmanager, suppress
@@ -20,10 +22,12 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 import lionhub.state.db as state_db
 from lionhub.orchestration.scheduler import db_maintenance, settings
+from lionhub.orchestration.scheduler.retention_archive import ArchiveWriteError, read_archive_chunk
 from lionhub.state.lifecycle.deliveries import (
     ack_delivery,
     get_owed_transition,
@@ -199,6 +203,13 @@ async def test_postgresql_prune_retains_owed_history_and_removes_ack_children(
                 )
                 assert "Retained 2 terminal sessions with owed deliveries" in caplog.text
 
+        timing = [
+            rec for rec in caplog.records if rec.msg.startswith("PostgreSQL prune delivery locks:")
+        ]
+        assert len(timing) == 1
+        candidates, wait_ms, hold_ms = timing[0].args
+        assert candidates == 3 and wait_ms >= 0 and hold_ms > 0
+
         async with state_db.StateDB(url=store_url) as db:
             assert db.dialect == "postgresql"
             assert await db.get_session("owed") is not None
@@ -246,9 +257,216 @@ async def test_postgresql_retired_consumer_does_not_block_prune(pg_url, monkeypa
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_postgresql_prune_waits_for_an_uncommitted_acknowledgement(pg_url, monkeypatch):
+@pytest.mark.parametrize(
+    ("operation", "entry"),
+    [
+        ("acknowledge", "explicit"),
+        ("register", "explicit"),
+        ("change-progression", "explicit"),
+        ("change-progression", "age"),
+        ("new-preimage", "explicit"),
+    ],
+)
+async def test_postgresql_concurrent_writes_during_session_archive(
+    pg_url, tmp_path, monkeypatch, operation, entry
+):
+    async with _fresh_store(pg_url, monkeypatch) as (store_url, _raw):
+        monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
+        async with state_db.StateDB(url=store_url) as writer:
+            await register_consumer(writer, CONSUMER, start="all")
+            victim = await _terminal(writer, "victim")
+            await ack_delivery(writer, victim, CONSUMER)
+            independent = await _terminal(writer, "independent")
+
+            entered, release = threading.Event(), threading.Event()
+            publish = db_maintenance.write_archive_chunk
+
+            def paused_publish(*args, **kwargs):
+                entered.set()
+                if not release.wait(10):
+                    raise TimeoutError("the test did not release the archive")
+                return publish(*args, **kwargs)
+
+            monkeypatch.setattr(db_maintenance, "write_archive_chunk", paused_publish)
+
+            def prune():
+                if entry == "age":
+                    return asyncio.run(db_maintenance.prune_old_data(keep_days=30))[
+                        "sessions_pruned"
+                    ]
+                return asyncio.run(db_maintenance.prune_terminal_sessions_by_id(["victim"]))
+
+            pruning = asyncio.create_task(asyncio.to_thread(prune))
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                if operation == "acknowledge":
+                    await asyncio.wait_for(ack_delivery(writer, independent, CONSUMER), 2)
+                elif operation == "register":
+                    await asyncio.wait_for(
+                        register_consumer(writer, "new-consumer", start="all"), 2
+                    )
+                elif operation == "new-preimage":
+                    await writer.execute(
+                        "INSERT INTO artifacts (id, session_id, created_at, updated_at, kind, name, content) "
+                        "VALUES ('artifact', 'victim', 1, 1, 'test', 'late', '{}')"
+                    )
+                else:
+                    await asyncio.wait_for(writer.set_progression("victim", ["new-member"]), 2)
+            finally:
+                release.set()
+                pruned = await asyncio.wait_for(pruning, 10)
+            archives = list(tmp_path.glob("*.zip"))
+            if operation == "register":
+                assert pruned == 0 and not archives
+                assert await get_owed_transition(writer, "new-consumer", victim) is not None
+            else:
+                assert pruned == len(archives) == 1
+                archive = read_archive_chunk(archives[0])
+                if operation == "acknowledge":
+                    assert await get_owed_transition(writer, CONSUMER, independent) is None
+                elif operation == "change-progression":
+                    assert json.loads(archive["tables"]["progressions"][0]["collection"]) == [
+                        "new-member"
+                    ]
+                else:
+                    assert archive["preimages"]["artifacts"][0]["session_id"] == "victim"
+                    assert await writer.fetch_one(
+                        "SELECT session_id FROM artifacts WHERE id='artifact'"
+                    ) == {"session_id": None}
+                if entry == "age":
+                    event = (await writer.list_admin_events(action="prune"))[0]
+                    details = event["details"]
+                    if isinstance(details, str):
+                        details = json.loads(details)
+                    assert details["archive_ids"]["sessions"] == [archives[0].stem]
+            assert await writer.get_session("independent") is not None
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_postgresql_session_archive_keeps_rows_on_repeated_replacement(
+    pg_url, tmp_path, monkeypatch
+):
+    """Each committed UPDATE changes the tuple identity even though the stored data is equal."""
+    async with _fresh_store(pg_url, monkeypatch) as (url, _):
+        monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
+        async with state_db.StateDB(url=url) as writer:
+            await _terminal(writer, "victim")
+            published = []
+            loop = asyncio.get_running_loop()
+            write = db_maintenance.write_archive_chunk
+
+            def replace_after_archive(*args, **kwargs):
+                path = write(*args, **kwargs)
+                published.append(path)
+                request = writer.execute("UPDATE sessions SET name = name WHERE id='victim'")
+                asyncio.run_coroutine_threadsafe(request, loop).result(5)
+                return path
+
+            with monkeypatch.context() as patch:
+                patch.setattr(db_maintenance, "write_archive_chunk", replace_after_archive)
+                with pytest.raises(
+                    db_maintenance.PruneArchiveRetryExhaustedError, match="3 attempts"
+                ):
+                    await asyncio.to_thread(
+                        lambda: asyncio.run(
+                            db_maintenance.prune_terminal_sessions_by_id(["victim"])
+                        )
+                    )
+            assert len(set(published)) == 3 and not list(tmp_path.glob("*.zip"))
+            assert await writer.get_session("victim") is not None
+            assert await db_maintenance.prune_terminal_sessions_by_id(["victim"]) == 1
+            assert len(list(tmp_path.glob("*.zip"))) == 1
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_postgresql_session_archive_preserves_nan_preimage(pg_url, tmp_path, monkeypatch):
+    async with _fresh_store(pg_url, monkeypatch) as (url, _):
+        monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
+        async with state_db.StateDB(url=url) as writer:
+            await _terminal(writer, "victim")
+            await writer.execute("UPDATE sessions SET updated_at = 'NaN' WHERE id='victim'")
+            assert await db_maintenance.prune_terminal_sessions_by_id(["victim"]) == 1
+            (archive,) = tmp_path.glob("*.zip")
+            assert math.isnan(read_archive_chunk(archive)["tables"]["sessions"][0]["updated_at"])
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize("stage", ["before-commit", "after-commit", "after-commit-data-error"])
+async def test_postgresql_session_archive_preserves_published_zip_on_interruption(
+    pg_url, tmp_path, monkeypatch, stage
+):
+    async with _fresh_store(pg_url, monkeypatch) as (url, _):
+        async with state_db.StateDB(url=url) as writer:
+            await _terminal(writer, "victim")
+            monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path / "absent")
+            with pytest.raises(ArchiveWriteError):
+                await db_maintenance.prune_terminal_sessions_by_id(["victim"])
+            assert await writer.get_session("victim") is not None
+            monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
+            delete = db_maintenance._delete_session_lineage
+
+            async def interrupt(*args, **kwargs):
+                await delete(*args, **kwargs)
+                raise RuntimeError("interruption before commit")
+
+            with monkeypatch.context() as patch:
+                if stage == "before-commit":
+                    patch.setattr(db_maintenance, "_delete_session_lineage", interrupt)
+                else:
+
+                    class LostCommitReply(state_db.StateDB):
+                        @asynccontextmanager
+                        async def transaction(self):
+                            async with super().transaction() as conn:
+                                yield conn
+                            if stage == "after-commit-data-error":
+                                async with self._read() as reader:
+                                    await reader.exec_driver_sql("SELECT 'interruption'::json")
+                            raise ConnectionError("interruption after commit")
+
+                    patch.setattr(db_maintenance, "StateDB", LostCommitReply)
+                with pytest.raises(
+                    (RuntimeError, ConnectionError, DBAPIError), match="interruption"
+                ):
+                    await db_maintenance.prune_terminal_sessions_by_id(["victim"])
+            rolled_back = stage == "before-commit"
+            assert (await writer.get_session("victim") is not None) == rolled_back
+            (original,) = tmp_path.glob("*.zip")
+            assert await db_maintenance.prune_terminal_sessions_by_id(["victim"]) == int(
+                rolled_back
+            )
+            assert len(list(tmp_path.glob("*.zip"))) == 1 + int(rolled_back)
+            assert read_archive_chunk(original)["tables"]["sessions"][0]["id"] == "victim"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_postgresql_session_archive_reports_unsettled_writer(pg_url, monkeypatch, tmp_path):
+    async with _fresh_store(pg_url, monkeypatch) as (url, raw):
+        monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
+        async with state_db.StateDB(url=url) as db, _pg_connection(raw) as writer:
+            await _terminal(db, "victim")
+            async with writer.transaction():
+                await writer.execute(
+                    "UPDATE progressions SET collection=collection WHERE id='victim'"
+                )
+                with pytest.raises(
+                    db_maintenance.PruneArchiveRetryExhaustedError, match="3 attempts"
+                ):
+                    await db_maintenance.prune_terminal_sessions_by_id(["victim"])
+                assert await db.get_session("victim") is not None
+                assert not list(tmp_path.glob("*.zip"))
+            assert await db_maintenance.prune_terminal_sessions_by_id(["victim"]) == 1
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize("archive", [False, True])
+async def test_postgresql_prune_waits_for_an_uncommitted_acknowledgement(
+    pg_url, monkeypatch, tmp_path, archive
+):
     """The ACK ledger lock makes the debt check see an ACK that commits while prune waits."""
     async with _fresh_store(pg_url, monkeypatch) as (store_url, raw_url):
+        if archive:
+            monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
         async with state_db.StateDB(url=store_url) as db:
             await register_consumer(db, CONSUMER, start="all")
             transition = await _terminal(db, "late-ack")
@@ -277,9 +495,14 @@ async def test_postgresql_prune_waits_for_an_uncommitted_acknowledgement(pg_url,
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_postgresql_prune_waits_for_an_uncommitted_registration(pg_url, monkeypatch):
+@pytest.mark.parametrize("archive", [False, True])
+async def test_postgresql_prune_waits_for_an_uncommitted_registration(
+    pg_url, monkeypatch, tmp_path, archive
+):
     """The consumer lock makes the debt check see a consumer registered while prune waits."""
     async with _fresh_store(pg_url, monkeypatch) as (store_url, raw_url):
+        if archive:
+            monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
         async with state_db.StateDB(url=store_url) as db:
             transition = await _terminal(db, "late-consumer")
 
@@ -368,11 +591,81 @@ async def test_sqlite_shared_prune_preserves_surviving_message_references(entry)
 
 
 @pytest.mark.parametrize("entry", ["explicit", "age"])
+@pytest.mark.parametrize("archive", [False, True])
 async def test_postgresql_shared_prune_preserves_surviving_message_references(
-    pg_url, monkeypatch, entry
+    pg_url, monkeypatch, entry, tmp_path, archive
 ):
     async with _fresh_store(pg_url, monkeypatch):
+        if archive:
+            monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
         await _check_message_references(entry)
+
+
+@pytest.mark.parametrize(
+    ("collection", "sqlstate"),
+    [('{"ref":"shared"}', None), ("[malformed", "22P02"), (r'"\u0000"', "22P05")],
+)
+async def test_postgresql_archive_rechecks_a_changed_surviving_collection(
+    pg_url, tmp_path, monkeypatch, caplog, collection, sqlstate
+):
+    async with _fresh_store(pg_url, monkeypatch) as (url, raw):
+        monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
+        async with state_db.StateDB(url=url) as db, _pg_connection(raw) as writer:
+            await _terminal(db, "victim")
+            await db.insert_message(
+                {"id": "shared", "created_at": 1, "role": "user", "content": {}}
+            )
+            await db.set_progression("victim", ["shared"])
+            await db.create_progression("survivor")
+            lock_roots = db_maintenance._locked_cli_worker_prune_candidates
+
+            async def change_after_publication(*args, **kwargs):
+                assert len(list(tmp_path.glob("*.zip"))) == 1
+                await writer.execute(
+                    "UPDATE progressions SET collection=$1 WHERE id='survivor'", collection
+                )
+                return await lock_roots(*args, **kwargs)
+
+            monkeypatch.setattr(
+                db_maintenance, "_locked_cli_worker_prune_candidates", change_after_publication
+            )
+            if sqlstate:
+                with pytest.raises(DBAPIError) as exc:
+                    await db_maintenance.prune_terminal_sessions_by_id(["victim"])
+                assert exc.value.orig.sqlstate == sqlstate
+                assert await db.get_session("victim") is not None
+                assert not list(tmp_path.glob("*.zip"))
+            else:
+                with caplog.at_level(logging.WARNING, logger=db_maintenance._log.name):
+                    assert await db_maintenance.prune_terminal_sessions_by_id(["victim"]) == 1
+                assert any(
+                    "non_array_survivor_progressions=1" in message for message in caplog.messages
+                )
+            assert await db.fetch_one("SELECT id FROM messages WHERE id='shared'")
+
+
+async def test_postgresql_archive_scans_survivors_before_delivery_locks(
+    pg_url, monkeypatch, tmp_path
+):
+    async with _fresh_store(pg_url, monkeypatch):
+        monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
+        statements = []
+
+        class ObservedStore(state_db.StateDB):
+            async def __aenter__(self):
+                await super().__aenter__()
+
+                def observe(_conn, _cursor, sql, *_):
+                    statements.append(sql)
+
+                event.listen(self._engine.sync_engine, "before_cursor_execute", observe)
+                return self
+
+        monkeypatch.setattr(db_maintenance, "StateDB", ObservedStore)
+        await _check_message_references("explicit")
+        grant = statements.index("LOCK TABLE terminal_consumers IN SHARE MODE")
+        scans = [i for i, sql in enumerate(statements) if "retained_messages" in sql]
+        assert scans and max(scans) < grant
 
 
 async def test_postgresql_shared_prune_keeps_a_surviving_sessions_last_message(pg_url, monkeypatch):
@@ -582,10 +875,13 @@ async def test_postgresql_orphan_progression_delete_probes_instead_of_rescanning
 
 
 @pytest.mark.parametrize("entry", ["explicit", "age"])
+@pytest.mark.parametrize("archive", [False, True])
 async def test_postgresql_shared_prune_preserves_non_array_references_across_chunks(
-    pg_url, monkeypatch, entry, caplog
+    pg_url, monkeypatch, entry, caplog, tmp_path, archive
 ):
     async with _fresh_store(pg_url, monkeypatch):
+        if archive:
+            monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
         monkeypatch.setattr(settings, "PRUNE_CHUNK_ROWS", 1)
         async with state_db.StateDB() as db:
             await _terminal(db, "deferred")
@@ -662,8 +958,6 @@ async def test_postgresql_shared_prune_preserves_non_array_references_across_chu
 async def test_postgresql_shared_prune_invalid_progression_rolls_back(
     pg_url, monkeypatch, entry, invalid_progression, collection, error
 ):
-    from sqlalchemy.exc import DBAPIError
-
     async with _fresh_store(pg_url, monkeypatch):
         async with state_db.StateDB() as db:
             await _terminal(db, "victim")

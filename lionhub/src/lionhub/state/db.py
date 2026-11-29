@@ -822,6 +822,12 @@ def _validate_cli_worker_spawn_row(row: Mapping[str, Any]) -> dict[str, Any]:
     return dict(row)
 
 
+_NO_UNCONFIRMED_CLI_WORKERS = (
+    "NOT EXISTS (SELECT 1 FROM cli_worker_spawns w "
+    "WHERE w.session_id = sessions.id AND w.confirmed_empty_at IS NULL)"
+)
+
+
 async def _locked_cli_worker_prune_candidates(
     conn: AsyncConnection, session_ids: Sequence[str], *, dialect: str
 ) -> list[str]:
@@ -863,10 +869,8 @@ async def _locked_cli_worker_prune_candidates(
         rows = (
             await conn.execute(
                 text(
-                    f"SELECT s.id FROM sessions s WHERE s.id IN ({placeholders}) "  # noqa: S608
-                    "AND NOT EXISTS (SELECT 1 FROM cli_worker_spawns w "
-                    "WHERE w.session_id = s.id AND w.confirmed_empty_at IS NULL) "
-                    "ORDER BY s.id"
+                    f"SELECT id FROM sessions WHERE id IN ({placeholders}) "  # noqa: S608
+                    f"AND {_NO_UNCONFIRMED_CLI_WORKERS} ORDER BY id"
                 ),
                 parameters,
             )
