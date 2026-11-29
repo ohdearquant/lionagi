@@ -200,7 +200,7 @@ async def test_compile_merges_node_engine_options_over_def():
 
     async def _resolve_with_opts(ref: str) -> dict[str, Any]:
         return {
-            "kind": "research",
+            "kind": "coding",
             "model": None,
             "options": {"test_cmd": "def_cmd", "export_dir": "def_dir"},
         }
