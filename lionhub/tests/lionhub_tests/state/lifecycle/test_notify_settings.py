@@ -40,6 +40,8 @@ from lionhub.state.lifecycle.notify_settings import (
     resolve_notify_config,
 )
 
+_NOTIFY_DEADMAN = 10
+
 
 def _envelope() -> RunTerminalEnvelope:
     return RunTerminalEnvelope(
@@ -1107,8 +1109,10 @@ async def test_unscoped_entity_records_nothing_never_last_writer_wins(monkeypatc
     assert not run.notify_outcome_path.exists()
 
 
-# Registry cancellation must reap the child both before and after the handler
-# receives the process handle.
+def _notify_exec_handler(argv, *, safe_logging):
+    handler = build_handler(ResolvedNotifyHandler(argv=argv), safe_logging=safe_logging)
+    assert handler is not None
+    return handler
 
 
 def _capture_notify_deadline(monkeypatch: pytest.MonkeyPatch):
@@ -1124,20 +1128,44 @@ def _capture_notify_deadline(monkeypatch: pytest.MonkeyPatch):
     return scope_ready
 
 
+@contextlib.asynccontextmanager
+async def _notify_deadline_at(monkeypatch, handler, milestone, release_spawn):
+    # The outer registry budget can expire before the handler's inner wait. Twice the milestone
+    # timeout leaves room for a slow launch so we can force that race at the selected point.
+    scope_ready = _capture_notify_deadline(monkeypatch)
+    registry = TerminalCallbackRegistry(budget_seconds=2 * _NOTIFY_DEADMAN)
+    registry.register("notify", handler)
+    delivery = asyncio.create_task(registry.emit(_envelope()))
+    try:
+        await asyncio.wait_for(milestone.wait(), _NOTIFY_DEADMAN)
+        yield
+        assert scope_ready.done(), "the registry never entered its deadline scope"
+        scope = scope_ready.result()
+        scope.deadline = current_time()
+        await asyncio.wait_for(delivery, _NOTIFY_DEADMAN)
+        assert scope.cancelled_caught
+    finally:
+        if not delivery.done():
+            release_spawn.set()
+            delivery.cancel()
+        await asyncio.gather(delivery, return_exceptions=True)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("safe_logging", [True, False])
 @pytest.mark.parametrize(
     "park_spawn",
     [False, True],
-    ids=["child-starts-promptly", "budget-expires-during-spawn"],
+    ids=["cancel-during-communicate", "cancel-during-parked-spawn"],
 )
-async def test_cancelled_exec_handler_still_kills_its_child_process_group(
+async def test_cancelled_exec_handler_reaps_the_child_leader(
     monkeypatch: pytest.MonkeyPatch,
     park_spawn: bool,
     safe_logging: bool,
 ):
     argv = (sys.executable, "-c", "import time; time.sleep(60)")
-    real_popen = subprocess.Popen
+    # Observe Popen at OS launch, even before the handler receives its handle. These seams
+    # rely on module lookups for Popen, create_subprocess_exec, Process.communicate and move_on_after.
     real_spawn = asyncio.create_subprocess_exec
     real_communicate = asyncio.subprocess.Process.communicate
     started: list[subprocess.Popen] = []
@@ -1146,11 +1174,10 @@ async def test_cancelled_exec_handler_still_kills_its_child_process_group(
     release_spawn = asyncio.Event()
     communicating = asyncio.Event()
 
-    class RecordingPopen(real_popen):
+    class RecordingPopen(subprocess.Popen):
         def __init__(self, args, *popen_args, **popen_kwargs):
             super().__init__(args, *popen_args, **popen_kwargs)
             if isinstance(args, (list, tuple)) and tuple(args) == argv:
-                # Count the OS launch even while the handler lacks the handle.
                 started.append(self)
 
     async def track_spawn(*args, **kwargs):
@@ -1170,26 +1197,17 @@ async def test_cancelled_exec_handler_still_kills_its_child_process_group(
     monkeypatch.setattr(subprocess, "Popen", RecordingPopen)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", track_spawn)
     monkeypatch.setattr(asyncio.subprocess.Process, "communicate", track_communicate)
-    scope_ready = _capture_notify_deadline(monkeypatch)
 
-    handler = build_handler(ResolvedNotifyHandler(argv=argv), safe_logging=safe_logging)
-    assert handler is not None
-    registry = TerminalCallbackRegistry(budget_seconds=2 * _NOTIFY_DEADMAN)
-    registry.register("slow-notify", handler)
-    delivery = asyncio.create_task(registry.emit(_envelope()))
+    handler = _notify_exec_handler(argv, safe_logging=safe_logging)
+    milestone = spawn_ready if park_spawn else communicating
     try:
-        milestone = spawn_ready if park_spawn else communicating
-        await asyncio.wait_for(milestone.wait(), _NOTIFY_DEADMAN)
-        (process,) = handles
-        assert [child.pid for child in started] == [process.pid]
-        assert process.returncode is None
-        assert communicating.is_set() == (not park_spawn)
-        child_identity = psutil.Process(process.pid)
-
-        scope = await scope_ready
-        scope.deadline = current_time()
-        await asyncio.wait_for(delivery, _NOTIFY_DEADMAN)
-        assert scope.cancelled_caught
+        async with _notify_deadline_at(monkeypatch, handler, milestone, release_spawn):
+            assert len(handles) == 1, f"expected one notifier handle, got {len(handles)}"
+            process = handles[0]
+            assert [child.pid for child in started] == [process.pid]
+            assert process.returncode is None
+            assert communicating.is_set() == (not park_spawn)
+            child_identity = psutil.Process(process.pid)
         if park_spawn:
             assert not communicating.is_set()
             release_spawn.set()
@@ -1200,9 +1218,6 @@ async def test_cancelled_exec_handler_still_kills_its_child_process_group(
         assert not child_identity.is_running(), "the notifier child was not reaped"
     finally:
         release_spawn.set()
-        if not delivery.done():
-            delivery.cancel()
-        await asyncio.gather(delivery, return_exceptions=True)
         for process in handles:
             if process.returncode is None:
                 with contextlib.suppress(ProcessLookupError):
@@ -1216,7 +1231,6 @@ async def test_cancelled_exec_handler_still_kills_its_child_process_group(
                 await asyncio.to_thread(child.wait, timeout=_NOTIFY_DEADMAN)
 
 
-_NOTIFY_DEADMAN = 10
 _NOTIFY_GROUP_SCRIPT = """\
 import json
 import os
@@ -1365,38 +1379,21 @@ async def _notify_process_group(tmp_path, monkeypatch, *, park_spawn):
         await group.clean_up()
 
 
-def _notify_group_handler(group, *, safe_logging):
-    handler = build_handler(ResolvedNotifyHandler(argv=group.argv), safe_logging=safe_logging)
-    assert handler is not None
-    return handler
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("safe_logging", [False, True], ids=["legacy", "safe"])
 @pytest.mark.parametrize("park_spawn", [True, False], ids=["during-spawn", "prompt-spawn"])
 async def test_notify_deadline_reaps_the_spawned_group(
     tmp_path, monkeypatch, safe_logging, park_spawn
 ):
-    scope_ready = _capture_notify_deadline(monkeypatch)
     async with _notify_process_group(tmp_path, monkeypatch, park_spawn=park_spawn) as group:
-        registry = TerminalCallbackRegistry(budget_seconds=2 * _NOTIFY_DEADMAN)
-        registry.register("notify", _notify_group_handler(group, safe_logging=safe_logging))
-        delivery = asyncio.create_task(registry.emit(_envelope()))
-        try:
-            milestone = group.ready if park_spawn else group.communicating
-            await asyncio.wait_for(milestone.wait(), _NOTIFY_DEADMAN)
-            scope = await scope_ready
-            scope.deadline = current_time()
-            await asyncio.wait_for(delivery, _NOTIFY_DEADMAN)
-            assert scope.cancelled_caught
-            if park_spawn:
-                assert not group.communicating.is_set()
-                group.release.set()
-            await group.assert_group_stopped()
-        finally:
-            if not delivery.done():
-                delivery.cancel()
-            await asyncio.gather(delivery, return_exceptions=True)
+        handler = _notify_exec_handler(group.argv, safe_logging=safe_logging)
+        milestone = group.ready if park_spawn else group.communicating
+        async with _notify_deadline_at(monkeypatch, handler, milestone, group.release):
+            assert group.group_alive()
+        if park_spawn:
+            assert not group.communicating.is_set()
+            group.release.set()
+        await group.assert_group_stopped()
 
 
 @pytest.mark.asyncio
@@ -1404,7 +1401,7 @@ async def test_second_notify_cancellation_preserves_abandoned_spawn_cleanup(tmp_
     caller_unwinding = asyncio.Event()
     caller_parked = asyncio.Event()
     async with _notify_process_group(tmp_path, monkeypatch, park_spawn=True) as group:
-        handler = _notify_group_handler(group, safe_logging=True)
+        handler = _notify_exec_handler(group.argv, safe_logging=True)
 
         async def deliver():
             try:
