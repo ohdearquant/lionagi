@@ -28,6 +28,7 @@ from lionagi._provider_errors import (
     ProviderError,
     ProviderInvalidModelError,
     ProviderQuotaExhaustedError,
+    _RunningSessionAdmissionError,
     _WorkerSpawnAdmissionError,
 )
 from lionagi.libs.path_safety import validate_path_component
@@ -76,17 +77,6 @@ TERMINAL_WRITE_LOST_FIELD = "terminal_write_lost"
 # When the run's signal persistence first stopped waiting on a store that refused the writer lock
 SIGNAL_PERSISTENCE_DEGRADED_AT_FIELD = "signal_persistence_degraded_at"
 _SETUP_RECOVERY_TIMEOUT_SECONDS = 2.0
-
-
-class _RunningSessionAdmissionError(_WorkerSpawnAdmissionError):
-    """The stored branch belongs to a running session that this setup cannot join."""
-
-    def __init__(self, session_id: str) -> None:
-        self.session_id = session_id
-        super().__init__(
-            f"Session {session_id} is still running in the state store. "
-            "Resuming it requires its execution continuation."
-        )
 
 
 class _SubscriptionFallbackResumeError(ValueError):

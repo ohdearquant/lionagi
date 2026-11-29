@@ -11,7 +11,6 @@ from tests._shared_conftest import (  # noqa: F401
     anthropic_imodel,
     base_imodel,
     ensure_fake_lionagi,
-    fake_observer_boundary,
     mock_streaming_response,
     mock_sync_response,
     mod_paths,
