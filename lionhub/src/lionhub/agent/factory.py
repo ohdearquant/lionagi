@@ -141,12 +141,46 @@ def _merge_effort_kwargs(config: dict, update: dict) -> None:
     config.update(update)
 
 
-def _set_api_effort(
-    config: dict, provider: str, model: str, effort: str, *, origin: str = "explicit"
-) -> bool:
-    update = _api_effort_kwargs(provider, model, effort, origin=origin)
-    _merge_effort_kwargs(config, update)
-    return bool(update)
+def _select_agent_effort(
+    provider: str, model: str, requested: str | None, origin: str, stored: str | None
+) -> tuple[str | None, str]:
+    """A new request wins. An inherited level follows the resumed model's policy."""
+    if requested is not None or stored is None:
+        return requested, origin
+    if provider == "anthropic":
+        from lionhub.providers.model_spec import _clamp_claude_effort
+
+        return _clamp_claude_effort(stored, model), "explicit"
+    return stored, "stored" if provider == "openai" else "explicit"
+
+
+def _apply_agent_api_effort(
+    config: dict,
+    provider: str,
+    model: str,
+    requested: str | None,
+    *,
+    origin: str,
+    resume: bool = False,
+) -> str | None:
+    """Validate before editing live kwargs. Only a requested level belongs in run provenance."""
+    stored = None
+    if resume:
+        stored = (
+            (config.get("output_config") or {}).get("effort")
+            if provider == "anthropic"
+            else config.get("reasoning_effort")
+        )
+    selected, origin = _select_agent_effort(provider, model, requested, origin, stored)
+    if selected is None:
+        return None
+    update = _api_effort_kwargs(provider, model, selected, origin=origin)
+    if update:
+        _merge_effort_kwargs(config, update)
+        return requested
+    if resume and provider == "openai":
+        config.pop("reasoning_effort", None)
+    return None
 
 
 def _apply_resolved_model_effort(
