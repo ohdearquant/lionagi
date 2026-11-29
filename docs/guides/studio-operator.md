@@ -15,6 +15,9 @@ Type an instruction and press <kbd>Enter</kbd> to send it.
 <kbd>Shift</kbd>+<kbd>Enter</kbd> inserts a new line. Operator streams its
 reply and tool activity into the same conversation.
 
+If a turn stops because the state store requires migration, close Studio and other
+writers, run `li state migrate`, then restart Studio and submit the turn again.
+
 ### Durable history
 
 The daemon, not the browser transcript, owns the conversation history. The

@@ -726,7 +726,8 @@ class OperatorCoordinator:
             # concluding nothing was recorded.
             from lionhub.state.compat import refusal_in
 
-            refusal = refusal_in(exc)
+            original_refusal = refusal_in(exc)
+            refusal = original_refusal
             orphaned_session = None
             recovery_complete = run_dir is None
             recovery_cancelled = None
@@ -756,6 +757,7 @@ class OperatorCoordinator:
                     )
                     from lionhub.state.db import (
                         ForeignLineageError,
+                        SchemaMigrationRequiredError,
                         SchemaTooNewError,
                         UnrecognizedStoreError,
                     )
@@ -763,11 +765,17 @@ class OperatorCoordinator:
                     refusal = refusal_in(recovery_exc)
                     if refusal is None and isinstance(
                         recovery_exc,
-                        (ForeignLineageError, SchemaTooNewError, UnrecognizedStoreError),
+                        (
+                            ForeignLineageError,
+                            SchemaMigrationRequiredError,
+                            SchemaTooNewError,
+                            UnrecognizedStoreError,
+                        ),
                     ):
                         # The recovery opens the store natively, and a store another application
                         # manages, one at a later schema than this package, or one holding tables
-                        # this package never creates refuses that open: no retry would change it.
+                        # this package never creates refuses that open. A store requiring explicit
+                        # migration also refuses until the operator runs the migration.
                         refusal = recovery_exc
             if live is not None:
                 run_id = live["session_id"]
@@ -794,7 +802,7 @@ class OperatorCoordinator:
                         "code": "store_refused",
                         "message": (
                             f"{refusal}; run recovery did not complete"
-                            if not recovery_complete and refusal is not refusal_in(exc)
+                            if not recovery_complete and refusal is not original_refusal
                             else str(refusal)
                         ),
                         "retryable": False,
