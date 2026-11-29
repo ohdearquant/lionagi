@@ -629,6 +629,7 @@ jobs:
             - 'pyproject.toml'
             - 'README.md'
             - 'LICENSE'
+            - 'examples/playbooks/**'
             - 'marketplace/**'
             - '.claude-plugin/**'
             # Not copied by the Dockerfile, but it decides what every COPY in
