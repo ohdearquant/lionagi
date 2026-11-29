@@ -882,12 +882,14 @@ A connect runs under a guard per cache key, not under the pool's class-wide
 lock, which only protects the client and guard maps. A slow or dead server
 therefore delays connects to itself and never connects to other servers;
 concurrent connects to one server still create one client. The MCP handshake
-is bounded by the server config's `timeout` in seconds, 30 s when it is absent.
-A `timeout` that is not a positive number logs a warning and uses 30 s, since
-the pool ignored the key before. A handshake past its bound closes the client
-(given at most 5 s to close), caches nothing and raises `TimeoutError` naming
-the server's host or command and the bound; a `TimeoutError` the transport
-raises itself propagates unchanged. Stdio cleanup allows the SDK 2 s for EOF,
+has a per-attempt bound set by the server's `timeout` in seconds, defaulting to 30.
+An invalid or nonpositive timeout logs a warning and uses the default. In automatic
+stdio negotiation, a server that closes its pipe or stays silent through the discovery
+deadline gets one fresh process with an initialize-only handshake. Each attempt
+receives the configured timeout. Setting `"handshake": "legacy"` starts with
+initialize. A transport's own `TimeoutError` propagates directly. After a final
+deadline the pool closes the client and raises `TimeoutError` naming the server and
+the bound. Stdio cleanup allows the SDK 2 s for EOF,
 then 2 s after SIGTERM before SIGKILL, with the remaining second for closure
 and process reaping. Cancellation waits for this bounded cleanup, including
 a second cancellation received during shutdown.

@@ -104,6 +104,10 @@ _MCP_CONNECTION_CLOSED = -32000
 _MCP_STDIO_HANDSHAKE_MODES = ("auto", "legacy")
 
 
+class _HandshakeDeadlineError(TimeoutError):
+    """The pool stopped waiting for the client to enter its handshake."""
+
+
 def _closed_during_handshake(exc: BaseException) -> bool:
     """True when every failure in ``exc`` is the SDK's closed-connection error."""
     nested = getattr(exc, "exceptions", None)
@@ -2049,17 +2053,20 @@ class MCPConnectionPool:
         try:
             await cls._enter_bounded(client, transport, config, timeout)
         except BaseException as exc:
-            # A stdio server that predates server/discover can exit on that first request
-            # instead of answering it with an error, so the default handshake ends with a
-            # closed connection. Retry once with initialize, which every server answers.
-            # A timeout or a cancellation is never retried.
-            if mode != "auto" or not _closed_during_handshake(exc):
+            if mode != "auto":
+                raise
+            if isinstance(exc, _HandshakeDeadlineError):
+                reason = "timed out"
+            elif _closed_during_handshake(exc):
+                reason = "closed the connection"
+            else:
                 raise
             logger.warning(
-                "MCP server %r closed the connection during the default handshake; "
+                "MCP server %r %s during the default handshake; "
                 'retrying once with initialize ("handshake": "legacy" in its config '
                 "skips the first attempt)",
                 cls._server_label(config),
+                reason,
             )
             transport, client = open_stdio("legacy")
             await cls._enter_bounded(client, transport, config, timeout)
@@ -2076,7 +2083,7 @@ class MCPConnectionPool:
             with move_on_after(timeout) as handshake:
                 await shield_quietly(entering)
             if handshake.cancelled_caught:
-                raise TimeoutError(
+                raise _HandshakeDeadlineError(
                     f"MCP server {cls._server_label(config)!r} did not complete its "
                     f"handshake within {timeout:g}s"
                 )
