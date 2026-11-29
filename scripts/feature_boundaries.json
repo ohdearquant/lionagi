@@ -661,6 +661,10 @@
       "layer": "sdk",
       "owner": "messages"
     },
+    "lionagi.protocols.messages._result_render": {
+      "layer": "sdk",
+      "owner": "messages"
+    },
     "lionagi.protocols.messages.action_request": {
       "layer": "sdk",
       "owner": "messages"

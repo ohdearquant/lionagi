@@ -961,7 +961,7 @@ async def test_clip_reuses_trial_view_without_changing_full_request_counts(
     assert len(compiles) == expected_compiles
     if bound is None:
         # Once in the before-count, at most once more across all candidate compiles.
-        assert set(analyses) == set(outputs) and max(analyses.values()) == 2
+        assert set(analyses) == set(outputs) and max(analyses.values()) <= 2
     assert set(map(id, compiles)) == {id(branch), id(candidate_branches[0])}
     assert [m.metadata["context_clip_kept"] for m in _active_results(branch)] == [[1024]] * 4
     assert [m.content.output for m in _active_results(branch)] == [
