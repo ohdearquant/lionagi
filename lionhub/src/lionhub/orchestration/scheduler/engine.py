@@ -61,6 +61,7 @@ from lionhub.state.db import (
     SESSION_TERMINAL_STATUSES,
     TERMINAL_RUN_STATUSES,
     CursorClaim,
+    _github_poll_target,
 )
 from lionhub.state.lifecycle import ReasonRecord, ScheduleAuditContext
 from lionhub.state.lifecycle.callbacks import DEFAULT_TERMINAL_CALLBACKS, RunTerminalEnvelope
@@ -275,32 +276,20 @@ class _GithubPollObservation:
 class _GithubBatch:
     """Events a poll found that the fire cap kept it from dispatching, kept for its next turn.
 
-    The next turn dispatches them as found, without polling, at the due instant of the poll that
-    found them. ``row_cursor``, ``repo`` and ``github_filter`` are the schedule's values once that
-    poll ended; a schedule that no longer holds them has moved on, and the batch is dropped.
-    A page-limit change alone does not change the matching event filter.
+    A batch retains the poll's due instant and target, including the last dispatched cursor.
     """
 
     due_at: float
     items: list[Any]
-    row_cursor: Any
-    repo: Any
-    github_filter: Any
+    target: dict[str, Any]
     cycle_claimed: bool
     slot_claim: _GlobalSlotClaim | None = None
     target_generation: int | None = None
 
     def matches(self, schedule: dict) -> bool:
-        def event_filter(value):
-            if not isinstance(value, dict):
-                return value
-            return {k: v for k, v in value.items() if k != "merged_page_limit"}
-
         return (
-            schedule.get("github_cursor") == self.row_cursor
-            and schedule.get("github_repo") == self.repo
-            and event_filter(schedule.get("github_filter")) == event_filter(self.github_filter)
-            and schedule.get("poller_target_generation") == self.target_generation
+            schedule.get("poller_target_generation") == self.target_generation
+            and _github_poll_target(schedule) == self.target
         )
 
 
@@ -2068,9 +2057,7 @@ class SchedulerEngine:
                 self._github_batches[sid] = _GithubBatch(
                     due_at=due_at,
                     items=held_back,
-                    row_cursor=cursor,
-                    repo=schedule.get("github_repo"),
-                    github_filter=schedule.get("github_filter"),
+                    target=_github_poll_target(schedule) | {"github_cursor": cursor},
                     cycle_claimed=not unclaimed_poll_cycle,
                     target_generation=schedule.get("poller_target_generation"),
                 )
