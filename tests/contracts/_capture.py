@@ -23,6 +23,8 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -356,10 +358,15 @@ def differential_capture_many(
     if len(keys) != len(set(keys)):
         raise ValueError("differential capture argv values must be unique")
 
-    runs = {argv: _environment_and_cwd_runs(argv, timeout) for argv in keys}
-    _wait_for_next_wall_clock_second()
-    for argv in keys:
-        runs[argv].append(_run_cli_env(list(argv), timeout=timeout))
+    # Each sample still starts a fresh CLI process. Finish both initial samples
+    # for every case before crossing the shared wall-clock boundary.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        initial = pool.map(partial(_environment_and_cwd_runs, timeout=timeout), keys)
+        runs = dict(zip(keys, initial, strict=True))
+        _wait_for_next_wall_clock_second()
+        final = pool.map(partial(_run_cli_env, timeout=timeout), map(list, keys))
+        for argv, sample in zip(keys, final, strict=True):
+            runs[argv].append(sample)
     return runs
 
 
