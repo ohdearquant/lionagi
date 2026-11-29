@@ -18,6 +18,7 @@ from lionagi.protocols.messages import (
     System,
 )
 from lionagi.protocols.messages._result_projection import _projection_session
+from lionagi.protocols.messages._result_render import _ResultItem, _ToolResultTail
 from lionagi.protocols.messages.assistant_response import AssistantResponseContent
 from lionagi.protocols.messages.instruction import InstructionContent
 from lionagi.protocols.messages.message import Message, MessageContent
@@ -282,7 +283,25 @@ def _prepare_run_kwargs(
     frozen = _frozen_projection(branch, places_cache)
 
     def _results(responses: list) -> str:
-        return _results_text(responses, projection, frozen)
+        return _ToolResultTail(_result_items(responses, projection, frozen)).block(
+            _use_render_cache
+        )
+
+    def _merged_context(content, context):
+        extended = list(context)
+        added = []
+        for item in _result_items(_act_res, projection):
+            if item.value not in extended:
+                extended.append(item.value)
+                added.append(item)
+        if (
+            added
+            and _use_render_cache
+            and type(content) is InstructionContent
+            and not content.plain_content
+        ):
+            return [*context, _ToolResultTail(added)]
+        return extended
 
     for i, msg in enumerate(branch.msgs.messages[j] for j in progression):
         if isinstance(msg, ActionResponse):
@@ -321,10 +340,9 @@ def _prepare_run_kwargs(
 
             results, results_of = None, ()
             if merges_results:
-                d_ = _collect_action_dicts(_act_res, projection)
-                extended_ctx = list(updates.get("prompt_context", msg.content.prompt_context))
-                extended_ctx.extend(z for z in d_ if z not in extended_ctx)
-                updates["prompt_context"] = extended_ctx
+                updates["prompt_context"] = _merged_context(
+                    msg.content, updates.get("prompt_context", msg.content.prompt_context)
+                )
                 _act_res = []
             elif _act_res:
                 results, results_of = _results(_act_res), tuple(_act_res)
@@ -347,10 +365,8 @@ def _prepare_run_kwargs(
     if _act_res and places_cache:
         current_results, current_results_of = _results(_act_res), tuple(_act_res)
     elif _act_res:
-        d_ = _collect_action_dicts(_act_res, projection)
         current = _use_ins_content if _use_ins_content is not None else ins.content
-        extended_ctx = list(current.prompt_context)
-        extended_ctx.extend(z for z in d_ if z not in extended_ctx)
+        extended_ctx = _merged_context(current, current.prompt_context)
         _use_ins_content = current.with_updates(prompt_context=extended_ctx)
 
     _contents = [entry for entry in _contents if entry.role != MessageRole.UNSET]
@@ -633,22 +649,13 @@ def _has_real_instruction_text(content) -> bool:
     )
 
 
-def _collect_action_dicts(act_res_msgs, projection=None):
-    d_ = []
-    for k in to_list(act_res_msgs, flatten=True, unique=True):
-        if hasattr(k.content, "function"):
-            d_.append(
-                {
-                    "function": k.content.function,
-                    "arguments": k.content.arguments,
-                    "output": (
-                        k.content.output if projection is None else projection.project(k).output
-                    ),
-                }
-            )
-        else:
-            d_.append(k.content)
-    return d_
+def _result_items(responses, projection, frozen=(frozenset(), None)) -> list[_ResultItem]:
+    members, protected = frozen
+    items = []
+    for response in to_list(responses, flatten=True, unique=True):
+        used = protected if members and str(response.id) in members else projection
+        items.append(_ResultItem.collect(response, used))
+    return items
 
 
 # Set while an LNDL round runs whose tools are shown only as LNDL calls (lndl_middle.py): that
@@ -677,22 +684,6 @@ def _with_context(rendered: str | list, blocks: tuple[str, ...]) -> list:
 
 def _as_blocks(rendered: str | list) -> list:
     return [{"type": "text", "text": rendered}] if isinstance(rendered, str) else list(rendered)
-
-
-def _results_text(responses: list, projection: Any, frozen: Any) -> str:
-    """Tool results as the block that carries them when the prompt cache is placed.
-
-    Results of the protected first round are projected with the bound recorded when the round
-    was protected, so they keep their bytes when the current bound changes.
-    """
-    from lionagi.libs.schema.minimal_yaml import minimal_yaml
-
-    members, frozen_projection = frozen
-    dicts = []
-    for response in to_list(responses, flatten=True, unique=True):
-        used = frozen_projection if str(response.id) in members else projection
-        dicts.extend(_collect_action_dicts([response], used))
-    return minimal_yaml({"ToolResults": dicts}).strip()
 
 
 def _frozen_projection(branch: "Branch", places_cache: bool) -> tuple[frozenset, Any]:
