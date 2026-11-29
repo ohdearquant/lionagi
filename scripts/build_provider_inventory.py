@@ -91,9 +91,30 @@ def default_settings(config: ast.ClassDef) -> dict[str, object]:
     return defaults
 
 
-def endpoint_row(node, members, config, kinds, defaults, manifest):
-    member, route, aliases, kind, target, *requirements = call(node, "_Endpoint").args
-    name, key, aliases, kind, target = map(ast.literal_eval, (member, route, aliases, kind, target))
+def declaration_fields(node: ast.expr, row_type: ast.ClassDef) -> dict[str, ast.expr]:
+    row = call(node, row_type.name)
+    if row.args:
+        raise ValueError(f"{row_type.name} requires keyword arguments")
+    keywords = {kw.arg: kw.value for kw in row.keywords}
+    fields = {}
+    for field in row_type.body:
+        if isinstance(field, ast.AnnAssign):
+            name = field.target.id
+            value = keywords.pop(name, field.value)
+            if value is None:
+                raise ValueError(f"{row_type.name} is missing {name}")
+            fields[name] = value
+    if keywords:
+        raise ValueError(f"Unexpected arguments for {row_type.name}: {tuple(keywords)}")
+    return fields
+
+
+def endpoint_row(node, members, config, kinds, defaults, manifest, endpoint_type):
+    row = declaration_fields(node, endpoint_type)
+    name, key, aliases, target = (
+        ast.literal_eval(row[k]) for k in ("member", "key", "aliases", "target")
+    )
+    kind = kinds[ast.unparse(row["kind"])]
     effective_key, effective_aliases, kind_node, options, *fields = elements(members[name])
     if (ast.literal_eval(effective_key), tuple(ast.literal_eval(effective_aliases))) != (
         key,
@@ -114,13 +135,15 @@ def endpoint_row(node, members, config, kinds, defaults, manifest):
         request_options = None
     else:
         raise ValueError(f"Unexpected request-options declaration for {target}")
+    requirements = row["requirements"]
+    if isinstance(requirements, ast.Name):
+        requirements = manifest[requirements.id]
     dependencies = [
         {
             item.arg: ast.literal_eval(item.value)
             for item in call(dep, "DependencyRequirement").keywords
         }
-        for binding in requirements
-        for dep in elements(manifest[binding.id])
+        for dep in elements(requirements)
     ]
     return {
         "member": name,
@@ -202,7 +225,10 @@ def collect(read_source: Callable[[str], str]) -> dict:
         return trees[path]
 
     manifest_path = f"{HUB}/manifest.py"
-    manifest = assignments(tree(manifest_path))
+    manifest_tree = tree(manifest_path)
+    manifest = assignments(manifest_tree)
+    provider_type = definition(manifest_tree, "_Provider")
+    endpoint_type = definition(manifest_tree, "_Endpoint")
     namespace = ast.literal_eval(manifest["_PROVIDERS"])
     registry_path = f"{CORE}/registry.py"
     registry = tree(registry_path)
@@ -214,10 +240,11 @@ def collect(read_source: Callable[[str], str]) -> dict:
     defaults = default_settings(config_class)
     providers = []
     for declaration in elements(manifest["_DECLARATIONS"]):
-        package, enum, provider, aliases, window, entries = call(declaration, "_Provider").args
-        package, enum, provider, aliases, window = map(
-            ast.literal_eval, (package, enum, provider, aliases, window)
+        fields = declaration_fields(declaration, provider_type)
+        enum, provider, aliases, window = (
+            ast.literal_eval(fields[k]) for k in ("configs", "key", "aliases", "windows")
         )
+        package = ast.literal_eval(fields["config_package"]) or provider
         if not package.isidentifier():
             raise ValueError(f"Invalid provider configuration package {package!r}")
         path = f"{HUB}/{package}/_config.py"
@@ -229,8 +256,8 @@ def collect(read_source: Callable[[str], str]) -> dict:
             raise ValueError(f"Manifest and configuration disagree on {provider} names")
         api_key_env = config.get(f"{enum}._API_KEY_ENV")
         endpoints = [
-            endpoint_row(node, members, config, kinds, defaults, manifest)
-            for node in elements(entries)
+            endpoint_row(node, members, config, kinds, defaults, manifest, endpoint_type)
+            for node in elements(fields["endpoints"])
         ]
         for row in endpoints:
             row["implementation"] = f"{namespace}.{row['implementation']}"
