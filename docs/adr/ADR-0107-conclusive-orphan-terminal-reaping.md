@@ -25,7 +25,7 @@ recorded as `notify_delivery` is `attempted: true`, `ok: false`,
 (`lionhub/src/lionhub/serve/mcp/_notify_hook.py::_delivery_failure`). The
 delivery leads its own process group, and the timeout path ends that group and
 reaps the leader within a bounded window
-(`_notify_hook.py::_kill_delivery_group`). Group members are signalled only when
+(`lionhub/src/lionhub/serve/mcp/_notify_hook.py::_kill_delivery_group`). Group members are signalled only when
 the leader's creation time was read at spawn. Without it there are no group
 witnesses and only the direct child is signalled. Either way the record says
 nothing about whether the group is gone, so a descendant that outlives the
