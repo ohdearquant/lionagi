@@ -47,19 +47,21 @@ file-oriented fields, and a workflow definition is a database-current JSON graph
 - Create writes revision 1. Update appends revision N+1 and moves head in one transaction. An update
   may carry `expected_revision`. The rules apply in order: an `expected_revision` that is not
   head's revision, behind head or beyond it, is answered 409 and nothing is written; then an update
-  whose `content_hash` equals head's appends nothing and returns head with its revision. Two
-  concurrent saves carrying the same `expected_revision` give one successor and one 409, never two
-  rows with one revision and never a lost update. An update without `expected_revision` skips the
-  first rule; when its hash differs from head's it appends, and its response keeps its shape.
+  whose `content_hash` equals head's appends nothing and returns head with its revision. Of two
+  concurrent saves carrying the same `expected_revision`, at most one appends, and when both change
+  the spec the other is answered 409: never two rows with one revision and never a lost update. An
+  update without `expected_revision` skips the first rule; when its hash differs from head's it
+  appends, and its response keeps its shape.
   Concurrent saves without it each append in turn, and no two rows share a revision.
 - A read without a revision or a hash returns head, in today's response shape plus `revision` and
   `content_hash`. A read by revision or by hash is explicit and returns that revision unchanged. A
   read by hash is scoped to one definition and returns the newest revision with that hash: after an
   edit from A to B and back to A, one hash names two revisions, because the no-op above compares
   with head only.
-- Delete sets `deleted_at` and hides the definition from lists and name lookup. Revisions a run
-  refers to stay readable by id. Every revision read goes through the same routes and checks as a
-  definition read today.
+- Delete sets `deleted_at` and hides the definition from lists and name lookup. It removes no
+  revision and hides none: every revision of a deleted definition stays readable by id, by
+  revision and by hash. Every revision read goes through the same routes and checks as a
+  definition read today, and `deleted_at` is not one of those checks.
 - A run resolves one frozen revision before it compiles, and records `workflow_revision_id`,
   `workflow_revision` and `workflow_content_hash` beside `workflow_def_id` and `workflow_def_name`.
   The compiler takes that resolved revision, never a mutable row, so a run admitted on revision 2
@@ -97,7 +99,8 @@ binding. The key must be the integer 1 or 2: a spec without it, or with any othe
   placeholder must name a declared input that is required or carries a default, so every
   placeholder has a value at binding; a placeholder naming anything else is refused, so a literal
   `{identifier}` is not representable in a version 2 template. At run, every required input must be
-  supplied, and an undeclared input is refused.
+  supplied, and an undeclared input is refused. No input type admits null: a null value fails as
+  the wrong type, for a required and an optional input alike, and never takes the default.
 - The order is: validate the inputs, render the templates, then check the assembled prompt against
   its length limit, so a small template with an oversized input fails. Object and array values
   render as canonical JSON. Zero, false and the empty string are values, never absence.
@@ -105,8 +108,11 @@ binding. The key must be the integer 1 or 2: a spec without it, or with any othe
   input with exactly one of two fields. `config.input` is a template over declared inputs under the
   same rules as `config.prompt`. `config.input_from` is the id of one authored predecessor joined to
   it by an edge, and the engine receives that node's result: a string as it is, any other value as
-  canonical JSON. A predecessor that produced no value fails the run naming both nodes; the empty
-  string is a value. A version 2 spec never reaches `_derive_engine_input`.
+  canonical JSON. A node with both fields or neither, or whose `config.input_from` names no authored
+  node with an edge into it, is refused at save. A predecessor that produced no value fails the run
+  naming both nodes, and a predecessor whose result is null produced no value, as for an output;
+  the empty string is a value. A version 2 spec never reaches
+  `_derive_engine_input`.
 - `outputs` is an object mapping a name to `{from_node, type, required}`, where `from_node` names
   an authored node. A run returns only declared outputs and checks their types. A missing required
   output fails the run with the node and the output named; a missing optional one is returned under
@@ -137,12 +143,12 @@ Acceptance, in the implementing changes' tests:
 - create then two saves give revisions 1, 2 and 3, each old revision readable byte for byte;
 - a run admitted on revision 2 executes revision 2 when head advances before compilation, and its
   detail returns that revision and loads its graph after later edits;
-- two concurrent saves carrying the same `expected_revision` against one head give one successor
-  and one 409, and an `expected_revision` beyond head is a 409;
+- two concurrent saves carrying the same `expected_revision` against one head, each changing the
+  spec, give one successor and one 409, and an `expected_revision` beyond head is a 409;
 - saving the same spec twice leaves one revision;
 - after saves of A, B and A again, a read by A's hash returns revision 3;
 - delete then create under the same name gives a new definition id, and the revisions of both
-  definitions stay readable by id;
+  definitions stay readable by id, by revision and by hash;
 - every row's `namespace` is `''` after create and after the migration;
 - a string default on an integer input is refused at save, never at run;
 - a spec whose `version` is absent, `0`, `3`, `2.0`, `"2"` or `true` is refused at save;
@@ -150,15 +156,17 @@ Acceptance, in the implementing changes' tests:
 - a placeholder naming an optional input that has no default is refused at save;
 - an engine node's `config.input` renders under the `config.prompt` rules; `config.input_from`
   passes a string result as it is and any other result as canonical JSON, and a predecessor that
-  produced no value fails the run naming both nodes;
+  produced no value or null fails the run naming both nodes;
+- an engine node with both `config.input` and `config.input_from`, with neither, or whose
+  `config.input_from` names no node with an edge into it is refused at save;
 - a node that produced null fails a required output as missing and returns null for an optional
   one, and neither is a wrong-type failure;
 - specs equal after the canonical encoding hash the same (`1.0` and `1` included), and a semantic
   change hashes differently;
 - the migration turns each existing row into revision 1 with its id, name and every read
   response field unchanged, and a referenced revision survives deletion of its definition;
-- missing, undeclared, wrong-type, over-length, over-depth and unresolved-placeholder inputs fail
-  before session creation, naming field and node;
+- missing, undeclared, null, wrong-type, over-length, over-depth and unresolved-placeholder inputs
+  fail before session creation, naming field and node;
 - zero, false and the empty string bind; object values render as canonical JSON; an oversized input
   in a small template fails the assembled-prompt limit;
 - only declared outputs are returned, and a required output of the wrong type fails naming the
