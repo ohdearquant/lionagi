@@ -142,15 +142,31 @@ verification shell with mock HTTP responses. These checks do not publish images.
 
 ## Test lanes
 
-Pull requests into `dev/lionagi` run Python 3.11 and 3.14, with only 3.11 for
-documentation-only changes. The required full Python 3.11–3.14 set runs on
-promotion pull requests and protected-branch pushes. A separate workflow
+Pull requests run Python 3.11 and 3.14, with only 3.11 for documentation-only
+changes into `dev/lionagi`. The full Python 3.11–3.14 set runs on pushes to
+`main` and `develop`, so a failure exclusive to 3.12 or 3.13 shows on the push
+that follows a merge rather than on the pull request. A separate workflow
 runs the full set against the current `dev/lionagi` commit daily at 07:23 UTC and
 on manual dispatch. The scheduled run skips a commit already verified by the
 previous successful scheduled run and reports failures through a single labeled
 issue. The schedule starts once the workflow reaches the default branch.
 Manual runs of the required workflow can request 3.11 and 3.14 only.
 Python 3.11 carries coverage on pushes and manual runs, never on pull requests.
+
+Each Python version runs as three jobs, one per shard of the suite, because a
+hosted runner has two physical cores and the whole suite in one job took 26 to
+39 minutes. `scripts/test_shards.py` defines the shards: `tests` runs `tests/`,
+`lionhub` runs the lionhub `serve` and `orchestration` test trees, and `rest`
+runs every other configured test root with those directories ignored, so a test
+directory added later runs in `rest` without an edit. Each shard checks its own
+JUnit report against its own collection, and `ci-gate` requires the `test` job,
+which succeeds only when every shard does. `tests/scripts/test_test_shards.py`
+fails when a test file lands in no shard or in two, or when the matrix in
+`ci.yml` stops naming every shard. On a 3.11 push each shard uploads its own
+coverage report and Codecov merges them for the commit. A pull request runs six
+test jobs, three for a documentation-only change into `dev/lionagi`, and a push
+runs twelve. `scripts/ci.sh test-python --shard <name>` runs one shard locally.
+
 The required marker expression is:
 
 ```text

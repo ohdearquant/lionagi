@@ -21,6 +21,8 @@ PLAN_SHA = "${{ needs.plan.outputs.sha }}"
 WORKFLOW_SHA = "${{ github.workflow_sha }}"
 MATRIX_VERSION = "${{ matrix.python-version }}"
 POSTGRES_FIXTURE_GUARD = "steps.postgres-fixture.outputs.supported == 'true'"
+# The required workflow runs the suite one shard per job (scripts/test_shards.py).
+REQUIRED_SUITE = 'scripts/ci.sh test-python --shard "$TEST_SHARD"'
 
 
 def _workflow(name):
@@ -117,29 +119,28 @@ def test_the_only_issue_writer_runs_after_scheduled_failure_on_the_workflow_sour
 def test_nightly_and_required_tests_share_setup_and_keep_timed_suite_steps():
     nightly = _workflow("dev-full-matrix.yml")["jobs"]["test"]
     required = _workflow("ci.yml")["jobs"]["test"]
-    for job, uses in [
-        (nightly, f"./.github/.workflow-source/{SETUP}"),
-        (required, f"./{SETUP}"),
+    for job, uses, command in [
+        (nightly, f"./.github/.workflow-source/{SETUP}", "scripts/ci.sh test-python"),
+        (required, f"./{SETUP}", REQUIRED_SUITE),
     ]:
         setup = next(step for step in job["steps"] if step.get("uses") == uses)
-        suite = next(
-            step for step in job["steps"] if step.get("run") == "scripts/ci.sh test-python"
-        )
+        suite = next(step for step in job["steps"] if step.get("run") == command)
         assert setup["with"] == {"python-version": MATRIX_VERSION}
         assert job["runs-on"] == "ubuntu-24.04"
         assert job["steps"].index(setup) < job["steps"].index(suite)
         assert suite["timeout-minutes"] == 45
         assert suite["timeout-minutes"] < job["timeout-minutes"]
         assert suite["env"]["MAXFAIL"] == 0
-    required_plain = next(
-        step for step in required["steps"] if step.get("run") == "scripts/ci.sh test-python"
-    )
+    assert required["env"]["TEST_SHARD"] == "${{ matrix.shard }}"
+    required_plain = next(step for step in required["steps"] if step.get("run") == REQUIRED_SUITE)
     assert (
         required_plain["if"]
         == "matrix.python-version != '3.11' || github.event_name == 'pull_request'"
     )
     coverage = next(
-        step for step in required["steps"] if step.get("run") == "scripts/ci.sh test-python-cov"
+        step
+        for step in required["steps"]
+        if step.get("run") == 'scripts/ci.sh test-python-cov --shard "$TEST_SHARD"'
     )
     assert (
         coverage["if"] == "matrix.python-version == '3.11' && github.event_name != 'pull_request'"
