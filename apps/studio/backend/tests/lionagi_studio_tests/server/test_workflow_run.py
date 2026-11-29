@@ -630,3 +630,143 @@ async def test_run_route_returns_404_for_missing_def(patched_env):
     with pytest.raises(HTTPException) as exc_info:
         await run_workflow_def_route("nonexistent", RunWorkflowDefRequest(inputs=None))
     assert exc_info.value.status_code == 404
+
+
+async def test_typed_workflow_renders_only_at_execution_and_selects_authored_output(patched_env):
+    from lionagi.session.session import Session
+    from lionagi_studio.services.workflow_run import run_workflow_def
+
+    wf_svc, engine_svc = patched_env
+    preset = await engine_svc.create_engine_def({"name": "bound-engine", "kind": "research"})
+    definition = _spec()
+    definition["version"] = 2
+    definition["inputs"] = {"topic": {"type": "string", "required": True}}
+    definition["outputs"] = {"selected": {"from_node": "chat1", "type": "string", "required": True}}
+    definition["nodes"][1]["config"]["prompt"] = "Review {topic}."
+    definition["nodes"][2]["config"].update(engine_def_id=preset["id"], input_from="chat1")
+    created = await wf_svc.create_workflow_def({"name": "bound-flow", "spec_json": definition})
+    session = Session(default_branch=_mock_chat_branch())
+    _FakeEngine.calls = []
+    result = await run_workflow_def(created["id"], {"topic": "runtime-payload"}, _session=session)
+    assert result == {
+        "status": "completed",
+        "run_id": str(session.id),
+        "outputs": {"selected": "go"},
+    }
+    assert _FakeEngine.calls[0]["spec_input"] == "go"
+    async with state_db_mod.StateDB() as db:
+        stored = await db.get_session(str(session.id))
+    import json
+
+    early = stored["node_metadata"]
+    if isinstance(early, str):
+        early = json.loads(early)
+    assert early["early_graph"]["bindings"] == {"inputs": ["topic"], "outputs": ["selected"]}
+    assert "runtime-payload" not in json.dumps(early)
+    assert "Review {topic}." in json.dumps(early)
+    assert (await wf_svc.get_workflow_def(created["id"]))["spec_json"] == definition
+
+    definition["outputs"]["selected"]["type"] = "integer"
+    await wf_svc.update_workflow_def(created["id"], {"spec_json": definition})
+    failed = await run_workflow_def(
+        created["id"], {"topic": "again"}, _session=Session(default_branch=_mock_chat_branch())
+    )
+    assert failed["status"] == "failed"
+    assert failed["error"]["node_id"] == "chat1"
+    assert "selected" in failed["error"]["error"]
+    assert "chat1" in failed["error"]["error"]
+
+
+@pytest.mark.parametrize(
+    ("chosen", "expected"),
+    [(False, "false"), (0, "0"), ("", ""), ({"b": 2, "a": 1}, '{"a":1,"b":2}')],
+)
+async def test_typed_engine_uses_only_selected_predecessor(patched_env, chosen, expected):
+    from lionagi_studio.services.workflow_compile import make_engine_operation
+
+    engine = make_engine_operation(None)
+    _FakeEngine.calls = []
+    await engine(
+        engine_kind="research",
+        context={"distractor_result": "wrong", "selected_result": chosen},
+        engine_input_key="selected_result",
+    )
+    assert _FakeEngine.calls[0]["spec_input"] == expected
+
+
+async def test_optional_and_required_outputs_on_a_skipped_branch(patched_env):
+    from lionagi.session.session import Session
+    from lionagi_studio.services.workflow_run import run_workflow_def
+
+    workflows, engines = patched_env
+    preset = await engines.create_engine_def({"name": "skip-me", "kind": "research"})
+    definition = _spec()
+    definition.update(
+        version=2, inputs={}, outputs={"conditional": {"from_node": "eng1", "type": "object"}}
+    )
+    definition["nodes"][2]["config"].update(engine_def_id=preset["id"], input_from="chat1")
+    definition["edges"][1]["condition"] = "False"
+    created = await workflows.create_workflow_def(
+        {"name": "optional-flow", "spec_json": definition}
+    )
+
+    async def run():
+        return await run_workflow_def(
+            created["id"], _session=Session(default_branch=_mock_chat_branch())
+        )
+
+    completed = await run()
+    assert completed["status"] == "completed"
+    assert completed["outputs"] == {"conditional": None}
+    definition["outputs"]["conditional"]["required"] = True
+    await workflows.update_workflow_def(created["id"], {"spec_json": definition})
+    failed = await run()
+    assert failed["status"] == "failed"
+    assert failed["error"]["node_id"] == "eng1"
+    assert "conditional" in failed["error"]["error"]
+    assert "eng1" in failed["error"]["error"]
+
+
+@pytest.mark.parametrize(
+    ("field", "reason"),
+    [
+        ({"type": "string", "sensitive": True, "default": "private-example"}, "sensitive"),
+        ({"type": "integer", "default": "private-example"}, "integer"),
+        ({"type": "string", "max_length": 2, "default": "private-example"}, "max_length"),
+        ({"type": "number", "minimum": 2, "default": 1}, "minimum"),
+        ({"type": "array", "max_items": 1, "default": [1, 2]}, "max_items"),
+        ({"type": "object", "max_depth": 1, "default": {"k": 1}}, "depth"),
+    ],
+)
+async def test_definition_endpoints_validate_defaults_on_create_and_update(
+    patched_env, field, reason
+):
+    from fastapi import HTTPException
+
+    from lionagi_studio.services import workflow_defs
+
+    definitions, _ = patched_env
+    definition = _spec()
+    definition.update(
+        version=2,
+        inputs={"token": field},
+        outputs={},
+    )
+    body = workflow_defs.CreateWorkflowDefRequest(name="sensitive", spec_json=definition)
+    with pytest.raises(HTTPException) as failure:
+        await workflow_defs.create_workflow_def_route(body)
+    assert failure.value.status_code == 422
+    assert reason in failure.value.detail
+    assert "token" in failure.value.detail
+    assert "private-example" not in failure.value.detail
+    assert await definitions.list_workflow_defs() == []
+
+    created = await definitions.create_workflow_def({"name": "existing", "spec_json": _spec()})
+    with pytest.raises(HTTPException) as failure:
+        await workflow_defs.update_workflow_def_route(
+            created["id"], workflow_defs.UpdateWorkflowDefRequest(spec_json=definition)
+        )
+    assert failure.value.status_code == 422
+    assert reason in failure.value.detail
+    assert "private-example" not in failure.value.detail
+    assert (await definitions.get_workflow_def(created["id"]))["spec_json"] == _spec()

@@ -430,28 +430,34 @@ def _load_flow_spec(path: str) -> dict | None:
         return None
 
 
-def _interpolate_prompt(template: str, positional: str | None, playbook_args: dict) -> str:
-    """Interpolate {input} + playbook args into the prompt template."""
+def _interpolate_prompt(
+    template: str,
+    positional: str | None,
+    playbook_args: dict,
+    *,
+    strict: bool = False,
+    declared: set[str] | None = None,
+) -> str:
+    """Interpolate identifiers once; preserve unresolved legacy placeholders with a warning."""
+    from lionhub.orchestration.console import warn
+    from lionhub.orchestration.flow._templates import _placeholder_names, _render_prompt
+
     if not template:
         return positional or ""
-
-    ctx: dict = dict(playbook_args)
+    ctx = dict(playbook_args)
     if positional is not None:
         ctx["input"] = positional
-
-    import re
-
-    placeholders = set(re.findall(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}", template))
-    if not placeholders and positional is not None:
+    names = _placeholder_names(template)
+    if not names and positional is not None:
         return template + "\n\n" + positional
-
-    def _sub(match: re.Match[str]) -> str:
-        key = match.group(1)
-        if key in ctx:
-            return str(ctx[key])
-        return match.group(0)
-
-    return re.sub(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}", _sub, template)
+    declared = (set(ctx) if declared is None else declared) | {"input"}
+    for name in sorted(names - (declared & ctx.keys())):
+        reason = "undeclared" if name not in declared else "unbound"
+        message = f"{reason} playbook placeholder {name!r}"
+        if strict:
+            raise ValueError(message)
+        warn(message)
+    return _render_prompt(template, {name: str(ctx[name]) for name in names & ctx.keys()})
 
 
 def _check_assembled_prompt(prompt: str) -> str | None:
@@ -770,7 +776,18 @@ def run_orchestrate(args: argparse.Namespace) -> int:
                 playbook_ctx["pr_meta"] = pr_meta
                 playbook_ctx["pr_diff"] = pr_diff
             if spec.get("prompt"):
-                args.prompt = _interpolate_prompt(spec["prompt"], args.prompt, playbook_ctx)
+                try:
+                    args.prompt = _interpolate_prompt(
+                        spec["prompt"],
+                        args.prompt,
+                        playbook_ctx,
+                        strict=spec.get("strict_args", False),
+                        declared=set(args_schema)
+                        | ({"pr_meta", "pr_diff"} if spec.get("github_pr") else set()),
+                    )
+                except ValueError as exc:
+                    log_error(str(exc))
+                    return 1
             if args.max_concurrent == 0 and spec.get("workers"):
                 args.max_concurrent = spec["workers"]
             if args.effort is None and spec.get("effort"):

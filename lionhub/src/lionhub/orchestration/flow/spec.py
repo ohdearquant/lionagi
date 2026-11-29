@@ -14,6 +14,7 @@ FLOW_SPEC_FIELDS = frozenset(
         "agent",
         "argument-hint",
         "args",
+        "strict_args",
         "artifacts",
         "bare",
         "description",
@@ -180,7 +181,7 @@ def validate_flow_spec_fields(spec: dict[str, Any]) -> str | None:
                 f"got {type(value).__name__}"
             )
 
-    for bool_field in ("bare", "dry_run", "show_graph"):
+    for bool_field in ("bare", "dry_run", "show_graph", "strict_args"):
         if bool_field in spec:
             value = spec[bool_field]
             if not isinstance(value, bool):

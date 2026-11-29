@@ -184,6 +184,31 @@ class TestLoadFlowSpec:
         prompt = run_flow.call_args.kwargs["prompt"]
         assert prompt == "Audit the auth service for OWASP top 10 vulnerabilities."
 
+    @pytest.mark.parametrize("strict", [False, True])
+    def test_fixed_playbook_warns_or_refuses_unresolved_argument(self, tmp_path, strict):
+        p = tmp_path / "playbook.yaml"
+        p.write_text(
+            yaml.dump(
+                {"model": "codex/gpt-5.5", "prompt": "Review {missing}", "strict_args": strict}
+            )
+        )
+        args = _parse_flow_args(["-f", str(p)])
+        target = "lionhub.serve.cli.orchestrate"
+        with (
+            patch(f"{target}._run_flow", AsyncMock(return_value=("done", "completed"))) as run_flow,
+            patch(f"{target}.log_error") as error,
+            patch("lionhub.orchestration.console.warn") as warn,
+        ):
+            code = run_orchestrate(args)
+        if strict:
+            assert code == 1
+            error.assert_called_once_with("undeclared playbook placeholder 'missing'")
+            run_flow.assert_not_awaited()
+        else:
+            assert code == 0
+            warn.assert_called_once_with("undeclared playbook placeholder 'missing'")
+            assert run_flow.call_args.kwargs["prompt"] == "Review {missing}"
+
     def test_non_object_spec_fails_with_cli_error(self, tmp_path, caplog):
         p = tmp_path / "list.yaml"
         p.write_text("- item\n")

@@ -140,8 +140,11 @@ async def run_workflow_def(
             found = await engine_defs.get_engine_def_by_name(ref)
         return found
 
-    graph, _id_map = await compile_workflow_def(
-        spec, resolve_engine_def=_resolve_engine_def, base_dir=base_dir
+    from ._workflow_bindings import _select_outputs
+
+    typed = spec.get("version") == 2
+    graph, node_ids = await compile_workflow_def(
+        spec, resolve_engine_def=_resolve_engine_def, base_dir=base_dir, inputs=inputs
     )
 
     from .workflow_compile import build_early_graph
@@ -170,6 +173,7 @@ async def run_workflow_def(
         make_engine_operation(session, on_branch_created=lambda b: register_branch_hook(ctx, b)),
     )
 
+    response = {"run_id": str(session.id)}
     status = "completed"
     exc: BaseException | None = None
     try:
@@ -181,7 +185,7 @@ async def run_workflow_def(
         async with flow_progress_signals(session, graph) as on_progress:
             result = await session.flow(
                 graph,
-                context=inputs or {},
+                context={} if typed else inputs or {},
                 on_progress=on_progress,
                 # Flow-created clone branches are born after _setup_run_persist
                 # already registered persistence for setup-time branches;
@@ -191,6 +195,13 @@ async def run_workflow_def(
         op_results = result.get("operation_results", {}) if isinstance(result, dict) else {}
         if any(isinstance(v, dict) and "error" in v for v in op_results.values()):
             status = "failed"
+        if typed:
+            try:
+                response["outputs"] = _select_outputs(spec.get("outputs", {}), node_ids, op_results)
+            except WorkflowCompileError as e:
+                status = "failed"
+                exc = e
+                response["error"] = e.to_dict()
     except asyncio.CancelledError:
         # CancelledError is a BaseException and bypasses `except Exception`
         # below; record the run as cancelled before re-propagating.
@@ -202,4 +213,4 @@ async def run_workflow_def(
     finally:
         await _teardown_run_persist(ctx, status=status, exception=exc)
 
-    return {"run_id": str(session.id), "status": status}
+    return {**response, "status": status}

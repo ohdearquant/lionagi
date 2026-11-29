@@ -284,6 +284,7 @@ async def compile_workflow_def(
     *,
     resolve_engine_def: Callable[[str], Awaitable[dict[str, Any] | None]],
     base_dir: str | None = None,
+    inputs: dict[str, Any] | None = None,
 ) -> tuple[Graph, dict[str, str]]:
     """Compile a validated WorkflowDef spec into an executable Graph. Returns ``(graph, id_map)``; raises WorkflowCompileError (node_id/edge_id set) on any problem, never letting a bad expr or unknown engine_def_id reach the executor."""
     if "base_dir" in spec:
@@ -294,6 +295,11 @@ async def compile_workflow_def(
             "containment root would defeat cwd containment)"
         )
 
+    typed = spec.get("version") == 2
+    if typed:
+        from ._workflow_bindings import _bind_inputs
+
+        spec = _bind_inputs(spec, inputs)
     nodes: list[dict[str, Any]] = spec.get("nodes", [])
     edges: list[dict[str, Any]] = spec.get("edges", [])
 
@@ -310,6 +316,7 @@ async def compile_workflow_def(
 
     builder = OperationGraphBuilder("studio-workflow")
     id_map: dict[str, str] = {}
+    predecessor_inputs: dict[str, str] = {}
 
     for n in nodes:
         kind = n["kind"]
@@ -331,7 +338,7 @@ async def compile_workflow_def(
             )
         if kind == "chat":
             prompt = config.get("prompt")
-            if not prompt or not isinstance(prompt, str):
+            if not isinstance(prompt, str) or (not typed and not prompt):
                 raise WorkflowCompileError("chat node requires config.prompt", node_id=node_id)
             chat_kwargs: dict[str, Any] = {}
             model = config.get("model")
@@ -409,8 +416,20 @@ async def compile_workflow_def(
                     )
                 engine_workspace = resolved_cwd
 
+            input_binding = {}
+            if typed:
+                if ("input" in config) == ("input_from" in config):
+                    raise WorkflowCompileError(
+                        "engine requires exactly one of config.input or config.input_from",
+                        node_id=node_id,
+                    )
+                if "input" in config:
+                    input_binding["engine_input"] = config["input"]
+                else:
+                    predecessor_inputs[node_id] = config["input_from"]
             op_id = builder.add_operation(
                 "engine",
+                **input_binding,
                 node_id=node_id,
                 engine_kind=defn.get("kind"),
                 engine_model=config.get("model") or defn.get("model"),
@@ -427,7 +446,6 @@ async def compile_workflow_def(
         id_map[node_id] = op_id
 
     graph = builder.graph
-
     for e in edges:
         edge_id = e.get("id")
         src_wf, dst_wf = e.get("from"), e.get("to")
@@ -437,6 +455,13 @@ async def compile_workflow_def(
                 f"edge target {dst_wf!r} is not an executable node", edge_id=edge_id
             )
         src_op = id_map.get(src_wf)
+        if dst_wf in predecessor_inputs and predecessor_inputs[dst_wf] == src_wf:
+            if src_op is None:
+                raise WorkflowCompileError(
+                    "config.input_from requires an executable predecessor", node_id=dst_wf
+                )
+            graph.internal_nodes[dst_op].parameters["engine_input_key"] = f"{src_op}_result"
+            del predecessor_inputs[dst_wf]
         if src_op is None:
             # Source is an 'input' node -- no Operation-level edge exists, so a condition
             # here would be silently dropped. Reject; gate via an intermediate node.
@@ -460,6 +485,12 @@ async def compile_workflow_def(
         label = [e["label"]] if e.get("label") else []
         graph.add_edge(Edge(head=src_op, tail=dst_op, condition=condition, label=label))
 
+    if predecessor_inputs:
+        raise WorkflowCompileError(
+            "config.input_from requires a direct predecessor",
+            node_id=next(iter(predecessor_inputs)),
+        )
+
     if not graph.is_acyclic():
         raise WorkflowCompileError(
             "workflow contains a cycle; loops are not supported in v1 "
@@ -482,7 +513,7 @@ def build_early_graph(spec: dict[str, Any]) -> dict[str, Any]:
             prompt = config.get("prompt") or ""
         elif kind == "engine":
             assignment = config.get("engine_def_id") or ""
-            prompt = ""
+            prompt = config.get("input", "") if spec.get("version") == 2 else ""
         else:
             assignment = ""
             prompt = ""
@@ -520,7 +551,10 @@ def build_early_graph(spec: dict[str, Any]) -> dict[str, Any]:
         by_id[dst]["inputs"].append(src)
         by_id[src]["outputs"].append(dst)
 
-    return {"nodes": nodes, "edges": edges}
+    early: dict[str, Any] = {"nodes": nodes, "edges": edges}
+    if spec.get("version") == 2:
+        early["bindings"] = {key: sorted(spec.get(key, {})) for key in ("inputs", "outputs")}
+    return early
 
 
 # ─── The 'engine' Operation kind ────────────────────────────────────────────
@@ -552,6 +586,8 @@ def make_engine_operation(
         engine_max_agents: int | None = None,
         engine_options: dict[str, Any] | None = None,
         engine_workspace: str | None = None,
+        engine_input: str | None = None,
+        engine_input_key: str | None = None,
         **_ignored: Any,
     ) -> Any:
         from lionhub.orchestration.engine_definitions import KIND_META, import_engine_class
@@ -579,7 +615,16 @@ def make_engine_operation(
         if engine_kind == "coding" and engine_workspace:
             run_kwargs["workspace"] = engine_workspace
 
-        spec_input = _derive_engine_input(context)
+        if engine_input_key is not None:
+            if context is None or engine_input_key not in context:
+                raise ValueError("workflow engine input predecessor has no result")
+            from ._workflow_bindings import _encode_result
+
+            spec_input = _encode_result(context[engine_input_key])
+        elif engine_input is not None:
+            spec_input = engine_input
+        else:
+            spec_input = _derive_engine_input(context)
 
         engine = engine_class(**engine_kwargs)
         result = await engine.run(

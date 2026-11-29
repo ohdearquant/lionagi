@@ -45,6 +45,19 @@ describe("workflow serialize", () => {
     expect(result.spec).toEqual(SPEC);
   });
 
+  it("preserves typed declarations through YAML and TOML", () => {
+    const typed: WorkflowSpec = {
+      ...SPEC,
+      version: 2,
+      inputs: { topic: { type: "string", required: true }, count: { type: "integer", default: 0 } },
+      outputs: { report: { type: "object", from_node: "n2" } },
+    };
+    expect(yamlToSpec(specToYaml(typed))).toEqual({ spec: typed, errors: [] });
+    expect(tomlToSpec(specToToml(typed))).toEqual({ spec: typed, errors: [] });
+    expect(coerceSpec({ ...typed, inputs: ["topic"] }).spec).toBeNull();
+    expect(coerceSpec({ ...typed, version: 3 }).spec).toBeNull();
+  });
+
   it("routes by file extension", () => {
     expect(textToSpec(specToToml(SPEC), "flow.toml").spec).toEqual(SPEC);
     expect(textToSpec(specToYaml(SPEC), "flow.yaml").spec).toEqual(SPEC);

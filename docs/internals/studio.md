@@ -742,6 +742,29 @@ an absolute path even when `manifest_dir` is itself relative.
   node `config.cwd`, never a spec field. `_session` is a private testability
   seam; real callers never pass it.
 
+### Typed fixed-workflow bindings
+
+Set `spec_json.version` to `2` to opt in. Version 1 continues to pass run inputs as shared context. A version 2 run binds declared inputs before creating its session. The Studio API accepts the same run request shape for both versions.
+
+```json
+{
+  "version": 2,
+  "inputs": {"topic": {"type": "string", "required": true, "max_length": 8000}},
+  "outputs": {"report": {"from_node": "review", "type": "string", "required": true}},
+  "nodes": [
+    {"id": "review", "kind": "chat", "pos": {"x": 0, "y": 0},
+     "config": {"prompt": "Review {topic}."}}
+  ],
+  "edges": []
+}
+```
+
+- Inputs and outputs accept `string`, `integer`, `number`, `boolean`, `object` and `array`. Booleans, numbers and strings retain their JSON types. A `default` fills an omitted input and must satisfy its type and bounds when the definition is saved. Numeric fields accept inclusive `minimum` and `maximum`. Strings accept `max_length`, counted in characters. Objects and arrays accept `max_items`, counted in properties or elements. The maximum per value is 4,096 JSON values, 32 levels and 262,144 rendered characters. A declaration's `max_depth` can lower its depth limit. Only finite numbers are accepted.
+- A chat's `config.prompt` or an engine's `config.input` can contain identifiers in braces. Replacement happens once. Objects and arrays use compact JSON with sorted object keys. The resulting prompt can contain up to 262,144 characters. Other braces stay literal.
+- An engine must declare either `config.input` or `config.input_from`. The latter takes the result of one directly connected, executable predecessor, named by its authored node ID. This makes input selection independent of graph and context insertion order.
+- Supply runtime values in the run request's `inputs` object. Undeclared fields, missing required or referenced fields, and type or size errors cause a 422 before a session opens. The error names the binding and its authored node. A workflow-level field with no referring node has `node_id: null`. A field marked `sensitive: true` cannot have a default or accept a supplied value. The persisted early graph records the templates and declared binding names. Runtime inputs never modify the saved definition.
+- A completed version 2 run includes `outputs`, keyed by the declared output names. Each `from_node` selects an entire node result. Type checking never extracts or coerces fields. An absent optional output returns its declared name with a JSON `null` value. A missing required result or a mismatched type leaves the run failed with a structured error naming the output and authored node.
+
 ## apps/studio/backend/src/lionagi_studio/services/workflow_compile.py
 
 - **Security surface** — The only new surface is `StudioExprCondition`, a
