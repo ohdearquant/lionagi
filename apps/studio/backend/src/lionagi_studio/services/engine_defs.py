@@ -18,6 +18,10 @@ from sqlalchemy.exc import IntegrityError as SAIntegrityError
 
 import lionhub.orchestration.engine_definitions as _engine_registry
 from lionagi.ln import short_id
+from lionhub.orchestration.schedule.validation import (
+    _svc_validate_action_model,
+    _svc_validate_identifier,
+)
 from lionhub.serve.daemon.services.engine_lookup import (  # noqa: F401
     get_engine_def,
     get_engine_def_by_name,
@@ -99,22 +103,6 @@ def _validate_budget(field: str, val: Any) -> None:
     low, high = _PRESET_BUDGET_BOUNDS
     if not (low <= val <= high):
         raise ValueError(f"{field} must be in [{low}, {high}], got {val}")
-
-
-def _svc_validate_action_model(model: str | None) -> None:
-    if not model:
-        return
-    from lionhub.orchestration.schedule.action_validation import _validate_action_model
-
-    _validate_action_model(model)
-
-
-def _svc_validate_identifier(value: str | None, field_name: str) -> None:
-    if not value:
-        return
-    from lionhub.orchestration.schedule.parsing import _validate_identifier
-
-    _validate_identifier(value, field_name)
 
 
 async def list_engine_defs(
