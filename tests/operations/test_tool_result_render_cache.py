@@ -12,7 +12,17 @@ from lionagi.libs.schema.minimal_yaml import MinimalDumper
 from lionagi.operations.chat._prepare import _prepare_run_kwargs
 from lionagi.operations.types import ChatParam
 from lionagi.protocols.messages import ActionResponse
+from lionagi.service.connections.endpoint import Endpoint
+from lionagi.service.imodel import iModel
 from lionagi.session.branch import Branch
+
+
+def _branch():
+    # Compilation needs a real message manager, but never sends a model request.
+    endpoint = Endpoint(
+        config={"name": "render-cache", "provider": "test", "endpoint": "chat", "auth_type": "none"}
+    )
+    return Branch(chat_model=iModel(endpoint=endpoint))
 
 
 def _compile(branch, places, *, bound=None, cached=True, **kwargs):
@@ -26,7 +36,7 @@ def _compile(branch, places, *, bound=None, cached=True, **kwargs):
 
 
 async def _history():
-    branch = Branch()
+    branch = _branch()
     results = []
     for i in range(3):
         await branch.msgs.a_add_message(
@@ -115,7 +125,7 @@ async def test_a_proxy_never_retains_another_original_or_uses_a_previous_authori
     source = ActionResponse(content={"function": "reader", "output": "one " * 2000})
     other = ActionResponse(id=source.id, content={"function": "reader", "output": "two " * 2000})
     proxy.metadata["clipped_from"] = str(source.id)
-    branches = [Branch(), Branch()]
+    branches = [_branch(), _branch()]
     for branch, original in zip(branches, (source, other)):
         # The real authorities must also resolve the candidate's other results.
         for result in results[:-1]:
@@ -190,7 +200,7 @@ async def test_equal_ids_in_independent_branches_keep_separate_result_bytes():
     ):
         assert clone.id == results[-1].id and not clone._render_cache
         clone.content.output = "independent-account-result"
-        other = Branch()
+        other = _branch()
         await other.msgs.a_add_message(instruction="account B")
         await other.msgs.a_add_message(assistant_response="reading")
         await other.msgs._a_add_built_response(clone)
