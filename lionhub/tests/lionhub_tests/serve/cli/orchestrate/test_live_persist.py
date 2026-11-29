@@ -556,6 +556,7 @@ async def test_register_branch_hook_creates_row_on_first_message(
     # build_worker_branch). Hook must be registered but branch row
     # NOT yet created.
     worker = Branch(name="worker-1")
+    worker.chat_model.provider_metadata.update({"served_model": "token_fixture", "region": "east"})
     env.session.include_branches(worker)
     _register_branch_hook(env._live_persist, worker)
 
@@ -583,6 +584,9 @@ async def test_register_branch_hook_creates_row_on_first_message(
     assert str(msg.id) in session_prog
 
     await stop_live_persist(env, status="completed")
+    model = b_after["node_metadata"]["chat_model"]
+    assert model["provider_metadata"] == {"served_model": None, "region": "east"}
+    assert worker.chat_model.provider_metadata["served_model"] == "token_fixture"
 
 
 async def test_reactive_spawn_persists_spawned_branch(

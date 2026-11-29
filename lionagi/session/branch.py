@@ -11,6 +11,7 @@ from lionagi.config import settings
 from lionagi.ln import AlcallParams
 from lionagi.ln.types import Unset
 from lionagi.models.field_model import FieldModel
+from lionagi.operations._api_hooks import _durable_identifier
 from lionagi.operations.fields import Instruct
 from lionagi.operations.manager import OperationManager
 from lionagi.protocols._concepts import Relational
@@ -805,15 +806,21 @@ class Branch(Element, Relational):
             dict_["system"] = self.system.to_dict(mode=mode)
         if include_log_config:
             dict_["log_config"] = self._log_manager._config.model_dump()
-        dict_["chat_model"] = self.chat_model.to_dict(
-            include_request_options=include_request_options,
-            include_processor_config=include_processor_config,
-        )
+        models = {"chat_model": self.chat_model}
         if self.parse_model is not self.chat_model:
-            dict_["parse_model"] = self.parse_model.to_dict(
+            models["parse_model"] = self.parse_model
+        for key, model in models.items():
+            data = model.to_dict(
                 include_request_options=include_request_options,
                 include_processor_config=include_processor_config,
             )
+            # The model serializer returns its live provider metadata.
+            if isinstance(provider_metadata := data.get("provider_metadata"), dict):
+                metadata = provider_metadata.copy()
+                if "served_model" in metadata:
+                    metadata["served_model"] = _durable_identifier(metadata["served_model"])
+                data["provider_metadata"] = metadata
+            dict_[key] = data
         return dict_
 
     @classmethod

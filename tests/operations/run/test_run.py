@@ -512,6 +512,54 @@ async def test_run_stream_persist_snapshot_survives_mid_stream_cancellation(tmp_
     )
 
 
+@pytest.mark.parametrize(
+    ("writer", "chat_label", "parse_label", "saved_chat", "saved_parse"),
+    [
+        ("run", "token_fixture", "fixture/parse-v2", None, "fixture/parse-v2"),
+        ("orchestration", "fixture/chat-v1", "unknown", "fixture/chat-v1", None),
+    ],
+)
+async def test_branch_snapshot_filters_served_models(
+    tmp_path, monkeypatch, writer, chat_label, parse_label, saved_chat, saved_parse
+):
+    from lionhub.serve.cli.orchestrate._orchestration import (
+        _write_branch_snapshot as write_orchestration_snapshot,
+    )
+
+    async def completed_model(role, label):
+        model = iModel(
+            provider="openai",
+            model="gpt-4.1-mini",
+            api_key="test_key",
+            provider_metadata={"session_id": role},
+        )
+        monkeypatch.setattr(model.endpoint, "call", AsyncMock(return_value={"model": label}))
+        call = await model.invoke(messages=[{"role": "user", "content": "fixture"}])
+        return model, call
+
+    chat, chat_call = await completed_model("chat", chat_label)
+    parser, parse_call = await completed_model("parse", parse_label)
+    branch = Branch(chat_model=chat, parse_model=parser)
+    path = tmp_path / f"{branch.id}.json"
+    if writer == "run":
+        await _write_branch_snapshot(branch, tmp_path)
+    else:
+        write_orchestration_snapshot(path, branch)
+
+    saved = json.loads(path.read_text())
+    restored = Branch.from_dict(saved)
+    for role, model, call, label, expected in (
+        ("chat_model", chat, chat_call, chat_label, saved_chat),
+        ("parse_model", parser, parse_call, parse_label, saved_parse),
+    ):
+        metadata = {"session_id": role.removesuffix("_model"), "served_model": expected}
+        assert saved[role]["provider_metadata"] == metadata
+        assert getattr(restored, role).provider_metadata == metadata
+        assert model.provider_metadata["served_model"] == label
+        assert model.to_dict()["provider_metadata"]["served_model"] == label
+        assert call.metadata["served_model"] == label
+
+
 async def test_write_branch_snapshot_torn_write_keeps_prior_snapshot(tmp_path, monkeypatch):
     """A kill landing mid-write must never corrupt an existing snapshot: the write stages through a sibling .tmp file, so a failure mid-write tears only the staging file and the target keeps its previous complete snapshot -- fails if the helper ever writes the target in place."""
     import anyio as _anyio

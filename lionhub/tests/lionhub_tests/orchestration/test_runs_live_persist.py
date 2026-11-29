@@ -115,6 +115,24 @@ async def test_setup_creates_session_branch_progression_rows(
     await _teardown_live_persist(ctx, status="completed")
 
 
+@pytest.mark.parametrize(
+    ("label", "expected"), [("fixture model", None), ("fixture/chat-v1", "fixture/chat-v1")]
+)
+async def test_setup_persists_filtered_served_model(temp_db_path, label, expected):
+    branch = Branch()
+    branch.chat_model.provider_metadata.update({"served_model": label, "session_id": "fixture"})
+    ctx = await _setup_live_persist(branch)
+    assert ctx is not None
+    await _teardown_live_persist(ctx, status="completed")
+
+    async with StateDB(temp_db_path) as db:
+        row = await db.get_branch(str(branch.id))
+    model = row["node_metadata"]["chat_model"]
+    assert model["id"] == str(branch.chat_model.id)
+    assert model["provider_metadata"] == {"served_model": expected, "session_id": "fixture"}
+    assert branch.chat_model.provider_metadata["served_model"] == label
+
+
 async def test_setup_persists_system_message_when_branch_has_one(
     temp_db_path: Path,
 ):
