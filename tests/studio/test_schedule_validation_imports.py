@@ -15,6 +15,8 @@ import pytest
 @pytest.mark.parametrize(
     "name",
     [
+        "_svc_validate_action_model",
+        "_svc_validate_identifier",
         "_svc_validate_budget_usd",
         "_svc_validate_budget_tokens",
         "_svc_validate_github_repo",
