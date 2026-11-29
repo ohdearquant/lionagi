@@ -245,6 +245,7 @@ async def test_manifest_estimates_priced_usage_at_the_served_model_rate(
         assert request["model"] == requested_model
         return replies.pop(0)
 
+    # The leg fixture replaced call. Restore the inherited cache-aware path around our transport.
     monkeypatch.setattr(AnthropicMessagesEndpoint, "call", Endpoint.call)
     monkeypatch.setattr(AnthropicMessagesEndpoint, "_call", call)
     result = await leg.run(
