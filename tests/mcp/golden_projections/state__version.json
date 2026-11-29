@@ -1,0 +1,17 @@
+{
+  "path": "state version",
+  "schema": {
+    "additionalProperties": false,
+    "properties": {
+      "machine": {
+        "default": false,
+        "description": "Emit the versioned machine-readable result.",
+        "type": "boolean",
+        "x-flag": "--machine"
+      }
+    },
+    "title": "state version",
+    "type": "object"
+  },
+  "stage": "static"
+}

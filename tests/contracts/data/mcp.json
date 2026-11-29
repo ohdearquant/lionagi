@@ -77,6 +77,7 @@
     "state terminal-consumer",
     "state terminal-consumer list",
     "state vacuum",
+    "state version",
     "stats",
     "stats runs",
     "studio",
@@ -88,10 +89,10 @@
     "team send",
     "team show"
   ],
-  "available_path_count": 87,
+  "available_path_count": 88,
   "catalog": {
-    "verb_count": 73,
-    "available_count": 46,
+    "verb_count": 74,
+    "available_count": 47,
     "max_ops": 8,
     "verb_names": [
       "account.list",
@@ -160,6 +161,7 @@
       "state.stats",
       "state.terminal-consumer.list",
       "state.vacuum",
+      "state.version",
       "stats.runs",
       "studio.start",
       "team.create",
@@ -209,6 +211,7 @@
       "state.ls",
       "state.stats",
       "state.terminal-consumer.list",
+      "state.version",
       "stats.runs",
       "team.create",
       "team.list",
@@ -268,7 +271,7 @@
           "summary",
           "verb"
         ],
-        18
+        19
       ]
     ]
   },
@@ -2696,6 +2699,23 @@
         "description": "Run VACUUM \u2014 rebuilds the entire DB file, reclaiming pages freed by previous deletes. Holds an exclusive lock for the duration. Run after `li state prune`."
       }
     },
+    "state version": {
+      "path": "state version",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "state version",
+        "properties": {
+          "machine": {
+            "type": "boolean",
+            "description": "Emit the versioned machine-readable result.",
+            "default": false,
+            "x-flag": "--machine"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "stats runs": {
       "path": "stats runs",
       "stage": "static",
@@ -2947,7 +2967,7 @@
       }
     }
   },
-  "projection_count": 67,
+  "projection_count": 68,
   "projection_errors": {
     "dispatch": {
       "kind": "SchemaProjectionError",
@@ -3027,7 +3047,7 @@
     "state": {
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
-      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'stats', 'terminal-consumer', 'vacuum']"
+      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'stats', 'terminal-consumer', 'vacuum', 'version']"
     },
     "state terminal-consumer": {
       "kind": "SchemaProjectionError",
@@ -3239,7 +3259,7 @@
       "input": "state",
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
-      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'stats', 'terminal-consumer', 'vacuum']"
+      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'stats', 'terminal-consumer', 'vacuum', 'version']"
     },
     {
       "input": "mirror",

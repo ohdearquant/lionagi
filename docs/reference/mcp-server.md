@@ -168,7 +168,7 @@ file.
 
 ## The catalog
 
-46 verbs are reachable. Both tables in this section are checked against the
+47 verbs are reachable. Both tables in this section are checked against the
 registry by the test suite, so a verb added or withdrawn without updating them
 fails a test rather than going unnoticed. The registry is the authority; ask it
 directly with:
@@ -221,6 +221,7 @@ python -c "from lionhub.serve.mcp import verbs as v; print(len(v.VERBS)); [print
 | `state.ls` | Sessions in the lifecycle store with their branch and message counts. |
 | `state.stats` | Store and write-ahead-log size, per-table row counts, session status spread. |
 | `state.terminal-consumer.list` | Registered terminal consumers and their outstanding deliveries. |
+| `state.version` | The store's recorded schema version beside the one this build writes. |
 | `stats.runs` | Run counts and first/last timestamps, grouped by project/kind/agent/model/status. |
 | `team.create` | Create a new team with named members. |
 | `team.list` | Teams on disk with their members and message counts. |

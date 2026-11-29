@@ -27,8 +27,18 @@ session end-time repair.
 During the offline cutover, close ordinary client admission, stop writers,
 and verify that their open handles have been closed. Run `li state migrate` with
 the upgraded build against the configured store, or call `await StateDB.migrate()`
-on a native SDK handle. The CLI prints the committed version and closes its
+on a native SDK handle. The CLI reports whether it initialized the store, upgraded
+its version, applied a same-version repair, or found it current, and closes its
 handle. The SDK leaves its handle open for inspection and the caller closes it.
+
+`li state version` reads the recorded version and this build's target while
+writers continue running. Add `--machine` for the status, recorded version and
+target version as JSON. A missing SQLite file stays absent. A current version
+with an outstanding historical session end-time repair reports `repair_pending`.
+LionAGI 0.38.0 and 1.0.0 both use schema version 7. A completed 0.38.0 store
+already has the version 1.0.0 requires. Migration can still add indexes
+introduced within that schema version. The version command checks the stamp and
+the required repair marker.
 
 Migration stamps the target version only once the required changes are ready
 to commit. A failed migration leaves the old version usable by the matching

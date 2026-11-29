@@ -836,6 +836,13 @@ _REGISTERED: tuple[Verb, ...] = (
         admits=(),
     ),
     Verb(
+        name="state.version",
+        summary="The store's recorded schema version beside the one this build writes.",
+        executor="machine",
+        cli_path="state version",
+        admits=(),
+    ),
+    Verb(
         name="state.terminal-consumer.list",
         summary="Registered terminal consumers and their outstanding deliveries.",
         executor="machine",
