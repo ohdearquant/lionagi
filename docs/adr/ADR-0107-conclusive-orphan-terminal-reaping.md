@@ -54,10 +54,12 @@ notifier leaves no trace in the run's record.
    never causes a resend: a timed-out delivery stays `unknown` in that state,
    as it is today, because whether the notice went out is still not known.
 5. **Readers.** `job.status` returns the field inside the full
-   `notify_delivery` object. `job.list` and the monitor report it on its own,
-   beside the delivery state and never folded into it. The public MCP reference
+   `notify_delivery` object. `job.list` reports it as its own field, beside the
+   one-word delivery state and never folded into it. The public MCP reference
    defines the field, its two values and the meaning of its absence in the same
-   change.
+   change. The monitor (`li monitor` and the MCP `monitor` verb that projects
+   it) reads sessions and invocations from `state.db`, which holds no delivery
+   outcome, so this amendment adds no monitor reader.
 6. **Budget.** The observation runs inside the existing reap window
    (`_REAP_TIMEOUT_S`) and adds no wait to the terminal path. When that window
    is spent the value is `unconfirmed`, and the outcome is still written inside
