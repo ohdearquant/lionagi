@@ -646,14 +646,28 @@ def read_moved_aliases(path: Path | None) -> dict[str, str]:
     aliases: dict[str, str] = {}
     for row in table.elts:
         match row:
-            case ast.Call(
-                func=ast.Name(id="Moved"),
-                args=[ast.Constant(value=str(old)), ast.Constant(value=str(new)), _, _],
-                keywords=[],
-            ) if NAME.fullmatch(old) and NAME.fullmatch(new):
-                aliases.setdefault(old, new)
+            case ast.Call(func=ast.Name(id="Moved"), args=[old, new, _, _], keywords=[]):
+                pairs = [(old, new)]
+            case ast.Starred(
+                value=ast.Call(
+                    func=ast.Name(id="_moves"),
+                    args=[ast.Constant(value=str()), ast.Constant(value=str()), *paths],
+                    keywords=[],
+                )
+            ):
+                if not all(isinstance(path, ast.Tuple) and len(path.elts) == 2 for path in paths):
+                    return {}
+                pairs = [path.elts for path in paths]
             case _:
                 return {}
+        for pair in pairs:
+            match pair:
+                case [ast.Constant(value=str(old)), ast.Constant(value=str(new))] if NAME.fullmatch(
+                    old
+                ) and NAME.fullmatch(new):
+                    aliases.setdefault(old, new)
+                case _:
+                    return {}
     return aliases
 
 
