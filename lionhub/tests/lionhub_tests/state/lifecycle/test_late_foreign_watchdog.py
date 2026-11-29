@@ -48,10 +48,7 @@ class _AttemptDeadline:
         )
 
     async def wait_for(self, awaitable, timeout):
-        if (
-            getattr(awaitable, "__qualname__", "")
-            != "TerminalReconciler._attempt_one.<locals>.perform"
-        ):
+        if getattr(awaitable, "cr_code", None) is not TerminalReconciler._perform_attempt.__code__:
             return await asyncio.wait_for(awaitable, timeout)
         attempt = asyncio.create_task(awaitable)
         started = asyncio.create_task(_wait_thread_event(self.watchdog_started))
