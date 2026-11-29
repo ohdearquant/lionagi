@@ -79,7 +79,7 @@ async def test_blueprints_describe_registered_runtime_inputs_and_options(catalog
     for item in items:
         meta = KIND_META[item["kind"]]
         assert item["input"] == {"name": meta["pos_arg"], "help": meta["pos_help"]}
-        assert "topology" not in item
+        assert item["topology"]["kind"] == item["kind"]
         assert set(item["common_fields"]) == {"model", "max_depth", "max_agents"}
         assert all({"name", "type", "required"} <= set(option) for option in item["options"])
     coding = next(item for item in items if item["kind"] == "coding")
@@ -447,7 +447,7 @@ async def test_required_registry_options_control_availability_in_list_and_detail
             assert rows[row_id]["invalid_option_keys"] == (None if row_id == "d" else [])
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
 
 
 async def test_invalid_coding_option_values_are_unavailable_and_not_echoed(catalog_app):
@@ -495,7 +495,7 @@ async def test_invalid_coding_option_values_are_unavailable_and_not_echoed(catal
             assert detail.status_code == 200, detail.text
             assert sentinel not in detail.text
             assert combined_sentinel not in detail.text
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
 
 
 async def test_legacy_option_shapes_are_isolated_and_unknown_kinds_remain_visible(catalog_app):
@@ -565,7 +565,7 @@ async def test_legacy_option_shapes_are_isolated_and_unknown_kinds_remain_visibl
         for row_id in "defghi":
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
             assert secret not in detail.text
 
 
@@ -585,6 +585,7 @@ async def test_existing_http_create_with_omitted_options_is_available(catalog_ap
     assert row["availability"] == "available"
     assert row["reasons"] == []
     assert row["options"] == {}
+    assert row.pop("recent_session_ids") == []
     assert next(item for item in listing.json()["items"] if item["id"] == def_id) == row
 
 
@@ -640,7 +641,7 @@ async def test_legacy_blob_kind_is_redacted_and_does_not_break_valid_neighbor(ca
         assert "never-echo-kind" not in listing.text
         detail = await ac.get("/api/engine-catalog/preset", params={"id": "b"})
         assert detail.status_code == 200, detail.text
-        assert detail.json() == rows["b"]
+        assert detail.json() == {**rows["b"], "recent_session_ids": []}
         assert "never-echo-kind" not in detail.text
     with sqlite3.connect(db_path) as conn:
         assert conn.execute(
@@ -731,7 +732,7 @@ async def test_legacy_unserializable_options_do_not_break_neighbor_or_detail(cat
             assert rows[row_id]["unused_option_keys"] is None
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200, detail.text
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
 
 
 async def test_options_depth_boundary_and_quoted_brackets(catalog_app):
@@ -767,7 +768,7 @@ async def test_options_depth_boundary_and_quoted_brackets(catalog_app):
         for row_id in "abcd":
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200, detail.text
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
 
 
 @pytest.mark.parametrize("field", ["max_depth", "max_agents"])
@@ -829,7 +830,7 @@ async def test_stored_budget_bounds_affect_list_and_detail(catalog_app, monkeypa
             assert rows[row_id]["availability"] == ("unavailable" if expected else "available")
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
 
 
 async def test_budget_reason_follows_kind_and_option_reasons(catalog_app):
@@ -854,7 +855,7 @@ async def test_budget_reason_follows_kind_and_option_reasons(catalog_app):
         for row_id in ("a", "b"):
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
 
 
 def test_option_size_limit_checks_utf8_bytes_before_scan_and_parse(monkeypatch):
@@ -918,4 +919,79 @@ async def test_oversized_utf8_options_are_isolated_in_http(catalog_app):
         for row_id in ("a", "b", "c", "d"):
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
+
+
+async def test_recent_sessions_follow_preset_identity_across_rename(catalog_app):
+    from lionhub.state.db import StateDB
+
+    db_path, client = catalog_app
+    async with client as ac:
+        created = await ac.post("/api/engine-defs/", json={"name": "first", "kind": "research"})
+        preset_id = created.json()["id"]
+        async with StateDB(db_path) as db:
+            await db.create_progression("progression")
+            for i in range(9):
+                await db.create_invocation(
+                    {
+                        "id": f"launch-{i}",
+                        "skill": "launch:engine",
+                        "plugin": "studio_launch",
+                        "started_at": i,
+                        "node_metadata": {"engine_preset_id": preset_id} if i != 7 else {},
+                    }
+                )
+                await db.create_session(
+                    {
+                        "id": f"signal-{i}",
+                        "progression_id": "progression",
+                        "created_at": i + 1,
+                        "invocation_id": f"launch-{i}",
+                        "invocation_kind": "engine" if i != 8 else "agent",
+                    }
+                )
+        renamed = await ac.put(f"/api/engine-defs/{preset_id}", json={"name": "second"})
+        assert renamed.status_code == 200
+        other = await ac.post("/api/engine-defs/", json={"name": "first", "kind": "research"})
+        links = await ac.get("/api/engine-catalog/preset", params={"id": preset_id})
+        assert links.json()["recent_session_ids"] == [f"signal-{i}" for i in range(6, 1, -1)]
+        unrelated = await ac.get("/api/engine-catalog/preset", params={"id": other.json()["id"]})
+        assert unrelated.json()["recent_session_ids"] == []
+
+
+def test_packaged_topology_schema_and_catalog_version():
+    from hashlib import sha256
+    from importlib.resources import files
+
+    from lionagi_studio.services.engine_defs import engine_catalog_blueprints
+    from lionhub.orchestration.engine_definitions import KIND_META
+
+    resource = files("lionagi_studio").joinpath("engine_topologies.json").read_bytes()
+    data = json.loads(resource)
+    assert set(data) == set(KIND_META)
+    for descriptor in engine_catalog_blueprints()["items"]:
+        topology = data[descriptor["kind"]]
+        assert descriptor["topology"] == topology
+        assert descriptor["topology_version"] == sha256(resource).hexdigest()
+        assert topology["kind"] == descriptor["kind"]
+        assert topology["shape"] in {"tree", "fanout", "chain", "cascade", "dag"}
+        assert isinstance(topology["sourceRef"], str)
+        assert all(isinstance(v, str) for v in topology["defaults"].values())
+        for capability in ("maxDepth", "testCmd"):
+            assert isinstance(topology[capability]["applies"], bool)
+        stages = topology["stages"]
+        ids = {s["id"] for s in stages}
+        assert len(ids) == len(stages) > 0
+        for stage in stages:
+            assert isinstance(stage["id"], str) and isinstance(stage["label"], str)
+            assert stage["kind"] in {"agent", "team", "tool", "synth", "input"}
+            assert stage["role"] is None or isinstance(stage["role"], str)
+            assert stage["modelStage"] is None or isinstance(stage["modelStage"], str)
+            assert isinstance(stage["emits"], list) and all(
+                isinstance(e, str) for e in stage["emits"]
+            )
+            if "group" in stage:
+                assert isinstance(topology["groups"][stage["group"]]["label"], str)
+        for edge in topology["edges"]:
+            assert edge["from"] in ids and edge["to"] in ids
+            assert edge["kind"] in {"seq", "reaction", "loop"}

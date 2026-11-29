@@ -290,6 +290,7 @@ artifacts = [
     "apps/studio/backend/src/lionagi_studio/py.typed",
     "apps/studio/backend/src/lionagi_studio/builtin_playbooks/*.playbook.yaml",
     "apps/studio/backend/src/lionagi_studio/compatibility.json",
+    "apps/studio/backend/src/lionagi_studio/engine_topologies.json",
 ]
 
 [tool.hatch.build]

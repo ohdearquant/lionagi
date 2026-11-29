@@ -41,6 +41,7 @@ COPY apps/studio/frontend/package.json apps/studio/frontend/package-lock.json* .
 # indistinguishable from a slow one for as long as the build is allowed to run.
 RUN npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 COPY apps/studio/frontend/ ./
+COPY apps/studio/backend/src/lionagi_studio/engine_topologies.json /backend/src/lionagi_studio/engine_topologies.json
 RUN npm run build
 
 # ── Stage 2: Final image ─────────────────────────────────────────────────────

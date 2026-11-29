@@ -208,6 +208,7 @@ sessions = Table(
     Column("current_phase", Text),
     # Skill invocation FK.
     Column("invocation_id", Text, ForeignKey("invocations.id")),
+    Column("engine_preset_id", Text),
     # Provenance disclosure.
     Column("model", Text),
     Column("provider", Text),
@@ -252,6 +253,14 @@ Index(
     sessions.c.last_message_at,
     sqlite_where=text("status = 'running'"),
     postgresql_where=text("status = 'running'"),
+)
+Index(
+    "idx_sessions_engine_preset_recent",
+    sessions.c.engine_preset_id,
+    sessions.c.created_at.desc(),
+    sessions.c.id.desc(),
+    sqlite_where=text("engine_preset_id IS NOT NULL"),
+    postgresql_where=text("engine_preset_id IS NOT NULL"),
 )
 Index(
     "idx_sessions_invocation",

@@ -96,7 +96,7 @@ service `schedules.py`.
 choose a kind tab, search by name, and select an item for its detail.
 
 The kind tabs read **Agent**, **Playbook**, **Skill**, **Plugin**,
-**MCP Server**, and **Hooks**.
+**Engine**, **MCP Server**, and **Hooks**.
 
 - **Agent**: named profiles. Inspect their configuration and use the creation
   and editing controls for profiles that are not protected.
@@ -109,30 +109,25 @@ The kind tabs read **Agent**, **Playbook**, **Skill**, **Plugin**,
 - **MCP Server**: server registrations and their configuration.
 - **Hooks**: hook assemblies and configuration.
 
-### Currently unavailable Library kinds
+### Engine blueprints and presets
 
-Workflow and Engine tabs are hidden, and their items are excluded from the
-combined list. Their backend definition services exist, but there is no
-usable Designer page in the current navigation. Playbooks is available.
+The Engines tab and the combined Library list show code-owned blueprints and saved presets.
+A blueprint describes its protocol, input, supported options and defaults. Its topology is
+read-only. A preset's detail link uses its immutable ID and continues to work after a rename.
+Choose **New engine preset** to select a blueprint and configure its supported options.
+Launch a saved preset with its required input, then open the engine session in Fleet.
+The detail lists up to five recent sessions by creation time. The launch records the
+resolved preset ID and its canonical engine session retains that ID. Historical sessions
+without this association have no preset history entry. State schema 8 adds the nullable
+column and lookup index. Upgrade an existing writable store with `li state migrate`.
 
-This boundary comes from `UNFINISHED_KINDS` in
-`apps/studio/frontend/src/routes/library.tsx`, currently containing
-`workflow` and `engine`. Update this callout when entries are removed, and
-remove it when the set is empty. The
+Workflow remains hidden from the Library catalog. The
 [Studio information architecture decision](../adr/ADR-0080-studio-six-space-cockpit-information-architecture.md)
-records the intended navigation and its implementation boundaries.
+describes the navigation and its implementation boundaries.
 
-Backend areas: agents, playbooks, skills, plugins, mcp, hooks, and operator
-supply the visible definitions and hook settings. The workflow-defs and
-engine-defs areas exist independently of their hidden tabs.
+The engine catalog provides the following reads.
 
-Sources: UI `routes/library.tsx` and `components/library/`; services
-`agents.py`, `playbooks.py`, `skills.py`, `plugins.py`, `mcp_servers.py`,
-`hooks_library.py`, `operator_hooks.py`, `workflow_defs.py`, and `engine_defs.py`.
-
-The backend also exposes a read-only Engine preset catalog while its tab is hidden:
-
-- `GET /api/engine-catalog/blueprints` describes registered engine kinds and their preset inputs.
+- `GET /api/engine-catalog/blueprints` describes registered engine kinds and their preset inputs. The reviewed topology and its SHA-256 version come from the same packaged resource used by the offline Designer.
 - `GET /api/engine-catalog/presets` lists presets in ID order, with `limit` (default 100,
   maximum 200), optional `kind`, and an opaque `cursor`. It is not a snapshot: an insertion
   before a cursor may be missed; deleting or renaming a preset does not change its ID order.

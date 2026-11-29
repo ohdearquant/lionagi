@@ -2963,24 +2963,80 @@ export interface EngineDef {
   updated_at: number;
 }
 
-export interface CreateEngineDefRequest {
-  name: string;
-  kind: string;
-  model?: string;
-  max_depth?: number;
-  max_agents?: number;
-  options?: Record<string, string>;
-  description?: string;
+interface EnginePresetFields {
+  model?: string | null;
+  max_depth?: number | null;
+  max_agents?: number | null;
+  options?: Record<string, string> | null;
+  description?: string | null;
 }
 
-export interface UpdateEngineDefRequest {
-  name?: string;
-  kind?: string;
-  model?: string;
-  max_depth?: number;
-  max_agents?: number;
-  options?: Record<string, string>;
-  description?: string;
+export interface CreateEngineDefRequest extends EnginePresetFields {
+  name: string;
+  kind: string;
+}
+
+export type UpdateEngineDefRequest = Partial<CreateEngineDefRequest>;
+
+export interface EngineBlueprint {
+  topology?: import("./designer/topology").EngineTopology | null;
+  topology_version?: string | null;
+  kind: string;
+  input: { name: string; help: string };
+  options: { name: string; type: string; required: boolean }[];
+  common_fields: Record<
+    "model" | "max_depth" | "max_agents",
+    {
+      type: string;
+      nullable: boolean;
+      minimum?: number;
+      maximum?: number;
+    }
+  >;
+}
+
+export type EngineCatalogPreset = Omit<EngineDef, "kind" | "name"> & {
+  name: string | null;
+  kind: string | null;
+  availability: "available" | "unavailable";
+  reasons: string[];
+  unused_option_keys: string[] | null;
+};
+
+export function listEngineBlueprints(): Promise<{
+  schema_version: number;
+  items: EngineBlueprint[];
+}> {
+  return fetchJson("/api/engine-catalog/blueprints");
+}
+
+export async function listEnginePresets(): Promise<{
+  items: EngineCatalogPreset[];
+  stopReason?: string;
+}> {
+  const presets = new Map<string, EngineCatalogPreset>();
+  const query = new URLSearchParams({ limit: "200" });
+  const seen = new Set<string>();
+  for (;;) {
+    const page = await fetchJson<{
+      items: EngineCatalogPreset[];
+      next_cursor: string | null;
+      stop_reason?: string;
+    }>(`/api/engine-catalog/presets?${query}`);
+    for (const item of page.items) presets.set(item.id, item);
+    if (page.next_cursor === null) {
+      return { items: [...presets.values()], stopReason: page.stop_reason };
+    }
+    if (seen.has(page.next_cursor)) throw new Error("Engine catalog returned a repeated cursor");
+    seen.add(page.next_cursor);
+    query.set("cursor", page.next_cursor);
+  }
+}
+
+export type EnginePresetDetail = EngineCatalogPreset & { recent_session_ids?: string[] };
+
+export function getEngineCatalogPreset(id: string): Promise<EnginePresetDetail> {
+  return fetchJson(`/api/engine-catalog/preset?${new URLSearchParams({ id })}`);
 }
 
 export interface LaunchResult {

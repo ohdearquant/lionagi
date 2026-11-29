@@ -234,7 +234,8 @@ async def test_incomplete_current_store_requires_end_time_repair(store_url, monk
         await engine.dispose()
 
 
-async def test_version_six_migration_only_stamps_the_store(store_url, monkeypatch):
+async def test_version_six_to_seven_only_stamps_the_store(store_url, monkeypatch):
+    monkeypatch.setattr(state_db, "SCHEMA_VERSION", "7")
     await _seed(store_url, "6")
     _, before, _ = await _snapshot(store_url)
     writes = []
@@ -390,3 +391,74 @@ async def test_competing_callers_raise_the_version_once(
 
     assert stamps == ["6"]
     assert (await _snapshot(store_url))[0] == state_db.SCHEMA_VERSION
+
+
+async def test_version_seven_adds_indexed_engine_preset_history(store_url):
+    """An explicit upgrade preserves old sessions and recent reads use the new index."""
+    await _seed(store_url, "7")
+    engine = create_async_engine(store_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql("DROP INDEX idx_sessions_engine_preset_recent")
+            await conn.exec_driver_sql("ALTER TABLE sessions DROP COLUMN engine_preset_id")
+            await conn.exec_driver_sql(
+                "INSERT INTO progressions (id, created_at, collection) VALUES ('prior', 1, '[]')"
+            )
+            await conn.exec_driver_sql(
+                "INSERT INTO sessions (id, progression_id, created_at, updated_at) "
+                "VALUES ('historical', 'prior', 1, 1)"
+            )
+        await _migrate(store_url)
+        async with engine.connect() as conn:
+            assert await conn.scalar(text(_VERSION)) == state_db.SCHEMA_VERSION
+            assert (
+                await conn.exec_driver_sql(
+                    "SELECT id, engine_preset_id FROM sessions WHERE id = 'historical'"
+                )
+            ).one() == ("historical", None)
+            index = await conn.run_sync(
+                lambda c: next(
+                    i
+                    for i in inspect(c).get_indexes("sessions")
+                    if i["name"] == "idx_sessions_engine_preset_recent"
+                )
+            )
+            assert index["column_names"] == ["engine_preset_id", "created_at", "id"]
+            recent = (
+                "SELECT id FROM sessions WHERE engine_preset_id='preset' "
+                "ORDER BY created_at DESC,id DESC LIMIT 5"
+            )
+            if conn.dialect.name == "sqlite":
+                plan = await conn.exec_driver_sql("EXPLAIN QUERY PLAN " + recent)
+                plan_text = " ".join(str(row) for row in plan)
+                assert "TEMP B-TREE" not in plan_text
+            else:
+                # One row fits in a single page. Ask whether the index can supply
+                # the required order without sorting, independent of table size.
+                await conn.exec_driver_sql("SET LOCAL enable_seqscan = off")
+                plan = await conn.exec_driver_sql("EXPLAIN (COSTS OFF) " + recent)
+                plan_text = " ".join(str(row) for row in plan)
+                assert "Sort" not in plan_text
+            assert "idx_sessions_engine_preset_recent" in plan_text
+        async with StateDB(url=store_url) as store:
+            await store.create_invocation(
+                {
+                    "id": "launch",
+                    "skill": "launch:engine",
+                    "plugin": "studio_launch",
+                    "started_at": 2,
+                    "node_metadata": {"engine_preset_id": "preset"},
+                }
+            )
+            await store.create_session(
+                {
+                    "id": "signal",
+                    "invocation_kind": "engine",
+                    "invocation_id": "launch",
+                    "created_at": 2,
+                    "progression_id": "prior",
+                }
+            )
+            assert await state_db._recent_engine_preset_sessions(store, "preset") == ["signal"]
+    finally:
+        await engine.dispose()
