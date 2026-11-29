@@ -903,9 +903,12 @@ class CredentialLedger:
         if (
             connection.execute("PRAGMA user_version").fetchone()[0] == 1
             and (_TABLES | {"warm_prefix", "probe_failure"}).issubset(self._table_names(connection))
-            and {"warm_prefix_cert", "warm_prefix_expiry", "probe_failure_account"}.issubset(
-                self._index_names(connection)
-            )
+            and {
+                "warm_prefix_cert",
+                "warm_prefix_expiry",
+                "probe_failure_account",
+                "attempt_settled_by_scope",
+            }.issubset(self._index_names(connection))
             and set(_REJECTION_COLUMNS).issubset(self._attempt_columns(connection))
             and set(_EVIDENCE_COLUMNS).issubset(self._attempt_columns(connection))
             and self._has_block_generation(connection)
@@ -923,6 +926,9 @@ class CredentialLedger:
             CHECK (typeof(block_generation) = 'integer' AND block_generation >= 0)
             """
         supplemental_schema = (
+            # Each expired hold asks for the first later settlement on its exact scope.
+            "CREATE INDEX IF NOT EXISTS attempt_settled_by_scope "
+            "ON attempt(provider, scope_kind, scope_id, created_at) WHERE state = 'settled'",
             """
             CREATE TABLE IF NOT EXISTS warm_prefix (
                 provider TEXT NOT NULL,
