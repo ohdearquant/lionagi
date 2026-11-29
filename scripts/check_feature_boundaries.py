@@ -415,7 +415,7 @@ class Scanner(ast.NodeVisitor):
             head, sep, tail = name.partition(".")
             name = self.aliases.get(head, head) + (sep + tail if sep else "")
         wrapped = name in {"lionagi.ln.import_module", "lionagi.ln._utils.import_module"}
-        if name in {"importlib.import_module", "__import__"} or wrapped:
+        if name in {"importlib.import_module", "__import__", "builtins.__import__"} or wrapped:
             # The module name can also arrive by keyword: ``name`` for importlib and the
             # builtin, ``package_name`` for the lionagi wrapper.
             keyword = "package_name" if wrapped else "name"

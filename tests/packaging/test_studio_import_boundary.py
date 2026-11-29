@@ -128,7 +128,6 @@ class _StudioScanner(Scanner):
         elif call in {"__import__", "builtins.__import__"}:
             name = _argument(node, 0, "name")
             if isinstance(name, ast.Constant) and isinstance(name.value, str):
-                self.add(name.value, node.lineno, "dynamic_literal")
                 fromlist = _argument(node, 3, "fromlist")
                 if isinstance(fromlist, (ast.List, ast.Tuple)):
                     for item in fromlist.elts:
