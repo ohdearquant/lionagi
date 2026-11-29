@@ -26,18 +26,7 @@ import pytest
 pytest.importorskip("fastapi")
 
 from lionagi_studio.operator import application_mcp
-
-
-@pytest.fixture(autouse=True)
-def readable_store(monkeypatch):
-    """The exercisers fake the carriers; this states the other half of the
-    premise, that the store was reachable at all. The list handlers decline to
-    answer when it was not, so without this they would short-circuit and the
-    read-only exercise would never reach the handler body it is testing."""
-    import lionhub.orchestration.state_store as state_store
-
-    monkeypatch.setattr(state_store, "store_exists", lambda: True)
-
+from lionagi_studio_tests.server._operator_read_fixtures import readable_store as readable_store
 
 PRE_EXISTING_TOOL_NAMES = frozenset(
     {

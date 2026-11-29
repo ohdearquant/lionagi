@@ -5,24 +5,19 @@
 from __future__ import annotations
 
 import uuid
-from pathlib import Path
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import event, text
 
 from lionhub.state.db import StateDB
+from tests import _state_db_fixtures
+from tests._state_seed import seed_progression_session
+
+db = _state_db_fixtures.url_db
 
 
 def uid() -> str:
     return str(uuid.uuid4())
-
-
-@pytest_asyncio.fixture
-async def db(tmp_path: Path):
-    state = StateDB(f"sqlite+aiosqlite:///{tmp_path / 'state.db'}")
-    async with state:
-        yield state
 
 
 def _msg(mid: str, t: float = 1.0) -> dict:
@@ -218,15 +213,8 @@ async def test_a_failure_inside_the_transaction_commits_no_message(db: StateDB):
 
 async def test_the_session_activity_clock_moves_in_the_same_batch(db: StateDB):
     prog, sid = uid(), uid()
-    await db.create_progression(prog)
-    await db.create_session(
-        {
-            "id": sid,
-            "progression_id": prog,
-            "created_at": 1.0,
-            "updated_at": 1.0,
-            "last_message_at": 1.0,
-        }
+    await seed_progression_session(
+        db, id=sid, progression_id=prog, created_at=1.0, updated_at=1.0, last_message_at=1.0
     )
 
     await db.insert_messages(

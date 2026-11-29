@@ -1,4 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  DefinitionHistory,
+  EditDefinitionActions,
+  PreviewVersionActions,
+} from "./DefinitionVersionControls";
 import { useTranslations } from "use-intl";
 import { IconArrowLeft } from "@/components/ui/icons";
 import {
@@ -346,42 +351,19 @@ export function AgentDetail({ agent, onBack, onDeleted }: Props) {
 
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
           {previewVer ? (
-            <>
-              <span className="text-[length:var(--t-xs)] text-content-muted">
-                v{previewVer.version}
-              </span>
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => void handleRestoreVersion(previewVer.version)}
-              >
-                {t("restore")}
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => setPreviewVer(null)}>
-                {t("back")}
-              </Button>
-            </>
+            <PreviewVersionActions
+              version={previewVer.version}
+              onRestore={handleRestoreVersion}
+              onBack={() => setPreviewVer(null)}
+            />
           ) : editing ? (
-            <>
-              <input
-                type="text"
-                value={commitMsg}
-                onChange={(e) => setCommitMsg(e.target.value)}
-                placeholder={t("commitPlaceholder")}
-                className="w-36 rounded border border-edge bg-surface-overlay px-2 py-1 font-ui text-[length:var(--t-xs)] text-content-primary"
-              />
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => void handleSave()}
-                disabled={saving}
-              >
-                {saving ? t("saving") : t("save")}
-              </Button>
-              <Button size="sm" variant="secondary" onClick={cancelEdit}>
-                {t("cancel")}
-              </Button>
-            </>
+            <EditDefinitionActions
+              commitMsg={commitMsg}
+              onMessage={setCommitMsg}
+              saving={saving}
+              onSave={handleSave}
+              onCancel={cancelEdit}
+            />
           ) : (
             <>
               {savedOk && (
@@ -601,42 +583,13 @@ export function AgentDetail({ agent, onBack, onDeleted }: Props) {
         )}
       </div>
 
-      {/* Version history strip — omitted (not crashed) when the history
-          store is unreadable; def.content above still renders either way. */}
-      {!editing && def.versions && def.versions.length > 0 && (
-        <div className="shrink-0 overflow-x-auto border-t border-edge">
-          <div className="flex gap-0" style={{ minWidth: "max-content" }}>
-            {[...def.versions]
-              .sort((a, b) => b.version - a.version)
-              .slice(0, 8)
-              .map((v) => {
-                const isCurrent = v.version === def.version;
-                const isPreviewing = previewVer?.version === v.version;
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => void handleViewVersion(v)}
-                    className="flex flex-col gap-0.5 border-r border-edge px-3 py-2 text-left text-[length:var(--t-xs)]"
-                    style={{
-                      background: isPreviewing ? "var(--surface-overlay)" : "transparent",
-                      color: isCurrent ? "var(--accent)" : "var(--content-muted)",
-                    }}
-                  >
-                    <span className="font-data font-medium">
-                      v{v.version}
-                      {isCurrent ? " ●" : ""}
-                    </span>
-                    {v.message && (
-                      <span className="max-w-[80px] truncate" title={v.message}>
-                        {v.message}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-          </div>
-        </div>
+      {!editing && (
+        <DefinitionHistory
+          versions={def.versions}
+          current={def.version}
+          preview={previewVer?.version}
+          onView={handleViewVersion}
+        />
       )}
     </div>
   );

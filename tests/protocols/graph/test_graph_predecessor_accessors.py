@@ -14,29 +14,7 @@ import pytest
 
 from lionagi._errors import RelationError
 from lionagi.protocols.types import Edge, Graph, Node
-
-
-@pytest.fixture
-def complex_graph():
-    """Fixture for complex graph with multiple nodes and edges"""
-    graph = Graph()
-
-    nodes = [Node() for _ in range(4)]
-
-    for node in nodes:
-        graph.add_node(node)
-
-    edges = [
-        Edge(head=nodes[0], tail=nodes[1]),  # 0 -> 1
-        Edge(head=nodes[1], tail=nodes[2]),  # 1 -> 2
-        Edge(head=nodes[2], tail=nodes[3]),  # 2 -> 3
-        Edge(head=nodes[0], tail=nodes[3]),  # 0 -> 3
-    ]
-
-    for edge in edges:
-        graph.add_edge(edge)
-
-    return graph, nodes, edges
+from tests.protocols.graph._graph_fixtures import complex_graph as complex_graph
 
 
 class TestIdOnlyAccessors:

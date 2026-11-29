@@ -27,15 +27,9 @@ from lionhub.serve.cli.orchestrate._orchestration import OrchestrationEnv
 from lionhub.serve.cli.orchestrate.flow import _run_flow
 from lionhub.state.db import StateDB
 from lionhub.state.reasons import RunReasons
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 # Fixtures
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
 
 
 async def _make_invocation(db_path: Path, invocation_id: str) -> None:

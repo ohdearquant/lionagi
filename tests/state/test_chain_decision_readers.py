@@ -18,6 +18,7 @@ from lionhub.orchestration.inspection import resolve_any_target
 from lionhub.serve.cli import monitor, status
 from lionhub.state import db as db_mod
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 pytestmark = pytest.mark.asyncio(loop_scope="function")
 
@@ -84,16 +85,14 @@ async def _seed_session_and_invocation(db):
     await db.create_invocation(
         {"id": "invocation", "skill": "agent", "status": "completed", "started_at": 100.0}
     )
-    await db.create_progression("session-progression")
-    await db.create_session(
-        {
-            "id": "session",
-            "progression_id": "session-progression",
-            "invocation_id": "invocation",
-            "name": "Reader example",
-            "status": "completed",
-            "source_kind": "live",
-        }
+    await seed_progression_session(
+        db,
+        id="session",
+        progression_id="session-progression",
+        invocation_id="invocation",
+        name="Reader example",
+        status="completed",
+        source_kind="live",
     )
     await _put_refs(db, "sessions", "session", [_FAILURE, _FAIL_DECISION])
     await _put_refs(db, "invocations", "invocation", [_FAIL_DECISION])

@@ -20,17 +20,9 @@ from typing import Any
 import pytest
 
 from lionhub.serve.mcp import _notify_hook, config, jobs
+from tests._mcp_config_test_support import sandbox as sandbox
 
 _SPAWNED_AT = 1_700_000_000.0
-
-
-@pytest.fixture
-def sandbox(monkeypatch, tmp_path):
-    monkeypatch.setattr(config, "JOBS_DIR", tmp_path / "jobs")
-    monkeypatch.setattr("lionhub.orchestration.runs.RUNS_ROOT", tmp_path / "runs")
-    monkeypatch.setattr(config, "li_command", lambda: ["echo"])
-    monkeypatch.setattr(jobs, "_read_lifecycle", lambda run_id: None)
-    return tmp_path
 
 
 @pytest.fixture

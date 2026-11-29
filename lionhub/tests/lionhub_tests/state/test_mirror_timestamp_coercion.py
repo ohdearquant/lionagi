@@ -4,32 +4,18 @@
 
 from __future__ import annotations
 
-import time
-from collections.abc import Iterator
 from types import ModuleType
 
 import pytest
 
 from lionhub.state import claude_mirror, codex_mirror
+from tests._environment_fixtures import non_utc_local_timezone as non_utc_local_timezone
 
 UTC_EPOCH = 1704067200.0
 MIRRORS = [
     pytest.param(claude_mirror, id="claude"),
     pytest.param(codex_mirror, id="codex"),
 ]
-
-
-@pytest.fixture()
-def non_utc_local_timezone(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    if not hasattr(time, "tzset"):
-        pytest.skip("The non-UTC local-time regression requires tzset")
-    try:
-        with monkeypatch.context() as patch:
-            patch.setenv("TZ", "Etc/GMT+7")
-            time.tzset()
-            yield
-    finally:
-        time.tzset()
 
 
 @pytest.mark.parametrize("mirror", MIRRORS)

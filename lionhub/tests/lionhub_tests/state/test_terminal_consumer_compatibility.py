@@ -22,6 +22,7 @@ from lionhub.state.lifecycle.deliveries import (
     register_consumer,
     retire_consumer,
 )
+from tests._state_seed import seed_progression_session
 
 from ._managed_store import _INSERTS, _managed_store, _profile
 from .test_terminal_eligibility_migration import make_v5_sqlite
@@ -84,9 +85,8 @@ async def test_foreign_transition_pushes_without_migrating_and_consumers_refuse(
     try:
         await db.open()
         db._lifecycle_service()._terminal_callbacks = callbacks
-        await db.create_progression("progression")
-        await db.create_session(
-            {"id": "session", "progression_id": "progression", "status": "running"}
+        await seed_progression_session(
+            db, id="session", progression_id="progression", status="running"
         )
         assert await db.update_status(
             "session", "session", new_status="completed", reason_code="run.completed.ok"

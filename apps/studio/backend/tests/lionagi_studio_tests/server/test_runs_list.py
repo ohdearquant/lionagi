@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import lionhub.orchestration.scheduler.liveness as scheduler_liveness
+from tests._state_seed import seed_progression_session
 
 fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
 from fastapi.testclient import TestClient  # noqa: E402
@@ -435,18 +436,16 @@ async def _seed_running_session_with_activity(
 ) -> None:
     async with StateDB(db_path) as db:
         pid = str(uuid.uuid4())
-        await db.create_progression(pid)
-        await db.create_session(
-            {
-                "id": session_id,
-                "progression_id": pid,
-                "name": "test-stale",
-                "status": "running",
-                "invocation_kind": invocation_kind,
-                "started_at": last_message_at,
-                "last_message_at": last_message_at,
-                "artifacts_path": artifacts_path,
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            progression_id=pid,
+            name="test-stale",
+            status="running",
+            invocation_kind=invocation_kind,
+            started_at=last_message_at,
+            last_message_at=last_message_at,
+            artifacts_path=artifacts_path,
         )
 
 

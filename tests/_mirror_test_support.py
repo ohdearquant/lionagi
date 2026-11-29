@@ -9,10 +9,9 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-import pytest
-
 from lionhub.state.claude_mirror import session_db_id
 from lionhub.state.db import StateDB
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 SID = "11111111-2222-3333-4444-555555555555"
 
@@ -69,13 +68,6 @@ def _conversation() -> list[dict]:
         ),
         _tool_result("u2", "tool_1", "total 0"),
     ]
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
 
 
 def _iso(dt: datetime) -> str:

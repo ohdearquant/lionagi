@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 import pytest
 
+from tests._state_seed import seed_progression_session
+
 fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -481,15 +483,8 @@ class TestInvocationReasonAggregation:
         await db.create_invocation(
             {"id": inv_id, "skill": "show", "started_at": 0.0, "status": "running"}
         )
-        await db.create_progression(prog)
-        await db.create_session(
-            {
-                "id": sid,
-                "progression_id": prog,
-                "status": "running",
-                "started_at": 0.0,
-                "invocation_id": inv_id,
-            }
+        await seed_progression_session(
+            db, id=sid, progression_id=prog, status="running", started_at=0.0, invocation_id=inv_id
         )
         # Transition to aborted with a concrete reason (what the SIGINT handler,
         # admin router, or doctor would record).

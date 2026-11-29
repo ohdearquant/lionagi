@@ -46,6 +46,7 @@ from tests._mirror_test_support import _session_contents as _session_contents
 from tests._mirror_test_support import _tool_result as _tool_result
 from tests._mirror_test_support import _user_text as _user_text
 from tests._mirror_test_support import temp_db_path as temp_db_path
+from tests._state_seed import seed_progression_session
 
 # Event builders (verified Claude JSONL shapes)
 
@@ -271,16 +272,14 @@ async def test_cc_session_id_backfill_does_not_bump_updated_at(
     sprog = _det(SID, "sprog")
     sid = session_db_id(SID)
     async with StateDB() as db:
-        await db.create_progression(sprog)
-        await db.create_session(
-            {
-                "id": sid,
-                "progression_id": sprog,
-                "name": "Legacy Claude Code session",
-                "status": "running",
-                "updated_at": 1000.0,
-                "last_message_at": 1000.0,
-            }
+        await seed_progression_session(
+            db,
+            id=sid,
+            progression_id=sprog,
+            name="Legacy Claude Code session",
+            status="running",
+            updated_at=1000.0,
+            last_message_at=1000.0,
         )
         before = await db.get_session(sid)
         expected_updated_at = before["updated_at"]

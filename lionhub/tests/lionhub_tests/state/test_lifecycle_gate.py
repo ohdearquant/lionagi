@@ -40,6 +40,10 @@ from lionhub.state.lifecycle.policy import DEFAULT_REGISTRY
 from lionhub.state.lifecycle.service import SQLAlchemyLifecycleService
 from lionhub.state.reasons import PlayReasons, RunReasons, SessionReasons
 from lionhub.state.transitions import Actor, StateReason, TransitionRequest, transition
+from tests import _state_db_fixtures
+
+db = _state_db_fixtures.file_db
+
 
 _SCHEMA_PATH = (
     Path(__file__).resolve().parents[4] / "lionhub" / "src" / "lionhub" / "state" / "schema.sql"
@@ -61,14 +65,6 @@ def _wait_clock_past(ts: float) -> None:
 
 
 # Fixtures / helpers
-
-
-@pytest_asyncio.fixture
-async def db(tmp_path):
-    state = StateDB(tmp_path / "state.db")
-    await state.open()
-    yield state
-    await state.close()
 
 
 @pytest_asyncio.fixture(params=["sqlite", "postgresql"], loop_scope="function")

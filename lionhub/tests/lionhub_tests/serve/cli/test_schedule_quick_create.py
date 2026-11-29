@@ -8,7 +8,6 @@ surfaces, and additive compatibility with the legacy flat create form."""
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 
 import pytest
 
@@ -16,29 +15,10 @@ pytest.importorskip("croniter", reason="studio extra not installed")
 
 from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
 from lionhub.state.db import StateDB
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
-
-
-@pytest.fixture
-def agent_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A minimal .lionagi/agents/reviewer.md discoverable via cwd, and cwd
-    itself carrying no project markers (git/config.toml) so quick-create
-    project auto-detection resolves to None -- see test_schedule_declaration.py
-    for the identical rationale on pinning _find_lionagi_dirs directly."""
-    import lionhub.orchestration.spawn as providers_mod
-
-    agents_dir = tmp_path / ".lionagi" / "agents"
-    agents_dir.mkdir(parents=True)
-    (agents_dir / "reviewer.md").write_text("---\nmodel: anthropic/claude-sonnet-5\n---\nBody.\n")
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(providers_mod, "_find_lionagi_dirs", lambda cwd=None: [agents_dir.parent])
-    return tmp_path
+from lionhub_tests.orchestration.schedule._test_support_schedule_export import (
+    agent_profile as agent_profile,
+)
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 
 def _run(kind: str, argv: list[str]) -> int:
