@@ -68,6 +68,8 @@ from lionhub.orchestration.mcp_config import (
     McpConfigError,
     McpResolution,
     _format_recorded_mcp_path,
+    _valid_recorded_mcp_origin,
+    _valid_recorded_mcp_path,
     explicit_mcp_config_path,
     resolve_spawn_mcp_servers,
 )
@@ -2355,19 +2357,20 @@ async def _run_agent(
             if isinstance(recorded_launch, dict):
                 origin = recorded_launch.get("mcp_config_origin")
                 if origin is not None and (
-                    origin not in ("submit_snapshot", "explicit")
-                    or not isinstance(recorded_launch.get("mcp_config"), str)
-                    or not recorded_launch["mcp_config"].strip()
-                    or not os.path.isabs(recorded_launch["mcp_config"])
+                    not _valid_recorded_mcp_origin(
+                        origin,
+                        recorded_launch.get("mcp_config"),
+                        recorded_launch.get("no_mcp_config"),
+                    )
                     or not isinstance(recorded_launch.get("launch_dir"), str)
                     or not recorded_launch["launch_dir"].strip()
-                    or recorded_launch.get("no_mcp_config") is not False
                 ):
                     raise McpConfigError("this branch has an invalid recorded MCP snapshot origin")
                 if _MCP_CONFIG_NAMED_KEY in recorded_launch and (
                     origin != "explicit"
-                    or not isinstance(recorded_launch[_MCP_CONFIG_NAMED_KEY], str)
-                    or not os.path.isabs(recorded_launch[_MCP_CONFIG_NAMED_KEY])
+                    or not _valid_recorded_mcp_path(
+                        recorded_launch[_MCP_CONFIG_NAMED_KEY], os.path.isabs
+                    )
                 ):
                     raise McpConfigError(
                         "this branch has an invalid record of the MCP config it was named; "

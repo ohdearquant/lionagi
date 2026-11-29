@@ -4202,29 +4202,28 @@ async def _resume_flow(
     # as authorizations or provenance claims in the checkpoint itself.
     config.pop("reject_legacy_mcp_snapshot", None)
     config.pop("mcp_launch_dir_unrecorded", None)
-    from lionhub.orchestration.mcp_config import LegacyMcpReplayError, _format_recorded_mcp_path
+    from lionhub.orchestration.mcp_config import (
+        LegacyMcpReplayError,
+        _format_recorded_mcp_path,
+        _valid_recorded_mcp_origin,
+        _valid_recorded_mcp_path,
+    )
+
+    def absolute(path: str) -> bool:
+        return Path(path).is_absolute()
 
     origin = config.get("mcp_config_origin")
     snapshot = config.get("mcp_submit_snapshot")
     launch_dir = config.get("mcp_launch_dir")
     if "no_mcp_config" in config and not isinstance(config["no_mcp_config"], bool):
         raise FlowResumeError("The recorded MCP choice is invalid; start a fresh run.")
-    if launch_dir is not None and (
-        not isinstance(launch_dir, str)
-        or not launch_dir.strip()
-        or not Path(launch_dir).is_absolute()
-    ):
+    if launch_dir is not None and not _valid_recorded_mcp_path(launch_dir, absolute):
         raise FlowResumeError("The recorded MCP launch directory is invalid; start a fresh run.")
     if "mcp_config_named" in config:
         # A checkpoint that names the config it was given points at the run directory's copy
         # of that set; the named path is provenance and is never read (ADR-0041 Amendment 8).
         named = config["mcp_config_named"]
-        if (
-            origin != "explicit"
-            or not isinstance(named, str)
-            or not named.strip()
-            or not Path(named).is_absolute()
-        ):
+        if origin != "explicit" or not _valid_recorded_mcp_path(named, absolute):
             raise FlowResumeError(
                 "The checkpoint has an invalid record of the MCP config it was named; "
                 "start a fresh run."
@@ -4238,23 +4237,12 @@ async def _resume_flow(
             )
     if origin is not None or snapshot is not None:
         named_config = config.get("mcp_config")
-        valid_explicit = (
-            origin == "explicit"
-            and snapshot is None
-            and isinstance(named_config, str)
-            and bool(named_config.strip())
-            and Path(named_config).is_absolute()
-            and config.get("no_mcp_config") is False
+        chosen, other = (
+            (snapshot, named_config) if origin == "submit_snapshot" else (named_config, snapshot)
         )
-        valid_snapshot = (
-            origin == "submit_snapshot"
-            and isinstance(snapshot, str)
-            and bool(snapshot.strip())
-            and Path(snapshot).is_absolute()
-            and named_config is None
-            and config.get("no_mcp_config") is False
-        )
-        if not (valid_explicit or valid_snapshot):
+        if not _valid_recorded_mcp_origin(
+            origin, chosen, config.get("no_mcp_config"), other_path=other, is_absolute=absolute
+        ):
             raise FlowResumeError(
                 "Checkpoint has an invalid MCP config origin for recorded file "
                 f"{_format_recorded_mcp_path(snapshot)}; start a fresh run."
