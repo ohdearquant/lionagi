@@ -67,6 +67,37 @@ async def _wait_admission_released(db, consumer, event_id):
         await asyncio.sleep(0)
 
 
+def test_deadline_before_delivery_marks_no_attempt():
+    state = kernel._AttemptState()
+    assert state.failure(timed_out=True) == kernel.AttemptResult("failed")
+
+
+def test_deadline_after_delivery_starts_marks_the_attempt():
+    state = kernel._AttemptState()
+    state.advance()
+    assert state.failure(timed_out=True) == kernel.AttemptResult("failed", attempted=True)
+
+
+@pytest.mark.parametrize("outcome", [DeliveryOutcome.SUCCESS, DeliveryOutcome.NOT_APPLICABLE])
+def test_deadline_waiting_for_ack_preserves_the_observed_outcome(outcome):
+    state = kernel._AttemptState()
+    state.advance()
+    assert state.advance(outcome)
+    assert state.failure(timed_out=True) == kernel.AttemptResult("uncertain", outcome, True)
+    assert state.failure(timed_out=False) == kernel.AttemptResult("failed", attempted=True)
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [DeliveryOutcome.FAILURE, DeliveryOutcome.NO_SESSION, DeliveryOutcome.AMBIGUOUS_PROJECT],
+)
+def test_strict_outcome_that_does_not_ack_keeps_a_failed_attempt(outcome):
+    state = kernel._AttemptState()
+    state.advance()
+    assert not state.advance(outcome)
+    assert state.failure(timed_out=True) == kernel.AttemptResult("failed", attempted=True)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("commits", [False, True], ids=["failure-before-commit", "late-commit"])
 @pytest.mark.parametrize("origin", ["timeout", "direct-cancel"])
