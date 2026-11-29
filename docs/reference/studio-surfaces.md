@@ -146,8 +146,9 @@ When all IDs on a page exceed that bound, the page has no next cursor and includ
 request-line limits on encoded IDs and cursors.
 Unregistered kinds and unreadable options remain listed as unavailable; their stored data is not
 rewritten. The descriptor's model and budget constraints describe preset/Studio admission only.
-Workflow engine-node overrides follow their existing validation path and are not governed by this
-descriptor.
+Workflow compilation checks each engine node's effective options against its registered kind.
+Node options override the stored preset before the compiler checks allowed keys, required keys
+and option values. A refusal identifies the workflow node.
 
 Preset creation and updates accept only registered kinds and options consumed by the selected
 kind. `PUT /api/engine-defs/{id}` uses field presence: omitted fields stay unchanged; null clears
@@ -158,7 +159,9 @@ unless the same request supplies a replacement.
 Unrelated edits with an unchanged kind preserve legacy options exactly, including unreadable
 or unused values. Presets with an unavailable kind remain read-only. Concurrent updates validate
 and write the same current row atomically; direct StateDB writers are internal and unvalidated.
-These write rules do not tighten legacy CLI or workflow execution.
+Legacy CLI launches continue to accept their existing options. The catalog can list a recognized
+option under `unused_option_keys` when it belongs to another kind. A workflow referencing that
+preset needs options supported by its selected kind.
 
 ## Teams
 

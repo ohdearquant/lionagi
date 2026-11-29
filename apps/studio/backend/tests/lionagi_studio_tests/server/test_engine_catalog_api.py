@@ -136,11 +136,6 @@ def test_required_option_detection_uses_registry_metadata(monkeypatch):
         "test_cmd": {"type": "string", "required": False},
     }
     monkeypatch.setitem(engine_defs.KIND_META, "research", meta)
-    monkeypatch.setattr(
-        engine_defs,
-        "_ALLOWED_OPTIONS_KEYS",
-        engine_defs._ALLOWED_OPTIONS_KEYS | {"future_input", "another_input"},
-    )
     empty = engine_defs._catalog_annotate_row({"kind": "research", "options": "{}"})
     assert empty["reasons"] == ["required_option_missing"]
     assert empty["missing_option_keys"] == ["another_input", "future_input"]

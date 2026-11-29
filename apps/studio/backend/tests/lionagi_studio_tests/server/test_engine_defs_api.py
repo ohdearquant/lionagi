@@ -13,12 +13,27 @@ import pytest
 from sqlalchemy import text
 
 import lionhub.state.db as state_db_mod
+from lionagi_studio.services.engine_defs import get_engine_def
+from lionagi_studio.services.workflow_compile import WorkflowCompileError, compile_workflow_def
 
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 
 
 def _rid() -> str:
     return uuid.uuid4().hex[:12]
+
+
+async def _compiled_options(def_id, **config):
+    graph, ids = await compile_workflow_def(
+        {
+            "nodes": [
+                {"id": "node", "kind": "engine", "config": {"engine_def_id": def_id, **config}}
+            ],
+            "edges": [],
+        },
+        resolve_engine_def=get_engine_def,
+    )
+    return graph.internal_nodes[ids["node"]].parameters["engine_options"]
 
 
 async def _seed_engine_def(
@@ -728,15 +743,38 @@ async def test_kind_transition_refuses_retained_trailing_newline_option_values(
 
 
 @pytest.mark.parametrize(("kind", "key", "value"), _TRAILING_NEWLINE_OPTION_CASES)
-def test_legacy_option_validation_accepts_trailing_newline_values(kind, key, value):
-    from lionagi_studio.services.engine_defs import _validate_options
+async def test_catalog_can_list_legacy_newline_values_while_compile_refuses_them(
+    patched_svc, kind, key, value
+):
+    svc, db_path = patched_svc
+    def_id = await _seed_engine_def(db_path, kind=kind, options={key: value})
+    before = await _raw_engine_row(db_path, def_id)
+    assert svc._catalog_annotate_row(await get_engine_def(def_id))["options"] == {key: value}
+    with pytest.raises(WorkflowCompileError, match=key) as error:
+        await _compiled_options(def_id)
+    assert error.value.node_id == "node"
+    assert value.strip() not in str(error.value)
+    assert await _raw_engine_row(db_path, def_id) == before
 
-    _validate_options({key: value})
+
+@pytest.mark.parametrize("raw", ["{", "[]", "false", '""'])
+async def test_unreadable_preset_stays_visible_and_cannot_compile(patched_app, raw):
+    _, db_path, client = patched_app
+    def_id = await _seed_engine_def(db_path)
+    await _replace_raw_options(db_path, def_id, raw)
+    before = await _raw_engine_row(db_path, def_id)
+    async with client as ac:
+        rows = (await ac.get("/api/engine-catalog/presets")).json()["items"]
+    assert [(row["id"], row["availability"]) for row in rows] == [(def_id, "unavailable")]
+    with pytest.raises(WorkflowCompileError, match="options") as error:
+        await _compiled_options(def_id)
+    assert error.value.node_id == "node"
+    assert await _raw_engine_row(db_path, def_id) == before
 
 
 @pytest.mark.parametrize(("kind", "options", "bad_key"), _OPTION_CASES)
-async def test_create_consumes_only_the_selected_kind_options(patched_app, kind, options, bad_key):
-    _, _, client = patched_app
+async def test_create_and_compile_admit_the_same_options(patched_app, kind, options, bad_key):
+    _, db_path, client = patched_app
     async with client as ac:
         response = await ac.post(
             "/api/engine-defs/", json={"name": "option-contract", "kind": kind, "options": options}
@@ -747,9 +785,17 @@ async def test_create_consumes_only_the_selected_kind_options(patched_app, kind,
             assert "OPTION_VALUE_SENTINEL" not in response.text
             rows = await ac.get("/api/engine-defs/")
             assert rows.json() == []
+            def_id = await _seed_engine_def(db_path, kind=kind, options=options)
+            before = await _raw_engine_row(db_path, def_id)
+            with pytest.raises(WorkflowCompileError, match=bad_key) as error:
+                await _compiled_options(def_id)
+            assert error.value.node_id == "node"
+            assert await _raw_engine_row(db_path, def_id) == before
         else:
-            stored = await ac.get(f"/api/engine-defs/{response.json()['id']}")
+            def_id = response.json()["id"]
+            stored = await ac.get(f"/api/engine-defs/{def_id}")
             assert stored.json()["options"] == options
+            assert await _compiled_options(def_id) == options
 
 
 @pytest.mark.parametrize(("kind", "options", "bad_key"), _OPTION_CASES)
@@ -884,6 +930,7 @@ async def test_create_and_kind_update_follow_registry_addition_and_removal(
                 assert created.status_code == 201, created.text
                 updated = await ac.put(f"/api/engine-defs/{def_id}", json={"kind": "new-kind"})
                 assert updated.status_code == 200, updated.text
+                assert await _compiled_options(def_id) == {}
                 scoped.delitem(registry.KIND_META, "research")
                 rejected_create = await ac.post(
                     "/api/engine-defs/", json={"name": "removed-kind", "kind": "research"}
@@ -901,11 +948,8 @@ async def test_create_and_kind_update_follow_registry_addition_and_removal(
         registry.KIND_META.update(original)
 
 
-async def test_write_options_follow_registry_option_addition_without_changing_legacy_wrapper(
-    patched_app, monkeypatch
-):
+async def test_write_and_compile_follow_registry_option_addition(patched_app, monkeypatch):
     import lionhub.orchestration.engine_definitions as registry
-    from lionagi_studio.services.engine_defs import _validate_options
 
     meta = dict(registry.KIND_META["hypothesis"])
     meta["preset_options"] = {
@@ -913,8 +957,6 @@ async def test_write_options_follow_registry_option_addition_without_changing_le
         "new_option": {"type": "string", "required": False},
     }
     monkeypatch.setitem(registry.KIND_META, "hypothesis", meta)
-    with pytest.raises(ValueError, match="disallowed keys"):
-        _validate_options({"new_option": "value"})
     _, _, client = patched_app
     async with client as ac:
         created = await ac.post(
@@ -929,6 +971,10 @@ async def test_write_options_follow_registry_option_addition_without_changing_le
         assert changed.status_code == 200, changed.text
         stored = await ac.get(f"/api/engine-defs/{def_id}")
         assert stored.json()["options"] == {"new_option": "second"}
+        assert await _compiled_options(def_id) == {"new_option": "second"}
+        assert await _compiled_options(def_id, options={"new_option": "override"}) == {
+            "new_option": "override"
+        }
         before_invalid = await _raw_engine_row(patched_app[1], def_id)
         invalid = await ac.put(
             f"/api/engine-defs/{def_id}", json={"options": {"new_option": "--flag"}}
@@ -937,11 +983,8 @@ async def test_write_options_follow_registry_option_addition_without_changing_le
     assert await _raw_engine_row(patched_app[1], def_id) == before_invalid
 
 
-async def test_write_required_flags_follow_registry_without_changing_legacy_wrapper(
-    patched_app, monkeypatch
-):
+async def test_write_and_compile_follow_registry_required_flags(patched_app, monkeypatch):
     import lionhub.orchestration.engine_definitions as registry
-    from lionagi_studio.services.engine_defs import _validate_kind_options
 
     meta = dict(registry.KIND_META["coding"])
     meta["preset_options"] = {
@@ -949,8 +992,6 @@ async def test_write_required_flags_follow_registry_without_changing_legacy_wrap
         "test_cmd": {"type": "string", "required": False},
     }
     monkeypatch.setitem(registry.KIND_META, "coding", meta)
-    with pytest.raises(ValueError, match="test_cmd"):
-        _validate_kind_options("coding", {})
     _, _, client = patched_app
     async with client as ac:
         created = await ac.post(
@@ -960,6 +1001,7 @@ async def test_write_required_flags_follow_registry_without_changing_legacy_wrap
         def_id = created.json()["id"]
         changed = await ac.put(f"/api/engine-defs/{def_id}", json={"options": {}})
     assert changed.status_code == 200, changed.text
+    assert await _compiled_options(def_id) == {}
 
 
 @pytest.mark.parametrize(("supplied", "expected"), [(True, 1), ("3", 3), (1.0, 1)])
@@ -983,14 +1025,14 @@ async def test_http_budget_coercion_remains_compatible_on_create_and_update(
     assert fresh.json()[field] == expected
 
 
-def test_legacy_option_validation_does_not_repr_an_accepted_string():
-    from lionagi_studio.services.engine_defs import _validate_options
+def test_option_validation_does_not_repr_an_accepted_string():
+    from lionagi_studio.services.engine_defs import _validate_preset_options
 
     class AcceptedString(str):
         def __repr__(self):
             raise AssertionError("an accepted option does not need a representation")
 
-    _validate_options({"test_cmd": AcceptedString("pytest tests")})
+    _validate_preset_options("coding", {"test_cmd": AcceptedString("pytest tests")})
 
 
 async def test_empty_update_preserves_legacy_numeric_options_without_decoding(
