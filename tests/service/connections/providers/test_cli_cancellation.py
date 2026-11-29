@@ -745,46 +745,32 @@ class TestStderrDeadlockPrevention:
 
     @pytest.mark.asyncio
     async def test_gemini_large_stderr_does_not_deadlock(self, tmp_path):
-        import asyncio
-
         from lionhub.providers.google.gemini_code import (
             GeminiCodeRequest,
             _ndjson_from_cli,
         )
 
         request = GeminiCodeRequest(prompt="test")
-        large_stderr = b"E: " + b"x" * 65536  # 64 KB — fills a typical pipe buffer
-
-        mock_proc = MagicMock()
-        mock_proc.pid = 9003
-        mock_proc.returncode = None
-        mock_proc.stdout = MagicMock()
-        # stdout returns empty immediately (no JSON output)
-        mock_proc.stdout.read = AsyncMock(return_value=b"")
-        mock_proc.stderr = MagicMock()
-        stderr_reads = [large_stderr, b""]
-        stderr_idx = 0
-
-        async def fake_stderr_read(n):
-            nonlocal stderr_idx
-            val = stderr_reads[min(stderr_idx, len(stderr_reads) - 1)]
-            stderr_idx += 1
-            return val
-
-        mock_proc.stderr.read = fake_stderr_read
+        mock_proc = _make_mock_proc(pid=9003)
+        # The stream exceeds 64 KiB and returns ordinary diagnostic lines in bounded reads.
+        mock_proc.stderr = asyncio.StreamReader()
+        mock_proc.stderr.feed_data(b"E: xxxxxxxxxxxxxxxx\n" * 4096)
+        mock_proc.stderr.feed_eof()
+        group_signals = []
 
         async def wait_for_exit():
             mock_proc.returncode = 1
             return 1
 
-        mock_proc.wait = AsyncMock(side_effect=wait_for_exit)  # non-zero exit to test error path
-        mock_proc.terminate = MagicMock()
-        mock_proc.kill = MagicMock()
+        mock_proc.wait = AsyncMock(side_effect=wait_for_exit)
 
         with (
             patch("lionhub.providers.google.gemini_code.AGY_CLI", cli_executable(tmp_path, "agy")),
             patch("asyncio.create_subprocess_exec", new_callable=AsyncMock) as mock_exec,
-            patch("lionagi.ln._proc.os.killpg"),
+            patch(
+                "lionagi.ln._proc.os.killpg",
+                side_effect=_exited_group_probe(mock_proc, group_signals),
+            ),
         ):
             mock_exec.return_value = mock_proc
 
@@ -797,6 +783,7 @@ class TestStderrDeadlockPrevention:
         assert "x" * 10 in str(exc_info.value), (
             "Stderr content was not captured in the error — concurrent drain may be broken"
         )
+        assert group_signals == []
 
     @pytest.mark.asyncio
     async def test_pi_large_stderr_does_not_deadlock(self, tmp_path):
