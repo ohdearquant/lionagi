@@ -208,6 +208,22 @@ NO_CURSOR_CLAIM = NoCursorClaim()
 # layers that forward it can tell a cursor value from a missing claim.
 CursorClaim = float | str | None | NoCursorClaim
 
+
+_GITHUB_POLL_TARGET_FIELDS = ("trigger_type", "github_repo", "github_filter", "github_cursor")
+
+
+def _github_poll_target(schedule: Mapping[str, Any]) -> dict[str, Any]:
+    """The event source a stored schedule or a queued batch belongs to."""
+    target = {key: schedule.get(key) for key in _GITHUB_POLL_TARGET_FIELDS}
+    event_filter = target["github_filter"]
+    if isinstance(event_filter, dict):
+        # The page limit bounds the search; changing it preserves which events match.
+        target["github_filter"] = {
+            k: v for k, v in event_filter.items() if k != "merged_page_limit"
+        }
+    return target
+
+
 # Shape and write guarantees of the schema. Creation and migration stamp the version only
 # after the required changes are ready.
 SCHEMA_VERSION = "7"
@@ -5896,42 +5912,24 @@ class StateDB:
         self, conn: AsyncConnection, schedule_id: str, fields: dict[str, Any], **claims: Any
     ):
         """Build an update against its locked target; engine cursor progress is runtime state."""
-        target_fields = {"trigger_type", "github_repo", "github_filter", "github_cursor"}
+        target_fields = fields.keys() & _GITHUB_POLL_TARGET_FIELDS
         if claims.get("guard_cursor_forward"):
-            target_fields.remove("github_cursor")
+            target_fields.discard("github_cursor")
         changed = False
-        if target_fields & fields.keys():
+        if target_fields:
             # Match the lifecycle adapter's transaction-lock-before-row-lock order on PostgreSQL.
             # SQLite's BEGIN IMMEDIATE has already serialized writers in this transaction.
             adapter = self._lifecycle_service().schedule_adapter
             await adapter._lock_id(conn, schedule_id)
-            sql = (
-                "SELECT trigger_type, github_repo, github_filter, github_cursor "
-                "FROM schedules WHERE id = :id"
-            )
+            columns = ", ".join(_GITHUB_POLL_TARGET_FIELDS)
+            sql = f"SELECT {columns} FROM schedules WHERE id = :id"  # noqa: S608
             if self.dialect != "sqlite":
                 sql += " FOR UPDATE"
             result = (await conn.execute(text(sql), {"id": schedule_id})).mappings().first()
             if result is not None:
                 before = self._row_to_dict(result)
-                after = {**before, **{key: fields[key] for key in target_fields & fields.keys()}}
-
-                def target(row):
-                    github_filter = row.get("github_filter")
-                    if isinstance(github_filter, dict):
-                        github_filter = {
-                            key: value
-                            for key, value in github_filter.items()
-                            if key != "merged_page_limit"
-                        }
-                    return (
-                        row.get("trigger_type"),
-                        row.get("github_repo"),
-                        github_filter,
-                        row.get("github_cursor"),
-                    )
-
-                changed = target(before) != target(after)
+                after = {**before, **{key: fields[key] for key in target_fields}}
+                changed = _github_poll_target(before) != _github_poll_target(after)
         return self._build_update_schedule_stmt(
             schedule_id, fields, reset_github_poll_target=changed, **claims
         )
