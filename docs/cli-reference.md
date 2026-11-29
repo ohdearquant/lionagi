@@ -514,6 +514,13 @@ Bare names resolve project-local `.lionagi/playbooks/` first, then user-global
 `~/.lionagi/playbooks/`, then active trusted plugins. Use `<plugin>/<name>` to
 select a plugin playbook explicitly.
 
+A project-local playbook that hides a user-global one of the same name still
+wins, with a warning naming both files. `global/<name>` runs the user-global
+file instead. The run's session record keeps the file that ran
+(`playbook_path`) and, when it hid one, the global file (`playbook_shadowed`)
+in its node metadata, for `li play` and `play.submit` alike. An active plugin
+named `global` that declares `<name>` keeps the `global/<name>` token.
+
 ### Playbook YAML shape
 
 ```yaml
@@ -1204,11 +1211,9 @@ result of the submitted work, because attributing an environment fault to the
 submitted work is the misattribution the code exists to prevent.
 
 For `--machine` before the first `--`, the CLI makes a best-effort attempt to emit an
-`unavailable` envelope on exit 78. If the write fails, exit 78 still reports the
-environment fault. Stdout then holds nothing, a complete `unavailable` envelope
-when only the trailing newline was lost, or bytes that do not parse when the write
-stopped earlier. Consumers that inspect stdout on exit 78 should accept all three
-cases and ignore stdout that does not parse. Without machine mode, stdout stays empty on exit 78.
+`unavailable` envelope on exit 78. What stdout can hold on exit 78, in either mode, and
+what a consumer accepts there are stated in
+[ADR-0106 D8](adr/ADR-0106-lion-machine-result-contract-v1.md#d8-a-valid-envelope-is-authoritative-the-exit-status-answers-at-the-transport-level).
 
 The full contract, including how `status`, `terminal` and `outcome` divide the
 question of whether a run is over, is in

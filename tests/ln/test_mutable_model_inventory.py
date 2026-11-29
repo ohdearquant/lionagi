@@ -320,7 +320,7 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "Subscript(value=Name(id='Protocol', ctx=Load()), slice=Name(id='T', ctx=Load()), ctx=Load())",
     ): "``Protocol[T]``, a protocol parameterized by a type",
     (
-        "lionagi.adapters.async_postgres_adapter",
+        "lionhub.integrations.postgres_adapter",
         "create_lionagi_async_postgres_adapter.<locals>.LionAGIAsyncPostgresAdapter",
         "class-base-subscript",
         "Subscript(value=Name(id='AsyncPostgresAdapter', ctx=Load()), slice=Name(id='T', ctx=Load()), ctx=Load())",
@@ -3269,7 +3269,6 @@ class Known(IdentityMixin, HashableModel): pass
         "try:\n    pass\nexcept ImportError:\n    pass\nelse:\n    {}",
         pytest.param(
             "try:\n    pass\nexcept* ImportError:\n    {}",
-            marks=pytest.mark.skipif(sys.version_info < (3, 11), reason="except* is 3.11 syntax"),
             id="except-star",
         ),
         "async def make():\n    async with context:\n        {}",

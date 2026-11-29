@@ -8,7 +8,13 @@ from datetime import date
 import pytest
 import yaml
 
-from lionhub.orchestration.frontmatter import parse_frontmatter, parse_frontmatter_strict
+from lionhub.orchestration.frontmatter import (
+    _FM_OPENER,
+    _FM_SPLIT,
+    _frontmatter_parts,
+    parse_frontmatter,
+    parse_frontmatter_strict,
+)
 
 VALID = "---\nname: x\ndescription: y\n---\nBody.\n"
 BROKEN = "---\nname: [unterminated\n---\nBody.\n"
@@ -84,7 +90,8 @@ def test_frontmatter_readers_keep_leading_whitespace_semantics(prefix, newline):
     ],
 )
 def test_frontmatter_readers_preserve_plain_body(document):
-    expected = ({}, document.strip())
+    # A leading BOM is dropped from the returned body whether or not a block follows it.
+    expected = ({}, document.removeprefix("\ufeff").strip())
     assert parse_frontmatter(document) == expected
     assert parse_frontmatter_strict(document) == expected
 
@@ -93,6 +100,12 @@ def test_frontmatter_readers_preserve_plain_body(document):
     params=[
         pytest.param("---x\nname: example\n---\nBody.\n", id="suffixed-opener"),
         pytest.param("--- heading\n---\nBody.\n", id="decorative-opener"),
+        pytest.param("--- # agent\nname: example\n---\nBody.\n", id="commented-opener"),
+        pytest.param("---\u200b\nname: example\n---\nBody.\n", id="zero-width-opener"),
+        pytest.param(
+            "--- # agent\nintro\n---\nname: example\n---\nBody.\n", id="block-after-opener"
+        ),
+        pytest.param("--- heading\nSome\n---\nBody\n---\nMore.\n", id="two-bare-delimiters"),
     ]
 )
 def malformed_opener(request):
@@ -100,11 +113,13 @@ def malformed_opener(request):
 
 
 def test_tolerant_reader_keeps_malformed_opener_body(prefix, malformed_opener):
+    """A first line that starts with --- but is not a bare --- opens no block, so no later
+    block is read as settings and the whole text comes back as the body."""
     assert parse_frontmatter(prefix + malformed_opener) == ({}, malformed_opener.strip())
 
 
 def test_strict_reader_rejects_malformed_opener(prefix, malformed_opener):
-    with pytest.raises(yaml.YAMLError, match="no matching closing delimiter"):
+    with pytest.raises(yaml.YAMLError, match="opening line must be a bare ---"):
         parse_frontmatter_strict(prefix + malformed_opener)
 
 
@@ -138,3 +153,24 @@ def test_parse_frontmatter_strict_raises_on_null_frontmatter(prefix):
     that then reads as successfully-parsed, empty frontmatter."""
     with pytest.raises(yaml.YAMLError):
         parse_frontmatter_strict(prefix + NULL_FRONTMATTER)
+
+
+def test_the_delimiter_pattern_is_the_opener_alone_on_its_line():
+    assert _FM_SPLIT.fullmatch(_FM_OPENER)
+    assert _FM_SPLIT.fullmatch(_FM_OPENER + "  ")
+    assert _FM_SPLIT.fullmatch(_FM_OPENER + " # agent") is None
+    assert _FM_SPLIT.fullmatch(_FM_OPENER + "-") is None
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("---\nname: x\n---\nBody.", ["", "\nname: x\n", "\nBody."]),
+        ("---\nname: x", ["", "\nname: x"]),
+        ("--- # agent\nname: x\n---\nBody.", None),
+        ("Body.\n---\nname: x\n---", None),
+    ],
+    ids=["closed", "unclosed", "not-a-bare-opener", "no-opener"],
+)
+def test_frontmatter_parts_splits_only_after_a_bare_opener(text, expected):
+    assert _frontmatter_parts(text) == expected

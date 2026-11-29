@@ -1617,6 +1617,24 @@ def _token_depth(tokens: list[Any]) -> int:
     return deepest
 
 
+def _malformed_opener_span(text: str) -> str | None:
+    """The text a first line that starts with ``---`` but is not a bare ``---`` leaves unread.
+
+    The frontmatter readers take no settings from such a file. The span runs from after the
+    three dashes up to the second bare ``---`` line, so it holds both the block that line
+    seems to open and the block after the first bare ``---``; with fewer than two bare
+    ``---`` lines it runs to the end. ``None`` when the file does not open that way.
+    """
+    from lionhub.orchestration.frontmatter import _FM_SPLIT
+
+    if not text.startswith("---") or _FM_SPLIT.match(text) is not None:
+        return None
+    delimiters = _FM_SPLIT.finditer(text)
+    next(delimiters, None)
+    second = next(delimiters, None)
+    return text[3 : len(text) if second is None else second.start()]
+
+
 def _check_profile_mcp_frontmatter(name: str, text: str) -> None:
     """Refuse an unreadable or ambiguous MCP declaration without changing other settings."""
     if not text.startswith("---"):
@@ -1666,15 +1684,21 @@ def _check_profile_mcp_frontmatter(name: str, text: str) -> None:
                 expecting_key = False
         return False
 
+    malformed = _malformed_opener_span(text)
     parts = _FM_SPLIT.split(text.strip(), maxsplit=2)
-    if len(parts) < 3:
-        block = text[3:]
+    if malformed is not None or len(parts) < 3:
+        block = text[3:] if malformed is None else malformed
         try:
             _load_frontmatter_yaml(block)
         except (yaml.YAMLError, RecursionError):
             sensitive = unreadable_yaml_has_sensitive_text(block)
         else:
             sensitive = readable_yaml_has_mcp_key(block)
+        if sensitive and malformed is not None:
+            raise ConfigurationError(
+                f"agent profile {name!r}: frontmatter with mcp text or a backslash opens "
+                "with a line that is not a bare ---; put --- alone on the first line"
+            )
         if sensitive:
             raise ConfigurationError(
                 f"agent profile {name!r}: frontmatter with mcp text or a backslash has no "
@@ -2026,7 +2050,7 @@ def _check_readable_profile_settings(
     name: str, text: str, frontmatter: dict[str, Any], *, line_offset: int
 ) -> str:
     """Check the leading declaration names and the body, returning the leading source."""
-    from lionhub.orchestration.frontmatter import _FM_SPLIT
+    from lionhub.orchestration.frontmatter import _FM_SPLIT, _with_unescaped_scalars
 
     text = text.strip()
     delimiters = _FM_SPLIT.finditer(text)
@@ -2042,7 +2066,7 @@ def _check_readable_profile_settings(
     for opening_line, block in _profile_body_blocks(
         name, text[closing.end() :].splitlines(), line_offset=body_line_offset
     ):
-        if _DENY_READ_KEY_LINE.search(block):
+        if _DENY_READ_KEY_LINE.search(_with_unescaped_scalars(block)):
             # Read as prompt text, a deny_read here would deny nothing.
             raise ConfigurationError(
                 f"agent profile {name!r}: the --- block on line "
@@ -2069,17 +2093,26 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
     worker, so keep it when a readable mapping sets it or an unreadable block has
     a top-level line declaring it. Empty blocks have no settings to lose. A block
     after prompt text that declares containment or tool settings raises with its opening line.
+    After a first line that starts with ``---`` but is not a bare ``---``, the text through
+    the second bare ``---`` is the unreadable block.
     """
     import yaml
 
     from lionhub.orchestration.console import warn
-    from lionhub.orchestration.frontmatter import _FM_SPLIT, parse_frontmatter_strict
+    from lionhub.orchestration.frontmatter import (
+        _FM_SPLIT,
+        _with_unescaped_scalars,
+        parse_frontmatter_strict,
+    )
 
+    # Every check below that reads unread text by spelling also reads it with its
+    # double-quoted scalars unescaped, so a key such as "\x74ools" is found.
     def containment_settings(block: str, document: Any) -> dict[str, Any]:
         if isinstance(document, dict):
             settings = dict.fromkeys((key for key in _CONTAINMENT_KEYS if key in document), True)
             light = document.get("workload") == "light"
         else:
+            block = _with_unescaped_scalars(block)
             settings = dict.fromkeys((key for key in _CONTAINMENT_KEYS if key in block), True)
             light = _LIGHT_WORKLOAD_LINE.search(block) is not None
         if light:
@@ -2093,6 +2126,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         value refuses: its settings cannot be read. A span after prompt text may be ordinary
         markdown, so there only a line that sets a tool field as a key refuses.
         """
+        block = _with_unescaped_scalars(block)
         if _TOOL_KEY_LINE.search(block) if key_lines_only else "tools" in block:
             raise ConfigurationError(
                 f"agent profile {name!r}: tool settings could not be read; "
@@ -2106,6 +2140,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         the file refuses on any mention, and a span after prompt text on a line that sets it
         as a key.
         """
+        block = _with_unescaped_scalars(block)
         if _DENY_READ_KEY_LINE.search(block) if key_lines_only else "deny_read" in block:
             raise ConfigurationError(
                 f"agent profile {name!r}: deny_read could not be read, and the child would "
@@ -2122,7 +2157,8 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
 
     def refuse_misplaced_mcp(block: str, reads: bool, document: Any, line: int) -> None:
         if (reads and isinstance(document, dict) and "mcp" in document) or (
-            not reads and re.search(r"^[ \t]*[\"']?mcp[\"']?[ \t]*:", block, re.M)
+            not reads
+            and re.search(r"^[ \t]*[\"']?mcp[\"']?[ \t]*:", _with_unescaped_scalars(block), re.M)
         ):
             raise ConfigurationError(
                 f"agent profile {name!r}: the --- block on line {line} follows prompt text "
@@ -2132,7 +2168,10 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
     def refuse_misplaced_settings(block: str, opening: int) -> None:
         reads, document = _read_profile_settings(block)
         refuse_misplaced_mcp(block, reads, document, opening + 1)
-        declared = set(_FLAG_KEY_LINE.findall(block)) | set(_DENY_READ_KEY_LINE.findall(block))
+        unescaped = _with_unescaped_scalars(block)
+        declared = set(_FLAG_KEY_LINE.findall(unescaped)) | set(
+            _DENY_READ_KEY_LINE.findall(unescaped)
+        )
         refuse_misplaced_tools(block, reads, document, opening)
         if not reads or isinstance(document, dict):
             declared.update(containment_settings(block, document))
@@ -2152,9 +2191,11 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         else:
             _check_readable_profile_settings(name, text, {}, line_offset=line_offset)
             return {}
-        parts = _FM_SPLIT.split(text, maxsplit=2)
-        # An unclosed block runs to the end, since where it was meant to end is not known.
-        block = parts[1] if len(parts) == 3 else text[3:]
+        block = _malformed_opener_span(text)
+        if block is None:
+            parts = _FM_SPLIT.split(text, maxsplit=2)
+            # An unclosed block runs to the end, since where it was meant to end is not known.
+            block = parts[1] if len(parts) == 3 else text[3:]
         reads, document = _read_profile_settings(block)
         # A block with no settings in it, empty or comments only, has none to lose.
         if reads and document is None:
@@ -2162,7 +2203,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         refuse_unread_tool_settings(block)
         refuse_unread_deny_read(block)
         settings = containment_settings(block, document)
-        if _CONTAIN_KEY in block:
+        if _CONTAIN_KEY in _with_unescaped_scalars(block):
             # Keep containment for mentions in an unclosed user-settings block.
             settings[_CONTAIN_KEY] = True
         what = f"its frontmatter does not read as YAML settings ({reason})"
