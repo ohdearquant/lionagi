@@ -19,13 +19,11 @@ import sys
 import time
 import warnings
 from copy import deepcopy
-from pathlib import Path
 
 import pytest
 
 from tests.contracts import _capture
-
-DATA_DIR = Path(__file__).parent / "data"
+from tests.contracts._snapshot import DATA_DIR, load_baseline as _load
 
 # The ONLY way a case's literal captured stdout/stderr may be committed here:
 # each entry states why that argv's output is safe (static argparse text,
@@ -71,11 +69,6 @@ def _volatile_argv_for(file_name: str) -> set[tuple[str, ...]]:
     if file_name == "machine":
         return set(_capture.MACHINE_CASES) - set(_COMMITTABLE_MACHINE_ARGV)
     return set()
-
-
-def _load(name: str):
-    with open(DATA_DIR / f"{name}.json") as f:
-        return json.load(f)
 
 
 def _sorted_json(value):
