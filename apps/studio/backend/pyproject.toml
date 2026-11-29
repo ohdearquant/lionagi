@@ -16,6 +16,8 @@ classifiers = ["Private :: Do Not Upload"]
 packages = ["src/lionagi_studio"]
 artifacts = [
     "src/lionagi_studio/py.typed",
-    "src/lionagi_studio/builtin_playbooks/*.playbook.yaml",
     "src/lionagi_studio/compatibility.json",
 ]
+
+[tool.hatch.build.targets.wheel.force-include]
+"../../../examples/playbooks" = "lionagi_studio/builtin_playbooks"
