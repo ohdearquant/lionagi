@@ -4,7 +4,7 @@ import { useLocale, useTranslations } from "use-intl";
 import Button from "@/components/ui/Button";
 import ConfirmButton from "@/components/ui/ConfirmButton";
 import SectionLabel from "@/components/ui/SectionLabel";
-import { FieldLabel, Input, TextArea, Select } from "@/components/ui/Field";
+import { FieldLabel, TextArea, Select } from "@/components/ui/Field";
 import IconButton from "@/components/ui/IconButton";
 import StatusPill from "@/components/ui/StatusPill";
 import { IconArrowUpRight, IconClose } from "@/components/ui/icons";
@@ -12,7 +12,11 @@ import { useToast } from "@/components/ui/Toast";
 import ErrorBanner from "@/components/ui/ErrorBanner";
 import { useOverlayFocus } from "@/lib/useOverlayFocus";
 import EnabledToggle from "./EnabledToggle";
-import TemplateVarChips from "./TemplateVarChips";
+import {
+  ScheduleCallbackFields,
+  ScheduleTriggerActionFields,
+  type ScheduleForm,
+} from "./ScheduleFormFields";
 import { KNOWN_RUN_STATUSES, formatDelta, formatInterval, toMs } from "./data";
 import {
   getSchedule,
@@ -42,20 +46,6 @@ function failureText(run: ScheduleRunSummary): string | null {
   return reported || run.error_detail || null;
 }
 
-type TriggerType = "cron" | "interval" | "github_poll";
-type ActionKind = "agent" | "flow" | "fanout" | "play";
-type GitHubEvent = "pr_merged" | "pr_opened" | "pr_updated" | "pr_closed";
-
-const PR_TEMPLATE_VARS = [
-  "{{pr_number}}",
-  "{{pr_title}}",
-  "{{pr_url}}",
-  "{{pr_author}}",
-  "{{pr_state}}",
-  "{{pr_merged_at}}",
-  "{{repo}}",
-];
-
 const STATUS_DOT: Record<string, string> = {
   running: "var(--status-running)",
   completed: "var(--status-success)",
@@ -64,29 +54,7 @@ const STATUS_DOT: Record<string, string> = {
   cancelled: "var(--content-muted)",
 };
 
-interface DetailForm {
-  name: string;
-  description: string;
-  trigger_type: TriggerType;
-  cron_expr: string;
-  interval_sec: string;
-  github_repo: string;
-  poll_interval_sec: string;
-  github_event: GitHubEvent;
-  github_base: string;
-  action_kind: ActionKind;
-  action_model: string;
-  action_prompt: string;
-  action_agent: string;
-  action_playbook: string;
-  action_project: string;
-  missed_fire_policy: string;
-  overlap_policy: string;
-  on_success_json: string;
-  on_fail_json: string;
-}
-
-function detailToForm(d: ScheduleDetail): DetailForm {
+function detailToForm(d: ScheduleDetail): ScheduleForm {
   return {
     name: d.name,
     description: d.description ?? "",
@@ -95,7 +63,8 @@ function detailToForm(d: ScheduleDetail): DetailForm {
     interval_sec: String(d.interval_sec ?? 3600),
     github_repo: d.github_repo ?? "",
     poll_interval_sec: String(d.poll_interval_sec ?? 300),
-    github_event: (d.github_filter?.event as GitHubEvent | undefined) ?? "pr_updated",
+    github_event:
+      (d.github_filter?.event as ScheduleForm["github_event"] | undefined) ?? "pr_updated",
     github_base: d.github_filter?.base ?? "",
     action_kind: d.action_kind,
     action_model: d.action_model ?? "",
@@ -110,11 +79,11 @@ function detailToForm(d: ScheduleDetail): DetailForm {
   };
 }
 
-function isDirty(draft: DetailForm, baseline: DetailForm): boolean {
-  return (Object.keys(draft) as Array<keyof DetailForm>).some((k) => draft[k] !== baseline[k]);
+function isDirty(draft: ScheduleForm, baseline: ScheduleForm): boolean {
+  return (Object.keys(draft) as Array<keyof ScheduleForm>).some((k) => draft[k] !== baseline[k]);
 }
 
-function buildPayload(form: DetailForm, baseline: DetailForm): Record<string, unknown> {
+function buildPayload(form: ScheduleForm, baseline: ScheduleForm): Record<string, unknown> {
   const p: Record<string, unknown> = {};
 
   if (form.name !== baseline.name) p.name = form.name.trim();
@@ -199,8 +168,8 @@ export default function ScheduleDetailModal({
   // Raw error text is not on the run list; opening a row fetches that one run.
   const [runErrorText, setRunErrorText] = useState<Record<string, string | null>>({});
 
-  const [form, setForm] = useState<DetailForm | null>(null);
-  const [baseline, setBaseline] = useState<DetailForm | null>(null);
+  const [form, setForm] = useState<ScheduleForm | null>(null);
+  const [baseline, setBaseline] = useState<ScheduleForm | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -284,7 +253,7 @@ export default function ScheduleDetailModal({
     }
   }, [showDiscardConfirmation, ownsKeyboard]);
 
-  function set(key: keyof DetailForm, value: string) {
+  function set(key: keyof ScheduleForm, value: string) {
     keepEditing();
     setForm((prev) => (prev ? { ...prev, [key]: value } : prev));
   }
@@ -508,187 +477,9 @@ export default function ScheduleDetailModal({
                 placeholder={t("descriptionPlaceholder")}
               />
 
-              {/* Trigger */}
-              <SectionLabel className="mt-1 border-t border-edge pt-3">
-                {t("sectionTrigger")}
-              </SectionLabel>
+              <ScheduleTriggerActionFields form={form} set={set} mode="detail" />
 
-              <FieldLabel label={t("triggerType")}>
-                <Select
-                  value={form.trigger_type}
-                  onChange={(e) => set("trigger_type", e.target.value as TriggerType)}
-                >
-                  <option value="cron">{t("triggerCron")}</option>
-                  <option value="interval">{t("triggerInterval")}</option>
-                  <option value="github_poll">{t("triggerGithub")}</option>
-                </Select>
-              </FieldLabel>
-
-              {form.trigger_type === "cron" && (
-                <FieldLabel label={t("cronExpr")} hint={t("cronHint")}>
-                  <Input
-                    type="text"
-                    value={form.cron_expr}
-                    onChange={(e) => set("cron_expr", e.target.value)}
-                    placeholder="0 * * * *"
-                    mono
-                  />
-                </FieldLabel>
-              )}
-
-              {form.trigger_type === "interval" && (
-                <FieldLabel label={t("intervalSec")}>
-                  <Input
-                    type="number"
-                    min={1}
-                    value={form.interval_sec}
-                    onChange={(e) => set("interval_sec", e.target.value)}
-                    placeholder="3600"
-                  />
-                </FieldLabel>
-              )}
-
-              {form.trigger_type === "github_poll" && (
-                <>
-                  <FieldLabel label={t("githubRepo")}>
-                    <Input
-                      type="text"
-                      value={form.github_repo}
-                      onChange={(e) => set("github_repo", e.target.value)}
-                      placeholder="owner/repo"
-                      mono
-                    />
-                  </FieldLabel>
-
-                  <FieldLabel label={t("githubEvent")}>
-                    <Select
-                      value={form.github_event}
-                      onChange={(e) => set("github_event", e.target.value as GitHubEvent)}
-                    >
-                      <option value="pr_merged">{t("githubEventPrMerged")}</option>
-                      <option value="pr_opened">{t("githubEventPrOpened")}</option>
-                      <option value="pr_updated">{t("githubEventPrUpdated")}</option>
-                      <option value="pr_closed">{t("githubEventPrClosed")}</option>
-                    </Select>
-                  </FieldLabel>
-
-                  <FieldLabel label={t("githubBase")} hint={t("githubBaseHint")}>
-                    <Input
-                      type="text"
-                      value={form.github_base}
-                      onChange={(e) => set("github_base", e.target.value)}
-                      placeholder="main"
-                      mono
-                    />
-                  </FieldLabel>
-
-                  <FieldLabel label={t("pollIntervalSec")}>
-                    <Input
-                      type="number"
-                      min={60}
-                      value={form.poll_interval_sec}
-                      onChange={(e) => set("poll_interval_sec", e.target.value)}
-                      placeholder="300"
-                    />
-                  </FieldLabel>
-                </>
-              )}
-
-              {/* Action */}
-              <SectionLabel className="mt-1 border-t border-edge pt-3">
-                {t("sectionAction")}
-              </SectionLabel>
-
-              <FieldLabel label={t("actionKind")}>
-                <Select
-                  value={form.action_kind}
-                  onChange={(e) => set("action_kind", e.target.value as ActionKind)}
-                >
-                  <option value="agent">{t("kindAgent")}</option>
-                  <option value="flow">{t("kindFlow")}</option>
-                  <option value="fanout">{t("kindFanout")}</option>
-                  <option value="play">{t("kindPlay")}</option>
-                </Select>
-              </FieldLabel>
-
-              <FieldLabel label={t("model")} hint={t("modelHint")}>
-                <Input
-                  type="text"
-                  value={form.action_model}
-                  onChange={(e) => set("action_model", e.target.value)}
-                  placeholder="e.g. claude_code/sonnet"
-                />
-              </FieldLabel>
-
-              {(form.action_kind === "agent" || form.action_kind === "flow") && (
-                <FieldLabel label={t("agentName")}>
-                  <Input
-                    type="text"
-                    value={form.action_agent}
-                    onChange={(e) => set("action_agent", e.target.value)}
-                    placeholder="my-agent"
-                  />
-                </FieldLabel>
-              )}
-
-              {form.action_kind === "play" && (
-                <FieldLabel label={t("playbookName")}>
-                  <Input
-                    type="text"
-                    value={form.action_playbook}
-                    onChange={(e) => set("action_playbook", e.target.value)}
-                    placeholder="my-playbook"
-                  />
-                </FieldLabel>
-              )}
-
-              <FieldLabel label={t("prompt")}>
-                <TextArea
-                  value={form.action_prompt}
-                  onChange={(e) => set("action_prompt", e.target.value)}
-                  rows={6}
-                  placeholder={t("promptPlaceholder")}
-                  className="font-data"
-                />
-              </FieldLabel>
-
-              {form.trigger_type === "github_poll" && (
-                <TemplateVarChips vars={PR_TEMPLATE_VARS} hint={t("githubVarsHint")} />
-              )}
-
-              <FieldLabel label={t("project")}>
-                <Input
-                  type="text"
-                  value={form.action_project}
-                  onChange={(e) => set("action_project", e.target.value)}
-                  placeholder="project-name"
-                />
-              </FieldLabel>
-
-              {/* Advanced */}
-              <SectionLabel className="mt-1 border-t border-edge pt-3">
-                {t("sectionAdvanced")}
-              </SectionLabel>
-
-              <FieldLabel label="on_success (JSON)">
-                <TextArea
-                  value={form.on_success_json}
-                  onChange={(e) => set("on_success_json", e.target.value)}
-                  rows={2}
-                  placeholder='{"notify": "slack"}'
-                  mono
-                />
-              </FieldLabel>
-
-              <FieldLabel label="on_fail (JSON)">
-                <TextArea
-                  value={form.on_fail_json}
-                  onChange={(e) => set("on_fail_json", e.target.value)}
-                  rows={2}
-                  placeholder='{"notify": "pagerduty"}'
-                  mono
-                />
-              </FieldLabel>
+              <ScheduleCallbackFields form={form} set={set} mode="detail" />
 
               {/* History — the run timeline that used to live in the kanban
                   Done column; a classified one-liner shows for every failed
