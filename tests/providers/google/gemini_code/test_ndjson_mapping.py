@@ -16,6 +16,8 @@ from unittest.mock import patch
 
 import pytest
 
+import lionhub.agent.child_sandbox as child_sandbox
+import lionhub.tools._seatbelt as _seatbelt
 from lionagi._provider_errors import (
     ProviderAdapterError,
     ProviderAuthError,
@@ -156,20 +158,45 @@ async def test_empty_success_emits_no_text_or_result_chunk():
     assert "result" not in types
 
 
+_SIGN_IN_FAILED = "authentication failed or timed out"
+
+
 @pytest.mark.asyncio
-async def test_a_failed_sign_in_says_the_sandbox_denies_the_keychain():
-    """agy keeps its sign-in in the macOS keychain, which the sandbox denies, so a sign-in
-    failure under it is not cured by signing in again: the error says why and is not retryable."""
-    chunks = await _run_chunks(
-        [_success_obj(status="ERROR", response="", error="authentication failed or timed out")]
-    )
+async def test_a_failed_sign_in_under_the_sandbox_names_the_keychain_setting(monkeypatch):
+    """agy reads its sign-in from the macOS keychain, which the sandbox leaves out unless the
+    global settings set agy_keychain, so signing in again does not cure the failure: the error is
+    one line naming the setting and what it exposes, and it is not retryable."""
+    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
+    chunks = await _run_chunks([_success_obj(status="ERROR", response="", error=_SIGN_IN_FAILED)])
     errors = [c for c in chunks if c.type == "error"]
     assert len(errors) == 1
     content = errors[0].content
-    assert content.startswith("agy returned status=ERROR: authentication failed or timed out. ")
-    assert "denies the keychain by design" in content
-    assert "sign-in is kept outside the keychain" in content
+    assert content.startswith(f"agy returned status=ERROR: {_SIGN_IN_FAILED}. ")
+    assert "\n" not in content
+    assert "`child_sandbox: {agy_keychain: true}` in ~/.lionagi/settings.yaml" in content
+    assert "any keychain item whose access list admits that tool" in content
     cause = classify_provider_error(content)
+    assert type(cause) is ProviderAuthError
+    assert cause.retryable is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sandbox", "settings"),
+    [(True, {"child_sandbox": {"agy_keychain": True}}), (False, {})],
+    ids=["keychain-allowed", "no-sandbox"],
+)
+async def test_a_failed_sign_in_names_no_setting_when_the_sandbox_is_not_the_cause(
+    monkeypatch, sandbox, settings
+):
+    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: sandbox)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: settings)
+    chunks = await _run_chunks([_success_obj(status="ERROR", response="", error=_SIGN_IN_FAILED)])
+    errors = [c for c in chunks if c.type == "error"]
+    assert len(errors) == 1
+    assert errors[0].content == f"agy returned status=ERROR: {_SIGN_IN_FAILED}"
+    cause = classify_provider_error(errors[0].content)
     assert type(cause) is ProviderAuthError
     assert cause.retryable is False
 

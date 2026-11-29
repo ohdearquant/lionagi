@@ -494,6 +494,10 @@ Decision:
   from its own state directory. ADR-0142, which is Proposed, excludes four credential services in its D2.
   This is one of them; this policy, which denies by default, has never allowed the other three
   (`com.apple.securityd`, `com.apple.securityd.xpc` and `com.apple.security.agent`).
+  Antigravity CLI 1.5.19 keeps its sign-in in the login keychain and reads it through
+  `/usr/bin/security`, so under this policy every turn fails to sign in. `child_sandbox.agy_keychain`
+  in the global settings, off by default and refused in an `extends` file or a `profiles` entry,
+  gives the gemini-cli policy alone the lookup again; no other policy takes it.
 - **The gemini-cli policy.** On a host with the sandbox, lionagi runs the whole CLI process under
   a policy built by `SeatbeltPolicy.for_workspace`, and leaves the CLI's own `--sandbox` flag out,
   since macOS refuses a second sandbox inside the first. Writes go under the working directory,

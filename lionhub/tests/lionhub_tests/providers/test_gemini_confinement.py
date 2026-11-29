@@ -66,6 +66,66 @@ def test_the_command_is_wrapped_in_the_sandbox(monkeypatch, tmp_path, _home):
     assert "/dev/ttys" in profile
 
 
+def test_the_keychain_service_is_out_of_the_agy_policy_by_default(monkeypatch, tmp_path):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
+    work = tmp_path / "work"
+    work.mkdir()
+    argv = _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work))
+    assert "com.apple.SecurityServer" not in _profile(argv)
+
+
+def test_agy_keychain_gives_the_keychain_service_to_the_agy_policy_alone(monkeypatch, tmp_path):
+    # agy reads its sign-in from the login keychain through /usr/bin/security, which asks the
+    # keychain service; the setting restores that lookup for agy and for no other policy.
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(
+        child_sandbox, "_global_settings", lambda: {"child_sandbox": {"agy_keychain": True}}
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    argv = _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work))
+    assert '(global-name "com.apple.SecurityServer")' in _profile(argv)
+    other = SeatbeltPolicy.for_workspace(work, network=True, pty=True, per_leg_uv_cache=True)
+    assert "com.apple.SecurityServer" not in other.profile()
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"profiles": {"scout": {"agy_keychain": True}}},
+        {"profiles": {"scout": {"allow_read": [], "agy_keychain": True}}},
+    ],
+)
+def test_agy_keychain_in_a_profile_entry_is_refused(monkeypatch, tmp_path, block):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": block})
+    with pytest.raises(ConfigurationError, match=r"unknown keys \['agy_keychain'\]"):
+        _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=tmp_path))
+
+
+def test_agy_keychain_in_an_extends_file_is_refused(monkeypatch, tmp_path):
+    layer = tmp_path / "layer.yaml"
+    layer.write_text("agy_keychain: true\n", encoding="utf-8")
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(
+        child_sandbox, "_global_settings", lambda: {"child_sandbox": {"extends": [str(layer)]}}
+    )
+    with pytest.raises(ConfigurationError, match=r"unknown keys \['agy_keychain'\]"):
+        _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=tmp_path))
+
+
+def test_agy_keychain_must_be_true_or_false(monkeypatch, tmp_path):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(
+        child_sandbox, "_global_settings", lambda: {"child_sandbox": {"agy_keychain": "yes"}}
+    )
+    with pytest.raises(ConfigurationError, match="agy_keychain must be true or false"):
+        _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=tmp_path))
+    with pytest.raises(ConfigurationError, match="agy_keychain must be true or false"):
+        child_sandbox.agy_keychain_allowed()
+
+
 def test_the_state_directory_is_created_before_it_is_resolved(monkeypatch, tmp_path, _home):
     monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
     work = tmp_path / "work"
