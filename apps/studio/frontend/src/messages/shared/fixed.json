@@ -1,0 +1,415 @@
+{
+  "ar bn de es fr hi id ja ko pt-BR ru tr ur vi zh": {
+    "shell.topbar.khiveLink": "khive.ai",
+    "shell.footer.version": "v",
+    "shell.footer.ecosystemLink": "khive.ai",
+    "runResume.shortcut": "⌘/Ctrl+Enter",
+    "operator.errors.rename": "Could not rename this conversation.",
+    "operator.errors.pin": "Could not update this conversation.",
+    "operator.errors.archive": "Could not update this conversation.",
+    "operator.errors.fork": "Could not fork this conversation.",
+    "operator.model.unavailable": "{model} (unavailable)",
+    "operator.list.toggle": "Conversations",
+    "operator.list.ariaLabel": "Conversations",
+    "operator.list.ariaLabelSelected": "Conversations: {title}",
+    "operator.list.filter.active": "Active",
+    "operator.list.filter.archived": "Archived",
+    "operator.list.filter.all": "All",
+    "operator.list.pin": "Pin",
+    "operator.list.unpin": "Unpin",
+    "operator.list.archive": "Archive",
+    "operator.list.unarchive": "Unarchive",
+    "operator.list.fork": "Fork",
+    "operator.list.forking": "Forking…",
+    "operator.list.rename": "Rename",
+    "operator.list.renameAriaLabel": "Rename {title}",
+    "operator.list.renamePlaceholder": "Conversation title",
+    "operator.list.empty": "No conversations yet",
+    "operator.list.untitled": "Untitled conversation",
+    "library.filterMcp": "MCP Server",
+    "library.newMcpServer": "New MCP Server",
+    "library.drawer.createNamePlaceholder": "my-workflow",
+    "library.drawer.fieldYolo": "Yolo",
+    "library.drawer.pluginMcp": "MCP",
+    "library.drawer.pluginReadmeSection": "README",
+    "library.mcp.transport": "Transport",
+    "library.mcp.transportStdio": "Command (stdio)",
+    "library.mcp.transportHttp": "URL (http)",
+    "library.mcp.command": "Command",
+    "library.mcp.commandPlaceholder": "e.g. npx",
+    "library.mcp.args": "Arguments",
+    "library.mcp.argsPlaceholder": "One argument per line",
+    "library.mcp.env": "Environment",
+    "library.mcp.envPlaceholder": "KEY=value, one per line",
+    "library.mcp.envHint": "Values are never shown once saved. Leave a KEY= line as-is to keep it, or delete the line to remove that key.",
+    "library.mcp.envValuesHidden": "Values are never sent back to the browser once saved.",
+    "library.mcp.noEnv": "No environment variables configured.",
+    "library.mcp.url": "URL",
+    "library.mcp.timeout": "Timeout (seconds)",
+    "library.mcp.enabled": "Enabled",
+    "library.mcp.disabled": "Disabled",
+    "library.mcp.checkConnection": "Check connection",
+    "library.mcp.checking": "Checking…",
+    "library.mcp.lastCheck": "Last connection check",
+    "library.mcp.neverChecked": "Never checked",
+    "library.mcp.connectionOk": "Connected",
+    "library.mcp.connectionFailed": "Failed",
+    "library.mcp.validationOk": "Configuration is valid.",
+    "library.mcp.remove": "Remove",
+    "library.mcp.confirmDelete": "Remove MCP server \"{name}\"? This cannot be undone.",
+    "library.mcp.createTitle": "New MCP Server",
+    "library.mcp.createName": "Server name",
+    "library.mcp.createNamePlaceholder": "my-server",
+    "library.mcp.creating": "Creating…",
+    "library.mcp.create": "Create",
+    "library.mcp.createError": "Could not create this server.",
+    "history.drawer.id": "ID",
+    "history.detail.viewGraph": "Graph",
+    "history.detail.viewList": "List",
+    "history.detail.viewToggleLabel": "Graph or list view",
+    "history.detail.selectedNode": "Selected: {node}",
+    "history.detail.controls.pause": "Pause",
+    "history.detail.controls.pausePhasePausing": "Pausing…",
+    "history.detail.controls.pausePhasePaused": "Paused",
+    "history.detail.controls.resume": "Resume gate",
+    "history.detail.controls.steer": "Steer",
+    "history.detail.controls.steerSend": "Send",
+    "history.detail.controls.steerPlaceholder": "Message to steer the run…",
+    "history.detail.controls.confirmYes": "Confirm",
+    "history.detail.controls.confirmCancel": "Cancel",
+    "history.detail.controls.proposeFailed": "Could not propose the command.",
+    "history.detail.controls.confirmFailed": "Could not confirm the command.",
+    "history.detail.controls.confirm.pause": "Confirm pause?",
+    "history.detail.controls.confirm.resume": "Confirm resume?",
+    "history.detail.controls.confirm.message": "Confirm sending this message?",
+    "history.detail.controls.reason.run-terminal": "This run has ended.",
+    "history.detail.controls.reason.agent-no-pause-seam": "An agent run has no pause seam inside a single turn — steer instead.",
+    "history.detail.controls.reason.no-live-consumer": "This run is a mirrored or imported session, so no runner would deliver a control.",
+    "history.detail.controls.reason.already-pause-requested": "A pause has already been requested.",
+    "history.detail.controls.reason.not-paused": "The run is not paused.",
+    "history.detail.controls.reason.still-pausing": "Still finishing in-flight operations.",
+    "system.health.walSuffix": "WAL",
+    "schedules.create.triggerCron": "Cron",
+    "schedules.detail.triggerCron": "Cron",
+    "schedules.table.notScheduled": "—",
+    "fleet.detail.id": "ID",
+    "fleet.filters.searchPlaceholder": "Search sessions…",
+    "fleet.filters.searchAria": "Search sessions by name or agent",
+    "fleet.filters.allProjects": "All projects",
+    "fleet.filters.noProject": "No project",
+    "fleet.filters.projectAria": "Filter by project",
+    "fleet.filters.projectSearchPlaceholder": "Search projects…",
+    "fleet.filters.projectSearchAria": "Search projects",
+    "fleet.filters.groupRecent": "Recent",
+    "fleet.filters.groupAll": "All projects",
+    "fleet.filters.noMatches": "No projects match your search",
+    "fleet.filters.loadError": "Failed to load projects",
+    "fleet.filters.retry": "Retry",
+    "fleet.filters.dismiss": "Dismiss",
+    "fleet.filters.clear": "Clear filters",
+    "workflow.createNamePlaceholder": "my-workflow",
+    "workflow.gateConditionPlaceholder": "verdict == \"APPROVE\"",
+    "workflow.edgeConditionPlaceholder": "output == \"ok\"",
+    "workflow.edgeConditionTarget": "→ {target}",
+    "workflow.yamlPaneTitle": "YAML",
+    "daemon.unreachable.title": "Studio needs a local lionagi daemon",
+    "daemon.unreachable.body": "Studio couldn't reach a daemon at {base}. Default port is 8765; your data stays on your machine.",
+    "daemon.unreachable.install": "pip install \"lionagi[studio]\"",
+    "daemon.unreachable.run": "li studio",
+    "daemon.wrongApp.title": "Another program is using this port",
+    "daemon.wrongApp.body": "Something answered at {base}, but it isn't a lionagi daemon.",
+    "daemon.wrongApp.fix": "Stop that program, or point the daemon at a different port:",
+    "daemon.wrongApp.command": "li studio --port 8766",
+    "daemon.accessRequired.command": "li studio",
+    "daemon.retry": "Retry",
+    "daemon.dismiss": "Dismiss"
+  },
+  "ar bn de es fr hi id ja ko pt-BR ru tr ur vi": {
+    "shell.footer.db": "DB",
+    "runResume.title": "Continue this run",
+    "runResume.description": "Send a follow-up into the saved branch, even after the original run finished.",
+    "runResume.branch": "Branch",
+    "runResume.chooseBranch": "Choose a branch",
+    "runResume.instruction": "Follow-up instruction",
+    "runResume.placeholder": "What should this branch do next?",
+    "runResume.instructionRequired": "Enter a follow-up instruction.",
+    "runResume.noBranches": "This run has no resumable branch.",
+    "runResume.failed": "Could not resume this run.",
+    "runResume.copyFailed": "Could not copy the command.",
+    "runResume.accepted": "Follow-up accepted",
+    "runResume.viewActivity": "View activity",
+    "runResume.submitting": "Resuming…",
+    "runResume.submit": "Resume",
+    "runResume.cli.title": "CLI escape hatch",
+    "runResume.cli.copy": "Copy",
+    "runResume.cli.copied": "Copied",
+    "runResume.cli.help": "Use this command in a terminal if browser resume is unavailable.",
+    "operator.title": "Operator",
+    "operator.command": "Toggle Operator",
+    "operator.ariaLabel": "Operator conversation",
+    "operator.close": "Close Operator",
+    "operator.resize": "Resize Operator",
+    "operator.loading": "Loading conversation",
+    "operator.stop": "Stop",
+    "operator.stopping": "Stopping…",
+    "operator.retry": "Retry",
+    "operator.newConversation": "Start a new conversation",
+    "operator.jumpToLatest": "Jump to latest",
+    "operator.loadOlder": "Load earlier activity",
+    "operator.connection.idle": "Ready",
+    "operator.connection.connecting": "Connecting",
+    "operator.connection.open": "Live",
+    "operator.connection.reconnecting": "Reconnecting",
+    "operator.connection.error": "Connection error",
+    "operator.empty.title": "What should we do?",
+    "operator.empty.body": "Ask Operator to investigate, explain, launch work, or prepare a change. Work it starts remains visible across Studio.",
+    "operator.empty.example": "Try: “Show me what needs attention.”",
+    "operator.error.title": "Conversation unavailable",
+    "operator.errors.load": "Could not load this conversation.",
+    "operator.errors.send": "Could not send this instruction.",
+    "operator.errors.stop": "Could not stop the current turn.",
+    "operator.errors.decision": "Could not record that decision.",
+    "operator.errors.effect": "Could not acknowledge this interface action.",
+    "operator.composer.label": "Instruction",
+    "operator.composer.placeholder": "Ask Operator to investigate or run something…",
+    "operator.composer.busyPlaceholder": "Operator is working…",
+    "operator.composer.hint": "Enter to send · Shift+Enter for a new line",
+    "operator.composer.send": "Send",
+    "operator.composer.sending": "Sending…",
+    "operator.message.you": "You",
+    "operator.message.operator": "Operator",
+    "operator.message.copy": "Copy",
+    "operator.message.copied": "Copied",
+    "operator.tool.read": "read",
+    "operator.tool.draft": "draft",
+    "operator.tool.done": "Tool completed",
+    "operator.tool.failed": "Tool failed",
+    "operator.proposal.ariaLabel": "Action requiring permission",
+    "operator.proposal.title": "Permission required",
+    "operator.proposal.noTarget": "No versioned target",
+    "operator.proposal.review": "Review exact command",
+    "operator.proposal.elided": "Part of this command is hidden. Allow approves all of it.",
+    "operator.proposal.elidedCharacters": "{count} characters are hidden. Allow approves all of it.",
+    "operator.proposal.risk.mutate": "change",
+    "operator.proposal.risk.execute": "execute",
+    "operator.proposal.risk.admin": "admin",
+    "operator.proposal.allow": "Allow",
+    "operator.proposal.deny": "Deny",
+    "operator.proposal.deciding": "Saving…",
+    "operator.proposal.resolved": "Decision recorded",
+    "operator.confirmation.required": "Waiting for your decision",
+    "operator.confirmation.confirmed": "Permission granted",
+    "operator.confirmation.denied": "Permission denied",
+    "operator.confirmation.cancelled": "Action cancelled",
+    "operator.confirmation.expired": "Permission expired",
+    "operator.confirmation.executed": "Approved action completed",
+    "operator.effect.requested": "Requested interface action: {kind}",
+    "operator.outcome.completed": "Turn completed",
+    "operator.outcome.failed": "Turn failed",
+    "operator.outcome.cancelled": "Turn stopped",
+    "operator.run.open": "Open run",
+    "operator.model.label": "Model",
+    "library.loadError": "Some catalog sources are unavailable.",
+    "library.detailEmptyTitle": "Choose something to inspect",
+    "library.detailEmptyBody": "Select an item from the catalog to see its configuration and activity.",
+    "system.health.wal": "WAL"
+  },
+  "ar bn de es fr hi id ja ko pt-BR ru tr vi zh": {
+    "schedules.cal.runCount": "×{count}"
+  },
+  "ar bn de es fr hi id ja ko pt-BR tr ur vi": {
+    "system.maintenance.vacuum": "Vacuum"
+  },
+  "ar bn de es fr id ja ko pt-BR ru tr ur vi": {
+    "system.maintenance.checkpoint": "Checkpoint"
+  },
+  "ar bn de es fr id pt-BR ru tr ur vi zh": {
+    "schedules.detail.kindPlay": "Play"
+  },
+  "bn de es fr hi id ja ko pt-BR ru vi zh": {
+    "mission.liveBoard.table.colId": "ID"
+  },
+  "ar bn de es fr hi id pt-BR tr ur vi": {
+    "library.filterHooks": "Hooks",
+    "library.hooks.title": "Hooks",
+    "library.hooks.attachmentHook": "Hook",
+    "library.hooks.attachmentMatcher": "Matcher",
+    "library.hooks.agentSectionTitle": "Hooks"
+  },
+  "ar bn de es fr id pt-BR ru tr ur vi": {
+    "history.detail.statPlay": "Play",
+    "schedules.create.kindPlay": "Play"
+  },
+  "bn de es fr hi id ko pt-BR tr ur vi": {
+    "mission.pulse.window.24h": "24h",
+    "mission.pulse.window.7d": "7d"
+  },
+  "ar bn de hi id tr ur vi": {
+    "library.hooks.fieldName": "Name"
+  },
+  "ar bn fr hi id tr ur vi": {
+    "library.hooks.fieldDescription": "Description"
+  },
+  "ar bn hi id tr ur vi": {
+    "operator.composer.autoAllow": "Auto-allow proposals",
+    "library.hooks.description": "Named, reusable hooks defined once here, then assembled per agent: each agent binds hooks from this library to events (before a tool call, on prompt submit, after a response). The same assembly runs on any provider CLI.",
+    "library.hooks.libraryTitle": "Hook library",
+    "library.hooks.newHook": "New hook",
+    "library.hooks.emptyLibrary": "No hooks defined yet. Create one to make it assemblable by every agent.",
+    "library.hooks.emptyLibraryHint": "Define hooks in the library first — attachments bind library hooks to events.",
+    "library.hooks.operatorTitle": "Operator assembly",
+    "library.hooks.operatorDescription": "Hooks the Studio Operator runs. The Operator inherits no user or project settings, so hooks attached here are the only ones its turns load.",
+    "library.hooks.enabled": "Enabled",
+    "library.hooks.save": "Save",
+    "library.hooks.saving": "Saving…",
+    "library.hooks.savedNotice": "Saved — applies from the next turn.",
+    "library.hooks.cancel": "Cancel",
+    "library.hooks.delete": "Delete",
+    "library.hooks.fieldCommand": "Command",
+    "library.hooks.fieldTimeout": "Timeout (seconds)",
+    "library.hooks.nameRequired": "A hook needs a name.",
+    "library.hooks.timeoutInvalid": "Timeout must be a number.",
+    "library.hooks.noAttachments": "No hooks attached.",
+    "library.hooks.attachmentOn": "on",
+    "library.hooks.attachmentEvent": "Event",
+    "library.hooks.matcherPlaceholder": "matcher (optional)",
+    "library.hooks.removeAttachment": "Remove attachment",
+    "library.hooks.addAttachment": "Attach hook"
+  },
+  "bn de es fr id pt-BR zh": {
+    "schedules.detail.kindFanout": "Fanout"
+  },
+  "bn de id pt-BR ru ur zh": {
+    "system.settings.switchToZh": "切换为中文"
+  },
+  "bn de id pt-BR tr ur vi": {
+    "playfield.title": "Playfield"
+  },
+  "ar fr id pt-BR ru zh": {
+    "system.maintenance.checkpointWal": "Checkpoint WAL"
+  },
+  "bn de es fr id pt-BR": {
+    "schedules.create.kindFanout": "Fanout",
+    "workflow.kinds.chat": "Chat",
+    "workflow.kinds.fanout": "Fan Out"
+  },
+  "bn id ko tr ur vi": {
+    "schedules.create.triggerInterval": "Interval",
+    "schedules.create.triggerGithub": "GitHub Poll",
+    "schedules.detail.triggerInterval": "Interval"
+  },
+  "ar bn fr id pt-BR": {
+    "system.maintenance.vacuumDb": "Vacuum DB"
+  },
+  "bn de id pt-BR zh": {
+    "system.settings.chinese": "中文"
+  },
+  "de es fr id pt-BR": {
+    "library.filterPlaybook": "Playbook",
+    "library.filterPlugin": "Plugin",
+    "library.template.promptTitle": "Prompt",
+    "schedules.create.prompt": "Prompt",
+    "schedules.detail.prompt": "Prompt",
+    "workflow.chatPrompt": "Prompt"
+  },
+  "bn de id pt-BR": {
+    "workflow.kinds.gate": "Gate"
+  },
+  "de es fr pt-BR": {
+    "library.drawer.pluginHooks": "Hooks"
+  },
+  "de es id pt-BR": {
+    "library.filterSkill": "Skill",
+    "history.drawer.skill": "Skill"
+  },
+  "ko tr ur vi": {
+    "system.health.stateDb": "State DB",
+    "system.health.stateDbSuffix": "state DB",
+    "schedules.detail.triggerGithub": "GitHub poll"
+  },
+  "bn id pt-BR": {
+    "system.maintenance.triggerPoll": "poll {sec}s",
+    "workflow.kinds.parse": "Parse"
+  },
+  "de es pt-BR": {
+    "library.drawer.skillCount": "Skills",
+    "history.drawer.plays": "Plays"
+  },
+  "de fr id": {
+    "history.detail.live": "live"
+  },
+  "de fr pt-BR": {
+    "history.detail.sectionBranches": "Branches",
+    "history.detail.statBranches": "Branches",
+    "fleet.detail.branches": "Branches"
+  },
+  "de fr zh": {
+    "library.template.agent": "Agent",
+    "schedules.detail.kindAgent": "Agent"
+  },
+  "de id pt-BR": {
+    "playfield.table.status": "Status",
+    "history.table.status": "Status",
+    "history.detail.statStatus": "Status",
+    "history.detail.gateOutcomeSimple": "Gate: {verdict}",
+    "mission.liveBoard.table.colStatus": "Status",
+    "engineRuns.table.status": "Status"
+  },
+  "es fr hi": {
+    "library.drawer.modelPlaceholder": "e.g. claude/claude-sonnet-4-6"
+  },
+  "id pt-BR ur": {
+    "designer.edge.kindLoop": "loop"
+  },
+  "ko ur vi": {
+    "designer.edge.bound": "bound"
+  },
+  "de fr": {
+    "library.filterAgent": "Agent",
+    "library.filterWorkflow": "Workflow",
+    "library.drawer.version": "Version",
+    "history.drawer.sessions": "Sessions",
+    "history.detail.statPlaybook": "Workflow",
+    "system.settings.version": "Version",
+    "schedules.create.kindAgent": "Agent",
+    "fleet.detail.title": "Session",
+    "workflow.rackTitle": "Workflows",
+    "definitions.table.version": "Version"
+  },
+  "de id": {
+    "shell.rail.operator": "Operator",
+    "library.table.meta": "Meta",
+    "workflow.nodeLabel": "Label"
+  },
+  "de pt-BR": {
+    "library.filterEngine": "Engine",
+    "workflow.kinds.engine": "Engine"
+  },
+  "de ur": {
+    "schedules.detail.githubRepo": "Repository"
+  },
+  "de zh": {
+    "schedules.detail.kindFlow": "Flow"
+  },
+  "es id": {
+    "engineRuns.detail.error": "Error"
+  },
+  "fr pt-BR": {
+    "fleet.agentRow.messages": "{count} msg"
+  },
+  "fr ur": {
+    "runCard.argsChip": "arguments"
+  },
+  "id pt-BR": {
+    "library.drawer.createSpec": "Spec (YAML)"
+  },
+  "id ur": {
+    "runCard.outputChip": "output"
+  },
+  "tr ur": {
+    "schedules.create.githubRepo": "GitHub repo"
+  },
+  "tr vi": {
+    "system.settings.apiBase": "API base"
+  }
+}

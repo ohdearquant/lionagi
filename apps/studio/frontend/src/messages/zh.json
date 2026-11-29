@@ -23,16 +23,13 @@
       "ariaLabel": "主要内容"
     },
     "topbar": {
-      "khiveLink": "khive.ai",
       "newTab": "在新标签页中打开"
     },
     "footer": {
       "healthy": "后端正常",
       "unhealthy": "后端不可达",
       "db": "数据库",
-      "version": "v",
       "ecosystemPrefix": "Lion Studio 是",
-      "ecosystemLink": "khive.ai",
       "ecosystemSuffix": "生态系统的一部分",
       "ecosystemNewTab": "在新标签页中打开"
     },
@@ -58,7 +55,6 @@
     "viewActivity": "查看活动",
     "submitting": "正在恢复…",
     "submit": "继续运行",
-    "shortcut": "⌘/Ctrl+Enter",
     "checkingAvailability": "正在检查此运行是否可以恢复…",
     "availabilityFailed": "无法确定此运行是否可以恢复。",
     "notResumable": "此运行无法恢复。",
@@ -104,11 +100,7 @@
       "send": "无法发送此指令。",
       "stop": "无法停止当前回合。",
       "decision": "无法保存该决定。",
-      "effect": "无法确认此界面操作。",
-      "rename": "Could not rename this conversation.",
-      "pin": "Could not update this conversation.",
-      "archive": "Could not update this conversation.",
-      "fork": "Could not fork this conversation."
+      "effect": "无法确认此界面操作。"
     },
     "composer": {
       "label": "指令",
@@ -175,7 +167,6 @@
     "model": {
       "label": "模型",
       "default": "默认",
-      "unavailable": "{model} (unavailable)",
       "recommendedGroup": "{provider} · 推荐",
       "legacyGroup": "旧版选择",
       "efforts": "强度：{efforts}",
@@ -185,27 +176,6 @@
     "effort": {
       "label": "强度",
       "default": "默认"
-    },
-    "list": {
-      "toggle": "Conversations",
-      "ariaLabel": "Conversations",
-      "ariaLabelSelected": "Conversations: {title}",
-      "filter": {
-        "active": "Active",
-        "archived": "Archived",
-        "all": "All"
-      },
-      "pin": "Pin",
-      "unpin": "Unpin",
-      "archive": "Archive",
-      "unarchive": "Unarchive",
-      "fork": "Fork",
-      "forking": "Forking…",
-      "rename": "Rename",
-      "renameAriaLabel": "Rename {title}",
-      "renamePlaceholder": "Conversation title",
-      "empty": "No conversations yet",
-      "untitled": "Untitled conversation"
     }
   },
   "playfield": {
@@ -281,7 +251,6 @@
       "saveDone": "已保存",
       "createTitle": "新建工作流",
       "createName": "工作流名称",
-      "createNamePlaceholder": "my-workflow",
       "createSpec": "规格 (YAML)",
       "createSpecPlaceholder": "description: 这个工作流做什么\nprompt: |\\n  你的指令",
       "creating": "创建中…",
@@ -299,7 +268,6 @@
       "fieldModel": "模型",
       "fieldEffort": "推理强度",
       "fieldPermission": "权限",
-      "fieldYolo": "Yolo",
       "modelPlaceholder": "例如 claude/claude-sonnet-4-6",
       "systemPromptPlaceholder": "系统提示…",
       "versionCount": "{count, plural, other {# 个版本}}",
@@ -320,10 +288,8 @@
       "skillTools": "允许的工具",
       "skillInstructions": "使用说明",
       "pluginHooks": "钩子",
-      "pluginMcp": "MCP",
       "pluginMcpServers": "MCP 服务器",
       "pluginHooksSection": "钩子配置",
-      "pluginReadmeSection": "README",
       "yes": "是",
       "no": "否",
       "usageCoverage": "此技能或插件的跟踪覆盖情况未知；这里只显示已记录的调用。成功率是已结束记录中成功完成的比例。最近记录的时间表示距上次更新的时长。",
@@ -340,7 +306,6 @@
       "cloning": "克隆中…",
       "cloned": "已克隆到您的 Playbooks",
       "cloneFailed": "克隆失败",
-      "agent": "Agent",
       "effort": "强度",
       "maxOps": "最大操作数",
       "inputsTitle": "输入项",
@@ -356,41 +321,6 @@
     "tabsAria": "资源库标签页",
     "masterAria": "资源目录",
     "detailAria": "条目详情",
-    "filterMcp": "MCP Server",
-    "newMcpServer": "New MCP Server",
-    "mcp": {
-      "transport": "Transport",
-      "transportStdio": "Command (stdio)",
-      "transportHttp": "URL (http)",
-      "command": "Command",
-      "commandPlaceholder": "e.g. npx",
-      "args": "Arguments",
-      "argsPlaceholder": "One argument per line",
-      "env": "Environment",
-      "envPlaceholder": "KEY=value, one per line",
-      "envHint": "Values are never shown once saved. Leave a KEY= line as-is to keep it, or delete the line to remove that key.",
-      "envValuesHidden": "Values are never sent back to the browser once saved.",
-      "noEnv": "No environment variables configured.",
-      "url": "URL",
-      "timeout": "Timeout (seconds)",
-      "enabled": "Enabled",
-      "disabled": "Disabled",
-      "checkConnection": "Check connection",
-      "checking": "Checking…",
-      "lastCheck": "Last connection check",
-      "neverChecked": "Never checked",
-      "connectionOk": "Connected",
-      "connectionFailed": "Failed",
-      "validationOk": "Configuration is valid.",
-      "remove": "Remove",
-      "confirmDelete": "Remove MCP server \"{name}\"? This cannot be undone.",
-      "createTitle": "New MCP Server",
-      "createName": "Server name",
-      "createNamePlaceholder": "my-server",
-      "creating": "Creating…",
-      "create": "Create",
-      "createError": "Could not create this server."
-    },
     "filterHooks": "钩子",
     "hooks": {
       "title": "钩子",
@@ -469,7 +399,6 @@
       "model": "模型",
       "effort": "推理强度",
       "project": "项目",
-      "id": "ID",
       "started": "开始时间",
       "duration": "耗时",
       "plays": "执行次数",
@@ -543,34 +472,8 @@
       "collapseGraph": "收起执行图",
       "closeExpandedGraph": "关闭",
       "nodeNoBranch": "未找到“{node}”对应的分支 — 此步骤尚未开始。",
-      "viewGraph": "Graph",
-      "viewList": "List",
-      "viewToggleLabel": "Graph or list view",
-      "selectedNode": "Selected: {node}",
       "controls": {
-        "pause": "Pause",
-        "pausePhasePausing": "Pausing…",
-        "pausePhasePaused": "Paused",
-        "resume": "Resume gate",
-        "steer": "Steer",
-        "steerSend": "Send",
-        "steerPlaceholder": "Message to steer the run…",
-        "confirmYes": "Confirm",
-        "confirmCancel": "Cancel",
-        "proposeFailed": "Could not propose the command.",
-        "confirmFailed": "Could not confirm the command.",
-        "confirm": {
-          "pause": "Confirm pause?",
-          "resume": "Confirm resume?",
-          "message": "Confirm sending this message?"
-        },
         "reason": {
-          "run-terminal": "This run has ended.",
-          "agent-no-pause-seam": "An agent run has no pause seam inside a single turn — steer instead.",
-          "no-live-consumer": "This run is a mirrored or imported session, so no runner would deliver a control.",
-          "already-pause-requested": "A pause has already been requested.",
-          "not-paused": "The run is not paused.",
-          "still-pausing": "Still finishing in-flight operations.",
           "no-executable-path": "目前还没有可以执行此操作的命令。",
           "no-project-scope": "此运行没有所属项目，无法为其授权控制操作。"
         }
@@ -593,7 +496,6 @@
       "stateDb": "状态数据库",
       "stateDbSuffix": "状态数据库",
       "wal": "预写日志",
-      "walSuffix": "WAL",
       "phantoms": "幽灵会话",
       "phantomsNone": "未检测到",
       "manageLink": "在维护中管理 →",
@@ -609,7 +511,6 @@
       "running": "运行中…",
       "done": "完成",
       "error": "错误",
-      "checkpointWal": "Checkpoint WAL",
       "pruneOldData": "清理旧数据",
       "vacuumDb": "回收空间 (VACUUM)",
       "prunePhantoms": "清理 {count} 个幽灵会话",
@@ -653,9 +554,7 @@
       "switchToLight": "切换到浅色",
       "switchToDark": "切换到深色",
       "switchToEn": "Switch to English",
-      "switchToZh": "切换为中文",
-      "english": "English",
-      "chinese": "中文"
+      "english": "English"
     },
     "adminEvents": {
       "actionPlaceholder": "按操作筛选",
@@ -720,7 +619,6 @@
     "cal": {
       "today": "今天",
       "next": "下次",
-      "runCount": "×{count}",
       "more": "+{count} 项",
       "noItems": "这一天没有记录。",
       "prevPeriod": "上一个",
@@ -744,7 +642,6 @@
       "description": "描述",
       "descriptionPlaceholder": "可选描述",
       "triggerType": "触发类型",
-      "triggerCron": "Cron",
       "triggerInterval": "固定间隔",
       "triggerGithub": "GitHub 轮询",
       "cronExpr": "Cron 表达式",
@@ -796,7 +693,6 @@
       "descriptionPlaceholder": "可选描述…",
       "sectionTrigger": "触发器",
       "triggerType": "触发类型",
-      "triggerCron": "Cron",
       "triggerInterval": "间隔",
       "triggerGithub": "GitHub 轮询",
       "cronExpr": "Cron 表达式",
@@ -813,10 +709,6 @@
       "pollIntervalSec": "轮询间隔（秒）",
       "sectionAction": "动作",
       "actionKind": "动作类型",
-      "kindAgent": "Agent",
-      "kindFlow": "Flow",
-      "kindFanout": "Fanout",
-      "kindPlay": "Play",
       "model": "模型",
       "modelHint": "CLI 引擎模型字符串，如 claude_code/sonnet",
       "agentName": "Agent 名称",
@@ -863,7 +755,6 @@
       "colNextFire": "下次触发",
       "colActions": "操作",
       "neverRun": "从未运行",
-      "notScheduled": "—",
       "editAction": "编辑"
     },
     "trigger": {
@@ -935,7 +826,6 @@
       "back": "返回",
       "loading": "加载会话中…",
       "loadError": "加载会话失败。",
-      "id": "ID",
       "branches": "分支数",
       "model": "模型",
       "provider": "提供商",
@@ -959,22 +849,6 @@
       "empty": "没有符合该过滤条件的历史会话。",
       "loadMore": "加载更多",
       "loadingMore": "加载中…"
-    },
-    "filters": {
-      "searchPlaceholder": "Search sessions…",
-      "searchAria": "Search sessions by name or agent",
-      "allProjects": "All projects",
-      "noProject": "No project",
-      "projectAria": "Filter by project",
-      "projectSearchPlaceholder": "Search projects…",
-      "projectSearchAria": "Search projects",
-      "groupRecent": "Recent",
-      "groupAll": "All projects",
-      "noMatches": "No projects match your search",
-      "loadError": "Failed to load projects",
-      "retry": "Retry",
-      "dismiss": "Dismiss",
-      "clear": "Clear filters"
     }
   },
   "mission": {
@@ -1050,8 +924,7 @@
         "colStatus": "状态",
         "colUptime": "运行时长",
         "colLastActivity": "最近活动",
-        "colKind": "类型",
-        "colId": "ID"
+        "colKind": "类型"
       }
     },
     "recent": {
@@ -1205,7 +1078,6 @@
     "paletteLabel": "节点面板",
     "createTitle": "新建工作流",
     "createName": "名称",
-    "createNamePlaceholder": "my-workflow",
     "createDescription": "描述",
     "createDescriptionPlaceholder": "这个工作流做什么？",
     "create": "创建",
@@ -1217,16 +1089,13 @@
     "engineModel": "模型覆盖",
     "engineModelPlaceholder": "留空使用引擎默认值",
     "gateCondition": "条件",
-    "gateConditionPlaceholder": "verdict == \"APPROVE\"",
     "gateConditionHint": "第二条出边为 else 分支。",
     "chatPrompt": "提示词",
     "chatPromptPlaceholder": "此聊天步骤的指令…",
     "outgoingEdges": "出边",
     "edgeCondition": "条件",
-    "edgeConditionPlaceholder": "output == \"ok\"",
     "edgeConditionHint": "保存或运行时会校验该表达式的语法。",
     "edgeConditionWarning": "可能不是有效表达式，保存时会再次校验。",
-    "edgeConditionTarget": "→ {target}",
     "edgeConditionInputUnsupported": "来自输入节点的边不支持条件——请通过中间节点进行分支控制。",
     "noOutgoingEdges": "无出边",
     "kinds": {
@@ -1237,7 +1106,6 @@
       "engine": "引擎",
       "gate": "门控"
     },
-    "yamlPaneTitle": "YAML",
     "yamlApply": "应用",
     "yamlDiscard": "放弃",
     "yamlMoreErrors": "还有 {count} 条",
@@ -1250,26 +1118,11 @@
     "rackEmpty": "暂无工作流。"
   },
   "daemon": {
-    "unreachable": {
-      "title": "Studio needs a local lionagi daemon",
-      "body": "Studio couldn't reach a daemon at {base}. Default port is 8765; your data stays on your machine.",
-      "install": "pip install \"lionagi[studio]\"",
-      "run": "li studio"
-    },
-    "wrongApp": {
-      "title": "Another program is using this port",
-      "body": "Something answered at {base}, but it isn't a lionagi daemon.",
-      "fix": "Stop that program, or point the daemon at a different port:",
-      "command": "li studio --port 8766"
-    },
     "accessRequired": {
       "title": "此守护进程需要访问令牌",
       "body": "{base} 上的 lionagi 守护进程有响应，但拒绝了此页面。守护进程只接受携带访问令牌的其他来源页面，li studio 命令在打开此页面时会为它提供令牌。",
-      "fix": "在守护进程所在的机器上运行此命令，以带访问权限的方式打开 Studio：",
-      "command": "li studio"
-    },
-    "retry": "Retry",
-    "dismiss": "Dismiss"
+      "fix": "在守护进程所在的机器上运行此命令，以带访问权限的方式打开 Studio："
+    }
   },
   "teams": {
     "title": "团队",
