@@ -12,7 +12,12 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from lionhub.state.db import StateDB, _get_engine_catalog_row, _list_engine_catalog_rows
+from lionhub.state.db import (
+    StateDB,
+    _get_engine_catalog_row,
+    _get_engine_def_for_update_in_tx,
+    _list_engine_catalog_rows,
+)
 
 
 async def _insert(db: StateDB, *, def_id, name: str, kind: str, options) -> None:
@@ -391,7 +396,7 @@ async def test_postgres_catalog_queries_do_not_use_sqlite_typeof():
     for statement, _ in recorder.statements:
         assert "typeof(" not in statement.lower()
         assert "instr(" not in statement.lower()
-        assert "CAST(options AS TEXT) AS options" in statement
+        assert "THEN CAST(options AS TEXT) END AS options" in statement
         assert "id IS NOT NULL" in statement
     assert recorder.statements[0][1] == {"kind": "k", "after": "", "limit": 2}
     assert recorder.statements[1][1] == {"id": "id"}
@@ -609,3 +614,80 @@ async def test_postgres_http_catalog_json_depth_and_number_boundaries(
                     await conn.execute(
                         text("DELETE FROM engine_defs WHERE id = :id"), {"id": row_id}
                     )
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "sqlite",
+        "sqlite-fallback",
+        "sqlite-utf16",
+        pytest.param("postgresql", marks=pytest.mark.integration),
+    ],
+)
+async def test_over_limit_options_do_not_cross_the_catalog_cursor(
+    tmp_path, request, monkeypatch, backend
+):
+    import sqlite3
+
+    from sqlalchemy import event
+
+    if backend == "postgresql":
+        db = StateDB(url=request.getfixturevalue("pg_url"))
+    else:
+        if backend == "sqlite-fallback":
+            # Exercise the query used by SQLite releases before octet_length.
+            monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 40, 1))
+        path = tmp_path / "catalog-size.db"
+        if backend == "sqlite-utf16":
+            with sqlite3.connect(path) as conn:
+                conn.executescript(
+                    "PRAGMA encoding='UTF-16le'; CREATE TABLE encoding_seed(n); DROP TABLE encoding_seed;"
+                )
+        db = StateDB(path)
+    kind = uuid.uuid4().hex
+    # Each text reaches the boundary in UTF-8, independent of character count or file encoding.
+    exact = '{"x":"' + "雪" * 21842 + 'ab"}'
+    assert len(exact.encode()) == 65536
+    oversized = exact + " "
+    observed = []
+
+    def record_rows(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("SELECT ") and " FROM engine_defs WHERE " in statement:
+            # Observe the actual driver result before StateDB can discard or rewrite anything.
+            replay = conn.connection.cursor()
+            try:
+                replay.execute(statement, parameters)
+                options = [col[0] for col in replay.description].index("options")
+                observed.append([row[options] for row in replay.fetchall()])
+            finally:
+                replay.close()
+
+    async with db:
+        try:
+            for suffix, raw in [("a", exact), ("b", oversized), ("c", None)]:
+                await _insert(db, def_id=kind + suffix, name=kind + suffix, kind=kind, options=raw)
+            event.listen(db._engine.sync_engine, "after_cursor_execute", record_rows)
+            try:
+                rows = await _list_engine_catalog_rows(db, kind=kind, after=None, limit=3)
+                detail = await _get_engine_catalog_row(db, kind + "b")
+            finally:
+                event.remove(db._engine.sync_engine, "after_cursor_execute", record_rows)
+            assert [
+                [len(v.encode()) if isinstance(v, str) else v for v in values]
+                for values in observed
+            ] == [[65536, None, None], [None]]
+            assert [row["options"] for row in rows] == [exact, None, None]
+            assert detail == rows[1]
+            # Updates can inspect or preserve the original value of an unavailable preset.
+            async with db._read() as conn:
+                editing = await _get_engine_def_for_update_in_tx(
+                    db, conn, kind + "b", for_update=False
+                )
+            assert editing["options"] == oversized
+            assert "had_options" not in editing
+        finally:
+            async with db._tx() as conn:
+                await conn.execute(
+                    text("DELETE FROM engine_defs WHERE kind = :kind"), {"kind": kind}
+                )
