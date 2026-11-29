@@ -117,18 +117,6 @@
       "layer": "foundation",
       "owner": "credential_fields"
     },
-    "lionagi.libs.file": {
-      "layer": "foundation",
-      "owner": "utilities"
-    },
-    "lionagi.libs.file.chunk": {
-      "layer": "foundation",
-      "owner": "utilities"
-    },
-    "lionagi.libs.file.process": {
-      "layer": "foundation",
-      "owner": "utilities"
-    },
     "lionagi.libs.nested": {
       "layer": "foundation",
       "owner": "utilities"

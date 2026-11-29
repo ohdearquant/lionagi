@@ -3,7 +3,8 @@
 - **Status**: Accepted (2026-10-25), amended 2026-10-25 (see Amendments 1 and 2); Amendment 3
   (2026-10-31), Amendment 4 (2026-11-10) and Amendment 5 (2026-11-13) accepted 2026-11-23;
   Amendment 6 (2026-11-26), Amendment 7 (2026-11-26), Amendment 8 (2026-11-26) and Amendment 9
-  (2026-11-26) accepted 2026-11-26; Amendment 10 (2026-11-27) accepted 2026-11-27
+  (2026-11-26) accepted 2026-11-26; Amendment 10 (2026-11-27) accepted 2026-11-27; Amendment 11
+  (2026-11-28) accepted 2026-11-28
 - **Kind**: Aspirational
 - **Implementation-status**: partial. Wave 1 (D6) moved `lionagi.orchestration`, `lionagi.engines`,
   `lionagi.dispatch` and `lionagi.work` (#3752–#3754), with the `lionhub` root and the moved-module
@@ -18,7 +19,8 @@
   `parse_model_spec` moved to `lionhub.providers.model_spec` (Amendment 8), the frontmatter parser to
   `lionhub.orchestration.frontmatter` and the CLI declaration types to
   `lionhub.serve.cli.registration` (Amendment 9), and the async PostgreSQL Node adapter to
-  `lionhub.integrations.postgres_adapter` (Amendment 10). Two core packages import the hub: `service`,
+  `lionhub.integrations.postgres_adapter` (Amendment 10), and text chunking and directory ingestion
+  to `lionhub.tools.chunking` (Amendment 11). Two core packages import the hub: `service`,
   through `_provider_compat`, and `protocols`, in the one hook that registers that adapter on first
   use. One root module holds hub paths as data, resolved only
   when a caller uses an old name: `lionagi/_moved.py`, D3's table of moved paths. Other mentions of
@@ -49,7 +51,41 @@
   CLI declaration types out of `lionagi._auto` into `lionhub.serve.cli`, which ADR-0139 had kept in the core;
   Amendment 10 moves the async PostgreSQL Node adapter into `lionhub.integrations`, lists the
   `protocols` edge it leaves as interim, and replaces ADR-0050's statement that a failure to load that
-  adapter is swallowed
+  adapter is swallowed; Amendment 11 moves text chunking and directory ingestion out of `lionagi.libs`
+  into `lionhub.tools`
+
+## Amendment 11 (2026-11-28): text chunking and directory ingestion move into lionhub
+
+**Status**: Accepted (2026-11-28).
+
+**Serves**: D1 (one distribution, two import roots, until 2.0) and D3 (old import paths are one
+table and one finder), for one entry of the inventory of packages that are clearly not core:
+`lionagi/libs/file`, which no core module imports.
+
+`lionagi.libs.file` splits text into chunks by characters or by tokens (`chunk_by_chars`,
+`chunk_by_tokens`, `chunk_content`) and reads a file or a directory into chunks (`dir_to_files`,
+`chunk`). No core module imports it. Its callers are the hub's tool types
+(`lionhub.tools.types`), the MCP server's preload list and the tests, so it leaves the core and
+joins the hub's tools. `chunk_content` and `chunk` build `Node` and `Pile` objects; that is an
+import from the hub into the core, the direction D1 allows.
+
+### M1. What moves, and where
+
+| Old path | New path |
+|---|---|
+| `lionagi.libs.file` | `lionhub.tools.chunking` |
+
+The row is a D3 table row, deprecated in 1.1.0 and removed in 2.0.0. It maps the package, so
+`lionagi.libs.file.chunk` and `lionagi.libs.file.process` resolve to `lionhub.tools.chunking.chunk`
+and `lionhub.tools.chunking.process`. No module exists at the old path. The code is unchanged, and
+its six test files move into `lionhub/tests`. No core package gains an edge into the hub.
+
+### M2. What a caller sees
+
+With lionhub installed, importing an old path returns the module registered under the new path,
+the same object, and warns once that the old path is removed in 2.0.0. Without lionhub, importing
+an old path raises `ModuleNotFoundError` for `lionhub`. `lionagi.libs` never exported the package,
+so nothing imported from `lionagi.libs` itself changes.
 
 ## Amendment 10 (2026-11-27): the async PostgreSQL Node adapter moves into lionhub
 

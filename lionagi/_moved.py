@@ -410,6 +410,8 @@ MOVED: tuple[Moved, ...] = (
         "1.1.0",
         "2.0.0",
     ),
+    # Text chunking and directory ingestion, called only by the hub's tools.
+    Moved("lionagi.libs.file", "lionhub.tools.chunking", "1.1.0", "2.0.0"),
 )
 
 # Rows whose old name never existed as a file. ``lionagi.hooks.builtins`` serves its five former
