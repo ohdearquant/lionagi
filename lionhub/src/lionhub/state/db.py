@@ -9276,13 +9276,46 @@ def _raise_refused_closes(refused: list[tuple[StateDB, Exception]]) -> None:
     ) from (refused[0][1])
 
 
-def _engine_catalog_projection(db: StateDB) -> str:
-    """Keep JSON undecoded so each catalog row can be interpreted independently."""
-    options = "CAST(options AS TEXT) AS options" if db.dialect == "postgresql" else "options"
+_CATALOG_OPTIONS_MAX_BYTES = 65_536
+
+
+def _catalog_options_fit(db: StateDB) -> str:
+    """Test the UTF-8/byte bound before projecting the raw value."""
+    limit = _CATALOG_OPTIONS_MAX_BYTES
+    if db.dialect == "postgresql":
+        return f"octet_length(convert_to(CAST(options AS TEXT), 'UTF8')) <= {limit}"
+    # octet_length(column) uses record metadata, including for an overflow page.
+    size = (
+        "octet_length(options)"
+        if sqlite3.sqlite_version_info >= (3, 43)
+        else "length(CAST(options AS BLOB))"
+    )
+    # In a UTF-16 database, one code unit needs between one and three UTF-8
+    # bytes. For ambiguous lengths compare a UTF-8 byte-limited printf with the
+    # complete string. JSON quoting preserves embedded NULs; every character
+    # the quoting adds is ASCII and costs two extra bytes on disk.
+    quoted = "json_quote(options)"
+    extra = f"(length(CAST({quoted} AS BLOB)) - {size}) / 2"
+    return f"""CASE
+        WHEN {size} > {2 * limit} THEN 0
+        WHEN typeof(options) != 'text' OR length(CAST('x' AS BLOB)) = 1
+            THEN {size} <= {limit}
+        WHEN {size} <= {2 * limit // 3} THEN 1
+        ELSE printf('%.*s', {limit} + {extra}, {quoted}) = {quoted}
+    END"""
+
+
+def _engine_def_projection(db: StateDB, *, catalog: bool) -> str:
+    raw = "CAST(options AS TEXT)" if db.dialect == "postgresql" else "options"
+    options = (
+        f"CASE WHEN {_catalog_options_fit(db)} THEN {raw} END AS options, "
+        "options IS NOT NULL AS had_options"
+        if catalog
+        else f"{raw} AS options"
+    )
     return (
-        "id, name, kind, model, max_depth, max_agents, "
-        + options
-        + ", description, created_at, updated_at"
+        f"id, name, kind, model, max_depth, max_agents, {options}, "
+        "description, created_at, updated_at"
     )
 
 
@@ -9304,7 +9337,7 @@ async def _list_engine_catalog_rows(
         params["after"] = after
     query = (
         "SELECT "  # noqa: S608 -- only fixed SQL fragments are joined; values are bound
-        + _engine_catalog_projection(db)
+        + _engine_def_projection(db, catalog=True)
         + " FROM engine_defs WHERE "
         + " AND ".join(conditions)
         + " ORDER BY id ASC LIMIT :limit"
@@ -9322,7 +9355,7 @@ async def _get_engine_catalog_row(db: StateDB, def_id: str) -> dict[str, Any] | 
     )
     query = (
         "SELECT "  # noqa: S608 -- projection is chosen from fixed SQL fragments
-        + _engine_catalog_projection(db)
+        + _engine_def_projection(db, catalog=True)
         + " FROM engine_defs WHERE id IS NOT NULL"
         + sqlite_text
         + " AND id = :id"
@@ -9373,7 +9406,7 @@ async def _get_engine_def_for_update_in_tx(
     """Read raw options on the held connection, locking a write target when requested."""
     query = (
         "SELECT "  # noqa: S608 -- projection is chosen from fixed SQL fragments
-        + _engine_catalog_projection(db)
+        + _engine_def_projection(db, catalog=False)
         + " FROM engine_defs WHERE id = :id"
     )
     if for_update and db.dialect == "postgresql":
