@@ -1,7 +1,7 @@
 # ADR-0104: `li kill` reaping of detached-play workers and terminal-notify on kill
 
 - **Status**: Accepted (2026-07-15), amended 2026-07-27, 2026-10-11, 2026-10-20 and 2026-10-27 — see Amendments 1 to 4
-- **Proposed amendment**: Amendment 5, part 1 (2026-10-29)
+- **Proposed amendment**: Amendment 5, part 1 (2026-10-29) and part 2 (2026-11-29)
 - **Kind**: Aspirational (records the target state)
 - **Implementation-status**: partial — D3/D5 (terminal-notify on kill) are on main;
   D1/D2 (play-worker reaping) shipped code that cannot reach a worker; that code is
@@ -483,6 +483,59 @@ The following quotations and line numbers refer to development commit
   pending; D4's unified classifier remains an open implementation target.
 - `docs/adr/ADR-0060-run-supervision-terminal-callback-and-orphan-detection.md:3`
   states "Superseded by ADR-0095". Its historical design is not revived.
+
+## Amendment 5, part 2 (2026-11-29) — a boot-bound Linux identity for recorded CLI workers
+
+**Status:** Proposed.
+
+Part 1 left the durable identity object to this part. This part defines it and applies it to one
+carrier, the `cli_worker_spawns` row of Amendment 4. Other carriers of a recorded process
+identity, such as session node metadata and degraded-run manifests, keep part 1's phase-1
+behavior until each adopts this object in its own change.
+
+### Decisions
+
+1. **The object.** On Linux a recorded process identity is the kernel boot ID
+   (`/proc/sys/kernel/random/boot_id`) and the process start time in clock ticks since boot
+   (field 22 of `/proc/<pid>/stat`), read by one native routine in one pass. Neither value is
+   converted to or compared as an epoch time, so a wall-clock adjustment cannot change either.
+2. **Storage.** A new native schema version adds two nullable columns to `cli_worker_spawns`,
+   `pid_boot_id` (text) and `pid_start_ticks` (integer), and a process identity mode
+   `linux-boot-v1`. A table constraint requires both columns to be non-null in that mode and
+   both to be null in mode `local`. The existing identity columns are still written. Nothing is
+   backfilled.
+3. **Producers.** On Linux every new spawn record uses `linux-boot-v1`. When the native read
+   fails, the spawn is ended through its witnessed group teardown and fails, as Amendment 4
+   Decision 3 does when identity cannot be read. On other platforms producers keep writing
+   `local`.
+4. **Admission.** A `linux-boot-v1` row matches a live process only when the host is this
+   runtime's, the current boot ID equals the recorded one exactly, and the process's start ticks
+   equal the recorded ticks exactly. There is no tolerance. A different boot ID, or equal boot ID
+   with different ticks, refuses every signal and is evidence that the recorded leader is not
+   live. Settling the group still requires Amendment 4's kernel evidence that the group is empty.
+5. **The cutover for this carrier.** From this schema version on, a Linux `cli_worker_spawns` row
+   in mode `local` grants no recovery-signal or automatic-cancellation authority, as part 1
+   Decision 4 requires, and part 1 Decision 4's listing and count cover it. macOS and Windows rows
+   keep mode `local` and their existing semantics (part 1 Decision 5).
+6. **Readers that predate the mode.** A reader that does not know `linux-boot-v1` refuses the row.
+   It never reads the row as `local`. The schema version and the new columns are announced in the
+   change that adds them.
+
+### Required checks
+
+- A Linux spawn writes `linux-boot-v1` with both values from one pass, and a forced native-read
+  failure ends the spawn through its witnessed teardown.
+- Admission matches on equal boot ID and ticks, refuses a different boot ID, and refuses equal
+  boot ID with different ticks. A wall-clock change between record and check does not change the
+  verdict.
+- The constraint rejects `linux-boot-v1` with a null column and `local` with a non-null one.
+- After the migration a Linux `local` row receives no signal and appears in the part 1 listing.
+- A mutation that drops the tick comparison turns the different-ticks check red.
+
+### Limits
+
+Part 1's limits stand. Hostile same-tick PID reuse is outside scope. So is a cloned or restored
+virtual machine, which can carry the same boot ID.
 
 ## Depth contract
 
