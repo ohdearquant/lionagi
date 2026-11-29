@@ -1207,6 +1207,17 @@
           "help": "show this help message and exit"
         },
         {
+          "option_strings": [
+            "--debug"
+          ],
+          "dest": "debug",
+          "required": false,
+          "nargs": 0,
+          "default": false,
+          "choices": null,
+          "help": "Show tracebacks for classified provider failures."
+        },
+        {
           "option_strings": [],
           "dest": "query",
           "required": false,

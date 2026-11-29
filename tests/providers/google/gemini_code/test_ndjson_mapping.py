@@ -590,136 +590,117 @@ async def test_on_text_loop_closed_error_propagates():
         ("flash", "Gemini 3.8 Flash (Medium)"),
         ("pro", "Gemini 3.1 Pro (High)"),
         ("gemini-pro", "Gemini 3.1 Pro (High)"),
-        ("Gemini 3.5 Flash (High)", "Gemini 3.5 Flash (High)"),  # exact passthrough
+        ("Gemini 3.5 Flash (High)", "Gemini 3.5 Flash (High)"),
         (None, "Gemini 4 Argon (High)"),
         ("gemini-4-argon", "Gemini 4 Argon (High)"),
         ("gemini-4", "Gemini 4 Argon (High)"),
         ("gemini-4-argon-low", "Gemini 4 Argon (Low)"),
         ("gemini-4-argon-medium", "Gemini 4 Argon (Medium)"),
-        ("Gemini 4 Argon (Low)", "Gemini 4 Argon (Low)"),  # exact passthrough
+        ("Gemini 4 Argon (Low)", "Gemini 4 Argon (Low)"),
         ("argon", "Gemini 4 Argon (High)"),
         ("ARGON", "Gemini 4 Argon (High)"),
         ("argon-low", "Gemini 4 Argon (Low)"),
         ("argon-medium", "Gemini 4 Argon (Medium)"),
         ("argon-high", "Gemini 4 Argon (High)"),
-        # a free-form name with argon in it is on the 4 family by its name
         ("gemini-4-argon-preview", "Gemini 4 Argon (Medium)"),
         ("gemini-argon-high", "Gemini 4 Argon (High)"),
-        ("gemini-14-argon", "Gemini 4 Argon (Medium)"),
-        # argon alone is enough, and a tier word in the name picks the tier
         ("argon high", "Gemini 4 Argon (High)"),
         ("Argon High", "Gemini 4 Argon (High)"),
         ("argon-max", "Gemini 4 Argon (High)"),
         ("argon-4-high", "Gemini 4 Argon (High)"),
         ("argon_high", "Gemini 4 Argon (High)"),
         ("argon-xhigh", "Gemini 4 Argon (High)"),
-        # a tier inside a longer word is no tier
-        ("argon-highlights", "Gemini 4 Argon (Medium)"),
-        ("argon-maxim", "Gemini 4 Argon (Medium)"),
-        ("argon-allow", "Gemini 4 Argon (Medium)"),
-        ("argon-lowrider", "Gemini 4 Argon (Medium)"),
-        # ...in any script, while a separator ends the word
-        ("argon-lowé", "Gemini 4 Argon (Medium)"),
-        ("argonélow", "Gemini 4 Argon (Medium)"),
-        ("gemini-highé", "Gemini 3.5 Flash (Medium)"),
-        ("argon-low-é", "Gemini 4 Argon (Low)"),
-        # a decimal digit next to it is no letter; a numeral that is not one counts as a letter
-        ("argon-low2", "Gemini 4 Argon (Low)"),
-        ("argon-low\u00b2", "Gemini 4 Argon (Medium)"),
-        # a combining mark is neither, so it ends the word; composed, the letter does not
-        ("argon-low\u0301", "Gemini 4 Argon (Low)"),
-        ("argon-lo\u1e83", "Gemini 4 Argon (Medium)"),
-        ("gemini-flash-lowest", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-3.8-flash-maximum", "Gemini 3.8 Flash (Medium)"),
-        ("gemini-allow-high", "Gemini 3.5 Flash (High)"),
-        ("gemini-pro-highlights", "Gemini 3.1 Pro (Low)"),
-        # with no tier word a free-form name takes Medium; only the aliases default to High
         ("Gemini 4 Argon", "Gemini 4 Argon (Medium)"),
-        # ...unless it names Pro (3.1 Pro) or a dotted version, which it keeps, as before
-        ("gemini-3.8-flash-argon", "Gemini 3.8 Flash (Medium)"),
-        ("gemini-argon-3.8-flash", "Gemini 3.8 Flash (Medium)"),
-        ("gemini-3.6-flash-argon", "Gemini 3.6 Flash (Medium)"),
-        ("gemini-3.5-flash-argon", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-argon-2.5-flash", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-4.5-argon", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-3.5.1-flash-argon", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-1.5.2-argon", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-4-flash-3.5.1", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-4-flash-3.5.", "Gemini 3.5 Flash (Medium)"),
-        ("argon 3.5.", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-argon-pro", "Gemini 3.1 Pro (Low)"),
-        ("gemini-3.8-flash-pro-argon", "Gemini 3.1 Pro (Low)"),
-        # an undotted major version 4 is the 4 family, unless a dotted version is named;
-        # a date is not a version, and 4k is a size, not a version
         ("gemini-v4", "Gemini 4 Argon (Medium)"),
-        ("gemini-4-preview-2026.10", "Gemini 4 Argon (Medium)"),
-        ("gemini-4-preview-100.5", "Gemini 4 Argon (Medium)"),
-        ("gemini-4k-flash", "Gemini 3.5 Flash (Medium)"),
-        # ...but a Gemini 4 name with a word that could name an unlisted family goes to
-        # agy as given, which refuses a name it does not serve, rather than being served
-        # as Argon
-        ("gemini-4-flash", "gemini-4-flash"),
-        ("gemini-v4-flash", "gemini-v4-flash"),
-        ("gemini-4-flash-2026.10", "gemini-4-flash-2026.10"),
-        ("gemini-4-flash-100.5", "gemini-4-flash-100.5"),
-        ("gemini-4-xenon-high", "gemini-4-xenon-high"),
-        # two family words name no one family
-        ("gemini-4-argon-neon", "gemini-4-argon-neon"),
-        # ...and a numeral of any script after the 4 makes it part of a longer word
-        ("gemini4\u00b2", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-3.8-flash-4", "Gemini 3.8 Flash (Medium)"),
-        ("gemini-3.6-flash-4", "Gemini 3.6 Flash (Medium)"),
-        ("gemini-3.5-flash-4", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-3.1-flash-4", "Gemini 3.5 Flash (Medium)"),
-        # 4.0 / 4.5 / 4.x / 14 / 40 are not major version 4
-        ("gemini-4.0-flash", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-4.5-flash", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-4.x-flash", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-14-flash", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-40-flash", "Gemini 3.5 Flash (Medium)"),
-        # a dot after the 4 with no letter or numeral after it ends the 4, as a trailing dot
-        # ends a dotted version
-        ("gemini-4.", "Gemini 4 Argon (Medium)"),
-        ("gemini-4-preview.", "Gemini 4 Argon (Medium)"),
-        ("gemini-4.-preview", "Gemini 4 Argon (Medium)"),
-        ("gemini-4-flash.", "gemini-4-flash."),
-        ("gemini-4.-flash", "gemini-4.-flash"),
-        # a dot and a letter or numeral of any script after the 4 name a release the table
-        # does not list
-        ("gemini-4.\u00e9", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-4.\u00b2", "Gemini 3.5 Flash (Medium)"),
         ("gemini-3.8-flash", "Gemini 3.8 Flash (Medium)"),
         ("gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"),
         ("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
         ("gemini-3.8-flash-preview", "Gemini 3.8 Flash (Medium)"),
-        # gemini-3.6-flash defaults to High and must never silently resolve to a
-        # 3.5 display name.
         ("gemini-3.6-flash", "Gemini 3.6 Flash (High)"),
         ("gemini-3.6", "Gemini 3.6 Flash (High)"),
         ("gemini-3.6-flash-medium", "Gemini 3.6 Flash (Medium)"),
-        ("Gemini 3.6 Flash (Low)", "Gemini 3.6 Flash (Low)"),  # exact passthrough
-        # A free-form 3.6 name not in the alias table still stays on the 3.6
-        # family via the version-aware heuristic — no downgrade to 3.5.
+        ("Gemini 3.6 Flash (Low)", "Gemini 3.6 Flash (Low)"),
         ("gemini-3.6-flash-preview", "Gemini 3.6 Flash (Medium)"),
-        # ...but a number that merely CONTAINS "3.6" is not version 3.6: the
-        # version match is a delimited token, so 13.6 / 3.60 do not upgrade.
-        ("gemini-13.6-flash", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-3.60-flash", "Gemini 3.5 Flash (Medium)"),
-        # ...nor is a 3.8 or 3.6 that follows a dot: it is part of a longer version
-        ("gemini-1.3.8-flash", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-2.3.6-flash", "Gemini 3.5 Flash (Medium)"),
-        ("2.3.6-argon", "Gemini 3.5 Flash (Medium)"),
-        # ...and a date is no version, so the name's argon decides
-        ("gemini-2026.3.8-argon", "Gemini 4 Argon (Medium)"),
-        # ...but a dot after anything else separates the version, which it keeps
-        ("gemini-4-flash.3.5", "Gemini 3.5 Flash (Medium)"),
-        ("argon.3.5", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-4-flash.3.8", "Gemini 3.8 Flash (Medium)"),
-        ("gemini-4-flash.3.6-x", "Gemini 3.6 Flash (Medium)"),
     ],
 )
 def test_resolve_agy_model(spec, expected):
     assert resolve_agy_model(spec) == expected
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "gemini-14-argon",
+        "argon-highlights",
+        "argon-maxim",
+        "argon-allow",
+        "argon-lowrider",
+        "argon-lowé",
+        "argonélow",
+        "gemini-highé",
+        "argon-low-é",
+        "argon-low2",
+        "argon-low²",
+        "argon-loẃ",
+        "argon-loẃ",
+        "gemini-flash-lowest",
+        "gemini-3.8-flash-maximum",
+        "gemini-allow-high",
+        "gemini-pro-highlights",
+        "gemini-3.8-flash-argon",
+        "gemini-argon-3.8-flash",
+        "gemini-3.6-flash-argon",
+        "gemini-3.5-flash-argon",
+        "gemini-argon-2.5-flash",
+        "gemini-4.5-argon",
+        "gemini-3.5.1-flash-argon",
+        "gemini-1.5.2-argon",
+        "gemini-4-flash-3.5.1",
+        "gemini-4-flash-3.5.",
+        "argon 3.5.",
+        "gemini-argon-pro",
+        "gemini-3.8-flash-pro-argon",
+        "gemini-4-preview-2026.10",
+        "gemini-4-preview-100.5",
+        "gemini-4k-flash",
+        "gemini-4-flash",
+        "gemini-v4-flash",
+        "gemini-4-flash-2026.10",
+        "gemini-4-flash-100.5",
+        "gemini-4-xenon-high",
+        "gemini-4-argon-neon",
+        "gemini4²",
+        "gemini-3.8-flash-4",
+        "gemini-3.6-flash-4",
+        "gemini-3.5-flash-4",
+        "gemini-3.1-flash-4",
+        "gemini-4.0-flash",
+        "gemini-4.5-flash",
+        "gemini-4.x-flash",
+        "gemini-14-flash",
+        "gemini-40-flash",
+        "gemini-4.",
+        "gemini-4-preview.",
+        "gemini-4.-preview",
+        "gemini-4-flash.",
+        "gemini-4.-flash",
+        "gemini-4.é",
+        "gemini-4.²",
+        "gemini-13.6-flash",
+        "gemini-3.60-flash",
+        "gemini-1.3.8-flash",
+        "gemini-2.3.6-flash",
+        "2.3.6-argon",
+        "gemini-2026.3.8-argon",
+        "gemini-4-flash.3.5",
+        "argon.3.5",
+        "gemini-4-flash.3.8",
+        "gemini-4-flash.3.6-x",
+    ],
+)
+def test_unlisted_versions_qualifiers_and_families_are_literal(name):
+    assert resolve_agy_model(name) == name
+    assert resolve_agy_model(name, effort="high") == name
 
 
 # Model resolution — effort folding (agy has no effort flag/kwarg; effort is
@@ -769,7 +750,7 @@ def test_resolve_agy_model(spec, expected):
         ("gemini-argon-preview", "low", "Gemini 4 Argon (Low)"),
         ("argon high", "low", "Gemini 4 Argon (Low)"),
         ("argon 4", "high", "Gemini 4 Argon (High)"),
-        ("argon-3.5", "high", "Gemini 3.5 Flash (High)"),
+        ("argon-3.5", "high", "argon-3.5"),
         ("Gemini 4 Argon (Low)", "high", "Gemini 4 Argon (Low)"),
         # an effort is matched as a lowercase word, and a blank one is no effort
         ("gemini-4-argon", "High", "Gemini 4 Argon (High)"),
@@ -794,7 +775,7 @@ def test_resolve_agy_model_effort_folding(spec, effort, expected):
         ("gemini-4-argon", "Gemini 4 Argon (High)"),
         ("gemini-3.6-flash", "Gemini 3.6 Flash (High)"),
         ("Gemini 4 Argon (Low)", "Gemini 4 Argon (Low)"),
-        ("gemini-argon-pro", "Gemini 3.1 Pro (Low)"),
+        ("gemini-argon-pro", "gemini-argon-pro"),
     ],
 )
 def test_resolve_agy_model_ignores_an_effort_that_is_not_a_string(spec, expected, effort):
@@ -876,7 +857,7 @@ def test_resolve_agy_model_4_argon_is_the_default_and_stays_on_family():
         ("carbonite-7b", "high", "carbonite-7b"),
         ("neonate", None, "neonate"),
         ("gemini-4-neonate", None, "gemini-4-neonate"),
-        ("hydrogenated-flash", None, "Gemini 3.5 Flash (Medium)"),
+        ("hydrogenated-flash", None, "hydrogenated-flash"),
         ("gemini-4-neon_high", None, "Gemini 4 Neon (High)"),
         ("Gemini-4-NEON xhigh", None, "Gemini 4 Neon (XHigh)"),
     ],
@@ -963,3 +944,46 @@ def test_resolve_agy_model_reapply_effort_ignored_for_cross_family_alias():
         resolve_agy_model("Claude Opus 4.6 (Thinking)", effort="high", reapply_effort=True)
         == "Claude Opus 4.6 (Thinking)"
     )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "gemini-5-foo",
+        "gemini-5-pro",
+        "Gemini 5 Foo (XHigh)",
+        "custom-provider-7-flash",
+        "gemini-4-carbon-unlisted",
+        "  gemini-10-flash  ",
+    ],
+)
+@pytest.mark.parametrize("effort", [None, "high"])
+def test_unknown_model_names_are_passed_to_agy_verbatim(name, effort):
+    assert resolve_agy_model(name, effort=effort) == name
+    assert resolve_agy_model(name, effort=effort, reapply_effort=True) == name
+
+
+def test_custom_effort_suffix_survives_profile_parsing_and_command_construction():
+    from lionhub.providers.model_spec import parse_model_spec
+
+    name = "gemini-5-custom-high"
+    parsed = parse_model_spec(f"gemini_code/{name}")
+    assert parsed.model == f"gemini_code/{name}" and parsed.effort is None
+    argv = _make_request(model=parsed.model.split("/", 1)[1])._cmd_args(native_sandbox=True)
+    assert argv[argv.index("--model") + 1] == name
+
+
+@pytest.mark.asyncio
+async def test_account_quota_from_cli_event_reaches_the_provider_call():
+    from lionagi._provider_errors import ProviderQuotaExhaustedError
+    from lionhub.providers.google.gemini_code import GeminiCLIEndpoint
+
+    async def refusal(_request):
+        yield {"status": "ERROR", "error": "Individual quota reached. Resets in 1h2m3s."}
+
+    with patch(
+        "lionhub.providers.google.gemini_code.stream_gemini_cli_events", side_effect=refusal
+    ):
+        with pytest.raises(ProviderQuotaExhaustedError) as info:
+            await GeminiCLIEndpoint()._call({"request": _make_request()}, {})
+    assert info.value.retry_after_seconds == 3723 and info.value.retryable is False

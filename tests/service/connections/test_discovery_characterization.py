@@ -207,6 +207,7 @@ _EXPECTED_PROVIDER_MODULES = frozenset(
         "lionhub.providers.firecrawl.map",
         "lionhub.providers.firecrawl.scrape",
         "lionhub.providers.google",
+        "lionhub.providers.google._agy_models",
         "lionhub.providers.google._config",
         "lionhub.providers.google.chat",
         "lionhub.providers.google.gemini_code",

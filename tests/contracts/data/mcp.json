@@ -474,6 +474,12 @@
             "type": "string",
             "description": "Shell command template run once this run reaches its terminal status. Overrides .lionagi/settings.yaml notify.on_terminal. Substitutes {payload} (full JSON), {status}, {invocation_id}.",
             "x-flag": "--notify"
+          },
+          "debug": {
+            "type": "boolean",
+            "description": "Show tracebacks for classified provider failures.",
+            "default": false,
+            "x-flag": "--debug"
           }
         },
         "additionalProperties": false,

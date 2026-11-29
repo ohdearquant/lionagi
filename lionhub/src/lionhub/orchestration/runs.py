@@ -20,10 +20,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from lionagi._errors import _find_cause
 from lionagi._paths import RUNS_ROOT, ensure_lionagi_dir
 from lionagi._provider_errors import (
+    ProviderAuthError,
     ProviderEmptyTurnError,
     ProviderError,
+    ProviderInvalidModelError,
+    ProviderQuotaExhaustedError,
     _WorkerSpawnAdmissionError,
 )
 from lionagi.libs.path_safety import validate_path_component
@@ -893,18 +897,22 @@ def resolve_run_reason(
     if exception is not None:
         # iModel re-raises every stream failure as a ValueError, so a provider's typed
         # error (a CLI's quota refusal, say) reaches here as that error's cause.
-        cause, seen = exception, set()
-        while cause is not None and not isinstance(cause, ProviderError) and id(cause) not in seen:
-            seen.add(id(cause))
-            cause = cause.__cause__
-        if isinstance(cause, ProviderEmptyTurnError):
-            return RunReasons.FAILED_EMPTY_TURN, f"{type(cause).__name__}: {cause}", None
-        if isinstance(cause, ProviderError):
-            code = (
-                RunReasons.FAILED_PROVIDER_RETRYABLE
-                if cause.retryable
-                else RunReasons.FAILED_PROVIDER_NONRETRYABLE
-            )
+        cause = _find_cause(exception, ProviderError)
+        if cause is not None:
+            if isinstance(cause, ProviderEmptyTurnError):
+                code = RunReasons.FAILED_EMPTY_TURN
+            elif isinstance(cause, ProviderInvalidModelError):
+                code = RunReasons.FAILED_PROVIDER_INVALID_MODEL
+            elif isinstance(cause, ProviderQuotaExhaustedError):
+                code = RunReasons.FAILED_PROVIDER_QUOTA_EXHAUSTED
+            elif isinstance(cause, ProviderAuthError):
+                code = RunReasons.FAILED_PROVIDER_AUTH
+            else:
+                code = (
+                    RunReasons.FAILED_PROVIDER_RETRYABLE
+                    if cause.retryable
+                    else RunReasons.FAILED_PROVIDER_NONRETRYABLE
+                )
             return code, f"{type(cause).__name__}: {cause}", None
         return RunReasons.FAILED_EXCEPTION, f"{type(exception).__name__}: {exception}", None
     return RunReasons.FAILED_EXCEPTION, "Run failed.", None
