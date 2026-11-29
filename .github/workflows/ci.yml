@@ -289,17 +289,19 @@ jobs:
         #     version, 3.11. Not zero: the suite reads documentation (ADR
         #     citation pins, numbering, status sets, API-doc drift), so a
         #     docs-only change can still fail it.
+        #   - a pull request into main runs the full supported set, so what
+        #     reaches main has passed on every version before it merges.
         #   - every other pull request runs the two ends, 3.11 and 3.14.
         #   - pushes to main and develop, and manual runs unless they ask for
         #     `endpoints`, run the full supported set.
-        # A failure exclusive to 3.12 or 3.13 is therefore found on the push
-        # that follows the merge, or by the nightly dev/lionagi matrix, and not
-        # on the pull request; the release workflow runs the full set before it
-        # publishes. Every leg waits for a runner from the account's shared
+        # A failure exclusive to 3.12 or 3.13 in a pull request into
+        # dev/lionagi is therefore found by the pull request that takes
+        # dev/lionagi into main, or by the nightly dev/lionagi matrix; the
+        # release workflow runs the full set before it publishes. Every leg waits for a runner from the account's shared
         # concurrency, and the full set on each pull request held that queue
         # for hours on a busy day. If `changes` fails or is skipped its outputs
         # are empty, which selects the two ends on a pull request.
-        python-version: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.python-matrix == 'endpoints') && '["3.11","3.14"]' || (github.event_name == 'pull_request' && needs.changes.outputs.code == 'false' && github.base_ref == 'dev/lionagi') && '["3.11"]' || (github.event_name == 'pull_request') && '["3.11","3.14"]' || '["3.11","3.12","3.13","3.14"]') }}
+        python-version: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.python-matrix == 'endpoints') && '["3.11","3.14"]' || (github.event_name == 'pull_request' && needs.changes.outputs.code == 'false' && github.base_ref == 'dev/lionagi') && '["3.11"]' || (github.event_name == 'pull_request' && github.base_ref != 'main') && '["3.11","3.14"]' || '["3.11","3.12","3.13","3.14"]') }}
         # Each version runs as these shards, one job each: a hosted runner has
         # two physical cores, so the whole suite in one job took 26 to 39
         # minutes whatever the xdist worker count. scripts/test_shards.py says what
