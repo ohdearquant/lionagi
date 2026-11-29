@@ -46,6 +46,8 @@ def test_shared_hook_probe(request, pytestconfig):
             sys.executable,
             "-m",
             "pytest",
+            "-p",
+            "no:cacheprovider",
             "-o",
             "addopts=",
             "-q",
