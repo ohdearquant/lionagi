@@ -43,6 +43,7 @@ from lionhub.providers.openai._codex_permissions import (
     probe_record_path,
     require_passing_probe_record,
 )
+from tests._provider_cli_fixtures import record_dir as record_dir
 
 
 def _toml_loads(text: str) -> dict:
@@ -63,16 +64,6 @@ def sandbox_on(monkeypatch, tmp_path):
     planted.write_text("not a real credential\n")
     settings = {"child_sandbox": {"deny_read": [str(planted)]}}
     monkeypatch.setattr(child_sandbox, "_global_settings", lambda: settings)
-
-
-@pytest.fixture
-def record_dir(tmp_path, monkeypatch):
-    """Probe records written under the test's own directory, never the real one."""
-    import lionagi._paths as paths
-
-    home = tmp_path / "lionagi-home"
-    monkeypatch.setattr(paths, "LIONAGI_HOME", home)
-    return home / "codex-sandbox-probes"
 
 
 def _fake_binary(directory: Path, version: str = "0.162.1", name: str = "codex") -> Path:

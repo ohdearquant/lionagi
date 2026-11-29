@@ -21,24 +21,12 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 
 from lionhub.state.db import SCHEMA_VERSION, SchemaTooNewError, StateDB, UnrecognizedStoreError
 from lionhub.state.reasons import RunReasons
 from tests._scheduler_claims import claim_and_advance
-
-# Fixtures
-
-
-@pytest_asyncio.fixture
-async def db():
-    """Fresh in-memory StateDB for each test."""
-    state = StateDB(":memory:")
-    await state.open()
-    yield state
-    await state.close()
-
+from tests._state_db_fixtures import db as db
 
 # Helpers
 

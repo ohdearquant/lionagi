@@ -18,6 +18,7 @@ import lionhub.state.db as state_db_mod
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
 
+from lionagi_studio_tests.server._state_fixtures import db_path as db_path
 from lionhub.state.db import StateDB  # noqa: E402
 
 pytestmark = pytest.mark.asyncio
@@ -151,13 +152,6 @@ async def _set_status_reason(db_path: Path, session_id: str, code: str, summary:
             (code, summary, session_id),
         )
         await conn.commit()
-
-
-@pytest.fixture
-def db_path(tmp_path: Path, monkeypatch: Any) -> Path:
-    path = tmp_path / "state.db"
-    monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", path)
-    return path
 
 
 def _set_url(monkeypatch: Any, url: str | None) -> None:

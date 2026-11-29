@@ -7,13 +7,12 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
-import socket
-import subprocess
 import threading
 
 import pytest
 
 from lionagi.ln import _proc
+from tests._offline_effects import forbid_external_effects
 
 
 def _forbid(*_args, **_kwargs):
@@ -22,15 +21,7 @@ def _forbid(*_args, **_kwargs):
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    for name in ("Popen", "run", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, _forbid)
-    for name in ("create_subprocess_exec", "create_subprocess_shell"):
-        monkeypatch.setattr(asyncio, name, _forbid)
-    for name in ("kill", "killpg", "system"):
-        monkeypatch.setattr(os, name, _forbid, raising=False)
-    for name in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, name, _forbid)
-    monkeypatch.setattr(socket, "create_connection", _forbid)
+    forbid_external_effects(monkeypatch, _forbid)
 
 
 class ReleaseAfter(_proc.SignalGate):

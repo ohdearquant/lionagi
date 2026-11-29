@@ -13,6 +13,7 @@ import os
 import pytest
 
 from lionagi._errors import ConfigurationError
+from tests._provider_cli_fixtures import sandbox_on as sandbox_on
 
 _MESSAGE = "start the agent from a project directory"
 
@@ -24,13 +25,6 @@ def fake_home(tmp_path, monkeypatch):
     (home / "project").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     return home
-
-
-@pytest.fixture
-def sandbox_on(monkeypatch):
-    import lionhub.agent.child_sandbox as child_sandbox
-
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
 
 
 def _respelled(path):

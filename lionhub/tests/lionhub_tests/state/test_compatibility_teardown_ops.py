@@ -32,21 +32,12 @@ from .test_compatibility_owner_ops import (
     _rows,
     _setup_run,
 )
+from .test_compatibility_owner_ops import db as db
 
 
 @pytest_asyncio.fixture
 async def store(tmp_path: Path) -> Path:
     return await _managed_store(tmp_path / "managed.db")
-
-
-@pytest_asyncio.fixture
-async def db(store: Path):
-    handle = StateDB(store, compatibility=_profile(store), owner="principal:a")
-    await handle.open()
-    try:
-        yield handle
-    finally:
-        await handle.close()
 
 
 def _dump(store: Path) -> list[str]:

@@ -14,7 +14,6 @@ import json
 import time
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 
 from lionhub.orchestration.scheduler.worker import (
@@ -29,14 +28,7 @@ from lionhub.orchestration.scheduler.worker import (
 from lionhub.serve.daemon.services.task_applications import TaskApplication, submit_task
 from lionhub.state.db import StateDB
 from lionhub.state.transitions import Actor, StateReason, TransitionRequest, transition
-
-
-@pytest_asyncio.fixture
-async def db():
-    state = StateDB(":memory:")
-    await state.open()
-    yield state
-    await state.close()
+from tests._state_db_fixtures import db as db
 
 
 async def _submit_task(db: StateDB, **overrides) -> str:

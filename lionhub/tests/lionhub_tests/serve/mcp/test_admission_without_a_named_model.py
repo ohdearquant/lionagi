@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from lionhub.serve.mcp import dispatch, jobs
+from tests._mcp_config_test_support import submit_dir as submit_dir
 
 
 def call(**kwargs):
@@ -182,19 +183,6 @@ def test_an_agent_given_a_model_and_a_prompt_as_two_positionals_reaches_the_spaw
 
 
 # ── the prompt the orchestrating default does not supply ─────────────────────
-
-
-@pytest.fixture
-def submit_dir(monkeypatch, tmp_path):
-    """A submitting directory with no playbooks or spec files above it.
-
-    A playbook name is resolved from the current directory upwards, so an
-    ancestor holding one would otherwise decide what these tests admit.
-    """
-    d = tmp_path / "submit"
-    d.mkdir()
-    monkeypatch.chdir(d)
-    return d
 
 
 @pytest.mark.parametrize("verb", ("flow.submit", "fanout.submit"))

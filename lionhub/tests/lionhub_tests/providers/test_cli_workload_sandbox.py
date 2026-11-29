@@ -20,6 +20,7 @@ from lionagi._errors import CLIInputRefusedError, ConfigurationError
 from lionhub.providers.anthropic.claude_code import ClaudeCodeRequest
 from lionhub.providers.google.gemini_code import GeminiCodeRequest
 from lionhub.providers.openai.codex import CodexCodeRequest
+from tests._provider_cli_fixtures import sandbox_on as sandbox_on
 
 
 def _codex(tmp_path, **kw) -> list[str]:
@@ -62,14 +63,6 @@ def _heavy_roots_pin(roots) -> str:
     from lionhub.providers.openai.codex import toml_override_value
 
     return f"sandbox_workspace_write.writable_roots={toml_override_value(list(roots))}"
-
-
-@pytest.fixture
-def sandbox_on(monkeypatch):
-    """The child sandbox on with the default policy (the suite switches it off by default)."""
-    import lionhub.agent.child_sandbox as child_sandbox
-
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
 
 
 @pytest.fixture(autouse=True)

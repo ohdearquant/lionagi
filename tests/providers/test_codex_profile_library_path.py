@@ -25,14 +25,9 @@ import pytest
 
 from lionhub.providers.openai._codex_profile import resolve_codex_config_profile
 from lionhub.providers.openai.codex import CodexCodeRequest
+from tests import _provider_cli_fixtures
 
-
-@pytest.fixture
-def codex_home(tmp_path, monkeypatch):
-    home = tmp_path / "codex_home"
-    home.mkdir()
-    monkeypatch.setenv("CODEX_HOME", str(home))
-    return home
+codex_home = _provider_cli_fixtures.underscored_codex_home
 
 
 def _write(home, name: str, body: str) -> None:

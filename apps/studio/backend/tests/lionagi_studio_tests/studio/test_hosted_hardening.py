@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from lionagi_studio_tests.studio._launch_fixtures import fresh_launch as fresh_launch
+
 fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
 
 import anyio  # noqa: E402
@@ -867,19 +869,6 @@ def test_fetch_site_accepted_without_origin(sites, accepted):
 _PAIR = "/api/studio/pair"
 _MINT = "/api/studio/pairing-codes"
 _DISCONNECT = "/api/studio/disconnect"
-
-
-@pytest.fixture()
-def fresh_launch(monkeypatch):
-    """A process with no launch bearer and no codes yet."""
-    import lionhub.serve.daemon.launch_access as launch_access
-
-    monkeypatch.setattr(launch_access, "_bearer", None)
-    monkeypatch.setattr(launch_access, "_codes", {})
-    monkeypatch.setattr(launch_access, "_capabilities", {}, raising=False)
-    monkeypatch.setattr(launch_access, "_launch_codes", {}, raising=False)
-    monkeypatch.setattr(launch_access, "_launch_origins", set())
-    return launch_access
 
 
 @pytest.mark.integration
