@@ -714,7 +714,7 @@ def test_the_active_prepare_path_is_still_the_one_cited() -> None:
         "rendered = _with_context(rendered, entry.context)",
         "if needs_block_fold and pending_blocks.strip():",
         'chat_msgs.append({"role": "user", "content": pending_blocks})',
-        "_collect_action_dicts(_act_res, projection)",
+        "_result_items(_act_res, projection)",
         "current.with_updates(prompt_context=extended_ctx)",
     )
     _in_symbol(

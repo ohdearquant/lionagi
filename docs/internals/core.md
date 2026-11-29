@@ -610,6 +610,14 @@ revision (that's the whole reason the render cache must bypass for it), so a
 cached *unsafe* verdict has no revision to reliably invalidate on; recomputing
 it every call is the only way to keep it honest.
 
+The chat compiler keeps one YAML sequence entry on each action response. The
+merged instruction and the separate prompt-cache result block use the same
+entry. Each compile still projects the current record and merges equal context
+values before assembly. An edit, bound change, recovery index change or new
+retained-character constraint invalidates the entry. A borrowed projection authority or
+a different original bypasses this cache. The entry lives with the message,
+is replaced on the next miss and is discarded on clone or serialization.
+
 `_has_untracked_mutable` walks a value looking for anything besides JSON-safe
 primitives and list/dict/tuple/frozenset nesting of them — `type` objects are
 exempt, since content only ever reads their class-level schema, never live

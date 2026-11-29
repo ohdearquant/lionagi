@@ -880,13 +880,13 @@ async def test_bound_projects_both_result_collection_seams_with_one_source_sessi
     progression = list(branch.progression)
     record_size = len(branch.msgs.messages)
     sessions = []
-    real = _prepare._collect_action_dicts
+    real = _prepare._result_items
 
     def observed(messages, projection=None):
         sessions.append(projection)
         return real(messages, projection)
 
-    monkeypatch.setattr(_prepare, "_collect_action_dicts", observed)
+    monkeypatch.setattr(_prepare, "_result_items", observed)
     try:
         _instruction, request = _prepare_run_kwargs(
             branch, "current task", ChatParam(), imodel=model
