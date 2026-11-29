@@ -129,21 +129,31 @@ async def test_reactivation_snapshot_counts_and_baselines(tmp_path, start):
 
 
 @pytest.mark.asyncio
-async def test_invalid_action_or_start_does_not_modify_existing_registration(tmp_path):
+async def test_invalid_action_or_start_does_not_modify_existing_registration(tmp_path, monkeypatch):
+    from lionhub.state.lifecycle import deliveries
+
     async with StateDB(tmp_path / "state.db") as db:
+        event_id = await _seed(db)
         await register_consumer(db, "known", start="all")
-        for kwargs in (
-            {"action": "reactivate"},
-            {"action": "reactivate", "start": "unexpected"},
-            {"action": "retire", "start": "now"},
-            {"action": "unexpected"},
+
+        def unexpected_transaction(_db):
+            pytest.fail("invalid changes must be refused before the registration transaction")
+
+        monkeypatch.setattr(deliveries, "_registration_transaction", unexpected_transaction)
+        for kwargs, message in (
+            ({"action": "reactivate"}, "reactivate requires"),
+            ({"action": "reactivate", "start": "unexpected"}, "reactivate requires"),
+            ({"action": "retire", "start": "now"}, "retire does not accept a start mode"),
+            ({"action": "retire", "start": "all"}, "retire does not accept a start mode"),
+            ({"action": "unexpected"}, "action must be"),
         ):
-            with pytest.raises(ValueError):
+            with pytest.raises(ValueError, match=message):
                 await change_consumer(db, "known", **kwargs)
         row = await db.fetch_one(
             "SELECT retired_at FROM terminal_consumers WHERE name = ?", ("known",)
         )
         assert row["retired_at"] is None
+        assert not await is_acknowledged(db, event_id, "known")
 
 
 @pytest.mark.asyncio
