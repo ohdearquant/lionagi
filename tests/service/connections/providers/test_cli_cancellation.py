@@ -778,37 +778,26 @@ class TestStderrDeadlockPrevention:
         from lionhub.providers.pi.cli import PiCodeRequest, _ndjson_from_cli
 
         request = PiCodeRequest(prompt="test")
-        large_stderr = b"E: " + b"y" * 65536
-
-        mock_proc = MagicMock()
-        mock_proc.pid = 9004
-        mock_proc.returncode = None
-        mock_proc.stdout = MagicMock()
-        mock_proc.stdout.read = AsyncMock(return_value=b"")
-        mock_proc.stderr = MagicMock()
-        stderr_reads = [large_stderr, b""]
-        stderr_idx = 0
-
-        async def fake_stderr_read(n):
-            nonlocal stderr_idx
-            val = stderr_reads[min(stderr_idx, len(stderr_reads) - 1)]
-            stderr_idx += 1
-            return val
-
-        mock_proc.stderr.read = fake_stderr_read
+        mock_proc = _make_mock_proc(pid=9004)
+        # The stream exceeds 64 KiB and returns ordinary diagnostic lines in bounded reads.
+        mock_proc.stderr = asyncio.StreamReader()
+        mock_proc.stderr.feed_data(b"E: yyyyyyyyyyyyyyyy\n" * 4096)
+        mock_proc.stderr.feed_eof()
+        group_signals = []
 
         async def wait_for_exit():
             mock_proc.returncode = 1
             return 1
 
         mock_proc.wait = AsyncMock(side_effect=wait_for_exit)
-        mock_proc.terminate = MagicMock()
-        mock_proc.kill = MagicMock()
 
         with (
             patch("lionhub.providers.pi.cli.PI_CLI", cli_executable(tmp_path, "pi")),
             patch("asyncio.create_subprocess_exec", new_callable=AsyncMock) as mock_exec,
-            patch("lionagi.ln._proc.os.killpg"),
+            patch(
+                "lionagi.ln._proc.os.killpg",
+                side_effect=_exited_group_probe(mock_proc, group_signals),
+            ),
         ):
             mock_exec.return_value = mock_proc
 
@@ -818,3 +807,4 @@ class TestStderrDeadlockPrevention:
                         pass
 
         assert "y" * 10 in str(exc_info.value)
+        assert group_signals == []
