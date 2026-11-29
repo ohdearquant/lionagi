@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import math
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Iterator, Mapping
 from contextlib import aclosing, nullcontext
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -45,8 +45,8 @@ if TYPE_CHECKING:
 _CALIBRATION_FLOOR = 4_000
 
 
-def _reaches_a_frame(error: BaseException) -> bool:
-    """Whether ``error`` or any exception it links to carries a traceback (and so frame locals)."""
+def _error_graph(error: BaseException) -> Iterator[BaseException]:
+    """Visit each exception reachable through causes, contexts and group members once."""
     pending = [error]
     seen: set[int] = set()
     while pending:
@@ -54,15 +54,13 @@ def _reaches_a_frame(error: BaseException) -> bool:
         if id(current) in seen:
             continue
         seen.add(id(current))
-        if BaseException.__traceback__.__get__(current, type(current)) is not None:
-            return True
+        yield current
         for descriptor in (BaseException.__cause__, BaseException.__context__):
             linked = descriptor.__get__(current, type(current))
             if linked is not None:
                 pending.append(linked)
         if isinstance(current, BaseExceptionGroup):
             pending.extend(current.exceptions)
-    return False
 
 
 def _derive_safe_exception_group(
@@ -93,7 +91,10 @@ def _derive_safe_exception_group(
     # through its own causes, contexts and group members, carries a frame.
     for descriptor in (BaseException.__cause__, BaseException.__context__):
         linked = descriptor.__get__(source, type(source))
-        if linked is not None and _reaches_a_frame(linked):
+        if linked is not None and any(
+            BaseException.__traceback__.__get__(node, type(node)) is not None
+            for node in _error_graph(linked)
+        ):
             linked = None
         descriptor.__set__(replacement, linked)
     BaseException.__traceback__.__set__(replacement, None)
@@ -174,8 +175,9 @@ def _rebuild_validation_group(
     return results[0]
 
 
-def _sever_validation_chains(error: BaseException) -> None:
-    """Cut only links to validation errors, preserving ordinary exception objects."""
+def _sever_validation_chains(error: BaseException) -> bool:
+    """Cut links to validation errors and report whether any link changed."""
+    cut_validation_link = False
     pending = [error]
     seen: set[int] = set()
     groups: dict[int, BaseException | None] = {}
@@ -193,6 +195,7 @@ def _sever_validation_chains(error: BaseException) -> None:
             else:
                 replacement = linked
             if replacement is not linked:
+                cut_validation_link = True
                 suppressed = BaseException.__suppress_context__.__get__(current, type(current))
                 link.__set__(current, replacement)
                 BaseException.__suppress_context__.__set__(current, suppressed)
@@ -200,19 +203,28 @@ def _sever_validation_chains(error: BaseException) -> None:
                 pending.append(replacement)
         if isinstance(current, BaseExceptionGroup):
             pending.extend(current.exceptions)
+    return cut_validation_link
 
 
 def _sanitize_execution_error(error: Any) -> Any:
     """Replace validation errors while preserving other errors and group structure."""
     if isinstance(error, ValidationError):
         return ValueError(f"API call failed: {_safe_validation_details(error)}")
-    if isinstance(error, BaseException):
-        _sever_validation_chains(error)
-    if not isinstance(error, BaseExceptionGroup):
+    if not isinstance(error, BaseException):
         return error
 
-    # Use a separate cache because top-level leaves have a different policy.
-    return _rebuild_validation_group(error, {}, drop_validation=False)
+    cut_validation_link = _sever_validation_chains(error)
+    recorded = error
+    if isinstance(error, BaseExceptionGroup):
+        # Linked groups drop validation leaves. At the root each leaf gets a safe replacement.
+        recorded = _rebuild_validation_group(error, {}, drop_validation=False)
+        assert recorded is not None  # The root replaces validation leaves and cannot be pruned.
+    if cut_validation_link or recorded is not error:
+        # Group rebuilding uses the original frames to decide which links survive.
+        # Only after that decision may we remove frames from all surviving diagnostics.
+        for node in _error_graph(recorded):
+            BaseException.__traceback__.__set__(node, None)
+    return recorded
 
 
 class _ValidationSafeExecution(Execution):
@@ -226,7 +238,12 @@ class _ValidationSafeExecution(Execution):
         super().__setattr__(name, value)
 
     def add_error(self, exc: BaseException) -> None:
-        super().add_error(_sanitize_execution_error(exc))
+        from lionagi.protocols.generic import event as event_module
+
+        # The fallback formats exceptions into text before assignment can sanitize them.
+        if event_module.ExceptionGroup is None:
+            exc = _sanitize_execution_error(exc)
+        super().add_error(exc)
 
 
 def _accepts_execution_keyword(event_type: type[Event]) -> bool:
