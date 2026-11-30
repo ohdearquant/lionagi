@@ -1,6 +1,6 @@
 # ADR-0114: An executable flow definition, and roles whose declared capabilities are real
 
-- **Status**: Proposed (Amendment 1: 2026-08-10)
+- **Status**: Proposed (Amendment 1: 2026-08-10; Amendment 2: 2026-11-29, which withdraws D1)
 - **Kind**: Aspirational (records the target state)
 - **Implementation-status**: not-started (no implementation commits identified as of
   2026-08-11; ADR-0113 D5 is blocked on the format this record designs)
@@ -394,3 +394,42 @@ pipelines and deciding a schema-reference syntax before one is needed would be g
 D1 through D7 stand as written. Nothing here introduces a node kind, a second format, or an
 executor change. D8, D9, D11 and D12 are all uses or small extensions of behaviour that already
 exists; D10 is an exclusion with its future shape recorded.
+
+---
+
+## Amendment 2 (2026-11-29): where an authored graph lives
+
+**Status**: Proposed.
+
+Two later decisions settle the question D1 answered. ADR-0073 Amendment 1 makes a saved workflow
+definition an immutable revision whose spec, at version 2, declares its inputs and outputs.
+ADR-0069 Amendment 4 runs a written graph of agent legs from a JSON file with `li o flow --graph`
+and `flow.submit(graph=...)`, and its G1 keeps the playbook prompt-shaped: `play.submit` refuses a
+`graph` argument because a playbook's plan comes from its prompt. D1, which grows the playbook a
+`nodes:`/`edges:` section, contradicts that rule.
+
+**D1 is withdrawn.** A playbook carries no graph. Authored edges have two owners, each for its own
+use:
+
+- a saved definition's edges are in its WorkflowDef revision (ADR-0073 Amendment 1), and a run
+  resolves one frozen revision, so it pins the graph it ran;
+- a one-off run's edges are in its graph file (ADR-0069 Amendment 4), copied and digest-checked at
+  submit.
+
+`WorkflowSpec` stays the editor's view of a WorkflowDef spec, and `serialize.ts` targets that spec.
+
+**D2 to D6 apply to the nodes of a version 2 WorkflowDef spec.** Version 2 compiles the `input`,
+`chat` and `engine` kinds (ADR-0073 D2 and Amendment 1 A2), and the storage validator refuses
+`gate`. A node that names a role (D2) and a node marked as a gate (D3) are therefore not expressible
+in a version 2 spec today: each needs its kind admitted by an amendment to ADR-0073 before it is
+built. D4 to D6 then apply to those nodes as written. In D8 to D12, "a definition" means a
+WorkflowDef spec, and D8's file order is the order of its `nodes` list.
+
+**D11's rejection of an assignment syntax is withdrawn.** Inputs and outputs declared on each step
+are decided as an accepted input encoding of the written graph, in an amendment to ADR-0069
+Amendment 4: an assignment compiles to `needs` edges when the file is loaded, so it is a second way
+to write that graph and never a second owner of its edges. D11's exposure of a result under its
+`reference_id` is unchanged.
+
+The Context's statement that a playbook has no `nodes` and no `edges` stays true, and is now the
+rule.
