@@ -3,20 +3,61 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 from sqlalchemy import text
 
+from lionagi.ln.concurrency import CancelScope, sleep
 from lionhub.orchestration.dispatch import (
     enqueue_dispatch,
     get_dispatch,
     list_dispatches,
     retry_dispatch,
 )
+from lionhub.state import _dispatch_reads as dispatch_reads
 from lionhub.state import db as db_mod
 from lionhub.state._dispatch_reads import dispatch_history, dispatch_rows, dispatch_snapshot
 from lionhub.state.db import StateDB
 from lionhub.state.reasons import DispatchReasons as Reasons
 from lionhub.state.transitions import Actor, StateReason, TransitionRequest, transition
+
+
+@pytest.mark.asyncio
+async def test_postgres_dispatch_snapshot_disposes_engine_after_cancellation(monkeypatch):
+    target = "postgresql+asyncpg://localhost/dispatch"
+    monkeypatch.setattr(
+        db_mod, "settings", db_mod.settings.model_copy(update={"LIONAGI_STATE_DB_URL": target})
+    )
+    connection = SimpleNamespace(exec_driver_sql=AsyncMock())
+    disposed = False
+
+    @asynccontextmanager
+    async def begin():
+        yield connection
+
+    async def dispose():
+        nonlocal disposed
+        await sleep(0)
+        disposed = True
+
+    engine = SimpleNamespace(begin=begin, dispose=dispose)
+    monkeypatch.setattr(dispatch_reads, "make_engine", lambda url: engine)
+
+    with CancelScope() as scope:
+        async with dispatch_snapshot() as yielded:
+            assert yielded is connection
+            scope.cancel()
+            await sleep(0)
+        pytest.fail("dispatch read swallowed cancellation")
+
+    assert scope.cancelled_caught
+    assert disposed
+    connection.exec_driver_sql.assert_awaited_once_with(
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+    )
 
 
 @pytest.mark.asyncio
