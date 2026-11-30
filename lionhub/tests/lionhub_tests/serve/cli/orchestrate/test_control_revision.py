@@ -17,10 +17,11 @@ import pytest
 from sqlalchemy import event
 
 from lionagi.ln.concurrency import move_on_after
+from lionhub.orchestration.job import AmbiguousIdError
 from lionhub.orchestration.runs import teardown_persist
 from lionhub.serve.cli.monitor import _session_to_row
 from lionhub.serve.cli.orchestrate import flow
-from lionhub.serve.cli.orchestrate._control import _enqueue_control_inner
+from lionhub.serve.cli.orchestrate._control import _enqueue_control_inner, _resolve_session
 from lionhub.serve.cli.status import EXIT_UNKNOWN
 from lionhub.state import engine as state_engine
 from lionhub.state.db import StateDB
@@ -52,6 +53,69 @@ async def _named_session(db, session_id, *, invocation_id=None):
         node_metadata={"flow_control_poller": "active"},
     )
     return session_id
+
+
+async def test_current_control_target_ids_and_cli_run_prefix_ambiguity(db_path):
+    """ADR-0123 A1 row 8. Shared provenance selects the most recently updated Session."""
+    session_id = "aaaa0001-session"
+    invocation_id = "bbbb0002-invocation"
+    play_id = "cccc0003-play"
+    branch_id = "dddd0004-branch"
+    run_id = "20400102T030405-aaaaaa"
+
+    async with StateDB(db_path) as db:
+        await db.create_invocation({"id": invocation_id, "skill": "flow", "started_at": 1.0})
+        await seed_progression_session(
+            db,
+            id=session_id,
+            progression_id="owner",
+            invocation_id=invocation_id,
+            run_id=run_id,
+            status="running",
+            created_at=1.0,
+            updated_at=2.0,
+        )
+        await db.create_show({"id": "show", "topic": "test", "show_dir": str(db_path.parent)})
+        await db.create_play(
+            {"id": play_id, "show_id": "show", "name": "play", "session_id": session_id}
+        )
+        await db.create_progression("branch-progression")
+        await db.create_branch(
+            {"id": branch_id, "session_id": session_id, "progression_id": "branch-progression"}
+        )
+        for entity_id in (session_id, invocation_id, play_id, branch_id):
+            for spelling in (entity_id, entity_id[:8]):
+                assert (await _resolve_session(db, spelling))["id"] == session_id
+
+        newer = "eeee0005-session"
+        await seed_progression_session(
+            db,
+            id=newer,
+            progression_id="newer",
+            run_id=run_id,
+            status="running",
+            created_at=0.5,
+            updated_at=3.0,
+        )
+        prefix = "20400102T03"
+        for spelling in (run_id, prefix):
+            assert (await _resolve_session(db, spelling))["id"] == newer
+        assert await _resolve_session(db, "20400102") is None
+
+        other_run = "20400102T035959-bbbbbb"
+        await seed_progression_session(
+            db,
+            id="ffff0006-session",
+            progression_id="other",
+            run_id=other_run,
+            status="running",
+        )
+        with pytest.raises(AmbiguousIdError) as ambiguous:
+            await _resolve_session(db, prefix)
+        assert ambiguous.value.id_or_short == prefix
+        assert ambiguous.value.table == "run"
+        assert ambiguous.value.candidates == [run_id, other_run]
+        assert (await _resolve_session(db, run_id))["id"] == newer
 
 
 @pytest.mark.parametrize("store_exists", [False, True])
