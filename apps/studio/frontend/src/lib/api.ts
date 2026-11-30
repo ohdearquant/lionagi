@@ -2737,7 +2737,7 @@ export interface AttentionReadItem {
   id: string;
   kind: "run" | "invocation" | "schedule" | "play";
   name: string;
-  reason: "streak" | "failed" | "stale" | "stuck" | "gated";
+  reason: "streak" | "failed" | "stale" | "stuck" | "gated" | "unavailable";
   started_at: number | string | null;
   href: string;
   status: string | null;
@@ -2899,6 +2899,7 @@ export interface GatedPlaySummary {
   play_name: string;
   /** Play lifecycle status; null when the live state is unavailable. */
   status?: string | null;
+  live_state?: "ok" | "unavailable";
   started_at: number | null;
   updated_at: number | null;
   feedback: string | null;

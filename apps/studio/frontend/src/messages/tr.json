@@ -714,7 +714,8 @@
         "failed": "altyapı hatası",
         "stale": "hareketsiz · etkinlik yok",
         "stuck": "takıldı · ilerleme yok",
-        "gated": "onay bekliyor"
+        "gated": "onay bekliyor",
+        "unavailable": "Kullanılamıyor"
       },
       "more": "{count, plural, one {+# daha — tümünü gör →} other {+# daha — tümünü gör →}}",
       "digestLatest": "en son: {name} · {age} önce",

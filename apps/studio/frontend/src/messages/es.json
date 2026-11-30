@@ -740,7 +740,8 @@
         "failed": "fallo de infraestructura",
         "stale": "inactivo · sin actividad",
         "stuck": "bloqueado · sin progreso",
-        "gated": "esperando aprobación"
+        "gated": "esperando aprobación",
+        "unavailable": "No disponible"
       },
       "more": "+{count, plural, one {# más} other {# más}} — ver todo →",
       "digestLatest": "último: {name} · hace {age}",

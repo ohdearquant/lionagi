@@ -715,7 +715,8 @@
         "failed": "lỗi hạ tầng",
         "stale": "cũ · không có hoạt động",
         "stuck": "kẹt · không tiến triển",
-        "gated": "đang chờ phê duyệt"
+        "gated": "đang chờ phê duyệt",
+        "unavailable": "Không khả dụng"
       },
       "more": "{count, plural, other {+# nữa — xem tất cả →}}",
       "digestLatest": "mới nhất: {name} · {age} trước",

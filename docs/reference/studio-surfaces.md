@@ -27,7 +27,8 @@ The **Attention** tab expands the overview's compact queue. Filter active,
 discharged, or all items. You can acknowledge an item as seen, or resolve,
 snooze, or mark an eligible item as expected. Acknowledgement keeps the item
 visible. Pending gates only allow acknowledgement here: follow the item to
-make the actual approval decision.
+make the actual approval decision. If Studio cannot read a play’s current metadata,
+its row shows **Unavailable**. You can still follow the play name to Fleet.
 
 Backend areas: runs, invocations, schedules, stats, and attention provide the
 execution summaries, activity, spend, and persistent attention dispositions.

@@ -105,6 +105,22 @@ async def test_board_and_existing_read_routes_agree_on_an_absent_store_and_disk_
     assert not db_path.exists()
 
 
+async def test_board_keeps_unreadable_play_visible_without_a_gate_status(readers):
+    unreadable, readable = _play(1), _play(2)
+    readers["gated_plays"].return_value = [
+        {**unreadable, "live_state": "unavailable", "status": None},
+        {**readable, "live_state": "ok", "status": "gate_failed"},
+    ]
+    async with _client() as client:
+        board = await _board(client)
+    assert [(row["id"], row["reason"], row["status"]) for row in board["active"]] == [
+        (unreadable["id"], "unavailable", None),
+        (readable["id"], "gated", "gate_failed"),
+    ]
+    assert board["unacknowledged_count"] == 2
+    assert board["discharged"] == []
+
+
 async def test_board_reads_a_present_store_through_the_real_readers(tmp_path, monkeypatch):
     db_path = tmp_path / "state.db"
     _configure(monkeypatch, default=db_path, url=None)

@@ -714,7 +714,8 @@
         "failed": "Infrastrukturfehler",
         "stale": "veraltet · keine Aktivität",
         "stuck": "blockiert · kein Fortschritt",
-        "gated": "wartet auf Genehmigung"
+        "gated": "wartet auf Genehmigung",
+        "unavailable": "Nicht verfügbar"
       },
       "more": "+{count, plural, one {# mehr} other {# mehr}} — alle anzeigen →",
       "digestLatest": "neueste: {name} · vor {age}",

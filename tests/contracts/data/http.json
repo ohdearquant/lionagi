@@ -11674,7 +11674,8 @@
               "gated",
               "stuck",
               "failed",
-              "stale"
+              "stale",
+              "unavailable"
             ],
             "title": "Reason"
           },
