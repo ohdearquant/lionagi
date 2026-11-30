@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import stat
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -265,6 +266,62 @@ def _named_mcp_servers(path: Path, key: str) -> list[str]:
     return sorted(servers) if isinstance(servers, dict) else []
 
 
+def _leg_toml_table(path: Path, key: str) -> dict[str, Any]:
+    """Read a named table from an optional regular file; report only its path on failure."""
+
+    def nonblocking(name: str, flags: int) -> int:
+        return os.open(name, flags | getattr(os, "O_NONBLOCK", 0))
+
+    try:
+        with open(path, "rb", opener=nonblocking) as stream:
+            if stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                table = tomllib.load(stream).get(key, {})
+                if isinstance(table, dict):
+                    return table
+    except FileNotFoundError:
+        if not path.is_symlink():
+            return {}
+    except (OSError, ValueError, RecursionError):
+        pass
+    raise ValueError(f"{path} is unreadable: the leg host cannot check its {key} table")
+
+
+def _codex_mcp_refusals() -> list[str]:
+    from lionagi._errors import ConfigurationError
+    from lionhub.agent.subscription_accounts import ACCOUNTS_FILE, _codex_account_homes, logins_dir
+    from lionhub.providers.openai._codex_profile import codex_home_for_env
+
+    env = leg_env(os.environ)
+    reasons = []
+    homes = []
+    try:
+        homes.append(codex_home_for_env(env))
+    except ConfigurationError:
+        reasons.append("the leg's default Codex home cannot be resolved")
+    try:
+        accounts_file = logins_dir(env) / ACCOUNTS_FILE
+        rows = _leg_toml_table(accounts_file, "codex")
+        homes.extend(Path(home) for home in _codex_account_homes(accounts_file, rows))
+    except ConfigurationError:
+        reasons.append("the leg host cannot resolve its registered Codex account homes")
+    except ValueError as exc:
+        reasons.append(str(exc))
+
+    for home in dict.fromkeys(homes):
+        path = home / "config.toml"
+        try:
+            named = sorted(_leg_toml_table(path, "mcp_servers"))
+        except ValueError as exc:
+            reasons.append(str(exc))
+            continue
+        if named:
+            reasons.append(
+                f"{path} names MCP servers ({', '.join(map(repr, named))}): "
+                "a remote leg reaches no MCP server"
+            )
+    return reasons
+
+
 def startup_refusals(*, host: str) -> list[str]:
     """Why this daemon must not start in leg-host mode; empty when it may."""
     reasons = []
@@ -285,6 +342,7 @@ def startup_refusals(*, host: str) -> list[str]:
             reasons.append(
                 f"{path} names MCP servers ({', '.join(named)}): a remote leg reaches no MCP server"
             )
+    reasons.extend(_codex_mcp_refusals())
     if not load_repos():
         reasons.append("~/.lionagi/leg_repos.yaml configures no repository")
     reasons.extend(_sandbox_refusals())

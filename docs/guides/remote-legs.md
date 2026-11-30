@@ -84,10 +84,18 @@ Each of these is refused before an invocation is recorded or a process starts.
 - it would listen on an address that is neither loopback nor a tailnet address
   (100.64.0.0/10, fd7a:115c:a1e0::/48);
 - `~/.lionagi/.mcp.json` or `~/.claude.json` names an MCP server;
+- the Codex `config.toml` under the leg's default home (`$HOME/.codex`) or a
+  registered `[codex.<name>]` home names an MCP server, including a disabled one.
+  An unreadable config or account registry also prevents startup. A missing config
+  declares no servers. The daemon's own `CODEX_HOME` is outside the leg environment.
 - `leg_repos.yaml` configures no repository;
 - the child sandbox is disabled in `~/.lionagi/settings.yaml`, or its settings do not resolve.
 
 At start-up it also removes worktrees left behind by an earlier run.
+
+For a Codex request with an explicitly empty MCP grant, the final command must
+ignore the user configuration or explicitly disable each configured server.
+If neither can be confirmed, the request fails before the provider process starts.
 
 **On a launch** (answered 422):
 

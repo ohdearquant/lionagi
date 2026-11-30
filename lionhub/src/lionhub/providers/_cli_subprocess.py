@@ -29,6 +29,7 @@ from lionagi._errors import (
     CLIInputRefusedError,
     ConfigurationError,
     ContainmentRefusedError,
+    _EmptyMcpArgvError,
     _ExclusiveMcpSelectionError,
 )
 from lionagi._provider_errors import ProviderTeardownError, _WorkerSpawnAdmissionError
@@ -1613,6 +1614,7 @@ async def ndjson_from_cli(
                         ConfigurationError,
                         ContainmentRefusedError,
                         _ExclusiveMcpSelectionError,
+                        _EmptyMcpArgvError,
                         TypeError,
                         ValueError,
                     )
