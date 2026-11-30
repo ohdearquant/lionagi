@@ -1,5 +1,5 @@
 {
-  "count": 154,
+  "count": 157,
   "routes": [
     {
       "ordinal": 0,
@@ -5849,6 +5849,125 @@
         "module": "lionhub.serve.daemon.services.dispatch",
         "qualname": "get_dispatch"
       }
+    },
+    {
+      "ordinal": 154,
+      "path": "/api/operator/conversations/{conversation_id}/attachments",
+      "methods": [
+        "POST"
+      ],
+      "name": "upload_operator_attachment",
+      "response_model": "lionagi_studio.operator.types.OperatorAttachment",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "201": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorAttachment"
+              }
+            }
+          }
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": 201,
+      "tags": [
+        "operator"
+      ],
+      "summary": null,
+      "description": "Store image bytes uploaded directly as the request body.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionagi_studio.services.operator",
+        "qualname": "upload_operator_attachment"
+      }
+    },
+    {
+      "ordinal": 155,
+      "path": "/api/operator/conversations/{conversation_id}/attachments/{attachment_id}",
+      "methods": [
+        "GET"
+      ],
+      "name": "get_operator_attachment",
+      "response_model": null,
+      "dependencies": [],
+      "response_class": "starlette.responses.Response",
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/gif": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/webp": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": null,
+      "tags": [
+        "operator"
+      ],
+      "summary": null,
+      "description": null,
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionagi_studio.services.operator",
+        "qualname": "get_operator_attachment"
+      }
+    },
+    {
+      "ordinal": 156,
+      "path": "/api/operator/conversations/{conversation_id}/attachments/{attachment_id}",
+      "methods": [
+        "DELETE"
+      ],
+      "name": "delete_operator_attachment",
+      "response_model": null,
+      "dependencies": [],
+      "response_class": "starlette.responses.Response",
+      "responses": {
+        "204": {
+          "description": "Successful Response"
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": 204,
+      "tags": [
+        "operator"
+      ],
+      "summary": null,
+      "description": null,
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionagi_studio.services.operator",
+        "qualname": "delete_operator_attachment"
+      }
     }
   ],
   "openapi": {
@@ -11196,9 +11315,110 @@
           ],
           "responses": "@fixture/dispatch-detail-responses"
         }
+      },
+      "/api/operator/conversations/{conversation_id}/attachments": {
+        "post": {
+          "tags": [
+            "operator"
+          ],
+          "summary": "Upload Operator Attachment",
+          "description": "Store image bytes uploaded directly as the request body.",
+          "parameters": [
+            "@fixture/conversation-id-path-parameter"
+          ],
+          "responses": {
+            "201": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/OperatorAttachment"
+                  }
+                }
+              }
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        }
+      },
+      "/api/operator/conversations/{conversation_id}/attachments/{attachment_id}": {
+        "delete": {
+          "tags": [
+            "operator"
+          ],
+          "summary": "Delete Operator Attachment",
+          "parameters": [
+            {
+              "name": "attachment_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Attachment Id"
+              }
+            },
+            "@fixture/conversation-id-path-parameter"
+          ],
+          "responses": {
+            "204": {
+              "description": "Successful Response"
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        },
+        "get": {
+          "tags": [
+            "operator"
+          ],
+          "summary": "Get Operator Attachment",
+          "parameters": [
+            {
+              "name": "attachment_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Attachment Id"
+              }
+            },
+            "@fixture/conversation-id-path-parameter"
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "image/png": {
+                  "schema": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "image/jpeg": {
+                  "schema": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "image/gif": {
+                  "schema": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "image/webp": {
+                  "schema": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        }
       }
     },
-    "path_count": 120,
+    "path_count": 122,
     "schemas": {
       "AcknowledgeEffectRequest": {
         "properties": {
@@ -13589,8 +13809,58 @@
           "metadata"
         ],
         "title": "DispatchTransition"
+      },
+      "OperatorAttachment": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "mediaType": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/gif",
+              "image/webp"
+            ],
+            "title": "Mediatype"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "sha256",
+          "bytes",
+          "mediaType",
+          "width",
+          "height",
+          "createdAt"
+        ],
+        "title": "OperatorAttachment"
       }
     },
-    "schema_count": 41
+    "schema_count": 42
   }
 }

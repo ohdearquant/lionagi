@@ -245,6 +245,7 @@ _RECORDED_VERSION = re.compile(r"[1-9][0-9]*")
 # be there before any StateDB open has written schema_meta (apps/studio/backend/src/lionagi_studio/operator/store.py).
 _OPERATOR_TABLES = frozenset(
     {
+        "studio_operator_attachments",
         "studio_operator_conversations",
         "studio_operator_effects",
         "studio_operator_frames",

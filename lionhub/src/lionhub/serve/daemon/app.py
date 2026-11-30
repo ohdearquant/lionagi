@@ -27,6 +27,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
+from fastapi.routing import APIRoute
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
@@ -857,11 +858,10 @@ def create_daemon_app(attach: Attach | None = None) -> FastAPI:
 
     @application.middleware("http")
     async def require_json_content_type(request: Request, call_next):
-        """Require JSON media type on every state-changing /api request.
+        """Require an explicit media type on every state-changing /api request.
 
-        This includes bodyless action routes: without the header, a cross-site
-        simple POST can trigger them without a CORS preflight. See
-        docs/internals/studio.md.
+        Image uploads require their binary media types. Other writes, including
+        bodyless actions, require JSON. See docs/internals/studio.md.
         """
         if request.method in ("GET", "HEAD", "OPTIONS"):
             return await call_next(request)
@@ -870,9 +870,12 @@ def create_daemon_app(attach: Attach | None = None) -> FastAPI:
             return await call_next(request)
         content_type = request.headers.get("content-type", "")
         media_type = content_type.split(";", 1)[0].strip().lower()
-        if media_type != "application/json":
+        allowed = ("application/json",)
+        if request.method == "POST" and upload_path is not None and upload_path.fullmatch(path):
+            allowed = ("image/png", "image/jpeg", "image/gif", "image/webp")
+        if media_type not in allowed:
             return JSONResponse(
-                {"detail": "Content-Type must be application/json"},
+                {"detail": f"Content-Type must be {' or '.join(allowed)}"},
                 status_code=415,
             )
         return await call_next(request)
@@ -890,6 +893,16 @@ def create_daemon_app(attach: Attach | None = None) -> FastAPI:
         application,
         DAEMON_ROUTE_MODULES,
         *((attachment.route_modules,) if attachment is not None else ()),
+    )
+    upload_path = next(
+        (
+            route.path_regex
+            for route in application.routes
+            if isinstance(route, APIRoute)
+            and route.path == "/api/operator/conversations/{conversation_id}/attachments"
+            and "POST" in route.methods
+        ),
+        None,
     )
 
     @application.get("/health")

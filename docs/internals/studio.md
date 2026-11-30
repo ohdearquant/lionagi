@@ -181,13 +181,19 @@ without the header is still accepted and records no principal. Nothing refuses a
 decision yet: the router contract stays version 1, and the no-token admission
 rule above is unchanged for every route.
 
-**`require_json_content_type`** — rejects every state-changing `/api`
-request that does not declare `application/json`, including bodyless action
-routes. FastAPI parses bodies as JSON regardless of declared Content-Type,
-and a cross-site "simple request" can also reach an empty-body trigger,
-enable, disable, delete, or cancel route without a CORS preflight. The shared
-SPA `fetchJson` transport adds the JSON media type to every unsafe method, so
-first-party callers satisfy the contract even when they have no body.
+**`require_json_content_type`** requires `application/json` by default on
+state-changing `/api` requests, including bodyless action routes. FastAPI
+parses bodies as JSON regardless of declared Content-Type, and a cross-site
+"simple request" can also reach an empty-body trigger, enable, disable,
+delete, or cancel route without a CORS preflight. The shared SPA `fetchJson`
+transport adds the JSON media type to every unsafe method, so first-party
+callers satisfy the contract even when they have no body.
+
+The one exception is Studio's mounted
+`POST /api/operator/conversations/{conversation_id}/attachments`. Upload the
+raw bytes with an explicit `Content-Type` of `image/png`, `image/jpeg`,
+`image/gif`, or `image/webp`. A missing or unsupported media type receives
+HTTP 415. The handler determines the stored image type from the bytes.
 
 **`GET /api/identity`** — authenticated, state-store-free desktop launch probe.
 It returns only the fixed daemon identity and LionAGI version; desktop startup
@@ -703,6 +709,35 @@ when they hit send, wrong precisely when they've moved since. A report
 that doesn't count higher than the one already stored by the same page is
 discarded, since reports race and the loser of that race is the stale
 view.
+
+### Operator attachment storage
+
+The authenticated attachments POST accepts raw image bytes. Studio reads a
+bounded stream and obtains media type and dimensions from the PNG, JPEG,
+GIF or WebP header. The bytes are kept as received, including image metadata.
+JPEG height must be present before the first scan. An attachment GET returns
+the original bytes within its conversation with `nosniff` and `no-store`.
+
+Files live under `LIONAGI_HOME/operator-attachments` in private conversation
+directories. The same StateDB file records only metadata through Operator
+store version 3. The quota check and record insert share one write
+transaction. File creation precedes insertion and unlink follows row deletion.
+The sweep removes unclaimed rows and unreferenced files after 24 hours.
+
+Each setting below accepts a positive integer. The default total capacity
+allows ten conversations to use their full default byte allowance.
+
+| Setting | Default |
+|---|---:|
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_IMAGE_BYTES` | 3,750,000 bytes |
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_IMAGE_EDGE` | 8,000 pixels |
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_CONVERSATION_COUNT` | 50 images |
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_CONVERSATION_BYTES` | 100,000,000 bytes |
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_ROOT_BYTES` | 1,000,000,000 bytes |
+
+The total and conversation limits account for registered rows. A refused
+total-budget write reports `attachment_storage_full`. The independent file
+sweep handles temporary and final files left behind by interrupted writes.
 
 ## lionhub/src/lionhub/orchestration/schedule/declaration.py
 
