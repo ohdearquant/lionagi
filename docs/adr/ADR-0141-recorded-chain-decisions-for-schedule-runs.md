@@ -99,7 +99,7 @@ Only the originating holder can initiate the single dispatch attempt. Immediatel
 before the external call, it claims the attempt once by comparing the pending
 fact, child and live lease in one store transaction. The claim grants one call
 and carries no admission outcome. The admission write verifies the same fact
-and child and commits the positive receipt before the reader follows the child.
+and child before committing the positive receipt that records admission.
 A definitive refusal can precede the occurrence insert. Final updates compare
 the identified fact with `pending`. Identical repeated acknowledgements are
 idempotent. Conflicting acknowledgements cannot replace the recorded state. An
@@ -134,25 +134,28 @@ snapshot. The result of a recorded selection is:
 
 | Observation | Monitor behavior |
 |---|---|
+| `pending` with an independently established execution result for the exact allocated child | Follow that child to its result regardless of lease state. Verify the fact identity and child by the same standard as for a late positive receipt. The monitor is read-only and the fact remains `pending` until a verified receipt write changes it. |
 | `pending`, matching holder live by store time | Keep waiting past two polls. The usual caller wait bound still applies and yields `EXIT_RUNNING` while the outcome is pending. |
 | `admitted`, exact linked child present | Follow that child and use its final chain result. Lease expiry is irrelevant to a committed acknowledgement. |
 | `admitted` with child missing or mismatched | Report that the child result is unavailable and use `EXIT_UNKNOWN`. |
 | `refused` | Report the refusal reason with both run IDs and return failure (exit 1). |
 | `pending` with expired, missing, or mismatched lease | Report the dispatch outcome as unknown with both run IDs, using `EXIT_UNKNOWN`. The stored state remains `pending`. |
 | Unsupported or conflicting dispatch evidence | Report unknown with the known IDs. |
-| Recorded `on_success` or `on_fail` without a dispatch fact | Follow an unambiguous child with durable launch evidence or an independently established execution result. Report unknown when the only evidence is the selection, child allocation, or an unconfirmed-launch tombstone. |
+| Recorded `on_success` or `on_fail` without a dispatch fact, on a store at or above the dispatch-fact version | Follow an unambiguous child with durable launch evidence or an independently established execution result. Report unknown when the only evidence is the selection, child allocation, or an unconfirmed-launch tombstone. |
 
 The failed or unknown result belongs to the followed chain even when its parent
 succeeded. A known `none` selection and `--no-chain` still use the parent's
-outcome. On a store at or above D5's `chain_decision` preservation version, a
+outcome. Before the dispatch-fact version is reached, the monitor keeps D4's
+grace. On a store at or above D5's `chain_decision` preservation version (7), a
 terminal run with no `chain_decision` ref keeps D4's fallback. This includes a
 reaper's `timed_out` run, a cancelled firing and an undispatched tombstone.
 When D4 opens grace, follow a child that appears within it. If none appears,
 resolve on the run's own stored status. When D4 opens no grace, resolve
-immediately. Below the preservation version, a row without a recorded selection
-gets an unknown outcome only when a follow-up was plausible and reliable child
-evidence is missing. A current schedule definition can suggest a candidate
-branch under the fallback and supplies no dispatch receipt. The queued-task
+immediately. Once the dispatch-fact version is reached, a historical row
+written below the `chain_decision` preservation version without a recorded
+selection gets an unknown outcome only when a follow-up was plausible and
+reliable child evidence is missing. A current schedule definition can suggest a
+candidate branch under the fallback and supplies no dispatch receipt. The queued-task
 lane and per-root bookkeeping for a directly watched child keep their behavior.
 User interrupt and the wait bound
 retain the existing exit conventions. `li wait` still watches one terminal
@@ -165,25 +168,30 @@ orphan recovery cannot turn their uncertainty into definitive refusal.
 The existing evidence list can encode the typed fact. The implementation
 proposal must establish how writers preserve it across same-status bookkeeping
 and how native storage persists the scheduler lease independently of task lease
-fields. D5's rollout rule applies here as it did to version-7 selection
-evidence. A writer may emit a dispatch fact only after the store is stamped at
-a version at which every admitted writer preserves that fact. This amendment
-assigns no schema version. A physical schema change requires a separate migration decision with
-SQLite and PostgreSQL evidence.
+fields. The dispatch-fact stamp is D5's `schema_meta` stamp, read on the write
+transaction's own connection before its first dispatch-fact write. If the stamp
+is absent or below the dispatch-fact version that a later decision assigns, the
+writer emits no dispatch fact and the monitor keeps D4's grace unchanged.
+Every admitted writer must preserve dispatch facts at or above the dispatch-fact
+version. This amendment assigns no schema version. A physical schema change
+requires a separate migration decision with SQLite and PostgreSQL evidence.
 (`lionhub/src/lionhub/state/lifecycle/service.py::SQLAlchemyLifecycleService._preserve_schedule_chain_decisions`,
 `lionhub/src/lionhub/state/schema.sql:633-655@fad90cd9f1232ad86e0fba80bcb32d627c7597e2`.)
 
 ### Open question
 
 How does an operator clear a `pending` dispatch fact after its scheduler lease
-expires?
+expires? Any answer must forbid a second launch.
 
 ### Acceptance tests
 
-1. On SQLite and PostgreSQL, verify a writer emits no dispatch fact before the
-   preservation stamp for that fact. After the stamp, race the normal and
-   startup parent finalizers. Verify one terminal winner, the original selection
-   markers, one reservation and exactly one child ID. Inject failure between
+1. On SQLite and PostgreSQL, verify that the writer reads the `schema_meta`
+   stamp on its own write connection before the first dispatch-fact write.
+   When the stamp is absent or below the dispatch-fact version, verify that the
+   writer emits no dispatch fact and D4's grace stays unchanged. At or above
+   the dispatch-fact version, race the normal and startup parent finalizers.
+   Verify one terminal winner, the original selection markers, one reservation
+   and exactly one child ID. Inject failure between
    the parent write and the pending write and prove neither is committed. Race
    two claims by the same holder and verify only one reaches the stub dispatcher,
    which can already read the real child row and parent link.
@@ -200,18 +208,25 @@ expires?
 4. Simulate interruption after pending commits, after the child row commits,
    and after external process creation but before its acknowledgement commits.
    Expire the original lease using the store clock while a new scheduler holds a
-   lease of its own. Each still-pending case yields `EXIT_UNKNOWN`, stays
-   inspectable, and starts no second child. Verify both the exact expiry
-   boundary and a late independently established positive receipt.
-5. Use historical rows with a selected branch and no child, a pre-acknowledgement
-   tombstone, and a known linked child. Verify two unknown results, no automatic
-   retry and the known child's existing result. Cover malformed and conflicting
+   lease of its own. Without a verified child execution result, each pending case
+   yields `EXIT_UNKNOWN`, stays inspectable, and starts no second child. Verify
+   both the exact expiry boundary and a late independently established positive
+   receipt. With a verified final result for the exact allocated child, verify
+   that the monitor follows it with a live lease and with an expired lease.
+   Verify that the stored fact remains `pending` in both observations.
+5. On a store at or above the dispatch-fact version, use historical rows with a
+   selected branch and no child, a pre-acknowledgement tombstone, and a known
+   linked child. Verify two unknown results, no automatic retry and the known
+   child's existing result. Below the dispatch-fact version, verify that these
+   selections keep D4's grace. Cover malformed and conflicting
    evidence, a receipt with a pruned child, preserved version-1 selection,
    `--no-chain`, selected `none`, multiple watched roots, and the independent
-   queued-task lease reaper. On a preservation-version store, a terminal run
-   without a `chain_decision` ref follows D4, including resolution on its own
-   status when grace expires without a child. Below that version, verify that a
-   plausible follow-up without reliable child evidence reports unknown.
+   queued-task lease reaper. At or above the `chain_decision` preservation
+   version, a terminal run without a `chain_decision` ref follows D4, including
+   resolution on its own status when grace expires without a child. On a store
+   at or above the dispatch-fact version, verify that a plausible historical
+   follow-up written below the `chain_decision` preservation version without
+   reliable child evidence reports unknown.
 
 ## Context
 
