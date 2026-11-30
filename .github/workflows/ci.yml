@@ -65,10 +65,9 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: 2
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      with:
+        enable-cache: false
     - name: Install dependencies
       run: |
         uv venv
@@ -100,10 +99,9 @@ jobs:
     - uses: actions/checkout@v7
       with:
         persist-credentials: false
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      with:
+        enable-cache: false
     # The other Python jobs all install extras, most with --all-extras and the
     # studio job with --extra studio. Under any of them a module which is
     # imported on a core path, but only ever supplied by some extra's
@@ -213,11 +211,9 @@ jobs:
       with:
         python-version: "3.11"
 
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.local/bin" >> $GITHUB_PATH
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      with:
+        enable-cache: false
 
     - name: Install docs dependencies
       run: uv sync --frozen --all-extras
@@ -427,10 +423,9 @@ jobs:
       uses: actions/setup-python@v7
       with:
         python-version: "3.12"
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+    - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      with:
+        enable-cache: false
     - name: Install dependencies
       run: |
         uv venv
@@ -456,10 +451,9 @@ jobs:
       uses: actions/setup-python@v7
       with:
         python-version: "3.12"
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      with:
+        enable-cache: false
     - name: Install dependencies
       run: |
         uv venv
@@ -538,10 +532,9 @@ jobs:
       uses: actions/setup-python@v7
       with:
         python-version: "3.11"
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      with:
+        enable-cache: false
     - name: Install Python dependencies
       run: |
         uv venv
@@ -811,10 +804,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Install uv
-        run: |
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: false
       - name: Install runtime deps only
         run: |
           uv venv
@@ -942,10 +934,9 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
         allow-prereleases: true
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      with:
+        enable-cache: false
     - name: Install dependencies from the lock
       run: |
         uv venv
@@ -1090,10 +1081,9 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: 2
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      with:
+        enable-cache: false
     - name: Install dependencies
       run: |
         uv venv
@@ -1215,10 +1205,9 @@ jobs:
       with:
         python-version: "3.12"
 
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      with:
+        enable-cache: false
 
     - name: Build package
       run: uv build
