@@ -208,7 +208,7 @@ def test_closed_frontmatter_at_the_depth_bound_is_read(recursion_limit):
         "# Reviewer\n```yaml\n---\nmcp: none\n---\n```",
         "# Reviewer\n~~~yaml\n---\nmcp: none\nmodel: [broken\n---\n~~~",
         "# Reviewer\n```yaml\n---\n'mcp': none\nmodel: [broken\n---\n```",
-        "# Reviewer\n---\n# mcp: none\nmodel: example\n---\nReview.",
+        "# Reviewer\n---\n# mcp: none\nnotes: example\n---\nReview.",
         "# Reviewer\n---\nprompt: |\n  mcp: none\n---\nReview.",
     ],
 )
@@ -222,7 +222,7 @@ def test_mcp_examples_after_preface_do_not_warn(monkeypatch, text):
 
 
 def test_unrelated_unreadable_frontmatter_keeps_existing_leniency():
-    profile = _parse_profile("reviewer", "---\nmodel: [unterminated\n---\nReview.")
+    profile = _parse_profile("reviewer", "---\nnotes: [unterminated\n---\nReview.")
     assert profile.mcp is None
 
 
@@ -554,7 +554,7 @@ def test_first_line_prose_rule_refuses_later_misplaced_settings(declaration, dia
     ids=["bounded-span-after-close", "separate-unclosed-opener"],
 )
 def test_first_line_prose_rule_refuses_a_later_settings_block(tail, line):
-    text = f"Review ---\nmodel: claude_code/sonnet\n---\n{tail}"
+    text = f"Review ---\nyolo: true\n---\n{tail}"
 
     with pytest.raises(
         ConfigurationError, match=rf"--- block on line {line} .*contain_user_settings declaration"
@@ -792,7 +792,7 @@ def test_non_mapping_frontmatter_with_mcp_key_is_refused(frontmatter):
     assert "mcp" in str(raised.value)
 
 
-@pytest.mark.parametrize("frontmatter", ["- model: example\n", "'mcp: none'\n"])
+@pytest.mark.parametrize("frontmatter", ["- notes: example\n", "'mcp: none'\n"])
 def test_non_mapping_without_mcp_key_keeps_existing_behavior(frontmatter):
     profile = _parse_profile("reviewer", f"---\n{frontmatter}---\nReview.")
     assert profile.mcp is None
@@ -883,7 +883,7 @@ def test_mcp_key_after_same_line_syntax_error_is_refused(frontmatter):
 @pytest.mark.parametrize(
     "frontmatter",
     [
-        "model: @invalid, other: value\n",
+        "notes: @invalid, other: value\n",
     ],
 )
 def test_unrelated_unreadable_same_line_text_remains_lenient(frontmatter):
@@ -943,7 +943,7 @@ def test_unreadable_flow_mcp_text_in_quotes_or_comments_is_refused(frontmatter):
 
 
 def test_unreadable_flow_without_mcp_or_backslash_stays_lenient():
-    text = "---\nmodel: @invalid {other: value}\n---\nReview."
+    text = "---\nnotes: @invalid {other: value}\n---\nReview."
     assert _parse_profile("reviewer", text).mcp is None
 
 
@@ -1011,7 +1011,7 @@ def test_long_unreadable_flow_without_signals_uses_no_recovery_scans(monkeypatch
         return real_scan(source, *args, **kwargs)
 
     monkeypatch.setattr(yaml, "scan", counted_scan)
-    text = "---\nmodel: @invalid," + "a," * 4_000 + "other: value\n---\nReview."
+    text = "---\nnotes: @invalid," + "a," * 4_000 + "other: value\n---\nReview."
     assert _parse_profile("reviewer", text).mcp is None
     assert scans == 0
 
