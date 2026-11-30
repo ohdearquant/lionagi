@@ -12,6 +12,7 @@ from lionagi._errors import TimeoutError as LionTimeoutError
 from lionagi._provider_errors import NestedAgentRefusedError
 from lionagi.libs.path_safety import validate_path_component as validate_path_component
 from lionagi.ln.concurrency import is_cancelled, run_async
+from lionhub.orchestration._plugin_files import _resolve_plugin_file, _warn_if_shadowing_plugin_file
 from lionhub.orchestration.console import hint, log_error
 from lionhub.orchestration.flow.checkpoint import FlowResumeError
 from lionhub.orchestration.flow.parsing import _add_mcp_config_args as _add_mcp_config_args
@@ -144,43 +145,11 @@ def _plugin_playbook_files() -> dict[str, tuple[str, Path]]:
 
 
 def _resolve_plugin_playbook_path(name: str) -> Path | None:
-    """Resolve *name* against active plugins: an explicit ``<plugin>/<playbook>``
-
-    token always resolves via direct lookup; a bare name resolves only when
-    exactly one active plugin declares it (ambiguous bare names are left
-    unresolved — namespacing exists precisely so a caller can disambiguate).
-    """
-    plugin_playbooks = _plugin_playbook_files()
-    if "/" in name:
-        entry = plugin_playbooks.get(name)
-        return entry[1] if entry is not None else None
-
-    matches = [
-        path for token, (_plugin, path) in plugin_playbooks.items() if token.endswith(f"/{name}")
-    ]
-    if len(matches) == 1:
-        return matches[0]
-    return None
+    return _resolve_plugin_file(name, _plugin_playbook_files())
 
 
 def _warn_if_shadowing_plugin_playbook(name: str) -> None:
-    """Log a shadow warning when a local playbook hides a same-named plugin playbook.
-
-    The user's own explicit local file always wins on a bare-name collision;
-    this only makes the shadowing visible instead of silent.
-    """
-    plugin_playbooks = _plugin_playbook_files()
-    owners = sorted(
-        {token.split("/", 1)[0] for token in plugin_playbooks if token.endswith(f"/{name}")}
-    )
-    if not owners:
-        return
-    from lionhub.orchestration.console import warn
-
-    warn(
-        f"playbook {name!r} is also declared by plugin(s) {', '.join(owners)}; "
-        f"using the local file (load the plugin's version with '<plugin>/{name}')."
-    )
+    _warn_if_shadowing_plugin_file(name, _plugin_playbook_files(), "playbook")
 
 
 #: The token prefix that names a playbook in the user's own ``~/.lionagi/playbooks/``.
