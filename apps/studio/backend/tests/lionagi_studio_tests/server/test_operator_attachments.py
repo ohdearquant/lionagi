@@ -58,7 +58,7 @@ async def test_upload_http_scope_and_raw_bytes(attachments):
     auth = {"Authorization": "Bearer fixture-token"}
     transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 54321))
     async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as client:
-        refused = await client.post(base, content=_png())
+        refused = await client.post(base, content=_png(), headers={"Content-Type": "image/png"})
         assert refused.status_code == 401
         assert not attachments.root.exists()
         response = await client.post(
@@ -83,7 +83,11 @@ async def test_upload_http_scope_and_raw_bytes(attachments):
         assert stat.S_IMODE(file.parent.stat().st_mode) == 0o700
         assert stat.S_IMODE(attachments.root.stat().st_mode) == 0o700
 
-        same_bytes = (await client.post(base, content=_png(), headers=auth)).json()
+        response = await client.post(
+            base, content=_png(), headers={**auth, "Content-Type": "image/png"}
+        )
+        assert response.status_code == 201
+        same_bytes = response.json()
         assert same_bytes["sha256"] == metadata["sha256"]
         assert same_bytes["id"] != attachment_id
 
@@ -97,11 +101,12 @@ async def test_upload_http_scope_and_raw_bytes(attachments):
         unknown = await client.get(f"{base}/unknown", headers=auth)
         assert unknown.status_code == 404
         foreign = f"/api/operator/conversations/{other}/attachments/{attachment_id}"
-        for operation in (client.get, client.delete):
-            response = await operation(foreign, headers=auth)
+        json_auth = {**auth, "Content-Type": "application/json"}
+        for operation, headers in ((client.get, auth), (client.delete, json_auth)):
+            response = await operation(foreign, headers=headers)
             assert response.status_code == unknown.status_code
             assert response.json() == unknown.json()
-        removed = await client.delete(owner_path, headers=auth)
+        removed = await client.delete(owner_path, headers=json_auth)
         assert removed.status_code == 204 and not removed.content
         assert not file.exists()
         assert (await client.get(owner_path, headers=auth)).json() == unknown.json()

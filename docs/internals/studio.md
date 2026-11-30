@@ -181,13 +181,19 @@ without the header is still accepted and records no principal. Nothing refuses a
 decision yet: the router contract stays version 1, and the no-token admission
 rule above is unchanged for every route.
 
-**`require_json_content_type`** — rejects every state-changing `/api`
-request that does not declare `application/json`, including bodyless action
-routes. FastAPI parses bodies as JSON regardless of declared Content-Type,
-and a cross-site "simple request" can also reach an empty-body trigger,
-enable, disable, delete, or cancel route without a CORS preflight. The shared
-SPA `fetchJson` transport adds the JSON media type to every unsafe method, so
-first-party callers satisfy the contract even when they have no body.
+**`require_json_content_type`** requires `application/json` by default on
+state-changing `/api` requests, including bodyless action routes. FastAPI
+parses bodies as JSON regardless of declared Content-Type, and a cross-site
+"simple request" can also reach an empty-body trigger, enable, disable,
+delete, or cancel route without a CORS preflight. The shared SPA `fetchJson`
+transport adds the JSON media type to every unsafe method, so first-party
+callers satisfy the contract even when they have no body.
+
+The one exception is Studio's mounted
+`POST /api/operator/conversations/{conversation_id}/attachments`. Upload the
+raw bytes with an explicit `Content-Type` of `image/png`, `image/jpeg`,
+`image/gif`, or `image/webp`. A missing or unsupported media type receives
+HTTP 415. The handler determines the stored image type from the bytes.
 
 **`GET /api/identity`** — authenticated, state-store-free desktop launch probe.
 It returns only the fixed daemon identity and LionAGI version; desktop startup
