@@ -371,7 +371,7 @@ class OperatorStore:
 
     @classmethod
     def _cap_frame_payload(cls, frame_type: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """Return a payload within ``MAX_FRAME_PAYLOAD_BYTES`` that states any elision."""
+        """Cap a frame payload, raising ``_ProposalRetentionError`` for an oversized proposal."""
         original_bytes = cls._byte_len(cls._json(payload))
         if original_bytes <= MAX_FRAME_PAYLOAD_BYTES:
             return payload
@@ -2123,6 +2123,7 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
                 now=now,
             )
             if frame is None:
+                await db.rollback()
                 raise OperatorConflictError("Permission request is not attached to a running turn")
             if frame is _ELIDED or frame["type"] != "proposal":
                 # The turn retains its truncation notice, even though there is no proposal to decide.
