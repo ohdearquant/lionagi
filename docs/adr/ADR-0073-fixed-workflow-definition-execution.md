@@ -1,6 +1,6 @@
 # ADR-0073: Fixed workflow-definition execution
 
-- **Status**: Accepted; Amendment 1 (2026-11-29) Accepted; Amendment 2 (2026-11-29) Proposed
+- **Status**: Accepted; Amendment 1 (2026-11-29) Accepted; Amendment 2 (2026-11-29) Accepted
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
@@ -178,7 +178,7 @@ Acceptance, in the implementing changes' tests:
 
 ## Amendment 2 (2026-11-29) — agent and gate nodes in a version 2 spec
 
-**Status: Proposed.** Origin: #2836, and ADR-0114 Amendment 2, which applies that ADR's D2 to D6
+**Status: Accepted (2026-11-29).** Origin: #2836, and ADR-0114 Amendment 2, which applies that ADR's D2 to D6
 to version 2 nodes and leaves each new node kind to an amendment here. This amendment admits two
 node kinds, `agent` and `gate`, in a version 2 spec only. A version 1 spec keeps its kinds, its
 refusals and its behaviour exactly.
@@ -255,15 +255,27 @@ the same change as the validator's set, as the comment on `_VALID_NODE_KINDS` re
   executor then skips the dependents as described above. Every other verdict is recorded under
   `verdict` and leaves `gate_verdict` absent.
 - A gate fails closed. A turn that ends without a verdict, or with a value outside the set, is a
-  reject for its dependents, and the node's result names the missing or invalid verdict, so a run
-  never shows that gate as approving.
+  reject for its dependents: the compiled gate puts `gate_verdict: "reject"` on its result and
+  names the missing or invalid verdict there, so a run never shows that gate as approving.
+- A gate whose turn fails is a veto too. Today the executor counts a failed operation as no valid
+  path, so a dependent with only that incoming edge is skipped, but a dependent with a second
+  valid incoming path runs past a gate that raised, timed out or was cancelled. The executor
+  closes this: an operation marked `is_gate` that ends failed, for any cause, cancellation
+  included, is recorded as a gate rejection with the reason `upstream_gate_reject`, exactly as
+  a recorded reject is, and its dependents are skipped transitively. The node keeps its own
+  failed status and error, so the failure is not reported as a verdict, and the compiled turn
+  catches nothing, so a cancellation still propagates. This applies to every `is_gate`
+  operation, not only those compiled from a WorkflowDef, and the implementing change updates
+  the gate-reject contract in `docs/internals/core.md` with it.
 - Edge conditions stay the way a definition routes. A gate vetoes its dependents and chooses no
   branch. A condition on an edge leaving a gate is evaluated like any edge condition, and a reject
   vetoes regardless of it. "Conditions as dedicated gate nodes" under Alternatives stays rejected
   for routing, and the read route's guidance stays true for a version 1 spec.
 
 Out of scope: the assignment form, ADR-0114 D4 to D6 beyond what B2 states, instance addressing
-(#2929), structured output for an agent node, and the Designer canvas beyond its kind list.
+(#2929), structured output for an agent node, and the Designer canvas beyond its kind list. The
+closed config of B2 governs a saved definition; whether a role may be declared inline in a
+pipeline file is a question for the assignment-form amendment and is not decided here.
 
 Acceptance, in the implementing changes' tests:
 
@@ -279,6 +291,9 @@ Acceptance, in the implementing changes' tests:
   `upstream_gate_reject`, transitively, and when the gate returns `approve_with_fixes`, they run;
 - a gate whose turn returns no verdict, or a value outside the set, vetoes its dependents and
   names the verdict problem on its result;
+- a gate node whose turn raises, with a dependent that has a second valid incoming path, skips
+  that dependent with `upstream_gate_reject`, and the gate node reads failed with the error it
+  raised; a gate cancelled mid-turn vetoes the same way and the cancellation propagates;
 - an agent node whose response contains `gate_verdict: reject` changes nothing;
 - `parse` and `fanout` are refused at compile in both versions;
 - version 1 specs behave as today.
