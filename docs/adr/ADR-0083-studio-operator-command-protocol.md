@@ -1,6 +1,6 @@
 # ADR-0083: Studio operator-command protocol
 
-- **Status**: Proposed
+- **Status**: Proposed; Amendment 1 (2026-11-29) Accepted
 - **Kind**: Aspirational
 - **Area**: studio
 - **Date**: 2026-07-09
@@ -8,7 +8,9 @@
 
 ## Amendment 1 (2026-11-29): image attachments on a turn (D9)
 
-**Status**: Proposed.
+**Status**: Accepted (2026-11-29). The base record, D1 to D8, remains Proposed. D9 work that
+touches only the upload and attachment records may be built now; work that needs D1's durable
+conversation records waits for the base to be accepted.
 
 **Context.** A user wants to attach or paste an image into an operator conversation and ask about
 it. At `672666d46319930994bddf156bf855170154ecef` no part of the path carries one. A turn request
@@ -22,9 +24,10 @@ catalog providers differ:
 - `claude_code`: the native interface accepts a streamed user message with inline base64 image
   blocks over `--input-format stream-json` on stdin. The LionAGI adapter turns structured content
   into a JSON string and, in stream-json mode, keeps the prompt in argv and sends no structured
-  stdin (`lionhub/src/lionhub/providers/anthropic/claude_code.py`). The vision interface accepts
-  JPEG, PNG, GIF and WebP. Its documented per-image ceiling is 5 MB base64-encoded on the
-  smallest route and 10 MB on the direct API.
+  stdin (`lionhub/src/lionhub/providers/anthropic/claude_code.py`). This amendment admits JPEG,
+  PNG, GIF and WebP. It cites no provider document for the formats, a per-image size or an edge
+  length, so the limits below are Studio's defaults, and a provider may refuse an image that
+  passes them.
 - `codex`: `codex exec -i` takes local file paths. The LionAGI adapter already accepts
   `images: list[str]`, requires each path to resolve inside the run's workspace, and emits one
   `-i` per image (`lionhub/src/lionhub/providers/openai/codex.py`). Whether a model accepts
@@ -117,12 +120,14 @@ keeps for artifacts:
 - A copy, backup or vacuum of `state.db` carries no image bytes. A backup of `LIONAGI_HOME`
   carries both the rows and the files.
 
-**Limits.** These are initial budgets, like D7's, and each has a reason:
+**Limits.** These are initial budgets, like D7's, and each has a reason. They are Studio's
+defaults, not provider limits: a provider may refuse an image below them, and the turn then fails
+with that provider's error, as a turn with damaged pixel data does.
 
 | Limit | Value | Why |
 |-------|-------|-----|
-| Raw bytes per image | 3,750,000 | Base64 of this size is at most 5,000,000 bytes (`4 × ceil(raw / 3)`), the smallest documented per-image ceiling among the routes. |
-| Width and height | 8,000 px each | The largest edge the documented vision interface accepts. |
+| Raw bytes per image | 3,750,000 (default) | Base64 of this size is at most 5,000,000 bytes (`4 × ceil(raw / 3)`). |
+| Width and height | 8,000 px each (default) | Bounds the edge checked from the header before any decode. |
 | Images per turn | 4 | Bounds one provider request at 20 MB of encoded image data. |
 | Stored attachments per conversation | 50, and 100,000,000 raw bytes | Bounds the disk one conversation can fill under the attachments root; an upload past either is refused with `validation`. |
 
