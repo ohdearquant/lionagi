@@ -560,20 +560,20 @@ _PREPARE_MSGS = "lionagi/protocols/messages/prepare.py"
 def test_the_two_refusals_on_the_active_path_are_where_cited() -> None:
     _in_symbol(
         _PREPARE,
-        "_prepare_run_kwargs",
+        "_system_head",
         'raise ValueError("First message in progression must be an Instruction or System")',
-        "raise EmptyOutgoingContentError(",
     )
+    _in_symbol(_PREPARE, "_render_entries", "raise EmptyOutgoingContentError(")
 
 
 def test_the_empty_content_guard_tests_the_current_turn() -> None:
     _in_symbol(
         _PREPARE,
-        "_prepare_run_kwargs",
-        "_current_turn_rendered = None",
-        "if i == _last_index:",
-        "_current_turn_rendered = rendered",
-        "if _contents and _has_real_instruction_text(ins.content) and not _current_turn_rendered",
+        "_render_entries",
+        "current_rendered = None",
+        "if i == len(entries) - 1:",
+        "current_rendered = rendered",
+        "if entries and _has_real_instruction_text(ins.content) and not current_rendered",
     )
     _in_symbol(
         _PREPARE,
@@ -672,15 +672,15 @@ def test_the_skipped_block_renders_the_same_marker() -> None:
 def test_react_context_removal_is_listed_in_the_starting_state() -> None:
     normalized = _normalized(_amendment_body())
     assert "a second, narrower removal exists inside one ReAct turn's later calls" in normalized
-    assert f"(`{_PREPARE}::_prepare_run_kwargs`)" in normalized
+    assert f"(`{_PREPARE}::_turn_history`)" in normalized
     # The removal the sentence cites is where the cited symbol shows it: the first
     # carrier keeps the context and the later carriers drop it.
     _in_symbol(
         _PREPARE,
-        "_prepare_run_kwargs",
-        "_leave_out = set(carriers[1:])",
+        "_turn_history",
+        "leave_out = set(carriers[1:])",
         "_without_context(ins, shown)",
-        "if i in _leave_out:",
+        "_without_context(msg, shown) if i in leave_out else None",
     )
 
 
@@ -691,7 +691,7 @@ def test_the_file_change_echo_call_site_is_where_cited() -> None:
 def test_amendment_cites_the_value_error_guard_by_symbol() -> None:
     normalized = _normalized(_amendment_body())
     assert "raises a `ValueError` when the" in normalized
-    assert f"(`{_PREPARE}::_prepare_run_kwargs`, quoted by D2 §3 above)" in normalized
+    assert f"(`{_PREPARE}::_system_head`, quoted by D2 §3 above)" in normalized
 
 
 def test_operations_types_module_holds_the_operation_shapes() -> None:
@@ -710,17 +710,27 @@ def test_the_active_prepare_path_is_still_the_one_cited() -> None:
         "_prepare_run_kwargs",
         "def _prepare_run_kwargs(",
         "context_blocks: Sequence[str] | None = None",
-        "ins.metadata[_TURN_CONTEXT] = list(context_blocks)",
-        "rendered = _with_context(rendered, entry.context)",
-        "if needs_block_fold and pending_blocks.strip():",
-        'chat_msgs.append({"role": "user", "content": pending_blocks})',
-        "_result_items(_act_res, projection)",
-        "current.with_updates(prompt_context=extended_ctx)",
+        "return _render_merged(",
+        "return _render_placed(",
     )
     _in_symbol(
         _PREPARE,
-        "_prepare_run_kwargs.f",
-        'injected = "\\n".join(context_blocks) if context_blocks else ""',
+        "_render_placed",
+        "ins.metadata[_TURN_CONTEXT] = list(context_blocks)",
+        "rendered = _with_context(rendered, entry.context)",
+    )
+    _in_symbol(
+        _PREPARE,
+        "_render_merged",
+        "if needs_block_fold and pending_blocks.strip():",
+        'messages.append({"role": "user", "content": pending_blocks})',
+        "_result_items(pending, projection)",
+        "prompt_context=merged_context(current, current.prompt_context)",
+    )
+    _in_symbol(
+        _PREPARE,
+        "_render_merged.guidance",
+        r'injected = "\n".join(context_blocks) if context_blocks else ""',
     )
     _in_symbol("lionagi/operations/chat/chat.py", "chat", "_prepare_run_kwargs(")
     _in_symbol("lionagi/operations/run/run.py", "run", "_prepare_run_kwargs(")
@@ -783,10 +793,15 @@ def test_the_prompt_cache_mode_is_where_cited() -> None:
         "_prepare_run_kwargs",
         "places_cache = ",
         "if places_cache:",
+        "return _render_placed(",
+    )
+    _in_symbol(
+        _PREPARE,
+        "_render_placed",
         'kw["system_blocks"] = stable',
         "tool_section = minimal_yaml(",
+        "_system_head(entries, current, ins, _guidance)",
     )
-    _in_symbol(_PREPARE, "_prepare_run_kwargs.f", "if places_cache:", "return g")
     normalized = _normalized(_amendment_body())
     assert f"With ADR-0127's prompt-cache option on (`{_PREPARE}::_prepare_run_kwargs`)" in (
         normalized

@@ -29,7 +29,7 @@ def _compile(branch, places, *, bound=None, cached=True, **kwargs):
     model = SimpleNamespace(
         endpoint=SimpleNamespace(places_prompt_cache=places), tool_result_max_chars=bound
     )
-    _, request = _prepare_run_kwargs(
+    _, request, _ = _prepare_run_kwargs(
         branch, "current instruction", ChatParam(), imodel=model, _use_render_cache=cached, **kwargs
     )
     return orjson.dumps(request)

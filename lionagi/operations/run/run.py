@@ -636,7 +636,7 @@ async def run(
         provider_ins, context_report = await _apply_context_providers(
             branch, instruction, param, ins=ins
         )
-        ins, kw = _prepare_run_kwargs(
+        ins, kw, _ = _prepare_run_kwargs(
             branch,
             instruction,
             param,

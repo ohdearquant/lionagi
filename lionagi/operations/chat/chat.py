@@ -63,16 +63,13 @@ async def chat(
     # host-side context fold) shapes the request it precedes rather than the next one.
     await emit_api_pre_call(branch, imodel)
     try:
-        places_cache = getattr(getattr(imodel, "endpoint", None), "places_prompt_cache", False)
-        cache_view: dict | None = {} if places_cache else None
-        ins, kw = _prepare_run_kwargs(
+        ins, kw, cache_view = _prepare_run_kwargs(
             branch,
             instruction,
             chat_param,
             ins=provider_ins or ins,
             context_blocks=context_report.blocks if context_report else None,
             imodel=imodel,
-            cache_view=cache_view,
         )
 
         if not chat_param._is_sentinel(chat_param.include_token_usage_to_model):
