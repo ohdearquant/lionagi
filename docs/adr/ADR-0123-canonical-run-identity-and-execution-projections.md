@@ -72,11 +72,15 @@ Decision:
    boundary writes or reads today, F1 to F6 included. Each test names the fact it pins as current
    behavior, so the change that later fixes it has to change the test on purpose. The slice
    changes no production code and renames no field or status. Gate 0 item 7 holds.
-3. The Gate 0 item 4 fixtures come from real LionAGI runs. Values that identify a machine or a
-   person are removed, and the test declares the fixture redacted. A fixture carries no timestamp,
-   status or cause that the source record does not hold, and maps no object's identifier onto
-   another object: a job record is not a schedule occurrence, and a schedule occurrence is not a
-   Session.
+3. The Gate 0 item 4 fixtures are written by LionAGI's own producer code, never typed by hand. A
+   test runs the real producer path against a state store in its temporary directory with a
+   deterministic stub model, lets the code write every timestamp and identifier, and asserts
+   shapes and spellings rather than literal values; the test says the record comes from a
+   stub-model run. A record captured from an installation is optional, has the values that
+   identify a machine or a person removed, and is declared redacted in its test. No fixture
+   carries a timestamp, status or cause that its producer did not write, and none maps one object's
+   identifier onto another object: a job record is not a schedule occurrence, and a schedule
+   occurrence is not a Session.
 4. F1 to F5 are defects in the compatibility projection. Each fix is its own issue under D10 and
    D11, outside the first slice, and names the published readers whose view changes (rows 10 to
    12).
