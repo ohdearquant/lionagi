@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { boardReducer, initialBoardState } from "./boardReducer";
-import type { BoardState } from "./boardReducer";
+import type { AttentionItem, BoardState } from "./boardReducer";
 import type { RunSummary, ScheduleSummary } from "@/lib/types";
 import type {
   AttentionDisposition,
@@ -198,6 +200,61 @@ describe("boardReducer — three distinct non-data states", () => {
 });
 
 // ─── Attention queue derivation ───────────────────────────────────────────────
+
+function projectionRow({
+  startedAt,
+  reasonSummary,
+  streakCount,
+  sessionId,
+  ...row
+}: AttentionItem) {
+  return {
+    ...row,
+    // The old gated-play feed can omit its time; the server emits null in this required field.
+    started_at: startedAt ?? null,
+    ...(reasonSummary !== undefined && { reason_summary: reasonSummary }),
+    ...(streakCount !== undefined && { streak_count: streakCount }),
+    ...(sessionId !== undefined && { session_id: sessionId }),
+  };
+}
+
+describe("boardReducer — shared attention projection", () => {
+  // Read only in Vitest. The production Docker build copies frontend/ alone.
+  const vectors: {
+    now_sec: number;
+    shared: {
+      id: string;
+      input: {
+        runs?: RunSummary[];
+        invocations?: InvocationSummary[];
+        schedules?: ScheduleSummary[];
+        dispositions?: Record<string, AttentionDisposition>;
+        gated_plays?: GatedPlaySummary[];
+      };
+      active: unknown[];
+      discharged: unknown[];
+    }[];
+  } = JSON.parse(
+    readFileSync(
+      resolve(__dirname, "../../../../tests/fixtures/attention_projection.json"),
+      "utf8",
+    ),
+  );
+  it.each(vectors.shared)("$id", ({ input: sample, active, discharged }) => {
+    // Pass sparse wire records through untouched, including historical string play timestamps.
+    const state = dispatchOk(
+      initialBoardState(),
+      sample.runs ?? [],
+      sample.invocations ?? [],
+      vectors.now_sec,
+      sample.schedules ?? [],
+      sample.dispositions ?? {},
+      sample.gated_plays ?? [],
+    );
+    expect(state.attentionItems.map(projectionRow)).toStrictEqual(active);
+    expect(state.dischargedAttentionItems.map(projectionRow)).toStrictEqual(discharged);
+  });
+});
 
 describe("boardReducer — attention queue derivation", () => {
   it("empty when no runs/invocations", () => {
