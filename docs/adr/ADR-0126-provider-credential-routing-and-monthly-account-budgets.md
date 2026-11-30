@@ -1611,7 +1611,7 @@ lock timeout raises `ledger_busy` (Amendment 6). If commit
 fails or the process dies, the durable ceiling remains. It must never report the
 accounting operation as committed when it was not.
 
-Routed errors expose only `code`, optional validated account/attempt ids and HTTP status through the existing event/exception paths. Request rejections additionally expose Amendment 7’s validated type/class fields. A qualifying 529 keeps these outward rejection fields absent and retains provider_error; no provider prose is exposed. Required codes are
+Routed errors expose only `code`, optional validated account/attempt ids and HTTP status through the existing event/exception paths. Request rejections additionally expose Amendment 7’s validated type/class fields. A qualifying 529 keeps these outward rejection fields absent and retains provider_error; no provider prose is exposed. A `ledger_busy` raised while the ledger records an observed HTTP 401 or 403 on a routed attempt may also carry that attempt's route, one of `json` or `stream`, beside its validated account id, attempt id and HTTP status. These fields report what the request observed and never state that a ledger write committed: the attempt's held ceiling and the account's eligibility stay at their durable state, no further write or retry is made, and an account block that committed before a later write raised `ledger_busy` keeps its current behaviour. Required codes are
 `credential_missing`, `credential_invalid`, `credential_lookup_failed`,
 `credential_conflict`, `unsupported_pricing`, `budget_exhausted`, `account_blocked`,
 `account_config_conflict`, `ledger_busy`, `ledger_unavailable`, `duplicate_attempt`,
