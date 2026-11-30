@@ -16,6 +16,70 @@
   completion), and ADR-0090 (execution-target seams); must be
   decided before ADR-0118 freezes the target entity registry
 
+## Amendment 1 (2026-11-29): the Gate 0 inventory, and what the first slice delivers
+
+The record stays Proposed. This amendment adds evidence and scopes the first slice. It decides no
+new contract, and no decision below D1 to D13 changes.
+
+Gate 0 item 5 asks for an inventory of every source and consumer of the identifiers this record
+replaces, and item 6 asks for the lookup and ambiguity behavior to be characterized. The
+inventory below was re-derived at `672666d46319930994bddf156bf855170154ecef`. Each row names the
+object its identifier denotes, which is not always a Run.
+
+| # | Boundary | Identifier it writes or reads | Status it carries |
+|---|----------|-------------------------------|-------------------|
+| 1 | `lionagi/operations/run/run.py::run` | The signal's own id on `RunStart`, `RunEnd` and `RunFailed`; no run or Session id | None durable; `RunEnd` carries usage, with unknown cost as null |
+| 2 | `lionhub/src/lionhub/orchestration/engines/engine.py::EngineRun` and `lionhub/src/lionhub/serve/cli/engine.py::_do_engine_run_bound` | A twelve-character engine instance id on each event, and a separate `engine_runs.id` | `engine_runs.status`, starting at `running` |
+| 3 | `lionhub/src/lionhub/orchestration/runs.py::allocate_run` | An explicit id, `LIONAGI_RUN_ID`, or a generated timestamp and suffix; no Session key at allocation | `run.json` status, starting at `running` |
+| 4 | `apps/studio/backend/src/lionagi_studio/services/workflow_run.py::run_workflow_def` | Returns the Session id under the name `run_id` | The status computed in the request, not the one teardown wrote |
+| 5 | `lionhub/src/lionhub/serve/daemon/services/runs.py::_run_row` | `id` and `session_id` are `sessions.id`; `run_id` is the nullable, shareable CLI-run provenance | The stored Session status |
+| 6 | `lionhub/src/lionhub/serve/daemon/services/runs.py::get_run` | Looks up by Session id | As row 5, plus `finished_at` copied from `ended_at` |
+| 7 | `lionhub/src/lionhub/serve/mcp/_run_detail.py::build_run_detail` | Looks up by CLI-run provenance | A typed `detail_unavailable` reason when no detail can be built |
+| 8 | `lionhub/src/lionhub/serve/cli/orchestrate/_control.py::_resolve_session` | Session, invocation, play or branch id, or CLI-run provenance, exact or by printed prefix | Refuses on a prefix collision |
+| 9 | `apps/studio/backend/src/lionagi_studio/operator/cancel_run.py::_resolve_run` | Project-owned Session id, exact or prefix, then name or label | Reports an ambiguous match with its candidates |
+| 10 | `apps/studio/frontend/src/lib/types.ts` (`RunSummary`) | `id`, optional `session_id`, nullable `run_id` and `invocation_id` | A free string |
+| 11 | `apps/vscode/src/api/types.ts` (`Run`) | `id`, nullable `run_id` and `invocation_id`; no `session_id` | A free string |
+| 12 | `apps/vscode/src/runs/runItem.ts` (`runId`, `isTerminal`) | `id`, or an empty key that the panel reports as having no stable identifier | Accepts spellings beyond the Session set, such as `succeeded`, `done`, `canceled` and `timeout` |
+| 13 | `lionhub/src/lionhub/state/db.py::StateDB.create_schedule_run` | `schedule_runs.id`, one schedule occurrence | Occurrence states, including `skipped` and `retry_wait` |
+| 14 | `lionhub/src/lionhub/serve/mcp/jobs.py::reap_orphan` | The MCP job's run id | `exited` with outcome `indeterminate`: what an observer found about a process |
+| 15 | `lionhub/src/lionhub/state/lifecycle/service.py::SQLAlchemyLifecycleService.initialize_in_transaction` | The transition's own id; the terminal envelope's correlation fills `session_id`, `invocation_id` or `schedule_run_id`, and `run_id` stays null | The registered entity's status; no Run policy is registered |
+
+The inventory adds facts that P1 to P8 do not state:
+
+- **F1.** Row 5 reports the stored status, and reports `completed` when the row it is given has
+  no status key at all. A stored NULL stays null. A row from a source that omits the column
+  therefore reads as a success.
+- **F2.** Row 6 emits `task` as an empty string, `manifest` as an empty object, and `error` and
+  `cwd` as null, whatever the Session holds. These are placeholders, not observations.
+- **F3.** When several Sessions share one CLI-run id, row 7 returns the detail of the most
+  recently updated one and does not say that others exist. Rows 8 and 9 refuse or report the
+  same ambiguity.
+- **F4.** Row 4 uses `run_id` for the Session id, which row 5 uses for the CLI-run provenance, and
+  its response can disagree with the status teardown stored.
+- **F5.** Rows 5 and 6 report a missing branch or message count as 0, while an unknown cost stays
+  null. An absent value and an observed zero read the same for the counts and differently for cost.
+- **F6.** Row 14's `exited` and `indeterminate` describe what an observer could establish. A
+  Session's `cancelled` records a lifecycle decision. Neither is a status of the other object.
+
+Decision:
+
+1. The table is Gate 0 item 5's inventory at that revision. Before Phase 2, a change that adds a
+   producer or consumer of these identifiers adds a row.
+2. The first slice is the contract and fixture gate named under "Issue relationships". It adds
+   characterization tests only: for each row, a test that pins the fields and value spellings the
+   boundary writes or reads today, F1 to F6 included. Each test names the fact it pins as current
+   behavior, so the change that later fixes it has to change the test on purpose. The slice
+   changes no production code and renames no field or status. Gate 0 item 7 holds.
+3. The Gate 0 item 4 fixtures come from real LionAGI runs. Values that identify a machine or a
+   person are removed, and the test declares the fixture redacted. A fixture carries no timestamp,
+   status or cause that the source record does not hold, and maps no object's identifier onto
+   another object: a job record is not a schedule occurrence, and a schedule occurrence is not a
+   Session.
+4. F1 to F5 are defects in the compatibility projection. Each fix is its own issue under D10 and
+   D11, outside the first slice, and names the published readers whose view changes (rows 10 to
+   12).
+5. #3299 joins the issue relationships under the contract and fixture gate.
+
 ## Context
 
 `Run` is already one of LionAGI's most important product nouns. It is the unit listed in Studio,
@@ -888,6 +952,8 @@ Related issues remain owned by adjacent records rather than being silently absor
 - child-process cancellation (#3129) remains a standalone runtime-correctness fix and does not
   block the identity decision;
 - legacy stop semantics (#2578) remain compatibility work until typed control resolution ships.
+
+Amendment 1 scopes the contract/fixture gate and adds #3299 to it.
 
 After approval, the first implementation issues are: contract/fixture gate; repository and
 terminal CAS; Run/Session association; engine/model-turn normalization; workflow compiler move;
