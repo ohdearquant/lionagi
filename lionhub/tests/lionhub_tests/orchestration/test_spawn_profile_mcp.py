@@ -33,25 +33,36 @@ def test_unreadable_profile_recovery_detects_shared_setting_mentions(key, line, 
 
 
 @pytest.mark.parametrize(
-    ("body", "expected_policy", "warns"),
+    ("body", "expected_policy"),
     [
-        ("labels: {mcp: example}", None, True),
-        ("mcp: none", "none", False),
-        ("defaults: &defaults {mcp: none}\n<<: *defaults", "none", False),
-        ("labels: {description: mcp}", None, False),
+        ("mcp: none", "none"),
+        ("defaults: &defaults {mcp: none}\n<<: *defaults", "none"),
+        ("mcp: none\nlabels: {mcp: example}", "none"),
+        ("labels: {description: mcp}", None),
     ],
 )
-def test_nested_mcp_warns_only_for_an_unapplied_declaration(
-    monkeypatch, body, expected_policy, warns
-):
+def test_applied_or_absent_mcp_declaration_loads(monkeypatch, body, expected_policy):
     warnings = []
     monkeypatch.setattr("lionhub.orchestration.console.warn", warnings.append)
 
     profile = _parse_profile("reviewer", f"---\n{body}\n---\nReview.")
 
     assert profile.mcp == expected_policy
-    assert any("nested mcp" in message for message in warnings) is warns
-    assert all("example" not in message for message in warnings)
+    assert all("nested" not in message for message in warnings)
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["labels: {mcp: example}", "labels:\n  mcp: none", "tools:\n  - mcp: none"],
+)
+def test_nested_mcp_without_a_top_level_declaration_is_refused(body):
+    with pytest.raises(ConfigurationError) as raised:
+        _parse_profile("reviewer", f"---\n{body}\n---\nReview.")
+
+    message = str(raised.value)
+    assert "reviewer" in message
+    assert "nested" in message and "top level" in message
+    assert "example" not in message
 
 
 @pytest.mark.parametrize(("key", "declarations"), [("description", 0), ("mcp", 2)])
