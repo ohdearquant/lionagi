@@ -869,7 +869,8 @@
         "failed": "基础设施故障",
         "stale": "停滞 · 长时间无活动",
         "stuck": "卡住 · 无进展",
-        "gated": "待审批"
+        "gated": "待审批",
+        "unavailable": "不可用"
       },
       "more": "还有 {count} 项，查看全部 →",
       "digestLatest": "最近：{name} · {age}前",

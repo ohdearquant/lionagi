@@ -1044,6 +1044,29 @@ describe("boardReducer — server attention mapping", () => {
     ]);
   });
 
+  it("preserves a gated status from an older server that already projects attention", () => {
+    const gate: AttentionReadItem = {
+      id: "play:t:p",
+      kind: "play",
+      name: "t / p",
+      reason: "gated",
+      status: "gated",
+      started_at: null,
+      href: "/fleet",
+    };
+    const sample = attentionBoardSample({
+      active: [gate],
+      unacknowledged_count: 1,
+      system_empty: false,
+    });
+    const board = boardReducer(initialBoardState(), { type: "DATA_SAMPLE", sample });
+    expect(board.attentionItems[0]).toMatchObject({
+      id: gate.id,
+      reason: "gated",
+      status: "gated",
+    });
+  });
+
   it("carries a server failure summary and leaves an omitted summary absent", () => {
     const sample = attentionBoardSample({
       active: [

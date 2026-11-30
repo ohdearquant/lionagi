@@ -1156,10 +1156,16 @@ A stale disposition ends at its recorded deadline according to the response
 clock. Schedules, gated plays and dispositions identify when the sample was
 truncated.
 
+A gated-play source row marked `live_state="unavailable"` keeps its ID and
+gate priority, but projects `reason="unavailable"` and `status=null`. It counts
+when it has no disposition and discharges only on a prior acknowledgement.
+Studio links the play name to Fleet and shows no action controls on that row.
+
 If an older daemon returns 404 for this route, the browser uses its existing
 queue projection and reads. A missing required source on a daemon that serves
 the route returns 424 and stays a board error. The fallback stays until support
-ends for daemons that lack the route.
+ends for daemons that lack the route. It recognizes the same explicit unreadable
+marker. A daemon already serving a projected gated item retains its reported meaning.
 
 ## apps/studio/backend/src/lionagi_studio/services/leo.py
 

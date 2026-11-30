@@ -8,7 +8,8 @@
  * attention list at all — they surface only in the Recent history strip as
  * a neutral chip, so nothing here is pure housekeeping noise.
  *
- * Discharge lifecycle: every row also offers Acknowledge/Resolve/Snooze/
+ * Unreadable plays stay inspectable by name and have no disposition controls.
+ * Discharge lifecycle: other rows offer Acknowledge/Resolve/Snooze/
  * Expected — except "gated" rows, which offer Acknowledge only. A gate is
  * resolved by the actual approve/reject action on the run, not discharged
  * out of this list; letting it be snoozed/resolved here would hide a
@@ -50,8 +51,8 @@ interface Props {
   dataState: "loading" | "live" | "stale" | "error";
 }
 
-/** Individual rows are reserved for actionable items; overflow lives in History. */
-const MAX_ACTIONABLE_ROWS = 6;
+/** Keep individual play notices visible alongside actionable items. */
+const MAX_INDIVIDUAL_ROWS = 6;
 
 /** Shimmering row placeholders, sized to match a real AttentionRow. */
 export function AttentionQueueSkeleton() {
@@ -79,7 +80,12 @@ export function AttentionQueueSkeleton() {
   );
 }
 
-const ACTIONABLE_REASONS: ReadonlySet<AttentionReason> = new Set(["streak", "gated", "stuck"]);
+const INDIVIDUAL_REASONS: ReadonlySet<AttentionReason> = new Set([
+  "streak",
+  "gated",
+  "stuck",
+  "unavailable",
+]);
 
 const REASON_COLOR: Record<AttentionReason, string> = {
   streak: "var(--status-failure)",
@@ -87,6 +93,7 @@ const REASON_COLOR: Record<AttentionReason, string> = {
   stale: "var(--status-pending)",
   stuck: "var(--status-pending)",
   gated: "var(--accent)",
+  unavailable: "var(--content-muted)",
 };
 
 const SNOOZE_DURATIONS: { seconds: number; labelKey: string }[] = [
@@ -121,7 +128,7 @@ export default function AttentionQueue({
   const t = useTranslations("mission");
   const [showDischarged, setShowDischarged] = useState(false);
 
-  const actionable = items.filter((i) => ACTIONABLE_REASONS.has(i.reason));
+  const individual = items.filter((i) => INDIVIDUAL_REASONS.has(i.reason));
   // Informational digests, one row per cause. Orphaned runs are excluded
   // upstream (they never enter the attention list), so every row here is a
   // real failure or a stalled run — nothing pure-housekeeping.
@@ -172,16 +179,16 @@ export default function AttentionQueue({
       </div>
 
       <div className="overflow-hidden rounded border border-edge">
-        {actionable.slice(0, MAX_ACTIONABLE_ROWS).map((item, idx) => (
+        {individual.slice(0, MAX_INDIVIDUAL_ROWS).map((item, idx) => (
           <AttentionRow key={item.id} item={item} nowSec={nowSec} first={idx === 0} />
         ))}
-        {actionable.length > MAX_ACTIONABLE_ROWS && (
+        {individual.length > MAX_INDIVIDUAL_ROWS && (
           <Link
             to="/attention"
             className="flex items-center justify-center bg-surface-raised px-3 py-2 font-data text-[length:var(--t-xs)] text-content-muted transition-colors duration-100"
             style={{ borderTop: "1px solid var(--edge-hairline)" }}
           >
-            {t("attention.more", { count: actionable.length - MAX_ACTIONABLE_ROWS })}
+            {t("attention.more", { count: individual.length - MAX_INDIVIDUAL_ROWS })}
           </Link>
         )}
         {/* Failed/stale are informational once read — one digest row each,
@@ -194,7 +201,7 @@ export default function AttentionQueue({
             reason={reason}
             group={group}
             nowSec={nowSec}
-            first={idx === 0 && actionable.length === 0}
+            first={idx === 0 && individual.length === 0}
           />
         ))}
       </div>
@@ -305,7 +312,7 @@ const actionButtonClass =
 /** Acknowledge/Resolve/Snooze/Expected/Undo — persists via PUT/DELETE, no
  * optimistic row removal: the row only changes once the next poll (≤3s)
  * confirms the write landed. */
-function DispositionControls({ item }: { item: AttentionItem }) {
+function DispositionControls({ item }: { item: Extract<AttentionItem, { status: string }> }) {
   const t = useTranslations("mission");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -514,6 +521,8 @@ export function AttentionRow({
   const acknowledged = item.disposition?.state === "acknowledged";
   return (
     <div
+      role="group"
+      aria-label={item.name}
       className="flex flex-wrap items-center gap-3 bg-surface-raised px-3 py-2 transition-colors duration-100"
       style={{
         borderTop: first ? undefined : "1px solid var(--edge-hairline)",
@@ -566,20 +575,23 @@ export function AttentionRow({
         {elapsedLabel(item.startedAt, nowSec)}
       </span>
 
-      <DispositionControls item={item} />
+      {item.reason !== "unavailable" && (
+        <>
+          <DispositionControls item={item} />
 
-      {/* Action — color-mix tint stays inline per app-wide pattern */}
-      <ItemLink
-        item={item}
-        className="shrink-0 rounded px-2 py-1 font-data text-[length:var(--t-xs)] font-semibold transition-colors duration-100"
-        style={{
-          background: "color-mix(in srgb, var(--accent) 12%, transparent)",
-          color: "var(--accent)",
-          border: "1px solid color-mix(in srgb, var(--accent) 25%, transparent)",
-        }}
-      >
-        {t("attention.open")}
-      </ItemLink>
+          <ItemLink
+            item={item}
+            className="shrink-0 rounded px-2 py-1 font-data text-[length:var(--t-xs)] font-semibold transition-colors duration-100"
+            style={{
+              background: "color-mix(in srgb, var(--accent) 12%, transparent)",
+              color: "var(--accent)",
+              border: "1px solid color-mix(in srgb, var(--accent) 25%, transparent)",
+            }}
+          >
+            {t("attention.open")}
+          </ItemLink>
+        </>
+      )}
     </div>
   );
 }

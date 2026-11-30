@@ -17,14 +17,17 @@
  * digest rows carrying their own per-reason count.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "use-intl";
+import type { AttentionDisposition, AttentionReadItem, GatedPlaySummary } from "@/lib/api";
 import enMessages from "@/messages/en.json";
-import type { AttentionItem } from "./boardReducer";
+import { attentionBoardSample } from "./attentionBoard.fixture";
+import { boardReducer, initialBoardState, type AttentionItem } from "./boardReducer";
 
-// The rows are router links, and a bare render has no router context. Only
-// the counting is under test here, so the link becomes a plain anchor.
+// Render router links as anchors so the queue can be inspected without a router.
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
     to,
@@ -78,6 +81,76 @@ function render(node: React.ReactElement) {
   });
   return container;
 }
+
+it.each(["current GET", "404 fallback"])("%s shows an unreadable play without actions", (path) => {
+  // The shared fixture pins both the legacy source rows and the projected response.
+  const vectors: {
+    shared: {
+      id: string;
+      input: {
+        gated_plays: GatedPlaySummary[];
+        dispositions: Record<string, AttentionDisposition>;
+      };
+      active: AttentionReadItem[];
+      discharged: AttentionReadItem[];
+    }[];
+  } = JSON.parse(
+    readFileSync(
+      resolve(__dirname, "../../../../tests/fixtures/attention_projection.json"),
+      "utf8",
+    ),
+  );
+  const sample = vectors.shared.find((entry) => entry.id === "unreadable-play-discharge")!;
+  const board = boardReducer(
+    initialBoardState(),
+    path === "current GET"
+      ? {
+          type: "DATA_SAMPLE",
+          sample: attentionBoardSample({
+            active: sample.active,
+            discharged: sample.discharged,
+            unacknowledged_count: 2,
+            system_empty: false,
+          }),
+        }
+      : {
+          type: "DATA_OK",
+          nowSec: 2000,
+          runs: [],
+          invocations: [],
+          schedules: [],
+          gatedPlays: sample.input.gated_plays,
+          dispositions: sample.input.dispositions,
+        },
+  );
+  expect(board.unacknowledgedAttentionCount).toBe(2);
+  expect(board.attentionItems[0]).toMatchObject({
+    id: "play:t:review",
+    reason: "unavailable",
+    status: null,
+  });
+  expect(board.dischargedAttentionItems.map((row) => row.id)).toEqual(["play:t:a"]);
+  const el = render(
+    <AttentionQueue
+      items={board.attentionItems}
+      dischargedItems={board.dischargedAttentionItems}
+      unacknowledgedCount={board.unacknowledgedAttentionCount}
+      nowSec={board.nowSec}
+      dataState="live"
+    />,
+  );
+  const unavailable = el.querySelector('[role="group"][aria-label="t / review"]');
+  expect(unavailable?.textContent).toContain("Unavailable");
+  expect(unavailable?.textContent).not.toContain("awaiting approval");
+  expect(unavailable?.querySelector("button")).toBeNull();
+  expect(unavailable?.querySelector("a")?.textContent).toBe("t / review");
+  expect(unavailable?.querySelectorAll("a")).toHaveLength(1);
+  expect(unavailable?.querySelector("a")?.getAttribute("href")).toBe("/fleet");
+  const gate = el.querySelector('[role="group"][aria-label="t / approve"]');
+  expect(gate?.textContent).toContain("awaiting approval");
+  expect(gate?.querySelector("button")?.getAttribute("aria-label")).toBe("Acknowledge t / approve");
+  expect(gate?.textContent).toContain("Open →");
+});
 
 describe("AttentionQueue — heading count", () => {
   it("counts items awaiting a disposition, not every active item", () => {

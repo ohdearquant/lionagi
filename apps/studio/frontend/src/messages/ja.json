@@ -761,7 +761,8 @@
         "failed": "インフラ障害",
         "stale": "古い状態 · アクティビティなし",
         "stuck": "停止中 · 進捗なし",
-        "gated": "承認待ち"
+        "gated": "承認待ち",
+        "unavailable": "利用不可"
       },
       "more": "+{count, plural, other {# 件 — すべて表示 →}}",
       "digestLatest": "最新: {name} · {age}前",
