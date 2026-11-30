@@ -29,6 +29,7 @@ from lionhub.serve.daemon.launch_access import (
     daemon_epoch,
     resolve_decision_capability,
 )
+from lionhub.state._service_schema import _service_ddl
 
 from ..registry import studio_route
 
@@ -78,68 +79,13 @@ class _CredentialPrincipal:
     scope: str | None = None
 
 
-# Mirrors the approvals table in schema.sql -- a defensive fallback so direct
-# callers of this module (outside the studio app's lifespan, which applies
-# the full StateDB schema on startup) never hit "no such table".
-_ENSURE_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS approvals (
-  id            TEXT    PRIMARY KEY,
-  action_kind   TEXT    NOT NULL,
-  params_hash   TEXT    NOT NULL,
-  session_id    TEXT    REFERENCES sessions(id),
-  status        TEXT    NOT NULL DEFAULT 'pending'
-                CHECK(status IN ('pending', 'granted', 'consumed', 'expired', 'denied')),
-  proposed_at   REAL    NOT NULL,
-  granted_at    REAL,
-  consumed_at   REAL,
-  expires_at    REAL    NOT NULL,
-  decision_principal_id TEXT,
-  decision_epoch        TEXT,
-  decision_method       TEXT,
-  decision_origin       TEXT,
-  decision_scope        TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_approvals_status
-  ON approvals(status) WHERE status IN ('pending', 'granted');
-CREATE INDEX IF NOT EXISTS idx_approvals_session
-  ON approvals(session_id) WHERE session_id IS NOT NULL;
-"""
+_ENSURE_TABLE_SQL = _service_ddl("approvals")
 
 EVIDENCE_EVENT_TYPES = frozenset({"proposed", "granted", "denied", "consumed", "expired"})
 GENESIS_HASH = "0" * 64
 REASON_CLASSES = ("security", "policy", "mistake", "other")
 
-# Mirrors the approval_evidence table in schema.sql -- same defensive-fallback
-# rationale as _ENSURE_TABLE_SQL above.
-_ENSURE_EVIDENCE_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS approval_evidence (
-  id                    TEXT    PRIMARY KEY,
-  sequence              INTEGER NOT NULL,
-  event_type            TEXT    NOT NULL
-                        CHECK(event_type IN ('proposed', 'granted', 'denied', 'consumed', 'expired')),
-  approval_id           TEXT    NOT NULL REFERENCES approvals(id),
-  action_kind           TEXT    NOT NULL,
-  status_from           TEXT,
-  status_to             TEXT    NOT NULL,
-  params_hash           TEXT    NOT NULL,
-  justification_class   TEXT,
-  justification_reason  TEXT,
-  created_at            REAL    NOT NULL,
-  content_hash          TEXT    NOT NULL,
-  previous_hash         TEXT    NOT NULL,
-  chain_hash            TEXT    NOT NULL,
-  hmac_sig              TEXT,
-  decision_principal_id TEXT,
-  decision_epoch        TEXT,
-  decision_method       TEXT,
-  decision_origin       TEXT,
-  decision_scope        TEXT
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_approval_evidence_sequence
-  ON approval_evidence(sequence);
-CREATE INDEX IF NOT EXISTS idx_approval_evidence_approval
-  ON approval_evidence(approval_id);
-"""
+_ENSURE_EVIDENCE_TABLE_SQL = _service_ddl("approval_evidence")
 
 
 async def _ensure_table(db: Any) -> None:

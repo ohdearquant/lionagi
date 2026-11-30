@@ -793,11 +793,17 @@ def _terminate_with_a_descendant(*, escapes_group: bool, holds_pipe: bool, grace
             leader_state, leader_created = process_create_time(proc.pid)
             assert leader_state == "found" and leader_created is not None
             deadline = time.monotonic() + 20
-            while not ready_path.exists():
+            # write_text creates the file before it writes the pid, so the file
+            # can exist and still be empty for a moment.
+            while True:
+                with contextlib.suppress(FileNotFoundError):
+                    reported = ready_path.read_text()
+                    if reported:
+                        descendant = int(reported)
+                        break
                 if time.monotonic() > deadline:
                     pytest.fail("the descendant never reported itself ready")
                 await asyncio.sleep(0.02)
-            descendant = int(ready_path.read_text())
             # Asserted premises. Without them a pass says nothing: a descendant
             # that never started, or that landed on the wrong side of the group
             # boundary, would look handled here whatever the code under test did.
