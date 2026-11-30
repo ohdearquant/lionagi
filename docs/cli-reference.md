@@ -1417,7 +1417,7 @@ Containment is unchanged for `li agent -a`, which prints the same profile warnin
 Set `mcp: none` at the top level of a profile to launch its agent or worker with no MCP servers.
 This has the same effect as `--no-mcp-config`. An explicit `--mcp-config` conflicts with the
 profile and is refused before that agent starts. Any profile value other than `none` is refused.
-A nested `mcp` key without a top-level declaration produces a warning and leaves the choice unset.
+A nested `mcp` key without a top-level declaration is refused: it would leave the choice unset.
 
 A resumed branch keeps its recorded profile choice and refuses `--mcp-config`, even if the
 caller omits the profile on resume. A resumed flow keeps its orchestrator's recorded choice.

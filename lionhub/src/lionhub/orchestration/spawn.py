@@ -1789,11 +1789,11 @@ def _check_profile_mcp_frontmatter(name: str, text: str) -> tuple[dict, str, Any
     if count > 1:
         raise ConfigurationError(f"agent profile {name!r}: mcp frontmatter is invalid or repeated")
     if not count and has_mcp_key:
-        from lionhub.orchestration.console import warn
-
-        warn(
-            f"agent profile {name!r}: nested mcp does not set the profile's MCP policy; "
-            "declare mcp at the top level"
+        # A nested mcp key reads as a policy to whoever wrote it, but only a top-level
+        # declaration sets one, so loading the profile would launch with every MCP server.
+        raise ConfigurationError(
+            f"agent profile {name!r}: mcp is nested inside another setting, where it does "
+            "not set the profile's MCP policy; declare mcp at the top level"
         )
     if isinstance(document, dict) and document:
         return document, parts[2].strip(), root
