@@ -11,6 +11,7 @@ the repository. It is a companion record and decides nothing: [ADR-0126](../ADR-
   ranges refer to ADR-0126 at commit c6a3b4af, the record they were applied to. The clause index after them lists
   the other paragraphs of the record that mention an affected rule and why each was left unchanged.
 - The edits made afterwards, while the amendment was reviewed, follow in the order they were applied.
+- Additions may go **before or after** the retained quotation. R04.1, R05.2 and R47.2 add text before it. R04.1’s rationale refers to the **then-proposed** pre-redaction parser; the existing parser at acceptance was the generic projection. The verbatim entries below retain their historical wording.
 - Quoted text is reproduced exactly, so the edits sit in plain-text blocks rather than rendered Markdown.
 
 ## Edits made on acceptance
