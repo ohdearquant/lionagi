@@ -23,49 +23,14 @@ from pydantic import BaseModel, Field, field_validator
 
 from lionhub.orchestration.state_store import open_db as _open_db
 from lionhub.orchestration.state_store import require_file_store, store_exists, store_path
+from lionhub.state._service_schema import _service_ddl
 from lionhub.state.db import StateDB
 
 from ..registry import studio_route
 
 _VALID_STATES = frozenset({"acknowledged", "resolved", "expected", "snoozed"})
 
-# Mirrors attention_dispositions / attention_disposition_history in
-# schema_meta.py -- a defensive fallback so a direct caller of this module
-# (outside the studio app's lifespan, which applies the full StateDB schema
-# on startup) never hits "no such table".
-_ENSURE_TABLES_SQL = """
-CREATE TABLE IF NOT EXISTS attention_dispositions (
-  item_id        TEXT    PRIMARY KEY,
-  state          TEXT    NOT NULL
-                 CHECK(state IN ('acknowledged', 'resolved', 'expected', 'snoozed')),
-  note           TEXT,
-  created_at     REAL    NOT NULL,
-  updated_at     REAL    NOT NULL,
-  expires_at     REAL,
-  actor          TEXT    NOT NULL,
-  source_status  TEXT    NOT NULL,
-  revision       INTEGER NOT NULL DEFAULT 1
-);
-CREATE TABLE IF NOT EXISTS attention_disposition_revisions (
-  item_id        TEXT    PRIMARY KEY,
-  revision       INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS attention_disposition_history (
-  id             TEXT    PRIMARY KEY,
-  item_id        TEXT    NOT NULL,
-  sequence       INTEGER NOT NULL,
-  prior_state    TEXT,
-  new_state      TEXT    NOT NULL,
-  note           TEXT,
-  actor          TEXT    NOT NULL,
-  source_status  TEXT,
-  created_at     REAL    NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_attention_disposition_history_item
-  ON attention_disposition_history(item_id, created_at);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_attention_disposition_history_sequence
-  ON attention_disposition_history(sequence);
-"""
+_ENSURE_TABLES_SQL = _service_ddl("attention_dispositions")
 
 
 async def _ensure_tables(db: Any) -> None:

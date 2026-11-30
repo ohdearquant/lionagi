@@ -4,21 +4,9 @@ from typing import Any
 
 from lionhub.orchestration.state_store import open_db as _open_db
 from lionhub.orchestration.state_store import require_file_store, store_exists, store_path
+from lionhub.state._service_schema import _service_ddl
 
-_ENSURE_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS projects (
-    name         TEXT PRIMARY KEY,
-    source       TEXT NOT NULL,
-    path         TEXT,
-    github       TEXT,
-    description  TEXT,
-    created_at   REAL NOT NULL,
-    updated_at   REAL NOT NULL,
-    last_seen_at REAL
-);
-CREATE INDEX IF NOT EXISTS idx_projects_source ON projects(source);
-CREATE INDEX IF NOT EXISTS idx_projects_updated ON projects(updated_at DESC);
-"""
+_ENSURE_TABLE_SQL = _service_ddl("projects")
 
 
 async def _ensure_table(db) -> None:
