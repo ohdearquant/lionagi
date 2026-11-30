@@ -496,7 +496,7 @@ Copying these bindings into a facade is not equivalent.
 
 | Source at this HEAD | Step-3 public owner | Extraction; retained adapter |
 | --- | --- | --- |
-| `lionagi/cli/orchestrate/_orchestration.py:2137@1717674a` (at `1717674a`) | `lionhub.orchestration.runs` | `register_branch_hook` and its dependency on the same message-handler implementation; retain the orchestration execution adapter. |
+| `lionagi/cli/_runs.py::register_branch_hook` at `feb2f032` | `lionhub.orchestration.runs` | `register_branch_hook` and its dependency on the same message-handler implementation; retain the orchestration execution adapter. |
 
 This historical extraction has already happened in place: at the citation reference,
 `register_branch_hook` is defined in `lionagi/cli/_runs.py:1922@feb2f032` and imported by the
