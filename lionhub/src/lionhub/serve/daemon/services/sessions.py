@@ -29,7 +29,7 @@ from lionhub.serve.daemon.routes import studio_route
 from lionhub.serve.daemon.services._io import parse_json_col as _parse_json_col
 from lionhub.serve.daemon.services.artifact_verification import resolve_artifact_verification
 from lionhub.serve.daemon.services.control_consumers import session_has_control_consumer
-from lionhub.state.claude_mirror import session_db_id
+from lionhub.state.claude_mirror import _observed_mirror_identifier, session_db_id
 from lionhub.state.db import SESSION_TERMINAL_STATUSES, StateDB
 from lionhub.state.session_naming import normalize_session_user_label, resolve_display_name
 
@@ -235,13 +235,28 @@ _ACTION_ID = (
     f"1, {MAX_ACTION_ID_CHARS})"
 )
 
+# Select only the versioned model marker from bounded metadata. Message usage and
+# producer IDs stay out of history and both tail transports.
+_MIRROR_ATTRIBUTION_PATH = "$.mirror_attribution"
+_SERVED_MODEL = (
+    "CASE WHEN m.role = 'assistant' AND length(m.node_metadata) <= 4096 THEN "
+    "CASE WHEN json_valid(m.node_metadata) THEN "
+    f"CASE WHEN json_type(m.node_metadata, '{_MIRROR_ATTRIBUTION_PATH}.version') = 'integer' "
+    f"AND json_extract(m.node_metadata, '{_MIRROR_ATTRIBUTION_PATH}.version') = 1 "
+    f"AND json_extract(m.node_metadata, '{_MIRROR_ATTRIBUTION_PATH}.source') = 'claude_jsonl' "
+    f"AND json_type(m.node_metadata, '{_MIRROR_ATTRIBUTION_PATH}.served_model') = 'text' "
+    f"THEN json_extract(m.node_metadata, '{_MIRROR_ATTRIBUTION_PATH}.served_model') "
+    "END END END"
+)
+
 _BOUNDED_CONTENT_COLUMNS = (
     "CASE WHEN length(m.content) > ? THEN NULL ELSE m.content END AS content, "
     "CASE WHEN length(m.content) > ? THEN 1 ELSE 0 END AS content_oversized, "
     "CASE WHEN length(m.content) > ? THEN 0 ELSE length(m.content) END AS content_length, "
     # The charged length is 0 for a withheld row, so its true size is carried separately to
     # bound what the link-id pass may parse.
-    "length(m.content) AS content_bytes"
+    "length(m.content) AS content_bytes, "
+    f"{_SERVED_MODEL} AS mirrored_served_model"
 )
 
 
@@ -293,6 +308,13 @@ def _format_message(row: aiosqlite.Row | dict[str, Any]) -> dict[str, Any]:
         "timestamp": row["created_at"],
         "lion_class": row["lion_class_str"] or "",
     }
+    model = _observed_mirror_identifier(row["mirrored_served_model"])
+    if model is not None:
+        formatted["model_attribution"] = {
+            "version": 1,
+            "source": "claude_jsonl",
+            "served_model": model,
+        }
     return formatted
 
 

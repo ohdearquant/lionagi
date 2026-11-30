@@ -136,6 +136,7 @@ export interface RunSummary {
 export interface RunMessage {
   role: string;
   content?: string;
+  servedModel?: string;
   sender?: string;
   timestamp?: number | null;
   function?: string;
