@@ -242,6 +242,35 @@ async def test_turn_budget_refuses_proposals_and_keeps_the_notice(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("risk", ["mutate", "execute", "admin"])
+async def test_proposal_can_be_confirmed_when_required_frame_is_folded(tmp_path, monkeypatch, risk):
+    store = OperatorStore(tmp_path / "state.db")
+    cid, rid = await _start_turn(store)
+    frame_count, _ = await _stored(store, rid)
+    monkeypatch.setattr(store_mod, "MAX_FRAMES_PER_TURN", frame_count + 1)
+
+    await store.create_proposal(
+        cid, rid, command_type="launch", command={}, risk=risk, summary="Launch"
+    )
+
+    frames = await store.list_frames(cid)
+    assert [frame["type"] for frame in frames] == ["text", "proposal", "truncation"]
+    assert frames[2]["payload"]["elidedFrameTypes"] == {"confirmation": 1}
+    proposal = frames[1]["payload"]["proposal"]
+    assert (await store.get_proposal(proposal["id"]))["status"] == "pending"
+    assert (await store.get_turn(rid))["status"] == "awaiting_confirmation"
+
+    decision = await store.decide_proposal(
+        cid,
+        proposal["id"],
+        allow=True,
+        expected_command_hash=proposal["commandHash"],
+        expected_target_version=None,
+    )
+    assert decision["status"] == "confirmed"
+
+
+@pytest.mark.asyncio
 async def test_fitting_proposal_frame_and_row_commit_in_order_or_roll_back_together(tmp_path):
     store = OperatorStore(tmp_path / "state.db")
     cid, rid = await _start_turn(store)
