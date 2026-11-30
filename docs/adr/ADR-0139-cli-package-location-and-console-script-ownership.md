@@ -304,12 +304,12 @@ core-only install, with nothing in that package's metadata that leads to `li`.
    carries the installation tests for these rows, run with real wheels under pip and uv. They join
    D6's table and do not replace any of its rows.
 
-| Scenario | Required final result |
-| --- | --- |
-| Fresh `lionagi[cli]` 2.0 | Compatible core and hub installed; one hub-owned `li`; basic CLI works. |
-| `pip install -U "lionagi[cli]"` from bundled 1.x | Old script and bundled hub files removed; one hub-owned `li`; no core ownership claim. |
-| `lionagi[cli]` with a compatible hub already installed | Hub left as installed; still one script owner. |
-| Remove hub after installing `lionagi[cli]` | Script and hub files disappear; core remains usable. |
+    | Scenario | Required final result |
+    | --- | --- |
+    | Fresh `lionagi[cli]` 2.0 | Compatible core and hub installed; one hub-owned `li`; basic CLI works. |
+    | `pip install -U "lionagi[cli]"` from bundled 1.x | Old script and bundled hub files removed; one hub-owned `li`; no core ownership claim. |
+    | `lionagi[cli]` with a compatible hub already installed | Hub left as installed; still one script owner. |
+    | Remove hub after installing `lionagi[cli]` | Script and hub files disappear; core remains usable. |
 
 6. D6's row for `pip install -U lionagi` from bundled 1.x stands: that upgrade removes `li`. The
    2.0 release notes and the installation guide give `pip install "lionagi[cli]"` as the command
