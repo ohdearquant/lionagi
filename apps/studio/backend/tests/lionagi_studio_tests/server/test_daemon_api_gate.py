@@ -82,6 +82,8 @@ _GOLDEN_ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", "/api/engine-catalog/blueprints"),
     ("GET", "/api/engine-catalog/preset"),
     ("GET", "/api/engine-catalog/presets"),
+    ("GET", "/api/dispatch/"),
+    ("GET", "/api/dispatch/{id}"),
     ("GET", "/api/engine-defs/"),
     ("GET", "/api/engine-defs/{def_id}"),
     ("GET", "/api/engine-runs/"),
@@ -287,7 +289,7 @@ def test_golden_route_table_matches_pinned_snapshot():
 
 
 def test_golden_route_count_pinned():
-    assert len(_GOLDEN_ROUTES) == 148
+    assert len(_GOLDEN_ROUTES) == 150
 
 
 def _compiled_match_shape(path_template: str) -> str:
