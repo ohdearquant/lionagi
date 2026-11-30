@@ -43,6 +43,7 @@ from lionagi.ln._proc import (
 )
 from lionagi.ln.concurrency import current_time, sleep
 from lionhub.agent.khive_actor import MINTED_CHILD_ACTOR_ENV
+from lionhub.orchestration import _profile_mcp
 from lionhub.orchestration.runs import (
     _MCP_AGENT_RUN_ID,
     _MCP_FINAL_RESPONSE_FILENAME,
@@ -1484,12 +1485,9 @@ def submit(
     # (ADR-0133 D7).
     refuse_nested_agent()
 
-    profile_disables_mcp = profile is not None and profile.mcp == "none"
-    if profile_disables_mcp and mcp_config is not None:
-        raise SubmitInputError(
-            f"agent profile {profile.name!r} declares mcp: none; "
-            "it cannot be combined with --mcp-config"
-        )
+    profile_disables_mcp = profile is not None and profile.mcp == _profile_mcp.MCP_NONE
+    if profile_disables_mcp:
+        _profile_mcp.check_config_for(SubmitInputError, mcp_config is not None, profile.name)
 
     exclusions = [] if exclude_mcp_servers is None else exclude_mcp_servers
     if not isinstance(exclusions, list) or any(

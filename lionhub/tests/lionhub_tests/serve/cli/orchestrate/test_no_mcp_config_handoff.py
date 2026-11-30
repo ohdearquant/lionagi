@@ -246,8 +246,11 @@ async def test_worker_profile_refuses_explicit_config_before_model_build(tmp_run
     built = []
     monkeypatch.setattr(orch_mod, "build_imodel_from_spec", lambda *a, **kw: built.append(True))
 
-    with pytest.raises(ConfigurationError, match="mcp: none.*--mcp-config"):
+    with pytest.raises(ConfigurationError) as refused:
         await build_worker_branch(env, agent_id="w1", role="isolated")
+    assert str(refused.value) == (
+        "Agent profile 'isolated' declares mcp: none and cannot be combined with --mcp-config."
+    )
     assert built == []
 
 
@@ -260,7 +263,7 @@ async def test_orchestrator_profile_refuses_explicit_config_before_discovery(tmp
     discovered = []
     monkeypatch.setattr(mcp_mod, "resolve_spawn_mcp_servers", lambda *a, **kw: discovered.append(1))
 
-    with pytest.raises(ConfigurationError, match="mcp: none.*--mcp-config"):
+    with pytest.raises(ConfigurationError) as refused:
         await setup_orchestration(
             pattern_name="Fanout",
             model_spec="codex/gpt-5",
@@ -273,6 +276,9 @@ async def test_orchestrator_profile_refuses_explicit_config_before_discovery(tmp
             theme=None,
             mcp_config="named.json",
         )
+    assert str(refused.value) == (
+        "Agent profile 'isolated' declares mcp: none and cannot be combined with --mcp-config."
+    )
     assert discovered == []
 
 

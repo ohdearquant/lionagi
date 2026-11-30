@@ -1,6 +1,7 @@
 """Profile MCP containment survives checkpointing a failed reactive spawn."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -27,9 +28,12 @@ async def test_checkpoint_records_profile_mcp_disable_only_when_set(tmp_path):
     assert json.loads(writer.path.read_text())["spawned"] == writer.spawned
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("restricted", [True, False])
 @pytest.mark.parametrize("assigned", [True, False])
-def test_failed_spawn_resume_restores_profile_mcp_containment(monkeypatch, restricted, assigned):
+async def test_failed_spawn_resume_restores_profile_mcp_containment(
+    tmp_path, monkeypatch, restricted, assigned
+):
     builder = OperationGraphBuilder()
     role = Branch(name="worker", chat_model=iModel(provider="claude_code", model="sonnet"))
     parent_id = builder.add_operation("operate", branch=role, instruction="do it")
@@ -39,6 +43,7 @@ def test_failed_spawn_resume_restores_profile_mcp_containment(monkeypatch, restr
         orc_branch=role,
         session=SimpleNamespace(include_branches=branches.append),
         mcp_config_explicit=False,
+        mcp_launch_dir=None,
     )
     dag = flow._DagState(
         node_ids=[parent_id],
@@ -57,17 +62,20 @@ def test_failed_spawn_resume_restores_profile_mcp_containment(monkeypatch, restr
         budget_preambles={},
     )
     child_id = str(uuid4())
-    entry = {
-        "node_id": child_id,
-        "status": "failed",
-        "operation": "operate",
-        "assignee": "worker" if assigned else None,
-        "instruction": "follow up",
-        "parent_id": str(parent_id),
-        "spawn_id": "spawn-1",
-    }
-    if restricted:
-        entry["profile_mcp_disabled"] = True
+    writer = CheckpointWriter(tmp_path / "checkpoint.json", "session", "prompt", [], {})
+    await writer.record_spawned(
+        child_id,
+        status="failed",
+        response=None,
+        operation="operate",
+        assignee="worker" if assigned else None,
+        instruction="follow up",
+        parent_id=str(parent_id),
+        spawn_id="spawn-1",
+        profile_mcp_disabled=restricted,
+    )
+    [entry] = json.loads(writer.path.read_text())["spawned"]
+    assert ("profile_mcp_disabled" in entry) is restricted
     handed = []
     real_hand_off = flow._hand_mcp_servers
 
@@ -78,12 +86,16 @@ def test_failed_spawn_resume_restores_profile_mcp_containment(monkeypatch, restr
     monkeypatch.setattr(flow, "_hand_mcp_servers", record_hand_off)
     if restricted:
         env.mcp_config_explicit = True
-        with pytest.raises(CLIInputRefusedError, match="mcp: none.*--mcp-config"):
+        with pytest.raises(CLIInputRefusedError) as refused:
             flow._reconstruct_spawned_nodes(
                 env, plan, dag, {"worker": {"status": "completed"}}, [entry], retry_failed=True
             )
         assert not branches
         assert not handed
+        assert (
+            str(refused.value)
+            == "resume refused: The profile mcp: none choice cannot be combined with --mcp-config."
+        )
         env.mcp_config_explicit = False
     flow._reconstruct_spawned_nodes(
         env, plan, dag, {"worker": {"status": "completed"}}, [entry], retry_failed=True
@@ -94,7 +106,12 @@ def test_failed_spawn_resume_restores_profile_mcp_containment(monkeypatch, restr
         assert handed == [({}, True)]
         assert len(branches) == 1
         assert node.branch_id == branches[0].id
-        assert branches[0].metadata["mcp_launch"]["no_mcp_config_source"] == "profile"
+        assert branches[0].metadata["mcp_launch"] == {
+            "mcp_config": None,
+            "no_mcp_config": True,
+            "no_mcp_config_source": "profile",
+            "launch_dir": str(Path.cwd().resolve()),
+        }
         assert node.metadata["profile_mcp_disabled"] is True
         assert branches[0].chat_model.endpoint.config.kwargs["mcp_servers"] == {}
         assert branches[0].chat_model.endpoint.config.kwargs["strict_mcp_config"] is True
@@ -130,6 +147,7 @@ def test_failed_spawn_resume_contains_a_clone_without_dropping_role_grants(monke
         orc_branch=orchestrator,
         session=SimpleNamespace(include_branches=branches.append),
         mcp_config_explicit=False,
+        mcp_launch_dir=None,
         _live_persist=persisting,
     )
     dag = flow._DagState(
@@ -205,6 +223,7 @@ def test_retried_spawn_with_no_role_runs_on_a_copy_without_the_connector_grant(
         orc_branch=orchestrator,
         session=SimpleNamespace(include_branches=branches.append),
         mcp_config_explicit=False,
+        mcp_launch_dir=None,
         _live_persist=persisting,
     )
     dag = flow._DagState(

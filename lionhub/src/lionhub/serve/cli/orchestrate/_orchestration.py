@@ -33,6 +33,7 @@ from lionagi.protocols.generic.log import DataLoggerConfig
 from lionhub.agent import AgentSpec, create_agent
 from lionhub.agent.factory import register_profile_injection
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
+from lionhub.orchestration import _profile_mcp
 from lionhub.orchestration.console import hint, warn
 from lionhub.orchestration.job import validate_cwd_exists
 from lionhub.orchestration.runs import (
@@ -1144,15 +1145,12 @@ async def setup_orchestration(
         if orc_profile.fast_mode and not fast:
             fast = True
 
-    profile_disables_mcp = getattr(orc_profile, "mcp", None) == "none"
+    profile_disables_mcp = getattr(orc_profile, "mcp", None) == _profile_mcp.MCP_NONE
     profile_origin_mcp_disabled = profile_disables_mcp or (
-        no_mcp_config and no_mcp_config_source == "profile"
+        no_mcp_config and no_mcp_config_source == _profile_mcp.PROFILE_SOURCE
     )
-    if profile_disables_mcp and mcp_config is not None:
-        raise ConfigurationError(
-            f"Agent profile {orc_profile.name!r} declares mcp: none and cannot be combined "
-            "with --mcp-config."
-        )
+    if profile_disables_mcp:
+        _profile_mcp.check_config_for(ConfigurationError, mcp_config is not None, orc_profile.name)
     no_mcp_config = no_mcp_config or profile_disables_mcp
     # Resolve from the launching directory, before --cwd applies. A resumed
     # flow supplies the original launch directory.
@@ -1331,12 +1329,7 @@ async def setup_orchestration(
         # and paths only, never a token.
         orc_branch.metadata["subscription_account"] = dict(orc_account.record)
     if profile_origin_mcp_disabled:
-        orc_branch.metadata["mcp_launch"] = {
-            "mcp_config": None,
-            "no_mcp_config": True,
-            "no_mcp_config_source": "profile",
-            "launch_dir": str(Path(launch_dir).resolve()),
-        }
+        _profile_mcp.record_on_branch(orc_branch, launch_dir)
     _session_id_env = os.environ.get("LIONAGI_SESSION_ID")
     session = (
         Session(id=_session_id_env, default_branch=orc_branch)
@@ -1571,17 +1564,21 @@ async def build_worker_branch(
     )
 
     w_model, w_profile, w_cfg = _resolve_worker_model_spec(env, role, model_override)
-    live_profile_disables_mcp = not env.bare and getattr(w_profile, "mcp", None) == "none"
+    live_profile_disables_mcp = (
+        not env.bare and getattr(w_profile, "mcp", None) == _profile_mcp.MCP_NONE
+    )
     profile_disables_mcp = bool(recorded_profile_mcp_source) or live_profile_disables_mcp
-    if profile_disables_mcp and getattr(env, "mcp_config_explicit", False):
-        if not live_profile_disables_mcp:
-            raise ConfigurationError(
-                f"Recorded restriction from profile {recorded_profile_mcp_source!r} declares "
-                "mcp: none and cannot be combined with --mcp-config."
-            )
-        raise ConfigurationError(
-            f"Agent profile {getattr(w_profile, 'name', role)!r} declares mcp: none and cannot be combined "
-            "with --mcp-config."
+    if profile_disables_mcp:
+        name = (
+            getattr(w_profile, "name", role)
+            if live_profile_disables_mcp
+            else recorded_profile_mcp_source
+        )
+        _profile_mcp.check_config_for(
+            ConfigurationError,
+            env.mcp_config_explicit,
+            name,
+            recorded=not live_profile_disables_mcp,
         )
 
     w_effort = env.effort
@@ -1806,13 +1803,8 @@ async def build_worker_branch(
         if w_profile is not None:
             register_profile_injection(wb, role, w_profile)
 
-    if profile_disables_mcp or getattr(env, "mcp_disabled_by_profile", False):
-        wb.metadata["mcp_launch"] = {
-            "mcp_config": None,
-            "no_mcp_config": True,
-            "no_mcp_config_source": "profile",
-            "launch_dir": str(Path(getattr(env, "mcp_launch_dir", None) or os.getcwd()).resolve()),
-        }
+    if profile_disables_mcp or env.mcp_disabled_by_profile:
+        _profile_mcp.record_on_branch(wb, env.mcp_launch_dir)
     if worker_account is not None:
         wb.metadata["subscription_account"] = dict(worker_account.record)
     env.session.include_branches(wb)

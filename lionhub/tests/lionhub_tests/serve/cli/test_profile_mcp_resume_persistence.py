@@ -60,6 +60,41 @@ async def test_named_config_with_snapshot_marker_survives_real_branch_resume(mon
 
 
 @pytest.mark.asyncio
+async def test_user_no_mcp_config_allows_explicit_config_on_resume(monkeypatch, tmp_path):
+    import lionhub.serve.cli.agent as agent_mod
+    from lionagi import Branch
+    from lionagi.operations.run.run import _write_branch_snapshot
+    from lionhub.orchestration._profile_mcp import branch_disables_mcp
+
+    from .test_agent_preset_mcp_handover import _wire_agent_stubs, _write_mcp_config
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _wire_agent_stubs(monkeypatch, tmp_path)
+    seen = []
+
+    async def capture(self, instruction=None, **kwargs):
+        assert branch_disables_mcp(self) is False
+        seen.append(set(self.chat_model.endpoint.config.kwargs["mcp_servers"]))
+        await _write_branch_snapshot(self, tmp_path)
+        return "done"
+
+    monkeypatch.setattr(Branch, "operate", capture)
+    _, _, branch_id, _, _ = await agent_mod._run_agent(
+        "claude_code/sonnet", "start", no_mcp_config=True
+    )
+    branch_path = tmp_path / f"{branch_id}.json"
+    launch = json.loads(branch_path.read_text())["metadata"]["mcp_launch"]
+    assert launch["no_mcp_config"] is True
+    assert "no_mcp_config_source" not in launch
+
+    config = _write_mcp_config(tmp_path / "selected", {"selected": {"command": "server"}})
+    monkeypatch.setattr(agent_mod, "find_branch", lambda _bid: ("r", branch_path))
+    await agent_mod._run_agent(None, "resume", resume=branch_id, mcp_config=str(config))
+    assert seen == [set(), {"selected"}]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["codex", "claude_code"])
 async def test_profile_containment_survives_three_resumes(
     monkeypatch, tmp_path, codex_home, provider
@@ -106,7 +141,7 @@ async def test_profile_containment_survives_three_resumes(
 
     await agent_mod._run_agent(None, "third", resume=branch_id)
     cfg, recorded = captured[-1]
-    assert recorded["no_mcp_config_source"] == "profile"
+    assert recorded == contained
     if provider == "codex":
         assert cfg["ignore_user_config"] is True
         assert not any(key.startswith("mcp_servers.") for key in cfg.get("config_overrides", {}))
@@ -114,8 +149,11 @@ async def test_profile_containment_survives_three_resumes(
         assert cfg["mcp_servers"] == {}
         assert cfg["strict_mcp_config"] is True
 
-    with pytest.raises(ValueError, match="profile mcp: none.*--mcp-config"):
+    with pytest.raises(agent_mod.McpConfigError) as refused:
         await agent_mod._run_agent(None, "override", resume=branch_id, mcp_config=str(config))
+    assert (
+        str(refused.value) == "The profile mcp: none choice cannot be combined with --mcp-config."
+    )
     assert len(captured) == 3
 
 

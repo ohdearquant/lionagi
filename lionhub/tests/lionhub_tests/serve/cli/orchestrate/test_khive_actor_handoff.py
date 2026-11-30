@@ -73,6 +73,7 @@ def test_resume_reconstruction_clone_inherits_source_actor(clone_site, monkeypat
         session=SimpleNamespace(include_branches=lambda branch: None),
         khive_actors={str(source.id): "agent:reviewer"},
         mcp_config_explicit=False,
+        mcp_launch_dir=None,
     )
     plan_result = _PlanResult(
         assignments=[TaskAssignment(task="parent", assignee="reviewer")],

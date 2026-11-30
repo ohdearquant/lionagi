@@ -1311,7 +1311,7 @@ All frontmatter fields are optional; matching CLI flags override them at invocat
 | `effort` | Reasoning effort level (e.g. `high`, `xhigh`) |
 | `yolo` | Auto-approve tool calls. For Codex, `yolo: true` enables sandboxed file access. |
 | `fast_mode` | Route via the OpenAI priority tier (codex only) |
-| `mcp` | Set to `none` to launch the agent or worker with no MCP servers, as with `--no-mcp-config`. Any other value is refused. An explicit `--mcp-config` conflicts with this setting and is refused before that agent starts. A resumed branch retains profile-origin containment and refuses `--mcp-config`, whether or not a profile is named on resume; a resumed flow retains its orchestrator's recorded choice. The flow planner runs under the orchestrator's profile and its containment; each worker uses its own profile. |
+| `mcp` | Set to `none` to start without MCP servers. See [Profile MCP selection](#profile-mcp-selection). |
 | `contain_account_integrations` | Codex only. `true` turns the signed-in account's `apps` and `plugins` features off for this role (`--disable apps --disable plugins`); `false` leaves them as the account and config set them. A codex launch that is not contained fetches the plugin catalog into its codex home at startup (measured on codex-cli 0.162.1). When the key is omitted, a codex launch is contained unless the profile names `account_connectors`, and a launch with no profile, or a bare worker, is contained. Contained by default: `li agent` new runs and resumes, orchestration planners and workers, and branches cloned from the orchestrator (spawned nodes, fanout synthesis, retried nodes). Opt-in only, until #4267 changes their default: `AgentSpec` / `create_agent`, `OrchestrationEngine`, and a codex request built directly, which take `contain_account_integrations=True`. A branch cloned from the orchestrator does not carry its `account_connectors`; it is contained unless the orchestrator opted out with `false` and named no connectors, in which case the clone keeps that opt-out. A codex profile's resolved view in the agent roster reports the containment it gets, including when the key is omitted |
 | `account_connectors` | Codex only. List of the account's app connectors the role is for. Naming any leaves both features as the account and config set them, even when contained. Never written into run records or branch snapshots |
 | `contain_user_settings` | Isolate Claude flow and fanout workers from user, project and local settings. Default `false`. See [Claude worker setting containment](#claude-worker-setting-containment). |
@@ -1411,6 +1411,18 @@ prompt.
 
 Containment is unchanged for `li agent -a`, which prints the same profile warnings. Default
 `false`
+
+#### Profile MCP selection
+
+Set `mcp: none` at the top level of a profile to launch its agent or worker with no MCP servers.
+This has the same effect as `--no-mcp-config`. An explicit `--mcp-config` conflicts with the
+profile and is refused before that agent starts. Any profile value other than `none` is refused.
+A nested `mcp` key without a top-level declaration produces a warning and leaves the choice unset.
+
+A resumed branch keeps its recorded profile choice and refuses `--mcp-config`, even if the
+caller omits the profile on resume. A resumed flow keeps its orchestrator's recorded choice.
+The planner runs with the orchestrator's profile and its MCP containment. Each planned worker
+uses its own profile.
 
 #### Scratch directory
 

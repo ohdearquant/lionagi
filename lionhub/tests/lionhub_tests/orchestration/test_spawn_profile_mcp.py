@@ -22,6 +22,82 @@ def test_profile_mcp_none_is_a_recognized_runtime_setting():
     assert profile_config(profile)["mcp"] == "none"
 
 
+@pytest.mark.parametrize("key", ["mcp", "contain_user_settings", "contain_account_integrations"])
+@pytest.mark.parametrize(
+    ("line", "mentioned"), [("note: {key}", True), ("{key}: true", True), ("note: plain", False)]
+)
+def test_unreadable_profile_recovery_detects_shared_setting_mentions(key, line, mentioned):
+    from lionhub.orchestration.spawn import _mentions_unread_profile_key
+
+    assert _mentions_unread_profile_key(line.format(key=key), key) is mentioned
+
+
+@pytest.mark.parametrize(
+    ("body", "expected_policy", "warns"),
+    [
+        ("labels: {mcp: example}", None, True),
+        ("mcp: none", "none", False),
+        ("defaults: &defaults {mcp: none}\n<<: *defaults", "none", False),
+        ("labels: {description: mcp}", None, False),
+    ],
+)
+def test_nested_mcp_warns_only_for_an_unapplied_declaration(
+    monkeypatch, body, expected_policy, warns
+):
+    warnings = []
+    monkeypatch.setattr("lionhub.orchestration.console.warn", warnings.append)
+
+    profile = _parse_profile("reviewer", f"---\n{body}\n---\nReview.")
+
+    assert profile.mcp == expected_policy
+    assert any("nested mcp" in message for message in warnings) is warns
+    assert all("example" not in message for message in warnings)
+
+
+@pytest.mark.parametrize(("key", "declarations"), [("description", 0), ("mcp", 2)])
+def test_shared_merge_mapping_is_read_once_and_counted_for_each_use(key, declarations):
+    import yaml
+
+    from lionhub.orchestration.spawn import _mcp_declarations
+
+    root = yaml.compose(
+        f"defaults: &defaults {{{key}: none}}\n<<: [*defaults, *defaults]", Loader=yaml.SafeLoader
+    )
+    shared = root.value[0][1]
+
+    class Visits(list):
+        count = 0
+
+        def __iter__(self):
+            self.count += 1
+            return super().__iter__()
+
+    shared.value = Visits(shared.value)
+    assert _mcp_declarations(root) == declarations
+    assert shared.value.count == 1
+
+
+def test_readable_profile_reuses_its_loaded_mapping_and_composed_keys(monkeypatch):
+    from unittest.mock import Mock
+
+    import yaml
+
+    from lionhub.orchestration import frontmatter
+
+    load = Mock(wraps=frontmatter._load_frontmatter_yaml)
+    compose = Mock(wraps=yaml.compose)
+    monkeypatch.setattr(frontmatter, "_load_frontmatter_yaml", load)
+    monkeypatch.setattr(yaml, "compose", compose)
+
+    profile = _parse_profile(
+        "reviewer", "---\nmodel: example\nmcp: none\ncontain_user_settings: true\n---\nReview."
+    )
+
+    assert profile.mcp == "none" and profile.contain_user_settings is True
+    assert profile.raw_body == "Review."
+    assert load.call_count == compose.call_count == 1
+
+
 def test_profile_without_mcp_keeps_legacy_defaults():
     profile = _parse_profile("reviewer", "---\nmodel: codex/gpt-5.5\n---\nReview.")
 

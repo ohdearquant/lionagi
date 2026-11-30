@@ -66,6 +66,7 @@ def _make_env(
             synthesis_path=tmp_path / "synthesis.md",
             agent_artifact_dir=lambda a: tmp_path / a,
         ),
+        mcp_disabled_by_profile=False,
         orc_branch=_FakeOrcBranch(),
         session=session,
         builder=builder,
