@@ -338,7 +338,12 @@ afterwards, and skips rather than replace one a `LIONAGI_TEST_HOME` already hold
 checks the removal from outside, opening the default store in a child process
 for each spelling, and
 `test_a_suite_whose_settings_were_read_before_the_removal_refuses_to_run`
-checks the refusal.
+checks the refusal. A store URL that one of those files names is dropped from the
+suite's settings before any module binds them, so a test that opens the default
+store opens the test home's. A `.env` under a `LIONAGI_TEST_HOME` that names a store
+stops the session instead, because every lionagi child the suite starts reads that
+file too. `test_a_store_url_in_the_working_directory_dotenv_reaches_no_test` and
+`test_a_test_home_whose_dotenv_names_a_store_refuses_to_run` check both.
 
 Cleanup runs after pytest has already reported the session's result, so a
 failure there has nowhere left to be an assertion. `_remove_test_home`

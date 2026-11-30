@@ -156,7 +156,7 @@ def probe(tmp_path):
     reported_paths: list[Path] = []
 
     def _run(
-        env_overrides: dict[str, str], source: str = _PROBE_TEST
+        env_overrides: dict[str, str], source: str = _PROBE_TEST, cwd: Path = _REPO_ROOT
     ) -> tuple[subprocess.CompletedProcess, dict]:
         probe_dir = Path(tempfile.mkdtemp(prefix=".run-isolation-probe-", dir=_TESTS_DIR))
         result_path = tmp_path / f"bound-{len(reported_paths)}.json"
@@ -182,7 +182,7 @@ def probe(tmp_path):
                     "-p",
                     "no:cacheprovider",
                 ],
-                cwd=_REPO_ROOT,
+                cwd=cwd,
                 capture_output=True,
                 text=True,
                 env=env,
@@ -336,6 +336,46 @@ def test_a_suite_whose_settings_were_read_before_the_removal_refuses_to_run(prob
     assert (
         "lionagi.config was imported before tests/_shared_conftest.py could remove LIONAGI_STATE_DB_URL"
         in completed.stdout + completed.stderr
+    )
+    assert bound == {}
+    assert not caller_store.exists()
+
+
+def test_a_store_url_in_the_working_directory_dotenv_reaches_no_test(probe, tmp_path):
+    """The settings loader reads `.env` from the directory the suite runs from, so the suite drops
+    a store URL found there. The probe opens a default store, which would create the named file if
+    the URL had reached it."""
+    caller_store = tmp_path / "caller-state.db"
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
+    (workdir / ".env").write_text(f"LIONAGI_STATE_DB_URL=sqlite:///{caller_store}\n")
+
+    completed, bound = probe({}, source=_STORE_URL_PROBE_TEST, cwd=workdir)
+
+    assert completed.returncode == 0, (
+        f"probe pytest failed (rc={completed.returncode}):\n"
+        f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+    )
+    assert bound, "probe produced no result file"
+    assert bound["setting"] is None
+    assert bound["default_store"] != str(caller_store)
+    assert bound["default_store_created"] is True
+    assert not caller_store.exists()
+
+
+def test_a_test_home_whose_dotenv_names_a_store_refuses_to_run(probe, tmp_path):
+    """A ``LIONAGI_TEST_HOME`` is read by this process and every lionagi child the suite starts,
+    so a store URL in its `.env`, in any spelling, stops the session before a test runs."""
+    caller_store = tmp_path / "caller-state.db"
+    chosen_home = tmp_path / "chosen-home"
+    chosen_home.mkdir()
+    (chosen_home / ".env").write_text(f"lionagi_state_db_url=sqlite:///{caller_store}\n")
+
+    completed, bound = probe({"LIONAGI_TEST_HOME": str(chosen_home)}, source=_STORE_URL_PROBE_TEST)
+
+    assert completed.returncode != 0
+    assert "sets LIONAGI_STATE_DB_URL, so the tests would open that store" in (
+        completed.stdout + completed.stderr
     )
     assert bound == {}
     assert not caller_store.exists()
