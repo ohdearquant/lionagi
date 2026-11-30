@@ -36,8 +36,18 @@ On the machine that runs the legs, under the account they run as:
     The address goes in `--host`. `li studio` binds `127.0.0.1` unless `--host` names another
     address, whatever `LIONAGI_STUDIO_HOST` holds.
 
-`LIONAGI_STUDIO_LEG_HOST_MAX_LAUNCHES` sets how many legs run at once (default 2). A launch
-beyond it is answered 429.
+| Environment variable | Leg-host admission |
+| --- | --- |
+| `LIONAGI_STUDIO_LEG_HOST_MAX_LAUNCHES` | Maximum concurrent legs (default 2). A launch beyond it receives HTTP 429. |
+| `LIONAGI_STUDIO_LEG_HOST_HOLD_LOCK` | Optional absolute path to a regular advisory lock file coordinated with a benchmark runner. An empty or relative value, or a host without POSIX advisory locking, refuses startup. Leave it unset to disable the check. |
+
+When a hold lock is configured, admission tries a nonblocking shared lock before taking a
+launch slot. If an exclusive holder is present, a launch receives HTTP 503 with the path.
+A missing file is logged and admission continues. Other file or lock errors receive HTTP 503 with the
+path and errno. Studio opens the file read-only and releases the probe immediately, so it never
+creates the lock file or holds it for the life of a leg. The authenticated launch capabilities
+response includes the boolean `hold_lock`, which reports whether a leg host has configured the
+check.
 
 ## Calling it
 
