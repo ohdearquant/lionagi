@@ -371,7 +371,9 @@ class OperatorStore:
 
     @classmethod
     def _cap_frame_payload(cls, frame_type: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """Cap a frame payload, raising ``_ProposalRetentionError`` for an oversized proposal."""
+        """Cap a frame payload: an oversized proposal raises ``_ProposalRetentionError``;
+        any other frame is truncated with a note stating the elision.
+        """
         original_bytes = cls._byte_len(cls._json(payload))
         if original_bytes <= MAX_FRAME_PAYLOAD_BYTES:
             return payload
