@@ -61,18 +61,31 @@ export interface OperatorAttachment {
 }
 ```
 
-- The server decides the media type by decoding the bytes, never from the request's content
-  type or a file name. Bytes that do not decode as one of the four formats are refused with
-  `validation`.
+- The upload body is read in chunks and refused with `validation` and
+  `details.reason = "image_bytes_exceeded"` as soon as it passes the raw-byte limit below. It is
+  never buffered whole before that check.
+- The server decides the media type and the width and height by parsing the image header, never
+  from the request's content type or a file name. Bytes whose header is not one of the four
+  formats are refused with `validation`. An image past the edge limit below on either side is
+  refused with `validation` and `details.reason = "image_dimensions_exceeded"`, decided from the
+  header before any pixel data is decoded, so no pixel buffer is allocated for a refused image.
+  Admission needs no full decode; an image whose pixel data is damaged is refused by the
+  provider when the turn runs, and the turn fails with that provider error.
+- Bytes are stored and sent as received, image metadata such as EXIF included. Studio does not
+  strip it, and the client says so where it offers upload.
 - An attachment belongs to the conversation it was uploaded to. A request naming an id that does
   not exist, was deleted, or belongs to another conversation gets the same `not_found` answer, so
   a caller cannot learn whether another conversation holds that id.
-- `GET` serves the bytes to the client for display only. No URL to it is ever handed to a model or
-  a provider.
+- `GET` serves the bytes to the client for display only, with `Content-Type` from the stored
+  `mediaType`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. No URL to it is
+  ever handed to a model or a provider.
 - `DELETE` removes the bytes. Deleting an attachment that the conversation's active turn names is
-  refused with `conflict` until that turn ends.
-- An upload that no turn has named within 24 hours is deleted. Deleting a conversation deletes its
-  attachments.
+  refused with `conflict` until that turn ends. A turn is the active turn from its admission on,
+  because D1 sets `active_request_id` by compare-and-set in the admitting transaction, so a turn
+  that is admitted but not yet running is covered.
+- An upload that no turn has named within 24 hours of its row's `createdAt` is deleted.
+  Deleting a conversation follows D1's two stages: once it is marked deleted its attachments
+  answer `not_found`, and the purge removes their rows and then the conversation's directory.
 
 **Storage.** The record is a StateDB row and the bytes are a file, following the split ADR-0077 D5
 keeps for artifacts:
@@ -88,15 +101,19 @@ keeps for artifacts:
 - Upload writes the bytes to a temporary file in the conversation's directory, flushes it,
   renames it to its final name, and only then inserts the row. Deletion removes the row in its
   transaction and then unlinks the file. A crash between the two steps leaves a file with no row;
-  the 24-hour sweep also removes any file under the root that no row names and that is older than
-  24 hours.
-- Reading resolves the stored relative path under the root, opens it without following a symbolic
-  link, and treats a path outside the root, a missing file or a size different from `bytes` as a
+  the 24-hour sweep also removes any file under the root that no row names and whose modification
+  time is more than 24 hours old.
+- Reading resolves the stored relative path under the root by opening each component relative to
+  the directory above it without following a symbolic link, so no ancestor can redirect the read,
+  and treats a path outside the root, a missing file or a size different from `bytes` as a
   missing attachment: `not_found` on `GET` and at admission.
 - Before delivery the coordinator reads each named file and checks its `sha256` against the row.
   A mismatch fails the turn with `service_failure` and `details.reason = "attachment_digest_mismatch"`,
-  and no image is sent.
-- Deleting a conversation deletes its rows and then its directory.
+  and no image is sent. A named row or file that is missing, unreadable, outside the root or of a
+  size different from `bytes` at that point fails the turn with `service_failure` and
+  `details.reason = "attachment_unavailable"`, and no image is sent. That is also what a turn gets
+  when its conversation is marked deleted while the turn is active and before delivery; an image
+  already handed to the provider is covered by what deletion promises, below.
 - A copy, backup or vacuum of `state.db` carries no image bytes. A backup of `LIONAGI_HOME`
   carries both the rows and the files.
 
@@ -118,7 +135,8 @@ bytes.
 attachments: list[str] = Field(default_factory=list, max_length=4)  # attachment ids, unique
 ```
 
-A turn with an empty list behaves as it does today.
+A turn with an empty list behaves as it does today. A list that names one id twice is refused with
+`validation`; ids are not de-duplicated silently.
 
 **Admission.** A turn that names attachments is checked inside the transaction that already
 checks `expected_last_sequence` and the active turn, before a turn record is inserted, a sequence
@@ -144,9 +162,16 @@ qualifies.
 - `claude_code`: the adapter sends the current turn as one stream-json user message on stdin, with
   the instruction as a text block and each image as an inline base64 block. The request-scoped
   tools and permissions are the same as for a text turn.
-- `codex`: for each image the coordinator writes a file with owner-only permissions into a
-  directory created for this turn inside the run's workspace, passes its path through `images`,
-  and removes the directory when the turn ends, whether it succeeds, fails or is cancelled.
+- `codex`: for each image the coordinator writes a file with mode `0600` into a directory with
+  mode `0700` created for this turn inside the run's workspace, passes its path through `images`,
+  and removes the directory when the turn ends, whether it succeeds, fails or is cancelled. When
+  the daemon restarts, D1's recovery marks each previously running turn failed and also removes
+  that turn's image directory, so a crash leaves no copy behind.
+
+**Image content is untrusted input.** Text inside an image can address the model the way an
+instruction can. D3's tool boundaries and D4's confirmation apply to an image turn unchanged,
+and nothing in an image widens them. The residual risk is that a model follows such text within
+those boundaries, as it can with pasted text.
 
 **Context and replay.** Earlier turns' images are never sent again. When D7's compiler includes an
 earlier turn, each image on it appears as one line of text:
@@ -186,7 +211,12 @@ and calls no provider show:
 `test_attachment_bytes_stored_as_owner_only_files_outside_statedb`,
 `test_conversation_delete_removes_attachment_files`,
 `test_orphan_attachment_file_removed_by_sweep`,
-`test_attachment_digest_mismatch_fails_turn_without_sending`, and
+`test_attachment_digest_mismatch_fails_turn_without_sending`,
+`test_attachment_missing_at_delivery_fails_turn_without_sending`,
+`test_upload_past_byte_limit_refused_without_buffering`,
+`test_image_past_edge_limit_refused_from_header_before_decode`,
+`test_duplicate_attachment_id_refused`,
+`test_restart_removes_codex_turn_image_directory`, and
 `test_text_turn_unchanged_without_attachments`.
 
 **Alternatives considered.**
