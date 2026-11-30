@@ -102,6 +102,8 @@ class _PreparedContent:
             )
         else:
             rendered = self.materialize().rendered
+        # Whitespace-only text carries no content, and some providers refuse
+        # the entire request when it contains an empty text block.
         return "" if isinstance(rendered, str) and not rendered.strip() else rendered
 
 
@@ -252,6 +254,9 @@ def _prepare_run_kwargs(
 
 def _turn_history(branch, progression, ins):
     """Return history and the current instruction content with request-local ReAct context removal."""
+    # Put the caller's ReAct context at its first rendered occurrence. Omit it
+    # from later rendered instructions and the current turn using request-local copies,
+    # so other requests can still render the stored instructions.
     current = ins.content
     leave_out = set()
     shown = None
@@ -267,6 +272,8 @@ def _turn_history(branch, progression, ins):
             if _carries_context(ins, shown):
                 current = current.with_updates(prompt_context=_without_context(ins, shown))
 
+    # Context selection and messages() iteration are part of one synchronous
+    # compile. Nothing can await between the decision and the history read.
     def messages():
         for i, uid in enumerate(progression):
             msg = branch.msgs.messages[uid]
@@ -441,8 +448,14 @@ def _render_placed(branch, ins, param, projection, context_blocks, use_cache, in
     """Keep system, tool-result and per-turn context blocks stable for prompt-cache placement."""
     from lionagi.libs.schema.minimal_yaml import minimal_yaml
 
+    # ADR-0127 Amendment 2 keeps each turn's gathered blocks on its instruction
+    # and resends them with that instruction in later history. A repeated gather
+    # for the same instruction keeps the first copy.
     if context_blocks and _TURN_CONTEXT not in ins.metadata:
         ins.metadata[_TURN_CONTEXT] = list(context_blocks)
+    # ADR-0127 D2 renders the registered tool set once in the system blocks.
+    # Current and historical instructions use tool references and retain their
+    # response format so the same instruction renders the same bytes.
     schemas = [] if _no_tool_section.get() else branch.acts.schema_list
     registered = frozenset(name for schema in schemas if (name := _tool_name(schema)))
     tool_section = minimal_yaml({"Tools": schemas}).strip() if schemas else None
@@ -460,6 +473,9 @@ def _render_placed(branch, ins, param, projection, context_blocks, use_cache, in
             pending.append(msg)
         elif isinstance(msg, AssistantResponse):
             if pending:
+                # ADR-0130 Amendment 4 gives results whose next instruction
+                # is gone their own user message at the original position,
+                # with the bytes they carried at the head of that message.
                 entries.append(
                     _PreparedContent(
                         content=InstructionContent(plain_content=results()),
@@ -495,6 +511,8 @@ def _render_placed(branch, ins, param, projection, context_blocks, use_cache, in
         )
     )
     kw = (param.imodel_kw or {}).copy()
+    # ADR-0127 D3 places system text in its own block. The merged renderer
+    # folds system text into the first instruction.
     stable = []
     if branch.msgs.system and branch.msgs.system.rendered:
         stable.append(branch.msgs.system.rendered)
@@ -520,6 +538,8 @@ def _render_placed(branch, ins, param, projection, context_blocks, use_cache, in
             rendered = _as_blocks(rendered)
         role = entry.role_text
         if role == "assistant" and messages and messages[-1]["role"] == "assistant":
+            # Each joined response or later note adds a block, preserving
+            # the earlier assistant blocks' bytes.
             previous = _as_blocks(messages[-1]["content"])
             slot = len(previous)
             messages[-1]["content"] = [*previous, *_as_blocks(rendered)]

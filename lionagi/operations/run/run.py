@@ -642,6 +642,7 @@ async def run(
             param,
             ins=provider_ins or ins,
             context_blocks=context_report.blocks if context_report else None,
+            include_cache_view=False,
         )
 
         # Committed before yielding: a consumer receiving this Instruction must
