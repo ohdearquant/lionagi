@@ -717,7 +717,7 @@ async def test_bounded_forecast_differs_from_long_actual_instruction_without_cut
         assert forecast == math.ceil(forecast_raw * 2.0) < fold.fold_at * fold.cap
         view = [branch.msgs.messages[uid] for uid in branch.progression]
         assert fold._estimate_view(view) == forecast
-        _instruction, request = _prepare_run_kwargs(
+        _instruction, request, _ = _prepare_run_kwargs(
             branch, task, ChatParam.from_branch(branch), imodel=branch.chat_model
         )
         payload, _headers = branch.chat_model.endpoint.create_payload(request=request)

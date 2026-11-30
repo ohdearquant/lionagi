@@ -43,11 +43,11 @@ def test_cached_preparation_is_byte_identical_to_uncached_history(size: int):
     branch = _build_history(size)
     param = _chat_param(branch)
 
-    _, uncached = _prepare_run_kwargs(
+    _, uncached, _ = _prepare_run_kwargs(
         branch, "Current instruction.", param, _use_render_cache=False
     )
-    _, cached = _prepare_run_kwargs(branch, "Current instruction.", param)
-    _, warm_cached = _prepare_run_kwargs(branch, "Current instruction.", param)
+    _, cached, _ = _prepare_run_kwargs(branch, "Current instruction.", param)
+    _, warm_cached, _ = _prepare_run_kwargs(branch, "Current instruction.", param)
 
     assert orjson.dumps(cached) == orjson.dumps(uncached)
     assert orjson.dumps(warm_cached) == orjson.dumps(uncached)
@@ -69,7 +69,7 @@ def test_historic_in_place_mutation_invalidates_only_that_message_rendering():
     unchanged_before = unchanged._render_cache["prepared_instruction"]
 
     changed.content.instruction = "Edited historic instruction."
-    _, prepared = _prepare_run_kwargs(branch, "Current instruction.", param)
+    _, prepared, _ = _prepare_run_kwargs(branch, "Current instruction.", param)
 
     assert "Edited historic instruction." in orjson.dumps(prepared).decode()
     assert changed._render_cache["prepared_instruction"] is not changed_before

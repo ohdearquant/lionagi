@@ -29,7 +29,7 @@ def test_prepare_run_kwargs_collapses_consecutive_assistant_messages():
     branch.msgs.add_message(assistant_response="first answer")
     branch.msgs.add_message(assistant_response="second answer")
 
-    _ins, kw = _prepare_run_kwargs(branch, "follow up", param)
+    _ins, kw, _ = _prepare_run_kwargs(branch, "follow up", param)
 
     # The kw["messages"] are rendered chat dicts
     messages = kw["messages"]
@@ -48,7 +48,7 @@ def test_prepare_run_kwargs_returns_instruction_object():
     branch = Branch()
     param = ChatParam()
 
-    ins, _kw = _prepare_run_kwargs(branch, "hello", param)
+    ins, _kw, _ = _prepare_run_kwargs(branch, "hello", param)
 
     assert isinstance(ins, Instruction)
 
@@ -58,7 +58,7 @@ def test_prepare_run_kwargs_kw_contains_messages_key():
     branch = Branch()
     param = ChatParam()
 
-    _ins, kw = _prepare_run_kwargs(branch, "hello", param)
+    _ins, kw, _ = _prepare_run_kwargs(branch, "hello", param)
 
     assert "messages" in kw
     assert isinstance(kw["messages"], list)
@@ -67,7 +67,7 @@ def test_prepare_run_kwargs_kw_contains_messages_key():
 def test_system_context_blocks_are_separated_from_system_and_guidance():
     branch = Branch(system="SYSTEM")
 
-    _ins, kwargs = _prepare_run_kwargs(branch, "task", ChatParam(), context_blocks=["CTX"])
+    _ins, kwargs, _ = _prepare_run_kwargs(branch, "task", ChatParam(), context_blocks=["CTX"])
 
     content = kwargs["messages"][0]["content"]
     assert "SYSTEM\n\n  CTX" in content
@@ -77,7 +77,7 @@ def test_system_context_blocks_are_separated_from_system_and_guidance():
 def test_system_without_context_blocks_preserves_existing_guidance():
     branch = Branch(system="SYSTEM")
 
-    _ins, kwargs = _prepare_run_kwargs(branch, "task", ChatParam())
+    _ins, kwargs, _ = _prepare_run_kwargs(branch, "task", ChatParam())
 
     assert kwargs["messages"][0]["content"] == "Guidance: SYSTEM\nInstruction: task"
 
@@ -99,7 +99,7 @@ async def test_prepare_run_kwargs_accepts_compaction_of_earliest_instruction():
     )
 
     assert compacted["success"] is True
-    _ins, kwargs = _prepare_run_kwargs(branch, "follow up", ChatParam())
+    _ins, kwargs, _ = _prepare_run_kwargs(branch, "follow up", ChatParam())
     assert "old task" in kwargs["messages"][0]["content"]
     assert "CONTEXT COMPACTION" in kwargs["messages"][1]["content"]
     assert "current task" in kwargs["messages"][2]["content"]
@@ -133,7 +133,7 @@ async def test_prepare_run_kwargs_accepts_default_compaction_starting_on_an_inst
     )
 
     assert compacted["success"] is True
-    _ins, kwargs = _prepare_run_kwargs(branch, "follow up", ChatParam())
+    _ins, kwargs, _ = _prepare_run_kwargs(branch, "follow up", ChatParam())
     assert "read the file" in kwargs["messages"][0]["content"]
 
 
@@ -194,7 +194,7 @@ def test_prepare_run_kwargs_guard_ignores_earlier_history_render_state(monkeypat
 
     monkeypatch.setattr(AssistantResponseContent, "rendered", property(lambda self: ""))
 
-    _ins, kw = _prepare_run_kwargs(branch, "a real, current prompt", param)
+    _ins, kw, _ = _prepare_run_kwargs(branch, "a real, current prompt", param)
     messages = kw["messages"]
     assert any("a real, current prompt" in m["content"] for m in messages)
 
@@ -208,7 +208,7 @@ def test_prepare_run_kwargs_drops_whitespace_only_history_message():
     branch.msgs.add_message(instruction="initial question")
     branch.msgs.add_message(assistant_response="\n" * 500)
 
-    _ins, kw = _prepare_run_kwargs(branch, "follow up", param)
+    _ins, kw, _ = _prepare_run_kwargs(branch, "follow up", param)
 
     assert all(m["content"].strip() for m in kw["messages"])
     assert not any(m["role"] == "assistant" for m in kw["messages"])
@@ -236,7 +236,7 @@ def test_prepare_run_kwargs_allows_empty_render_when_no_instruction_text(monkeyp
     monkeypatch.setattr(InstructionContent, "rendered", property(lambda self: ""))
 
     # No instruction text/plain_content/images supplied -> guard must not fire.
-    _ins, kw = _prepare_run_kwargs(branch, None, param)
+    _ins, kw, _ = _prepare_run_kwargs(branch, None, param)
     assert kw["messages"] == []
 
 
@@ -265,7 +265,7 @@ def test_current_turn_is_last_message_without_system():
     branch.msgs.add_message(instruction="an earlier question")
     branch.msgs.add_message(assistant_response="an earlier answer")
 
-    _ins, kw = _prepare_run_kwargs(branch, "the current prompt", param)
+    _ins, kw, _ = _prepare_run_kwargs(branch, "the current prompt", param)
 
     assert "the current prompt" in kw["messages"][-1]["content"]
 
@@ -279,7 +279,7 @@ def test_current_turn_is_last_message_with_system():
     branch.msgs.add_message(instruction="an earlier question")
     branch.msgs.add_message(assistant_response="an earlier answer")
 
-    _ins, kw = _prepare_run_kwargs(branch, "the current prompt", param)
+    _ins, kw, _ = _prepare_run_kwargs(branch, "the current prompt", param)
 
     assert "the current prompt" in kw["messages"][-1]["content"]
 
@@ -305,7 +305,7 @@ def test_current_turn_is_last_message_with_trailing_action_context():
         action_output={"value": "a distinctive action result"},
     )
 
-    _ins, kw = _prepare_run_kwargs(branch, "the current prompt", param)
+    _ins, kw, _ = _prepare_run_kwargs(branch, "the current prompt", param)
 
     last = kw["messages"][-1]["content"]
     assert "the current prompt" in last
@@ -330,7 +330,9 @@ def test_a_caching_endpoint_takes_the_system_text_as_a_stable_block():
     branch.msgs.add_message(instruction="an earlier question")
     branch.msgs.add_message(assistant_response="an earlier answer")
 
-    _ins, kw = _prepare_run_kwargs(branch, "the current prompt", ChatParam(), imodel=_Model(True))
+    _ins, kw, _ = _prepare_run_kwargs(
+        branch, "the current prompt", ChatParam(), imodel=_Model(True)
+    )
 
     assert kw["system_blocks"] == [branch.msgs.system.rendered]
     assert all(
@@ -346,8 +348,8 @@ def test_without_the_placement_the_system_text_is_folded_as_before(imodel):
     branch.msgs.add_message(instruction="an earlier question")
     branch.msgs.add_message(assistant_response="an earlier answer")
 
-    _ins, kw = _prepare_run_kwargs(branch, "the current prompt", ChatParam(), imodel=imodel)
-    _ins, plain = _prepare_run_kwargs(branch, "the current prompt", ChatParam())
+    _ins, kw, _ = _prepare_run_kwargs(branch, "the current prompt", ChatParam(), imodel=imodel)
+    _ins, plain, _ = _prepare_run_kwargs(branch, "the current prompt", ChatParam())
 
     assert "system_blocks" not in kw
     assert "you are a careful editor" in str(kw["messages"][0]["content"])
@@ -357,7 +359,7 @@ def test_without_the_placement_the_system_text_is_folded_as_before(imodel):
 def test_a_caching_endpoint_without_a_system_message_gets_no_stable_block():
     branch = Branch()
 
-    _ins, kw = _prepare_run_kwargs(branch, "hello", ChatParam(), imodel=_Model(True))
+    _ins, kw, _ = _prepare_run_kwargs(branch, "hello", ChatParam(), imodel=_Model(True))
 
     assert "system_blocks" not in kw
 
@@ -399,7 +401,9 @@ def _tool_section(branch):
 def test_a_caching_endpoint_takes_the_tool_set_after_the_system_text():
     branch = _branch_with_a_tool()
 
-    _ins, kw = _prepare_run_kwargs(branch, "the current prompt", ChatParam(), imodel=_Model(True))
+    _ins, kw, _ = _prepare_run_kwargs(
+        branch, "the current prompt", ChatParam(), imodel=_Model(True)
+    )
 
     assert kw["system_blocks"] == [branch.msgs.system.rendered, _tool_section(branch)]
     assert "Find an order by its id." in kw["system_blocks"][1]
@@ -409,7 +413,7 @@ def test_a_caching_endpoint_takes_the_tool_set_after_the_system_text():
 def test_a_tool_set_without_a_system_message_is_the_only_stable_block():
     branch = _branch_with_a_tool(system=None)
 
-    _ins, kw = _prepare_run_kwargs(branch, "hello", ChatParam(), imodel=_Model(True))
+    _ins, kw, _ = _prepare_run_kwargs(branch, "hello", ChatParam(), imodel=_Model(True))
 
     assert kw["system_blocks"] == [_tool_section(branch)]
 
@@ -418,7 +422,7 @@ def test_an_instruction_names_its_registered_tools_and_keeps_any_other_schema_wh
     branch = _branch_with_a_tool()
     schemas = [*branch.acts.schema_list, UNREGISTERED]
 
-    _ins, kw = _prepare_run_kwargs(
+    _ins, kw, _ = _prepare_run_kwargs(
         branch, "the current prompt", ChatParam(tool_schemas=schemas), imodel=_Model(True)
     )
 
@@ -431,10 +435,10 @@ def test_an_instruction_names_its_registered_tools_and_keeps_any_other_schema_wh
 def _two_turns(imodel, **param):
     branch = _branch_with_a_tool()
     first_param = ChatParam(tool_schemas=branch.acts.schema_list, **param)
-    ins, first = _prepare_run_kwargs(branch, "the first prompt", first_param, imodel=imodel)
+    ins, first, _ = _prepare_run_kwargs(branch, "the first prompt", first_param, imodel=imodel)
     branch.msgs.add_message(instruction=ins)
     branch.msgs.add_message(assistant_response="an answer")
-    _ins, second = _prepare_run_kwargs(branch, "the second prompt", ChatParam(), imodel=imodel)
+    _ins, second, _ = _prepare_run_kwargs(branch, "the second prompt", ChatParam(), imodel=imodel)
     return first, second
 
 
@@ -460,7 +464,7 @@ def test_without_the_placement_history_drops_the_tools_and_the_format_as_before(
 
 
 def _turn(branch, prompt, *, blocks=None, imodel=None):
-    ins, kw = _prepare_run_kwargs(
+    ins, kw, _ = _prepare_run_kwargs(
         branch, prompt, ChatParam(), imodel=imodel or _Model(True), context_blocks=blocks
     )
     branch.msgs.add_message(instruction=ins)
@@ -472,7 +476,7 @@ def test_a_caching_endpoint_sends_first_turn_context_after_the_task_on_every_req
     branch = Branch(system="you are a careful editor")
 
     ins, first = _turn(branch, "the task", blocks=["RECALLED"])
-    _ins, second = _prepare_run_kwargs(branch, "next", ChatParam(), imodel=_Model(True))
+    _ins, second, _ = _prepare_run_kwargs(branch, "next", ChatParam(), imodel=_Model(True))
 
     task, context = first["messages"][0]["content"]
     assert "the task" in task["text"] and "RECALLED" not in task["text"]
@@ -486,7 +490,7 @@ def test_a_later_turns_context_stays_at_its_turn_and_leaves_the_task_unchanged()
 
     _turn(branch, "the task", blocks=["FIRST"])
     _ins, second = _turn(branch, "a later prompt", blocks=["LATER"])
-    _ins, third = _prepare_run_kwargs(branch, "next", ChatParam(), imodel=_Model(True))
+    _ins, third, _ = _prepare_run_kwargs(branch, "next", ChatParam(), imodel=_Model(True))
 
     assert second["messages"][-1]["content"][-1] == {"type": "text", "text": "LATER"}
     assert third["messages"][: len(second["messages"])] == second["messages"]
@@ -495,11 +499,11 @@ def test_a_later_turns_context_stays_at_its_turn_and_leaves_the_task_unchanged()
 
 def test_a_repeated_gather_for_one_instruction_keeps_the_first_blocks():
     branch = Branch(system="you are a careful editor")
-    ins, _kw = _prepare_run_kwargs(
+    ins, _kw, _ = _prepare_run_kwargs(
         branch, "the task", ChatParam(), imodel=_Model(True), context_blocks=["FIRST"]
     )
 
-    _ins, again = _prepare_run_kwargs(
+    _ins, again, _ = _prepare_run_kwargs(
         branch, None, ChatParam(), ins=ins, imodel=_Model(True), context_blocks=["SECOND"]
     )
 
@@ -520,7 +524,7 @@ def test_a_cloned_branch_sends_the_kept_context_at_its_turn():
     branch = Branch(system="you are a careful editor")
     _ins, first = _turn(branch, "the task", blocks=["RECALLED"])
 
-    _ins, cloned = _prepare_run_kwargs(branch.clone(), "next", ChatParam(), imodel=_Model(True))
+    _ins, cloned, _ = _prepare_run_kwargs(branch.clone(), "next", ChatParam(), imodel=_Model(True))
 
     assert cloned["messages"][0] == first["messages"][0]
 
@@ -529,7 +533,7 @@ def test_without_the_placement_context_blocks_are_shown_once_and_not_kept():
     branch = Branch(system="you are a careful editor")
 
     ins, first = _turn(branch, "the task", blocks=["RECALLED"], imodel=_Model(False))
-    _ins, second = _prepare_run_kwargs(branch, "next", ChatParam(), imodel=_Model(False))
+    _ins, second, _ = _prepare_run_kwargs(branch, "next", ChatParam(), imodel=_Model(False))
 
     assert "RECALLED" in first["messages"][0]["content"]
     assert "RECALLED" not in str(second["messages"])
@@ -542,7 +546,7 @@ def test_uncached_blocks_only_with_native_empty_current_are_sent():
     ins = Instruction(content=InstructionContent(), sender="user")
     original = ins.to_dict()
 
-    _, request = _prepare_run_kwargs(
+    _, request, _ = _prepare_run_kwargs(
         Branch(), None, ChatParam(), ins=ins, imodel=_Model(False), context_blocks=["BLOCK"]
     )
 
@@ -568,7 +572,7 @@ def test_uncached_blocks_only_request_without_system_is_sent(monkeypatch):
         ),
     )
 
-    _, request = _prepare_run_kwargs(
+    _, request, _ = _prepare_run_kwargs(
         branch,
         None,
         ChatParam(),
@@ -589,7 +593,7 @@ def test_uncached_blank_blocks_with_empty_current_send_no_message(monkeypatch, b
     ins = Instruction(content=InstructionContent(), sender="user")
     monkeypatch.setattr(InstructionContent, "rendered", property(lambda _content: ""))
 
-    _, request = _prepare_run_kwargs(
+    _, request, _ = _prepare_run_kwargs(
         Branch(), None, ChatParam(), ins=ins, imodel=_Model(False), context_blocks=blocks
     )
 
@@ -603,7 +607,7 @@ def test_uncached_blocks_with_system_and_empty_plain_current_are_sent_once():
     ins = Instruction(content=InstructionContent(plain_content=""), sender="user")
     original = ins.to_dict()
 
-    _, request = _prepare_run_kwargs(
+    _, request, _ = _prepare_run_kwargs(
         branch, None, ChatParam(), ins=ins, imodel=_Model(False), context_blocks=["BLOCK"]
     )
 
@@ -632,7 +636,7 @@ def test_uncached_blocks_with_empty_current_stay_on_prior_instruction(monkeypatc
         ),
     )
 
-    _, request = _prepare_run_kwargs(
+    _, request, _ = _prepare_run_kwargs(
         branch, None, ChatParam(), ins=ins, imodel=_Model(False), context_blocks=["BLOCK"]
     )
 
@@ -652,7 +656,7 @@ def test_uncached_blocks_move_past_an_empty_system_plain_instruction():
     branch.msgs.add_message(instruction=earlier)
     branch.msgs.add_message(assistant_response="PREVIOUS-RESPONSE")
 
-    _, request = _prepare_run_kwargs(
+    _, request, _ = _prepare_run_kwargs(
         branch, "CURRENT-TASK", ChatParam(), imodel=_Model(False), context_blocks=["BLOCK"]
     )
 
@@ -672,7 +676,7 @@ def test_uncached_context_blocks_are_sent_once_in_first_instruction(with_system,
         branch.msgs.add_message(instruction="EARLIER-INSTRUCTION")
         branch.msgs.add_message(assistant_response="EARLIER-RESPONSE")
 
-    ins, request = _prepare_run_kwargs(
+    ins, request, _ = _prepare_run_kwargs(
         branch,
         "CURRENT-INSTRUCTION",
         ChatParam(),
@@ -699,18 +703,18 @@ def test_uncached_context_blocks_are_sent_once_in_first_instruction(with_system,
 @pytest.mark.parametrize("with_system", [False, True], ids=["no-system", "system"])
 def test_uncached_context_blocks_do_not_leak_into_later_turns(with_system):
     branch = Branch(system="SYSTEM-POLICY") if with_system else Branch()
-    first_ins, first = _prepare_run_kwargs(
+    first_ins, first, _ = _prepare_run_kwargs(
         branch, "FIRST-TASK", ChatParam(), imodel=_Model(False), context_blocks=["FIRST-BLOCK"]
     )
     branch.msgs.add_message(instruction=first_ins)
     branch.msgs.add_message(assistant_response="FIRST-ANSWER")
 
-    second_ins, second = _prepare_run_kwargs(
+    second_ins, second, _ = _prepare_run_kwargs(
         branch, "SECOND-TASK", ChatParam(), imodel=_Model(False), context_blocks=["SECOND-BLOCK"]
     )
     branch.msgs.add_message(instruction=second_ins)
     branch.msgs.add_message(assistant_response="SECOND-ANSWER")
-    _, third = _prepare_run_kwargs(branch, "THIRD-TASK", ChatParam(), imodel=_Model(False))
+    _, third, _ = _prepare_run_kwargs(branch, "THIRD-TASK", ChatParam(), imodel=_Model(False))
 
     assert "FIRST-BLOCK" in str(first["messages"][0]["content"])
     assert "FIRST-BLOCK" not in str(second["messages"])
@@ -740,12 +744,12 @@ def test_uncached_context_blocks_with_plain_content_preserve_rendering(
     if with_history:
         branch.msgs.add_message(instruction=ins)
         branch.msgs.add_message(assistant_response="EARLIER-RESPONSE")
-        _, request = _prepare_run_kwargs(
+        _, request, _ = _prepare_run_kwargs(
             branch, "CURRENT-TASK", ChatParam(), imodel=_Model(False), context_blocks=["BLOCK"]
         )
         assert "CURRENT-TASK" in str(request["messages"][-1]["content"])
     else:
-        _, request = _prepare_run_kwargs(
+        _, request, _ = _prepare_run_kwargs(
             branch, None, ChatParam(), ins=ins, imodel=_Model(False), context_blocks=["BLOCK"]
         )
 
@@ -776,7 +780,7 @@ def test_uncached_blocks_follow_history_that_starts_with_an_assistant_message():
     branch = Branch()
     branch.msgs.add_message(assistant_response="PREVIOUS-ANSWER")
 
-    _, request = _prepare_run_kwargs(
+    _, request, _ = _prepare_run_kwargs(
         branch, "CURRENT-TASK", ChatParam(), imodel=_Model(False), context_blocks=["BLOCK"]
     )
 
@@ -803,7 +807,7 @@ def test_uncached_blocks_preserve_structured_historical_guidance():
     branch.msgs.add_message(instruction=historical)
     branch.msgs.add_message(assistant_response="EARLIER-ANSWER")
 
-    _, request = _prepare_run_kwargs(
+    _, request, _ = _prepare_run_kwargs(
         branch,
         "CURRENT-TASK",
         ChatParam(),
@@ -835,10 +839,10 @@ def test_a_history_instruction_names_a_tool_registered_after_it_was_sent():
     branch.msgs.add_message(instruction="an earlier question", tool_schemas=[late])
     branch.msgs.add_message(assistant_response="an earlier answer")
 
-    _ins, before = _prepare_run_kwargs(branch, "now", ChatParam(), imodel=_Model(True))
+    _ins, before, _ = _prepare_run_kwargs(branch, "now", ChatParam(), imodel=_Model(True))
     branch.register_tools(lookup_order)
-    _ins, after = _prepare_run_kwargs(branch, "now", ChatParam(), imodel=_Model(True))
-    _ins, uncached = _prepare_run_kwargs(
+    _ins, after, _ = _prepare_run_kwargs(branch, "now", ChatParam(), imodel=_Model(True))
+    _ins, uncached, _ = _prepare_run_kwargs(
         branch, "now", ChatParam(), imodel=_Model(True), _use_render_cache=False
     )
 
@@ -888,7 +892,7 @@ async def test_bound_projects_both_result_collection_seams_with_one_source_sessi
 
     monkeypatch.setattr(_prepare, "_result_items", observed)
     try:
-        _instruction, request = _prepare_run_kwargs(
+        _instruction, request, _ = _prepare_run_kwargs(
             branch, "current task", ChatParam(), imodel=model
         )
         payload, _headers = model.endpoint.create_payload(request=request)

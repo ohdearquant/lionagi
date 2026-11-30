@@ -108,8 +108,13 @@ def estimate_next_request_tokens(branch: Branch) -> int:
     if newest is None:
         return 0
     model = branch.chat_model
-    _ins, kw = _prepare_run_kwargs(
-        branch, None, ChatParam.from_branch(branch), ins=newest, imodel=model
+    _ins, kw, _ = _prepare_run_kwargs(
+        branch,
+        None,
+        ChatParam.from_branch(branch),
+        ins=newest,
+        imodel=model,
+        include_cache_view=False,
     )
     payload, _headers = model.endpoint.create_payload(request=kw)
     return estimate_payload_input_tokens(payload)
