@@ -999,12 +999,7 @@ This section records what the tree holds against each decision. It changes no de
   the terminal `error` payload is not held to the 64 KiB per-frame limit; an `error` frame
   written during a turn, such as the one a denial writes, is checked against the limits and
   can be refused; `ui_command` frames and their effect rows are written without the
-  retention check. Defects, each against a rule above that stands: a `proposal` payload over
-  the per-frame limit is stored shortened, where D2 refuses it; a refused `proposal` frame
-  leaves the pending proposal row created before the frame, where D7 creates none, so the
-  tool waits until the ten-minute expiry on a proposal no stream client sees. No route lists
-  proposals, so confirming that row takes the proposal id and command hash that only the
-  refused frame carried.
+  retention check.
 - **D8**: built: append-only `admin_events` rows per transition; `audit_unavailable` before
   any command when the confirmation's audit cannot be written; an executed command whose
   result cannot be recorded stays `executing` and is not retried; effects that cannot be

@@ -49,6 +49,7 @@ from lionagi_studio.operator.store import (
     OperatorConflictError,
     OperatorNotFoundError,
     OperatorStore,
+    _ProposalRetentionError,
 )
 from lionhub.serve.daemon.services.redact import (
     MESSAGE_BYTE_CAP,
@@ -1308,7 +1309,7 @@ async def _dispatch(message: dict[str, Any]) -> dict[str, Any] | None:
                 },
                 error=True,
             )
-        except ValueError as exc:
+        except (ValueError, _ProposalRetentionError) as exc:
             return _tool_response(message_id, {"error": scrub_text(str(exc))}, error=True)
         except Exception:  # noqa: BLE001
             return _tool_response(

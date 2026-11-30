@@ -4,10 +4,14 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
+from types import SimpleNamespace
+
 import pytest
 
 from lionagi_studio.operator import store as store_mod
-from lionagi_studio.operator.store import OperatorStore
+from lionagi_studio.operator.store import OperatorStore, OperatorValidationError
 from lionhub.orchestration.state_store import open_db
 
 
@@ -154,3 +158,170 @@ async def test_normal_short_turn_is_stored_complete_and_unmodified(tmp_path):
     assert not any(
         frame["type"] == "truncation" or "truncation" in frame["payload"] for frame in frames
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bridge", ["application", "permission"])
+async def test_oversized_proposal_returns_a_tool_error_without_waiting(
+    tmp_path, monkeypatch, bridge
+):
+    from lionagi_studio.operator import application_mcp, permission_mcp
+    from lionagi_studio.services import playbooks
+
+    store = OperatorStore(tmp_path / "state.db")
+    cid, rid = await _start_turn(store)
+    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(store.path()))
+    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
+    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", rid)
+    # The UTF-8 input alone occupies 64 KiB; the entire proposal must fit.
+    value = "é" * (store_mod.MAX_FRAME_PAYLOAD_BYTES // 2)
+
+    async def unexpected_wait(*_args, **_kwargs):
+        pytest.fail("a refused proposal entered the decision wait")
+
+    if bridge == "application":
+        monkeypatch.setattr(playbooks, "_PLAYBOOKS_ROOT", tmp_path)
+        (tmp_path / "report.playbook.yaml").write_text(
+            "description: Report\nargs: {label: ''}\nsteps: []\n"
+        )
+        monkeypatch.setattr(application_mcp._common, "wait_for_proposal", unexpected_wait)
+        dispatch = application_mcp._dispatch
+        name = "launch_playbook"
+        arguments = {"playbook": "report", "args": {"label": value}}
+    else:
+        monkeypatch.setattr(permission_mcp, "sleep", unexpected_wait)
+        dispatch = permission_mcp._dispatch
+        name = "request_permission"
+        arguments = {"tool_name": "Label", "tool_use_id": "label-1", "input": {"label": value}}
+
+    response = await dispatch(
+        {"id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+    )
+    result = response["result"]
+    assert result["isError"] is True
+    decision = json.loads(result["content"][0]["text"])
+    if bridge == "permission":
+        assert decision["behavior"] == "deny"
+    assert "per-frame payload limit" in decision.get("error", decision.get("message", ""))
+    assert await store.list_proposals_for_request(rid) == []
+    assert (await store.get_turn(rid))["status"] == "running"
+    await store.finish_turn(rid, outcome="completed")
+    frames = await store.list_frames(cid)
+    assert [(f["sequence"], f["type"]) for f in frames] == [(1, "text"), (2, "done")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("limit", "reason"),
+    [("MAX_FRAMES_PER_TURN", "frames_per_turn"), ("MAX_TURN_PAYLOAD_BYTES", "turn_payload_bytes")],
+)
+async def test_turn_budget_refuses_proposals_and_keeps_the_notice(
+    tmp_path, monkeypatch, limit, reason
+):
+    store = OperatorStore(tmp_path / "state.db")
+    cid, rid = await _start_turn(store)
+    monkeypatch.setattr(store_mod, limit, 1)
+    for _ in range(2):
+        with pytest.raises(OperatorValidationError, match="turn's retention limit"):
+            await store.create_proposal(
+                cid, rid, command_type="launch", command={}, risk="execute", summary="Launch"
+            )
+
+    assert await store.list_proposals_for_request(rid) == []
+    assert (await store.get_turn(rid))["status"] == "running"
+    error = {"code": "service_failure", "message": "Turn failed", "retryable": False}
+    await store.finish_turn(rid, outcome="failed", error=error)
+    frames = await store.list_frames(cid)
+    assert [f["type"] for f in frames] == ["text", "truncation", "error", "done"]
+    assert [f["sequence"] for f in frames] == [1, 2, 3, 4]
+    assert frames[1]["payload"]["reason"] == reason
+    assert frames[1]["payload"]["elidedFrameTypes"] == {"proposal": 2}
+    assert frames[2]["payload"] == {"error": error}
+    assert frames[3]["payload"] == {"outcome": "failed", "lastSequence": 4}
+    assert (await store.get_conversation(cid))["activeRequestId"] is None
+
+
+@pytest.mark.asyncio
+async def test_fitting_proposal_frame_and_row_commit_in_order_or_roll_back_together(tmp_path):
+    store = OperatorStore(tmp_path / "state.db")
+    cid, rid = await _start_turn(store)
+    args = dict(
+        command_type="launch",
+        command={"label": "sample"},
+        risk="execute",
+        summary="Launch",
+        idempotency_key="proposal-1",
+    )
+    # Fail the insert only if its own full proposal frame is already visible inside the transaction.
+    async with open_db(str(store.path())) as db:
+        await db.execute("""
+            CREATE TRIGGER interrupt_proposal BEFORE INSERT ON studio_operator_proposals
+            WHEN EXISTS (
+                SELECT 1 FROM studio_operator_frames WHERE request_id=NEW.request_id
+                AND frame_type='proposal' AND json_extract(payload_json,'$.proposal.id')=NEW.id
+                AND json_extract(payload_json,'$.proposal.commandHash')=NEW.command_hash
+            ) BEGIN SELECT RAISE(ABORT, 'proposal insert interrupted'); END
+        """)
+        await db.commit()
+    with pytest.raises(sqlite3.IntegrityError, match="proposal insert interrupted"):
+        await store.create_proposal(cid, rid, **args)
+    assert [f["type"] for f in await store.list_frames(cid)] == ["text"]
+    assert await store.list_proposals_for_request(rid) == []
+    assert (await store.get_turn(rid))["status"] == "running"
+
+    async with open_db(str(store.path())) as db:
+        await db.execute("DROP TRIGGER interrupt_proposal")
+        await db.commit()
+    proposal = await store.create_proposal(cid, rid, **args)
+    assert proposal == await store.create_proposal(cid, rid, **args)
+    assert await store.list_proposals_for_request(rid) == [proposal]
+    assert proposal["status"] == "pending"
+    assert (await store.get_turn(rid))["status"] == "awaiting_confirmation"
+    frames = await store.list_frames(cid)
+    assert [(f["sequence"], f["type"]) for f in frames] == [
+        (1, "text"),
+        (2, "proposal"),
+        (3, "confirmation"),
+    ]
+    assert frames[1]["payload"]["proposal"]["command"] == args["command"]
+    assert frames[1]["payload"]["proposal"]["id"] == proposal["id"]
+    assert frames[2]["payload"] == {"proposalId": proposal["id"], "state": "required"}
+
+
+@pytest.mark.asyncio
+async def test_proposal_limit_counts_the_exact_utf8_wire_payload(tmp_path, monkeypatch):
+    store = OperatorStore(tmp_path / "state.db")
+    cid, rid = await _start_turn(store)
+    monkeypatch.setattr(store_mod, "time", SimpleNamespace(time=lambda: 1000.0))
+    args = dict(command_type="launch", command={"label": "café"}, risk="execute")
+    await store.create_proposal(cid, rid, **args, summary="Launch", idempotency_key="one")
+    frame = next(f for f in await store.list_frames(cid) if f["type"] == "proposal")
+    wire = json.dumps(frame["payload"], sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    monkeypatch.setattr(store_mod, "MAX_FRAME_PAYLOAD_BYTES", len(wire.encode("utf-8")))
+    exact = await store.create_proposal(cid, rid, **args, summary="Launch", idempotency_key="two")
+    with pytest.raises(OperatorValidationError, match="per-frame payload limit"):
+        await store.create_proposal(cid, rid, **args, summary="Launch!", idempotency_key="tri")
+    assert await store.find_proposal_by_idempotency("tri") is None
+    assert (await store.get_turn(rid))["status"] == "awaiting_confirmation"
+    frames = await store.list_frames(cid)
+    assert [f["type"] for f in frames] == [
+        "text",
+        "proposal",
+        "confirmation",
+        "proposal",
+        "confirmation",
+    ]
+    assert frames[-2]["payload"]["proposal"]["id"] == exact["id"]
+    assert frames[-2]["payload"]["proposal"]["command"] == {"label": "café"}
+
+
+@pytest.mark.asyncio
+async def test_direct_proposal_frame_cannot_store_a_shortened_copy(tmp_path):
+    store = OperatorStore(tmp_path / "state.db")
+    cid, rid = await _start_turn(store)
+    payload = {"proposal": {"summary": "x" * store_mod.MAX_FRAME_PAYLOAD_BYTES}}
+    with pytest.raises(OperatorValidationError, match="per-frame payload limit"):
+        await store.append_frame(cid, rid, "proposal", payload)
+    frames = await store.list_frames(cid)
+    assert [(f["sequence"], f["type"]) for f in frames] == [(1, "text")]
+    assert (await store.get_conversation(cid))["nextSequence"] == 2
