@@ -1003,4 +1003,7 @@ admitted report says so beside its count. Amendment 1 A4 records these plans on 
 engines. Qualification fails on a temporary B-tree, a sort, a scan of another index, or a
 bitmap heap scan without the limit at its input. It also checks that a fresh store, an
 upgrade from the previous version and a repeated open produce the same two indexes, and
-that a store with either index dropped refuses with `access_path_missing`.
+that a store with either index dropped refuses with `access_path_missing`. On a store of
+1,000,000 Sessions, on both engines, qualification records how long each index build takes
+and how long it holds the write lock, and the migration's report prints each build's
+measured duration.
