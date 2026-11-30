@@ -969,9 +969,13 @@ version or implement the journal.
    call and, only when that call returns an empty assignment list, one retry
    (`lionhub/src/lionhub/serve/cli/orchestrate/flow.py::_run_flow_inner`). Under item 1 a planner
    call not yet invoked at the deadline is not made, and one already in flight finishes, as any
-   invoked assignment does. What the planner calls that ran returned decides the outcome:
-   - One returned a non-empty assignment list. The checkpoint records that plan with every
-     assignment withheld (absent from `ops`, item 2), and the run is interrupted and resumable.
+   invoked assignment does. A call's returned list is the one `plan()`
+   (`lionhub/src/lionhub/orchestration/patterns.py`) gives back after it drops every assignment
+   whose assignee is not a listed role, so a reply naming only unknown roles counts as empty. What
+   the planner calls that ran returned decides the outcome:
+   - One returned a non-empty assignment list whose dependencies normalize without a cycle. The
+     checkpoint records that plan with every assignment withheld (absent from `ops`, item 2), and
+     the run is interrupted and resumable.
    - The first call returned an empty list and the retry was not made, or no planner call was
      made. No plan exists. The run ends
      `timed_out` with exit 124 and reports that it left no resumable checkpoint. It writes no
@@ -979,18 +983,23 @@ version or implement the journal.
      planner call is not an assignment, and resume never plans (D5). Running the task again
      starts a new run.
    - A call raised a plan-time error, or the retry also returned an empty list, which raises
-     one. The run keeps that error's own failure outcome, as it does without a deadline.
+     one. A returned list that `plan()` cannot validate never reaches the first case: more
+     assignments than `--max-ops` raises inside `plan()`, and a dependency cycle raises when the
+     returned list is normalized, each as a plan-time error. The run keeps that error's own
+     failure outcome, as it does without a deadline.
 
    Exit 124 alone does not say whether a run left a resumable checkpoint. A resume of a run from
    the second case is refused with the existing `no_checkpoint` or `empty_checkpoint` reason,
    whichever the run left (`lionhub/src/lionhub/serve/daemon/services/run_resume.py`), and starts
-   nothing.
+   nothing. Which of the two reasons such a run leaves, and the channel that carries its
+   no-resumable-checkpoint report, are fixed by the change that implements this item.
 
 9. **Written graphs (Amendment 4, checkpoint version 4)** (added 2026-11-29). Item 1 applies: the
    deadline closes admission to every node not yet invoked, invoked nodes finish, persistence
    settles, and the run ends `timed_out` with exit 124. Resume runs the nodes with no recorded
-   outcome, after the graph digest check of Amendment 4 G4. Items 2 to 5 do not arise, because a
-   written graph has no planner, no spawned operations and no splice. A version 4 writer never
+   outcome, after the graph digest check of Amendment 4 G4. Items 2 to 5 and item 8 do not arise,
+   because a written graph has no planner, no spawned operations and no splice: its plan exists
+   before any deadline can fall. A version 4 writer never
    writes `plan[].node_id`, a pending spawned entry or `escalated_from`, and a version 4 reader
    refuses a checkpoint that carries any of them. Item 7 does not apply: the synthesis gate in
    `_run_flow_inner` requires a planned run, so a written graph makes no synthesis call even when
