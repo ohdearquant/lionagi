@@ -16,7 +16,8 @@ from lionhub.orchestration.spawn import AgentProfile
 from lionhub.serve.cli.orchestrate import _orchestration as orch
 from lionhub.serve.cli.orchestrate import flow as flow_module
 from lionhub.serve.cli.orchestrate.flow import FlowPlanError, _parse_reactive, _run_flow_inner
-from lionhub_tests.serve.cli._test_support_cli import stub_profiles as stub_profiles
+
+from .._test_support_cli import stub_profiles as stub_profiles
 
 
 class _FakeOrcBranch:

@@ -15,10 +15,11 @@ pytest.importorskip("croniter", reason="studio extra not installed")
 
 from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
 from lionhub.state.db import StateDB
-from lionhub_tests.orchestration.schedule._test_support_schedule_export import (
+from tests._state_path_fixtures import temp_db_path as temp_db_path
+
+from ...orchestration.schedule._test_support_schedule_export import (
     agent_profile as agent_profile,
 )
-from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 
 def _run(kind: str, argv: list[str]) -> int:

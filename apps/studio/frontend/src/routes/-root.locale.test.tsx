@@ -8,7 +8,7 @@ vi.mock("@/components/shell/NoDaemonGate", () => ({
   default: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("@/components/shell/AppShell", () => ({
-  default: ({ onLocaleChange }: { onLocaleChange: (code: string) => void }) => {
+  default: function TestAppShell({ onLocaleChange }: { onLocaleChange: (code: string) => void }) {
     const t = useTranslations("shell.rail");
     return <button onClick={() => onLocaleChange("ar")}>{t("library")}</button>;
   },

@@ -136,6 +136,15 @@ def test_http_routes_match_baseline():
     assert _sorted_json(_openapi_by_shape(live)) == _sorted_json(_openapi_by_shape(expected))
 
 
+def test_changed_validation_response_is_reported_by_the_surface_gate(monkeypatch):
+    live = _capture.capture_http()
+    response = live["openapi"]["paths"]["/api/admin/doctor"]["get"]["responses"]["422"]
+    response["description"] += " (changed)"
+    monkeypatch.setattr(_capture, "capture_http", lambda: live)
+    with pytest.raises(AssertionError):
+        test_http_routes_match_baseline()
+
+
 def test_http_all_routes_have_responses_field():
     live = _capture.capture_http()
     for route in live["routes"]:
@@ -184,6 +193,16 @@ def test_cli_surface_matches_baseline():
     expected = _load("cli")
     live = _capture.capture_cli()
     assert _sorted_json(live) == _sorted_json(expected)
+
+
+def test_changed_cli_help_is_reported_by_the_surface_gate(monkeypatch):
+    live = _capture.capture_cli()
+    action = live["per_command_detail"]["orchestrate"]["fanout"]["actions"][0]
+    assert action["dest"] == "help"
+    action["help"] += " (changed)"
+    monkeypatch.setattr(_capture, "capture_cli", lambda: live)
+    with pytest.raises(AssertionError):
+        test_cli_surface_matches_baseline()
 
 
 def _assert_stderr_matches_baseline(

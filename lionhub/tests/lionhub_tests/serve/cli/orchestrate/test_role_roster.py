@@ -14,7 +14,8 @@ import pytest
 
 from lionhub.orchestration.spawn import AgentProfile
 from lionhub.serve.cli.orchestrate import _orchestration as orch
-from lionhub_tests.serve.cli._test_support_cli import stub_profiles as stub_profiles
+
+from .._test_support_cli import stub_profiles as stub_profiles
 
 
 class TestRoleBlurb:

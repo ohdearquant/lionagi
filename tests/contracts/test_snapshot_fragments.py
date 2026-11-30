@@ -45,26 +45,3 @@ def test_reused_nested_fragments_expand_to_independent_objects():
 def test_invalid_fragment_reports_its_name(fragments, error):
     with pytest.raises(ValueError, match=error):
         expand("@fixture/parser", fragments)
-
-
-def test_changed_cli_help_is_reported_by_the_surface_gate(monkeypatch):
-    from tests.contracts import _capture, test_public_surfaces
-
-    live = _capture.capture_cli()
-    action = live["per_command_detail"]["orchestrate"]["fanout"]["actions"][0]
-    assert action["dest"] == "help"
-    action["help"] += " (changed)"
-    monkeypatch.setattr(_capture, "capture_cli", lambda: live)
-    with pytest.raises(AssertionError):
-        test_public_surfaces.test_cli_surface_matches_baseline()
-
-
-def test_changed_validation_response_is_reported_by_the_surface_gate(monkeypatch):
-    from tests.contracts import _capture, test_public_surfaces
-
-    live = _capture.capture_http()
-    response = live["openapi"]["paths"]["/api/admin/doctor"]["get"]["responses"]["422"]
-    response["description"] += " (changed)"
-    monkeypatch.setattr(_capture, "capture_http", lambda: live)
-    with pytest.raises(AssertionError):
-        test_public_surfaces.test_http_routes_match_baseline()
