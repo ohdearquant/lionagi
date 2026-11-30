@@ -449,8 +449,8 @@ async def create_agent(
             PROVIDER_YOLO_KWARGS,
         )
 
-        spec_origin = getattr(spec, "_effort_origin", "explicit")
-        model_origin = getattr(spec, "_model_origin", "explicit")
+        spec_origin = spec._effort_origin
+        model_origin = spec._model_origin
         ms = _parse_agent_model_spec(spec.model, origin=model_origin)
         if "/" in ms.model:
             provider, model_name = ms.model.split("/", 1)
@@ -618,7 +618,7 @@ async def create_agent(
         and not (supplied_model and spec._effort_in_supplied_model)
     ):
         original = branch.chat_model
-        origin = getattr(spec, "_effort_origin", "explicit")
+        origin = spec._effort_origin
         resolved = _apply_resolved_model_effort(
             original,
             spec.effort,

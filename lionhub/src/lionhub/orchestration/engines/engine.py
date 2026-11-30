@@ -915,8 +915,7 @@ class EngineRun:
             max_tokens=resolved_max_tokens,
             command_env_allowlist=command_env_allowlist,
         )
-        spec._effort_origin = effort_origin
-        spec._model_origin = model_origin
+        spec._set_origins(model=model_origin, effort=effort_origin)
         if mcp_servers is not None:
             spec.mcp_servers = mcp_servers
         if mcp_config_path is not None:
