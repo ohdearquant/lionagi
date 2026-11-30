@@ -33,6 +33,7 @@ import DrawerBackButton from "@/components/ui/DrawerBackButton";
 import DrawerHeader from "@/components/ui/DrawerHeader";
 import SectionLabel from "@/components/ui/SectionLabel";
 import Button from "@/components/ui/Button";
+import { observeRead } from "@/lib/observeRead";
 
 const Markdown = lazy(() => import("@/components/ui/Markdown"));
 
@@ -67,7 +68,6 @@ export function SkillDetail({ name, pluginName, onBack }: SkillDetailProps) {
   const usage = useInvocationStats("skill", name);
 
   useEffect(() => {
-    let alive = true;
     /* eslint-disable react-hooks/set-state-in-effect -- synchronous resets clear stale state before the async fetch resolves */
     setLoading(true);
     setError(null);
@@ -83,23 +83,16 @@ export function SkillDetail({ name, pluginName, onBack }: SkillDetailProps) {
     const fetchSummary = readOnly ? getPluginSkill(pluginName, name) : getSkill(name);
     const fetchDef = readOnly ? Promise.resolve(null) : getDefinition("skill", name);
 
-    Promise.all([fetchSummary, fetchDef])
-      .then(([s, d]) => {
-        if (!alive) return;
+    return observeRead(
+      Promise.all([fetchSummary, fetchDef]),
+      ([s, d]) => {
         setSummary(s);
         setDef(d);
         if (d) setContent(d.content);
-      })
-      .catch((e) => {
-        if (alive) setError(e instanceof Error ? e.message : "Failed to load");
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-
-    return () => {
-      alive = false;
-    };
+      },
+      (e) => setError(e instanceof Error ? e.message : "Failed to load"),
+      setLoading,
+    );
   }, [name, pluginName, readOnly]);
 
   const startEdit = useCallback(() => {

@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
+
 import httpx
 import pytest
 from sqlalchemy import text
@@ -36,6 +39,48 @@ async def test_durable_dispatch_routes_use_daemon_auth_and_preserve_missing_stor
         assert (await client.get("/api/dispatch/missing")).status_code == 404
         assert (await client.get("/api/dispatch/", params={"limit": 0})).status_code == 422
         assert not dispatch_store.exists()
+
+
+@pytest.mark.asyncio
+async def test_durable_dispatch_reads_existing_schema_less_sqlite_store(dispatch_store):
+    with closing(sqlite3.connect(dispatch_store)) as connection:
+        # Materialize a valid database file without creating any tables.
+        connection.execute("PRAGMA user_version = 1")
+        connection.commit()
+    before = dispatch_store.read_bytes()
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_daemon_app()),
+        base_url="http://127.0.0.1",
+        headers={"Authorization": "Bearer dispatch-test"},
+    ) as client:
+        listing = await client.get("/api/dispatch/")
+        assert listing.status_code == 200
+        assert listing.json() == {"dispatches": []}
+        detail = await client.get("/api/dispatch/missing")
+        assert detail.status_code == 404
+        assert detail.json() == {"detail": "Dispatch not found"}
+
+    assert dispatch_store.read_bytes() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_partial_schema", [False, True])
+async def test_durable_dispatch_reads_preserve_sqlite_errors(dispatch_store, has_partial_schema):
+    if has_partial_schema:
+        with closing(sqlite3.connect(dispatch_store)) as connection:
+            connection.execute("CREATE TABLE dispatch_outbox (id TEXT)")
+            connection.commit()
+    else:
+        dispatch_store.write_bytes(b"invalid SQLite file" * 32)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_daemon_app(), raise_app_exceptions=False),
+        base_url="http://127.0.0.1",
+        headers={"Authorization": "Bearer dispatch-test"},
+    ) as client:
+        for url in ("/api/dispatch/", "/api/dispatch/missing"):
+            assert (await client.get(url)).status_code == 500
 
 
 @pytest.mark.asyncio

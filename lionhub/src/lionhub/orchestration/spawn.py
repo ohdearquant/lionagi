@@ -29,6 +29,7 @@ from lionagi.service.providers import (
     EFFORT_LEVELS,
     normalize_effort,
 )
+from lionhub.orchestration._plugin_files import _resolve_plugin_file, _warn_if_shadowing_plugin_file
 from lionhub.orchestration.frontmatter import _strip_frontmatter_prefix
 from lionhub.orchestration.frontmatter import parse_frontmatter as _parse_frontmatter
 from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, WORKLOADS
@@ -1087,43 +1088,11 @@ def build_agent_profile_catalog(
 
 
 def _resolve_plugin_profile_path(name: str) -> Path | None:
-    """Resolve *name* against active plugins: an explicit ``<plugin>/<agent>`` token always
-
-    resolves; a bare name resolves only when exactly one active plugin declares it
-    (ambiguous bare names are left unresolved — namespacing exists precisely so a
-    caller can disambiguate).
-    """
-    plugin_profiles = _plugin_agent_profiles()
-    if "/" in name:
-        entry = plugin_profiles.get(name)
-        return entry[1] if entry is not None else None
-
-    matches = [
-        path for token, (_plugin, path) in plugin_profiles.items() if token.endswith(f"/{name}")
-    ]
-    if len(matches) == 1:
-        return matches[0]
-    return None
+    return _resolve_plugin_file(name, _plugin_agent_profiles())
 
 
 def _warn_if_shadowing_plugin_profile(name: str) -> None:
-    """Log a shadow warning when a local agent profile hides a same-named plugin profile.
-
-    The user's own explicit local file always wins on a bare-name collision;
-    this only makes the shadowing visible instead of silent.
-    """
-    plugin_profiles = _plugin_agent_profiles()
-    owners = sorted(
-        {token.split("/", 1)[0] for token in plugin_profiles if token.endswith(f"/{name}")}
-    )
-    if not owners:
-        return
-    from lionhub.orchestration.console import warn
-
-    warn(
-        f"agent profile {name!r} is also declared by plugin(s) {', '.join(owners)}; "
-        f"using the local file (load the plugin's version with '<plugin>/{name}')."
-    )
+    _warn_if_shadowing_plugin_file(name, _plugin_agent_profiles(), "agent profile")
 
 
 def load_agent_profile(name: str, *, cwd: Path | None = None) -> AgentProfile:

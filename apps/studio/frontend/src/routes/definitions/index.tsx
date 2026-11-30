@@ -13,6 +13,7 @@ import EmptyState from "@/components/ui/EmptyState";
 import Timestamp from "@/components/ui/Timestamp";
 import { listDefinitions, snapshotDefinitions } from "@/lib/api";
 import type { DefinitionSummary } from "@/lib/api";
+import { observeRead } from "@/lib/observeRead";
 
 export interface DefinitionsRouteSearch {
   kind?: string;
@@ -55,22 +56,14 @@ function useDefinitionsData(kind: string) {
   const [error, setError] = useState(false);
 
   const load = useCallback(() => {
-    let alive = true;
     setLoading(true);
     setError(false);
-    listDefinitions(kind || undefined)
-      .then((res) => {
-        if (alive) setDefs(res.definitions);
-      })
-      .catch(() => {
-        if (alive) setError(true);
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
+    return observeRead(
+      listDefinitions(kind || undefined),
+      (res) => setDefs(res.definitions),
+      () => setError(true),
+      setLoading,
+    );
   }, [kind]);
 
   useEffect(() => {

@@ -636,12 +636,13 @@ async def run(
         provider_ins, context_report = await _apply_context_providers(
             branch, instruction, param, ins=ins
         )
-        ins, kw = _prepare_run_kwargs(
+        ins, kw, _ = _prepare_run_kwargs(
             branch,
             instruction,
             param,
             ins=provider_ins or ins,
             context_blocks=context_report.blocks if context_report else None,
+            include_cache_view=False,
         )
 
         # Committed before yielding: a consumer receiving this Instruction must
