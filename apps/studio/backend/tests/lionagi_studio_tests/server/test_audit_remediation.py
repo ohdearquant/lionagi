@@ -934,6 +934,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "../../other-endpoint",
             },
         )
@@ -953,6 +954,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "owner/name/extra",
             },
         )
@@ -968,6 +970,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "owner",
             },
         )
@@ -983,6 +986,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "-owner/repo",
             },
         )
@@ -998,6 +1002,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "%2e%2e/repo",
             },
         )
@@ -1013,6 +1018,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "owner/repo.name-x_1",
             },
         )
@@ -1032,6 +1038,7 @@ class TestGithubRepoRealServiceValidation:
                 "cron_expr": "0 * * * *",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
             },
         )
         assert create_r.status_code == 201, f"setup create failed: {create_r.text}"
@@ -1058,6 +1065,7 @@ class TestGithubRepoRealServiceValidation:
                 "cron_expr": "0 * * * *",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
             },
         )
         assert create_r.status_code == 201, f"setup create failed: {create_r.text}"
@@ -1081,6 +1089,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "github/.github",
             },
         )
@@ -1097,6 +1106,7 @@ class TestGithubRepoRealServiceValidation:
                 "cron_expr": "0 * * * *",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
             },
         )
         assert create_r.status_code == 201, f"setup create failed: {create_r.text}"
@@ -1120,6 +1130,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "a" * 1000 + "/repo",
             },
         )
@@ -1135,6 +1146,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "owner/" + "a" * 1000,
             },
         )
@@ -1151,6 +1163,7 @@ class TestGithubRepoRealServiceValidation:
                 "cron_expr": "0 * * * *",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
             },
         )
         assert create_r.status_code == 201, f"setup create failed: {create_r.text}"
@@ -1173,6 +1186,7 @@ class TestGithubRepoRealServiceValidation:
                 "cron_expr": "0 * * * *",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
             },
         )
         assert create_r.status_code == 201, f"setup create failed: {create_r.text}"
@@ -1217,6 +1231,7 @@ class TestGithubRepoRealServiceValidation:
                 "cron_expr": "0 * * * *",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
             },
         )
         assert setup_r.status_code == 201, f"schema seed failed: {setup_r.text}"

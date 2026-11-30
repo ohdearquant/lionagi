@@ -1916,6 +1916,18 @@ def test_a_model_with_a_trailing_newline_is_refused_at_declaration(agent_profile
     assert "cannot be passed to a scheduled launch" in message
 
 
+@pytest.mark.parametrize("prompt", ["", "   \n"], ids=["empty", "blank"])
+def test_an_empty_agent_prompt_is_refused_at_declaration(agent_profile, prompt):
+    manifest = _agent_manifest("nightly", cwd=agent_profile).replace(
+        'prompt: "check things"', f"prompt: {json.dumps(prompt)}"
+    )
+    with pytest.raises(ScheduleSetError) as excinfo:
+        resolve_schedule_set(parse_schedule_set(manifest), agent_profile)
+    ((name, message),) = excinfo.value.errors
+    assert name == "demo/nightly"
+    assert "target.prompt must not be empty" in message
+
+
 _UNLAUNCHABLE_PROMPTS = {"end-of-options": "--", "over-cap": "x" * (MAX_SPEC_PROMPT_CHARS + 1)}
 
 
