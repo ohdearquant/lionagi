@@ -1206,7 +1206,9 @@ contain_user_settings is off unless the profile sets it; a frontmatter that does
 A frontmatter that does not read as YAML and names model or effort refuses the profile, as one naming tools or deny_read does.
 
 A frontmatter hidden by other text on its opening delimiter's line refuses on a line that sets
-model or effort as a key, as it already refuses on such a line for tools or deny_read.
+model or effort as a key, as it already refuses on such a line for tools or deny_read. A block
+that follows prompt text on lines of its own sets nothing either, and refuses on such a line
+too, as it refuses on one that sets deny_read or the containment flag.
 
-The refusals are made in `_settings_of_unread_frontmatter` in
+The refusals are made in `_settings_of_unread_frontmatter` and its `refuse_misplaced_settings` in
 `lionhub/src/lionhub/orchestration/spawn.py`, before any worker is built.

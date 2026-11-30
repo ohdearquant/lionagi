@@ -208,7 +208,7 @@ def test_closed_frontmatter_at_the_depth_bound_is_read(recursion_limit):
         "# Reviewer\n```yaml\n---\nmcp: none\n---\n```",
         "# Reviewer\n~~~yaml\n---\nmcp: none\nmodel: [broken\n---\n~~~",
         "# Reviewer\n```yaml\n---\n'mcp': none\nmodel: [broken\n---\n```",
-        "# Reviewer\n---\n# mcp: none\nmodel: example\n---\nReview.",
+        "# Reviewer\n---\n# mcp: none\nnotes: example\n---\nReview.",
         "# Reviewer\n---\nprompt: |\n  mcp: none\n---\nReview.",
     ],
 )

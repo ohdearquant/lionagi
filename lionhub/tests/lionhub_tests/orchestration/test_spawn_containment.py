@@ -257,14 +257,15 @@ def test_text_ahead_of_a_frontmatter_on_its_line_warns_that_its_settings_are_ign
     [
         "Work.\n\n```yaml\ncontain_user_settings: true\n```\n",
         "Work.\ncontain_user_settings: true\n",
-        "# notes\n---\nmodel: claude_code/sonnet\n---\n\nWork.\n",
+        "# notes\n---\nyolo: true\n---\n\nWork.\n",
         "Work.\n\n---\n\nMore work.\n",
+        "Work.\n---\nChoose the model and effort the task needs.\n---\nMore.\n",
         "Scope\n---\nDo not touch contain_user_settings.\n",
         "Work.\n\n---\n\nNever set contain_user_settings here.\n\n---\n\nMore work.\n",
         "Notes ---\nWork on the task.\n",
         "Notes ---\nWork on the task.\n---\n\nMore work.\n",
         "Notes ---\nWork: do this: then that\n",
-        "Title\n-----\nmodel: claude_code/sonnet\n---\n\nWork.\n",
+        "Title\n-----\nyolo: true\n---\n\nWork.\n",
         "---\n# contain_user_settings: true\n---\n\nWork.\n",
         "Work.\n\n---\n\n- Never set contain_user_settings here.\n\n---\n\nMore work.\n",
     ],
@@ -298,13 +299,13 @@ def test_a_profile_that_does_not_open_with_a_block_is_all_prompt(caplog, text):
         # After prompt text every span between --- lines is checked, the one after a
         # closing line included, so a line setting the flag there is refused, not ignored.
         (
-            "# notes\n---\nmodel: claude_code/sonnet\n---\n\ncontain_user_settings: true\n",
+            "# notes\n---\nyolo: true\n---\n\ncontain_user_settings: true\n",
             False,
             False,
             True,
         ),
         (
-            "# notes\n---\nmodel: claude_code/sonnet\ncontain_user_settings: false\n"
+            "# notes\n---\nyolo: true\ncontain_user_settings: false\n"
             "notes: [unclosed\n---\n\nWork.\n",
             False,
             False,
@@ -442,8 +443,7 @@ def test_a_hidden_block_of_prose_naming_a_model_is_prompt_text(caplog):
         ("Work.\n---\nMore.\n---\ncontain_user_settings: true\n---\nEnd.\n", 4),
         ("Work.\n---\nMore.\n---\ncontain_user_settings: true\n", 4),
         (
-            "Work.\n---\nmodel: claude_code/sonnet\n---\nNotes.\n---\n"
-            "contain_user_settings: true\n---\nMore.\n",
+            "Work.\n---\nyolo: true\n---\nNotes.\n---\ncontain_user_settings: true\n---\nMore.\n",
             6,
         ),
     ],
@@ -460,6 +460,29 @@ def test_a_misplaced_block_that_names_the_flag_is_refused(text, line):
     with pytest.raises(
         ConfigurationError, match=f"block on line {line}.*move the block to the top"
     ):
+        _parse_profile("role", text)
+
+
+@pytest.mark.parametrize(
+    ("text", "key"),
+    [
+        pytest.param(
+            "# notes\n---\nmodel: claude_code/sonnet\n---\n\nWork.\n", "model", id="model"
+        ),
+        pytest.param("Work.\n---\neffort: high\n---\nMore.\n", "effort", id="effort"),
+        pytest.param("Work.\n---\n- model: claude_code/sonnet\n", "model", id="unclosed-list"),
+        pytest.param(
+            "Work.\n---\nnotes: [unclosed\neffort: high\n---\nMore.\n", "effort", id="does-not-read"
+        ),
+    ],
+)
+def test_a_misplaced_block_that_sets_a_model_or_effort_is_refused(text, key):
+    """A block after prompt text sets nothing, so a model or effort set there as a key would
+    leave the worker on the defaults; it is refused, as one setting deny_read there is."""
+    from lionagi._errors import ConfigurationError
+    from lionhub.orchestration.spawn import _parse_profile
+
+    with pytest.raises(ConfigurationError, match=f"its {key} declaration would be ignored"):
         _parse_profile("role", text)
 
 

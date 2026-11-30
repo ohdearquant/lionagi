@@ -2158,8 +2158,10 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         reads, document = _read_profile_settings(block)
         refuse_misplaced_mcp(block, reads, document, opening + 1)
         unescaped = _with_unescaped_scalars(block)
-        declared = set(_FLAG_KEY_LINE.findall(unescaped)) | set(
-            _DENY_READ_KEY_LINE.findall(unescaped)
+        declared = (
+            set(_FLAG_KEY_LINE.findall(unescaped))
+            | set(_DENY_READ_KEY_LINE.findall(unescaped))
+            | set(_MODEL_KEY_LINE.findall(unescaped))
         )
         refuse_misplaced_tools(block, reads, document, opening)
         if not reads or isinstance(document, dict):
