@@ -769,7 +769,7 @@ and uses refresh for a new traversal.
 This amendment requires project review and signature before implementation. It adds a
 report after Fleet project grouping lands. D1–D6 continue to govern listing. The report
 reads existing state and introduces no schema, index, migration or write-time aggregate.
-The access-path decision in A2 is open. [Project grouping](https://github.com/ohdearquant/lionagi/issues/3056) · [Analytics](https://github.com/ohdearquant/lionagi/issues/3057)
+A2 defers activation until a schema version supplies the access path. [Project grouping](https://github.com/ohdearquant/lionagi/issues/3056) · [Analytics](https://github.com/ohdearquant/lionagi/issues/3057)
 
 ### A1 — One period and project for every metric
 
@@ -823,30 +823,19 @@ compatibility DDL lives in `lionhub/src/lionhub/state/schema.sql`.
 | `idx_sessions_updated`, `idx_sessions_status_updated`, `idx_sessions_recent_visible` | Updated time, optionally with status or visibility. The recent-visible index is SQLite-only. The schema provides no creation/updated ordering invariant that makes such a range complete. |
 | `idx_sessions_invocation_status_created` | Invocation, status, created time and ID, restricted to non-NULL invocation. The first two equalities are absent from the report. Rows without an invocation would be missing. |
 
-**Decision for signature.** At this baseline no declared access path supplies a
-Session-creation range for All projects or a creation range within named/NULL project.
-Under the indexed-window requirement the affected scopes must return **unavailable**
-before reading Session data. The product cannot promise an exact All/24h report on a
-large store with these indexes. There are two implementation choices for the owner:
+**Decision.** At this baseline no declared access path supplies a Session-creation range
+for All projects, or a creation range within a named or NULL project. Analytics is
+therefore not activated until a separately proposed and signed state schema version
+declares two access paths and both native engines qualify them:
 
-- **Recommended narrow first delivery, only if explicitly approved:** admit scopes whose
-  *entire indexed candidate population* fits the budget below. For a named project seek
-  its exact non-NULL project entry. For All or Unassigned use an unfiltered primary-key
-  traversal within the authorized store. Choose one basis up front and run the bounded
-  count in A3 before traversing candidate facts or testing time, NULL project, visibility
-  or other residuals. An admitted response names its basis and exact candidate count.
-  A named project reports its whole-project basis. All and Unassigned report their
-  whole-store basis before residual filtering. Only an admitted basis can supply
-  the creation cohort and its exact figures. A named project of 4,096 historical rows may qualify in a
-  million-Session store. All/Unassigned on such a store must refuse even if this hour
-  contains zero Sessions. A shorter period cannot cure this row-budget refusal. Let the
-  operator select a smaller named project. If the selected basis cannot be enforced,
-  return unavailable. This exception supplies bounded small-scope results without
-  satisfying the requested creation-time access path.
-- **Otherwise defer activation** until a separately proposed and signed schema slot
-  **after version 12** supplies an appropriate time/project access path and both native
-  engines qualify it. No index is authorized here, including on first read. In either
-  case, no global count, unbounded aggregate or scan-until-enough-matches is a fallback.
+- Sessions by creation time and ID, for All projects.
+- Sessions by project, creation time and ID, for one named project, with the NULL
+  project (**Unassigned**) included as a group of its own.
+
+No index is authorized here, including on first read. Until that version is present, every
+scope returns **unavailable** before reading Session data. No global count, unbounded
+aggregate, whole-project or whole-store traversal, or scan-until-enough-matches is a
+fallback.
 
 ### A3 — One bounded read snapshot or a refusal
 
@@ -857,14 +846,14 @@ large store with these indexes. There are two implementation choices for the own
    the empty cohort without creation. An inaccessible, incompatible or indeterminate
    store yields unavailable. The endpoint never applies DDL or mutates state.
 2. Set the fixed implementation constant `ANALYTICS_MAX_CANDIDATE_SESSIONS` to
-   **4,096**. Callers have no override. In the A2 exception, first count a key-only
-   input limited to this constant plus one, at most 4,097 candidates. The count is
-   one scalar in the shared snapshot and precedes candidate fact traversal. A
-   4,097 result refuses immediately and names the basis, reason and 4,096 cap even
-   when the selected interval is empty. An admitted response carries the exact
-   bounded basis count alongside the scope and interval.
-   Verify a direct range/equality seek or the expressly approved unfiltered PK
-   stream with the limit *at its input*. Reject plans that collect an unbounded
+   **4,096**. Callers have no override. First count the Sessions created in the
+   selected interval through the A2 access path, as a key-only input limited to this
+   constant plus one, at most 4,097 candidates. The count is one scalar in the shared
+   snapshot and precedes candidate fact traversal. A 4,097 result refuses immediately
+   and names the scope, interval, reason and 4,096 cap. An admitted response carries
+   the exact candidate count alongside the scope and interval.
+   Verify a direct creation-range seek, with project equality when the scope names one,
+   that applies the limit *at its input*. Reject plans that collect an unbounded
    bitmap, sort or group a whole relation, or discard arbitrarily many rows before
    the limit. Full counts, OFFSET and pagination drains are forbidden.
    Load only the admitted candidate population within the same snapshot and
@@ -886,7 +875,7 @@ large store with these indexes. There are two implementation choices for the own
    Logical row limits cannot bound physical visits to dead tuples, I/O or lock waits.
    Buffer the report until row and byte checks pass and the complete result fits within
    deadline. Oversize gives HTTP 422 `analytics_scope_too_large` naming the limiting
-   resource and candidate basis. No viable access path, unsupported preflight or
+   resource and candidate count. No viable access path, unsupported preflight or
    deadline gives HTTP 503 `analytics_unavailable` with a specific bounded reason.
    Neither carries aggregates, fallback zeros, stale figures or partial counts.
 
@@ -894,7 +883,8 @@ large store with these indexes. There are two implementation choices for the own
 
 Run the actual authenticated Studio report route on SQLite **and a real PostgreSQL
 server** on the approved project host. Record software versions, build, fixture seed,
-hardware/storage and the explicit A2 disposition. Independent observations are required:
+hardware/storage and the schema version that supplies the A2 access paths. Independent
+observations are required:
 
 - At a fixed clock, create visible/hidden, named/NULL/literal-“Unassigned”, known-zero,
   unknown and historical Codex-cost fixtures. Include duplicate CLI provenance, an
@@ -914,14 +904,14 @@ hardware/storage and the explicit A2 disposition. Independent observations are r
   complete snapshot. No served-model amount may appear.
 - Seed **20,000, 200,000 and 1,000,000** historical Sessions with dense, sparse,
   NULL-heavy, mirror-heavy, tied-time, wide-metadata and physically churned data.
-  Keep a small named project identical as unrelated history grows. Under the narrow
-  choice, prove exact results for that project and prompt refusal for All, Unassigned
-  and a large named project, even with an empty requested hour. Under deferral, prove
-  the missing-path refusal before Session traversal. Also seed small complete stores
-  to test row/byte budget minus one, at the boundary and plus one, including the cost
-  of a single oversized value. Verify that the exception's key-only count stops at
-  4,097 before any fact read and that admitted reports label the whole-project or
-  whole-store basis with its count. Test missing indexes, unreadable stores, cancellation,
+  Keep a small named project identical as unrelated history grows. Prove exact results
+  for All, Unassigned and a named project whenever the requested interval holds at most
+  4,096 Sessions, whatever the size of the history, and a prompt refusal when it holds
+  more. On a store without the access paths, prove the missing-path refusal before
+  Session traversal. Also seed small complete stores to test row/byte budget minus one,
+  at the boundary and plus one, including the cost of a single oversized value. Verify
+  that the key-only count stops at 4,097 before any fact read and that admitted reports
+  carry their candidate count. Test missing indexes, unreadable stores, cancellation,
   contention, stale UI requests and absence of hidden facet calls or lazy DDL.
 - Capture SQLite plans, candidate/PK visits and VM steps; PostgreSQL actual rows,
   loops, filtered rows, heap fetches and buffers. Measure every statement plus fetched,
