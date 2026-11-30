@@ -290,7 +290,7 @@ its area block.
 - [ADR-0079](ADR-0079-studio-web-client-architecture-and-deployment.md) — Studio web client
   architecture and deployment
 - [ADR-0080](ADR-0080-studio-six-space-cockpit-information-architecture.md) — Studio six-space
-  cockpit information architecture
+  cockpit information architecture, with a [proposed live snapshot amendment](ADR-0080-studio-six-space-cockpit-information-architecture.md#proposed-d2-amendment-for-the-attention-mission-and-fleet-snapshot)
 - [ADR-0081](ADR-0081-studio-execution-and-artifact-workspace-target.md) — Studio execution and
   artifact workspace target
 - [ADR-0082](ADR-0082-vscode-studio-observability-client.md) — VS Code Studio observability client
