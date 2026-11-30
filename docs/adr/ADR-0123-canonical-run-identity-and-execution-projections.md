@@ -51,9 +51,11 @@ The inventory adds facts that P1 to P8 do not state:
   therefore reads as a success.
 - **F2.** Row 6 emits `task` as an empty string, `manifest` as an empty object, and `error` and
   `cwd` as null, whatever the Session holds. These are placeholders, not observations.
-- **F3.** When several Sessions share one CLI-run id, row 7 returns the detail of the most
-  recently updated one and does not say that others exist. Rows 8 and 9 refuse or report the
-  same ambiguity.
+- **F3.** When several Sessions share one CLI-run id, rows 7 and 8 both take the most recently
+  updated one and do not say that others exist. Row 8 does this through
+  `lionhub/src/lionhub/orchestration/inspection.py::_resolve_session_by_run_id`, which refuses
+  only a prefix that matches more than one distinct CLI-run id. Row 9 does not look up by CLI-run
+  id at all: it matches Session ids and names, and reports an ambiguous match among those.
 - **F4.** Row 4 uses `run_id` for the Session id, which row 5 uses for the CLI-run provenance, and
   its response can disagree with the status teardown stored.
 - **F5.** Rows 5 and 6 report a missing branch or message count as 0, while an unknown cost stays
