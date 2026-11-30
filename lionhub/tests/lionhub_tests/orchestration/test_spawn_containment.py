@@ -381,6 +381,10 @@ def test_a_hidden_block_that_reads_as_a_list_or_text_contains_when_it_names_the_
         pytest.param('"model": claude_code/sonnet\n', id="quoted"),
         pytest.param('"\\x65ffort": high\n', id="escaped"),
         pytest.param("notes: [unclosed\nmodel: claude_code/sonnet\n", id="does-not-read"),
+        pytest.param("{model: claude_code/sonnet}\n", id="flow"),
+        pytest.param("{timeout: 60, effort: high}\n", id="flow-later-key"),
+        pytest.param("? model\n: claude_code/sonnet\n", id="explicit-key"),
+        pytest.param("{model: claude_code/sonnet, notes: [unclosed\n", id="flow-does-not-read"),
     ],
 )
 def test_a_hidden_frontmatter_that_sets_a_model_or_effort_refuses(block):
@@ -473,6 +477,13 @@ def test_a_misplaced_block_that_names_the_flag_is_refused(text, line):
         pytest.param("Work.\n---\n- model: claude_code/sonnet\n", "model", id="unclosed-list"),
         pytest.param(
             "Work.\n---\nnotes: [unclosed\neffort: high\n---\nMore.\n", "effort", id="does-not-read"
+        ),
+        pytest.param("Work.\n---\n{model: claude_code/sonnet}\n---\nMore.\n", "model", id="flow"),
+        pytest.param(
+            "Work.\n---\n{timeout: 60, effort: high}\n---\nMore.\n", "effort", id="flow-later-key"
+        ),
+        pytest.param(
+            "Work.\n---\n? model\n: claude_code/sonnet\n---\nMore.\n", "model", id="explicit-key"
         ),
     ],
 )

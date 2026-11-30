@@ -1756,8 +1756,6 @@ _FLAG_KEY_LINE = re.compile(
 )
 # A line that sets deny_read as a key, in a mapping or a list item, quoted or not.
 _DENY_READ_KEY_LINE = re.compile(r"^[ \t]*(?:-[ \t]+)*[\"']?(deny_read)[\"']?[ \t]*:", re.M)
-# A line that sets model or effort as a key, in a mapping or a list item, quoted or not.
-_MODEL_KEY_LINE = re.compile(r"^[ \t]*(?:-[ \t]+)*[\"']?(model|effort)[\"']?[ \t]*:", re.M)
 _LIGHT_WORKLOAD_LINE = re.compile(
     r"""^(?:workload|"workload"|'workload')[ \t]*:[ \t]+(?:light|"light"|'light')"""
     r"(?:[ \t]+(?:#[^\r\n]*)?)?\r?$",
@@ -1774,6 +1772,20 @@ _TOOL_KEY_LINE = re.compile(
     rf"|\{{(?:[^{{}}\n]*,)?[ \t]*(?:\?[ \t]+)?{_KEY_PROPERTIES}[\"']?{_TOOL_FIELD}[\"']?[ \t]*:",
     re.M,
 )
+# A line that sets model or effort as a key, in the same shapes as a tool field: a mapping
+# or a list item, quoted or not, with an anchor or tag, as an explicit ``?`` key, or as a key
+# of a flow mapping opened on that line. Each alternative captures the key it found.
+_MODEL_KEY_LINE = re.compile(
+    rf"^[ \t]*(?:-[ \t]+)*{_KEY_PROPERTIES}[\"']?(model|effort)[\"']?[ \t]*:"
+    rf"|^[ \t]*(?:-[ \t]+)*\?[ \t]+{_KEY_PROPERTIES}[\"']?(model|effort)\b"
+    rf"|\{{(?:[^{{}}\n]*,)?[ \t]*(?:\?[ \t]+)?{_KEY_PROPERTIES}[\"']?(model|effort)[\"']?[ \t]*:",
+    re.M,
+)
+
+
+def _model_keys(block: str) -> set[str]:
+    """Return the model and effort keys that lines of ``block`` set."""
+    return {key for match in _MODEL_KEY_LINE.finditer(block) for key in match.groups() if key}
 
 
 def _contain_flag_values(block: str) -> list[Any]:
@@ -2127,7 +2139,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         """
         block = _with_unescaped_scalars(block)
         if key_lines_only:
-            found = set(_MODEL_KEY_LINE.findall(block))
+            found = _model_keys(block)
         else:
             found = {key for key in ("model", "effort") if key in block}
         if named := [key for key in ("model", "effort") if key in found]:
@@ -2161,7 +2173,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         declared = (
             set(_FLAG_KEY_LINE.findall(unescaped))
             | set(_DENY_READ_KEY_LINE.findall(unescaped))
-            | set(_MODEL_KEY_LINE.findall(unescaped))
+            | _model_keys(unescaped)
         )
         refuse_misplaced_tools(block, reads, document, opening)
         if not reads or isinstance(document, dict):
