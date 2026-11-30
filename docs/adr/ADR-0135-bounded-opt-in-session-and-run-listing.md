@@ -925,3 +925,82 @@ observations are required:
   not evidence of a fast successful query. A missed target or unavailable large-history
   default returns to project review. These are acceptance thresholds; measurement is
   pending.
+
+## Amendment 2 — Access paths for the Analytics creation cohort
+
+**Status: Proposed.** This amendment requires project review and signature before
+implementation. It supplies the access paths that Amendment 1 A2 waits for. Its state
+schema version is the next one not yet taken when it lands, recorded here at that time. It
+adds two Session indexes and a readiness check. It changes no column, stored value or
+existing index, and Analytics stays inactive until Amendment 1 A4 passes on both engines.
+
+### B1 — Two indexes
+
+```sql
+CREATE INDEX IF NOT EXISTS idx_sessions_created
+    ON sessions(created_at, id);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_project_created
+    ON sessions(project, created_at, id);
+```
+
+`idx_sessions_created` serves All projects. `idx_sessions_project_created` serves one
+named project by equality on `project`, and **Unassigned** by `project IS NULL`. It has
+no partial predicate, so Sessions without a project are in it: SQLite and PostgreSQL
+B-tree indexes both keep NULL keys and both seek `IS NULL` on a leading column. The
+existing `idx_sessions_project` is partial (`WHERE project IS NOT NULL`), which would
+leave Unassigned without a path, so it is not extended. It stays as it is; for a named
+project it is a prefix of the new index, and removing it is a separate migration.
+`created_at` is declared `NOT NULL` on `sessions` in
+`lionhub/src/lionhub/state/schema_meta.py`, so a range over it misses no Session of the
+scope.
+
+Both indexes are declared in the runtime metadata, which is the authority, and in the
+compatibility DDL in `lionhub/src/lionhub/state/schema.sql`. Both are also added to
+`lionhub/src/lionhub/state/schema_migrations.py::MIGRATION_INDEXES`, because
+`metadata.create_all` does not add an index to a table that already exists.
+
+### B2 — Building them on an existing store
+
+Only a writable open with migration authority builds them, inside the schema transaction
+of `lionhub/src/lionhub/state/db.py::StateDB._apply_schema`. On a large store the build
+holds the write lock for its whole length: SQLite's `BEGIN IMMEDIATE` and PostgreSQL's
+`CREATE INDEX` both block writers until it commits. The migration's report names both
+builds so an operator can choose when to run it. `CREATE INDEX CONCURRENTLY` is not used.
+It cannot run inside the transaction that stamps the version, and a stamped version
+without its indexes is the state B3 refuses. A read-only or compatibility open never builds
+them, and the Analytics route never runs DDL (Amendment 1 A3 item 1).
+
+The version stamp has one effect beyond the indexes. A release older than this version
+refuses to write to a store that carries it, as for every schema version
+(`lionhub/src/lionhub/state/db.py::StateDB._refuse_newer_schema`). The change is announced
+to the store's readers before it merges.
+
+### B3 — Readiness
+
+Inside the Amendment 1 A3 snapshot and before the bounded count, the route reads the
+recorded schema version. It then confirms that both indexes exist with these key columns
+in this order and no partial predicate: `PRAGMA index_list` and `PRAGMA index_xinfo` on
+SQLite, `pg_index` on PostgreSQL. A recorded version below the one B1 ships, a missing
+index, or an index with other keys or a predicate gives HTTP 503 `analytics_unavailable`
+with the reason `access_path_missing`. No Session row is read first. An index's presence
+does not prove that the plan uses it; B4 and Amendment 1 A4 qualify the plans.
+
+### B4 — The seek for each scope
+
+The bounded count of Amendment 1 A3 item 2 is one seek per scope, with `LIMIT 4097` at its
+input and keys read in `(created_at, id)` order:
+
+| Scope | Predicate | Index |
+| --- | --- | --- |
+| All projects | `created_at >= :start AND created_at < :end` | `idx_sessions_created` |
+| Named project | `project = :name AND created_at >= :start AND created_at < :end` | `idx_sessions_project_created` |
+| Unassigned | `project IS NULL AND created_at >= :start AND created_at < :end` | `idx_sessions_project_created` |
+
+Visibility, mirror suppression and the other Amendment 1 A1 rules apply after the bound,
+to admitted keys only. The cap therefore counts Sessions before those rules, and an
+admitted report says so beside its count. Amendment 1 A4 records these plans on both
+engines. Qualification fails on a temporary B-tree, a sort, a scan of another index, or a
+bitmap heap scan without the limit at its input. It also checks that a fresh store, an
+upgrade from the previous version and a repeated open produce the same two indexes, and
+that a store with either index dropped refuses with `access_path_missing`.
