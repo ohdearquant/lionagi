@@ -226,8 +226,9 @@ describe("messages — leaf-key parity across all 16 locales", () => {
   // 1118 = 1116 + the schedule-disable reason and its hint, both natively
   // translated in all 16 locales.
   // 1119 adds the localized incomplete attention-source notice.
-  it("en.json has 1119 leaves", () => {
-    expect(EN_LEAVES.size).toBe(1119);
+  // 1120 adds the running-only summary for an unknown attention count.
+  it("en.json has 1120 leaves", () => {
+    expect(EN_LEAVES.size).toBe(1120);
   });
 
   it.each(LOCALES.map((l) => l.code))(
