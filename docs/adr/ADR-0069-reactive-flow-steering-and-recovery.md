@@ -1,7 +1,8 @@
 # ADR-0069: Reactive flow steering and recovery
 
 - **Status**: Accepted, amended 2026-10-16 (see Amendment 1); Amendment 2 (2026-10-26) is Proposed;
-  Amendment 4 (2026-11-23) is Proposed
+  Amendment 3 (2026-10-26, items 7 to 9 added 2026-11-29) is Proposed; Amendment 4 (2026-11-23) is
+  Proposed
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
@@ -952,6 +953,36 @@ version or implement the journal.
    complete base state and must be published coherently before a journal transition needing it;
    no new journal record kind is introduced here. The explicit version dispatch, supported-reader
    rollout, acknowledgement, identity and recovery-report requirements remain Amendment 2's.
+
+7. **Required synthesis is the synthesis the run's own gate selects** (added 2026-11-29). Item 1's
+   "requested synthesis" means every synthesis pass an uninterrupted run would make. The gate is
+   `with_synthesis or n_spawned` with at least one worker result, where `n_spawned` counts restored
+   spawns as well as new ones (`lionhub/src/lionhub/serve/cli/orchestrate/flow.py::_run_flow_inner`).
+   A run with no `--with-synthesis` flag that spawned any operation therefore has required
+   synthesis. A pending spawned entry (item 2) counts toward `n_spawned`, because the
+   uninterrupted run would have run it. Withholding that synthesis interrupts the run, and resume
+   evaluates the same gate over the checkpointed results.
+
+8. **A deadline before the first plan exists** (added 2026-11-29). A planner call that is already
+   in flight at the deadline finishes, as any invoked assignment does. If it returns a valid plan,
+   the checkpoint records that plan with every assignment withheld (absent from `ops`, item 2), and
+   the run is interrupted and resumable. If the first planner call failed, or returned a plan that
+   would be retried, the retry is withheld and no plan exists. The run ends `timed_out` with
+   exit 124, and it reports that it left no resumable checkpoint. It writes no checkpoint that
+   claims a plan, and it does not record the withheld planner retry as pending intent: a planner
+   call is not an assignment, and resume never plans (D5). Running the task again starts a new run.
+   A planner failure that would not have been retried keeps its own failure outcome.
+
+9. **Written graphs (Amendment 4, checkpoint version 4)** (added 2026-11-29). Item 1 applies: the
+   deadline closes admission to every node not yet invoked, invoked nodes finish, persistence
+   settles, and the run ends `timed_out` with exit 124. Resume runs the nodes with no recorded
+   outcome, after the graph digest check of Amendment 4 G4. Items 2 to 5 do not arise, because a
+   written graph has no planner, no spawned operations and no splice. A version 4 writer never
+   writes `plan[].node_id`, a pending spawned entry or `escalated_from`, and a version 4 reader
+   refuses a checkpoint that carries any of them. Item 7 does not apply, because a written graph
+   makes no synthesis call.
+
+Authority: implementation of items 1 to 9 waits for this amendment's acceptance.
 
 Binaries released before the single-file version guard used plain `json.loads` and ignored
 `version`. A base-only read by those binaries omits pending records stored only in the journal.
