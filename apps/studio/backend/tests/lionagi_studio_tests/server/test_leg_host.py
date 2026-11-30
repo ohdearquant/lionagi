@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import json
 import os
 import stat
 import subprocess
@@ -39,7 +40,12 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (home / ".lionagi" / "leg_repos.yaml").write_text(
         f"lionagi:\n  clone: {tmp_path / 'clone'}\n  worktrees: {tmp_path / 'no-such-root'}\n"
     )
+    from lionagi import _paths
+
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
+    monkeypatch.setattr(_paths, "LIONAGI_HOME", home / ".lionagi")
+    monkeypatch.setenv("LIONAGI_LOGINS_DIR", str(home / ".lionagi" / "logins"))
     monkeypatch.setenv(leg_host.LEG_HOST_ENV, "1")
     monkeypatch.delenv(HOLD_LOCK_ENV, raising=False)
     # The suite turns the child sandbox off for every test; a leg host reads its own settings.
@@ -327,6 +333,107 @@ def test_startup_refusals(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_safe_host_starts(host: Path, monkeypatch: pytest.MonkeyPatch, bind: str) -> None:
     monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
     assert leg_host.startup_refusals(host=bind) == []
+
+
+def test_startup_checks_the_effective_default_and_each_named_codex_home(
+    host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
+    # A daemon-only Codex home is outside the environment the leg receives.
+    daemon = tmp_path / "daemon-codex"
+    daemon.mkdir()
+    (daemon / "config.toml").write_text("[mcp_servers.daemon_only]\n")
+    monkeypatch.setenv("CODEX_HOME", str(daemon))
+    logins = host / ".lionagi" / "logins"
+    logins.mkdir()
+    default = host / ".codex"
+    named = tmp_path / "named-codex"
+    other = tmp_path / "other-codex"
+    absent = tmp_path / "absent-codex"
+    registry = {"alpha": named, "beta": other, "gamma": absent, "same": default}
+    (logins / "accounts.toml").write_text(
+        "".join(
+            f"[codex.{name}]\nhome = {json.dumps(str(home))}\n" for name, home in registry.items()
+        )
+    )
+    for directory in (default, named, other):
+        directory.mkdir()
+    (other / "config.toml").write_text("[mcp_servers]\n")
+    assert leg_host.startup_refusals(host="127.0.0.1") == []
+    assert not absent.exists()
+
+    (default / "config.toml").write_text('[mcp_servers.default_one]\ncommand = "fixture-value"\n')
+    (named / "config.toml").write_text(
+        '[mcp_servers.zulu]\nenabled = false\n[mcp_servers.alpha]\ncommand = "fixture-value"\n'
+    )
+    (other / "config.toml").write_text("[mcp_servers.third]\n")
+    assert leg_host.startup_refusals(host="127.0.0.1") == [
+        f"{default / 'config.toml'} names MCP servers ('default_one'): a remote leg reaches no MCP server",
+        f"{named / 'config.toml'} names MCP servers ('alpha', 'zulu'): a remote leg reaches no MCP server",
+        f"{other / 'config.toml'} names MCP servers ('third'): a remote leg reaches no MCP server",
+    ]
+
+
+@pytest.mark.parametrize("location", ["default", "named"])
+@pytest.mark.parametrize(
+    "contents", [b"[incomplete", b"\xff", b"mcp_servers = 'fixture-value'", None]
+)
+def test_unreadable_codex_config_refuses_startup_without_echoing_its_contents(
+    host: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    location: str,
+    contents: bytes | None,
+) -> None:
+    monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
+    directory = host / ".codex"
+    if location == "named":
+        directory = tmp_path / "named-codex"
+        logins = host / ".lionagi" / "logins"
+        logins.mkdir()
+        (logins / "accounts.toml").write_text(
+            f"[codex.alpha]\nhome = {json.dumps(str(directory))}\n"
+        )
+    directory.mkdir()
+    path = directory / "config.toml"
+    if contents is None:
+        path.mkdir()
+    else:
+        path.write_bytes(contents)
+    assert leg_host.startup_refusals(host="127.0.0.1") == [
+        f"{path} is unreadable: the leg host cannot check its mcp_servers table"
+    ]
+
+
+def test_inaccessible_codex_config_refuses_startup(
+    host: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
+    path = host / ".codex" / "config.toml"
+    path.parent.mkdir()
+    path.write_text("")
+    real_open = os.open
+
+    def inaccessible(name, *args, **kwargs):
+        if Path(name) == path:
+            raise PermissionError(errno.EACCES, "test-owned read refusal")
+        return real_open(name, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", inaccessible)
+    assert leg_host.startup_refusals(host="127.0.0.1") == [
+        f"{path} is unreadable: the leg host cannot check its mcp_servers table"
+    ]
+
+
+def test_unreadable_codex_account_registry_refuses_startup(
+    host: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
+    path = host / ".lionagi" / "logins" / "accounts.toml"
+    path.mkdir(parents=True)
+    assert f"{path} is unreadable: the leg host cannot check its codex table" in (
+        leg_host.startup_refusals(host="127.0.0.1")
+    )
 
 
 @pytest.mark.parametrize("value", ["relative.lock", "  "])
