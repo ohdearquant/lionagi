@@ -119,9 +119,12 @@ from lionhub.state.reasons import (
 from lionhub.state.reasons import (
     validate_reason_code as _validate_reason_code,
 )
-from lionhub.state.schema_meta import _ENGINE_DEF_IDENTITY_CHECK, _ENGINE_DEF_IDENTITY_EXPRESSION
+from lionhub.state.schema_meta import (
+    _ENGINE_DEF_IDENTITY_CHECK,
+    _ENGINE_DEF_IDENTITY_EXPRESSION,
+    metadata,
+)
 from lionhub.state.schema_meta import definitions as _definitions_table
-from lionhub.state.schema_meta import metadata
 from lionhub.state.schema_meta import schedules as _schedules_table
 from lionhub.state.schema_migrations import MIGRATION_COLUMNS as _MIGRATION_COLUMNS
 from lionhub.state.schema_migrations import MIGRATION_CONSTRAINTS as _MIGRATION_CONSTRAINTS
@@ -2864,7 +2867,7 @@ class StateDB:
             return
         if not self._migration_allowed:
             raise SchemaMigrationRequiredError(
-                "This unversioned engine_defs table needs text identity constraints. "
+                "The engine_defs table needs text identity constraints. "
                 "Run li state migrate before opening the store for writing."
             )
         invalid = await conn.scalar(

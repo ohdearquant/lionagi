@@ -62,7 +62,9 @@ metadata-created tables in the migration transaction, retaining text IDs,
 preset configuration, links, indexes, and triggers.
 
 A historical SQLite snapshot could hold a NULL preset ID. Both historical
-SQLite layouts also accepted BLOBs in TEXT columns. The migration refuses
+SQLite layouts also accepted BLOBs in TEXT columns. Read-only catalog scans
+filter on SQLite storage class so historical non-text IDs never enter a page or
+resolve as text IDs. Inspection preserves the original bytes. The migration refuses
 these rows before changing the stamp. With writers stopped, keep a verified
 backup and inspect storage classes and original bytes through a read-only
 SQLite connection:

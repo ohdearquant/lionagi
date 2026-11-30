@@ -176,7 +176,9 @@ async def test_unversioned_native_partial_table_needs_explicit_migration(tmp_pat
     with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute(_declaration("snapshot", legacy=True))
         conn.execute(_INSERT, ("", "initial", "research"))
-    with pytest.raises(SchemaMigrationRequiredError, match="unversioned engine_defs"):
+    with pytest.raises(
+        SchemaMigrationRequiredError, match="engine_defs table needs text identity constraints"
+    ):
         async with StateDB(path):
             pass
     db = StateDB(path)
