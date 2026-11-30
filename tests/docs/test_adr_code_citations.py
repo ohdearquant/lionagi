@@ -231,6 +231,7 @@ KNOWN_PINS: dict[str, tuple[str, ...]] = {
         "lionagi/cli/orchestrate/__init__.py:725@ad5c45eb",
         "lionagi/cli/orchestrate/_checkpoint.py:21@327665f3",
         "lionagi/cli/orchestrate/_checkpoint.py:242@2ced5e58",
+        "lionagi/cli/orchestrate/_orchestration.py:2137@1717674a",
         "lionagi/cli/status.py:17@8ed68552",
         "lionagi/cli/status.py:29@8ed68552",
         "lionagi/cli/status.py:41@8ed68552",
