@@ -1415,6 +1415,11 @@ export interface SessionSummary {
 export interface SessionMessage {
   id: string;
   role: string;
+  model_attribution?: {
+    version: 1;
+    source: "claude_jsonl";
+    served_model: string;
+  };
   /**
    * Null when the server refused to decode this payload, which it does above a
    * size ceiling. Nullable rather than optional on purpose: the withholding is
