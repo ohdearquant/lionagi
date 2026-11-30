@@ -1037,8 +1037,8 @@ artifact/output questions by recorded status alone.
 ## Amendment 4 (2026-11-23) — a flow can run a written graph with no planner
 
 **Status**: Accepted (2026-11-29). Implemented by #4773, which added the graph loader,
-`li o flow --graph`, `flow.submit(graph=...)` and the version 4 checkpoint writer and reader;
-#4785 later moved the checkpoint codec into `lionhub`.
+`li o flow --graph`, `flow.submit(graph=...)` and the version 4 checkpoint writer and reader.
+The checkpoint codec later moved into `lionhub` in #4785.
 
 Issue #4542 asks for a graph of agent legs, each with a profile, a prompt and `needs`, run with "no planner, no reactive growth, and the same job record". A resume already runs a fixed plan: it rebuilds the assignments, `agent_ids` and `dep_indices` from the checkpoint and goes straight to `_build_dag` (`lionhub/src/lionhub/serve/cli/orchestrate/flow.py`, the resume branch of `_run_flow_inner`; D5). A written graph enters at the same point. Nothing in D1-D5 or Amendments 1-3 changes.
 
