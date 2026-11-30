@@ -51,10 +51,10 @@ def agy(profile, monkeypatch):
     binary = Path.cwd() / "test-agy"
     binary.write_text(
         "#!/bin/sh\n"
+        'echo "$$" > launched\n'
         'test "$#" -eq 2 && test "$1" = --output-format=json && test "$2" = models || exit 5\n'
         'test "$GEMINI_API_KEY" = synthetic-login || exit 6\n'
         'test -z "${ANTHROPIC_API_KEY:-}" || exit 7\n'
-        'echo "$$" > launched\n'
         'case "$(cat mode)" in\n'
         "  wait) exec sleep 30 ;;\n"
         '  orphan) sleep 30 & echo $! > helper; cat "$HOME/list"; exit 0 ;;\n'
@@ -153,12 +153,32 @@ def test_timeout_reaps_model_listing_child(profile, agy, monkeypatch, capfd):
     assert not psutil.pid_exists(pid)
 
 
-def test_probe_respects_profile_read_denial_on_unsupported_host(profile, agy, capfd):
-    (agy / ".lionagi/agents/reviewer.md").write_text(
-        "---\nmodel: gemini-code/gemini-4-hydrogen\ndeny_read: [~/private]\n---\n"
-    )
-    assert checked_profile(capfd)["availability"] == "unknown"
+def assert_profile_check_refused(name, message, agy, capfd):
+    args = ["profile", "show", name, "--check-availability"]
+    assert main([*args, "--machine"]) == 0
+    packet = json.loads(capfd.readouterr().out)
+    assert packet["ok"] is False
+    assert packet["data"] is None
+    assert packet["error"]["kind"] == "invalid_input"
+    assert message in packet["error"]["message"]
+    assert main(args) == 1
+    assert message in capfd.readouterr().err
     assert not (agy / "launched").exists()
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ("relative-path", "deny_read entry 'relative-path' must be an absolute path"),
+        ("~/private", "the sandbox is switched off"),
+    ],
+    ids=["relative-path", "sandbox-off"],
+)
+def test_probe_respects_profile_read_denial_on_unsupported_host(agy, capfd, entry, message):
+    (agy / ".lionagi/agents/reviewer.md").write_text(
+        f"---\nmodel: gemini-code/gemini-4-hydrogen\ndeny_read: [{entry}]\n---\n"
+    )
+    assert_profile_check_refused("reviewer", message, agy, capfd)
 
 
 def test_named_account_unsupported_by_a_gemini_run_is_never_replaced(profile, agy, capfd):
@@ -167,11 +187,9 @@ def test_named_account_unsupported_by_a_gemini_run_is_never_replaced(profile, ag
     (global_profiles / "alternate.md").write_text(
         "---\nmodel: gemini-code/gemini-4-hydrogen\naccount: synthetic-other\n---\n"
     )
-    assert main(["profile", "show", "alternate", "--check-availability", "--machine"]) == 0
-    packet = json.loads(capfd.readouterr().out)
-    assert packet["ok"], packet
-    assert packet["data"]["cli_model"]["availability"] == "unknown"
-    assert not (agy / "launched").exists()
+    assert_profile_check_refused(
+        "alternate", "the 'gemini_code' provider takes no subscription account", agy, capfd
+    )
 
 
 def test_model_listing_inherits_the_actual_workspace_confinement(profile, agy, monkeypatch, capfd):

@@ -574,9 +574,11 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> str:
                 async for _ in stream:
                     pass
             return _listed_model_availability(bytes(output), model)
+    except ConfigurationError:
+        # Profile inspection reports a configuration refusal to the caller.
+        raise
     except Exception:
-        # A refused account or policy, timeout, unparseable output or child failure
-        # yields no evidence that this account lacks the model.
+        # A timeout, child failure or unreadable listing leaves model availability unknown.
         return "unknown"
 
 
