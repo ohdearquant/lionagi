@@ -755,7 +755,8 @@
         "failed": "인프라 실패",
         "stale": "오래됨 · 활동 없음",
         "stuck": "멈춤 · 진행 없음",
-        "gated": "승인 대기 중"
+        "gated": "승인 대기 중",
+        "unavailable": "사용할 수 없음"
       },
       "more": "{count, plural, other {+#개 더 — 모두 보기 →}}",
       "digestLatest": "최신: {name} · {age} 전",
