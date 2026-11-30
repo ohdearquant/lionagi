@@ -12,7 +12,6 @@ from lionagi._errors import TimeoutError as LionTimeoutError
 from lionagi._provider_errors import NestedAgentRefusedError
 from lionagi.libs.path_safety import validate_path_component as validate_path_component
 from lionagi.ln.concurrency import is_cancelled, run_async
-from lionhub.orchestration._plugin_files import _resolve_plugin_file, _warn_if_shadowing_plugin_file
 from lionhub.orchestration.console import hint, log_error
 from lionhub.orchestration.flow.checkpoint import FlowResumeError
 from lionhub.orchestration.flow.parsing import _add_mcp_config_args as _add_mcp_config_args
@@ -145,10 +144,14 @@ def _plugin_playbook_files() -> dict[str, tuple[str, Path]]:
 
 
 def _resolve_plugin_playbook_path(name: str) -> Path | None:
+    from lionhub.orchestration._plugin_files import _resolve_plugin_file
+
     return _resolve_plugin_file(name, _plugin_playbook_files())
 
 
 def _warn_if_shadowing_plugin_playbook(name: str) -> None:
+    from lionhub.orchestration._plugin_files import _warn_if_shadowing_plugin_file
+
     _warn_if_shadowing_plugin_file(name, _plugin_playbook_files(), "playbook")
 
 
