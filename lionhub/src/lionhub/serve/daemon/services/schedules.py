@@ -347,6 +347,13 @@ def _svc_validate_prompt(prompt: str | None) -> None:
     _validate_prompt(prompt)
 
 
+def _svc_validate_agent_prompt(kind: Any, prompt: Any) -> None:
+    """Service-boundary check: an agent launch passes action_prompt as its task, so an agent
+    schedule without one would start an agent with nothing to do at every fire."""
+    if kind == "agent" and not str(prompt or "").strip():
+        raise ValueError("action_prompt is required and must not be empty for action_kind='agent'")
+
+
 def _svc_validate_action_kind_type(kind: Any) -> None:
     if kind is not None and not isinstance(kind, str):
         raise ValueError(f"action_kind must be a string, got {type(kind).__name__}")
@@ -1280,6 +1287,7 @@ async def create_schedule(data: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(
             "action_command is required and must not be empty for action_kind='command'"
         )
+    _svc_validate_agent_prompt(data["action_kind"], data.get("action_prompt"))
 
     # ADR-0070 delta 1: snapshot a stable execution root once at creation time
     # (not re-resolved at every fire) so later project-registry or daemon-cwd
@@ -1426,6 +1434,10 @@ async def update_schedule(schedule_id: str, fields: dict[str, Any]) -> bool:
             raise ValueError(
                 "action_command is required and must not be empty for action_kind='command'"
             )
+        if "action_kind" in fields or "action_prompt" in fields:
+            # Only an edit to the kind or the prompt is checked, so a stored agent row without a
+            # prompt can still be disabled, renamed or removed.
+            _svc_validate_agent_prompt(effective["action_kind"], effective.get("action_prompt"))
         touches_trigger = "cron_expr" in fields or "trigger_type" in fields
         if touches_trigger and effective.get("trigger_type") == "cron":
             _svc_validate_cron_expr(effective.get("cron_expr"), required=True)

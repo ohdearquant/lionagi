@@ -131,6 +131,7 @@ class TestCreateScheduleInjectionRejection:
                 "cron_expr": "0 * * * *",
                 "action_kind": "agent",
                 "action_model": "claude-sonnet-4-6",
+                "action_prompt": "hello",
                 "action_extra_args": ["my-task"],
             }
             result = self._run(
@@ -536,6 +537,7 @@ class TestGithubRepoServiceValidation:
                         "trigger_type": "github_poll",
                         "action_kind": "agent",
                         "action_model": "sonnet",
+                        "action_prompt": "Review the new pull request.",
                         "github_repo": "owner/repo.name-x_1",
                     }
                 )
@@ -633,6 +635,7 @@ class TestGithubRepoServiceValidation:
                         "trigger_type": "github_poll",
                         "action_kind": "agent",
                         "action_model": "sonnet",
+                        "action_prompt": "Review the new pull request.",
                         "github_repo": "github/.github",
                     }
                 )
