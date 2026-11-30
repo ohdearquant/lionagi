@@ -6,6 +6,12 @@
  */
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  DefinitionHistory,
+  EditDefinitionActions,
+  PreviewVersionActions,
+} from "./DefinitionVersionControls";
+import { DefinitionUsage } from "./DefinitionUsage";
 import { useTranslations } from "use-intl";
 import {
   getDefinition,
@@ -22,13 +28,11 @@ import type {
   DefinitionVersionDetail,
   SkillDetail as SkillSummaryDetail,
 } from "@/lib/api";
-import { formatInvocationAge, useInvocationStats } from "@/lib/useInvocationStats";
+import { useInvocationStats } from "@/lib/useInvocationStats";
 import DrawerBackButton from "@/components/ui/DrawerBackButton";
 import DrawerHeader from "@/components/ui/DrawerHeader";
 import SectionLabel from "@/components/ui/SectionLabel";
 import Button from "@/components/ui/Button";
-import StatusPill from "@/components/ui/StatusPill";
-import { Link } from "@tanstack/react-router";
 
 const Markdown = lazy(() => import("@/components/ui/Markdown"));
 
@@ -42,7 +46,6 @@ interface SkillDetailProps {
 
 export function SkillDetail({ name, pluginName, onBack }: SkillDetailProps) {
   const t = useTranslations("library.drawer");
-  const tDaemon = useTranslations("daemon");
   const readOnly = pluginName != null;
 
   const [summary, setSummary] = useState<SkillSummaryDetail | null>(null);
@@ -61,12 +64,7 @@ export function SkillDetail({ name, pluginName, onBack }: SkillDetailProps) {
   const [previewVer, setPreviewVer] = useState<DefinitionVersionDetail | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const {
-    stats,
-    loading: statsLoading,
-    error: statsError,
-    retry,
-  } = useInvocationStats("skill", name);
+  const usage = useInvocationStats("skill", name);
 
   useEffect(() => {
     let alive = true;
@@ -226,42 +224,19 @@ export function SkillDetail({ name, pluginName, onBack }: SkillDetailProps) {
               {t("readOnly")}
             </span>
           ) : previewVer ? (
-            <>
-              <span className="text-[length:var(--t-xs)] text-content-muted">
-                v{previewVer.version}
-              </span>
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => void handleRestoreVersion(previewVer.version)}
-              >
-                {t("restore")}
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => setPreviewVer(null)}>
-                {t("back")}
-              </Button>
-            </>
+            <PreviewVersionActions
+              version={previewVer.version}
+              onRestore={handleRestoreVersion}
+              onBack={() => setPreviewVer(null)}
+            />
           ) : editing ? (
-            <>
-              <input
-                type="text"
-                value={commitMsg}
-                onChange={(e) => setCommitMsg(e.target.value)}
-                placeholder={t("commitPlaceholder")}
-                className="w-36 rounded border border-edge bg-surface-overlay px-2 py-1 font-ui text-[length:var(--t-xs)] text-content-primary"
-              />
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => void handleSave()}
-                disabled={saving}
-              >
-                {saving ? t("saving") : t("save")}
-              </Button>
-              <Button size="sm" variant="secondary" onClick={cancelEdit}>
-                {t("cancel")}
-              </Button>
-            </>
+            <EditDefinitionActions
+              commitMsg={commitMsg}
+              onMessage={setCommitMsg}
+              saving={saving}
+              onSave={handleSave}
+              onCancel={cancelEdit}
+            />
           ) : (
             <>
               {savedOk && (
@@ -329,93 +304,7 @@ export function SkillDetail({ name, pluginName, onBack }: SkillDetailProps) {
             </div>
           )}
 
-          <p className="text-[length:var(--t-sm)] text-content-muted">{t("usageCoverage")}</p>
-          {statsError ? (
-            <div
-              role="alert"
-              className="flex items-center gap-3 text-[length:var(--t-sm)] text-content-muted"
-            >
-              <span>{t("usageUnavailable")}</span>
-              <Button size="sm" onClick={retry}>
-                {tDaemon("retry")}
-              </Button>
-            </div>
-          ) : (
-            <>
-              {/* Stats strip */}
-              <div className="grid grid-cols-3 gap-px overflow-hidden rounded border border-edge bg-edge">
-                {[
-                  {
-                    label: t("invocations"),
-                    value: statsLoading ? "—" : stats?.total ? String(stats.total) : t("never"),
-                  },
-                  {
-                    label: t("successRate"),
-                    value: statsLoading
-                      ? "—"
-                      : stats?.successRate != null
-                        ? `${stats.successRate}%`
-                        : "—",
-                  },
-                  {
-                    label: t("lastUsed"),
-                    value: statsLoading
-                      ? "—"
-                      : stats?.lastUsedSec != null
-                        ? formatInvocationAge(stats.lastUsedSec)
-                        : stats?.total === 0
-                          ? t("never")
-                          : t("usageUnknown"),
-                  },
-                ].map(({ label, value }) => (
-                  <div key={label} className="flex flex-col gap-0.5 bg-surface-raised px-3 py-2">
-                    <SectionLabel>{label}</SectionLabel>
-                    <span className="font-data tabular-nums text-[length:var(--t-base)] text-content-primary">
-                      {value}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              {/* Recent invocations */}
-              <div>
-                <SectionLabel className="mb-1.5">{t("recentInvocations")}</SectionLabel>
-                {statsLoading ? (
-                  <p className="text-[length:var(--t-sm)] text-content-muted">{t("loading")}</p>
-                ) : !stats || stats.recent.length === 0 ? (
-                  <p className="text-[length:var(--t-sm)] text-content-muted">
-                    {t("noInvocations")}
-                  </p>
-                ) : (
-                  <div
-                    className="flex flex-col rounded border border-edge"
-                    style={{ borderRadius: 4 }}
-                  >
-                    {stats.recent.map((inv, i) => (
-                      <Link
-                        key={inv.id}
-                        to="/fleet"
-                        className="flex items-center gap-2 px-2.5 py-2 font-data text-[length:var(--t-sm)] text-content-primary hover:underline"
-                        style={{
-                          borderTop: i > 0 ? "1px solid var(--edge-hairline)" : undefined,
-                        }}
-                      >
-                        <StatusPill value={inv.status} kind="lifecycle" taxonomy="session" />
-                        <span className="min-w-0 flex-1 truncate">
-                          {inv.status === "failed" && inv.status_reason_summary
-                            ? inv.status_reason_summary
-                            : inv.skill}
-                        </span>
-                        <span className="shrink-0 tabular-nums text-[length:var(--t-xs)] text-content-muted">
-                          {formatInvocationAge(inv.updated_at)}
-                        </span>
-                      </Link>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </>
-          )}
+          <DefinitionUsage {...usage} />
 
           {/* Instructions */}
           <div>
@@ -450,42 +339,13 @@ export function SkillDetail({ name, pluginName, onBack }: SkillDetailProps) {
         </div>
       </div>
 
-      {/* Version history strip — omitted (not crashed) when the history
-          store is unreadable; def.content above still renders either way. */}
-      {!readOnly && !editing && def && def.versions && def.versions.length > 0 && (
-        <div className="shrink-0 overflow-x-auto border-t border-edge">
-          <div className="flex gap-0" style={{ minWidth: "max-content" }}>
-            {[...def.versions]
-              .sort((a, b) => b.version - a.version)
-              .slice(0, 8)
-              .map((v) => {
-                const isCurrent = v.version === def.version;
-                const isPreviewing = previewVer?.version === v.version;
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => void handleViewVersion(v)}
-                    className="flex flex-col gap-0.5 border-r border-edge px-3 py-2 text-left text-[length:var(--t-xs)]"
-                    style={{
-                      background: isPreviewing ? "var(--surface-overlay)" : "transparent",
-                      color: isCurrent ? "var(--accent)" : "var(--content-muted)",
-                    }}
-                  >
-                    <span className="font-data font-medium">
-                      v{v.version}
-                      {isCurrent ? " ●" : ""}
-                    </span>
-                    {v.message && (
-                      <span className="max-w-[80px] truncate" title={v.message}>
-                        {v.message}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-          </div>
-        </div>
+      {!readOnly && !editing && def && (
+        <DefinitionHistory
+          versions={def.versions}
+          current={def.version}
+          preview={previewVer?.version}
+          onView={handleViewVersion}
+        />
       )}
     </div>
   );
