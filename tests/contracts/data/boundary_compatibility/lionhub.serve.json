@@ -704,6 +704,14 @@
     "lionhub/src/lionhub/serve/daemon/services/control_consumers.py": [
       "session_has_control_consumer"
     ],
+    "lionhub/src/lionhub/serve/daemon/services/dispatch.py": [
+      "DispatchDetail",
+      "DispatchList",
+      "DispatchSummary",
+      "DispatchTransition",
+      "get_dispatch",
+      "list_dispatches"
+    ],
     "lionhub/src/lionhub/serve/daemon/services/engine_lookup.py": [
       "get_engine_def",
       "get_engine_def_by_name"

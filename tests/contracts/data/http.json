@@ -1,5 +1,5 @@
 {
-  "count": 152,
+  "count": 154,
   "routes": [
     {
       "ordinal": 0,
@@ -5799,6 +5799,83 @@
         "module": "lionhub.serve.daemon.services.launches",
         "qualname": "launch_result"
       }
+    },
+    {
+      "ordinal": 152,
+      "path": "/api/dispatch/",
+      "methods": [
+        "GET"
+      ],
+      "name": "list_dispatches",
+      "response_model": "lionhub.serve.daemon.services.dispatch.DispatchList",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchList"
+              }
+            }
+          }
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": null,
+      "tags": [
+        "dispatch"
+      ],
+      "summary": null,
+      "description": "List durable dispatch rows only. The reason filter matches the newest recorded transition.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionhub.serve.daemon.services.dispatch",
+        "qualname": "list_dispatches"
+      }
+    },
+    {
+      "ordinal": 153,
+      "path": "/api/dispatch/{id}",
+      "methods": [
+        "GET"
+      ],
+      "name": "get_dispatch",
+      "response_model": "lionhub.serve.daemon.services.dispatch.DispatchDetail",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchDetail"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Dispatch not found"
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": null,
+      "tags": [
+        "dispatch"
+      ],
+      "summary": null,
+      "description": "Read one durable dispatch row and its full transition history, newest first.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionhub.serve.daemon.services.dispatch",
+        "qualname": "get_dispatch"
+      }
     }
   ],
   "openapi": {
@@ -11069,9 +11146,113 @@
             "422": "@fixture/validation-error-response"
           }
         }
+      },
+      "/api/dispatch/": {
+        "get": {
+          "tags": [
+            "dispatch"
+          ],
+          "summary": "List Dispatches",
+          "description": "List durable dispatch rows only. The reason filter matches the newest recorded transition.",
+          "parameters": [
+            {
+              "name": "limit",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "integer",
+                "maximum": 500,
+                "minimum": 1,
+                "default": 50,
+                "title": "Limit"
+              }
+            },
+            {
+              "name": "reason",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Reason"
+              }
+            },
+            {
+              "name": "status",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Status"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/DispatchList"
+                  }
+                }
+              }
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        }
+      },
+      "/api/dispatch/{id}": {
+        "get": {
+          "tags": [
+            "dispatch"
+          ],
+          "summary": "Get Dispatch",
+          "description": "Read one durable dispatch row and its full transition history, newest first.",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Id"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/DispatchDetail"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Dispatch not found"
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        }
       }
     },
-    "path_count": 118,
+    "path_count": 120,
     "schemas": {
       "AcknowledgeEffectRequest": {
         "properties": {
@@ -13166,8 +13347,404 @@
           "source_status"
         ],
         "title": "_DispositionBody"
+      },
+      "DispatchDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "deliver_to": {
+            "type": "string",
+            "title": "Deliver To"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "current_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Reason"
+          },
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt"
+          },
+          "max_attempts": {
+            "type": "integer",
+            "title": "Max Attempts"
+          },
+          "next_attempt_at": {
+            "type": "number",
+            "title": "Next Attempt At"
+          },
+          "ack_required": {
+            "type": "boolean",
+            "title": "Ack Required"
+          },
+          "dedup_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dedup Key"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "schedule_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Run Id"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "created_at": {
+            "type": "number",
+            "title": "Created At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "transitions": {
+            "items": {
+              "$ref": "#/components/schemas/DispatchTransition"
+            },
+            "type": "array",
+            "title": "Transitions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "deliver_to",
+          "status",
+          "current_reason",
+          "attempt",
+          "max_attempts",
+          "next_attempt_at",
+          "ack_required",
+          "dedup_key",
+          "session_id",
+          "schedule_run_id",
+          "last_error",
+          "created_at",
+          "expires_at",
+          "updated_at",
+          "transitions"
+        ],
+        "title": "DispatchDetail"
+      },
+      "DispatchList": {
+        "properties": {
+          "dispatches": {
+            "items": {
+              "$ref": "#/components/schemas/DispatchSummary"
+            },
+            "type": "array",
+            "title": "Dispatches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dispatches"
+        ],
+        "title": "DispatchList"
+      },
+      "DispatchSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "deliver_to": {
+            "type": "string",
+            "title": "Deliver To"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "current_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Reason"
+          },
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt"
+          },
+          "max_attempts": {
+            "type": "integer",
+            "title": "Max Attempts"
+          },
+          "next_attempt_at": {
+            "type": "number",
+            "title": "Next Attempt At"
+          },
+          "ack_required": {
+            "type": "boolean",
+            "title": "Ack Required"
+          },
+          "dedup_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dedup Key"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "schedule_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Run Id"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "created_at": {
+            "type": "number",
+            "title": "Created At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "deliver_to",
+          "status",
+          "current_reason",
+          "attempt",
+          "max_attempts",
+          "next_attempt_at",
+          "ack_required",
+          "dedup_key",
+          "session_id",
+          "schedule_run_id",
+          "last_error",
+          "created_at",
+          "expires_at",
+          "updated_at"
+        ],
+        "title": "DispatchSummary"
+      },
+      "DispatchTransition": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "entity_type": {
+            "type": "string",
+            "title": "Entity Type"
+          },
+          "entity_id": {
+            "type": "string",
+            "title": "Entity Id"
+          },
+          "previous_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Status"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "reason_code": {
+            "type": "string",
+            "title": "Reason Code"
+          },
+          "reason_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Summary"
+          },
+          "evidence_refs": {
+            "title": "Evidence Refs"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "created_at": {
+            "type": "number",
+            "title": "Created At"
+          },
+          "metadata": {
+            "title": "Metadata"
+          },
+          "delivery_eligible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Eligible"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "entity_type",
+          "entity_id",
+          "previous_status",
+          "status",
+          "reason_code",
+          "reason_summary",
+          "evidence_refs",
+          "source",
+          "actor",
+          "created_at",
+          "metadata"
+        ],
+        "title": "DispatchTransition"
       }
     },
-    "schema_count": 37
+    "schema_count": 41
   }
 }
