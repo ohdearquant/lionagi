@@ -704,6 +704,35 @@ that doesn't count higher than the one already stored by the same page is
 discarded, since reports race and the loser of that race is the stale
 view.
 
+### Operator attachment storage
+
+The authenticated attachments POST accepts raw image bytes. Studio reads a
+bounded stream and obtains media type and dimensions from the PNG, JPEG,
+GIF or WebP header. The bytes are kept as received, including image metadata.
+JPEG height must be present before the first scan. An attachment GET returns
+the original bytes within its conversation with `nosniff` and `no-store`.
+
+Files live under `LIONAGI_HOME/operator-attachments` in private conversation
+directories. The same StateDB file records only metadata through Operator
+store version 3. The quota check and record insert share one write
+transaction. File creation precedes insertion and unlink follows row deletion.
+The sweep removes unclaimed rows and unreferenced files after 24 hours.
+
+Each setting below accepts a positive integer. The default total capacity
+allows ten conversations to use their full default byte allowance.
+
+| Setting | Default |
+|---|---:|
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_IMAGE_BYTES` | 3,750,000 bytes |
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_IMAGE_EDGE` | 8,000 pixels |
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_CONVERSATION_COUNT` | 50 images |
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_CONVERSATION_BYTES` | 100,000,000 bytes |
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_ROOT_BYTES` | 1,000,000,000 bytes |
+
+The total and conversation limits account for registered rows. A refused
+total-budget write reports `attachment_storage_full`. The independent file
+sweep handles temporary and final files left behind by interrupted writes.
+
 ## lionhub/src/lionhub/orchestration/schedule/declaration.py
 
 **`_resolve_path`** — Resolves a manifest-relative path to an absolute

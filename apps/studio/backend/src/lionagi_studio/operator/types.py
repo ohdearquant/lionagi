@@ -62,6 +62,16 @@ class CreateConversationRequest(WireModel):
     title: str | None = Field(default=None, max_length=512)
 
 
+class OperatorAttachment(WireModel):
+    id: str
+    sha256: str
+    bytes: int
+    media_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"]
+    width: int
+    height: int
+    created_at: str
+
+
 class UpdateConversationRequest(WireModel):
     """Partial update: only fields present in the request body are applied.
 

@@ -164,6 +164,23 @@ CREATE TABLE IF NOT EXISTS studio_operator_effects (
   acknowledged_at    REAL,
   rejection_code     TEXT
 );
+
+CREATE TABLE IF NOT EXISTS studio_operator_attachments (
+  id                TEXT PRIMARY KEY,
+  conversation_id   TEXT NOT NULL REFERENCES studio_operator_conversations(id),
+  sha256            TEXT NOT NULL,
+  byte_count        INTEGER NOT NULL CHECK(byte_count > 0),
+  media_type        TEXT NOT NULL,
+  width             INTEGER NOT NULL CHECK(width > 0),
+  height            INTEGER NOT NULL CHECK(height > 0),
+  created_at        REAL NOT NULL,
+  first_named_at    REAL,
+  relative_path     TEXT NOT NULL UNIQUE
+);
+CREATE INDEX IF NOT EXISTS idx_operator_attachments_conversation
+  ON studio_operator_attachments(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_operator_attachments_unclaimed
+  ON studio_operator_attachments(created_at) WHERE first_named_at IS NULL;
 """
 
 # Durable retention contract for streamed frames, enforced in append_frame so
@@ -176,8 +193,9 @@ MAX_TURN_PAYLOAD_BYTES = 8 * 1024 * 1024
 MAX_REPORTING_VIEWS_PER_CONVERSATION = 8
 TRUNCATION_FRAME_TYPE = "truncation"
 # Shape of the Operator's own tables, recorded in the store file's
-# ``PRAGMA user_version``. Version 2 added the decision principal columns.
-OPERATOR_STORE_VERSION = 2
+# ``PRAGMA user_version``. Version 3 adds attachment records; version 2
+# added the decision principal columns.
+OPERATOR_STORE_VERSION = 3
 
 # Returned by ``_append_frame_in_tx`` when the frame was folded into the turn's
 # truncation summary: a row was written, but there is no frame to return, which
@@ -208,6 +226,10 @@ class OperatorConflictError(OperatorStoreError):
 
 class OperatorValidationError(OperatorStoreError):
     code = "validation"
+
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.details = details or {}
 
 
 class OperatorStore:

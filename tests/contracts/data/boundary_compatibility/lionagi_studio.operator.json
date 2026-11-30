@@ -45,6 +45,10 @@
     "apps/studio/backend/src/lionagi_studio/operator/_common.py": [
       "wait_for_proposal"
     ],
+    "apps/studio/backend/src/lionagi_studio/operator/_image_upload.py": [
+      "StagedImage",
+      "stage_image"
+    ],
     "apps/studio/backend/src/lionagi_studio/operator/application_mcp.py": [
       "CurrentViewInput",
       "GetArtifactInput",
@@ -78,6 +82,9 @@
       "session_detail",
       "session_signals",
       "update_conversation"
+    ],
+    "apps/studio/backend/src/lionagi_studio/operator/attachments.py": [
+      "OperatorAttachments"
     ],
     "apps/studio/backend/src/lionagi_studio/operator/cancel_run.py": [
       "AmbiguousRunReferenceError",
@@ -173,6 +180,7 @@
       "CreateConversationRequest",
       "DecideProposalRequest",
       "ForkConversationRequest",
+      "OperatorAttachment",
       "OperatorContextSnapshot",
       "OperatorEngine",
       "OperatorEngineEvent",
