@@ -51,6 +51,15 @@ carries its original name in `legacy_target`. The nine root LNDL exports carry
 a `grandfathered` disposition with ADR-0136 Amendment 1 A3 as the basis.
 A Core destination without a manifest owner fails the check.
 
+Ten imports in `lionagi.service.connections.endpoint` carry the
+`accepted_core_seam` disposition under ADR-0136 Amendment 7 I2. They read
+the Core account request guards, routing errors and scope. The checker
+matches the endpoint method, target module, complete imported names and
+reviewed occurrence count. Line shifts preserve the match. A changed count
+leaves that group's findings unmarked. Every finding stays in the raw class
+totals. The summary also reports dispositions by name and the number of
+findings with neither a disposition nor a temporary exception.
+
 `tests/contracts/test_boundary_compatibility.py` records package declarations,
 public definitions, moved-module mappings, settings fields, direct environment
 lookups, extras and console-script wiring; the existing CLI surface tests
