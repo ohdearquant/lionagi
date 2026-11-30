@@ -955,23 +955,35 @@ version or implement the journal.
    rollout, acknowledgement, identity and recovery-report requirements remain Amendment 2's.
 
 7. **Required synthesis is the synthesis the run's own gate selects** (added 2026-11-29). Item 1's
-   "requested synthesis" means every synthesis pass an uninterrupted run would make. The gate is
-   `with_synthesis or n_spawned` with at least one worker result, where `n_spawned` counts restored
-   spawns as well as new ones (`lionhub/src/lionhub/serve/cli/orchestrate/flow.py::_run_flow_inner`).
-   A run with no `--with-synthesis` flag that spawned any operation therefore has required
-   synthesis. A pending spawned entry (item 2) counts toward `n_spawned`, because the
-   uninterrupted run would have run it. Withholding that synthesis interrupts the run, and resume
+   "requested synthesis" means every synthesis pass an uninterrupted run would make. A planned run
+   makes one when it has at least one worker result and either `--with-synthesis` was given or it
+   spawned any operation, where `n_spawned` counts restored spawns as well as new ones
+   (`lionhub/src/lionhub/serve/cli/orchestrate/flow.py::_run_flow_inner`). A run without the flag
+   that spawned an operation therefore has required synthesis once any worker has a result. A
+   pending spawned entry (item 2) counts toward `n_spawned`, because the uninterrupted run would
+   have run it. A run with no worker result has no required synthesis, whatever it spawned, so no
+   synthesis is withheld from it. Withholding required synthesis interrupts the run, and resume
    evaluates the same gate over the checkpointed results.
 
-8. **A deadline before the first plan exists** (added 2026-11-29). A planner call that is already
-   in flight at the deadline finishes, as any invoked assignment does. If it returns a valid plan,
-   the checkpoint records that plan with every assignment withheld (absent from `ops`, item 2), and
-   the run is interrupted and resumable. If the first planner call failed, or returned a plan that
-   would be retried, the retry is withheld and no plan exists. The run ends `timed_out` with
-   exit 124, and it reports that it left no resumable checkpoint. It writes no checkpoint that
-   claims a plan, and it does not record the withheld planner retry as pending intent: a planner
-   call is not an assignment, and resume never plans (D5). Running the task again starts a new run.
-   A planner failure that would not have been retried keeps its own failure outcome.
+8. **A deadline before the first plan exists** (added 2026-11-29). Planning makes one planner
+   call and, only when that call returns an empty assignment list, one retry
+   (`lionhub/src/lionhub/serve/cli/orchestrate/flow.py::_run_flow_inner`). Under item 1 a planner
+   call not yet invoked at the deadline is not made, and one already in flight finishes, as any
+   invoked assignment does. The last planner call that ran decides the outcome:
+   - It returned a non-empty assignment list. The checkpoint records that plan with every
+     assignment withheld (absent from `ops`, item 2), and the run is interrupted and resumable.
+   - It returned an empty list, or no planner call was made. No plan exists. The run ends
+     `timed_out` with exit 124 and reports that it left no resumable checkpoint. It writes no
+     checkpoint that claims a plan, and it does not record the withheld call as pending intent: a
+     planner call is not an assignment, and resume never plans (D5). Running the task again
+     starts a new run.
+   - It raised a plan-time error. The run keeps that error's own failure outcome, as it does
+     without a deadline.
+
+   Exit 124 alone does not say whether a run left a resumable checkpoint. A resume of a run from
+   the second case is refused with the existing `no_checkpoint` or `empty_checkpoint` reason,
+   whichever the run left (`lionhub/src/lionhub/serve/daemon/services/run_resume.py`), and starts
+   nothing.
 
 9. **Written graphs (Amendment 4, checkpoint version 4)** (added 2026-11-29). Item 1 applies: the
    deadline closes admission to every node not yet invoked, invoked nodes finish, persistence
@@ -979,10 +991,13 @@ version or implement the journal.
    outcome, after the graph digest check of Amendment 4 G4. Items 2 to 5 do not arise, because a
    written graph has no planner, no spawned operations and no splice. A version 4 writer never
    writes `plan[].node_id`, a pending spawned entry or `escalated_from`, and a version 4 reader
-   refuses a checkpoint that carries any of them. Item 7 does not apply, because a written graph
-   makes no synthesis call.
+   refuses a checkpoint that carries any of them. Item 7 does not apply: the synthesis gate in
+   `_run_flow_inner` requires a planned run, so a written graph makes no synthesis call even when
+   `--with-synthesis` is given.
 
-Authority: implementation of items 1 to 9 waits for this amendment's acceptance.
+Authority: implementation of items 1 to 9 waits for this amendment's acceptance. Item 9 also
+waits for Amendment 4's: until it is accepted no version 4 checkpoint is written, and item 9
+constrains only the change that writes one.
 
 Binaries released before the single-file version guard used plain `json.loads` and ignored
 `version`. A base-only read by those binaries omits pending records stored only in the journal.
