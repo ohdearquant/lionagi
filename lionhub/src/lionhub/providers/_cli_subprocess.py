@@ -1477,6 +1477,7 @@ async def ndjson_from_cli(
     secret_values: Iterable[str] = (),
     on_clean_exit: Callable[[str, str | None], None] | None = None,
     _prepare_argv: Callable[[dict[str, str]], list[str]] | None = None,
+    _stdout_chunk: Callable[[bytes], None] | None = None,
 ) -> AsyncIterator[dict]:
     """Yield dicts from an NDJSON-emitting CLI subprocess; tail_repair handles
     malformed final chunks. ``stdin_data`` overrides ``stdin`` and is written
@@ -1500,7 +1501,8 @@ async def ndjson_from_cli(
     exited with status 0 and its output is read, with the child's stderr, credentials removed as
     for any message here, and a note saying why that stderr may be incomplete (``None`` when it was
     read to its end); waiting for the stderr reader takes at most two seconds. See
-    docs/internals/providers.md#cli-subprocess-lifecycle.
+    docs/internals/providers.md#cli-subprocess-lifecycle. An internal plain-text consumer can
+    accept stdout chunks directly and requires EOF, including after the child exits.
     """
     # An agent lionagi started cannot start another through lionagi, by its shell or by an
     # MCP server it was given; refused here, before any slot is waited for.
@@ -1920,6 +1922,8 @@ async def ndjson_from_cli(
             try:
                 return await asyncio.wait_for(read_task, _POST_EXIT_DRAIN_GRACE)
             except TimeoutError:
+                if _stdout_chunk is not None:
+                    raise RuntimeError("CLI stdout did not reach EOF") from None
                 log.warning(
                     "CLI child (pid %s) exited but stdout stayed open — orphaned "
                     "descendants hold the pipe; ending the stream after %.0fs grace",
@@ -1941,6 +1945,11 @@ async def ndjson_from_cli(
             chunk = await _read_next()
             if not chunk:
                 break
+
+            if _stdout_chunk is not None:
+                produced_output = True
+                _stdout_chunk(chunk)
+                continue
 
             buffer += decoder.decode(chunk)
 

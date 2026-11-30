@@ -143,6 +143,7 @@ TOP_LEVEL_COMMANDS = [
     "o",
     "orchestrate",
     "plugin",
+    "profile",
     "remote",
     "runs",
     "schedule",

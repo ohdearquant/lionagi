@@ -14,6 +14,7 @@
     "mirror",
     "monitor",
     "dispatch",
+    "profile",
     "doctor",
     "stats",
     "plugin",
@@ -24,7 +25,7 @@
     "lifecycle",
     "mcp"
   ],
-  "registry_count": 23,
+  "registry_count": 24,
   "name_map": {
     "agent": "agent",
     "casts": "casts",
@@ -50,9 +51,10 @@
     "state": "state",
     "stats": "stats",
     "studio": "studio",
-    "team": "team"
+    "team": "team",
+    "profile": "profile"
   },
-  "name_map_count": 25,
+  "name_map_count": 26,
   "top_level": [
     {
       "name": "orchestrate",
@@ -126,6 +128,11 @@
     {
       "name": "dispatch",
       "help": "Inspect and acknowledge durable dispatch_outbox rows.",
+      "aliases": []
+    },
+    {
+      "name": "profile",
+      "help": "Inspect agent profiles and their resolved models.",
       "aliases": []
     },
     {
@@ -1542,7 +1549,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "engine": {
@@ -1759,7 +1767,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "team": {
@@ -2025,7 +2034,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "studio": {
@@ -2284,7 +2294,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "schedule": {
@@ -3464,7 +3475,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "invoke": {
@@ -3655,7 +3667,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "kill": {
@@ -3787,7 +3800,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "mirror": {
@@ -3910,7 +3924,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "monitor": {
@@ -4214,7 +4229,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "dispatch": {
@@ -4407,7 +4423,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "doctor": {
@@ -4471,7 +4488,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "stats": {
@@ -4565,7 +4583,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "plugin": {
@@ -4705,7 +4724,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "hooks": {
@@ -4853,7 +4873,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "lionagi-dir": {
@@ -4959,7 +4980,8 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "handshake": {
@@ -5012,7 +5034,8 @@
         },
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "runs": {
@@ -5076,7 +5099,8 @@
           "subparsers": {}
         },
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "lifecycle": {
@@ -5138,7 +5162,8 @@
           ],
           "subparsers": {}
         },
-        "mcp": "@fixture/mcp-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub",
+        "profile": "@fixture/profile-parser-stub"
       }
     },
     "mcp": {
@@ -5188,6 +5213,53 @@
                 "serve"
               ],
               "help": "What to do: 'serve' (the default and only value) runs the server on stdin/stdout until the client disconnects."
+            }
+          ],
+          "subparsers": {}
+        },
+        "profile": "@fixture/profile-parser-stub"
+      }
+    },
+    "profile": {
+      "prog": "li profile",
+      "actions": [
+        "@fixture/help-option",
+        {
+          "option_strings": [],
+          "dest": "profile_command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "show"
+          ],
+          "help": null
+        }
+      ],
+      "subparsers": {
+        "show": {
+          "prog": "li profile show",
+          "actions": [
+            "@fixture/help-option",
+            {
+              "option_strings": [],
+              "dest": "name",
+              "required": true,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Agent profile name."
+            },
+            {
+              "option_strings": [
+                "--check-availability"
+              ],
+              "dest": "check_availability",
+              "required": false,
+              "nargs": 0,
+              "default": false,
+              "choices": null,
+              "help": "Ask the signed-in Antigravity CLI whether its account lists the resolved model."
             }
           ],
           "subparsers": {}

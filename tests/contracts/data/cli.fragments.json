@@ -219,6 +219,7 @@
       "o",
       "orchestrate",
       "plugin",
+      "profile",
       "remote",
       "runs",
       "schedule",
@@ -228,5 +229,12 @@
       "team"
     ],
     "help": null
+  },
+  "profile-parser-stub": {
+    "prog": "li profile",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
   }
 }
