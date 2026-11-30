@@ -4,12 +4,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from contextlib import suppress
 from typing import Any, Literal
 
-from fastapi import HTTPException, Query, Request
+from fastapi import HTTPException, Query, Request, Response
 
+from lionagi import _paths
 from lionagi.ln.concurrency import current_time, sleep
 from lionhub.serve.daemon.launch_access import (
     DECISION_TOKEN_HEADER,
@@ -18,6 +21,7 @@ from lionhub.serve.daemon.launch_access import (
 )
 from lionhub.serve.daemon.services._sse import sse_response
 
+from ..operator.attachments import OperatorAttachments
 from ..operator.coordinator import get_operator_coordinator
 from ..operator.store import (
     OperatorConflictError,
@@ -31,6 +35,7 @@ from ..operator.types import (
     CreateConversationRequest,
     DecideProposalRequest,
     ForkConversationRequest,
+    OperatorAttachment,
     OperatorTurnRequest,
     OperatorViewReport,
     UpdateConversationRequest,
@@ -40,6 +45,8 @@ from ..registry import studio_route
 # The name it logged under before the move, kept through 1.x so a handler on
 # lionagi.studio still receives it.
 _log = logging.getLogger("lionagi.studio.services.operator")
+_ATTACHMENT_SWEEP_INTERVAL_SECONDS = 300
+_attachment_sweep_task: asyncio.Task[None] | None = None
 
 
 def _http_error(exc: OperatorStoreError) -> HTTPException:
@@ -64,6 +71,21 @@ def _http_error(exc: OperatorStoreError) -> HTTPException:
     return HTTPException(status_code=status, detail=detail)
 
 
+def _attachments() -> OperatorAttachments:
+    return OperatorAttachments(
+        get_operator_coordinator().store, _paths.LIONAGI_HOME / "operator-attachments"
+    )
+
+
+async def _sweep_attachments() -> None:
+    while True:
+        try:
+            await _attachments().sweep()
+        except Exception:  # noqa: BLE001 -- a failed sweep does not stop the daemon or the next sweep
+            _log.warning("Could not complete the Operator attachment sweep.")
+        await sleep(_ATTACHMENT_SWEEP_INTERVAL_SECONDS)
+
+
 async def operator_startup() -> list[str]:
     """Recover Operator turns interrupted by a previous daemon exit.
 
@@ -85,10 +107,20 @@ async def operator_startup() -> list[str]:
             exc,
         )
         return []
-    return await get_operator_coordinator().startup()
+    recovered = await get_operator_coordinator().startup()
+    global _attachment_sweep_task
+    if _attachment_sweep_task is None or _attachment_sweep_task.done():
+        _attachment_sweep_task = asyncio.create_task(_sweep_attachments())
+    return recovered
 
 
 async def operator_shutdown() -> None:
+    global _attachment_sweep_task
+    task, _attachment_sweep_task = _attachment_sweep_task, None
+    if task is not None:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
     await get_operator_coordinator().shutdown()
 
 
@@ -420,3 +452,61 @@ async def acknowledge_operator_effect(
         )
     except OperatorStoreError as exc:
         raise _http_error(exc) from exc
+
+
+@studio_route(
+    "/operator/conversations/{conversation_id}/attachments",
+    method="POST",
+    area="operator",
+    status_code=201,
+    response_model=OperatorAttachment,
+)
+async def upload_operator_attachment(conversation_id: str, request: Request) -> OperatorAttachment:
+    """Store image bytes uploaded directly as the request body."""
+    try:
+        return await _attachments().upload(conversation_id, request.stream())
+    except OperatorStoreError as exc:
+        raise _http_error(exc) from exc
+
+
+@studio_route(
+    "/operator/conversations/{conversation_id}/attachments/{attachment_id}",
+    method="GET",
+    area="operator",
+    response_class=Response,
+    responses={
+        200: {
+            "content": {
+                "image/png": {"schema": {"type": "string", "format": "binary"}},
+                "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
+                "image/gif": {"schema": {"type": "string", "format": "binary"}},
+                "image/webp": {"schema": {"type": "string", "format": "binary"}},
+            }
+        }
+    },
+)
+async def get_operator_attachment(conversation_id: str, attachment_id: str) -> Response:
+    try:
+        media_type, data = await _attachments().read(conversation_id, attachment_id)
+    except OperatorStoreError as exc:
+        raise _http_error(exc) from exc
+    return Response(
+        data,
+        media_type=media_type,
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
+    )
+
+
+@studio_route(
+    "/operator/conversations/{conversation_id}/attachments/{attachment_id}",
+    method="DELETE",
+    area="operator",
+    status_code=204,
+    response_class=Response,
+)
+async def delete_operator_attachment(conversation_id: str, attachment_id: str) -> Response:
+    try:
+        await _attachments().delete(conversation_id, attachment_id)
+    except OperatorStoreError as exc:
+        raise _http_error(exc) from exc
+    return Response(status_code=204)

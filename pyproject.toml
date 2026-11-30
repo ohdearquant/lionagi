@@ -286,6 +286,7 @@ packages = ["lionagi", "lionhub/src/lionhub", "apps/studio/backend/src/lionagi_s
 artifacts = [
     "lionagi/py.typed",
     "lionhub/src/lionhub/py.typed",
+    "lionhub/src/lionhub/state/schema.sql",
     "lionhub/src/lionhub/agent/casts/packs/*.yaml",
     "apps/studio/backend/src/lionagi_studio/py.typed",
     "apps/studio/backend/src/lionagi_studio/compatibility.json",

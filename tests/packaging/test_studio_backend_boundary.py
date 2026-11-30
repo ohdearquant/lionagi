@@ -263,6 +263,8 @@ def _installed_arm() -> tuple[Path, Path] | None:
 def _wheel_record(wheel: Path) -> dict[str, str]:
     """Each package file the wheel's RECORD lists, with its digest."""
     with zipfile.ZipFile(wheel) as archive:
+        schema = "lionhub/state/schema.sql"
+        assert archive.read(schema) == (ROOT / "lionhub/src" / schema).read_bytes()
         prefix = "lionagi_studio/builtin_playbooks/"
         templates = {
             name.removeprefix(prefix): archive.read(name)
