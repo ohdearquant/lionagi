@@ -84,8 +84,11 @@ Decision:
   - gemini-cli: refused. lionagi passes the CLI no tool switch
     (`lionhub/src/lionhub/providers/google/gemini_code.py`, `GeminiCodeRequest._cmd_args`) and has
     no stand-in for its service, so nothing on the host can show which tools it offers its model.
-    The Antigravity CLI 1.5.19 also keeps its sign-in in the macOS keychain, which the child
-    sandbox denies, so under the sandbox it cannot sign in.
+    The Antigravity CLI 1.5.19 also keeps its sign-in in the macOS keychain. The child sandbox
+    denies the keychain service unless the global setting `child_sandbox.agy_keychain` is true
+    (`lionhub/src/lionhub/agent/child_sandbox.py::agy_keychain_allowed`), and that setting opens
+    it to the agy policy alone. Turning it on lets a confined agy sign in; it does not lift this
+    refusal, which rests on the missing tool record.
 
   Open: under these rules a caller whose leg profile runs on codex or gemini-cli can launch no leg
   at all, since none runs on the caller's machine either. That narrows the usual verbs for those
