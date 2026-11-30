@@ -57,8 +57,7 @@ Studio's backend serves shows over `/api/shows` — list, detail, import and an 
 and that is the interface to use.
 
 **There is no dedicated Studio page for shows.** The retired `/shows` route redirects to
-Fleet, and while a `PlayDag` component exists in the source tree nothing imports it, so there
-is no show dependency graph to watch in the UI. The `_show.md` file and the per-play
+Fleet, which has no show dependency graph. The `_show.md` file and the per-play
 `_meta.json` and `_verdict.json` are the readable state, and `job.status`, `job.output` and
 `job.wait` are how you follow a play that is running.
 
