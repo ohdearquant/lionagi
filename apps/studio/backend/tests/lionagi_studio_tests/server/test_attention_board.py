@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 from fastapi import HTTPException
-from lionhub_tests.orchestration._test_support_state_store import _configure
+from lionhub_tests.orchestration._test_support_state_store import _configure, _seed
 
 from lionagi.ln.concurrency import Event, create_task_group
 from lionagi_studio.app import create_app
@@ -105,6 +105,21 @@ async def test_board_and_existing_read_routes_agree_on_an_absent_store_and_disk_
     assert not db_path.exists()
 
 
+async def test_board_reads_a_present_store_through_the_real_readers(tmp_path, monkeypatch):
+    db_path = tmp_path / "state.db"
+    _configure(monkeypatch, default=db_path, url=None)
+    monkeypatch.setattr(shows, "SHOWS_ROOT", tmp_path / "shows")
+    [run_id] = await _seed(db_path, "attention-real-readers")
+    async with _client() as client:
+        board = await _board(client, include_board="true")
+    assert {name: s["state"] for name, s in board["sources"].items()} == {
+        name: "fresh" for name in ("runs", "invocations", *_OPTIONAL)
+    }
+    assert [row["id"] for row in board["runs"]] == [run_id]
+    assert board["invocations"] == [] and board["unacknowledged_count"] == 0
+    assert board["system_empty"] is False
+
+
 @pytest.mark.parametrize(
     ("name", "failure", "error_class"),
     [
@@ -140,7 +155,8 @@ async def test_optional_sample_is_independent_and_local_to_the_app(
             if key != name
         )
         assert stale["active"] == fresh["active"] and stale["discharged"] == fresh["discharged"]
-        assert stale["unacknowledged_count"] == fresh["unacknowledged_count"] == 2
+        assert fresh["unacknowledged_count"] == 2
+        assert stale["unacknowledged_count"] is None and not stale["system_empty"]
 
         cold = await _board(second)
         assert cold["sources"][name] == {
@@ -181,7 +197,7 @@ async def test_stale_disposition_reopens_at_its_recorded_fractional_expiry(reade
         clock.return_value = 105.5
         expired = await _board(client)
         assert expired["now"] == 105.5 and expired["sources"]["dispositions"]["state"] == "stale"
-        assert expired["discharged"] == [] and expired["unacknowledged_count"] == 1
+        assert expired["discharged"] == [] and expired["unacknowledged_count"] is None
         [item] = expired["active"]
         assert item["id"] == "run:held" and "disposition" not in item
 
@@ -223,13 +239,42 @@ async def test_stale_hold_uses_the_sample_known_at_its_response_clock(readers, c
     assert [row["id"] for row in before_expiry["discharged"]] == ["run:r"]
 
 
-async def test_empty_sample_survives_schedule_degradation_and_streak_can_recur(readers, clock):
+@pytest.mark.parametrize("name", _OPTIONAL)
+async def test_stale_source_leaves_an_empty_sample_unknown(name, readers, clock):
+    async with _client() as client:
+        good = await _board(client)
+        assert good["system_empty"] and good["unacknowledged_count"] == 0
+        readers[name].side_effect = OSError()
+        stale = await _board(client)
+    assert stale["sources"][name] == {
+        "state": "stale",
+        "sampled_at": 100.25,
+        "error_class": "unavailable",
+        "truncated": False,
+    }
+    assert stale["unacknowledged_count"] is None
+    assert stale["system_empty"] is False
+
+
+async def test_stale_hold_stays_projected_but_leaves_the_count_unknown(readers, clock):
+    readers["runs"].return_value = [{"id": "r", "status": "failed", "ended_at": 100}]
+    readers["dispositions"].return_value = {"run:r": _hold("run:r")}
+    async with _client() as client:
+        good = await _board(client)
+        assert good["unacknowledged_count"] == 0
+        readers["dispositions"].side_effect = RuntimeError()
+        stale = await _board(client)
+    assert stale["sources"]["dispositions"]["state"] == "stale"
+    assert stale["discharged"] == good["discharged"] and stale["active"] == []
+    assert stale["unacknowledged_count"] is None and stale["system_empty"] is False
+
+
+async def test_schedule_streak_can_recur_after_a_stale_sample(readers, clock):
     async with _client() as client:
         assert (await _board(client))["system_empty"]
         readers["schedules"].side_effect = OSError()
         stale = await _board(client)
         assert stale["sources"]["schedules"]["state"] == "stale"
-        assert stale["system_empty"] and stale["unacknowledged_count"] == 0
         readers["schedules"].side_effect = None
         for failures, expected in ((3, ["sched:1"]), (0, []), (3, ["sched:1"])):
             readers["schedules"].return_value = [_schedule(1, failures)]
