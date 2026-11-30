@@ -27,6 +27,7 @@ from lionagi._errors import (
     FailedRoundError,
     InputTokenCapError,
     RequireHooksRefusedError,
+    _EmptyMcpArgvError,
     _find_cause,
 )
 from lionagi._errors import TimeoutError as LionTimeoutError
@@ -3920,12 +3921,14 @@ async def _run_agent(
         except BaseException as exc:
             _terminal_status = classify_exception(exc)
             _terminal_exc = exc
+            if agent_name and (empty_refusal := _find_cause(exc, _EmptyMcpArgvError)) is not None:
+                _terminal_exc = _EmptyMcpArgvError(f"agent profile {agent_name!r}: {empty_refusal}")
             from lionhub.serve.mcp._terminal_cause import write_terminal_cause
 
             # Before the re-raise: this is the last point that still holds the
             # exception object, and the hook that records the run's end runs in a
             # different process where only its own class name would survive.
-            write_terminal_cause(exc)
+            write_terminal_cause(_terminal_exc)
             # Nothing after this try block runs, so the teardown below is this
             # run's last chance to notify. Every other path falls through to the
             # tail, where the status is still being decided.
@@ -3935,8 +3938,10 @@ async def _run_agent(
                 # rendered once by run_agent, after the run has recorded their cause.
                 refusal = _admission_refusal(exc)
                 if refusal is not None or _find_cause(exc, ProviderError) is None:
-                    shown = refusal or exc
+                    shown = refusal or _terminal_exc
                     log_error(f"{type(shown).__name__}: {shown}")
+            if _terminal_exc is not exc:
+                raise _terminal_exc from exc
             raise
         finally:
             # See docs/internals/cli.md for why an about-to-auto-resume leg must

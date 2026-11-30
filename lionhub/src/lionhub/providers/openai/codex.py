@@ -38,6 +38,7 @@ from lionagi._errors import (
     ConfigurationError,
     ContainmentRefusedError,
     RequireHooksRefusedError,
+    _EmptyMcpArgvError,
     _ExclusiveMcpSelectionError,
 )
 from lionagi._provider_errors import classify_provider_error
@@ -58,7 +59,6 @@ from lionhub.providers._cli_subprocess import (
     Redacted,
     _resolve_cli_path,
     build_declarative_cli_args,
-    declarative_cli_flags,
     discover_cli,
     env_as_the_spawn_encodes_it,
     make_cli_flag,
@@ -409,20 +409,27 @@ CODEX_MAX_TURN_INPUT_CHARS = 1_048_576
 _refuse_oversized_argument = functools.partial(refuse_oversized_argument, cli="Codex CLI")
 
 
-def _refuse_oversized_command(cmd: list[str]) -> None:
-    flags = declarative_cli_flags(CodexCodeRequest) | {
-        "--json",
-        "--add-dir",
-        "--sandbox",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "-s",
-        "--enable",
-        "--disable",
-        "-i",
-        "-C",
-        "-c",
+@functools.cache
+def _argv_option_arities() -> dict[str, int]:
+    """The options emitted by the Codex renderer and the number of operands each takes."""
+    arities = {
+        "--json": 0,
+        "--dangerously-bypass-approvals-and-sandbox": 0,
+        "--sandbox": 1,
+        "-s": 1,
+        "-i": 1,
+        "-C": 1,
+        "-c": 1,
     }
-    refuse_oversized_command(cmd, "Codex CLI", known_flags=flags)
+    for field in CodexCodeRequest.model_fields.values():
+        extra = field.json_schema_extra
+        if isinstance(extra, dict) and "cli_flag" in extra:
+            arities[extra["cli_flag"]] = 0 if extra["cli_kind"] == "bool" else 1
+    return arities
+
+
+def _refuse_oversized_command(cmd: list[str]) -> None:
+    refuse_oversized_command(cmd, "Codex CLI", known_flags=frozenset(_argv_option_arities()))
 
 
 _refuse_text_strict_utf8_cannot_encode = functools.partial(
@@ -3400,10 +3407,91 @@ def _exclusive_check(fn, *args, **kwargs):
         raise _ExclusiveMcpSelectionError(str(exc)) from exc
 
 
+def _final_argv_keeps_mcp_empty(
+    cmd: list[str], child_env: dict[str, str], cwd: Path, excluded: set[str] | None
+) -> bool:
+    """Recognize the rendered native switch or a complete, explicit set of server disables."""
+    if cmd[1:2] != ["exec"] or cmd[-2:] != ["--", "-"]:
+        return False
+    operands = iter(cmd[2:-2])
+    arities = _argv_option_arities()
+    ignore_user_config = False
+    profile = None
+    overrides = []
+    for option in operands:
+        if option not in arities:
+            return False
+        if arities[option]:
+            value = next(operands, None)
+            if value is None:
+                return False
+            if option == "-c":
+                overrides.append(value)
+            elif option == "-p":
+                profile = value
+        elif option == "--ignore-user-config":
+            ignore_user_config = True
+    # The native switch ignores the config file. Command-line overrides still apply.
+    disabled = set()
+    for entry in overrides:
+        if ignore_user_config and entry == "mcp_servers={}":
+            continue
+        key, _, value = entry.partition("=")
+        raw_root = key.strip(_TRIMMED).split(".", 1)[0]
+        if (
+            ignore_user_config
+            and raw_root != "mcp_servers"
+            and _TOML_BARE_KEY_RE.fullmatch(raw_root)
+        ):
+            continue
+        try:
+            parts = _override_key_path(key, "a rendered override")
+        except ValueError:
+            if not ignore_user_config:
+                return False
+            # Codex also accepts non-TOML dotted paths. Read the first component alone
+            # so an unrelated path stays unrelated even if later components are opaque.
+            try:
+                parts = _override_key_path(raw_root, "a rendered override root")
+            except ValueError:
+                parts = [raw_root]
+        if not ignore_user_config and parts[0] == "profile":
+            return False
+        if parts[0] == "mcp_servers" or raw_root == "mcp_servers":
+            if (
+                len(parts) != 3
+                or parts[2] != "enabled"
+                or value != "false"
+                or key != f"mcp_servers.{parts[1]}.enabled"
+            ):
+                return False
+            disabled.add(parts[1])
+    if ignore_user_config:
+        return True
+    if not disabled:
+        return False
+    try:
+        config = _read_codex_config(codex_home_for_env(child_env) / "config.toml")
+        user_servers = config.get("mcp_servers") if config is not None else None
+        if (
+            not isinstance(user_servers, dict)
+            or not user_servers
+            or not user_servers.keys() <= disabled
+        ):
+            return False
+        if excluded is None:
+            refuse_unsafe_exclusive_profile(cwd, child_env, set(), profile)
+            excluded = project_mcp_server_names(cwd, child_env, set(), include_user=True)
+    except (OSError, ValueError):
+        return False
+    return bool(excluded) and excluded <= disabled
+
+
 def _exclusive_cmd_args(
     request: CodexCodeRequest, plain: _PlainRequest, cwd: Path, child_env: dict[str, str]
 ) -> list[str]:
     """Check the final child environment and render argv immediately before spawn."""
+    projected_exclusions = None
     plain = replace(plain, env=child_env)
     if plain.exclusive_mcp_names is not None:
         selected = set(plain.exclusive_mcp_names)
@@ -3478,7 +3566,7 @@ def _exclusive_cmd_args(
             set(plain.exclusive_mcp_names),
             selected_profile,
         )
-        project_names = _exclusive_check(
+        projected_exclusions = _exclusive_check(
             project_mcp_server_names,
             cwd,
             child_env,
@@ -3490,7 +3578,7 @@ def _exclusive_cmd_args(
         plain = replace(
             plain,
             overrides=[
-                *((f"mcp_servers.{name}.enabled", False) for name in sorted(project_names)),
+                *((f"mcp_servers.{name}.enabled", False) for name in sorted(projected_exclusions)),
                 *plain.overrides,
             ],
         )
@@ -3524,6 +3612,12 @@ def _exclusive_cmd_args(
     # Under the permission profile ``_cmd_args`` runs the launch gate against ``child_env``.
     cmd = [CODEX_CLI, *request._cmd_args(plain, cwd, child_env)]
     _refuse_oversized_command(cmd)
+    if plain.exclusive_mcp_names == [] and not _final_argv_keeps_mcp_empty(
+        cmd, child_env, cwd, projected_exclusions
+    ):
+        raise _EmptyMcpArgvError(
+            "The final Codex command cannot establish the empty MCP server set."
+        )
     return cmd
 
 
