@@ -488,7 +488,7 @@ The target Python contract is:
 ```python
 OperatorFrameType = Literal[
     "text", "tool_call", "tool_result", "ui_command", "proposal",
-    "confirmation", "error", "done"
+    "confirmation", "error", "truncation", "done"
 ]
 
 class OperatorFrame(BaseModel):
@@ -499,7 +499,7 @@ class OperatorFrame(BaseModel):
     sequence: int = Field(ge=1)
     type: OperatorFrameType
     payload: TextPayload | ToolCallPayload | ToolResultPayload | UiCommandPayload | \
-             ProposalPayload | ConfirmationPayload | ErrorPayload | DonePayload
+             ProposalPayload | ConfirmationPayload | ErrorPayload | TruncationPayload | DonePayload
     created_at: float
 ```
 
@@ -513,7 +513,7 @@ export interface OperatorFrame<T extends OperatorPayload = OperatorPayload> {
   sequence: number;
   type:
     | "text" | "tool_call" | "tool_result" | "ui_command"
-    | "proposal" | "confirmation" | "error" | "done";
+    | "proposal" | "confirmation" | "error" | "truncation" | "done";
   payload: T;
   createdAt: number;
 }
@@ -522,19 +522,45 @@ export interface OperatorFrame<T extends OperatorPayload = OperatorPayload> {
 The payload discriminants are exact:
 
 ```typescript
-type TextPayload = { content: string; format: "plain" | "markdown" };
+type TextPayload = {
+  content: string; format: "plain" | "markdown"; truncation?: PayloadTruncation;
+};
 type ToolCallPayload = {
   callId: string; tool: string; arguments: Record<string, unknown>; mode: "read" | "draft";
+  truncation?: PayloadTruncation;
 };
 type ToolResultPayload = {
   callId: string; ok: boolean; result?: unknown; error?: ProtocolError;
+  truncation?: PayloadTruncation;
 };
 type UiCommandPayload = { effect: UiEffect };
-type ProposalPayload = { proposal: CommandProposal };
+type ProposalPayload = { proposal: CommandProposal; truncation?: PayloadTruncation };
 type ConfirmationPayload = {
   proposalId: string; state: "required" | "confirmed" | "expired" | "executed";
+  truncation?: PayloadTruncation;
 };
-type ErrorPayload = { error: ProtocolError };
+type ErrorPayload = { error: ProtocolError; truncation?: PayloadTruncation };
+type PayloadTruncation = {
+  reason: "frame_payload_bytes";
+  limitBytes: number;
+  originalBytes: number;
+  storedBytes: number;
+  elidedFieldCount?: number;
+  elidedFields?: string[];
+};
+type TruncationPayload = {
+  reason: "frames_per_turn" | "turn_payload_bytes";
+  final: boolean;
+  limits: {
+    maxFramesPerTurn: number; maxTurnPayloadBytes: number; maxFramePayloadBytes: number;
+  };
+  elidedFrames: number;
+  elidedBytes: number;
+  elidedFrameTypes: Record<string, number>;
+  firstElidedAt: number;
+  lastElidedAt: number;
+  message: string;
+};
 type DonePayload = {
   outcome: "completed" | "failed" | "cancelled";
   lastSequence: number;
@@ -544,6 +570,13 @@ type DonePayload = {
 Exact frame semantics:
 
 - A frame is inserted durably before it is yielded to any stream.
+- A frame is immutable once written: no path changes a stored frame's type, payload, or
+  sequence. A later fact about a turn is a new frame with the next sequence.
+- `truncation` frames are written only by the D7 retention rule.
+- A payload that D7's per-frame limit shortened carries `truncation: PayloadTruncation`,
+  naming the limit and the original size. Its long strings are cut; when its structure alone
+  is over the limit, the stored payload holds only that field, and `elidedFields` names up
+  to 32 of the dropped fields. A client shows such a frame's content as shortened.
 - Stream delivery is ordered by `sequence`; reconnect may redeliver a frame after the
   client's cursor. Clients deduplicate by `(conversationId, sequence)`.
 - Every accepted request ends in exactly one durable `done` frame, including cancellation,
@@ -782,6 +815,31 @@ Conversation replay and model context are separate:
 - Context compilation records the included sequence range and hash in the turn's
   `context_json`, making a model answer traceable to its snapshot.
 
+Retention and replay of a turn's frames:
+
+- Each turn retains at most 2,000 frames and 8 MiB of serialized payload, and each frame at
+  most 64 KiB of payload. These are Studio defaults, not provider limits.
+- A payload over the per-frame limit is stored shortened, as D2's `truncation` field
+  describes.
+- The first frame a turn cannot retain under its frame or byte limit is not stored and
+  takes no sequence; a `truncation` frame with `final: false` is stored in its place, naming
+  the limit reached, and its counts cover that one frame. Later refused frames are counted
+  and not stored. When such a turn ends, a second `truncation` frame with `final: true`
+  carries the turn's totals and is written immediately before `done`.
+- A turn's `truncation`, `error`, and `done` frames are always stored and do not count
+  against the limits, so a turn past its limit that then fails still ends with its typed
+  error and `done`.
+- When the limits refuse a `proposal` or `ui_command` frame, no proposal or effect row is
+  created and the tool call returns an error result to the model, so no pending row exists
+  that no client can see.
+- The stream cursor is D6's `after_sequence` query parameter: the stream sends every
+  retained frame whose sequence is greater than it, in sequence order. The stream sends no
+  SSE `id` field, so a reconnecting client passes the last sequence it applied as
+  `after_sequence`.
+- Refused frames take no sequence and stored frames are immutable, so the only source of a
+  gap is D1's explicit purge of a deleted conversation's rows. A cursor older than the data
+  that purge left gets `replay_gap`, as D6 states.
+
 Stable error codes are:
 
 ```typescript
@@ -794,6 +852,8 @@ export type OperatorErrorCode =
   | "stale_context"
   | "rate_limited"
   | "model_failure"
+  | "store_refused"
+  | "provider_unavailable"
   | "service_failure"
   | "service_restarted"
   | "audit_unavailable"
@@ -814,6 +874,13 @@ Exact semantics:
 
 - HTTP auth failure occurs before a turn and uses the daemon error response.
 - Turn-level validation/model/service failures append typed error plus done frames.
+- `provider_unavailable`: the turn's resolved provider cannot be started on this host, found
+  before any model call (for the Claude Code provider, its CLI cannot be found). The turn
+  ends with `error` and `done`; it is not retryable.
+- `store_refused`: StateDB refused a write the turn needs because it is open in ADR-0128
+  compatibility mode, or refused the native open that recovery of a partly created run
+  makes (a store another application manages, a newer schema, tables this package does not
+  create, or a required migration). The turn ends failed; it is not retryable.
 - Conflict and stale context are not automatically retried; the client refreshes first.
 - Rate limiting, when returned by the configured application/provider gate, includes
   `retryAfterMs`; this ADR standardizes the error contract but does not invent a global
@@ -857,6 +924,11 @@ Exact semantics:
 
 - If proposal or audit persistence is unavailable, mutate/execute/admin tools return
   `audit_unavailable`; no application command is invoked.
+- The provider permission bridge answers the model provider's own permission prompt for
+  native tools, and that prompt has no field for a protocol error. When the bridge cannot
+  create or read its proposal it returns `{"behavior": "deny"}` with a message saying the
+  permission service is unavailable and that this is not a human denial, marked as a tool
+  error. It returns no `ProtocolError` code, and the native tool does not run.
 - If the pre-execution audit succeeds but final-result persistence fails, the command result
   is not retried automatically. The proposal remains `executing`/indeterminate and the
   idempotency key blocks duplicate execution until reconciliation determines the outcome.
@@ -877,6 +949,54 @@ would increase coupling and violate the boundary.
 Testability target is `τ ≥ 0.85` using a scripted model, fake application adapters, fake
 clock/store, frame-replay tests, restart recovery, effect acknowledgement, stale target,
 expiry, idempotency, audit-failure, EOF, and cancellation tests.
+
+## Implementation status (2026-11-29)
+
+This section records what the tree holds against each decision. It changes no decision.
+
+- **D1**: built: conversations, turns, frames, and proposals are StateDB records, with one
+  active turn per conversation, and deletion marks a conversation deleted. Not built: the
+  purge stage of deletion and its recovery window.
+- **D2**: the envelope fields, the per-conversation sequence, insert-before-yield, one
+  `done` per accepted request, and the per-frame `truncation` field are built. Not built: an
+  `OperatorFrame` model, so `extra="forbid"` and `frozen` are not enforced on the envelope or
+  its payloads; the store also writes fields D2 does not declare, `role` on text frames and
+  the confirmation state `cancelled` on a denial. Defect: the store rewrites a turn's
+  `truncation` frame in place with later counts, which breaks frame immutability; the
+  `final` field and the final `truncation` frame are not built.
+- **D3**: built: a closed tool table with `extra="forbid"` inputs, typed `navigate` and
+  schedule `prefill` effects validated before emission, and `update_conversation`. Not
+  built: a schema generated from ADR-0080's registry (the space set and the space/parameter
+  rules are written by hand); `navigate` parameters are strings only, against
+  `str | int | bool | list[str]`; no tool emits `select` or `theme`, and `prefill` covers the
+  schedule form only; no `OperatorToolSpec` or execution class, so the risk of a provider
+  permission request is inferred from the tool's name, and no path produces `admin`.
+- **D4**: built: the ten-minute expiry; hash, target version, active conversation, and
+  pending status checked in one transaction; the audit row and the execution claim written
+  in that transaction; a repeated confirmation returning the stored outcome; a playbook
+  launch re-reading its target after the claim and ending as `conflict` when it changed. Not
+  built: a target re-read for the run-control commands (cancel, resume, rename, pause,
+  release pause, steer), which carry no target version and check the run's state inside each
+  command.
+- **D5**: built.
+- **D6**: HTTP commands and the authenticated fetch SSE stream are built. Not built: stream
+  tickets, and `replay_gap`, which no path emits because no purge exists yet.
+- **D7**: built: the 64-frame and 128-KiB context budget by whole turns, the recorded range
+  and hash, the error list, the per-turn retention limits, the `error` and `done` frames a
+  turn's end writes outside the limits, and the `after_sequence` cursor. Not built: the
+  retention limits are constants with no setting that overrides them; an `error` frame
+  written during a turn, such as the one a denial writes, is checked against the limits and
+  can be refused; a refused `proposal` frame leaves its pending proposal row, created before
+  the frame, so the tool waits until expiry on a proposal no stream client sees; `ui_command`
+  frames and their effect rows are written without the retention check.
+- **D8**: built: append-only `admin_events` rows per transition; `audit_unavailable` before
+  any command when the confirmation's audit cannot be written; an executed command whose
+  result cannot be recorded stays `executing` and is not retried; effects that cannot be
+  persisted are not emitted; the permission bridge's denial. Not built: an application tool
+  whose proposal cannot be created returns a generic tool error instead of
+  `audit_unavailable`; read-only explanation with degraded durability, since turn creation
+  needs the store and the dock has no degraded-durability state.
+- **D9** (Amendment 1): not built.
 
 ## Consequences
 
