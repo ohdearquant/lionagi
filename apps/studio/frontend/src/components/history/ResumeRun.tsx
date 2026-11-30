@@ -5,6 +5,7 @@ import { ApiError, getResumeAvailability, resumeRun, type SessionBranch } from "
 import type { ResumeAvailability, RunResumeResponse } from "@/lib/types";
 import Button from "@/components/ui/Button";
 import { IconArrowRight, IconCheck, IconCopy, IconLaunch } from "@/components/ui/icons";
+import { observeRead } from "@/lib/observeRead";
 
 interface Props {
   runId: string;
@@ -76,26 +77,17 @@ export default function ResumeRun({ runId, invocationKind, branches, onResumed }
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
-    let cancelled = false;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset stale state before the async precheck; setState only fires in the effect body synchronously, not in callbacks
     setChecking(true);
     setAvailability(null);
     setAvailabilityError(null);
-    getResumeAvailability(runId)
-      .then((result) => {
-        if (!cancelled) setAvailability(result);
-      })
-      .catch((caught) => {
-        if (!cancelled) {
-          setAvailabilityError(caught instanceof Error ? caught.message : t("availabilityFailed"));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setChecking(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+    return observeRead(
+      getResumeAvailability(runId),
+      setAvailability,
+      (caught) =>
+        setAvailabilityError(caught instanceof Error ? caught.message : t("availabilityFailed")),
+      setChecking,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- t is stable per locale; re-running on it would re-fetch on every render
   }, [runId]);
 

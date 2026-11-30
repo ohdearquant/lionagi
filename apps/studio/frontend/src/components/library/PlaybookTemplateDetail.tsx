@@ -32,6 +32,7 @@ import { deriveDisplayStatus } from "@/lib/runStatus";
 import { resolveRunLabel } from "@/lib/runLabel";
 import Duration from "@/components/ui/Duration";
 import { useToast } from "@/components/ui/Toast";
+import { observeRead } from "@/lib/observeRead";
 
 interface PlaybookTemplateDetailProps {
   name: string;
@@ -75,46 +76,28 @@ export function PlaybookTemplateDetail({
   const [cloning, setCloning] = useState(false);
 
   useEffect(() => {
-    let alive = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset stale state before fetching a new selection
     setLoading(true);
     setError(null);
     setData(null);
 
     const fetchRaw = isBuiltin ? getBuiltinPlaybookRaw(name) : getWorkerRaw(name);
-    fetchRaw
-      .then((raw) => {
-        if (!alive) return;
-        setData(rawToDeclarative(name, raw.data ?? {}));
-      })
-      .catch((e) => {
-        if (alive) setError(e instanceof Error ? e.message : tDrawer("notFound"));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-
-    return () => {
-      alive = false;
-    };
+    return observeRead(
+      fetchRaw,
+      (raw) => setData(rawToDeclarative(name, raw.data ?? {})),
+      (e) => setError(e instanceof Error ? e.message : tDrawer("notFound")),
+      setLoading,
+    );
   }, [name, isBuiltin, tDrawer]);
 
   const loadRuns = () => {
-    let alive = true;
     setRunsLoading(true);
-    listRuns({ playbook: name, per_page: 10 })
-      .then((res) => {
-        if (alive) setRuns(res.runs);
-      })
-      .catch(() => {
-        if (alive) setRuns([]);
-      })
-      .finally(() => {
-        if (alive) setRunsLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
+    return observeRead(
+      listRuns({ playbook: name, per_page: 10 }),
+      (res) => setRuns(res.runs),
+      () => setRuns([]),
+      setRunsLoading,
+    );
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps, react-hooks/set-state-in-effect -- loadRuns is re-created each render intentionally; its synchronous setRunsLoading(true) resets stale state before the new fetch resolves
