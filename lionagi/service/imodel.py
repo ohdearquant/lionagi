@@ -894,38 +894,12 @@ class iModel:  # noqa: N801
             if self.executor.processor is None or self.executor.processor.is_stopped():
                 await self.executor.start()
 
-            if self.executor.processor._concurrency_sem:
-                async with self.executor.processor._concurrency_sem:
-                    try:
-                        async for i in api_call.stream():
-                            if failed or self._reports_failure(i):
-                                # A failure voids any model read before it, and no chunk after
-                                # it names one: the call failed whatever came next.
-                                failed = True
-                                served_model = None
-                            else:
-                                reported_model = self._reported_served_model(i)
-                                if reported_model is not None:
-                                    served_model = reported_model
-                            _merge_streamed_usage(usage, i)
-                            result = await self.process_chunk(i)
-                            yield result if result is not None else i
-                        # api_call.stream() captures a transport/provider failure as
-                        # FAILED instead of raising (so the shared processor can fire
-                        # events concurrently without one failure cancelling the batch).
-                        # This public boundary must not report that as a clean end —
-                        # surface it after iteration so the caller sees the error.
-                        stream_error = _terminal_stream_error(api_call)
-                    except Exception as e:
-                        if isinstance(e, ValidationError):
-                            raise
-                        if isinstance(e, CredentialMissingError) or self._is_routing_error(e):
-                            raise
-                        raise ValueError(f"Failed to stream API call: {e}") from e
-            else:
+            async with self.executor.processor._concurrency_sem or nullcontext():
                 try:
                     async for i in api_call.stream():
                         if failed or self._reports_failure(i):
+                            # A failure voids any model read before it, and no chunk after
+                            # it names one: the call failed whatever came next.
                             failed = True
                             served_model = None
                         else:
@@ -935,6 +909,11 @@ class iModel:  # noqa: N801
                         _merge_streamed_usage(usage, i)
                         result = await self.process_chunk(i)
                         yield result if result is not None else i
+                    # api_call.stream() captures a transport/provider failure as
+                    # FAILED instead of raising (so the shared processor can fire
+                    # events concurrently without one failure cancelling the batch).
+                    # This public boundary must not report that as a clean end —
+                    # surface it after iteration so the caller sees the error.
                     stream_error = _terminal_stream_error(api_call)
                 except Exception as e:
                     if isinstance(e, ValidationError):
