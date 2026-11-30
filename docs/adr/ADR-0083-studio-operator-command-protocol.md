@@ -6,6 +6,245 @@
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0067; extends ADR-0076, ADR-0078, and ADR-0080
 
+## Amendment 1 (2026-11-29): image attachments on a turn (D9)
+
+**Status**: Proposed.
+
+**Context.** A user wants to attach or paste an image into an operator conversation and ask about
+it. At `672666d46319930994bddf156bf855170154ecef` no part of the path carries one. A turn request
+holds one instruction string of at most 32 KiB
+(`apps/studio/backend/src/lionagi_studio/operator/types.py::OperatorTurnRequest`). The engine
+compiles the turn and its context into a single string for `branch.run`. The catalog rows carry an
+id, a label, a provider and efforts, and nothing about image input
+(`apps/studio/backend/src/lionagi_studio/operator/catalog.py::catalog_entries`). The three
+catalog providers differ:
+
+- `claude_code`: the native interface accepts a streamed user message with inline base64 image
+  blocks over `--input-format stream-json` on stdin. The LionAGI adapter turns structured content
+  into a JSON string and, in stream-json mode, keeps the prompt in argv and sends no structured
+  stdin (`lionhub/src/lionhub/providers/anthropic/claude_code.py`). The vision interface accepts
+  JPEG, PNG, GIF and WebP. Its documented per-image ceiling is 5 MB base64-encoded on the
+  smallest route and 10 MB on the direct API.
+- `codex`: `codex exec -i` takes local file paths. The LionAGI adapter already accepts
+  `images: list[str]`, requires each path to resolve inside the run's workspace, and emits one
+  `-i` per image (`lionhub/src/lionhub/providers/openai/codex.py`). Whether a model accepts
+  images is a property of the model: some Codex models are text-only.
+- `gemini_code`: headless `agy -p` documents a prompt string and, on stdin, text blocks. No
+  image input for print mode is documented (`lionhub/src/lionhub/providers/google/gemini_code.py`).
+
+The coordinator validates an explicit selection before it saves the turn, but resolves the
+effective provider and model from the conversation's pin and the daemon default only when the turn
+runs (`apps/studio/backend/src/lionagi_studio/operator/coordinator.py::OperatorCoordinator.submit`,
+`apps/studio/backend/src/lionagi_studio/operator/coordinator.py::OperatorCoordinator._run_turn`).
+A check of the request's model field alone would miss the pair that actually runs when the model
+is omitted.
+
+### D9 — Images are uploaded separately and attached to one turn by id
+
+**Upload, retrieval and deletion.** Three authenticated routes join D6's command routes:
+
+```text
+POST   /api/operator/conversations/{id}/attachments                    body: the image bytes
+GET    /api/operator/conversations/{id}/attachments/{attachment_id}    returns the bytes
+DELETE /api/operator/conversations/{id}/attachments/{attachment_id}
+```
+
+```typescript
+export interface OperatorAttachment {
+  id: string;            // random, unique; never derived from the content
+  sha256: string;        // of the uploaded bytes
+  bytes: number;         // raw byte count of the upload
+  mediaType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  width: number;
+  height: number;
+  createdAt: string;
+}
+```
+
+- The upload body is read in chunks and refused with `validation` and
+  `details.reason = "image_bytes_exceeded"` as soon as it passes the raw-byte limit below. It is
+  never buffered whole before that check.
+- The server decides the media type and the width and height by parsing the image header, never
+  from the request's content type or a file name. Bytes whose header is not one of the four
+  formats are refused with `validation`. An image past the edge limit below on either side is
+  refused with `validation` and `details.reason = "image_dimensions_exceeded"`, decided from the
+  header before any pixel data is decoded, so no pixel buffer is allocated for a refused image.
+  Admission needs no full decode; an image whose pixel data is damaged is refused by the
+  provider when the turn runs, and the turn fails with that provider error.
+- Bytes are stored and sent as received, image metadata such as EXIF included. Studio does not
+  strip it, and the client says so where it offers upload.
+- An attachment belongs to the conversation it was uploaded to. A request naming an id that does
+  not exist, was deleted, or belongs to another conversation gets the same `not_found` answer, so
+  a caller cannot learn whether another conversation holds that id.
+- `GET` serves the bytes to the client for display only, with `Content-Type` from the stored
+  `mediaType`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. No URL to it is
+  ever handed to a model or a provider.
+- `DELETE` removes the bytes. Deleting an attachment that the conversation's active turn names is
+  refused with `conflict` until that turn ends. A turn is the active turn from its admission on,
+  because D1 sets `active_request_id` by compare-and-set in the admitting transaction, so a turn
+  that is admitted but not yet running is covered.
+- An upload that no turn has named within 24 hours of its row's `createdAt` is deleted.
+  Deleting a conversation follows D1's two stages: once it is marked deleted its attachments
+  answer `not_found`, and the purge removes their rows and then the conversation's directory.
+
+**Storage.** The record is a StateDB row and the bytes are a file, following the split ADR-0077 D5
+keeps for artifacts:
+
+- The row holds the attachment id, the conversation id, `sha256`, `bytes`, `mediaType`, `width`,
+  `height`, `createdAt`, the time a turn first named it, and the file's path relative to the
+  attachments root. It lives in a table of its own whose schema version is allocated by the change
+  that adds it. No image bytes are stored in StateDB.
+- The attachments root is `LIONAGI_HOME / "operator-attachments"`, with one directory per
+  conversation and one file per attachment, named by the attachment id. Every path component is
+  generated by the server; nothing from a request or a file name enters a path. Directories are
+  created with mode `0700` and files with mode `0600`.
+- Upload writes the bytes to a temporary file in the conversation's directory, flushes it,
+  renames it to its final name, and only then inserts the row. Deletion removes the row in its
+  transaction and then unlinks the file. A crash between the two steps leaves a file with no row;
+  the 24-hour sweep also removes any file under the root that no row names and whose modification
+  time is more than 24 hours old.
+- Reading resolves the stored relative path under the root by opening each component relative to
+  the directory above it without following a symbolic link, so no ancestor can redirect the read,
+  and treats a path outside the root, a missing file or a size different from `bytes` as a
+  missing attachment: `not_found` on `GET` and at admission.
+- Before delivery the coordinator reads each named file and checks its `sha256` against the row.
+  A mismatch fails the turn with `service_failure` and `details.reason = "attachment_digest_mismatch"`,
+  and no image is sent. A named row or file that is missing, unreadable, outside the root or of a
+  size different from `bytes` at that point fails the turn with `service_failure` and
+  `details.reason = "attachment_unavailable"`, and no image is sent. That is also what a turn gets
+  when its conversation is marked deleted while the turn is active and before delivery; an image
+  already handed to the provider is covered by what deletion promises, below.
+- A copy, backup or vacuum of `state.db` carries no image bytes. A backup of `LIONAGI_HOME`
+  carries both the rows and the files.
+
+**Limits.** These are initial budgets, like D7's, and each has a reason:
+
+| Limit | Value | Why |
+|-------|-------|-----|
+| Raw bytes per image | 3,750,000 | Base64 of this size is at most 5,000,000 bytes (`4 × ceil(raw / 3)`), the smallest documented per-image ceiling among the routes. |
+| Width and height | 8,000 px each | The largest edge the documented vision interface accepts. |
+| Images per turn | 4 | Bounds one provider request at 20 MB of encoded image data. |
+| Stored attachments per conversation | 50, and 100,000,000 raw bytes | Bounds the disk one conversation can fill under the attachments root; an upload past either is refused with `validation`. |
+
+The 32 KiB instruction cap and D7's 128 KiB context cap are unchanged and do not count image
+bytes.
+
+**Turn request.** `OperatorTurnRequest` gains one field:
+
+```python
+attachments: list[str] = Field(default_factory=list, max_length=4)  # attachment ids, unique
+```
+
+A turn with an empty list behaves as it does today. A list that names one id twice is refused with
+`validation`; ids are not de-duplicated silently.
+
+**Admission.** A turn that names attachments is checked inside the transaction that already
+checks `expected_last_sequence` and the active turn, before a turn record is inserted, a sequence
+number is allocated, the pin changes, or a task is scheduled:
+
+- The coordinator resolves the effective provider and model the turn will run with: the request's
+  selection, else the conversation's pin, else the daemon default.
+- That model's catalog row must declare image input (below). If it does not, the request is
+  refused with `validation` and `details.reason = "image_input_unsupported"`, naming the provider
+  and model. Nothing is written.
+- Every named id must belong to the conversation and still hold its bytes. Otherwise the request
+  is refused with `not_found` and nothing is written.
+- The checked provider and model are stored on the turn, and the turn runs with that pair, not with
+  a pair resolved again later.
+
+**Catalog.** Each catalog row gains `imageInput: boolean`, false by default. A row is set true only
+when that provider and model pass the qualification test below, so the flag is per model, never per
+provider. `gemini_code` rows stay false until a documented print-mode image input exists and
+qualifies.
+
+**Delivery.** Only the images named on the current turn are sent.
+
+- `claude_code`: the adapter sends the current turn as one stream-json user message on stdin, with
+  the instruction as a text block and each image as an inline base64 block. The request-scoped
+  tools and permissions are the same as for a text turn.
+- `codex`: for each image the coordinator writes a file with mode `0600` into a directory with
+  mode `0700` created for this turn inside the run's workspace, passes its path through `images`,
+  and removes the directory when the turn ends, whether it succeeds, fails or is cancelled. When
+  the daemon restarts, D1's recovery marks each previously running turn failed and also removes
+  that turn's image directory, so a crash leaves no copy behind.
+
+**Image content is untrusted input.** Text inside an image can address the model the way an
+instruction can. D3's tool boundaries and D4's confirmation apply to an image turn unchanged,
+and nothing in an image widens them. The residual risk is that a model follows such text within
+those boundaries, as it can with pasted text.
+
+**Context and replay.** Earlier turns' images are never sent again. When D7's compiler includes an
+earlier turn, each image on it appears as one line of text:
+
+```text
+[image attachment <id>: <mediaType>, <width>x<height>, <bytes> bytes]
+```
+
+That line counts against the 128 KiB cap like any other text. The replayed turn frames carry the
+same attachment records, so a client can show the images it can still fetch.
+
+**What deletion promises.** Deleting an attachment stops Studio from storing, serving or sending
+it. It does not make a provider forget an image it already received: `claude_code` and
+`gemini_code` turns resume the provider's own session, which may still hold an earlier image, and an
+answer that described the image keeps that description in the transcript. The client says this
+where it offers deletion.
+
+**Fork.** A fork copies the attachment lines of the turns it copies, not the attachments. To use an
+image in the fork, the user uploads it there.
+
+**Qualification test (per provider and model, before `imageInput` is set true).** An
+authenticated temporary conversation and a capture-only adapter that records what it would send
+and calls no provider show:
+
+- the native frame or file holds exactly the bytes of the images named on the current turn;
+- an earlier image appears only as its attachment line;
+- a refused turn writes no turn record, no sequence number and no pin change;
+- an id from another conversation, or a deleted one, is answered as `not_found`;
+- the per-turn files are gone after success, failure and cancellation;
+- the stored file has mode `0600` in a `0700` directory, and `state.db` holds no image bytes;
+- a stored file whose digest no longer matches its row fails the turn and sends nothing.
+
+**Failure tests:** `test_image_turn_refused_before_insert_when_model_lacks_image_input`,
+`test_image_turn_uses_checked_effective_pair`, `test_foreign_attachment_id_reads_as_not_found`,
+`test_earlier_turn_image_replays_as_attachment_line`,
+`test_codex_turn_image_files_removed_after_cancel`,
+`test_attachment_bytes_stored_as_owner_only_files_outside_statedb`,
+`test_conversation_delete_removes_attachment_files`,
+`test_orphan_attachment_file_removed_by_sweep`,
+`test_attachment_digest_mismatch_fails_turn_without_sending`,
+`test_attachment_missing_at_delivery_fails_turn_without_sending`,
+`test_upload_past_byte_limit_refused_without_buffering`,
+`test_image_past_edge_limit_refused_from_header_before_decode`,
+`test_duplicate_attachment_id_refused`,
+`test_restart_removes_codex_turn_image_directory`, and
+`test_text_turn_unchanged_without_attachments`.
+
+**Alternatives considered.**
+
+- *Bytes in a StateDB table.* The row and its bytes would commit in one transaction, and no file
+  could outlive its row. Lost because `state.db` is the shared operational store that every local
+  tool opens and that is copied, backed up and vacuumed whole (ADR-0077 D1); up to 100 MB of image
+  data per conversation would ride every one of those operations. ADR-0077 rejected inline artifact
+  bytes because they can be large; the copy, backup and vacuum cost is this amendment's own
+  reason. The orphan file this design can leave is removed by the sweep.
+- *Files named by their digest, shared across conversations.* Saves disk when one image is
+  uploaded twice. Lost because deletion would need a reference count across conversations, a
+  file's name would reveal its content to anyone who can list the directory, and D9 already
+  requires ids that are never derived from content.
+- *Images inline in the turn request as base64.* One request instead of two. It puts up to 20 MB
+  into a request D6 bounds at 32 KiB of instruction, and every retry of the turn re-sends the
+  bytes. Lost because an upload that has an id can be checked once and named many times.
+- *A provider-wide image flag.* Simpler catalog. Lost because image input differs between models of
+  one provider, and a wrong true lets a turn reach a model that cannot read it.
+- *A fresh provider session after every image turn*, so the model cannot see an earlier image
+  again. It would make deletion stronger, at the cost of the native continuity that `claude_code`
+  and `gemini_code` turns have today. DEFERRED: if this becomes a requirement, it is a per-
+  conversation setting that starts a new native session and rebuilds context from D7, with its own
+  amendment.
+- *A signed URL handed to the provider.* No staging file for `codex`. Lost because the routes are
+  bearer-authenticated, a URL would have to carry its own credential, and none of the three CLIs is
+  documented to fetch one.
+
 ## Context
 
 Studio contains a Leo prototype but no persistent browser operator dock. The prototype
