@@ -110,22 +110,25 @@ Decision:
     Responses `tools` array, so the record is taken the same way
     (`lionhub/src/lionhub/providers/openai/codex_tools_probe.py`). Measured on codex 0.162.1,
     each candidate under `--strict-config` after the contained launch's MCP flags:
-    - `-c mcp_servers.<server>.tools.<tool>.approval_mode="approve"`: read, and the one server
-      connects and answers its call;
+    - `-c mcp_servers.<server>.tools.<tool>.approval_mode="approve"`: accepted under
+      `--strict-config`, and the one server connects and answers its call;
     - `-c mcp_servers.<server>.default_tools_approval_mode="approve"`: the same;
-    - the first with `--disable collaboration_modes`: the same.
+    - the per-tool `approval_mode` key above with `--disable collaboration_modes`: the same.
 
     Every run kept the ambient servers out, and every run still offered four tools of codex's own
     beside the server's: `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource`
-    and `request_user_input`. No setting found removes them, so no record passes and codex stays
-    refused, with the refusal "no measured switch turns this provider's native tools off". The
-    approval key is needed in any case: under approval policy `never`, codex refuses every MCP
-    tool call its configuration does not approve.
+    and `request_user_input`. None of these three settings removes them, so no record passes and
+    codex stays refused, with the refusal "no measured switch turns this provider's native tools
+    off". The approval key, scoped to that one server, is needed in any case: under approval policy
+    `never`, codex refuses every MCP tool call its configuration does not approve.
   - gemini-cli: refused. lionagi passes the CLI no tool switch
     (`lionhub/src/lionhub/providers/google/gemini_code.py`, `GeminiCodeRequest._cmd_args`) and has
     no stand-in for its service, so nothing on the host can show which tools it offers its model.
-    The Antigravity CLI 1.5.19 also keeps its sign-in in the macOS keychain, which the child
-    sandbox denies, so under the sandbox it cannot sign in.
+    The Antigravity CLI 1.5.19 also keeps its sign-in in the macOS keychain. The child sandbox
+    denies the keychain service unless the global setting `child_sandbox.agy_keychain` is true
+    (`lionhub/src/lionhub/agent/child_sandbox.py::agy_keychain_allowed`), and that setting opens
+    it to the agy policy alone. Turning it on lets a confined agy sign in; it does not lift this
+    refusal, which rests on the missing tool record.
 
   Open: under these rules a caller whose leg profile runs on codex or gemini-cli can launch no leg
   at all, since none runs on the caller's machine either. That narrows the usual verbs for those
