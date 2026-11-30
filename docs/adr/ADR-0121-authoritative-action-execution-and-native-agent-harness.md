@@ -967,7 +967,12 @@ keyed by its minted actor, with the server and leg it describes. Parent `job.sta
 the child reports and retains each denial or degradation reason. It cannot substitute its own
 probe, another child's result, a declared server list, or an actor string written to a launch
 configuration. The same actor can be minted for multiple runs, so the report must stay with the
-particular child that produced it.
+particular child that produced it. The child attests after its process starts and before its
+first model call, because the actor, route and counts it reports exist only once its server
+connection is open. D8's refusal before spawn still applies to every control the adapter can
+judge from the compiled plan. For these observations, which cannot be made before spawn, the
+refusal point is the child's first model call instead, and a child that has not attested makes
+none.
 
 For each server the report distinguishes the requested actor or explicit anonymous intent from
 the actor actually observed. An anonymous fallback cannot supply the caller's intent. The report
@@ -997,6 +1002,7 @@ records supply no per-leg receipt. [Mint derivation](https://github.com/ohdearqu
 inventory. [#4499](https://github.com/ohdearquant/lionagi/issues/4499) tracks configuration,
 namespace and nested-orchestrator attribution. Their work and proposed changes to ADR-0041
 retain their own review gates. This amendment sets the evidence needed for a preflight claim.
+It does not decide acceptance item 4 of #2956, which #4499 owns.
 
 **Acceptance cases for a future implementation.**
 
