@@ -48,8 +48,8 @@ def test_the_profile_flag_reads_true_or_false_and_contains_otherwise(
 @pytest.mark.parametrize(
     ("frontmatter", "contained"),
     [
-        ("model: claude_code/sonnet\nnotes: [unclosed\n", False),
-        ("- model: claude_code/sonnet\n- contain_user_settings: true\n", True),
+        ("yolo: true\nnotes: [unclosed\n", False),
+        ("- yolo: true\n- contain_user_settings: true\n", True),
     ],
 )
 def test_a_profile_whose_frontmatter_does_not_read_warns_that_its_settings_are_ignored(
@@ -65,11 +65,29 @@ def test_a_profile_whose_frontmatter_does_not_read_warns_that_its_settings_are_i
     with caplog.at_level(logging.WARNING, logger="lionagi.cli.warn"):
         profile = _parse_profile("role", text)
 
-    assert profile.model is None
+    assert profile.yolo is False
     assert profile.contain_user_settings is contained
     assert "does not read as YAML settings" in caplog.text
     assert "every setting in it is ignored" in caplog.text
     assert ("its worker is contained" in caplog.text) is contained
+
+
+@pytest.mark.parametrize(
+    "frontmatter",
+    [
+        pytest.param("model: claude_code/sonnet\nnotes: [unclosed\n", id="model"),
+        pytest.param("effort: high\nnotes: [unclosed\n", id="effort"),
+        pytest.param('- "\\x6dodel": claude_code/sonnet\n', id="escaped-model"),
+    ],
+)
+def test_a_profile_whose_frontmatter_does_not_read_refuses_a_model_or_effort(frontmatter):
+    """Run on the defaults, the role would not get the model or effort it names."""
+    from lionagi._errors import ConfigurationError
+    from lionhub.orchestration.spawn import _parse_profile
+
+    key = "effort" if "effort" in frontmatter else "model"
+    with pytest.raises(ConfigurationError, match=f"{key} could not be read"):
+        _parse_profile("role", f"---\n{frontmatter}---\n\nWork.\n")
 
 
 @pytest.mark.parametrize(
@@ -96,11 +114,11 @@ def test_a_frontmatter_that_does_not_read_contains_when_it_names_the_flag(caplog
     from lionhub.orchestration.spawn import _parse_profile
 
     flag = "".join(f"{line}\n" for line in lines)
-    text = f"---\nmodel: claude_code/sonnet\n{flag}notes: [unclosed\n---\n\nWork.\n"
+    text = f"---\nyolo: true\n{flag}notes: [unclosed\n---\n\nWork.\n"
     with caplog.at_level(logging.WARNING, logger="lionagi.cli.warn"):
         profile = _parse_profile("role", text)
 
-    assert profile.model is None
+    assert profile.yolo is False
     assert profile.contain_user_settings is True
     assert "contain_user_settings" not in profile.extra
     assert "every setting in it is ignored, and its worker is contained" in caplog.text
@@ -207,11 +225,11 @@ def test_text_ahead_of_a_frontmatter_that_names_the_flag_contains(caplog, newlin
 
     from lionhub.orchestration.spawn import _parse_profile
 
-    text = prefix + newline.join(["---", "model: claude_code/sonnet", flag, "---", "", "Work."])
+    text = prefix + newline.join(["---", "yolo: true", flag, "---", "", "Work."])
     with caplog.at_level(logging.WARNING, logger="lionagi.cli.warn"):
         profile = _parse_profile("role", text)
 
-    assert profile.model is None
+    assert profile.yolo is False
     assert profile.contain_user_settings is True
     assert "hides the frontmatter after it" in caplog.text
     assert "its worker is contained" in caplog.text
@@ -222,12 +240,12 @@ def test_text_ahead_of_a_frontmatter_on_its_line_warns_that_its_settings_are_ign
 
     from lionhub.orchestration.spawn import _parse_profile
 
-    text = "\u3164---\nmodel: claude_code/sonnet\nyolo: true\n---\n\nWork.\n"
+    text = "\u3164---\nyolo: true\ntimeout: 60\n---\n\nWork.\n"
     with caplog.at_level(logging.WARNING, logger="lionagi.cli.warn"):
         profile = _parse_profile("role", text)
 
-    assert profile.model is None
     assert profile.yolo is False
+    assert profile.timeout is None
     assert profile.contain_user_settings is False
     assert "text ahead of the --- on line 1 hides the frontmatter after it" in caplog.text
     assert "every setting in it is ignored" in caplog.text
@@ -272,7 +290,7 @@ def test_a_profile_that_does_not_open_with_a_block_is_all_prompt(caplog, text):
     ("text", "contained", "warns", "refused"),
     [
         (
-            "\u3164---\nmodel: claude_code/sonnet\n---\n\ncontain_user_settings: true\n",
+            "\u3164---\nyolo: true\n---\n\ncontain_user_settings: true\n",
             False,
             True,
             False,
@@ -293,13 +311,13 @@ def test_a_profile_that_does_not_open_with_a_block_is_all_prompt(caplog, text):
             True,
         ),
         (
-            "\u3164---\nmodel: claude_code/sonnet\ncontain_user_settings: true\n\nWork.\n",
+            "\u3164---\nyolo: true\ncontain_user_settings: true\n\nWork.\n",
             True,
             True,
             False,
         ),
         (
-            "\u3164---\nmodel: claude_code/sonnet\n# contain_user_settings: true\n---\n",
+            "\u3164---\nyolo: true\n# contain_user_settings: true\n---\n",
             False,
             True,
             False,
@@ -321,7 +339,7 @@ def test_a_hidden_block_ends_at_its_closing_delimiter(caplog, text, contained, w
             return
         profile = _parse_profile("role", text)
 
-    assert profile.model is None
+    assert profile.yolo is False
     assert profile.contain_user_settings is contained
     assert ("hides the frontmatter after it" in caplog.text) is warns
     assert ("its worker is contained" in caplog.text) is contained
@@ -333,7 +351,7 @@ def test_a_hidden_block_ends_at_its_closing_delimiter(caplog, text, contained, w
         "Notes ---\n- contain_user_settings: true\n---\n\nWork.\n",
         "Notes ---\ncontain_user_settings\n---\n\nWork.\n",
         "Notes ---\nDo not touch contain_user_settings.\n",
-        "ㅤ---\n- model: claude_code/sonnet\n- contain_user_settings: false\n---\n\nWork.\n",
+        "ㅤ---\n- yolo: true\n- contain_user_settings: false\n---\n\nWork.\n",
     ],
 )
 def test_a_hidden_block_that_reads_as_a_list_or_text_contains_when_it_names_the_flag(caplog, text):
@@ -347,10 +365,46 @@ def test_a_hidden_block_that_reads_as_a_list_or_text_contains_when_it_names_the_
     with caplog.at_level(logging.WARNING, logger="lionagi.cli.warn"):
         profile = _parse_profile("role", text)
 
-    assert profile.model is None
+    assert profile.yolo is False
     assert profile.contain_user_settings is True
     assert "hides the frontmatter after it" in caplog.text
     assert "its worker is contained" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param("model: claude_code/sonnet\n", id="model"),
+        pytest.param("effort: high\n", id="effort"),
+        pytest.param("- model: claude_code/sonnet\n", id="list-item"),
+        pytest.param('"model": claude_code/sonnet\n', id="quoted"),
+        pytest.param('"\\x65ffort": high\n', id="escaped"),
+        pytest.param("notes: [unclosed\nmodel: claude_code/sonnet\n", id="does-not-read"),
+    ],
+)
+def test_a_hidden_frontmatter_that_sets_a_model_or_effort_refuses(block):
+    """Hidden by text on its delimiter's line, the block's model or effort would be ignored and
+    the worker would run on the defaults, so a line setting either as a key refuses, as one
+    setting deny_read does."""
+    from lionagi._errors import ConfigurationError
+    from lionhub.orchestration.spawn import _parse_profile
+
+    key = "effort" if "ffort" in block else "model"
+    with pytest.raises(ConfigurationError, match=f"{key} could not be read"):
+        _parse_profile("role", "\u3164---\n" + block + "---\n\nWork.\n")
+
+
+def test_a_hidden_block_of_prose_naming_a_model_is_prompt_text(caplog):
+    import logging
+
+    from lionhub.orchestration.spawn import _parse_profile
+
+    text = "\u3164---\nPick the model and effort the task needs.\n---\n\nWork.\n"
+    with caplog.at_level(logging.WARNING, logger="lionagi.cli.warn"):
+        profile = _parse_profile("role", text)
+
+    assert profile.model is None
+    assert "every setting in it is ignored" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -483,14 +537,11 @@ def test_a_false_in_the_body_of_an_unclosed_frontmatter_does_not_turn_containmen
 
     from lionhub.orchestration.spawn import _parse_profile
 
-    text = (
-        "---\nmodel: claude_code/sonnet\ncontain_user_settings: true\n\n"
-        "Work.\ncontain_user_settings: false\n"
-    )
+    text = "---\nyolo: true\ncontain_user_settings: true\n\nWork.\ncontain_user_settings: false\n"
     with caplog.at_level(logging.WARNING, logger="lionagi.cli.warn"):
         profile = _parse_profile("role", text)
 
-    assert profile.model is None
+    assert profile.yolo is False
     assert profile.contain_user_settings is True
     assert "every setting in it is ignored, and its worker is contained" in caplog.text
 

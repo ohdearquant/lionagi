@@ -1191,3 +1191,22 @@ harder to read back. Kept as a fallback if the file path proves unworkable.
   shapes) are taken from each vendor's documentation and are not yet measured at a pinned version.
   D2's capability tables exist so that nothing depends on them until the conformance suite has
   measured them.
+
+## Amendment 1 (2026-11-30): profiles whose frontmatter does not read
+
+**Status**: Accepted (2026-11-30).
+
+Context P1 and the Notes describe `contain_user_settings` as set by a frontmatter that reads.
+A frontmatter that does not read as YAML has none of its settings applied, so this
+amendment decides what such a profile does about containment and about the model and effort
+its worker runs on.
+
+contain_user_settings is off unless the profile sets it; a frontmatter that does not read as YAML contains only when it names the flag, because containment removes the user's own hooks and permission rules from the worker and so is not a safe default for a profile that never asked for it.
+
+A frontmatter that does not read as YAML and names model or effort refuses the profile, as one naming tools or deny_read does.
+
+A frontmatter hidden by other text on its opening delimiter's line refuses on a line that sets
+model or effort as a key, as it already refuses on such a line for tools or deny_read.
+
+The refusals are made in `_settings_of_unread_frontmatter` in
+`lionhub/src/lionhub/orchestration/spawn.py`, before any worker is built.
