@@ -935,8 +935,9 @@ observations are required:
 **Status: Proposed.** This amendment requires project review and signature before
 implementation. It supplies the access paths that Amendment 1 A2 waits for. Its state
 schema version is the next one not yet taken when it lands, recorded here at that time. It
-adds two Session indexes and a readiness check. It changes no column, stored value or
-existing index, and Analytics stays inactive until Amendment 1 A4 passes on both engines.
+adds two Session indexes and a readiness check. Apart from the version stamp of B2, it
+changes no column, stored value or existing index, and Analytics stays inactive until
+Amendment 1 A4 passes on both engines.
 
 ### B1 — Two indexes
 
@@ -969,8 +970,9 @@ compatibility DDL in `lionhub/src/lionhub/state/schema.sql`. Both are also added
 Only a writable open with migration authority builds them, inside the schema transaction
 of `lionhub/src/lionhub/state/db.py::StateDB._apply_schema`. On a large store the build
 holds the write lock for its whole length: SQLite's `BEGIN IMMEDIATE` and PostgreSQL's
-`CREATE INDEX` both block writers until it commits. The migration's report names both
-builds so an operator can choose when to run it. `CREATE INDEX CONCURRENTLY` is not used.
+`CREATE INDEX` both block writers until it commits. The build runs at the first such open
+after an upgrade, and nothing in this amendment schedules it; the migration's report names
+both builds so an operator can plan that open. `CREATE INDEX CONCURRENTLY` is not used.
 It cannot run inside the transaction that stamps the version, and a stamped version
 without its indexes is the state B3 refuses. A read-only or compatibility open never builds
 them, and the Analytics route never runs DDL (Amendment 1 A3 item 1).
@@ -984,10 +986,12 @@ to the store's readers before it merges.
 
 Inside the Amendment 1 A3 snapshot and before the bounded count, the route reads the
 recorded schema version. It then confirms that both indexes exist with these key columns
-in this order and no partial predicate: `PRAGMA index_list` and `PRAGMA index_xinfo` on
-SQLite, `pg_index` on PostgreSQL. A recorded version below the one B1 ships, a missing
-index, or an index with other keys or a predicate gives HTTP 503 `analytics_unavailable`
-with the reason `access_path_missing`. No Session row is read first. An index's presence
+in this order, every key ascending under its column's default collation, and no partial
+predicate: `PRAGMA index_list` and `PRAGMA index_xinfo` (its `desc` and `coll` columns) on
+SQLite, `pg_index` (including `indoption` and `indcollation`) on PostgreSQL. A recorded
+version below `lionhub/src/lionhub/state/db.py::SCHEMA_VERSION` as the release carrying B1
+sets it, a missing index, or an index with other keys, a descending key, another collation or
+a predicate gives HTTP 503 `analytics_unavailable` with the reason `access_path_missing`. No Session row is read first. An index's presence
 does not prove that the plan uses it; B4 and Amendment 1 A4 qualify the plans.
 
 ### B4 — The seek for each scope
