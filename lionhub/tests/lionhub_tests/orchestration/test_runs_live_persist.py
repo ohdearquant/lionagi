@@ -20,6 +20,7 @@ from lionhub.orchestration.runs import setup_agent_persist as _setup_live_persis
 from lionhub.orchestration.runs import teardown_agent_persist as _teardown_live_persist
 from lionhub.state.db import StateDB
 from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli_logging
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 from ..serve.cli._aiosqlite_threads import (
     aiosqlite_threads,
@@ -28,14 +29,6 @@ from ..serve.cli._aiosqlite_threads import (
 )
 
 # Fixtures
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """File-backed per-test DB so aiosqlite WAL + non-daemon thread path is exercised."""
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
 
 
 async def test_the_worker_thread_guard_sees_a_live_connection(temp_db_path: Path):

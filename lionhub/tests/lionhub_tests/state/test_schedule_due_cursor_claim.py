@@ -10,18 +10,10 @@ import time
 import uuid
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 
 from lionhub.state.db import StateDB
-
-
-@pytest_asyncio.fixture
-async def db():
-    state = StateDB(":memory:")
-    await state.open()
-    yield state
-    await state.close()
+from tests._state_db_fixtures import db as db
 
 
 async def _schedule(db: StateDB, *, due: float | None) -> str:

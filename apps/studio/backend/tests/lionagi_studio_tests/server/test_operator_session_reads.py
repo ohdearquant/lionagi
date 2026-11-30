@@ -12,11 +12,10 @@ from typing import Any
 
 import pytest
 
-import lionhub.state.db as state_db_mod
-
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
 
+from lionagi_studio_tests.server._state_fixtures import db_path as db_path
 from lionhub.state.db import StateDB  # noqa: E402
 
 pytestmark = pytest.mark.asyncio
@@ -114,13 +113,6 @@ async def seed_signal(
         await db.insert_session_signal(
             session_id=session_id, kind=kind, op_id=op_id, ts=ts, payload=payload
         )
-
-
-@pytest.fixture
-def db_path(tmp_path: Path, monkeypatch: Any) -> Path:
-    path = tmp_path / "state.db"
-    monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", path)
-    return path
 
 
 # list_sessions

@@ -4,17 +4,14 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
-import os
-import socket
-import subprocess
 
 import pytest
 
 from lionhub.orchestration.scheduler import terminal_reconciliation
 from lionhub.state.lifecycle import settings_delivery
 from lionhub.state.lifecycle.reconciler import DeliveryOutcome, PreparedDelivery
+from tests._offline_effects import forbid_external_effects
 from tests._state_seed import seed_progression_session
 
 
@@ -24,15 +21,7 @@ def _forbid(*_args, **_kwargs):
 
 @pytest.fixture(autouse=True)
 def _offline(monkeypatch):
-    for name in ("Popen", "run", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, _forbid)
-    for name in ("create_subprocess_exec", "create_subprocess_shell"):
-        monkeypatch.setattr(asyncio, name, _forbid)
-    for name in ("kill", "killpg", "system"):
-        monkeypatch.setattr(os, name, _forbid, raising=False)
-    for name in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, name, _forbid)
-    monkeypatch.setattr(socket, "create_connection", _forbid)
+    forbid_external_effects(monkeypatch, _forbid)
 
 
 class FakeDB:

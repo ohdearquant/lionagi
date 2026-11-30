@@ -14,7 +14,6 @@ import time
 import uuid
 
 import pytest
-import pytest_asyncio
 
 from lionhub.state.db import StateDB
 from lionhub.state.lifecycle import (
@@ -35,16 +34,9 @@ from lionhub.state.lifecycle.deliveries import (
     register_consumer,
 )
 from lionhub.state.lifecycle.service import SQLAlchemyLifecycleService
+from tests._state_db_fixtures import db as db
 
 # Fixtures (mirrors tests/state/lifecycle/test_service.py)
-
-
-@pytest_asyncio.fixture
-async def db():
-    state = StateDB(":memory:")
-    await state.open()
-    yield state
-    await state.close()
 
 
 def _uid() -> str:

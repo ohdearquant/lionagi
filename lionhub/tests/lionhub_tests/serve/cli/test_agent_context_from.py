@@ -35,22 +35,14 @@ from lionhub.serve.cli._context_from import (
     resolve_context_refs,
 )
 from lionhub.state.db import StateDB
+from tests import _state_path_fixtures
 
 from . import _agent_run_stubs as run_stubs
 
 # Fixtures
 
 
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Per-test temp DB; mirrors lionhub/tests/lionhub_tests/serve/cli/test_status.py's fixture."""
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    monkeypatch.setattr(
-        "lionhub.state.db.settings",
-        SimpleNamespace(LIONAGI_STATE_DB_URL=None),
-    )
-    return db_path
+temp_db_path = _state_path_fixtures.temp_db_path_without_url
 
 
 @pytest.fixture

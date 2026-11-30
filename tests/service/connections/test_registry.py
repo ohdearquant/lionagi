@@ -24,20 +24,9 @@ from lionagi.service.connections.registry import (
     ProviderNotFoundError,
     _import_provider_module,
 )
-
-
-@pytest.fixture(autouse=True)
-def _isolate_endpoint_registry():
-    """Snapshot/restore registry state so test-only registrations never leak
-    into other test files (mirrors the fixture in test_plugin_provider_consumer.py)."""
-    EndpointRegistry._ensure_loaded()
-    saved_entries = list(EndpointRegistry._entries)
-    saved_loaded = EndpointRegistry._loaded
-    saved_alias_owners = dict(EndpointRegistry._alias_owners)
-    yield
-    EndpointRegistry._entries = saved_entries
-    EndpointRegistry._loaded = saved_loaded
-    EndpointRegistry._alias_owners = saved_alias_owners
+from tests.service.connections._registry_fixtures import (
+    _isolate_endpoint_registry as _isolate_endpoint_registry,
+)
 
 
 class TestProviderAliasCanonicalization:
