@@ -152,7 +152,8 @@ async def test_profile_containment_survives_three_resumes(
     with pytest.raises(agent_mod.McpConfigError) as refused:
         await agent_mod._run_agent(None, "override", resume=branch_id, mcp_config=str(config))
     assert (
-        str(refused.value) == "The profile mcp: none choice cannot be combined with --mcp-config."
+        str(refused.value)
+        == "resume refused: The profile mcp: none choice cannot be combined with --mcp-config."
     )
     assert len(captured) == 3
 

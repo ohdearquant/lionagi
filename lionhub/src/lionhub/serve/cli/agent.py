@@ -2337,7 +2337,7 @@ async def _run_agent(
             raise ConfigurationError(reason)
 
         if is_resumed_branch and _profile_mcp.branch_disables_mcp(branch):
-            _profile_mcp.check_config_for(McpConfigError, mcp_config is not None)
+            _profile_mcp.check_config_for(McpConfigError, mcp_config is not None, action="resume")
 
         replay_recorded_choice = is_resumed_branch and mcp_config is None and not no_mcp_config
         recorded_launch = branch.metadata.get(_MCP_LAUNCH_KEY) if replay_recorded_choice else None
