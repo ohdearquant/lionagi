@@ -4,7 +4,7 @@
 >
 > **Proposed partial amendment:** [Commit-ordered consumer enrollment](#proposed-partial-amendment-commit-ordered-consumer-enrollment) changes baseline storage and retention coordination for standalone v1. It is pending sign-off.
 >
-> **Proposed amendment:** [Identity-unverified dispositions launch no scheduler follow-up](#proposed-amendment-identity-unverified-dispositions-launch-no-scheduler-follow-up) keeps scheduler follow-ups from launching on an operator's disposition of an unverifiable run; reporting consumers still receive it. It is pending sign-off.
+> **Amendment (accepted 2026-11-29):** [Identity-unverified dispositions launch no scheduler follow-up](#amendment-identity-unverified-dispositions-launch-no-scheduler-follow-up) keeps scheduler follow-ups from launching on an operator's disposition of an unverifiable run; reporting consumers still receive it.
 
 - **Status**: Accepted
 - **Kind**: Aspirational
@@ -1407,9 +1407,9 @@ and worker-protection outcomes retain their own handling.
     the second. The candidate archive stays immutable. Measure both lock
     windows separately.
 
-## Proposed amendment: identity-unverified dispositions launch no scheduler follow-up
+## Amendment: identity-unverified dispositions launch no scheduler follow-up
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-11-29
 
 ### Context
