@@ -44,7 +44,7 @@ MODULE_RULES = {
     "lionagi.adapters": ("adapter", "data_adapters"),
     "lionagi.hooks": ("adapter", "hooks"),
     "lionagi.plugins": ("adapter", "plugins"),
-    "lionagi.testing": ("adapter", "testing"),
+    "lionagi.testing": ("root", "testing"),
     "lionagi.studio": ("root", "studio"),
 }
 

@@ -30,6 +30,7 @@ from tests._fanout_test_support import _completed, _failed, _fanout_env
         pytest.param(2, True, "all-workers", "worker", id="synthesis-requested-but-skipped"),
         pytest.param(2, True, "synthesis", "worker", id="failed-synthesis"),
         pytest.param(2, True, None, "synthesis", id="worker-role-named-synthesis"),
+        pytest.param(2, True, None, "7", id="numeric-worker-name"),
     ],
 )
 async def test_fanout_persists_the_executed_graph(

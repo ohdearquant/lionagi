@@ -8,29 +8,18 @@ import asyncio
 from contextlib import asynccontextmanager
 
 import pytest
-import pytest_asyncio
 
 from lionhub.state.compat import StateCompatibilityRefused
 from lionhub.state.db import StateDB
 
-from .test_compatibility_owner_ops import _managed_store, _profile, _system_message
+from ._managed_store import _managed_store, _profile, _system_message
+from ._managed_store import progression_db as progression_db
 
 INVALID_COLLECTIONS = pytest.mark.parametrize(
     "collection",
     [[None], [""], [12]],
     ids=["null-element", "empty-string-element", "integer-element"],
 )
-
-
-@pytest_asyncio.fixture(params=["native", "managed"])
-async def progression_db(tmp_path, request):
-    if request.param == "native":
-        db = StateDB(tmp_path / "state.db")
-    else:
-        path = await _managed_store(tmp_path / "managed.db")
-        db = StateDB(path, compatibility=_profile(path), owner="principal:a")
-    async with db:
-        yield db
 
 
 @pytest.mark.asyncio

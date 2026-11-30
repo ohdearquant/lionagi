@@ -43,6 +43,7 @@ from lionagi.ln._proc import (
     _PROCESS_GROUP_MARKER,
     SignalGate,
     _group_has_members,
+    _pop_state_store_settings,
     aterminate_process_group,
     capture_group_witnesses,
     observe_process_group_leader,
@@ -1536,7 +1537,8 @@ async def ndjson_from_cli(
     # One mapping for both the child and the redactor: with env=None the child
     # reads os.environ at exec, later than any snapshot taken here.
     spawn_env, spawn_marker = prepare_process_group_env(child_env)
-    withheld = _withhold_studio_credentials(spawn_env)
+    withheld = _pop_state_store_settings(spawn_env)
+    withheld.update(_withhold_studio_credentials(spawn_env))
     # A child keeps its own provider's login and no other credential the launcher holds: the
     # commands it runs inherit what it holds. A name the secret lookup declares reaches the child
     # only when it is one of those login names, whatever it is called and whether it was filled
@@ -2159,8 +2161,12 @@ def build_declarative_cli_args(model_instance: Any) -> list[str]:
         val = getattr(model_instance, field_name)
         if val is None:
             continue
-        if isinstance(val, list) and not val:
-            continue
+        if isinstance(val, list):
+            separator = extra.get("cli_list_separator")
+            if separator is not None:
+                val = separator.join(val)
+            elif not val:
+                continue
         if val is False and extra.get("cli_kind") != "bool_pair":
             continue
         flagged.append((extra["cli_order"], extra, val))

@@ -66,13 +66,26 @@ class PluginRecord:
     chokepoint can recompute trust fresh without re-running discovery."""
 
 
+_CauseDetail = tuple[type[Exception], str]
+
+
 class PluginActivationError(RuntimeError):
     """Stage-2 activation failure: names the plugin and manifest path, not a bare ImportError."""
 
-    def __init__(self, plugin_name: str, target: str, message: str) -> None:
+    def __init__(
+        self, plugin_name: str, target: str, message: str, cause_detail: _CauseDetail | None = None
+    ) -> None:
+        self._cause_detail = cause_detail
         self.plugin_name = plugin_name
         self.target = target
         super().__init__(message)
+
+    def _cause_message(self, kind: type[Exception]) -> str | None:
+        if isinstance(self.__cause__, kind):
+            return str(self.__cause__)
+        if self._cause_detail and issubclass(self._cause_detail[0], kind):
+            return self._cause_detail[1]
+        return None
 
 
 @dataclass
@@ -445,7 +458,7 @@ class PluginRegistry:
     # Keyed by (plugin_name, target, content_hash) so re-trusted content is
     # structurally a cache miss, not dependent on prior eviction.
     _activation_cache: ClassVar[dict[tuple[str, str, str], Any]] = {}
-    _activation_errors: ClassVar[dict[tuple[str, str, str], str]] = {}
+    _activation_errors: ClassVar[dict[tuple[str, str, str], tuple[str, _CauseDetail]]] = {}
 
     @classmethod
     def _ensure_loaded(cls) -> list[PluginRecord]:
@@ -644,7 +657,7 @@ class PluginRegistry:
 
         cache_key = (plugin_name, target, source_hash)
         if cache_key in cls._activation_errors:
-            raise PluginActivationError(plugin_name, target, cls._activation_errors[cache_key])
+            raise PluginActivationError(plugin_name, target, *cls._activation_errors[cache_key])
         if cache_key in cls._activation_cache:
             return cls._activation_cache[cache_key]
 
@@ -656,9 +669,12 @@ class PluginRegistry:
             )
             result: Any = getattr(module, attr) if attr else module
         except Exception as exc:  # noqa: BLE001 — re-wrapped with plugin/manifest context, not a bare traceback
-            msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({fresh.manifest_path}): {exc}"
-            cls._activation_errors[cache_key] = msg
-            raise PluginActivationError(plugin_name, target, msg) from exc
+            detail = str(exc)
+            msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({fresh.manifest_path}): {detail}"
+            # Retain the diagnostic without keeping the plugin exception's traceback and locals.
+            failure = (msg, (type(exc), detail))
+            cls._activation_errors[cache_key] = failure
+            raise PluginActivationError(plugin_name, target, *failure) from exc
 
         cls._activation_cache[cache_key] = result
         return result

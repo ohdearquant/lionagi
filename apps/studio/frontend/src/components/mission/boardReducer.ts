@@ -8,7 +8,13 @@
  */
 
 import type { RunSummary, ScheduleSummary } from "@/lib/types";
-import type { AttentionDisposition, GatedPlaySummary, InvocationSummary } from "@/lib/api";
+import type {
+  AttentionBoardSample,
+  AttentionDisposition,
+  AttentionReadItem,
+  GatedPlaySummary,
+  InvocationSummary,
+} from "@/lib/api";
 import { deriveDisplayStatus, isOrphanedReason } from "@/lib/runStatus";
 import { resolveRunLabel } from "@/lib/runLabel";
 
@@ -48,8 +54,8 @@ export interface BoardState {
    * default view, shown only when an operator asks to see them.
    */
   dischargedAttentionItems: AttentionItem[];
-  /** attentionItems with no disposition at all (excludes acknowledged). */
-  unacknowledgedAttentionCount: number;
+  /** Null when a server sample has an incomplete attention source. */
+  unacknowledgedAttentionCount: number | null;
   /**
    * True when the daemon has no work at all (no runs, invocations, or
    * schedules) — gates the zero-state guided cards. Stays false until
@@ -71,7 +77,7 @@ export interface AttentionItem {
   kind: "run" | "invocation" | "schedule" | "play";
   name: string;
   reason: AttentionReason;
-  startedAt: number | null;
+  startedAt: number | string | null;
   href: string;
   status: string;
   /** Consecutive-failure count — present on "streak" items only. */
@@ -107,6 +113,7 @@ export type BoardAction =
       gatedPlays?: GatedPlaySummary[] | null;
       nowSec: number;
     }
+  | { type: "DATA_SAMPLE"; sample: AttentionBoardSample }
   | { type: "DATA_ERROR"; message: string }
   | { type: "MARK_STALE" };
 
@@ -284,7 +291,7 @@ function buildAttentionItems(
   items.sort((a, b) => {
     const od = ORDER[a.reason] - ORDER[b.reason];
     if (od !== 0) return od;
-    return (b.startedAt ?? 0) - (a.startedAt ?? 0);
+    return Number(b.startedAt ?? 0) - Number(a.startedAt ?? 0);
   });
 
   // Deduplicate by id (a run could match multiple reasons — take first/worst)
@@ -331,6 +338,24 @@ function buildAttentionItems(
     }
   }
   return { active, discharged };
+}
+
+function displayAttentionItem(row: AttentionReadItem, runs: ReadonlyMap<string, RunSummary>) {
+  const run = row.kind === "run" ? runs.get(row.id.slice("run:".length)) : undefined;
+  const item: AttentionItem = {
+    id: row.id,
+    kind: row.kind,
+    name: run ? resolveRunLabel(run) : row.name,
+    reason: row.reason,
+    startedAt: row.started_at,
+    href: row.href,
+    status: row.status ?? "",
+  };
+  if (row.reason_summary !== undefined) item.reasonSummary = row.reason_summary;
+  if (row.streak_count !== undefined) item.streakCount = row.streak_count;
+  if (row.session_id !== undefined) item.sessionId = row.session_id;
+  if (row.disposition !== undefined) item.disposition = row.disposition;
+  return item;
 }
 
 // Board order (Running now): creation order, oldest first — never recency.
@@ -444,6 +469,25 @@ export function boardReducer(state: BoardState, action: BoardAction): BoardState
         dischargedAttentionItems,
         unacknowledgedAttentionCount,
         systemEmpty,
+        dataState: "live",
+        lastUpdatedMs: Date.now(),
+        errorMessage: null,
+      };
+    }
+
+    case "DATA_SAMPLE": {
+      const { sample } = action;
+      const runs = new Map(sample.runs.map((run) => [run.id, run]));
+      return {
+        ...state,
+        nowSec: Math.floor(sample.now),
+        activeRuns: deriveActiveRuns(sample.runs),
+        activeInvocations: deriveActiveInvocations(sample.invocations),
+        recentRuns: deriveRecentRuns(sample.runs),
+        attentionItems: sample.active.map((row) => displayAttentionItem(row, runs)),
+        dischargedAttentionItems: sample.discharged.map((row) => displayAttentionItem(row, runs)),
+        unacknowledgedAttentionCount: sample.unacknowledged_count,
+        systemEmpty: sample.system_empty,
         dataState: "live",
         lastUpdatedMs: Date.now(),
         errorMessage: null,

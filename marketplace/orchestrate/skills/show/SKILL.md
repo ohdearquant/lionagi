@@ -84,5 +84,4 @@ For the complete procedure with the exact MCP calls, see [procedure.md](procedur
 | `apps/studio/backend/src/lionagi_studio/services/shows.py` | List, detail, import, SSE watcher, and the `/api/shows` routes |
 | `apps/studio/backend/src/lionagi_studio/registry.py` | Registers that service with the app |
 | `apps/studio/backend/src/lionagi_studio/config.py` | `LIONAGI_SHOWS_ROOT` and the root it falls back to |
-| `apps/studio/frontend/src/components/shows/PlayDag.tsx` | DAG visualization component; present in the tree, imported by nothing |
 | `lionhub/src/lionhub/serve/mcp/server.py`, `lionhub/src/lionhub/serve/mcp/verbs.py` | MCP verb registry — `play.submit`, `job.*` |

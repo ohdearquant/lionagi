@@ -6,23 +6,13 @@
  */
 import { useMemo, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
-import StatusPill from "@/components/ui/StatusPill";
+import { RunScheduleButton, ScheduleLastRun } from "./ScheduleRunControls";
 import IconButton from "@/components/ui/IconButton";
 import { IconChevronDown, IconChevronUp, IconPencil } from "@/components/ui/icons";
-import { triggerSchedule } from "@/lib/api";
-import { useToast } from "@/components/ui/Toast";
 import type { ScheduleSummary } from "@/lib/types";
 import EnabledToggle from "./EnabledToggle";
 import { humanTrigger } from "./trigger";
-import {
-  KNOWN_RUN_STATUSES,
-  formatDelta,
-  latestRunBySchedule,
-  recentRunsUnavailable,
-  nextFireState,
-  toMs,
-  type RunRow,
-} from "./data";
+import { formatDelta, latestRunBySchedule, nextFireState, type RunRow } from "./data";
 import { IconPause } from "@/components/ui/icons";
 
 export type SortDir = "asc" | "desc";
@@ -95,50 +85,6 @@ function NextFireCell({ schedule, nowMs }: { schedule: ScheduleSummary; nowMs: n
   );
 }
 
-function LastRunCell({
-  run,
-  nowMs,
-  schedule,
-}: {
-  run: RunRow | undefined;
-  nowMs: number;
-  schedule: ScheduleSummary;
-}) {
-  const t = useTranslations("schedules");
-  const tError = useTranslations("schedules.error");
-  const tStatus = useTranslations("history.status");
-
-  if (recentRunsUnavailable(schedule)) {
-    return <span className="text-meta text-status-warning">{t("recentRunsUnavailable")}</span>;
-  }
-  if (!run) return <span className="text-meta text-content-muted">{t("table.neverRun")}</span>;
-
-  const label = KNOWN_RUN_STATUSES.has(run.status)
-    ? tStatus(run.status as Parameters<typeof tStatus>[0])
-    : undefined;
-  const errorLine =
-    run.status === "failed" && run.error_class
-      ? tError(run.error_class as Parameters<typeof tError>[0])
-      : null;
-
-  return (
-    <div className="flex flex-col gap-0.5">
-      <div className="flex items-center gap-1.5">
-        <StatusPill value={run.status} taxonomy="session" label={label} />
-        <span className="text-meta text-content-muted">
-          {formatDelta(nowMs - toMs(run.fired_at))}
-          {t("detail.ago")}
-        </span>
-      </div>
-      {errorLine && (
-        <span className="truncate text-meta text-status-error" title={errorLine}>
-          {errorLine}
-        </span>
-      )}
-    </div>
-  );
-}
-
 function ScheduleRow({
   schedule,
   lastRun,
@@ -154,24 +100,8 @@ function ScheduleRow({
 }) {
   const t = useTranslations("schedules");
   const locale = useLocale();
-  const { toast } = useToast();
-  const [triggering, setTriggering] = useState(false);
 
   const trigger = humanTrigger(schedule, t, locale);
-
-  async function handleTrigger(e: React.MouseEvent) {
-    e.stopPropagation();
-    setTriggering(true);
-    try {
-      const res = await triggerSchedule(schedule.id);
-      toast(t("card.runStarted", { id: res.run_id.slice(0, 8) }), "success");
-      onChanged();
-    } catch {
-      toast(t("card.triggerFailed"), "error");
-    } finally {
-      setTriggering(false);
-    }
-  }
 
   return (
     <tr
@@ -217,21 +147,14 @@ function ScheduleRow({
         />
       </td>
       <td className="px-3 py-2.5">
-        <LastRunCell run={lastRun} nowMs={nowMs} schedule={schedule} />
+        <ScheduleLastRun run={lastRun} nowMs={nowMs} schedule={schedule} />
       </td>
       <td className="px-3 py-2.5">
         <NextFireCell schedule={schedule} nowMs={nowMs} />
       </td>
       <td className="px-3 py-2.5">
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            disabled={triggering}
-            onClick={(e) => void handleTrigger(e)}
-            className="shrink-0 rounded border border-edge px-2 py-0.5 text-meta text-content-secondary transition-colors duration-100 hover:border-edge-strong hover:text-content-primary disabled:opacity-50"
-          >
-            {triggering ? t("card.triggering") : t("card.runNow")}
-          </button>
+          <RunScheduleButton scheduleId={schedule.id} onChanged={onChanged} />
           <IconButton
             aria-label={t("table.editAction")}
             title={t("table.editAction")}

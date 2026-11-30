@@ -181,13 +181,19 @@ without the header is still accepted and records no principal. Nothing refuses a
 decision yet: the router contract stays version 1, and the no-token admission
 rule above is unchanged for every route.
 
-**`require_json_content_type`** — rejects every state-changing `/api`
-request that does not declare `application/json`, including bodyless action
-routes. FastAPI parses bodies as JSON regardless of declared Content-Type,
-and a cross-site "simple request" can also reach an empty-body trigger,
-enable, disable, delete, or cancel route without a CORS preflight. The shared
-SPA `fetchJson` transport adds the JSON media type to every unsafe method, so
-first-party callers satisfy the contract even when they have no body.
+**`require_json_content_type`** requires `application/json` by default on
+state-changing `/api` requests, including bodyless action routes. FastAPI
+parses bodies as JSON regardless of declared Content-Type, and a cross-site
+"simple request" can also reach an empty-body trigger, enable, disable,
+delete, or cancel route without a CORS preflight. The shared SPA `fetchJson`
+transport adds the JSON media type to every unsafe method, so first-party
+callers satisfy the contract even when they have no body.
+
+The one exception is Studio's mounted
+`POST /api/operator/conversations/{conversation_id}/attachments`. Upload the
+raw bytes with an explicit `Content-Type` of `image/png`, `image/jpeg`,
+`image/gif`, or `image/webp`. A missing or unsupported media type receives
+HTTP 415. The handler determines the stored image type from the bytes.
 
 **`GET /api/identity`** — authenticated, state-store-free desktop launch probe.
 It returns only the fixed daemon identity and LionAGI version; desktop startup
@@ -370,7 +376,8 @@ immediately before spawn, closing the window where an awaited DB call
 between `build_argv()` and this function gives a revoked
 `LIONAGI_SCHEDULER_COMMAND_ALLOWLIST` env var a scheduling point to land in.
 A command child also gets the daemon's environment without
-`LIONAGI_STATE_DB_URL`, in any letter case (`env_without_state_db_url` in
+`LIONAGI_STATE_DB_URL` or `LIONAGI_STATE_AUTO_MIGRATE`, in any letter case
+(`env_without_state_store_settings` in
 `lionagi/ln/_proc.py`). A command often runs another interpreter with its own
 lionagi, and an inherited store URL would let that build open the daemon's
 store. A migration by a newer build can leave the daemon unable to write.
@@ -383,9 +390,12 @@ Studio connection check and the MCP connection pool), the commands run through
 an agent runs through lionagi's own shell tool. A command that needs the
 daemon's store names it itself, in its argv or its own environment; an
 environment a caller hands a command explicitly (a server's configured `env`, a
-sandbox cell's `env`) is passed as given. Every `li`
-child (the other action kinds) still inherits the URL, so its run records into
-the daemon's store.
+sandbox cell's `env`) is passed as given. Managed `li` workers launched by the
+scheduler or by MCP job submission inherit both state settings so they record
+into the operator's store under the selected migration policy. When a worker
+starts an external Claude Code, Codex, Antigravity CLI (`agy`) or Pi process, that provider
+child receives neither setting, including when a provider-specific environment
+or a configured lookup supplied it.
 
 Two limits remain. A command that runs in the daemon's working directory (one
 given no `cwd` of its own) reads the `.env`, `.env.local` and `.secrets.env`
@@ -700,6 +710,35 @@ that doesn't count higher than the one already stored by the same page is
 discarded, since reports race and the loser of that race is the stale
 view.
 
+### Operator attachment storage
+
+The authenticated attachments POST accepts raw image bytes. Studio reads a
+bounded stream and obtains media type and dimensions from the PNG, JPEG,
+GIF or WebP header. The bytes are kept as received, including image metadata.
+JPEG height must be present before the first scan. An attachment GET returns
+the original bytes within its conversation with `nosniff` and `no-store`.
+
+Files live under `LIONAGI_HOME/operator-attachments` in private conversation
+directories. The same StateDB file records only metadata through Operator
+store version 3. The quota check and record insert share one write
+transaction. File creation precedes insertion and unlink follows row deletion.
+The sweep removes unclaimed rows and unreferenced files after 24 hours.
+
+Each setting below accepts a positive integer. The default total capacity
+allows ten conversations to use their full default byte allowance.
+
+| Setting | Default |
+|---|---:|
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_IMAGE_BYTES` | 3,750,000 bytes |
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_IMAGE_EDGE` | 8,000 pixels |
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_CONVERSATION_COUNT` | 50 images |
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_CONVERSATION_BYTES` | 100,000,000 bytes |
+| `LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_ROOT_BYTES` | 1,000,000,000 bytes |
+
+The total and conversation limits account for registered rows. A refused
+total-budget write reports `attachment_storage_full`. The independent file
+sweep handles temporary and final files left behind by interrupted writes.
+
 ## lionhub/src/lionhub/orchestration/schedule/declaration.py
 
 **`_resolve_path`** — Resolves a manifest-relative path to an absolute
@@ -995,6 +1034,24 @@ in that zone), and the next plan reports `UNCHANGED`.
   from `status_transitions` to `dispatch_outbox` (ADR-0057 D2), and the
   dispatch transition trail is the compact audit record this delta exists to
   keep, not the high-volume history the session branch cascades away.
+- **PostgreSQL session archives.** Explicit and age-based pruning select the
+  ZIP members in a repeatable read snapshot, close the snapshot and publish
+  the verified archive. A new transaction checks row identities, preimages
+  and lineage under lock. When it can remove messages, it holds a write lock
+  on progressions while checking all surviving JSON references. It then
+  locks consumer enrollment and acknowledgments, rechecks debt and deletes
+  the verified rows. A changed candidate or a retryable lock conflict rolls
+  the transaction back and discards that attempt's ZIP. Three unsuccessful
+  attempts raise `PruneArchiveRetryExhaustedError`. If a concurrent write
+  makes a collection unreadable between publication and final verification,
+  the verifier discards the ZIP and reports the database error. An interrupted
+  commit can leave a verified ZIP in place, so a ZIP alone cannot establish deletion.
+  Age-based prune events list the archive IDs of committed deletions.
+- **PostgreSQL delivery lock timing.** Each grant logs a candidate count,
+  `wait_ms` until the consumer-table lock is acquired and `hold_ms` from
+  that grant through transaction completion. The hold includes the wait for
+  the delivery-table lock. Root count is capped by `PRUNE_CHUNK_ROWS`.
+  The number of dependent rows and concurrent writers also affect elapsed time.
 - **Orphan cleanup** — Scoped to pruned lineage only; never touches rows
   outside it, to avoid a newborn-orphan race where `_persist.py` commits a
   progression before the session row exists.
@@ -1031,9 +1088,9 @@ in that zone), and the next plan reports `UNCHANGED`.
   was nothing to do. The event is written only after the checkpoint
   returns, so this can record a slow checkpoint but never a hung one.
 - **`prune_old_data`** — All three root kinds (sessions, `schedule_runs`,
-  `dispatch_outbox`) are pruned the same way: chunks of at most
-  `PRUNE_CHUNK_ROWS` candidate ids are archived (if `PRUNE_ARCHIVE_DIR` is
-  set) and deleted in their own short transaction, so the write lock
+  `dispatch_outbox`) are pruned in chunks of at most `PRUNE_CHUNK_ROWS`
+  candidate ids. Each chunk is archived if `PRUNE_ARCHIVE_DIR` is set.
+  Deletion commits in its own transaction, so the write lock
   releases between chunks and an interrupted run keeps every chunk that
   already committed. A chunk's archive write commits durably before its
   DELETE runs; a failed archive write aborts the remainder of the whole
@@ -1047,12 +1104,13 @@ in that zone), and the next plan reports `UNCHANGED`.
   chunk rather than the number of terminal sessions in the store. A session
   chunk that still has candidate messages after its rechecks makes two reads
   that cover the whole store. It may delete a message only when nothing that
-  survives still names it, so its message DELETE reads every surviving
-  progression's collection and every session's and branch's message
-  references. Before anything is archived, it counts every progression whose
-  collection is not an array; that count parses every collection, so malformed
-  JSON fails the chunk there rather than in the DELETE after the archive is
-  written. A chunk with no candidate messages makes neither read, so a
+  survives still names it. PostgreSQL archived session chunks resolve those
+  references before locking delivery tables. Other session chunks read them
+  in the message DELETE. Before publishing an archive, the chunk counts
+  non-array progressions and rejects malformed collections visible in that
+  snapshot. The PostgreSQL archive verifier also counts non-arrays while
+  reading the final surviving references, so its warning reflects concurrent
+  changes since publication. A chunk with no candidate messages makes neither read, so a
   malformed collection outside its sessions' history does not stop it. After
   each committed chunk, including one that deleted nothing (its write
   transaction still held the lock), the pass waits
@@ -1063,11 +1121,9 @@ in that zone), and the next plan reports `UNCHANGED`.
 
 ## apps/studio/backend/src/lionagi_studio/services/attention.py
 
-Durable discharge lifecycle for Studio's needs-attention queue. The queue
-itself stays client-derived (`boardReducer.buildAttentionItems`); this
-module only persists what an operator decided about one derived item —
-acknowledged / resolved / expected / snoozed — keyed by the item id the
-reducer already builds (`run:<id>` | `inv:<id>` | `sched:<id>`). It never
+Durable discharge lifecycle for Studio's needs-attention queue. This module
+persists the operator's decision to acknowledge, resolve, expect or snooze an
+item. It uses the same stable item identifier as the read projection. It never
 writes to a run, invocation, or schedule's own status, which stays the
 honest record of what actually happened. Every write also appends to an
 append-only history ledger so a discharged item can explain who discharged
@@ -1085,6 +1141,25 @@ resurrection, not to arbitrate between concurrent edits to a row that's
 still there to retry against. Guarding active-row updates too would break
 the idempotent-retry promise — an operator's own retried PUT looks, from the
 server's point of view, exactly like a stale revision against an active row.
+
+## Attention projection
+
+`GET /api/attention/` serves the ordered active and discharged items to both
+Mission Control and the Attention page. The browser requests `include_board=true`
+to use the same sample for its running and recent-work sections. The daemon
+samples sources independently and reports `fresh`, `stale`, or `never_loaded`
+per source with its sampling time. A failed runs or invocation read fails the
+whole request. Optional read failures keep the last sample in this process,
+and an optional source that is stale or has never loaded leaves the attention
+count unknown and the system not empty.
+A stale disposition ends at its recorded deadline according to the response
+clock. Schedules, gated plays and dispositions identify when the sample was
+truncated.
+
+If an older daemon returns 404 for this route, the browser uses its existing
+queue projection and reads. A missing required source on a daemon that serves
+the route returns 424 and stays a board error. The fallback stays until support
+ends for daemons that lack the route.
 
 ## apps/studio/backend/src/lionagi_studio/services/leo.py
 

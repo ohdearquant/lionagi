@@ -28,16 +28,10 @@ from lionhub.serve.cli.state import (
     _vacuum,
 )
 from lionhub.state.db import SCHEMA_VERSION, StateDB
+from tests._state_path_fixtures import temp_db_path as temp_db_path
+from tests._state_seed import seed_progression_session
 
 # Fixtures
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Per-test temp file DB: patches DEFAULT_DB_PATH so li state uses a throw-away file."""
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
 
 
 def test_state_migrate_upgrades_the_configured_store(temp_db_path, monkeypatch, tmp_path, capsys):
@@ -843,16 +837,14 @@ async def test_doctor_preserves_a_live_imported_degraded_run(tmp_path, temp_db_p
 
     async with StateDB() as db:
         progression_id = str(uuid.uuid4())
-        await db.create_progression(progression_id)
-        await db.create_session(
-            {
-                "id": run_id,
-                "progression_id": progression_id,
-                "status": "running",
-                "started_at": old,
-                "node_metadata": None,
-                "source_kind": "imported_fs",
-            }
+        await seed_progression_session(
+            db,
+            id=run_id,
+            progression_id=progression_id,
+            status="running",
+            started_at=old,
+            node_metadata=None,
+            source_kind="imported_fs",
         )
 
     result = await _doctor(stale_hours=24, dry_run=False)
@@ -899,16 +891,14 @@ async def test_doctor_keeps_an_imported_degraded_run_whose_identity_cannot_be_ch
 
     async with StateDB() as db:
         progression_id = str(uuid.uuid4())
-        await db.create_progression(progression_id)
-        await db.create_session(
-            {
-                "id": run_id,
-                "progression_id": progression_id,
-                "status": "running",
-                "started_at": old,
-                "node_metadata": None,
-                "source_kind": "imported_fs",
-            }
+        await seed_progression_session(
+            db,
+            id=run_id,
+            progression_id=progression_id,
+            status="running",
+            started_at=old,
+            node_metadata=None,
+            source_kind="imported_fs",
         )
 
     result = await _doctor(stale_hours=24, dry_run=False)
@@ -1013,16 +1003,14 @@ async def test_doctor_judges_an_imported_run_by_its_recorded_process(
 
     async with StateDB() as db:
         progression_id = str(uuid.uuid4())
-        await db.create_progression(progression_id)
-        await db.create_session(
-            {
-                "id": run_id,
-                "progression_id": progression_id,
-                "status": "running",
-                "started_at": old,
-                "node_metadata": None,
-                "source_kind": "imported_fs",
-            }
+        await seed_progression_session(
+            db,
+            id=run_id,
+            progression_id=progression_id,
+            status="running",
+            started_at=old,
+            node_metadata=None,
+            source_kind="imported_fs",
         )
 
     result = await _doctor(stale_hours=24, dry_run=False)

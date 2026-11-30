@@ -27,7 +27,7 @@ from lionhub.agent.gate import (
     ControlUnavailableError,
     GateDeniedError,
     GateResult,
-    adapt_legacy_hook,
+    adapt_tool_hook,
     run_gate_pass,
 )
 from lionhub.agent.permissions import PermissionPolicy
@@ -95,7 +95,7 @@ async def test_an_allowed_call_is_untouched():
 @pytest.mark.asyncio
 async def test_the_gate_marks_a_declared_fault_errored():
     hook = _policy(escalate={"bash": ["*"]}).to_pre_hook()
-    evaluate = adapt_legacy_hook("permission_check", hook)
+    evaluate = adapt_tool_hook("permission_check", hook)
 
     result = await evaluate("bash", "run", {"command": "ls"})
 
@@ -106,7 +106,7 @@ async def test_the_gate_marks_a_declared_fault_errored():
 @pytest.mark.asyncio
 async def test_the_gate_does_not_mark_a_denial_errored():
     hook = _policy(deny={"bash": ["*"]}).to_pre_hook()
-    evaluate = adapt_legacy_hook("permission_check", hook)
+    evaluate = adapt_tool_hook("permission_check", hook)
 
     result = await evaluate("bash", "run", {"command": "ls"})
 
@@ -121,7 +121,7 @@ async def test_an_unexpected_exception_stays_errored():
     async def broken(tool_name, action, args):
         raise RuntimeError("boom")
 
-    result = await adapt_legacy_hook("broken", broken)("bash", "run", {})
+    result = await adapt_tool_hook("broken", broken)("bash", "run", {})
 
     assert result.allowed is False
     assert result.errored is True
@@ -137,12 +137,12 @@ async def test_the_pass_logs_a_fault_and_says_nothing_about_a_denial(caplog):
         raise PermissionError("denied by rule: *")
 
     with caplog.at_level(logging.ERROR, logger="lionagi.agent.gate"):
-        await run_gate_pass([adapt_legacy_hook("denies", denying)], "bash", "run", {})
+        await run_gate_pass([adapt_tool_hook("denies", denying)], "bash", "run", {})
     assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
 
     caplog.clear()
     with caplog.at_level(logging.ERROR, logger="lionagi.agent.gate"):
-        await run_gate_pass([adapt_legacy_hook("faulty", faulty)], "bash", "run", {})
+        await run_gate_pass([adapt_tool_hook("faulty", faulty)], "bash", "run", {})
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert len(errors) == 1, errors
     assert "faulty" in errors[0]
@@ -192,7 +192,7 @@ async def test_a_fault_still_stops_the_pass():
         return None
 
     args, deny = await run_gate_pass(
-        [adapt_legacy_hook("faulty", faulty), adapt_legacy_hook("later", later)],
+        [adapt_tool_hook("faulty", faulty), adapt_tool_hook("later", later)],
         "bash",
         "run",
         {},

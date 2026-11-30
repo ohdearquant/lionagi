@@ -25,9 +25,6 @@
     "footer": {
       "healthy": "النظام الخلفي سليم",
       "unhealthy": "تعذّر الوصول إلى النظام الخلفي",
-      "db": "DB",
-      "version": "v",
-      "ecosystemLink": "khive.ai",
       "ecosystemPrefix": "Lion Studio جزء من منظومة ",
       "ecosystemSuffix": " التقنية.",
       "ecosystemNewTab": "يفتح في علامة تبويب جديدة"
@@ -39,143 +36,24 @@
       "attention": "الانتباه"
     },
     "topbar": {
-      "khiveLink": "khive.ai",
       "newTab": "يفتح في علامة تبويب جديدة"
     }
   },
   "runResume": {
-    "title": "Continue this run",
-    "description": "Send a follow-up into the saved branch, even after the original run finished.",
-    "branch": "Branch",
-    "chooseBranch": "Choose a branch",
-    "instruction": "Follow-up instruction",
-    "placeholder": "What should this branch do next?",
-    "instructionRequired": "Enter a follow-up instruction.",
-    "noBranches": "This run has no resumable branch.",
-    "failed": "Could not resume this run.",
-    "copyFailed": "Could not copy the command.",
-    "accepted": "Follow-up accepted",
-    "viewActivity": "View activity",
-    "submitting": "Resuming…",
-    "submit": "Resume",
-    "shortcut": "⌘/Ctrl+Enter",
     "checkingAvailability": "جارٍ التحقق مما إذا كان يمكن استئناف هذا التشغيل…",
     "availabilityFailed": "تعذر تحديد ما إذا كان يمكن استئناف هذا التشغيل.",
     "notResumable": "لا يمكن استئناف هذا التشغيل.",
     "continueDescription": "يعيد تشغيل الخطة المحفوظة من حيث توقفت — بلا تعليمات جديدة وبلا فرع للاختيار.",
-    "continueSubmit": "متابعة",
-    "cli": {
-      "title": "CLI escape hatch",
-      "copy": "Copy",
-      "copied": "Copied",
-      "help": "Use this command in a terminal if browser resume is unavailable."
-    }
+    "continueSubmit": "متابعة"
   },
   "operator": {
-    "title": "Operator",
-    "command": "Toggle Operator",
-    "ariaLabel": "Operator conversation",
-    "close": "Close Operator",
-    "resize": "Resize Operator",
-    "loading": "Loading conversation",
-    "stop": "Stop",
-    "stopping": "Stopping…",
-    "retry": "Retry",
-    "newConversation": "Start a new conversation",
-    "jumpToLatest": "Jump to latest",
-    "loadOlder": "Load earlier activity",
-    "connection": {
-      "idle": "Ready",
-      "connecting": "Connecting",
-      "open": "Live",
-      "reconnecting": "Reconnecting",
-      "error": "Connection error"
-    },
-    "empty": {
-      "title": "What should we do?",
-      "body": "Ask Operator to investigate, explain, launch work, or prepare a change. Work it starts remains visible across Studio.",
-      "example": "Try: “Show me what needs attention.”"
-    },
-    "error": {
-      "title": "Conversation unavailable"
-    },
-    "errors": {
-      "load": "Could not load this conversation.",
-      "send": "Could not send this instruction.",
-      "stop": "Could not stop the current turn.",
-      "decision": "Could not record that decision.",
-      "effect": "Could not acknowledge this interface action.",
-      "rename": "Could not rename this conversation.",
-      "pin": "Could not update this conversation.",
-      "archive": "Could not update this conversation.",
-      "fork": "Could not fork this conversation."
-    },
-    "composer": {
-      "label": "Instruction",
-      "placeholder": "Ask Operator to investigate or run something…",
-      "busyPlaceholder": "Operator is working…",
-      "hint": "Enter to send · Shift+Enter for a new line",
-      "send": "Send",
-      "sending": "Sending…",
-      "autoAllow": "Auto-allow proposals"
-    },
-    "message": {
-      "you": "You",
-      "operator": "Operator",
-      "copy": "Copy",
-      "copied": "Copied"
-    },
-    "tool": {
-      "read": "read",
-      "draft": "draft",
-      "done": "Tool completed",
-      "failed": "Tool failed"
-    },
-    "proposal": {
-      "ariaLabel": "Action requiring permission",
-      "title": "Permission required",
-      "noTarget": "No versioned target",
-      "review": "Review exact command",
-      "elided": "Part of this command is hidden. Allow approves all of it.",
-      "elidedCharacters": "{count} characters are hidden. Allow approves all of it.",
-      "risk": {
-        "mutate": "change",
-        "execute": "execute",
-        "admin": "admin"
-      },
-      "allow": "Allow",
-      "deny": "Deny",
-      "deciding": "Saving…",
-      "resolved": "Decision recorded"
-    },
-    "confirmation": {
-      "required": "Waiting for your decision",
-      "confirmed": "Permission granted",
-      "denied": "Permission denied",
-      "cancelled": "Action cancelled",
-      "expired": "Permission expired",
-      "executed": "Approved action completed"
-    },
-    "effect": {
-      "requested": "Requested interface action: {kind}"
-    },
     "truncation": {
       "title": "لم يتم الاحتفاظ بجزء من هذه الجولة",
       "summary": "لم يتم الاحتفاظ بـ {frames} إطار · {size}",
       "limit": " · الحد: {limit}"
     },
-    "outcome": {
-      "completed": "Turn completed",
-      "failed": "Turn failed",
-      "cancelled": "Turn stopped"
-    },
-    "run": {
-      "open": "Open run"
-    },
     "model": {
-      "label": "Model",
       "default": "افتراضي",
-      "unavailable": "{model} (unavailable)",
       "recommendedGroup": "{provider} · موصى به",
       "legacyGroup": "اختيار قديم",
       "efforts": "الجهد: {efforts}",
@@ -185,27 +63,6 @@
     "effort": {
       "label": "الجهد",
       "default": "افتراضي"
-    },
-    "list": {
-      "toggle": "Conversations",
-      "ariaLabel": "Conversations",
-      "ariaLabelSelected": "Conversations: {title}",
-      "filter": {
-        "active": "Active",
-        "archived": "Archived",
-        "all": "All"
-      },
-      "pin": "Pin",
-      "unpin": "Unpin",
-      "archive": "Archive",
-      "unarchive": "Unarchive",
-      "fork": "Fork",
-      "forking": "Forking…",
-      "rename": "Rename",
-      "renameAriaLabel": "Rename {title}",
-      "renamePlaceholder": "Conversation title",
-      "empty": "No conversations yet",
-      "untitled": "Untitled conversation"
     }
   },
   "playfield": {
@@ -238,9 +95,6 @@
     "newWorkflow": "سير عمل جديد",
     "newAgent": "وكيل جديد",
     "loading": "جارٍ التحميل…",
-    "loadError": "Some catalog sources are unavailable.",
-    "detailEmptyTitle": "Choose something to inspect",
-    "detailEmptyBody": "Select an item from the catalog to see its configuration and activity.",
     "empty": {
       "all": "لم يتم العثور على عناصر.",
       "allHint": "أنشئ أول وكيل أو سير عمل للبدء.",
@@ -281,7 +135,6 @@
       "saveDone": "تم الحفظ",
       "createTitle": "سير عمل جديد",
       "createName": "اسم سير العمل",
-      "createNamePlaceholder": "my-workflow",
       "createSpec": "المواصفات (YAML)",
       "createSpecPlaceholder": "description: ما يفعله سير العمل هذا\nprompt: |\\n  اكتب تعليماتك هنا",
       "creating": "جارٍ الإنشاء…",
@@ -299,7 +152,6 @@
       "fieldModel": "النموذج",
       "fieldEffort": "الجهد",
       "fieldPermission": "الإذن",
-      "fieldYolo": "Yolo",
       "modelPlaceholder": "مثال: claude/claude-sonnet-4-6",
       "systemPromptPlaceholder": "موجّه النظام…",
       "versionCount": "{count, plural, zero {لا إصدارات} one {إصدار واحد} two {إصداران} few {# إصدارات} many {# إصدارًا} other {# إصدار}}",
@@ -320,10 +172,8 @@
       "skillTools": "الأدوات المسموح بها",
       "skillInstructions": "التعليمات",
       "pluginHooks": "الخطافات",
-      "pluginMcp": "MCP",
       "pluginMcpServers": "خوادم MCP",
       "pluginHooksSection": "إعدادات الخطافات",
-      "pluginReadmeSection": "README",
       "yes": "نعم",
       "no": "لا",
       "usageCoverage": "نطاق تتبع هذه المهارة أو الإضافة غير معروف؛ تُعرض الاستدعاءات المسجلة فقط. تُحسب نسبة النجاح من العمليات المكتملة بنجاح بين السجلات المنتهية. تشير الأزمنة الأخيرة إلى الوقت منذ التحديث.",
@@ -355,74 +205,7 @@
     },
     "tabsAria": "تبويبات المكتبة",
     "masterAria": "فهرس المكتبة",
-    "detailAria": "تفاصيل العنصر",
-    "filterMcp": "MCP Server",
-    "newMcpServer": "New MCP Server",
-    "mcp": {
-      "transport": "Transport",
-      "transportStdio": "Command (stdio)",
-      "transportHttp": "URL (http)",
-      "command": "Command",
-      "commandPlaceholder": "e.g. npx",
-      "args": "Arguments",
-      "argsPlaceholder": "One argument per line",
-      "env": "Environment",
-      "envPlaceholder": "KEY=value, one per line",
-      "envHint": "Values are never shown once saved. Leave a KEY= line as-is to keep it, or delete the line to remove that key.",
-      "envValuesHidden": "Values are never sent back to the browser once saved.",
-      "noEnv": "No environment variables configured.",
-      "url": "URL",
-      "timeout": "Timeout (seconds)",
-      "enabled": "Enabled",
-      "disabled": "Disabled",
-      "checkConnection": "Check connection",
-      "checking": "Checking…",
-      "lastCheck": "Last connection check",
-      "neverChecked": "Never checked",
-      "connectionOk": "Connected",
-      "connectionFailed": "Failed",
-      "validationOk": "Configuration is valid.",
-      "remove": "Remove",
-      "confirmDelete": "Remove MCP server \"{name}\"? This cannot be undone.",
-      "createTitle": "New MCP Server",
-      "createName": "Server name",
-      "createNamePlaceholder": "my-server",
-      "creating": "Creating…",
-      "create": "Create",
-      "createError": "Could not create this server."
-    },
-    "filterHooks": "Hooks",
-    "hooks": {
-      "title": "Hooks",
-      "description": "Named, reusable hooks defined once here, then assembled per agent: each agent binds hooks from this library to events (before a tool call, on prompt submit, after a response). The same assembly runs on any provider CLI.",
-      "libraryTitle": "Hook library",
-      "newHook": "New hook",
-      "emptyLibrary": "No hooks defined yet. Create one to make it assemblable by every agent.",
-      "emptyLibraryHint": "Define hooks in the library first — attachments bind library hooks to events.",
-      "operatorTitle": "Operator assembly",
-      "operatorDescription": "Hooks the Studio Operator runs. The Operator inherits no user or project settings, so hooks attached here are the only ones its turns load.",
-      "enabled": "Enabled",
-      "save": "Save",
-      "saving": "Saving…",
-      "savedNotice": "Saved — applies from the next turn.",
-      "cancel": "Cancel",
-      "delete": "Delete",
-      "fieldName": "Name",
-      "fieldDescription": "Description",
-      "fieldCommand": "Command",
-      "fieldTimeout": "Timeout (seconds)",
-      "nameRequired": "A hook needs a name.",
-      "timeoutInvalid": "Timeout must be a number.",
-      "noAttachments": "No hooks attached.",
-      "attachmentHook": "Hook",
-      "attachmentOn": "on",
-      "attachmentEvent": "Event",
-      "attachmentMatcher": "Matcher",
-      "matcherPlaceholder": "matcher (optional)",
-      "removeAttachment": "Remove attachment",
-      "addAttachment": "Attach hook",
-      "agentSectionTitle": "Hooks"
-    }
+    "detailAria": "تفاصيل العنصر"
   },
   "history": {
     "title": "السجل",
@@ -469,7 +252,6 @@
       "model": "النموذج",
       "effort": "الجهد",
       "project": "المشروع",
-      "id": "ID",
       "started": "بدأ",
       "duration": "المدة",
       "plays": "Play",
@@ -494,7 +276,6 @@
       "statTokensIn": "رموز الإدخال",
       "statTokensOut": "رموز الإخراج",
       "statTopic": "الموضوع",
-      "statPlay": "Play",
       "statPlaybook": "سير العمل",
       "waitingMessages": "بانتظار الرسائل…",
       "noMessages": "لم تُسجّل أي رسائل",
@@ -543,34 +324,8 @@
       "collapseGraph": "طي الرسم البياني للتنفيذ",
       "closeExpandedGraph": "إغلاق",
       "nodeNoBranch": "لم يتم العثور على فرع لـ “{node}” — لم تبدأ هذه الخطوة بعد.",
-      "viewGraph": "Graph",
-      "viewList": "List",
-      "viewToggleLabel": "Graph or list view",
-      "selectedNode": "Selected: {node}",
       "controls": {
-        "pause": "Pause",
-        "pausePhasePausing": "Pausing…",
-        "pausePhasePaused": "Paused",
-        "resume": "Resume gate",
-        "steer": "Steer",
-        "steerSend": "Send",
-        "steerPlaceholder": "Message to steer the run…",
-        "confirmYes": "Confirm",
-        "confirmCancel": "Cancel",
-        "proposeFailed": "Could not propose the command.",
-        "confirmFailed": "Could not confirm the command.",
-        "confirm": {
-          "pause": "Confirm pause?",
-          "resume": "Confirm resume?",
-          "message": "Confirm sending this message?"
-        },
         "reason": {
-          "run-terminal": "This run has ended.",
-          "agent-no-pause-seam": "An agent run has no pause seam inside a single turn — steer instead.",
-          "no-live-consumer": "This run is a mirrored or imported session, so no runner would deliver a control.",
-          "already-pause-requested": "A pause has already been requested.",
-          "not-paused": "The run is not paused.",
-          "still-pausing": "Still finishing in-flight operations.",
           "no-executable-path": "لا يوجد بعد أمر لتنفيذ هذا الإجراء.",
           "no-project-scope": "لا يوجد مشروع لهذا التشغيل، لذا لا يمكن تخويل أي تحكم."
         }
@@ -592,8 +347,6 @@
     "health": {
       "stateDb": "قاعدة بيانات الحالة",
       "stateDbSuffix": "قاعدة بيانات الحالة",
-      "wal": "WAL",
-      "walSuffix": "WAL",
       "phantoms": "الجلسات الوهمية",
       "phantomsNone": "لم يُكتشف شيء",
       "manageLink": "إدارة في الصيانة ←",
@@ -603,15 +356,11 @@
       "manageBelow": "إدارة أدناه"
     },
     "maintenance": {
-      "vacuum": "Vacuum",
-      "checkpoint": "Checkpoint",
       "prune": "حذف الجلسات الوهمية",
       "running": "قيد التشغيل…",
       "done": "تم",
       "error": "خطأ",
-      "checkpointWal": "Checkpoint WAL",
       "pruneOldData": "حذف البيانات القديمة",
-      "vacuumDb": "Vacuum DB",
       "prunePhantoms": "{count, plural, zero {لا توجد جلسات وهمية لحذفها} one {حذف جلسة وهمية واحدة} two {حذف جلستين وهميتين} few {حذف # جلسات وهمية} many {حذف # جلسة وهمية} other {حذف # جلسة وهمية}}",
       "hint": "يفرّغ Checkpoint سجل WAL. يحذف Prune الجلسات المنتهية التي تجاوزت keep_days. يستعيد Vacuum الصفحات المحرّرة.",
       "vacuumSkipped": "تم تخطي Vacuum: لا توجد state DB.",
@@ -720,7 +469,6 @@
     "cal": {
       "today": "اليوم",
       "next": "التالي",
-      "runCount": "×{count}",
       "more": "+{count, plural, zero {لا مزيد} one {# آخر} two {# آخران} few {# أخرى} many {# آخر} other {# آخر}}",
       "noItems": "لا شيء في هذا اليوم.",
       "prevPeriod": "السابق",
@@ -744,7 +492,6 @@
       "description": "الوصف",
       "descriptionPlaceholder": "وصف اختياري",
       "triggerType": "نوع المشغّل",
-      "triggerCron": "Cron",
       "triggerInterval": "فاصل زمني",
       "triggerGithub": "استطلاع GitHub",
       "cronExpr": "تعبير Cron",
@@ -764,7 +511,6 @@
       "kindAgent": "وكيل",
       "kindFlow": "تدفق",
       "kindFanout": "تشعّب",
-      "kindPlay": "Play",
       "model": "النموذج",
       "modelHint": "تعمل الإجراءات المجدولة عبر CLI — استخدم نموذج claude_code/ أو codex/ أو gemini-cli/ أو pi/. تفشل سلاسل موفّري API عند الإطلاق.",
       "agentName": "اسم الوكيل",
@@ -796,7 +542,6 @@
       "descriptionPlaceholder": "وصف اختياري…",
       "sectionTrigger": "المشغّل",
       "triggerType": "نوع المشغّل",
-      "triggerCron": "Cron",
       "triggerInterval": "فاصل زمني",
       "triggerGithub": "استطلاع GitHub",
       "cronExpr": "تعبير Cron",
@@ -816,7 +561,6 @@
       "kindAgent": "وكيل",
       "kindFlow": "تدفق",
       "kindFanout": "تشعّب",
-      "kindPlay": "Play",
       "model": "النموذج",
       "modelHint": "سلسلة نموذج محرّك CLI، مثال: claude_code/sonnet",
       "agentName": "اسم الوكيل",
@@ -863,7 +607,6 @@
       "colNextFire": "التشغيل القادم",
       "colActions": "الإجراءات",
       "neverRun": "لم يُشغَّل قط",
-      "notScheduled": "—",
       "editAction": "تعديل"
     },
     "trigger": {
@@ -935,7 +678,6 @@
       "back": "رجوع",
       "loading": "جارٍ تحميل الجلسة…",
       "loadError": "فشل تحميل الجلسة.",
-      "id": "ID",
       "branches": "الفروع",
       "model": "النموذج",
       "provider": "الموفّر",
@@ -959,22 +701,6 @@
       "empty": "لا توجد جلسات سابقة تطابق هذا العامل.",
       "loadMore": "تحميل المزيد",
       "loadingMore": "جارٍ التحميل…"
-    },
-    "filters": {
-      "searchPlaceholder": "Search sessions…",
-      "searchAria": "Search sessions by name or agent",
-      "allProjects": "All projects",
-      "noProject": "No project",
-      "projectAria": "Filter by project",
-      "projectSearchPlaceholder": "Search projects…",
-      "projectSearchAria": "Search projects",
-      "groupRecent": "Recent",
-      "groupAll": "All projects",
-      "noMatches": "No projects match your search",
-      "loadError": "Failed to load projects",
-      "retry": "Retry",
-      "dismiss": "Dismiss",
-      "clear": "Clear filters"
     }
   },
   "mission": {
@@ -982,9 +708,11 @@
       "title": "مركز التحكم",
       "subtitle": "حالة النظام المباشرة — الانتباه، التشغيلات النشطة، السجل الأخير",
       "ariaLabel": "مركز التحكم",
-      "summary": "{running, plural, zero {لا تشغيلات نشطة} one {تشغيل واحد نشط} two {تشغيلان نشطان} few {# تشغيلات نشطة} many {# تشغيلًا نشطًا} other {# تشغيل نشط}} · {attention, plural, zero {لا شيء يحتاج إلى انتباه} one {عنصر واحد يحتاج إلى انتباه} two {عنصران يحتاجان إلى انتباه} few {# عناصر تحتاج إلى انتباه} many {# عنصرًا يحتاج إلى انتباه} other {# عنصر يحتاج إلى انتباه}}"
+      "summary": "{running, plural, zero {لا تشغيلات نشطة} one {تشغيل واحد نشط} two {تشغيلان نشطان} few {# تشغيلات نشطة} many {# تشغيلًا نشطًا} other {# تشغيل نشط}} · {attention, plural, zero {لا شيء يحتاج إلى انتباه} one {عنصر واحد يحتاج إلى انتباه} two {عنصران يحتاجان إلى انتباه} few {# عناصر تحتاج إلى انتباه} many {# عنصرًا يحتاج إلى انتباه} other {# عنصر يحتاج إلى انتباه}}",
+      "summaryRunningOnly": "{running, plural, zero {لا تشغيلات نشطة} one {تشغيل واحد نشط} two {تشغيلان نشطان} few {# تشغيلات نشطة} many {# تشغيلًا نشطًا} other {# تشغيل نشط}}"
     },
     "attention": {
+      "incomplete": "بيانات العناصر التي تتطلب الانتباه غير مكتملة.",
       "title": "يحتاج إلى انتباه",
       "viewAll": "عرض الكل ←",
       "open": "فتح ←",
@@ -1205,7 +933,6 @@
     "paletteLabel": "لوحة العقد",
     "createTitle": "سير عمل جديد",
     "createName": "الاسم",
-    "createNamePlaceholder": "my-workflow",
     "createDescription": "الوصف",
     "createDescriptionPlaceholder": "ماذا يفعل سير العمل هذا؟",
     "create": "إنشاء",
@@ -1217,16 +944,13 @@
     "engineModel": "تجاوز النموذج",
     "engineModelPlaceholder": "اتركه فارغًا لاستخدام افتراضي المحرّك",
     "gateCondition": "الشرط",
-    "gateConditionPlaceholder": "verdict == \"APPROVE\"",
     "gateConditionHint": "الحافة الصادرة الثانية هي فرع else.",
     "chatPrompt": "الموجّه",
     "chatPromptPlaceholder": "تعليمات خطوة المحادثة هذه…",
     "outgoingEdges": "الحواف الصادرة",
     "edgeCondition": "الشرط",
-    "edgeConditionPlaceholder": "output == \"ok\"",
     "edgeConditionHint": "يتم التحقق منه عند الحفظ أو التشغيل.",
     "edgeConditionWarning": "قد لا يكون تعبيرًا صالحًا — سيتم التحقق منه مرة أخرى عند الحفظ.",
-    "edgeConditionTarget": "→ {target}",
     "edgeConditionInputUnsupported": "لا تُدعم الشروط على الحواف الصادرة من عقدة إدخال — وجّه التدفق عبر عقدة وسيطة.",
     "noOutgoingEdges": "لا توجد حواف صادرة",
     "kinds": {
@@ -1237,7 +961,6 @@
       "engine": "محرّك",
       "gate": "بوابة"
     },
-    "yamlPaneTitle": "YAML",
     "yamlApply": "تطبيق",
     "yamlDiscard": "تجاهل",
     "yamlMoreErrors": "+{count, plural, zero {لا مزيد} one {# آخر} two {# آخران} few {# أخرى} many {# آخر} other {# آخر}}",
@@ -1250,26 +973,11 @@
     "rackEmpty": "لا توجد مهام سير عمل بعد."
   },
   "daemon": {
-    "unreachable": {
-      "title": "Studio needs a local lionagi daemon",
-      "body": "Studio couldn't reach a daemon at {base}. Default port is 8765; your data stays on your machine.",
-      "install": "pip install \"lionagi[studio]\"",
-      "run": "li studio"
-    },
-    "wrongApp": {
-      "title": "Another program is using this port",
-      "body": "Something answered at {base}, but it isn't a lionagi daemon.",
-      "fix": "Stop that program, or point the daemon at a different port:",
-      "command": "li studio --port 8766"
-    },
     "accessRequired": {
       "title": "يحتاج هذا الخادم الخلفي إلى رمز وصول",
       "body": "استجاب خادم lionagi الخلفي على {base}، لكنه رفض هذه الصفحة. لا يقبل الخادم الخلفي صفحة من أصل آخر إلا برمز وصول، والأمر li studio يمنح هذه الصفحة رمزًا عندما يفتحها.",
-      "fix": "شغّل هذا الأمر حيث يعمل الخادم الخلفي لفتح Studio مع إذن الوصول:",
-      "command": "li studio"
-    },
-    "retry": "Retry",
-    "dismiss": "Dismiss"
+      "fix": "شغّل هذا الأمر حيث يعمل الخادم الخلفي لفتح Studio مع إذن الوصول:"
+    }
   },
   "teams": {
     "title": "الفرق",

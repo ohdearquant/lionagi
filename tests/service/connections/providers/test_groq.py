@@ -12,13 +12,13 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.connections.endpoint_config import EndpointConfig
 from lionagi.service.resilience import APIClientError, RetryConfig
 from lionhub.providers.groq.audio_transcription import (
     GroqAudioTranscriptionEndpoint,
     _replayable_file_factory,
 )
+from tests.service.connections.providers._http_fixtures import run_server as run_server
 
 _NO_SLEEP = patch("lionagi.ln.concurrency.patterns.anyio.sleep", AsyncMock())
 
@@ -49,22 +49,6 @@ def _config(base_url: str, **overrides) -> EndpointConfig:
     )
     kwargs.update(overrides)
     return EndpointConfig(**kwargs)
-
-
-@pytest.fixture
-def run_server(monkeypatch):
-    async def _run(handler):
-        def transport_handler(request):
-            return handler(request)
-
-        def create_client(self, *args, **kwargs):
-            return httpx.AsyncClient(transport=httpx.MockTransport(transport_handler))
-
-        monkeypatch.setattr(Endpoint, "_create_http_session", create_client)
-        monkeypatch.setattr(Endpoint, "_assert_ssrf_safe_url", lambda self: None)
-        return object()
-
-    return _run
 
 
 async def _base_url(server) -> str:

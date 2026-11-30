@@ -13,6 +13,7 @@ import pytest
 
 from lionhub.serve.cli import catalog as _catalog
 from lionhub.serve.cli import registration as _auto
+from tests._environment_fixtures import _cleanup_fake_modules as _cleanup_fake_modules
 
 
 @contextmanager
@@ -59,14 +60,6 @@ def _make_module(name: str, source: str) -> types.ModuleType:
     sys.modules[name] = module
     exec(compile(source, name, "exec"), module.__dict__)
     return module
-
-
-@pytest.fixture(autouse=True)
-def _cleanup_fake_modules():
-    before = set(sys.modules)
-    yield
-    for name in set(sys.modules) - before:
-        del sys.modules[name]
 
 
 def test_cli_seeds_are_fixed_in_order():

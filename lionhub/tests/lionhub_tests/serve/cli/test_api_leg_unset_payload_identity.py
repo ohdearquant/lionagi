@@ -288,7 +288,7 @@ async def test_unset_api_leg_payload_bytes(
             for uid in reversed(list(branch.progression))
             if isinstance(branch.msgs.messages[uid], Instruction)
         )
-        _instruction, request = _prepare_run_kwargs(
+        _instruction, request, _ = _prepare_run_kwargs(
             branch, None, ChatParam.from_branch(branch), ins=latest, imodel=branch.chat_model
         )
         payload, _headers = branch.chat_model.endpoint.create_payload(request=request)
@@ -343,8 +343,7 @@ async def test_unset_api_leg_payload_bytes(
         if branch.chat_model.endpoint.places_prompt_cache:
             # The read is in the first round, which every fold leaves alone until a request
             # decides it (ADR-0130 Amendment 4); decide it as the next request's compile would.
-            view: dict = {}
-            _instruction, request = _prepare_run_kwargs(
+            _instruction, request, view = _prepare_run_kwargs(
                 branch,
                 None,
                 ChatParam.from_branch(branch),
@@ -354,7 +353,6 @@ async def test_unset_api_leg_payload_bytes(
                     if isinstance(branch.msgs.messages[uid], Instruction)
                 ),
                 imodel=branch.chat_model,
-                cache_view=view,
             )
             cache_anchors(branch.metadata, view, request["messages"], branch._prompt_cache_protect)
             assert protection(branch.metadata)["included"] is False

@@ -19,6 +19,7 @@ from lionhub.state import db as db_mod
 from lionhub.state import engine as engine_mod
 from lionhub.state.compat import CompatibilityProfile, StateCompatibilityRefused, read_closure
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 
 def _message(message_id: str, value: str, created_at: float = 1.0) -> dict:
@@ -46,9 +47,8 @@ def _run(root, *, branches=None, status="completed"):
 
 
 async def _seed_keeper(db):
-    await db.create_progression("keeper-progress")
-    await db.create_session(
-        {"id": "keeper", "progression_id": "keeper-progress", "status": "running"}
+    await seed_progression_session(
+        db, id="keeper", progression_id="keeper-progress", status="running"
     )
     await db.insert_message(_message("shared", "original"))
 
@@ -88,9 +88,8 @@ async def test_existing_run_skips_before_a_shared_conflict_and_writes_nothing(tm
     async with StateDB(tmp_path / "state.db") as db:
         await _seed_keeper(db)
         await db.append_to_progression("keeper-progress", "shared")
-        await db.create_progression("existing-run-progress")
-        await db.create_session(
-            {"id": "run-1", "progression_id": "existing-run-progress", "status": "running"}
+        await seed_progression_session(
+            db, id="run-1", progression_id="existing-run-progress", status="running"
         )
         before = await _snapshot(db)
         writes = []

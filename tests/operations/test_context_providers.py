@@ -309,7 +309,7 @@ async def test_zero_providers_path_leaves_fold_unchanged(make_mocked_branch):
     branch = make_mocked_branch(system="You are helpful", response="ok")
     chat_param = _chat_param(branch)
 
-    ins, kw = _prepare_run_kwargs(branch, "hello", chat_param)
+    ins, kw, _ = _prepare_run_kwargs(branch, "hello", chat_param)
 
     first = kw["messages"][0]["content"]
     assert branch.msgs.system.rendered in first
@@ -319,7 +319,7 @@ def test_prepare_run_kwargs_renders_explicit_context_blocks(make_mocked_branch):
     branch = make_mocked_branch(system="You are helpful", response="ok")
     chat_param = _chat_param(branch)
 
-    _, kw = _prepare_run_kwargs(
+    _, kw, _ = _prepare_run_kwargs(
         branch,
         "hello",
         chat_param,

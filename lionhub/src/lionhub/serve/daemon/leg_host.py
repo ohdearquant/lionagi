@@ -14,12 +14,16 @@ its MCP configuration is off, and its working tree is one the daemon checked out
 from __future__ import annotations
 
 import asyncio
+import errno
 import ipaddress
 import json
+import logging
 import os
 import re
+import stat
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import yaml
@@ -48,7 +52,10 @@ __all__ = (
     "write_result",
 )
 
+_log = logging.getLogger(__name__)
+
 LEG_HOST_ENV = "LIONAGI_STUDIO_LEG_HOST"
+_HOLD_LOCK_ENV = "LIONAGI_STUDIO_LEG_HOST_HOLD_LOCK"
 _MAX_LAUNCHES_ENV = "LIONAGI_STUDIO_LEG_HOST_MAX_LAUNCHES"
 _DEFAULT_MAX_LAUNCHES = 2
 _TOKEN_ENV = "LIONAGI_STUDIO_AUTH_TOKEN"  # noqa: S105 — a variable name, not a value
@@ -113,6 +120,10 @@ class LegSetupError(RuntimeError):
     """A leg could not be given its worktree; the launch fails with this message."""
 
 
+class _HoldLockError(RuntimeError):
+    """The configured bench lock refuses a launch admission."""
+
+
 def enabled() -> bool:
     """True when this daemon runs in leg-host mode."""
     return _env_flag(LEG_HOST_ENV, default=False)
@@ -132,13 +143,66 @@ def max_launches() -> int:
     return value
 
 
+def _hold_lock_path() -> Path | None:
+    raw = os.environ.get(_HOLD_LOCK_ENV)
+    if raw is None:
+        return None
+    path = Path(raw.strip())
+    if not path.is_absolute():
+        raise ValueError(f"{_HOLD_LOCK_ENV} must name an absolute path")
+    return path
+
+
+def _hold_lock_fcntl() -> ModuleType:
+    try:
+        import fcntl
+    except ImportError as exc:
+        raise OSError(errno.ENOSYS, "POSIX flock is unavailable on this host") from exc
+    return fcntl
+
+
+def _probe_hold_lock(path: Path) -> None:
+    fcntl = _hold_lock_fcntl()
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
+        _log.info("Leg-host hold lock %s is missing; admitting the launch.", path)
+        return
+
+    try:
+        mode = os.fstat(fd).st_mode
+        if not stat.S_ISREG(mode):
+            code = errno.EISDIR if stat.S_ISDIR(mode) else errno.EINVAL
+            raise OSError(code, "The hold lock must be a regular file")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno == errno.EWOULDBLOCK:
+                raise _HoldLockError(f"A bench window is held at {path}") from exc
+            raise
+    finally:
+        # Closing the descriptor releases the probe before a launch can take a slot.
+        os.close(fd)
+
+
+def _check_hold_lock() -> None:
+    if not enabled() or (path := _hold_lock_path()) is None:
+        return
+    try:
+        _probe_hold_lock(path)
+    except OSError as exc:
+        raise _HoldLockError(f"Cannot check leg-host hold lock {path}: errno {exc.errno}") from exc
+
+
 def capabilities() -> dict[str, Any]:
     """What ``GET /api/launches/capabilities`` reports, so a client can refuse a plain daemon."""
+    is_leg_host = enabled()
     return {
-        "leg_host": enabled(),
-        "pinned_head": enabled(),
-        "named_account": enabled(),
+        "leg_host": is_leg_host,
+        "pinned_head": is_leg_host,
+        "named_account": is_leg_host,
         "max_concurrent": max_launches(),
+        "hold_lock": is_leg_host and _hold_lock_path() is not None,
     }
 
 
@@ -224,6 +288,13 @@ def startup_refusals(*, host: str) -> list[str]:
     if not load_repos():
         reasons.append("~/.lionagi/leg_repos.yaml configures no repository")
     reasons.extend(_sandbox_refusals())
+    try:
+        if _hold_lock_path() is not None:
+            _hold_lock_fcntl()
+    except ValueError as exc:
+        reasons.append(str(exc))
+    except OSError as exc:
+        reasons.append(f"{_HOLD_LOCK_ENV}: {exc.strerror}")
     return reasons
 
 

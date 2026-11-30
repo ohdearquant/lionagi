@@ -141,7 +141,9 @@ print(json.dumps({
 }))
 """
     actual = json.loads(_fresh(source))
-    expected = json.loads((ROOT / "tests/contracts/data/cli.json").read_text())
+    from tests.contracts._snapshot import load_baseline
+
+    expected = load_baseline("cli")
     assert actual["top_level"] == expected["top_level"]
     assert actual["name_map"] == expected["name_map"]
     assert len(actual["top_level"]) == 24

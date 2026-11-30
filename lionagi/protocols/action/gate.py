@@ -10,6 +10,7 @@ see docs/internals/runtime.md for the full contract.
 from __future__ import annotations
 
 import logging
+import warnings
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -23,6 +24,7 @@ __all__ = (
     "GateResult",
     "adapt_legacy_hook",
     "adapt_session_gate",
+    "adapt_tool_hook",
     "run_gate_pass",
 )
 
@@ -108,6 +110,16 @@ class GateDeniedError(PermissionError):
 
 
 def adapt_legacy_hook(control: str, hook: Callable) -> GateEvaluator:
+    """Deprecated spelling of adapt_tool_hook."""
+    warnings.warn(
+        "adapt_legacy_hook is deprecated; use adapt_tool_hook",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return adapt_tool_hook(control, hook)
+
+
+def adapt_tool_hook(control: str, hook: Callable) -> GateEvaluator:
     """Adapt a ``(tool_name, action, args) -> GateResult | dict | None`` pre-hook.
 
     Legacy denial raises ``PermissionError``; a dict rewrites arguments and

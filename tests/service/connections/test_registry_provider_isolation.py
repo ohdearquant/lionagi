@@ -12,6 +12,7 @@ and ``EndpointRegistry.failed_providers`` reports the failure.
 from __future__ import annotations
 
 import contextlib
+import copy
 import logging
 import warnings
 from types import SimpleNamespace
@@ -60,6 +61,7 @@ def _preserved_registry():
     loaded = EndpointRegistry._loaded
     owners = dict(EndpointRegistry._alias_owners)
     failed = EndpointRegistry._failed
+    activation_failures = EndpointRegistry._activation_failures.copy()
     try:
         yield
     finally:
@@ -67,6 +69,7 @@ def _preserved_registry():
         EndpointRegistry._loaded = loaded
         EndpointRegistry._alias_owners = owners
         EndpointRegistry._failed = failed
+        EndpointRegistry._activation_failures = activation_failures
 
 
 @pytest.fixture(autouse=True)
@@ -86,81 +89,82 @@ def _selection(rows):
     }
 
 
-def _completed(state):
-    """The registry load finished instead of aborting on the failed provider."""
-    assert state.load_error is None, f"the registry load aborted: {state.load_error!r}"
-
-
-@contextlib.contextmanager
-def _registry_loaded_with_failures(monkeypatch, caplog, failures):
-    """Load the registry cold while each package of ``failures`` has a ``_config`` that raises
-    the ``ImportError`` it maps to.
-
-    The state holds what the healthy providers selected before the load, the error the load
-    raised (``None`` when it finished) and the warnings it logged. Afterwards the patches are
-    undone and the registry is loaded again from the unpatched manifest.
-    """
-    healthy = [row for row in manifest._DECLARATIONS if row.package not in failures]
-    EndpointRegistry._ensure_loaded()
-    state = SimpleNamespace(before=_selection(healthy), load_error=None, warnings=[])
-    real_load = manifest._load_config
-
-    def load(package):
-        if package in failures:
-            raise failures[package]
-        return real_load(package)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(manifest, "_load_config", load)
-        patch.setattr(_provider_compat, "_outcome", None)
-        patch.setattr(EndpointRegistry, "_loaded", False)
-        manifest.get_provider_manifest.cache_clear()
-        # A cold start has registered nothing for the providers that failed to activate.
-        failed_keys = {row.key for row in manifest._DECLARATIONS if row.package in failures}
-        with EndpointRegistry._lock:
-            EndpointRegistry._remove_entries(
-                [e for e in EndpointRegistry._entries if e.meta.provider in failed_keys]
-            )
-        with caplog.at_level(logging.WARNING, logger=registry_module.logger.name):
-            try:
-                EndpointRegistry._ensure_loaded()
-            except Exception as error:
-                state.load_error = error
-        state.warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
-        yield state
-    manifest.get_provider_manifest.cache_clear()
-    EndpointRegistry._loaded = False
-    EndpointRegistry._ensure_loaded()
-
-
-@pytest.fixture
-def failed_provider(monkeypatch, caplog):
-    """Load the registry cold while ``FAILED_PACKAGE``'s ``_config`` raises ``ImportError``."""
-    with _registry_loaded_with_failures(monkeypatch, caplog, {FAILED_PACKAGE: FAILURE}) as state:
-        yield state
-
-
-@pytest.fixture
-def two_failed_providers(monkeypatch, caplog):
-    """Load the registry cold while the ``_config`` of two providers raises ``ImportError``.
-
-    The later provider of the catalog is named first, so an order that follows the catalog
-    cannot come from the order the failures were declared in.
-    """
-    failures = {OTHER_FAILED_PACKAGE: OTHER_FAILURE, FAILED_PACKAGE: FAILURE}
-    with _registry_loaded_with_failures(monkeypatch, caplog, failures) as state:
-        yield state
-
-
-@pytest.fixture
-def stored_model():
-    """What ``iModel.to_dict`` writes for a model of ``ROW``'s provider, written while that
-    provider is still active. Request it before ``failed_provider``."""
+@pytest.fixture(scope="module")
+def stored_template():
+    """Serialize the healthy model before a failure fixture takes over its provider."""
     return iModel(provider=ROW.key, model="any-model", api_key="unused").to_dict()
 
 
+@pytest.fixture
+def stored_model(stored_template):
+    return copy.deepcopy(stored_template)
+
+
+@pytest.fixture(scope="module")
+def failure_states(stored_template):
+    return {}
+
+
+def _install_failed_registry(monkeypatch, caplog, cases, failures):
+    """Run each cold load once. Give each test its own mutable registry collections."""
+    key = tuple(failures)
+    if key not in cases:
+        healthy = [row for row in manifest._DECLARATIONS if row.package not in failures]
+        before = _selection(healthy)
+        real_load = manifest._load_config
+
+        def load(package):
+            if package in failures:
+                raise failures[package]
+            return real_load(package)
+
+        try:
+            with monkeypatch.context() as patch, _preserved_registry():
+                patch.setattr(manifest, "_load_config", load)
+                patch.setattr(_provider_compat, "_outcome", None)
+                patch.setattr(EndpointRegistry, "_loaded", False)
+                manifest.get_provider_manifest.cache_clear()
+                failed_keys = {row.key for row in manifest._DECLARATIONS if row.package in failures}
+                with EndpointRegistry._lock:
+                    EndpointRegistry._remove_entries(
+                        [e for e in EndpointRegistry._entries if e.meta.provider in failed_keys]
+                    )
+                with caplog.at_level(logging.WARNING, logger=registry_module.logger.name):
+                    EndpointRegistry._ensure_loaded()
+                cases[key] = SimpleNamespace(
+                    before=before,
+                    warnings=[r for r in caplog.records if r.levelno >= logging.WARNING],
+                    catalog=_provider_compat.default_provider_catalog(),
+                    entries=tuple(EndpointRegistry._entries),
+                    owners=EndpointRegistry._alias_owners.copy(),
+                    failed=EndpointRegistry._failed,
+                    activation_failures=EndpointRegistry._activation_failures.copy(),
+                )
+        finally:
+            manifest.get_provider_manifest.cache_clear()
+
+    state = cases[key]
+    monkeypatch.setattr(_provider_compat, "_outcome", state.catalog)
+    monkeypatch.setattr(EndpointRegistry, "_entries", [copy.copy(e) for e in state.entries])
+    monkeypatch.setattr(EndpointRegistry, "_alias_owners", state.owners.copy())
+    monkeypatch.setattr(EndpointRegistry, "_failed", state.failed)
+    monkeypatch.setattr(EndpointRegistry, "_activation_failures", state.activation_failures.copy())
+    return state
+
+
+@pytest.fixture
+def failed_provider(monkeypatch, caplog, failure_states):
+    return _install_failed_registry(monkeypatch, caplog, failure_states, {FAILED_PACKAGE: FAILURE})
+
+
+@pytest.fixture
+def two_failed_providers(monkeypatch, caplog, failure_states):
+    # Reverse declaration order so the assertion exercises catalog ordering.
+    failures = {OTHER_FAILED_PACKAGE: OTHER_FAILURE, FAILED_PACKAGE: FAILURE}
+    return _install_failed_registry(monkeypatch, caplog, failure_states, failures)
+
+
 def test_load_finishes_and_logs_one_warning_per_failed_endpoint(failed_provider):
-    _completed(failed_provider)
     messages = [record.getMessage() for record in failed_provider.warnings]
     # Each declared endpoint of the provider fails on its own and logs once, naming the provider.
     assert len(messages) == len(ROW.endpoints)
@@ -171,7 +175,6 @@ def test_load_finishes_and_logs_one_warning_per_failed_endpoint(failed_provider)
 
 
 def test_other_providers_select_the_same_endpoints(failed_provider):
-    _completed(failed_provider)
     assert _selection(HEALTHY) == failed_provider.before
 
 
@@ -199,7 +202,6 @@ def test_other_providers_select_the_same_endpoints(failed_provider):
 def test_selecting_the_failed_provider_raises_its_activation_error(
     failed_provider, provider, endpoint, extra
 ):
-    _completed(failed_provider)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         with pytest.raises(ProviderActivationError) as raised:
@@ -211,7 +213,6 @@ def test_selecting_the_failed_provider_raises_its_activation_error(
 
 
 def test_imodel_for_the_failed_provider_raises_its_activation_error(failed_provider):
-    _completed(failed_provider)
     with pytest.raises(ProviderActivationError) as raised:
         iModel(provider=ROW.key, model="any-model", api_key="unused")
     assert raised.value.__cause__ is FAILURE
@@ -221,7 +222,6 @@ def test_imodel_for_the_failed_provider_raises_its_activation_error(failed_provi
 def test_imodel_for_an_alias_of_the_failed_provider_raises_its_activation_error(
     failed_provider, alias
 ):
-    _completed(failed_provider)
     with pytest.raises(ProviderActivationError) as raised:
         iModel(provider=alias, model="any-model", api_key="unused")
     assert raised.value.provider == ROW.key
@@ -231,7 +231,6 @@ def test_imodel_for_an_alias_of_the_failed_provider_raises_its_activation_error(
 def test_imodel_from_dict_for_the_failed_provider_raises_its_activation_error(
     stored_model, failed_provider
 ):
-    _completed(failed_provider)
     with pytest.raises(ProviderActivationError) as raised:
         iModel.from_dict(stored_model)
     assert raised.value.provider == ROW.key
@@ -241,14 +240,12 @@ def test_imodel_from_dict_for_the_failed_provider_raises_its_activation_error(
 def test_imodel_from_dict_for_an_unregistered_provider_does_not_raise(
     stored_model, failed_provider
 ):
-    _completed(failed_provider)
     stored_model["endpoint"]["config"]["provider"] = "unregistered-provider"
     restored = iModel.from_dict(stored_model)
     assert restored.endpoint.config.provider == "unregistered-provider"
 
 
 def test_failed_providers_lists_the_failed_provider_and_nothing_else(failed_provider):
-    _completed(failed_provider)
     assert EndpointRegistry.failed_providers() == [
         {
             "provider": ROW.key,
@@ -260,7 +257,6 @@ def test_failed_providers_lists_the_failed_provider_and_nothing_else(failed_prov
 
 
 def test_two_failed_providers_are_listed_in_catalog_order(two_failed_providers):
-    _completed(two_failed_providers)
     source = _provider_compat.default_provider_catalog().source
     in_catalog_order = [
         row for row in manifest._DECLARATIONS if row.key in (ROW.key, OTHER_ROW.key)
@@ -278,7 +274,6 @@ def test_two_failed_providers_are_listed_in_catalog_order(two_failed_providers):
 
 
 def test_two_failed_providers_log_one_warning_per_failed_endpoint(two_failed_providers):
-    _completed(two_failed_providers)
     messages = [record.getMessage() for record in two_failed_providers.warnings]
     assert len(messages) == len(ROW.endpoints) + len(OTHER_ROW.endpoints)
     assert [ROW.key in m for m in messages].count(True) == len(ROW.endpoints)
@@ -295,7 +290,6 @@ def test_two_failed_providers_log_one_warning_per_failed_endpoint(two_failed_pro
 def test_each_of_two_failed_providers_raises_its_own_activation_error(
     two_failed_providers, row, failure, endpoint_index, extra
 ):
-    _completed(two_failed_providers)
     endpoint = "" if endpoint_index is None else row.endpoints[endpoint_index].key
     for name in (row.key, *row.aliases):
         with pytest.raises(ProviderActivationError) as raised:
@@ -308,14 +302,12 @@ def test_each_of_two_failed_providers_raises_its_own_activation_error(
 def test_other_providers_select_the_same_endpoints_when_two_providers_failed(
     two_failed_providers,
 ):
-    _completed(two_failed_providers)
     healthy = [row for row in HEALTHY if row.key != OTHER_ROW.key]
     assert _selection(healthy) == two_failed_providers.before
 
 
 @pytest.mark.parametrize("row", [row for row in HEALTHY if row.aliases], ids=lambda row: row.key)
 def test_an_alias_of_a_healthy_provider_selects_what_its_key_selects(failed_provider, row):
-    _completed(failed_provider)
     for endpoint in ("", *(declared.key for declared in row.endpoints)):
         expected = type(match_endpoint(row.key, endpoint))
         for alias in row.aliases:
@@ -370,7 +362,6 @@ def _register_plugin(provider, **kwargs):
     ],
 )
 def test_register_refuses_a_name_the_bundled_catalog_declares(failed_provider, provider, aliases):
-    _completed(failed_provider)
 
     class PluginEndpoint(Endpoint):
         pass

@@ -28,6 +28,10 @@ from lionhub.orchestration.schedule.validation import (
     _GITHUB_FILTER_ALLOWED_KEYS as _GITHUB_FILTER_ALLOWED_KEYS,
 )
 from lionhub.orchestration.schedule.validation import (
+    _svc_validate_action_model,
+    _svc_validate_identifier,
+)
+from lionhub.orchestration.schedule.validation import (
     _svc_validate_budget_tokens as _svc_validate_budget_tokens,
 )
 from lionhub.orchestration.schedule.validation import (
@@ -119,25 +123,6 @@ _CHAIN_VALIDATION_FIELDS = frozenset(
 # These sets gate the root play checks and leave unrelated legacy edits alone.
 _PLAY_PROMPT_FIELDS = frozenset({"action_kind", "action_prompt", "action_playbook"})
 _PLAY_TARGET_FIELDS = _PLAY_PROMPT_FIELDS | {"action_extra_args"}
-
-
-def _svc_validate_action_model(model: str | None) -> None:
-    """Service-boundary check: reject action_model values that inject CLI flags."""
-    if not model:
-        return
-    from lionhub.orchestration.schedule.action_validation import _validate_action_model
-
-    _validate_action_model(model)
-
-
-def _svc_validate_identifier(value: str | None, field_name: str) -> None:
-    """Service-boundary check: reject identifier fields (agent/project/playbook)
-    starting with '-' — a leading '-' would make argparse treat it as a flag."""
-    if not value:
-        return
-    from lionhub.orchestration.schedule.parsing import _validate_identifier
-
-    _validate_identifier(value, field_name)
 
 
 def _svc_validate_github_cursor(cursor: str | None) -> None:
@@ -372,8 +357,9 @@ def _persisted_action_kind(kind: str) -> str:
 
     canonical_kind = _ALIAS_ACTION_KINDS.get(kind, kind)
     if canonical_kind not in _PERSISTED_ACTION_KINDS:
+        hint = " Engines are launch-only." if canonical_kind == "engine" else ""
         raise ValueError(
-            f"Invalid schedule action_kind {kind!r}. Supported kinds: "
+            f"Invalid schedule action_kind {kind!r}.{hint} Supported kinds: "
             f"{', '.join(sorted(_PERSISTED_ACTION_KINDS))}"
         )
     return canonical_kind
@@ -622,11 +608,14 @@ async def list_schedules(
     trigger_type: str | None = None,
     project: str | None = None,
     include_recent_runs: bool = False,
+    limit: int = 100,
 ) -> list[dict[str, Any]]:
     if state_db_known_absent():
         return []
     async with StateDB(readonly=read_only_open_supported()) as db:
-        rows = await db.list_schedules(enabled=enabled, trigger_type=trigger_type, project=project)
+        rows = await db.list_schedules(
+            enabled=enabled, trigger_type=trigger_type, project=project, limit=limit
+        )
         ids = [row["id"] for row in rows]
         used_by_id = await db.count_schedule_runs_batch(ids, chain_depth=0)
         streaks_by_id = await db.schedule_run_streaks(ids)

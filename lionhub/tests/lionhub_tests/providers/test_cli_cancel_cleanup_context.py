@@ -3,35 +3,13 @@
 """Cancellation cleanup uses fake process, stream, lease and witness seams."""
 
 import asyncio
-import os
-import socket
-import subprocess
 import sys
 
 import pytest
 
 from lionhub.providers import _cli_subprocess as cli
 
-from .test_cli_observer_bounded_cleanup import (
-    fake_observer_boundary as fake_observer_boundary,
-)
-
-
-def _forbid(*_args, **_kwargs):
-    raise AssertionError("fake-only test forbids process, signal and network effects")
-
-
-@pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    for name in ("Popen", "run", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, _forbid)
-    for name in ("create_subprocess_exec", "create_subprocess_shell"):
-        monkeypatch.setattr(asyncio, name, _forbid)
-    for name in ("kill", "killpg", "getpgid", "system"):
-        monkeypatch.setattr(os, name, _forbid, raising=False)
-    for name in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, name, _forbid)
-    monkeypatch.setattr(socket, "create_connection", _forbid)
+pytestmark = pytest.mark.usefixtures("offline_cli_teardown")
 
 
 @pytest.mark.asyncio
@@ -189,8 +167,7 @@ async def test_witness_capture_failure_still_cleans_child_and_owns_helpers(
     started = [asyncio.Event(), asyncio.Event()]
     cancelled = [asyncio.Event(), asyncio.Event()]
     release = asyncio.Event()
-    owned, gates, actions = [], [], []
-    original_retain = cli._retain_cli_task
+    gates, actions = [], []
     base_gate = cli.SignalGate
 
     class TrackingGate(base_gate):
@@ -231,15 +208,10 @@ async def test_witness_capture_failure_still_cleans_child_and_owns_helpers(
         assert witnesses == ()
         return False
 
-    def retain(task, *args, **kwargs):
-        owned.append(task)
-        original_retain(task, *args, **kwargs)
-
     monkeypatch.setattr(cli, "SignalGate", TrackingGate)
     monkeypatch.setattr(cli, "_witnesses_for_spawn", capture_failure)
     monkeypatch.setattr(cli, "signal_group_if_witnessed", group_signal)
     monkeypatch.setattr(cli, "end_child_group", group)
-    monkeypatch.setattr(cli, "_retain_cli_task", retain)
     proc = FakeProcess()
     spawned = cli.SpawnedProcess(proc.pid, proc.pid, 1.0)
     helpers = [asyncio.create_task(helper(index)) for index in range(2)]
@@ -266,7 +238,7 @@ async def test_witness_capture_failure_still_cleans_child_and_owns_helpers(
         assert "kill" in actions or "terminate" in actions
         assert all(event.is_set() for event in cancelled)
         assert helpers[0].done()
-        assert helpers[1] in owned and helpers[1] in cli._RETAINED_CLI_TASKS
+        assert helpers[1] in cli._RETAINED_CLI_TASKS
         assert len(gates) == 1
         late = []
         gates[0].run(lambda: late.append(True), skipped=None)

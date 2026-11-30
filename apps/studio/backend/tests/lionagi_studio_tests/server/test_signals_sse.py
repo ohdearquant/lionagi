@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import lionhub.state.db as state_db_mod
+from tests._state_seed import seed_progression_session
 
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 
@@ -23,18 +24,16 @@ from lionhub.state.db import StateDB  # noqa: E402
 async def _seed_session(db_path: Path, session_id: str = "sig-sess-1") -> None:
     prog_id = f"{session_id}-prog"
     async with StateDB(db_path) as db:
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "updated_at": 100.0,
-                "progression_id": prog_id,
-                "name": "Signal Test Session",
-                "status": "running",
-                "invocation_kind": "flow",
-                "source_kind": "live",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            updated_at=100.0,
+            progression_id=prog_id,
+            name="Signal Test Session",
+            status="running",
+            invocation_kind="flow",
+            source_kind="live",
         )
 
 
@@ -441,16 +440,14 @@ async def test_bind_db_persistence_production_path(tmp_path):
     async with StateDB(db_path) as db:
         # Replicate the session-row creation done by setup_agent_persist.
         prog_id = f"{session_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "progression_id": prog_id,
-                "name": "prod-bind-test",
-                "status": "running",
-                "invocation_kind": "agent",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            progression_id=prog_id,
+            name="prod-bind-test",
+            status="running",
+            invocation_kind="agent",
         )
 
         # Production bind call: observer + the already-open db handle.
@@ -485,16 +482,14 @@ async def test_bind_db_persistence_unbind_stops_writes(tmp_path):
 
     async with StateDB(db_path) as db:
         prog_id = f"{session_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "progression_id": prog_id,
-                "name": "unbind-test",
-                "status": "running",
-                "invocation_kind": "agent",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            progression_id=prog_id,
+            name="unbind-test",
+            status="running",
+            invocation_kind="agent",
         )
 
         observer = Session(name="unbind-test").observer
@@ -579,16 +574,14 @@ async def test_concurrent_emit_all_rows_present(tmp_path):
 
     async with StateDB(db_path) as db:
         prog_id = f"{session_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "progression_id": prog_id,
-                "name": "concurrent-test",
-                "status": "running",
-                "invocation_kind": "agent",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            progression_id=prog_id,
+            name="concurrent-test",
+            status="running",
+            invocation_kind="agent",
         )
 
         session = Session(name="concurrent-test")
@@ -637,16 +630,14 @@ async def test_payload_sanitizer_node_escalated_arbitrary_request(tmp_path):
     session_id = "esc-payload-sess"
     async with StateDB(db_path) as db:
         prog_id = f"{session_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "progression_id": prog_id,
-                "name": "esc-test",
-                "status": "running",
-                "invocation_kind": "agent",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            progression_id=prog_id,
+            name="esc-test",
+            status="running",
+            invocation_kind="agent",
         )
         session = Session(name="esc-test")
         observer: SessionObserver = session.observer
@@ -679,16 +670,14 @@ async def test_payload_sanitizer_hook_signal_non_json_kwargs(tmp_path):
     session_id = "hook-payload-sess"
     async with StateDB(db_path) as db:
         prog_id = f"{session_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "progression_id": prog_id,
-                "name": "hook-test",
-                "status": "running",
-                "invocation_kind": "agent",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            progression_id=prog_id,
+            name="hook-test",
+            status="running",
+            invocation_kind="agent",
         )
         session = Session(name="hook-test")
         session.observer.bind_db_persistence(session_id, db=db)
@@ -724,16 +713,14 @@ async def test_hook_signal_full_payload_is_preserved_through_persistence_and_sse
 
     async with StateDB(db_path) as db:
         progression_id = f"{session_id}-prog"
-        await db.create_progression(progression_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "progression_id": progression_id,
-                "name": "hook-sse-contract",
-                "status": "running",
-                "invocation_kind": "agent",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            progression_id=progression_id,
+            name="hook-sse-contract",
+            status="running",
+            invocation_kind="agent",
         )
         observer = Session(name="hook-sse-contract").observer
         observer.bind_db_persistence(session_id, db=db)
@@ -777,16 +764,14 @@ async def test_payload_sanitizer_large_payload_truncated(tmp_path):
     session_id = "large-payload-sess"
     async with StateDB(db_path) as db:
         prog_id = f"{session_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "progression_id": prog_id,
-                "name": "large-test",
-                "status": "running",
-                "invocation_kind": "agent",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            progression_id=prog_id,
+            name="large-test",
+            status="running",
+            invocation_kind="agent",
         )
         seq = await db.insert_session_signal(
             session_id=session_id,
@@ -883,16 +868,14 @@ async def test_signals_generator_cancellation_on_disconnect(tmp_path, monkeypatc
     # Seed a RUNNING session — the generator will keep polling indefinitely.
     async with StateDB(db_path) as db:
         prog_id = f"{session_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "progression_id": prog_id,
-                "name": "cancel-test",
-                "status": "running",
-                "invocation_kind": "agent",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            progression_id=prog_id,
+            name="cancel-test",
+            status="running",
+            invocation_kind="agent",
         )
 
     monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", db_path)
@@ -948,16 +931,14 @@ async def test_concurrent_emit_and_update_status_no_failures(tmp_path):
 
     async with StateDB(db_path) as db:
         prog_id = f"{session_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "progression_id": prog_id,
-                "name": "race-status-test",
-                "status": "running",
-                "invocation_kind": "agent",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            progression_id=prog_id,
+            name="race-status-test",
+            status="running",
+            invocation_kind="agent",
         )
 
         session = Session(name="race-status-test")
@@ -1005,16 +986,14 @@ async def test_concurrent_emit_and_update_session_no_failures(tmp_path):
 
     async with StateDB(db_path) as db:
         prog_id = f"{session_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "progression_id": prog_id,
-                "name": "race-session-test",
-                "status": "running",
-                "invocation_kind": "agent",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            progression_id=prog_id,
+            name="race-session-test",
+            status="running",
+            invocation_kind="agent",
         )
 
         session = Session(name="race-session-test")
@@ -1059,16 +1038,14 @@ async def test_concurrent_emit_and_message_persist_no_failures(tmp_path):
 
     async with StateDB(db_path) as db:
         prog_id = f"{session_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "progression_id": prog_id,
-                "name": "race-message-test",
-                "status": "running",
-                "invocation_kind": "agent",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            progression_id=prog_id,
+            name="race-message-test",
+            status="running",
+            invocation_kind="agent",
         )
 
         session = Session(name="race-message-test")
@@ -1118,16 +1095,14 @@ async def test_concurrent_emit_and_artifact_verification_no_failures(tmp_path):
 
     async with StateDB(db_path) as db:
         prog_id = f"{session_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "progression_id": prog_id,
-                "name": "race-artifact-test",
-                "status": "running",
-                "invocation_kind": "agent",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            progression_id=prog_id,
+            name="race-artifact-test",
+            status="running",
+            invocation_kind="agent",
         )
 
         session = Session(name="race-artifact-test")

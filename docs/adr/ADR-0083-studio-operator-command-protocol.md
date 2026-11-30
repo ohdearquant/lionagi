@@ -1,10 +1,254 @@
 # ADR-0083: Studio operator-command protocol
 
-- **Status**: Proposed
+- **Status**: Proposed; Amendment 1 (2026-11-29) Accepted
 - **Kind**: Aspirational
 - **Area**: studio
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0067; extends ADR-0076, ADR-0078, and ADR-0080
+
+## Amendment 1 (2026-11-29): image attachments on a turn (D9)
+
+**Status**: Accepted (2026-11-29). The base record, D1 to D8, remains Proposed. D9 work that
+touches only the upload and attachment records may be built now; work that needs D1's durable
+conversation records waits for the base to be accepted.
+
+**Context.** A user wants to attach or paste an image into an operator conversation and ask about
+it. At `672666d46319930994bddf156bf855170154ecef` no part of the path carries one. A turn request
+holds one instruction string of at most 32 KiB
+(`apps/studio/backend/src/lionagi_studio/operator/types.py::OperatorTurnRequest`). The engine
+compiles the turn and its context into a single string for `branch.run`. The catalog rows carry an
+id, a label, a provider and efforts, and nothing about image input
+(`apps/studio/backend/src/lionagi_studio/operator/catalog.py::catalog_entries`). The three
+catalog providers differ:
+
+- `claude_code`: the native interface accepts a streamed user message with inline base64 image
+  blocks over `--input-format stream-json` on stdin. The LionAGI adapter turns structured content
+  into a JSON string and, in stream-json mode, keeps the prompt in argv and sends no structured
+  stdin (`lionhub/src/lionhub/providers/anthropic/claude_code.py`). This amendment admits JPEG,
+  PNG, GIF and WebP. It cites no provider document for the formats, a per-image size or an edge
+  length, so the limits below are Studio's defaults, and a provider may refuse an image that
+  passes them.
+- `codex`: `codex exec -i` takes local file paths. The LionAGI adapter already accepts
+  `images: list[str]`, requires each path to resolve inside the run's workspace, and emits one
+  `-i` per image (`lionhub/src/lionhub/providers/openai/codex.py`). Whether a model accepts
+  images is a property of the model: some Codex models are text-only.
+- `gemini_code`: headless `agy -p` documents a prompt string and, on stdin, text blocks. No
+  image input for print mode is documented (`lionhub/src/lionhub/providers/google/gemini_code.py`).
+
+The coordinator validates an explicit selection before it saves the turn, but resolves the
+effective provider and model from the conversation's pin and the daemon default only when the turn
+runs (`apps/studio/backend/src/lionagi_studio/operator/coordinator.py::OperatorCoordinator.submit`,
+`apps/studio/backend/src/lionagi_studio/operator/coordinator.py::OperatorCoordinator._run_turn`).
+A check of the request's model field alone would miss the pair that actually runs when the model
+is omitted.
+
+### D9 — Images are uploaded separately and attached to one turn by id
+
+**Upload, retrieval and deletion.** Three authenticated routes join D6's command routes:
+
+```text
+POST   /api/operator/conversations/{id}/attachments                    body: the image bytes
+GET    /api/operator/conversations/{id}/attachments/{attachment_id}    returns the bytes
+DELETE /api/operator/conversations/{id}/attachments/{attachment_id}
+```
+
+```typescript
+export interface OperatorAttachment {
+  id: string;            // random, unique; never derived from the content
+  sha256: string;        // of the uploaded bytes
+  bytes: number;         // raw byte count of the upload
+  mediaType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  width: number;
+  height: number;
+  createdAt: string;
+}
+```
+
+- The upload body is read in chunks and refused with `validation` and
+  `details.reason = "image_bytes_exceeded"` as soon as it passes the raw-byte limit below. It is
+  never buffered whole before that check.
+- The server decides the media type and the width and height by parsing the image header, never
+  from the request's content type or a file name. Bytes whose header is not one of the four
+  formats are refused with `validation`. An image past the edge limit below on either side is
+  refused with `validation` and `details.reason = "image_dimensions_exceeded"`, decided from the
+  header before any pixel data is decoded, so no pixel buffer is allocated for a refused image.
+  Admission needs no full decode; an image whose pixel data is damaged is refused by the
+  provider when the turn runs, and the turn fails with that provider error.
+- Bytes are stored and sent as received, image metadata such as EXIF included. Studio does not
+  strip it, and the client says so where it offers upload.
+- An attachment belongs to the conversation it was uploaded to. A request naming an id that does
+  not exist, was deleted, or belongs to another conversation gets the same `not_found` answer, so
+  a caller cannot learn whether another conversation holds that id.
+- `GET` serves the bytes to the client for display only, with `Content-Type` from the stored
+  `mediaType`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. No URL to it is
+  ever handed to a model or a provider.
+- `DELETE` removes the bytes. Deleting an attachment that the conversation's active turn names is
+  refused with `conflict` until that turn ends. A turn is the active turn from its admission on,
+  because D1 sets `active_request_id` by compare-and-set in the admitting transaction, so a turn
+  that is admitted but not yet running is covered.
+- An upload that no turn has named within 24 hours of its row's `createdAt` is deleted.
+  Deleting a conversation follows D1's two stages: once it is marked deleted its attachments
+  answer `not_found`, and the purge removes their rows and then the conversation's directory.
+
+**Storage.** The record is a StateDB row and the bytes are a file, following the split ADR-0077 D5
+keeps for artifacts:
+
+- The row holds the attachment id, the conversation id, `sha256`, `bytes`, `mediaType`, `width`,
+  `height`, `createdAt`, the time a turn first named it, and the file's path relative to the
+  attachments root. It lives in a table of its own whose schema version is allocated by the change
+  that adds it. No image bytes are stored in StateDB.
+- The attachments root is `LIONAGI_HOME / "operator-attachments"`, with one directory per
+  conversation and one file per attachment, named by the attachment id. Every path component is
+  generated by the server; nothing from a request or a file name enters a path. Directories are
+  created with mode `0700` and files with mode `0600`.
+- Upload writes the bytes to a temporary file in the conversation's directory, flushes it,
+  renames it to its final name, and only then inserts the row. Deletion removes the row in its
+  transaction and then unlinks the file. A crash between the two steps leaves a file with no row;
+  the 24-hour sweep also removes any file under the root that no row names and whose modification
+  time is more than 24 hours old.
+- Reading resolves the stored relative path under the root by opening each component relative to
+  the directory above it without following a symbolic link, so no ancestor can redirect the read,
+  and treats a path outside the root, a missing file or a size different from `bytes` as a
+  missing attachment: `not_found` on `GET` and at admission.
+- Before delivery the coordinator reads each named file and checks its `sha256` against the row.
+  A mismatch fails the turn with `service_failure` and `details.reason = "attachment_digest_mismatch"`,
+  and no image is sent. A named row or file that is missing, unreadable, outside the root or of a
+  size different from `bytes` at that point fails the turn with `service_failure` and
+  `details.reason = "attachment_unavailable"`, and no image is sent. That is also what a turn gets
+  when its conversation is marked deleted while the turn is active and before delivery; an image
+  already handed to the provider is covered by what deletion promises, below.
+- A copy, backup or vacuum of `state.db` carries no image bytes. A backup of `LIONAGI_HOME`
+  carries both the rows and the files.
+
+**Limits.** These are initial budgets, like D7's, and each has a reason. They are Studio's
+defaults, not provider limits: a provider may refuse an image below them, and the turn then fails
+with that provider's error, as a turn with damaged pixel data does.
+
+| Limit | Value | Why |
+|-------|-------|-----|
+| Raw bytes per image | 3,750,000 (default) | Base64 of this size is at most 5,000,000 bytes (`4 × ceil(raw / 3)`). |
+| Width and height | 8,000 px each (default) | Bounds the edge checked from the header before any decode. |
+| Images per turn | 4 | Bounds one provider request at 20 MB of encoded image data. |
+| Stored attachments per conversation | 50, and 100,000,000 raw bytes | Bounds the disk one conversation can fill under the attachments root; an upload past either is refused with `validation`. |
+
+The 32 KiB instruction cap and D7's 128 KiB context cap are unchanged and do not count image
+bytes.
+
+**Turn request.** `OperatorTurnRequest` gains one field:
+
+```python
+attachments: list[str] = Field(default_factory=list, max_length=4)  # attachment ids, unique
+```
+
+A turn with an empty list behaves as it does today. A list that names one id twice is refused with
+`validation`; ids are not de-duplicated silently.
+
+**Admission.** A turn that names attachments is checked inside the transaction that already
+checks `expected_last_sequence` and the active turn, before a turn record is inserted, a sequence
+number is allocated, the pin changes, or a task is scheduled:
+
+- The coordinator resolves the effective provider and model the turn will run with: the request's
+  selection, else the conversation's pin, else the daemon default.
+- That model's catalog row must declare image input (below). If it does not, the request is
+  refused with `validation` and `details.reason = "image_input_unsupported"`, naming the provider
+  and model. Nothing is written.
+- Every named id must belong to the conversation and still hold its bytes. Otherwise the request
+  is refused with `not_found` and nothing is written.
+- The checked provider and model are stored on the turn, and the turn runs with that pair, not with
+  a pair resolved again later.
+
+**Catalog.** Each catalog row gains `imageInput: boolean`, false by default. A row is set true only
+when that provider and model pass the qualification test below, so the flag is per model, never per
+provider. `gemini_code` rows stay false until a documented print-mode image input exists and
+qualifies.
+
+**Delivery.** Only the images named on the current turn are sent.
+
+- `claude_code`: the adapter sends the current turn as one stream-json user message on stdin, with
+  the instruction as a text block and each image as an inline base64 block. The request-scoped
+  tools and permissions are the same as for a text turn.
+- `codex`: for each image the coordinator writes a file with mode `0600` into a directory with
+  mode `0700` created for this turn inside the run's workspace, passes its path through `images`,
+  and removes the directory when the turn ends, whether it succeeds, fails or is cancelled. When
+  the daemon restarts, D1's recovery marks each previously running turn failed and also removes
+  that turn's image directory, so a crash leaves no copy behind.
+
+**Image content is untrusted input.** Text inside an image can address the model the way an
+instruction can. D3's tool boundaries and D4's confirmation apply to an image turn unchanged,
+and nothing in an image widens them. The residual risk is that a model follows such text within
+those boundaries, as it can with pasted text.
+
+**Context and replay.** Earlier turns' images are never sent again. When D7's compiler includes an
+earlier turn, each image on it appears as one line of text:
+
+```text
+[image attachment <id>: <mediaType>, <width>x<height>, <bytes> bytes]
+```
+
+That line counts against the 128 KiB cap like any other text. The replayed turn frames carry the
+same attachment records, so a client can show the images it can still fetch.
+
+**What deletion promises.** Deleting an attachment stops Studio from storing, serving or sending
+it. It does not make a provider forget an image it already received: `claude_code` and
+`gemini_code` turns resume the provider's own session, which may still hold an earlier image, and an
+answer that described the image keeps that description in the transcript. The client says this
+where it offers deletion.
+
+**Fork.** A fork copies the attachment lines of the turns it copies, not the attachments. To use an
+image in the fork, the user uploads it there.
+
+**Qualification test (per provider and model, before `imageInput` is set true).** An
+authenticated temporary conversation and a capture-only adapter that records what it would send
+and calls no provider show:
+
+- the native frame or file holds exactly the bytes of the images named on the current turn;
+- an earlier image appears only as its attachment line;
+- a refused turn writes no turn record, no sequence number and no pin change;
+- an id from another conversation, or a deleted one, is answered as `not_found`;
+- the per-turn files are gone after success, failure and cancellation;
+- the stored file has mode `0600` in a `0700` directory, and `state.db` holds no image bytes;
+- a stored file whose digest no longer matches its row fails the turn and sends nothing.
+
+**Failure tests:** `test_image_turn_refused_before_insert_when_model_lacks_image_input`,
+`test_image_turn_uses_checked_effective_pair`, `test_foreign_attachment_id_reads_as_not_found`,
+`test_earlier_turn_image_replays_as_attachment_line`,
+`test_codex_turn_image_files_removed_after_cancel`,
+`test_attachment_bytes_stored_as_owner_only_files_outside_statedb`,
+`test_conversation_delete_removes_attachment_files`,
+`test_orphan_attachment_file_removed_by_sweep`,
+`test_attachment_digest_mismatch_fails_turn_without_sending`,
+`test_attachment_missing_at_delivery_fails_turn_without_sending`,
+`test_upload_past_byte_limit_refused_without_buffering`,
+`test_image_past_edge_limit_refused_from_header_before_decode`,
+`test_duplicate_attachment_id_refused`,
+`test_restart_removes_codex_turn_image_directory`, and
+`test_text_turn_unchanged_without_attachments`.
+
+**Alternatives considered.**
+
+- *Bytes in a StateDB table.* The row and its bytes would commit in one transaction, and no file
+  could outlive its row. Lost because `state.db` is the shared operational store that every local
+  tool opens and that is copied, backed up and vacuumed whole (ADR-0077 D1); up to 100 MB of image
+  data per conversation would ride every one of those operations. ADR-0077 rejected inline artifact
+  bytes because they can be large; the copy, backup and vacuum cost is this amendment's own
+  reason. The orphan file this design can leave is removed by the sweep.
+- *Files named by their digest, shared across conversations.* Saves disk when one image is
+  uploaded twice. Lost because deletion would need a reference count across conversations, a
+  file's name would reveal its content to anyone who can list the directory, and D9 already
+  requires ids that are never derived from content.
+- *Images inline in the turn request as base64.* One request instead of two. It puts up to 20 MB
+  into a request D6 bounds at 32 KiB of instruction, and every retry of the turn re-sends the
+  bytes. Lost because an upload that has an id can be checked once and named many times.
+- *A provider-wide image flag.* Simpler catalog. Lost because image input differs between models of
+  one provider, and a wrong true lets a turn reach a model that cannot read it.
+- *A fresh provider session after every image turn*, so the model cannot see an earlier image
+  again. It would make deletion stronger, at the cost of the native continuity that `claude_code`
+  and `gemini_code` turns have today. DEFERRED: if this becomes a requirement, it is a per-
+  conversation setting that starts a new native session and rebuilds context from D7, with its own
+  amendment.
+- *A signed URL handed to the provider.* No staging file for `codex`. Lost because the routes are
+  bearer-authenticated, a URL would have to carry its own credential, and none of the three CLIs is
+  documented to fetch one.
 
 ## Context
 
@@ -244,7 +488,7 @@ The target Python contract is:
 ```python
 OperatorFrameType = Literal[
     "text", "tool_call", "tool_result", "ui_command", "proposal",
-    "confirmation", "error", "done"
+    "confirmation", "error", "truncation", "done"
 ]
 
 class OperatorFrame(BaseModel):
@@ -255,7 +499,7 @@ class OperatorFrame(BaseModel):
     sequence: int = Field(ge=1)
     type: OperatorFrameType
     payload: TextPayload | ToolCallPayload | ToolResultPayload | UiCommandPayload | \
-             ProposalPayload | ConfirmationPayload | ErrorPayload | DonePayload
+             ProposalPayload | ConfirmationPayload | ErrorPayload | TruncationPayload | DonePayload
     created_at: float
 ```
 
@@ -269,7 +513,7 @@ export interface OperatorFrame<T extends OperatorPayload = OperatorPayload> {
   sequence: number;
   type:
     | "text" | "tool_call" | "tool_result" | "ui_command"
-    | "proposal" | "confirmation" | "error" | "done";
+    | "proposal" | "confirmation" | "error" | "truncation" | "done";
   payload: T;
   createdAt: number;
 }
@@ -278,19 +522,45 @@ export interface OperatorFrame<T extends OperatorPayload = OperatorPayload> {
 The payload discriminants are exact:
 
 ```typescript
-type TextPayload = { content: string; format: "plain" | "markdown" };
+type TextPayload = {
+  content: string; format: "plain" | "markdown"; truncation?: PayloadTruncation;
+};
 type ToolCallPayload = {
   callId: string; tool: string; arguments: Record<string, unknown>; mode: "read" | "draft";
+  truncation?: PayloadTruncation;
 };
 type ToolResultPayload = {
   callId: string; ok: boolean; result?: unknown; error?: ProtocolError;
+  truncation?: PayloadTruncation;
 };
 type UiCommandPayload = { effect: UiEffect };
 type ProposalPayload = { proposal: CommandProposal };
 type ConfirmationPayload = {
   proposalId: string; state: "required" | "confirmed" | "expired" | "executed";
+  truncation?: PayloadTruncation;
 };
-type ErrorPayload = { error: ProtocolError };
+type ErrorPayload = { error: ProtocolError; truncation?: PayloadTruncation };
+type PayloadTruncation = {
+  reason: "frame_payload_bytes";
+  limitBytes: number;
+  originalBytes: number;
+  storedBytes: number;
+  elidedFieldCount?: number;
+  elidedFields?: string[];
+};
+type TruncationPayload = {
+  reason: "frames_per_turn" | "turn_payload_bytes";
+  final: boolean;
+  limits: {
+    maxFramesPerTurn: number; maxTurnPayloadBytes: number; maxFramePayloadBytes: number;
+  };
+  elidedFrames: number;
+  elidedBytes: number;
+  elidedFrameTypes: Record<string, number>;
+  firstElidedAt: number;
+  lastElidedAt: number;
+  message: string;
+};
 type DonePayload = {
   outcome: "completed" | "failed" | "cancelled";
   lastSequence: number;
@@ -300,6 +570,17 @@ type DonePayload = {
 Exact frame semantics:
 
 - A frame is inserted durably before it is yielded to any stream.
+- A frame is immutable once written: no path changes a stored frame's type, payload, or
+  sequence. A later fact about a turn is a new frame with the next sequence.
+- `truncation` frames are written only by the D7 retention rule.
+- A payload that D7's per-frame limit shortened carries `truncation: PayloadTruncation`,
+  naming the limit and the original size. Its long strings are cut; when its structure alone
+  is over the limit, the stored payload holds only `truncation`, and `elidedFields` names up
+  to 32 of the dropped fields. Such a payload lacks its frame type's required fields, so a
+  client reads it by `truncation` alone and shows the frame's content as shortened.
+- A `proposal` frame is never shortened. A proposal whose payload is over the per-frame
+  limit is refused, and D7's rule for a refused `proposal` frame applies, so a user is never
+  asked to confirm a proposal whose full content no client can show.
 - Stream delivery is ordered by `sequence`; reconnect may redeliver a frame after the
   client's cursor. Clients deduplicate by `(conversationId, sequence)`.
 - Every accepted request ends in exactly one durable `done` frame, including cancellation,
@@ -538,6 +819,34 @@ Conversation replay and model context are separate:
 - Context compilation records the included sequence range and hash in the turn's
   `context_json`, making a model answer traceable to its snapshot.
 
+Retention and replay of a turn's frames:
+
+- Each turn retains at most 2,000 frames and 8 MiB of serialized payload, not counting its
+  exempt frames listed below, and each frame at most 64 KiB of payload, exempt frames
+  included. These are Studio defaults, not provider limits.
+- A payload over the per-frame limit is stored shortened, as D2's `truncation` field
+  describes, except a `proposal` payload, which is refused as D2 states.
+- The first frame a turn cannot retain under its frame or byte limit is not stored and
+  takes no sequence; a `truncation` frame with `final: false` is stored in its place, naming
+  the limit reached, and its counts cover that one frame. Later refused frames are counted
+  and not stored. When such a turn ends, a second `truncation` frame with `final: true`
+  carries the turn's totals and is written immediately before `done`.
+- A turn's exempt frames are always stored and do not count against the limits, so a turn
+  past its limit that then fails still ends with its typed error and `done`. They are its
+  `truncation` frames, the `error` and `done` frames its end writes, and the `tool_result`
+  frame its end writes, with `ok: false` and error code `service_failure`, for each
+  confirmed proposal whose tool returned no result.
+- When the limits refuse a `proposal` or `ui_command` frame, no proposal or effect row is
+  created and the tool call returns an error result to the model, so no pending row exists
+  that no client can see.
+- The stream cursor is D6's `after_sequence` query parameter: the stream sends every
+  retained frame whose sequence is greater than it, in sequence order. The stream sends no
+  SSE `id` field, so a reconnecting client passes the last sequence it applied as
+  `after_sequence`.
+- Refused frames take no sequence and stored frames are immutable, so the only source of a
+  gap is D1's explicit purge of a deleted conversation's rows. A cursor older than the data
+  that purge left gets `replay_gap`, as D6 states.
+
 Stable error codes are:
 
 ```typescript
@@ -550,6 +859,8 @@ export type OperatorErrorCode =
   | "stale_context"
   | "rate_limited"
   | "model_failure"
+  | "store_refused"
+  | "provider_unavailable"
   | "service_failure"
   | "service_restarted"
   | "audit_unavailable"
@@ -570,6 +881,13 @@ Exact semantics:
 
 - HTTP auth failure occurs before a turn and uses the daemon error response.
 - Turn-level validation/model/service failures append typed error plus done frames.
+- `provider_unavailable`: the turn's resolved provider cannot be started on this host, found
+  before any model call (for the Claude Code provider, its CLI cannot be found). The turn
+  ends with `error` and `done`; it is not retryable.
+- `store_refused`: StateDB refused a write the turn needs because it is open in ADR-0128
+  compatibility mode, or refused the native open that recovery of a partly created run
+  makes (a store another application manages, a newer schema, tables this package does not
+  create, or a required migration). The turn ends failed; it is not retryable.
 - Conflict and stale context are not automatically retried; the client refreshes first.
 - Rate limiting, when returned by the configured application/provider gate, includes
   `retryAfterMs`; this ADR standardizes the error contract but does not invent a global
@@ -613,6 +931,11 @@ Exact semantics:
 
 - If proposal or audit persistence is unavailable, mutate/execute/admin tools return
   `audit_unavailable`; no application command is invoked.
+- The provider permission bridge answers the model provider's own permission prompt for
+  native tools, and that prompt has no field for a protocol error. When the bridge cannot
+  create or read its proposal it returns `{"behavior": "deny"}` with a message saying the
+  permission service is unavailable and that this is not a human denial, marked as a tool
+  error. It returns no `ProtocolError` code, and the native tool does not run.
 - If the pre-execution audit succeeds but final-result persistence fails, the command result
   is not retried automatically. The proposal remains `executing`/indeterminate and the
   idempotency key blocks duplicate execution until reconciliation determines the outcome.
@@ -633,6 +956,56 @@ would increase coupling and violate the boundary.
 Testability target is `τ ≥ 0.85` using a scripted model, fake application adapters, fake
 clock/store, frame-replay tests, restart recovery, effect acknowledgement, stale target,
 expiry, idempotency, audit-failure, EOF, and cancellation tests.
+
+## Implementation status (2026-11-29)
+
+This section records what the tree holds against each decision. It changes no decision.
+
+- **D1**: built: conversations, turns, frames, and proposals are StateDB records, with one
+  active turn per conversation, and deletion marks a conversation deleted. Not built: the
+  purge stage of deletion and its recovery window.
+- **D2**: the envelope fields, the per-conversation sequence, insert-before-yield, one
+  `done` per accepted request, and the per-frame `truncation` field are built. Not built: an
+  `OperatorFrame` model, so `extra="forbid"` and `frozen` are not enforced on the envelope or
+  its payloads; the store also writes fields D2 does not declare, `role` on text frames and
+  the confirmation state `cancelled` on a denial. Defect: the store rewrites a turn's
+  `truncation` frame in place with later counts, which breaks frame immutability; the
+  `final` field and the final `truncation` frame are not built.
+- **D3**: built: a closed tool table with `extra="forbid"` inputs, typed `navigate` and
+  schedule `prefill` effects validated before emission, and `update_conversation`. Not
+  built: a schema generated from ADR-0080's registry (the space set and the space/parameter
+  rules are written by hand); `navigate` parameters are strings only, against
+  `str | int | bool | list[str]`; no tool emits `select` or `theme`, and `prefill` covers the
+  schedule form only; no `OperatorToolSpec` or execution class, so the risk of a provider
+  permission request is inferred from the tool's name, and no path produces `admin`.
+- **D4**: built: the ten-minute expiry; hash, target version, active conversation, and
+  pending status checked in one transaction; the audit row and the execution claim written
+  in that transaction; a repeated confirmation returning the stored outcome; a playbook
+  launch re-reading its target after the claim and ending as `conflict` when it changed. Not
+  built: a target re-read for the run-control commands (cancel, resume, rename, pause,
+  release pause, steer), which carry no target version and check the run's state inside each
+  command.
+- **D5**: built.
+- **D6**: HTTP commands and the authenticated fetch SSE stream are built. Not built: stream
+  tickets, and `replay_gap`, which no path emits because no purge exists yet.
+- **D7**: built: the 64-frame and 128-KiB context budget by whole turns, the recorded range
+  and hash, the error list, the per-turn retention limits, the terminal `error`, `done`, and
+  `tool_result` frames a turn's end writes outside the limits, and the `after_sequence`
+  cursor. Not built: the retention limits are constants with no setting that overrides them;
+  the terminal `error` payload is not held to the 64 KiB per-frame limit; an `error` frame
+  written during a turn, such as the one a denial writes, is checked against the limits and
+  can be refused; a refused `proposal` frame leaves its pending proposal row, created before
+  the frame, so the tool waits until expiry on a proposal no stream client sees; a `proposal`
+  payload over the per-frame limit is stored shortened instead of refused; `ui_command`
+  frames and their effect rows are written without the retention check.
+- **D8**: built: append-only `admin_events` rows per transition; `audit_unavailable` before
+  any command when the confirmation's audit cannot be written; an executed command whose
+  result cannot be recorded stays `executing` and is not retried; effects that cannot be
+  persisted are not emitted; the permission bridge's denial. Not built: an application tool
+  whose proposal cannot be created returns a generic tool error instead of
+  `audit_unavailable`; read-only explanation with degraded durability, since turn creation
+  needs the store and the dock has no degraded-durability state.
+- **D9** (Amendment 1): not built.
 
 ## Consequences
 

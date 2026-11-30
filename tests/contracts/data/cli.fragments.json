@@ -1,0 +1,240 @@
+{
+  "help-option": {
+    "option_strings": [
+      "-h",
+      "--help"
+    ],
+    "dest": "help",
+    "required": false,
+    "nargs": 0,
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "help": "show this help message and exit"
+  },
+  "version-option": {
+    "option_strings": [
+      "--version"
+    ],
+    "dest": "version",
+    "required": false,
+    "nargs": 0,
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "help": "Print the installed lionagi version and exit."
+  },
+  "machine-option": {
+    "option_strings": [
+      "--machine"
+    ],
+    "dest": "machine",
+    "required": false,
+    "nargs": 0,
+    "default": false,
+    "choices": null,
+    "help": "Emit one machine-result JSON object on stdout and send every human-facing line to stderr."
+  },
+  "mcp-parser-stub": {
+    "prog": "li mcp",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "kill-parser-stub": {
+    "prog": "li kill",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "runs-parser-stub": {
+    "prog": "li runs",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "team-parser-stub": {
+    "prog": "li team",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "agent-parser-stub": {
+    "prog": "li agent",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "casts-parser-stub": {
+    "prog": "li casts",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "hooks-parser-stub": {
+    "prog": "li hooks",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "state-parser-stub": {
+    "prog": "li state",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "stats-parser-stub": {
+    "prog": "li stats",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "doctor-parser-stub": {
+    "prog": "li doctor",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "engine-parser-stub": {
+    "prog": "li engine",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "invoke-parser-stub": {
+    "prog": "li invoke",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "mirror-parser-stub": {
+    "prog": "li mirror",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "plugin-parser-stub": {
+    "prog": "li plugin",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "remote-parser-stub": {
+    "prog": "li remote",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "studio-parser-stub": {
+    "prog": "li studio",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "monitor-parser-stub": {
+    "prog": "li monitor",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "dispatch-parser-stub": {
+    "prog": "li dispatch",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "schedule-parser-stub": {
+    "prog": "li schedule",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "handshake-parser-stub": {
+    "prog": "li handshake",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "lifecycle-parser-stub": {
+    "prog": "li lifecycle",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "lionagi-dir-parser-stub": {
+    "prog": "li lionagi-dir",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "orchestrate-parser-stub": {
+    "prog": "li orchestrate",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  },
+  "top-level-command": {
+    "option_strings": [],
+    "dest": "command",
+    "required": true,
+    "nargs": "A...",
+    "default": null,
+    "choices": [
+      "agent",
+      "casts",
+      "dispatch",
+      "doctor",
+      "engine",
+      "handshake",
+      "hooks",
+      "invoke",
+      "kill",
+      "lifecycle",
+      "lionagi-dir",
+      "mcp",
+      "mirror",
+      "mon",
+      "monitor",
+      "o",
+      "orchestrate",
+      "plugin",
+      "profile",
+      "remote",
+      "runs",
+      "schedule",
+      "state",
+      "stats",
+      "studio",
+      "team"
+    ],
+    "help": null
+  },
+  "profile-parser-stub": {
+    "prog": "li profile",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
+  }
+}

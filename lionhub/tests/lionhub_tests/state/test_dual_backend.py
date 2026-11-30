@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 
 from lionhub.state.db import SCHEMA_VERSION, StateDB
 from lionhub.state.reasons import RunReasons
+from tests._state_seed import seed_progression_session
 
 # Shared helpers
 
@@ -41,15 +42,8 @@ async def _run_parity_suite(db: StateDB) -> None:
     now = time.time()
 
     # 1. create_progression + create_session
-    await db.create_progression(prog_id)
-    await db.create_session(
-        {
-            "id": session_id,
-            "progression_id": prog_id,
-            "status": "running",
-            "created_at": now,
-            "updated_at": now,
-        }
+    await seed_progression_session(
+        db, id=session_id, progression_id=prog_id, status="running", created_at=now, updated_at=now
     )
 
     row = await db.get_session(session_id)
@@ -723,9 +717,8 @@ async def _seed_node_metadata(db: StateDB, session_id: str, value) -> None:
     """A bare session with node_metadata set to *value* verbatim -- the JSON
     bind type accepts a dict, list, scalar, or None as-is."""
     prog_id = _uid()
-    await db.create_progression(prog_id)
-    await db.create_session(
-        {"id": session_id, "progression_id": prog_id, "status": "running", "node_metadata": value}
+    await seed_progression_session(
+        db, id=session_id, progression_id=prog_id, status="running", node_metadata=value
     )
 
 
@@ -851,8 +844,7 @@ async def test_merge_node_metadata_dialect_parity(sqlite_db: StateDB, pg_url):
         for db in (sqlite_db, pg):
             sid = _uid()
             prog_id = _uid()
-            await db.create_progression(prog_id)
-            await db.create_session({"id": sid, "progression_id": prog_id, "status": "running"})
+            await seed_progression_session(db, id=sid, progression_id=prog_id, status="running")
             await db.merge_session_node_metadata(sid, {"x": 1})
             got = _node_metadata(await db.get_session(sid))
             assert got == {"x": 1}, f"JSON null default on {db.dialect}: got {got!r}"
@@ -1004,8 +996,7 @@ async def test_merge_node_metadata_malformed_existing_text_sqlite_only(sqlite_db
 
     sid = _uid()
     prog_id = _uid()
-    await sqlite_db.create_progression(prog_id)
-    await sqlite_db.create_session({"id": sid, "progression_id": prog_id, "status": "running"})
+    await seed_progression_session(sqlite_db, id=sid, progression_id=prog_id, status="running")
     async with sqlite_db._tx() as conn:
         await conn.execute(
             text("UPDATE sessions SET node_metadata = :raw WHERE id = :id").bindparams(
@@ -1031,8 +1022,7 @@ async def test_postgres_json_column_rejects_non_json_text(pg_url):
     try:
         sid = _uid()
         prog_id = _uid()
-        await db.create_progression(prog_id)
-        await db.create_session({"id": sid, "progression_id": prog_id, "status": "running"})
+        await seed_progression_session(db, id=sid, progression_id=prog_id, status="running")
         with pytest.raises(Exception):  # noqa: B017, PT011 -- backend-specific DBAPI error
             async with db._tx() as conn:
                 await conn.execute(

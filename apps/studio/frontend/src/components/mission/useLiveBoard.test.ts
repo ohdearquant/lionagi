@@ -17,20 +17,31 @@ import { boardReducer, initialBoardState } from "./boardReducer";
 import type { BoardState } from "./boardReducer";
 import { useLiveBoard } from "./useLiveBoard";
 import * as boardReducerModule from "./boardReducer";
+import { attentionBoardSample } from "./attentionBoard.fixture";
 
-vi.mock("@/lib/api", () => ({
-  listRuns: vi.fn(),
-  listInvocations: vi.fn(),
-  listSchedules: vi.fn(),
-  // No .mockReset() call site below ever touches these two — they keep this
-  // default resolved value for the whole file, so every existing DATA_OK
-  // assertion here stays valid without threading a dispositions/gated-plays
-  // fixture through tests that aren't about either at all.
-  listAttentionDispositions: vi.fn().mockResolvedValue({}),
-  listGatedPlays: vi.fn().mockResolvedValue([]),
-}));
+vi.mock("@/lib/api", async (importOriginal) => {
+  const { ApiError } = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ApiError,
+    readAttentionBoard: vi.fn().mockRejectedValue(new ApiError(404, "Attention board unavailable")),
+    listRuns: vi.fn(),
+    listInvocations: vi.fn(),
+    listSchedules: vi.fn(),
+    // The legacy cases exercise the original five reads after a 404.
+    listAttentionDispositions: vi.fn().mockResolvedValue({}),
+    listGatedPlays: vi.fn().mockResolvedValue([]),
+  };
+});
 
-import { listRuns, listInvocations, listSchedules } from "@/lib/api";
+import {
+  ApiError,
+  listAttentionDispositions,
+  listGatedPlays,
+  listInvocations,
+  listRuns,
+  listSchedules,
+  readAttentionBoard,
+} from "@/lib/api";
 
 // ─── Watchdog hysteresis: pure reducer logic ──────────────────────────────────
 // The hysteresis contract is: MARK_STALE only takes effect when dataState=live.
@@ -719,5 +730,149 @@ describe("useLiveBoard — a failed poll around the stale badge", () => {
     await advance(3_000);
     await settle(2, "ok");
     expect(latestState?.dataState).toBe("live");
+  });
+});
+
+describe("useLiveBoard — attention endpoint rollout", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let latest: BoardState | null;
+  const legacyReads = [
+    listRuns,
+    listInvocations,
+    listSchedules,
+    listAttentionDispositions,
+    listGatedPlays,
+  ];
+
+  function Harness() {
+    latest = useLiveBoard();
+    return null;
+  }
+
+  async function mount() {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(React.createElement(Harness));
+    });
+  }
+
+  beforeEach(() => {
+    vi.mocked(readAttentionBoard).mockClear();
+    for (const read of legacyReads) vi.mocked(read).mockClear();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    latest = null;
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+    // Older-server cases elsewhere in the suite start from a proven 404.
+    vi.mocked(readAttentionBoard)
+      .mockReset()
+      .mockRejectedValue(new ApiError(404, "Attention board unavailable"));
+    vi.mocked(listRuns).mockReset();
+    vi.mocked(listInvocations).mockReset();
+    vi.mocked(listSchedules).mockReset();
+    vi.mocked(listAttentionDispositions).mockReset().mockResolvedValue({});
+    vi.mocked(listGatedPlays).mockReset().mockResolvedValue([]);
+  });
+
+  it("uses one attention board read when the route is available", async () => {
+    vi.mocked(readAttentionBoard).mockResolvedValueOnce(attentionBoardSample());
+
+    await mount();
+
+    expect(readAttentionBoard).toHaveBeenCalledOnce();
+    for (const read of legacyReads) expect(read).not.toHaveBeenCalled();
+    expect(latest?.dataState).toBe("live");
+    expect(latest?.systemEmpty).toBe(true);
+    expect(latest?.unacknowledgedAttentionCount).toBe(0);
+  });
+
+  it("keeps a partial sample live with an unknown count and without the empty state", async () => {
+    vi.mocked(readAttentionBoard).mockResolvedValueOnce(
+      attentionBoardSample({
+        sources: {
+          schedules: {
+            state: "never_loaded",
+            sampled_at: null,
+            error_class: "timeout",
+            truncated: false,
+          },
+        },
+        unacknowledged_count: null,
+        system_empty: false,
+      }),
+    );
+
+    await mount();
+
+    expect(readAttentionBoard).toHaveBeenCalledOnce();
+    for (const read of legacyReads) expect(read).not.toHaveBeenCalled();
+    expect(latest?.dataState).toBe("live");
+    expect(latest?.unacknowledgedAttentionCount).toBeNull();
+    expect(latest?.systemEmpty).toBe(false);
+  });
+
+  it("reads the same five legacy endpoints when the board route returns HTTP 404", async () => {
+    vi.mocked(readAttentionBoard).mockRejectedValueOnce(new ApiError(404, "Route not found"));
+    vi.mocked(listRuns).mockResolvedValueOnce({
+      runs: [{ id: "session-1", run_id: null, status: "running", started_at: 100 }],
+      page: 1,
+      per_page: 200,
+      total: 1,
+      total_pages: 1,
+      has_next: false,
+      has_prev: false,
+    });
+    vi.mocked(listInvocations).mockResolvedValueOnce({
+      invocations: [],
+      limit: 100,
+      offset: 0,
+      total: 0,
+      completed_total: 0,
+      has_next: false,
+    });
+    vi.mocked(listSchedules).mockResolvedValueOnce({ schedules: [] });
+
+    await mount();
+
+    expect(readAttentionBoard).toHaveBeenCalledOnce();
+    for (const read of legacyReads) {
+      expect(read).toHaveBeenCalledOnce();
+      expect(vi.mocked(read).mock.invocationCallOrder[0]).toBeGreaterThan(
+        vi.mocked(readAttentionBoard).mock.invocationCallOrder[0],
+      );
+    }
+    expect(listRuns).toHaveBeenCalledWith({ per_page: 200 });
+    expect(listInvocations).toHaveBeenCalledWith({ limit: 100 });
+    expect(listSchedules).toHaveBeenCalledWith({ enabled: true });
+    expect(listAttentionDispositions).toHaveBeenCalledWith();
+    expect(listGatedPlays).toHaveBeenCalledWith();
+    expect(latest?.dataState).toBe("live");
+    expect(latest?.activeRuns.map((run) => run.id)).toEqual(["session-1"]);
+  });
+
+  it.each([
+    ["HTTP 503", new ApiError(503, "Service unavailable")],
+    ["network failure", new TypeError("Failed to fetch")],
+    ["timeout", new DOMException("Request timed out", "TimeoutError")],
+    [
+      "non-HTTP error carrying 404",
+      Object.assign(new Error("Unexpected failure"), { status: 404 }),
+    ],
+  ])("does not invoke the legacy endpoints on %s", async (_name, error) => {
+    vi.mocked(readAttentionBoard).mockRejectedValueOnce(error);
+
+    await mount();
+
+    expect(readAttentionBoard).toHaveBeenCalledOnce();
+    for (const read of legacyReads) expect(read).not.toHaveBeenCalled();
+    expect(latest?.dataState).toBe("error");
+    expect(latest?.errorMessage).toBe(error.message);
   });
 });

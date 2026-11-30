@@ -68,6 +68,8 @@ from lionhub.orchestration.mcp_config import (
     McpConfigError,
     McpResolution,
     _format_recorded_mcp_path,
+    _valid_recorded_mcp_origin,
+    _valid_recorded_mcp_path,
     explicit_mcp_config_path,
     resolve_spawn_mcp_servers,
 )
@@ -2355,19 +2357,20 @@ async def _run_agent(
             if isinstance(recorded_launch, dict):
                 origin = recorded_launch.get("mcp_config_origin")
                 if origin is not None and (
-                    origin not in ("submit_snapshot", "explicit")
-                    or not isinstance(recorded_launch.get("mcp_config"), str)
-                    or not recorded_launch["mcp_config"].strip()
-                    or not os.path.isabs(recorded_launch["mcp_config"])
+                    not _valid_recorded_mcp_origin(
+                        origin,
+                        recorded_launch.get("mcp_config"),
+                        recorded_launch.get("no_mcp_config"),
+                    )
                     or not isinstance(recorded_launch.get("launch_dir"), str)
                     or not recorded_launch["launch_dir"].strip()
-                    or recorded_launch.get("no_mcp_config") is not False
                 ):
                     raise McpConfigError("this branch has an invalid recorded MCP snapshot origin")
                 if _MCP_CONFIG_NAMED_KEY in recorded_launch and (
                     origin != "explicit"
-                    or not isinstance(recorded_launch[_MCP_CONFIG_NAMED_KEY], str)
-                    or not os.path.isabs(recorded_launch[_MCP_CONFIG_NAMED_KEY])
+                    or not _valid_recorded_mcp_path(
+                        recorded_launch[_MCP_CONFIG_NAMED_KEY], os.path.isabs
+                    )
                 ):
                     raise McpConfigError(
                         "this branch has an invalid record of the MCP config it was named; "
@@ -2610,28 +2613,16 @@ async def _run_agent(
                 refuse_require_hooks(agent_name, profile, chat_model)
             except RequireHooksRefusedError as exc:
                 _require_hooks_refusal = exc
-            if not chat_model.is_cli and effort is not None:
-                from lionhub.agent.factory import _set_api_effort
+            if not chat_model.is_cli:
+                from lionhub.agent.factory import _apply_agent_api_effort
 
-                if not _set_api_effort(
+                effort = _apply_agent_api_effort(
                     chat_model.endpoint.config.kwargs,
                     canonical,
                     model,
-                    effort,
+                    effort if effort is not None else requested_effort,
                     origin=effort_origin,
-                ):
-                    effort = None
-            elif not chat_model.is_cli and requested_effort is not None:
-                from lionhub.agent.factory import _set_api_effort
-
-                if _set_api_effort(
-                    chat_model.endpoint.config.kwargs,
-                    canonical,
-                    model,
-                    requested_effort,
-                    origin=effort_origin,
-                ):
-                    effort = requested_effort
+                )
             # An API model runs lionagi's own tool loop, only for a profile that declares it.
             api_launch = None if chat_model.is_cli else _profile_api_launch(profile)
             if api_launch is not None and preset == "coding":
@@ -2914,9 +2905,9 @@ async def _run_agent(
                 not getattr(branch.chat_model, "is_cli", False)
                 and _API_LAUNCH_KEY in branch.metadata
             )
-            candidate = None
+            old_model = cfg.get("model")
             if on_tool_loop:
-                from lionhub.agent.factory import _set_api_effort
+                from lionhub.agent.factory import _apply_agent_api_effort
 
                 actual_provider = _canonical_provider(branch.chat_model.endpoint.config.provider)
                 if model_str is not None and canonical != actual_provider:
@@ -2924,41 +2915,14 @@ async def _run_agent(
                         f"cannot resume {actual_provider!r} API endpoint as {canonical!r}; "
                         "start a new branch to change providers."
                     )
-                candidate = dict(cfg)
-                candidate_model = model if model_str is not None else cfg.get("model")
-                stored_effort = (
-                    (cfg.get("output_config") or {}).get("effort")
-                    if actual_provider == "anthropic"
-                    else cfg.get("reasoning_effort")
+                effort = _apply_agent_api_effort(
+                    cfg,
+                    actual_provider,
+                    model if model_str is not None else old_model,
+                    effort,
+                    origin=effort_origin,
+                    resume=True,
                 )
-                if effort is not None or stored_effort is not None:
-                    selected_effort = effort or stored_effort
-                    selected_origin = (
-                        effort_origin
-                        if effort is not None
-                        else "stored"
-                        if actual_provider == "openai"
-                        else "explicit"
-                    )
-                    if effort is None and actual_provider == "anthropic":
-                        selected_effort = _clamp_claude_effort(stored_effort, candidate_model)
-                    applied = _set_api_effort(
-                        candidate,
-                        actual_provider,
-                        candidate_model,
-                        selected_effort,
-                        origin=selected_origin,
-                    )
-                    if not applied:
-                        effort = None
-                        if actual_provider == "openai":
-                            candidate.pop("reasoning_effort", None)
-                if model_str is not None:
-                    candidate["model"] = model
-            old_model = cfg.get("model")
-            if candidate is not None:
-                cfg.clear()
-                cfg.update(candidate)
             if model_str is not None:
                 if model != old_model:
                     from lionhub.orchestration.console import warn
@@ -2982,11 +2946,9 @@ async def _run_agent(
                 cfg["verbose_output"] = True
             if theme is not None and not on_tool_loop:
                 cfg["cli_display_theme"] = theme
-            if effort is not None:
+            if effort is not None and not on_tool_loop:
                 kwarg = PROVIDER_EFFORT_KWARG.get(canonical)
-                if on_tool_loop:
-                    pass  # The candidate above has already validated and applied it.
-                elif kwarg:
+                if kwarg:
                     if canonical == "codex":
                         effort = _clamp_codex_effort(effort, cfg.get("model"))
                     elif canonical in _CLAUDE_PROVIDER_NAMES:

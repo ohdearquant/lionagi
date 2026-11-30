@@ -14,6 +14,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests._state_seed import seed_progression_session
+
 from ._import_guard import (
     ORCHESTRATION_COMMAND_IMPORT_PROBES,
     command_module_imports,
@@ -912,16 +914,14 @@ async def test_engine_run_signals_land_in_session_signals(tmp_path):
     async with StateDB(db_path) as db:
         # Replicate the sessions/progressions row creation done by _do_engine_run.
         prog_id = f"{run_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": run_id,
-                "created_at": 100.0,
-                "progression_id": prog_id,
-                "name": "engine:research",
-                "status": "running",
-                "invocation_kind": None,
-            }
+        await seed_progression_session(
+            db,
+            id=run_id,
+            created_at=100.0,
+            progression_id=prog_id,
+            name="engine:research",
+            status="running",
+            invocation_kind=None,
         )
 
         # Bind persistence the same way _do_engine_run does.
@@ -971,16 +971,14 @@ async def test_engine_run_skips_signal_binding_on_session_id_collision(
 
     # Pre-seed an unrelated, already-terminal session under the colliding id.
     async with StateDB(db_path) as db:
-        await db.create_progression("other-prog")
-        await db.create_session(
-            {
-                "id": run_id,
-                "created_at": 50.0,
-                "progression_id": "other-prog",
-                "name": "unrelated-session",
-                "status": "completed",
-                "invocation_kind": None,
-            }
+        await seed_progression_session(
+            db,
+            id=run_id,
+            created_at=50.0,
+            progression_id="other-prog",
+            name="unrelated-session",
+            status="completed",
+            invocation_kind=None,
         )
 
     monkeypatch.setattr(db_mod, "StateDB", functools.partial(StateDB, db_path))
@@ -1036,17 +1034,15 @@ async def test_maybe_update_db_mirrors_engines_ended_at_onto_the_session(tmp_pat
 
     async with StateDB(db_path) as db:
         prog_id = f"{run_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": run_id,
-                "created_at": 100.0,
-                "progression_id": prog_id,
-                "name": "engine:research",
-                "status": "running",
-                "started_at": 100.0,
-                "invocation_kind": None,
-            }
+        await seed_progression_session(
+            db,
+            id=run_id,
+            created_at=100.0,
+            progression_id=prog_id,
+            name="engine:research",
+            status="running",
+            started_at=100.0,
+            invocation_kind=None,
         )
         await db.insert_engine_run(
             run_id=run_id,

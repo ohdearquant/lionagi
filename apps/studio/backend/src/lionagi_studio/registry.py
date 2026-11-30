@@ -44,6 +44,7 @@ _STUDIO_ROUTE_MODULES: tuple[RouteModule, ...] = (
     RouteModule(24, "lionagi_studio.services.approvals"),
     RouteModule(27, "lionagi_studio.services.stats"),
     RouteModule(28, "lionagi_studio.services.attention"),
+    RouteModule(30, "lionagi_studio.services.attention_board"),
 )
 
 

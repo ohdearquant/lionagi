@@ -258,3 +258,59 @@ async def test_rebuild_crash_mid_sequence_rolls_back_and_retry_completes(
         assert row is not None
     finally:
         await state.close()
+
+
+@pytest.mark.parametrize("has_ended_at", [True, False], ids=["with-ended-at", "without-ended-at"])
+@pytest.mark.parametrize("opt_in", [False, True], ids=["explicit-migrate", "auto-migrate"])
+async def test_preversioned_terminal_history_refuses_before_rebuild_or_backup(
+    tmp_path, monkeypatch, has_ended_at, opt_in
+):
+    monkeypatch.delenv("LIONAGI_STATE_AUTO_MIGRATE", raising=False)
+    path = tmp_path / "state.db"
+    _create_legacy_definitions_db(path)
+    with sqlite3.connect(path) as conn:
+        conn.executescript(
+            "DROP TABLE schema_meta; DROP TABLE sessions;"
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, created_at REAL NOT NULL, "
+            "progression_id TEXT NOT NULL, status TEXT"
+            + (", ended_at REAL" if has_ended_at else "")
+            + ");"
+            "INSERT INTO progressions (id, created_at, collection) VALUES ('p', 1, '[]');"
+            "INSERT INTO sessions (id, created_at, progression_id, status) "
+            "VALUES ('s', 5, 'p', 'completed');"
+        )
+    before = path.read_bytes()
+    async with StateDB(path, readonly=True) as reader:
+        assert await reader.fetch_all("SELECT status FROM sessions") == [{"status": "completed"}]
+    schema_attempts = []
+    apply_changes = StateDB._apply_schema_changes
+
+    async def observe_schema(store, conn):
+        schema_attempts.append(True)
+        await apply_changes(store, conn)
+
+    store = StateDB(path)
+    with monkeypatch.context() as watch:
+        watch.setattr(StateDB, "_apply_schema_changes", observe_schema)
+        for _ in range(2):
+            with pytest.raises(state_db.SchemaMigrationRequiredError, match="li state migrate"):
+                await store.open()
+            assert (schema_attempts, list(tmp_path.glob("*.bak"))) == ([], [])
+            assert path.read_bytes() == before
+            assert store._engine is None
+
+    try:
+        if opt_in:
+            with monkeypatch.context() as allowed:
+                allowed.setenv("LIONAGI_STATE_AUTO_MIGRATE", "1")
+                await store.open()
+        else:
+            await store.migrate()
+        assert await store.schema_version() == state_db.SCHEMA_VERSION
+        row = await store.get_session("s")
+        assert (row["ended_at"], row["ended_at_is_approximate"]) == (5, True)
+    finally:
+        await store.close()
+    assert list(tmp_path.glob("state.db.pre-definitions.*.bak"))
+    async with StateDB(path):
+        pass

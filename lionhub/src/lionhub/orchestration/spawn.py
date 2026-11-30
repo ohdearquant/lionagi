@@ -29,6 +29,7 @@ from lionagi.service.providers import (
     EFFORT_LEVELS,
     normalize_effort,
 )
+from lionhub.orchestration._plugin_files import _resolve_plugin_file, _warn_if_shadowing_plugin_file
 from lionhub.orchestration.frontmatter import _strip_frontmatter_prefix
 from lionhub.orchestration.frontmatter import parse_frontmatter as _parse_frontmatter
 from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, WORKLOADS
@@ -322,9 +323,9 @@ _NO_BUILTIN_TOOLS = "none"
 def _profile_tool_settings(profile: Any) -> dict[str, Any]:
     """The tool-set fields *profile* declares, as Claude Code request settings.
 
-    ``tools`` names the built-in tools the agent has at all and becomes the one
-    comma-separated value ``--tools`` takes; ``allowed_tools`` and ``disallowed_tools`` stay
-    lists. Each declared field must be a list of non-empty tool names, and ``tools`` must
+    ``tools`` names the built-in tools the agent has at all. The Claude CLI serializes
+    the list when it builds ``--tools``. Each declared field must be a list of non-empty
+    tool names, and ``tools`` must
     name at least one: an empty list there is refused rather than read as either "no tools"
     or "no restriction". The one other value ``tools`` takes is the word ``none``, which
     declares an agent with no built-in tool and becomes the empty ``--tools`` value: the
@@ -341,7 +342,7 @@ def _profile_tool_settings(profile: Any) -> dict[str, Any]:
             continue
         raw = extra[key]
         if key == "tools" and isinstance(raw, str) and raw == _NO_BUILTIN_TOOLS:
-            settings[key] = ""
+            settings[key] = []
             continue
         if not isinstance(raw, list) or not all(isinstance(t, str) and t.strip() for t in raw):
             shape = "a list of non-empty tool names"
@@ -360,7 +361,7 @@ def _profile_tool_settings(profile: Any) -> dict[str, Any]:
                 f"{key}: {_NO_BUILTIN_TOOLS} with no list around it."
             )
         elif names:
-            settings[key] = ",".join(names)
+            settings[key] = names
         else:
             raise ConfigurationError(
                 f"agent profile {name!r} sets {key} to an empty list; name at least one tool, "
@@ -1087,43 +1088,11 @@ def build_agent_profile_catalog(
 
 
 def _resolve_plugin_profile_path(name: str) -> Path | None:
-    """Resolve *name* against active plugins: an explicit ``<plugin>/<agent>`` token always
-
-    resolves; a bare name resolves only when exactly one active plugin declares it
-    (ambiguous bare names are left unresolved — namespacing exists precisely so a
-    caller can disambiguate).
-    """
-    plugin_profiles = _plugin_agent_profiles()
-    if "/" in name:
-        entry = plugin_profiles.get(name)
-        return entry[1] if entry is not None else None
-
-    matches = [
-        path for token, (_plugin, path) in plugin_profiles.items() if token.endswith(f"/{name}")
-    ]
-    if len(matches) == 1:
-        return matches[0]
-    return None
+    return _resolve_plugin_file(name, _plugin_agent_profiles())
 
 
 def _warn_if_shadowing_plugin_profile(name: str) -> None:
-    """Log a shadow warning when a local agent profile hides a same-named plugin profile.
-
-    The user's own explicit local file always wins on a bare-name collision;
-    this only makes the shadowing visible instead of silent.
-    """
-    plugin_profiles = _plugin_agent_profiles()
-    owners = sorted(
-        {token.split("/", 1)[0] for token in plugin_profiles if token.endswith(f"/{name}")}
-    )
-    if not owners:
-        return
-    from lionhub.orchestration.console import warn
-
-    warn(
-        f"agent profile {name!r} is also declared by plugin(s) {', '.join(owners)}; "
-        f"using the local file (load the plugin's version with '<plugin>/{name}')."
-    )
+    _warn_if_shadowing_plugin_file(name, _plugin_agent_profiles(), "agent profile")
 
 
 def load_agent_profile(name: str, *, cwd: Path | None = None) -> AgentProfile:
@@ -1803,6 +1772,20 @@ _TOOL_KEY_LINE = re.compile(
     rf"|\{{(?:[^{{}}\n]*,)?[ \t]*(?:\?[ \t]+)?{_KEY_PROPERTIES}[\"']?{_TOOL_FIELD}[\"']?[ \t]*:",
     re.M,
 )
+# A line that sets model or effort as a key, in the same shapes as a tool field: a mapping
+# or a list item, quoted or not, with an anchor or tag, as an explicit ``?`` key, or as a key
+# of a flow mapping opened on that line. Each alternative captures the key it found.
+_MODEL_KEY_LINE = re.compile(
+    rf"^[ \t]*(?:-[ \t]+)*{_KEY_PROPERTIES}[\"']?(model|effort)[\"']?[ \t]*:"
+    rf"|^[ \t]*(?:-[ \t]+)*\?[ \t]+{_KEY_PROPERTIES}[\"']?(model|effort)\b"
+    rf"|\{{(?:[^{{}}\n]*,)?[ \t]*(?:\?[ \t]+)?{_KEY_PROPERTIES}[\"']?(model|effort)[\"']?[ \t]*:",
+    re.M,
+)
+
+
+def _model_keys(block: str) -> set[str]:
+    """Return the model and effort keys that lines of ``block`` set."""
+    return {key for match in _MODEL_KEY_LINE.finditer(block) for key in match.groups() if key}
 
 
 def _contain_flag_values(block: str) -> list[Any]:
@@ -2086,7 +2069,7 @@ def _check_readable_profile_settings(
 
 
 def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -> dict[str, Any]:
-    """Retain containment and refuse discarded tool settings.
+    """Retain containment and refuse discarded tool, deny_read, model and effort settings.
 
     A containment flag in a readable mapping, or a mention in an unreadable block,
     enables the corresponding containment. The light workload also restricts the
@@ -2147,6 +2130,24 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
                 "read what it denies; fix the frontmatter to proceed"
             )
 
+    def refuse_unread_model_settings(block: str, *, key_lines_only: bool = False) -> None:
+        """Refuse a frontmatter whose model or effort cannot be read.
+
+        Ignoring it would run the worker on the default model and effort rather than the
+        ones the profile names, so a block that opens the file refuses on any mention, and
+        a hidden one on a line that sets either as a key, as for tools and deny_read.
+        """
+        block = _with_unescaped_scalars(block)
+        if key_lines_only:
+            found = _model_keys(block)
+        else:
+            found = {key for key in ("model", "effort") if key in block}
+        if named := [key for key in ("model", "effort") if key in found]:
+            raise ConfigurationError(
+                f"agent profile {name!r}: {' and '.join(named)} could not be read, and the "
+                "worker would run on the defaults; fix the frontmatter to proceed"
+            )
+
     def refuse_misplaced_tools(block: str, reads: bool, document: Any, opening: int) -> None:
         if reads:
             _refuse_readable_tool_settings(
@@ -2169,8 +2170,10 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         reads, document = _read_profile_settings(block)
         refuse_misplaced_mcp(block, reads, document, opening + 1)
         unescaped = _with_unescaped_scalars(block)
-        declared = set(_FLAG_KEY_LINE.findall(unescaped)) | set(
-            _DENY_READ_KEY_LINE.findall(unescaped)
+        declared = (
+            set(_FLAG_KEY_LINE.findall(unescaped))
+            | set(_DENY_READ_KEY_LINE.findall(unescaped))
+            | _model_keys(unescaped)
         )
         refuse_misplaced_tools(block, reads, document, opening)
         if not reads or isinstance(document, dict):
@@ -2202,6 +2205,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             return {}
         refuse_unread_tool_settings(block)
         refuse_unread_deny_read(block)
+        refuse_unread_model_settings(block)
         settings = containment_settings(block, document)
         if _CONTAIN_KEY in _with_unescaped_scalars(block):
             # Keep containment for mentions in an unclosed user-settings block.
@@ -2229,6 +2233,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         refuse_misplaced_mcp(block, reads, document, 1)
         refuse_misplaced_tools(block, reads, document, 0)
         refuse_unread_deny_read(block, key_lines_only=True)
+        refuse_unread_model_settings(block, key_lines_only=True)
         if closing is not None and closing != delimiters[-1]:
             # The closing rule opens a later span only if another rule bounds it.
             # The final fence has already been checked.

@@ -39,6 +39,7 @@ from lionhub.orchestration.scheduler.admit import (
     DEFAULT_WAITER_CAP_MULTIPLIER,
     AdmissionDecision,
     WorkerCaps,
+    _normalize_json_list,
     admit,
     declared_max_duration_seconds,
     normalize_action_args,
@@ -164,16 +165,6 @@ ExecuteFn = Callable[[dict[str, Any]], Awaitable[tuple[int, str]]]
 # a daemon-wide cap.
 ReserveSlotFn = Callable[[], Awaitable[tuple[bool, Any]]]
 ReleaseSlotFn = Callable[[Any], None]
-
-
-def _normalize_json_list(value: Any) -> list[Any]:
-    """Normalize a JSON column that is a string on SQLite but a native list
-    on Postgres: NULL/empty -> ``[]``, string -> ``json.loads``, list -> passthrough."""
-    if not value:
-        return []
-    if isinstance(value, str):
-        return json.loads(value)
-    return list(value)
 
 
 def _matching_candidates(

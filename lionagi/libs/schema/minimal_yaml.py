@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import re
+from contextvars import ContextVar as _ContextVar
 from typing import Any
 
 import yaml
+from yaml.emitter import ScalarAnalysis as _ScalarAnalysis
 
+from lionagi.ln import copy as _copy
 from lionagi.ln._json_load import json_loads
 
 # YAML Dumper with minimal, readable settings
@@ -19,6 +22,11 @@ _NON_ASCII = re.compile(r"[^\x00-\x7f]")
 # Whitespace other than a line feed, followed by nothing but line feeds. Callers strip the rendered
 # document, so a block that ends it would lose that whitespace.
 _ENDS_IN_SPACE = re.compile(r"[^\S\n]\n*\Z")
+# A clip pass may price the same immutable Unicode scalars many times. Only the
+# caller's selected strings are retained, for the duration of its synchronous estimates.
+_scalar_analyses: _ContextVar[dict[str, _ScalarAnalysis | None] | None] = _ContextVar(
+    "minimal_yaml_scalar_analyses", default=None
+)
 
 
 class MinimalDumper(yaml.SafeDumper):
@@ -34,6 +42,12 @@ class MinimalDumper(yaml.SafeDumper):
     # Single quotes are never used for such text: a reader folds a line break inside them
     # into a space.
     def analyze_scalar(self, scalar: str):  # type: ignore[override]
+        cache = _scalar_analyses.get()
+        if cache is not None and self.allow_unicode and type(scalar) is str and scalar in cache:
+            if (analysis := cache[scalar]) is not None:
+                return _copy(analysis, deep=False)
+        else:
+            cache = None
         analysis = super().analyze_scalar(scalar)
         if analysis.multiline:
             analysis.allow_block = (
@@ -42,6 +56,8 @@ class MinimalDumper(yaml.SafeDumper):
                 and (self.allow_unicode or not _NON_ASCII.search(scalar))
             )
             analysis.allow_single_quoted = False
+        if cache is not None:
+            cache[scalar] = _copy(analysis, deep=False)
         return analysis
 
 

@@ -510,6 +510,11 @@ through `ndjson_from_cli()`. Most of the module exists to answer one
 question honestly: is the child, and everything it spawned, actually gone
 when the caller is done with it?
 
+The provider process receives neither `LIONAGI_STATE_DB_URL` nor `LIONAGI_STATE_AUTO_MIGRATE`.
+The shared launcher removes both names case-insensitively after assembling the provider's
+environment, including values supplied by a request or a configured lookup. Managed `li`
+workers retain these settings for their own state writes.
+
 A pid and its process-group id are both recyclable — once reaped, the kernel
 is free to hand them to an unrelated process. Before spawn, the shared process
 helper adds a fresh unguessable marker to the child's private environment; the

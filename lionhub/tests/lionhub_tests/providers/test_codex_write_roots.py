@@ -16,6 +16,7 @@ import pytest
 
 from lionagi._errors import CLIInputRefusedError
 from lionhub.providers.openai.codex import CodexCodeRequest, toml_override_value
+from tests._provider_cli_fixtures import lionagi_home as lionagi_home
 
 
 @pytest.fixture(autouse=True)
@@ -376,17 +377,6 @@ def test_writable_roots_set_in_the_selected_config_profile_are_write_entries(tmp
 
 
 # ------------------------------------------------- a write root cannot reach the probe record
-
-
-@pytest.fixture
-def lionagi_home(tmp_path, monkeypatch):
-    """A lionagi home under the test's own directory; the probe records live below it."""
-    import lionagi._paths as paths
-
-    home = tmp_path / "lionagi-home"
-    (home / "codex-sandbox-probes").mkdir(parents=True)
-    monkeypatch.setattr(paths, "LIONAGI_HOME", home)
-    return home
 
 
 def _record_overlaps(home):

@@ -4,56 +4,19 @@
  * Covers:
  * - LOCALES/RTL_LOCALES metadata shape (16 codes, ar/ur marked rtl).
  * - applyDocumentLocale flips <html lang>/<html dir> for rtl vs ltr locales.
- * - Every messages/*.json file has the exact same leaf-key set as en.json.
+ * - Every materialized locale has the exact same leaf-key set as en.json.
  * - Every locale's messages parse under a real ICU translator with no
  *   FORMATTING_ERROR, including the true {count, plural, ...} strings, and
  *   that prunePhantoms still resolves for a caller passing the `plural`
  *   argument its old text used to interpolate.
- * - __root.tsx's own VALID_LOCALES/MESSAGES wiring covers every LOCALES
- *   code (fails if a locale is dropped or mismapped there, independent of
- *   the messages/*.json files themselves being fine).
+ * - The same catalog loader used by Studio resolves every registered locale.
  */
 import { describe, it, expect } from "vitest";
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { createTranslator } from "use-intl";
 import { LOCALES, RTL_LOCALES, applyDocumentLocale } from "./locales";
 
 import en from "@/messages/en.json";
-import zh from "@/messages/zh.json";
-import es from "@/messages/es.json";
-import fr from "@/messages/fr.json";
-import hi from "@/messages/hi.json";
-import bn from "@/messages/bn.json";
-import de from "@/messages/de.json";
-import id from "@/messages/id.json";
-import ptBR from "@/messages/pt-BR.json";
-import ko from "@/messages/ko.json";
-import tr from "@/messages/tr.json";
-import ur from "@/messages/ur.json";
-import vi from "@/messages/vi.json";
-import ar from "@/messages/ar.json";
-import ru from "@/messages/ru.json";
-import ja from "@/messages/ja.json";
-
-const MESSAGES: Record<string, typeof en> = {
-  en,
-  zh,
-  es,
-  fr,
-  hi,
-  bn,
-  de,
-  id,
-  "pt-BR": ptBR,
-  ko,
-  tr,
-  ur,
-  vi,
-  ar,
-  ru,
-  ja,
-};
+import { messagesForLocale } from "./messages";
 
 function flattenLeaves(obj: Record<string, unknown>, prefix = ""): Set<string> {
   const leaves = new Set<string>();
@@ -80,7 +43,7 @@ type LooseTranslator = (key: string, values?: Record<string, unknown>) => string
 function translatorFor(code: string): LooseTranslator {
   return createTranslator({
     locale: code,
-    messages: MESSAGES[code],
+    messages: messagesForLocale(code),
     // use-intl normally reports an ICU error and returns the source string.
     // A test that only checks `not.toThrow()` therefore passed while printing
     // hundreds of errors and while the same message failed in the product.
@@ -262,14 +225,16 @@ describe("messages — leaf-key parity across all 16 locales", () => {
   // so it adds nothing to the identity-leak baseline.
   // 1118 = 1116 + the schedule-disable reason and its hint, both natively
   // translated in all 16 locales.
-  it("en.json has 1118 leaves", () => {
-    expect(EN_LEAVES.size).toBe(1118);
+  // 1119 adds the localized incomplete attention-source notice.
+  // 1120 adds the running-only summary for an unknown attention count.
+  it("en.json has 1120 leaves", () => {
+    expect(EN_LEAVES.size).toBe(1120);
   });
 
   it.each(LOCALES.map((l) => l.code))(
     "%s.json has the exact same leaf-key set as en.json",
     (code) => {
-      const leaves = flattenLeaves(MESSAGES[code]);
+      const leaves = flattenLeaves(messagesForLocale(code));
       const missing = [...EN_LEAVES].filter((k) => !leaves.has(k));
       const extra = [...leaves].filter((k) => !EN_LEAVES.has(k));
       expect(missing).toEqual([]);
@@ -308,7 +273,7 @@ const IDENTITY_ALLOWLIST: ReadonlyMap<string, readonly string[]> = new Map([
 ]);
 
 function findIdentityLeaks(code: string): string[] {
-  const messages = MESSAGES[code];
+  const messages = messagesForLocale(code);
   const flagged: string[] = [];
   for (const key of EN_LEAVES) {
     const enValue = getLeaf(en, key);
@@ -464,31 +429,12 @@ describe("messages — every locale parses under a real ICU translator", () => {
   );
 });
 
-describe("__root.tsx — root wiring covers every LOCALES code", () => {
-  const rootSrc = fs.readFileSync(path.resolve(__dirname, "../routes/__root.tsx"), "utf-8");
-
-  // Derive file-code -> import-binding straight from __root.tsx's own import
-  // statements, so this test tracks whatever the file actually does rather
-  // than a second hardcoded copy of the mapping.
-  const bindingForCode: Record<string, string> = {};
-  for (const m of rootSrc.matchAll(/import (\w+) from "@\/messages\/([\w.-]+)\.json"/g)) {
-    bindingForCode[m[2]] = m[1];
-  }
-
-  it.each(LOCALES.map((l) => l.code))(
-    "%s has a message import in __root.tsx wired into MESSAGES under the matching key",
-    (code) => {
-      const binding = bindingForCode[code];
-      expect(binding, `no "@/messages/${code}.json" import found in __root.tsx`).toBeDefined();
-
-      const key = /^[A-Za-z_$][\w$]*$/.test(code) ? code : `"${code}"`;
-      const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const wired = new RegExp(`${escapedKey}:\\s*${binding}\\b`);
-      expect(rootSrc, `MESSAGES does not map ${key} to ${binding}`).toMatch(wired);
-    },
-  );
-
-  it.each(LOCALES.map((l) => l.code))("%s's wired-in messages module is non-empty", (code) => {
-    expect(Object.keys(MESSAGES[code]).length).toBeGreaterThan(0);
+describe("Studio message sources", () => {
+  it.each(LOCALES.map((l) => l.code))("%s has its own registered catalog", (code) => {
+    expect(Object.keys(messagesForLocale(code)).length).toBeGreaterThan(0);
+    expect(messagesForLocale(code)).toBe(messagesForLocale(code));
+  });
+  it("refuses an unknown catalog instead of treating it as English", () => {
+    expect(() => messagesForLocale("unknown")).toThrow("Missing Studio catalog");
   });
 });

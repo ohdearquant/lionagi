@@ -11,7 +11,8 @@
   placement; Amendment 3 is Proposed and implemented, and replaces D5's list of Anthropic marks with
   marks chosen from the entries a conversation has written, which includes the lookback reach;
   Amendment 4 is Proposed and implemented, and drops the end-of-turn mark on a request a host fold
-  is expected to follow
+  is expected to follow; Amendment 5 is Proposed and needs no code: a Branch keeps no
+  provider-shaped request bytes between requests
 - **Area**: messages-context
 - **Date**: 2026-10-16
 - **Relations**: amends ADR-0007 D1 (the tool definitions' lifetime), D2 steps 2, 4 and 5, and D4,
@@ -381,6 +382,34 @@ mark; a folded request is judged by its estimate after the fold; a request at or
 keeps its mark, whether its fold landed nothing or left it above the line; a zero margin selects
 nothing; the fold's own summary request clears the decision; `final` and `side` requests ignore it;
 and a margin outside its range is refused.
+
+## Amendment 5 (2026-11-29): a Branch keeps no provider-shaped request bytes between requests
+
+**Question.** Amendment 3 computes every request's certificates from that request's provider-shaped
+body. A Branch could instead keep the last body it sent, once shaping succeeded, and certify only
+the blocks of the next request that follow it, continuing from the stored certificate.
+
+**Decision.** It does not. Each request computes its certificates from its own body, and a Branch
+holds no provider-shaped bytes from one request to the next. Reuse inside one request, between the
+compiler's trial views and the body finally sent, is unchanged.
+
+**Why.**
+
+- Cost. `points()` over a whole request measured 0.30 ms at 83 KB, 1.44 ms at 477 KB and 4.07 ms
+  at 1.7 MB (median of seven calls, Python 3.11). That is far below the latency of the provider
+  call it precedes.
+- Correctness. Continuing a certificate is sound only when the next request's canonical bytes
+  provably extend the stored body through the stored block. Equal Python values, or a digest of one
+  block, do not prove that. A wrong continuation marks an entry the provider does not hold, so the
+  saving would add a way for placement to be wrong.
+- Retention. A kept body is a second in-memory copy of the conversation in provider form, per live
+  Branch. It would need a lifetime, a byte cap, a rule for concurrent requests on one Branch, and
+  invalidation on every settings or account change. Keeping nothing needs none of these.
+
+**Reopening.** A change to this rule needs a measurement on real legs showing that certificate
+computation is a material share of request preparation. It then states the retention lifetime, the
+byte cap, the rule for concurrent requests, the keys that invalidate the kept body, and that the
+body is never persisted, logged, copied into a clone or restored.
 
 ## Context
 

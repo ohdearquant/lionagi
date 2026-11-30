@@ -8,12 +8,10 @@ import json
 from dataclasses import replace
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from lionhub.state import lifecycle
-from lionhub.state.db import StateDB
 from lionhub.state.lifecycle import (
     DEFAULT_REGISTRY,
     ActorRecord,
@@ -27,14 +25,7 @@ from lionhub.state.lifecycle import (
 from lionhub.state.lifecycle.callbacks import TerminalCallbackRegistry
 from lionhub.state.lifecycle.policy import PolicyRegistry
 from lionhub.state.lifecycle.service import SQLAlchemyLifecycleService
-
-
-@pytest_asyncio.fixture
-async def db():
-    state = StateDB(":memory:")
-    await state.open()
-    yield state
-    await state.close()
+from tests._state_db_fixtures import db as db
 
 
 async def _create(db, schedule_id="definition", *, enabled=1):

@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -15,6 +14,7 @@ from lionhub.serve.cli.orchestrate import flow
 from lionhub.serve.cli.orchestrate._control import _enqueue_control_inner
 from lionhub.serve.cli.status import EXIT_UNKNOWN, _build_view, _render_human
 from lionhub.state.db import SESSION_TERMINAL_STATUSES, StateDB
+from tests import _state_path_fixtures
 
 from .._worker_fixtures import create_worker_session
 from .test_control_poller import (
@@ -24,13 +24,7 @@ from .test_control_poller import (
 )
 from .test_flow_phases import _make_env
 
-
-@pytest.fixture
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", path)
-    monkeypatch.setattr("lionhub.state.db.settings", SimpleNamespace(LIONAGI_STATE_DB_URL=None))
-    return path
+db_path = _state_path_fixtures.temp_db_path_without_url
 
 
 @pytest.mark.parametrize("verb", ["pause", "resume", "message"])

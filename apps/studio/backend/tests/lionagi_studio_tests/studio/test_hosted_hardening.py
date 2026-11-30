@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from lionagi_studio_tests.studio._launch_fixtures import fresh_launch as fresh_launch
+
 fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
 
 import anyio  # noqa: E402
@@ -406,11 +408,35 @@ class TestHostHeaderValidation:
 
 @pytest.mark.integration
 class TestJsonContentTypeEnforcement:
-    """Every state-changing /api request must declare application/json.
+    """Writes require JSON, except for the mounted raw-image upload."""
 
-    The rule covers JSON-shaped bodies and empty action routes alike, closing
-    both forms of simple-request (no-preflight) CSRF.
-    """
+    def test_upload_media_types_apply_only_to_the_mounted_attachment_post(
+        self, monkeypatch, make_client
+    ):
+        from lionhub.serve.daemon.app import create_daemon_app
+
+        monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", "fixture-token")
+        client = make_client()
+        path = "/api/operator/conversations/example/attachments"
+        for media_type in ("image/png", "image/gif", "image/jpeg", "image/webp"):
+            assert client.post(path, headers={"Content-Type": media_type}).status_code == 401
+        for media_type in (
+            None,
+            "text/plain",
+            "application/x-www-form-urlencoded",
+            "multipart/form-data",
+            "application/json",
+            "image/svg+xml",
+        ):
+            headers = {"Content-Type": media_type} if media_type else {}
+            assert client.post(path, headers=headers).status_code == 415
+
+        image = {"Content-Type": "image/png"}
+        assert client.post("/api/operator/conversations", headers=image).status_code == 415
+        assert client.delete(path, headers=image).status_code == 415
+        with _entered_client(create_daemon_app(), base_url="http://127.0.0.1:8765") as bare:
+            assert bare.post(path, headers=image).status_code == 415
+            assert bare.post(path, headers={"Content-Type": "application/json"}).status_code == 401
 
     def test_text_plain_body_on_bodyless_route_is_rejected(
         self, monkeypatch, tmp_path, make_client
@@ -867,19 +893,6 @@ def test_fetch_site_accepted_without_origin(sites, accepted):
 _PAIR = "/api/studio/pair"
 _MINT = "/api/studio/pairing-codes"
 _DISCONNECT = "/api/studio/disconnect"
-
-
-@pytest.fixture()
-def fresh_launch(monkeypatch):
-    """A process with no launch bearer and no codes yet."""
-    import lionhub.serve.daemon.launch_access as launch_access
-
-    monkeypatch.setattr(launch_access, "_bearer", None)
-    monkeypatch.setattr(launch_access, "_codes", {})
-    monkeypatch.setattr(launch_access, "_capabilities", {}, raising=False)
-    monkeypatch.setattr(launch_access, "_launch_codes", {}, raising=False)
-    monkeypatch.setattr(launch_access, "_launch_origins", set())
-    return launch_access
 
 
 @pytest.mark.integration

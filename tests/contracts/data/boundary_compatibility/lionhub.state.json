@@ -77,6 +77,11 @@
     ]
   },
   "public_definitions": {
+    "lionhub/src/lionhub/state/_dispatch_reads.py": [
+      "dispatch_history",
+      "dispatch_rows",
+      "dispatch_snapshot"
+    ],
     "lionhub/src/lionhub/state/_mirror_common.py": [
       "MirrorSourcePointer",
       "ResolvedContent",

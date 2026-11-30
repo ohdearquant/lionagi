@@ -3,6 +3,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "messages": "node scripts/messages.mjs",
     "build": "tsc --noEmit && vite build",
     "start": "vite preview",
     "test": "vitest run",

@@ -9,7 +9,6 @@ import uuid
 from inspect import isawaitable
 
 import pytest
-import pytest_asyncio
 
 from lionhub.orchestration.scheduler import terminal_reconciliation as terminal
 from lionhub.state.db import StateDB
@@ -17,16 +16,10 @@ from lionhub.state.lifecycle import notify_settings, settings_delivery
 from lionhub.state.lifecycle.callbacks import TerminalCallbackRegistry
 from lionhub.state.lifecycle.deliveries import is_acknowledged
 from lionhub.state.lifecycle.reconciler import DeliveryOutcome, TerminalReconciler
+from tests import _state_db_fixtures
+from tests._state_seed import seed_progression_session
 
-
-@pytest_asyncio.fixture
-async def db():
-    state = StateDB(":memory:")
-    await state.open()
-    try:
-        yield state
-    finally:
-        await state.close()
+db = _state_db_fixtures.managed_memory_db
 
 
 def _id() -> str:
@@ -41,15 +34,8 @@ async def _invocation(db: StateDB) -> str:
 
 async def _session(db: StateDB, *, project=None, invocation=None) -> str:
     sid, pid = _id(), _id()
-    await db.create_progression(pid)
-    await db.create_session(
-        {
-            "id": sid,
-            "progression_id": pid,
-            "status": "running",
-            "project": project,
-            "invocation_id": invocation,
-        }
+    await seed_progression_session(
+        db, id=sid, progression_id=pid, status="running", project=project, invocation_id=invocation
     )
     return sid
 

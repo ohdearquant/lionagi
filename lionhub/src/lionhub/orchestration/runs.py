@@ -28,6 +28,7 @@ from lionagi._provider_errors import (
     ProviderError,
     ProviderInvalidModelError,
     ProviderQuotaExhaustedError,
+    _RunningSessionAdmissionError,
     _WorkerSpawnAdmissionError,
 )
 from lionagi.libs.path_safety import validate_path_component
@@ -2251,9 +2252,7 @@ async def setup_agent_persist(
                     raise _WorkerSpawnAdmissionError("the continuation does not own this branch")
             elif existing_session is not None:
                 if existing_session.get("status") == "running":
-                    raise _WorkerSpawnAdmissionError(
-                        "a running session requires an execution continuation"
-                    )
+                    raise _RunningSessionAdmissionError(existing_branch["session_id"])
                 await _reopen_session_for_resume(
                     db,
                     existing_branch["session_id"],
