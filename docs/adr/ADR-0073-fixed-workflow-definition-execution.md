@@ -1,6 +1,6 @@
 # ADR-0073: Fixed workflow-definition execution
 
-- **Status**: Accepted; Amendment 1 (2026-11-29) Accepted
+- **Status**: Accepted; Amendment 1 (2026-11-29) Accepted; Amendment 2 (2026-11-29) Proposed
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
@@ -175,6 +175,113 @@ Acceptance, in the implementing changes' tests:
   output, its node and its declared type, never the produced value;
 - no runtime value appears in a revision or in the early graph;
 - version 1 specs and existing playbooks behave as today, with playbook warnings.
+
+## Amendment 2 (2026-11-29) — agent and gate nodes in a version 2 spec
+
+**Status: Proposed.** Origin: #2836, and ADR-0114 Amendment 2, which applies that ADR's D2 to D6
+to version 2 nodes and leaves each new node kind to an amendment here. This amendment admits two
+node kinds, `agent` and `gate`, in a version 2 spec only. A version 1 spec keeps its kinds, its
+refusals and its behaviour exactly.
+
+### What is refused today
+
+- The storage validator, `_validate_spec` in
+  `apps/studio/backend/src/lionagi_studio/services/workflow_defs.py`, refuses any `version` other
+  than 1, so no version 2 spec saves until A2 is built. It admits the kinds in `_VALID_NODE_KINDS`
+  (`input`, `chat`, `parse`, `fanout`, `engine`). It refuses every other kind at save, `agent` and
+  `gate` included, naming the node and listing the valid kinds. Its config check covers chat nodes
+  only.
+- The definition read route in the same file, `get_workflow_def_route`, answers 422 for a stored
+  definition that holds a `gate` node and directs the caller to an edge condition. The refusal is
+  at load, so it also covers a row saved before `gate` left the validator's set.
+- The compiler, `compile_workflow_def` in `workflow_compile.py` beside it, builds only
+  `EXECUTABLE_NODE_KINDS` (`input`, `chat`, `engine`). It refuses a kind in `DROPPED_NODE_KINDS`
+  (`parse`, `fanout`, `gate`) as not executable and any other kind, `agent` included, as unknown.
+  Each of these refusals is a `WorkflowCompileError` carrying the node id. `build_early_graph`
+  leaves out every kind the compiler does not build.
+- The shared flow executor already runs gates. The graph builder's `is_gate=True` marks an
+  operation. When such an operation completes with a mapping whose `gate_verdict` is `reject`
+  (case and surrounding space ignored), every dependent is skipped with the reason
+  `upstream_gate_reject`, transitively, even where it has another valid incoming path. Any other
+  result leaves the flow as it would be without the gate. A non-gate result carrying the same key
+  changes nothing. No WorkflowDef can produce a gate operation today.
+
+### B1 — the kinds of a version 2 spec
+
+The version 2 storage set is `input`, `chat`, `parse`, `fanout`, `engine`, `agent` and `gate`.
+The version 2 executable set is `input`, `chat`, `engine`, `agent` and `gate`. `parse` and
+`fanout` keep their refusal at compile in both versions. An `agent` or `gate` node in a version 1
+spec is refused at save. The read route keeps refusing a version 1 definition that holds a `gate`
+node, and loads a version 2 definition that holds one. The Designer's node kind list changes in
+the same change as the validator's set, as the comment on `_VALID_NODE_KINDS` requires.
+
+### B2 — an agent node
+
+- An agent node runs one turn of one agent profile. `config.role` names the profile and
+  `config.prompt` is the instruction. Both are required non-empty strings, and the prompt is a
+  template under A2's rules for `config.prompt`. The config of an agent node admits only these two
+  keys: any other key is refused at save.
+- The profile supplies the model, the effort and the system prompt, as ADR-0114 D2 decides. A node
+  never overrides them, so `config.model` and `config.effort` are refused at save under the rule
+  above. A node that needs another model names another profile.
+- Save checks shape only. The compiler resolves the profile by name and refuses a name with no
+  profile with a `WorkflowCompileError` naming the node, as it refuses an unknown
+  `engine_def_id` today. A profile that exists and cannot be read is refused the same way with a
+  message that says so, so the two cases stay distinct.
+- Each agent node is its own entity on its own branch, addressed by its node id. Two nodes naming
+  one profile are two entities, and nothing in a version 2 spec addresses a node by profile name.
+  This keeps the instance ambiguity of ADR-0114 D2 (#2929) out of a saved definition. It does not
+  decide #2929 for the planner's instances.
+- Predecessor results reach the node as they reach a chat node today, through the executor's
+  predecessor context. This amendment adds no binding of a predecessor's value into a template:
+  that is the assignment form owed as an ADR-0069 Amendment 4 amendment, and it applies to these
+  kinds as that amendment writes it.
+- The node's result is the turn's response, and an A2 output may name the node.
+- A version 2 run executes the authored nodes and no others. The compiled turn is not given the
+  spawn path, so the spawn allowance of ADR-0114 D4 does not arise. A version 2 run has no replan
+  and no retry, so the refusal budget of D5 and the `fresh` flag of D6 do not arise either, and
+  none of them is a config key here.
+
+### B3 — a gate node
+
+- A gate node is an agent node whose turn returns a verdict. It takes the same `config.role` and
+  `config.prompt`, under the same closed config and the same compile-time refusals.
+- The verdict belongs to the kind and not to the profile, because a profile declares no emissions
+  today (`AgentProfile` in `lionhub/src/lionhub/orchestration/spawn.py` has no such field). The
+  compiled turn asks for one structured verdict: `verdict`, one of `approve`,
+  `approve_with_fixes` or `reject`, and `findings`, text.
+- The mapping is explicit and runs one way, as ADR-0114 D3 decides. The operation is compiled with
+  `is_gate=True`. A `reject` verdict puts `gate_verdict: "reject"` on the node's result, and the
+  executor then skips the dependents as described above. Every other verdict is recorded under
+  `verdict` and leaves `gate_verdict` absent.
+- A gate fails closed. A turn that ends without a verdict, or with a value outside the set, is a
+  reject for its dependents, and the node's result names the missing or invalid verdict, so a run
+  never shows that gate as approving.
+- Edge conditions stay the way a definition routes. A gate vetoes its dependents and chooses no
+  branch. A condition on an edge leaving a gate is evaluated like any edge condition, and a reject
+  vetoes regardless of it. "Conditions as dedicated gate nodes" under Alternatives stays rejected
+  for routing, and the read route's guidance stays true for a version 1 spec.
+
+Out of scope: the assignment form, ADR-0114 D4 to D6 beyond what B2 states, instance addressing
+(#2929), structured output for an agent node, and the Designer canvas beyond its kind list.
+
+Acceptance, in the implementing changes' tests:
+
+- a version 2 spec holding an agent node and a gate node saves, loads and compiles. The same nodes
+  in a version 1 spec are refused at save, and a version 1 definition holding a `gate` node is
+  refused at load as today;
+- an agent or gate node without `config.role` or `config.prompt`, or with `config.model`,
+  `config.effort` or any other key, is refused at save;
+- a node naming no profile is refused at compile with its node id, and a profile that exists but
+  cannot be read is refused with a different message;
+- two agent nodes naming one profile run on two branches;
+- the same flow run twice: when its gate returns `reject`, every dependent is skipped with
+  `upstream_gate_reject`, transitively, and when the gate returns `approve_with_fixes`, they run;
+- a gate whose turn returns no verdict, or a value outside the set, vetoes its dependents and
+  names the verdict problem on its result;
+- an agent node whose response contains `gate_verdict: reject` changes nothing;
+- `parse` and `fanout` are refused at compile in both versions;
+- version 1 specs behave as today.
 
 ## Context
 
