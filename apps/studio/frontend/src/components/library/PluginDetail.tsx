@@ -16,6 +16,7 @@ import { SkillDetail } from "@/components/library/SkillDetail";
 import DrawerBackButton from "@/components/ui/DrawerBackButton";
 import DrawerHeader from "@/components/ui/DrawerHeader";
 import SectionLabel from "@/components/ui/SectionLabel";
+import { observeRead } from "@/lib/observeRead";
 
 interface PluginDetailProps {
   name: string;
@@ -34,27 +35,18 @@ export function PluginDetail({ name, onBack }: PluginDetailProps) {
   const usage = useInvocationStats("plugin", name);
 
   useEffect(() => {
-    let alive = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronous reset clears stale state before the async fetch resolves
     setLoading(true);
     setError(null);
     setPlugin(null);
     setNested(null);
 
-    getPlugin(name)
-      .then((p) => {
-        if (alive) setPlugin(p);
-      })
-      .catch((e) => {
-        if (alive) setError(e instanceof Error ? e.message : "Failed to load");
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-
-    return () => {
-      alive = false;
-    };
+    return observeRead(
+      getPlugin(name),
+      setPlugin,
+      (e) => setError(e instanceof Error ? e.message : "Failed to load"),
+      setLoading,
+    );
   }, [name]);
 
   if (nested?.kind === "skill") {
@@ -259,26 +251,17 @@ function PluginAgentDetailView({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let alive = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronous reset clears stale state before the async fetch resolves
     setLoading(true);
     setError(null);
     setAgent(null);
 
-    getPluginAgent(pluginName, agentName)
-      .then((a) => {
-        if (alive) setAgent(a);
-      })
-      .catch((e) => {
-        if (alive) setError(e instanceof Error ? e.message : "Failed to load");
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-
-    return () => {
-      alive = false;
-    };
+    return observeRead(
+      getPluginAgent(pluginName, agentName),
+      setAgent,
+      (e) => setError(e instanceof Error ? e.message : "Failed to load"),
+      setLoading,
+    );
   }, [pluginName, agentName]);
 
   return (
