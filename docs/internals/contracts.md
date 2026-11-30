@@ -45,6 +45,38 @@ an unrelated regression gets laundered in unnoticed:
    facts the JSON also carries — they stay hand-typed rather than derived from the
    baseline, which would collapse two checks into one.
 
+## Reading and updating the CLI and HTTP snapshots
+
+The CLI and HTTP fixtures keep repeated expectations in `cli.fragments.json` and
+`http.fragments.json`. For example, `"@fixture/help-option"` expands to the
+complete argparse action. Both the references and their definitions live in
+version control. Ordinary OpenAPI `$ref` fields keep their original meaning.
+Strings that literally start with `@` gain one leading `@` in the stored file.
+
+To review an intended CLI change, expand the committed expectation and write the
+new capture to separate scratch files. The commands below run from the repository
+root with its development environment active.
+
+```sh
+python -m tests.contracts._snapshot expand cli > /tmp/cli-before.json
+python -c 'import json; from tests.contracts._capture import capture_cli; print(json.dumps(capture_cli(), indent=2))' > /tmp/cli-after.json
+diff -u /tmp/cli-before.json /tmp/cli-after.json
+```
+
+After reviewing every changed field and the independently asserted counts, write
+the compact fixture. The final comparison must be empty.
+
+```sh
+python -m tests.contracts._snapshot compact cli /tmp/cli-after.json > tests/contracts/data/cli.json
+python -m tests.contracts._snapshot expand cli > /tmp/cli-expanded.json
+diff -u /tmp/cli-after.json /tmp/cli-expanded.json
+```
+
+For HTTP use `http` and `capture_http`. Compaction reuses only exact matches
+from the existing definitions. A change to one use stays visible at that use.
+When changing a shared definition intentionally, review the expanded diff for
+every affected occurrence before installing the update.
+
 ## Waiver: redacting host-volatile output
 
 Two fields carry inherent host-state volatility and are excluded from the

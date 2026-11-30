@@ -1,0 +1,111 @@
+{
+  "nullable-description": {
+    "anyOf": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "null"
+      }
+    ],
+    "title": "Description"
+  },
+  "name-path-parameter": {
+    "name": "name",
+    "in": "path",
+    "required": true,
+    "schema": {
+      "type": "string",
+      "title": "Name"
+    }
+  },
+  "def-id-path-parameter": {
+    "name": "def_id",
+    "in": "path",
+    "required": true,
+    "schema": {
+      "type": "string",
+      "title": "Def Id"
+    }
+  },
+  "run-id-path-parameter": {
+    "name": "run_id",
+    "in": "path",
+    "required": true,
+    "schema": {
+      "type": "string",
+      "title": "Run Id"
+    }
+  },
+  "session-id-path-parameter": {
+    "name": "session_id",
+    "in": "path",
+    "required": true,
+    "schema": {
+      "type": "string",
+      "title": "Session Id"
+    }
+  },
+  "schedule-id-path-parameter": {
+    "name": "schedule_id",
+    "in": "path",
+    "required": true,
+    "schema": {
+      "type": "string",
+      "title": "Schedule Id"
+    }
+  },
+  "conversation-id-path-parameter": {
+    "name": "conversation_id",
+    "in": "path",
+    "required": true,
+    "schema": {
+      "type": "string",
+      "title": "Conversation Id"
+    }
+  },
+  "offset-query-parameter": {
+    "name": "offset",
+    "in": "query",
+    "required": false,
+    "schema": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0,
+      "title": "Offset"
+    }
+  },
+  "open-object-request-body": {
+    "required": true,
+    "content": {
+      "application/json": {
+        "schema": {
+          "type": "object",
+          "additionalProperties": true,
+          "title": "Body"
+        }
+      }
+    }
+  },
+  "validation-error-response": {
+    "description": "Validation Error",
+    "content": {
+      "application/json": {
+        "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+        }
+      }
+    }
+  },
+  "untyped-success-or-validation-error": {
+    "200": {
+      "description": "Successful Response",
+      "content": {
+        "application/json": {
+          "schema": {}
+        }
+      }
+    },
+    "422": "@fixture/validation-error-response"
+  }
+}
