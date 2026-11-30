@@ -14,13 +14,13 @@ import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
 from lionagi._errors import ConfigurationError
 from lionhub.orchestration.console import _HINT_LOGGER_NAME, _WARN_LOGGER_NAME
 
+from . import _agent_run_stubs as run_stubs
 from ._worker_fixtures import WorkerSetup
 
 
@@ -78,22 +78,12 @@ def _wire_agent_stubs(monkeypatch, tmp_path: Path):
         return "done"
 
     monkeypatch.setattr(Branch, "operate", fake_operate)
-    monkeypatch.setattr(iModelManager, "shutdown", AsyncMock())
-    monkeypatch.setattr(agent_mod, "resolve_persisted_effort", lambda *a, **kw: None)
+    run_stubs.patch_model_defaults(monkeypatch, agent_mod, iModelManager)
 
     persistence = WorkerSetup()
     monkeypatch.setattr(agent_mod, "setup_agent_persist", persistence.setup)
     monkeypatch.setattr(agent_mod, "teardown_agent_persist", persistence.teardown)
-    monkeypatch.setattr(agent_mod, "save_last_branch_pointer", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        agent_mod,
-        "_provenance",
-        SimpleNamespace(
-            resolve_model_spec=lambda p, m: f"{p}/{m}",
-            agent_definition_hash=lambda n: "abc",
-        ),
-    )
-    monkeypatch.setattr(agent_mod, "resolve_artifact_contract", lambda **_: None)
+    run_stubs.patch_run_metadata(monkeypatch, agent_mod)
     monkeypatch.setattr(agent_mod, "allocate_run", _stub_run_allocator(tmp_path))
     return branches_created
 

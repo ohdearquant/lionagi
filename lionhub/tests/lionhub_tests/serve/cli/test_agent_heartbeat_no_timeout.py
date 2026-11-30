@@ -14,13 +14,12 @@ from __future__ import annotations
 import asyncio
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
 from lionhub.state.db import StateDB
 
+from . import _agent_run_stubs as run_stubs
 from ._worker_fixtures import WorkerSetup
 
 
@@ -59,8 +58,7 @@ def _wire_agent_stubs(
         return "done"
 
     monkeypatch.setattr(Branch, "operate", fake_operate)
-    monkeypatch.setattr(iModelManager, "shutdown", AsyncMock())
-    monkeypatch.setattr(agent_mod, "resolve_persisted_effort", lambda *a, **kw: None)
+    run_stubs.patch_model_defaults(monkeypatch, agent_mod, iModelManager)
     monkeypatch.setattr(agent_mod, "build_chat_model", lambda *a, **kw: "claude_code/sonnet")
 
     persistence = WorkerSetup(session_id=sid)
@@ -72,26 +70,8 @@ def _wire_agent_stubs(
 
     monkeypatch.setattr(agent_mod, "setup_agent_persist", fake_setup)
     monkeypatch.setattr(agent_mod, "teardown_agent_persist", persistence.teardown)
-    monkeypatch.setattr(agent_mod, "save_last_branch_pointer", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        agent_mod,
-        "_provenance",
-        SimpleNamespace(
-            resolve_model_spec=lambda p, m: f"{p}/{m}",
-            agent_definition_hash=lambda n: "abc",
-        ),
-    )
-    monkeypatch.setattr(agent_mod, "resolve_artifact_contract", lambda **_: None)
-    monkeypatch.setattr(
-        agent_mod,
-        "allocate_run",
-        lambda: SimpleNamespace(
-            run_id="r",
-            artifact_root=tmp_path / "artifacts",
-            stream_dir=tmp_path / "stream",
-            branches_dir=tmp_path / "branches",
-        ),
-    )
+    run_stubs.patch_run_metadata(monkeypatch, agent_mod)
+    run_stubs.patch_run_allocation(monkeypatch, agent_mod, tmp_path)
     # Shrink the tick so the test doesn't wait out a real 60s heartbeat.
     # raising=False: the constant does not exist pre-fix, and this helper is
     # also used to demonstrate the pre-fix failure (an AttributeError here
