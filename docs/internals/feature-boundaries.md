@@ -32,6 +32,15 @@ dynamic imports, aliases the scanner cannot resolve and native imports require
 separate inspection. Internal names that could not be resolved are reported.
 An alias rebound in one file resolves to its last binding within that scope.
 
+The shipped `lionagi.testing` package is a composition root. It builds test
+doubles from the real Branch, Endpoint, AgenticEndpoint and APICalling types so
+the doubles preserve the interfaces, registration and event lifecycle.
+`lionagi.service.connections.registry` has a named lazy lookup for the scripted
+endpoint via `_SCRIPTED_MODULE`. The registry loads that module on an unmatched
+provider lookup or while loading the full registry. The route to the scripted
+implementation stays gated by its existing configuration. This computed import
+is recorded here because the static graph cannot resolve the name.
+
 An internal import that resolves through the literal `MOVED` table appears in
 `resolved_aliases` with its original edge, canonical module and target owner.
 Physical modules take precedence. The longest matching alias prefix selects
