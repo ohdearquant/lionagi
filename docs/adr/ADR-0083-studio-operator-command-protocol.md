@@ -805,12 +805,13 @@ Retention and replay of a turn's frames:
   ends, a second `truncation` frame with `final: true` carries the totals and is written
   immediately before `done`. Neither `truncation` frames nor `done` count against the
   limits.
-- The stream sends every retained frame whose sequence is greater than the client's cursor,
-  in sequence order. The cursor is the `afterSequence` query parameter; the stream sends no
-  SSE `id` field, so a reconnecting client passes the last sequence it applied.
-- Frames are never deleted and refused frames take no sequence, so a retained conversation
-  has no gaps. `replay_gap` is reserved: a later retention policy that removes frames must
-  return it for a cursor older than the oldest retained frame.
+- The stream cursor is D6's `after_sequence` query parameter: the stream sends every
+  retained frame whose sequence is greater than it, in sequence order. The stream sends no
+  SSE `id` field, so a reconnecting client passes the last sequence it applied as
+  `after_sequence`.
+- Refused frames take no sequence and stored frames are immutable, so the only source of a
+  gap is D1's explicit purge of a deleted conversation's rows. A cursor older than the data
+  that purge left gets `replay_gap`, as D6 states.
 
 Stable error codes are:
 
@@ -926,8 +927,9 @@ expiry, idempotency, audit-failure, EOF, and cancellation tests.
 
 This section records what the tree holds against each decision. It changes no decision.
 
-- **D1**: built. Conversations, turns, frames, and proposals are StateDB records, with one
-  active turn per conversation.
+- **D1**: built: conversations, turns, frames, and proposals are StateDB records, with one
+  active turn per conversation, and deletion marks a conversation deleted. Not built: the
+  purge stage of deletion and its recovery window.
 - **D2**: the envelope fields, the per-conversation sequence, insert-before-yield, and one
   `done` per accepted request are built. Not built: an `OperatorFrame` model, so
   `extra="forbid"` and `frozen` are not enforced on the envelope or its payloads. Defect: the
@@ -949,9 +951,9 @@ This section records what the tree holds against each decision. It changes no de
   command.
 - **D5**: built.
 - **D6**: HTTP commands and the authenticated fetch SSE stream are built. Not built: stream
-  tickets.
+  tickets, and `replay_gap`, which no path emits because no purge exists yet.
 - **D7**: built: the 64-frame and 128-KiB context budget by whole turns, the recorded range
-  and hash, the error list, the per-turn retention limits, and the `afterSequence` cursor.
+  and hash, the error list, the per-turn retention limits, and the `after_sequence` cursor.
   Not built: the retention limits are constants with no setting that overrides them.
 - **D8**: built: append-only `admin_events` rows per transition; `audit_unavailable` before
   any command when the confirmation's audit cannot be written; an executed command whose
