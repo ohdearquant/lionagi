@@ -241,6 +241,25 @@ improving code quality.
 - **Full Export**: `benchmark_results_*.json` - Complete metadata
 - **Report**: `report.md` - Comprehensive analysis with full tables
 
+The October 15 export keeps one JSON object per measurement. The original JSON
+is available at its [historical revision](https://github.com/ohdearquant/lionagi/blob/7cd54fc4150db314b3f4b16a9238228df7470233/benchmarks/comparisons/benchmark_results_20251015_141023.json).
+To recover the original bytes from a local copy, run the following command from
+this directory.
+
+```bash
+python3 - benchmark_results_20251015_141023.json > original-20251015.json <<'PY'
+import json
+import sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_bytes())
+sys.stdout.buffer.write((json.dumps(data, indent=2) + "\n").encode("utf-8"))
+PY
+```
+
+The reconstructed file's SHA-256 is
+`be07205bf7d30b7f283d2e0b6c10be590816bee734527ec94fa757e8962f7c9f`.
+
 _Last updated: October 15, 2025 • LionAGI v0.18.1 • Python 3.10.15_ _Benchmark
 version: Apples-to-Apples Framework Benchmark v2.0_ _(composite excludes
 imports; see Methodology)_

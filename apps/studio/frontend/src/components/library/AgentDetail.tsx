@@ -28,6 +28,7 @@ import type { AgentProfileSummary } from "@/lib/types";
 import SectionLabel from "@/components/ui/SectionLabel";
 import Button from "@/components/ui/Button";
 import HookAssemblyEditor from "./HookAssemblyEditor";
+import { observeRead } from "@/lib/observeRead";
 
 // Definitions are authored as markdown; the editor keeps the raw source.
 const Markdown = lazy(() => import("@/components/ui/Markdown"));
@@ -160,7 +161,6 @@ export function AgentDetail({ agent, onBack, onDeleted }: Props) {
   }, [agent.name, canDelete, deleting, onDeleted]);
 
   useEffect(() => {
-    let alive = true;
     /* eslint-disable react-hooks/set-state-in-effect -- synchronous resets clear stale state before the async fetch resolves */
     setLoading(true);
     setError(null);
@@ -171,24 +171,17 @@ export function AgentDetail({ agent, onBack, onDeleted }: Props) {
     setSavedOk(false);
     /* eslint-enable react-hooks/set-state-in-effect */
 
-    getDefinition("agent", agent.name)
-      .then((d) => {
-        if (!alive) return;
+    return observeRead(
+      getDefinition("agent", agent.name),
+      (d) => {
         setDef(d);
         const { fm: f, body: b } = parseFm(d.content);
         setFm(f);
         setBody(b);
-      })
-      .catch((e) => {
-        if (alive) setError(e instanceof Error ? e.message : "Failed to load");
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-
-    return () => {
-      alive = false;
-    };
+      },
+      (e) => setError(e instanceof Error ? e.message : "Failed to load"),
+      setLoading,
+    );
   }, [agent.name]);
 
   // Refetch the raw definition after a sibling editor (the hooks assembly)

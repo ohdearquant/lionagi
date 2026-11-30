@@ -13,6 +13,7 @@ import Modal from "@/components/ui/Modal";
 import Timestamp from "@/components/ui/Timestamp";
 import { listEngineRuns, getEngineRun } from "@/lib/api";
 import type { EngineRunDetail, EngineRunSummary } from "@/lib/api";
+import { observeRead } from "@/lib/observeRead";
 
 export interface EngineRunsRouteSearch {
   kind?: string;
@@ -312,24 +313,11 @@ function EngineRunDetailModal({ runId, onClose }: { runId: string; onClose: () =
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    let alive = true;
     /* eslint-disable react-hooks/set-state-in-effect -- synchronous resets clear stale state before the async fetch resolves */
     setLoading(true);
     setError(false);
     /* eslint-enable react-hooks/set-state-in-effect */
-    getEngineRun(runId)
-      .then((d) => {
-        if (alive) setRun(d);
-      })
-      .catch(() => {
-        if (alive) setError(true);
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
+    return observeRead(getEngineRun(runId), setRun, () => setError(true), setLoading);
   }, [runId]);
 
   const revealSpec = () => {

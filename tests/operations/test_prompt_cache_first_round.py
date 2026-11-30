@@ -48,10 +48,7 @@ def _note(branch, first_index):
 
 
 def _compile(branch, prompt, *, places=True, ins=None):
-    view = {}
-    ins, kw = _prepare_run_kwargs(
-        branch, prompt, ChatParam(), ins=ins, imodel=_Model(places), cache_view=view
-    )
+    ins, kw, view = _prepare_run_kwargs(branch, prompt, ChatParam(), ins=ins, imodel=_Model(places))
     return ins, kw["messages"], view
 
 
@@ -123,7 +120,7 @@ async def test_without_the_placement_results_still_merge_into_the_next_instructi
     rendered = str(messages[2]["content"])
     assert "EVIDENCE" in rendered and "the next step" in rendered
     assert "ToolResults" not in rendered
-    assert view == {}
+    assert view is None
 
 
 def test_an_answer_and_the_note_after_it_are_two_blocks_of_one_assistant_message():
@@ -373,10 +370,7 @@ async def test_protected_results_keep_the_bound_they_were_decided_under():
     branch = Branch(chat_model=model, parse_model=model)
     try:
         await _round_one(branch, output="head " * 250 + "MIDDLE" + " tail" * 4000)
-        view = {}
-        _ins, kw = _prepare_run_kwargs(
-            branch, "the next step", ChatParam(), imodel=model, cache_view=view
-        )
+        _ins, kw, view = _prepare_run_kwargs(branch, "the next step", ChatParam(), imodel=model)
         decided = kw["messages"][2]["content"][0]
         cache.decide_protection(
             branch.metadata,
@@ -390,8 +384,33 @@ async def test_protected_results_keep_the_bound_they_were_decided_under():
         assert "MIDDLE" not in decided["text"]
 
         model.tool_result_max_chars = 100_000
-        _ins, kw = _prepare_run_kwargs(branch, "the next step", ChatParam(), imodel=model)
+        _ins, kw, _ = _prepare_run_kwargs(branch, "the next step", ChatParam(), imodel=model)
 
         assert kw["messages"][2]["content"][0] == decided
     finally:
         await branch.mdls.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_compile_returns_its_own_placement_view_and_can_skip_collecting_it(monkeypatch):
+    from lionagi.operations.chat import _prepare
+
+    branch = Branch()
+    await _round_one(branch)
+    placed = _Model(True)
+    ins, request, view = _prepare_run_kwargs(branch, "next", ChatParam(), imodel=placed)
+    assert view == {"round": _ids(branch), "round_end": (2, 0)}
+    view.clear()
+    _, repeat, another = _prepare_run_kwargs(branch, "next", ChatParam(), ins=ins, imodel=placed)
+    assert repeat == request and another["round_end"] == (2, 0)
+
+    def unexpected(*args):
+        pytest.fail("compilation visited cache anchors without a consumer")
+
+    monkeypatch.setattr(_prepare, "_round_ids", unexpected)
+    _, sized, sizing_view = _prepare_run_kwargs(
+        branch, "next", ChatParam(), imodel=placed, include_cache_view=False
+    )
+    assert sized == request and sizing_view is None
+    _, _, disabled = _prepare_run_kwargs(branch, "next", ChatParam(), imodel=_Model(False))
+    assert disabled is None

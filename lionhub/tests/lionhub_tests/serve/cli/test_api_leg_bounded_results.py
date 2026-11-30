@@ -137,7 +137,7 @@ def _compiled(branch):
         for uid in reversed(list(branch.progression))
         if isinstance(branch.msgs.messages[uid], Instruction)
     )
-    _ins, request = _prepare_run_kwargs(
+    _ins, request, _ = _prepare_run_kwargs(
         branch, None, ChatParam.from_branch(branch), ins=latest, imodel=branch.chat_model
     )
     return branch.chat_model.endpoint.create_payload(request=request)[0]
