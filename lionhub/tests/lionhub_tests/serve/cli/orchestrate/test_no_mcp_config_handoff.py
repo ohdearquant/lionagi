@@ -162,6 +162,7 @@ async def test_orchestrator_profile_disables_mcp_and_records_source(
     )
     args = await _codex_cli_args(env.orc_branch.chat_model)
 
+    assert env.mcp_disabled_by_profile is True
     assert env.mcp_servers == {}
     assert "--ignore-user-config" in args
     assert not any("example" in arg or "hidden" in arg for arg in args)

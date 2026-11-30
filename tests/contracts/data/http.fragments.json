@@ -107,5 +107,89 @@
       }
     },
     "422": "@fixture/validation-error-response"
+  },
+  "dispatch-field-current-reason": {
+    "anyOf": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "null"
+      }
+    ],
+    "title": "Current Reason"
+  },
+  "dispatch-field-dedup-key": {
+    "anyOf": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "null"
+      }
+    ],
+    "title": "Dedup Key"
+  },
+  "dispatch-field-schedule-run-id": {
+    "anyOf": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "null"
+      }
+    ],
+    "title": "Schedule Run Id"
+  },
+  "dispatch-field-last-error": {
+    "anyOf": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "null"
+      }
+    ],
+    "title": "Last Error"
+  },
+  "dispatch-field-updated-at": {
+    "anyOf": [
+      {
+        "type": "number"
+      },
+      {
+        "type": "null"
+      }
+    ],
+    "title": "Updated At"
+  },
+  "dispatch-list-responses": {
+    "200": {
+      "description": "Successful Response",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/DispatchList"
+          }
+        }
+      }
+    },
+    "422": "@fixture/validation-error-response"
+  },
+  "dispatch-detail-responses": {
+    "200": {
+      "description": "Successful Response",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/DispatchDetail"
+          }
+        }
+      }
+    },
+    "404": {
+      "description": "Dispatch not found"
+    },
+    "422": "@fixture/validation-error-response"
   }
 }

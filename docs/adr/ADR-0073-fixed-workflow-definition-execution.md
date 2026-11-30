@@ -188,7 +188,8 @@ refusals and its behaviour exactly.
 
 - The storage validator, `_validate_spec` in
   `apps/studio/backend/src/lionagi_studio/services/workflow_defs.py`, refuses any `version` other
-  than 1, so no version 2 spec saves until A2 is built. It admits the kinds in `_VALID_NODE_KINDS`
+  than 1, so no version 2 spec saves until Amendment 1's
+  [A2](#a2--declared-inputs-and-outputs-spec-version-2) is built. It admits the kinds in `_VALID_NODE_KINDS`
   (`input`, `chat`, `parse`, `fanout`, `engine`). It refuses every other kind at save, `agent` and
   `gate` included, naming the node and listing the valid kinds. Its config check covers chat nodes
   only.
