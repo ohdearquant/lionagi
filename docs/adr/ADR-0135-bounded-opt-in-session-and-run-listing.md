@@ -832,10 +832,12 @@ large store with these indexes. There are two implementation choices for the own
 - **Recommended narrow first delivery, only if explicitly approved:** admit scopes whose
   *entire indexed candidate population* fits the budget below. For a named project seek
   its exact non-NULL project entry. For All or Unassigned use an unfiltered primary-key
-  traversal within the authorized store. Choose one basis up front. Stop at the first
-  excess candidate **before** testing time, NULL project, visibility or other residuals.
-  Only after exhausting the basis within budget may the report apply the creation window
-  and compute exact figures. A named project of 4,096 historical rows may qualify in a
+  traversal within the authorized store. Choose one basis up front and run the bounded
+  count in A3 before traversing candidate facts or testing time, NULL project, visibility
+  or other residuals. An admitted response names its basis and exact candidate count.
+  A named project reports its whole-project basis. All and Unassigned report their
+  whole-store basis before residual filtering. Only an admitted basis can supply
+  the creation cohort and its exact figures. A named project of 4,096 historical rows may qualify in a
   million-Session store. All/Unassigned on such a store must refuse even if this hour
   contains zero Sessions. A shorter period cannot cure this row-budget refusal. Let the
   operator select a smaller named project. If the selected basis cannot be enforced,
@@ -854,14 +856,20 @@ large store with these indexes. There are two implementation choices for the own
    on SQLite and read-only repeatable read on PostgreSQL. A known-absent store yields
    the empty cohort without creation. An inaccessible, incompatible or indeterminate
    store yields unavailable. The endpoint never applies DDL or mutates state.
-2. Across the chosen basis allow **4,096 candidate Sessions plus one lookahead**.
-   An index name alone is insufficient. Verify a direct range/equality seek or the
-   expressly approved unfiltered PK stream with a limit *at its input*. Reject plans
-   that collect an unbounded bitmap, sort/group a whole relation or discard arbitrarily
-   many rows before the limit. No OFFSET, pagination drain or separate COUNT. Select
-   only bounded scalars for admission. When re-reading facts, use only those same
-   admitted identities in bounded batches. Charge repeated work and all helper
-   statements in the qualification; a second unlimited listing is forbidden.
+2. Set the fixed implementation constant `ANALYTICS_MAX_CANDIDATE_SESSIONS` to
+   **4,096**. Callers have no override. In the A2 exception, first count a key-only
+   input limited to this constant plus one, at most 4,097 candidates. The count is
+   one scalar in the shared snapshot and precedes candidate fact traversal. A
+   4,097 result refuses immediately and names the basis, reason and 4,096 cap even
+   when the selected interval is empty. An admitted response carries the exact
+   bounded basis count alongside the scope and interval.
+   Verify a direct range/equality seek or the expressly approved unfiltered PK
+   stream with the limit *at its input*. Reject plans that collect an unbounded
+   bitmap, sort or group a whole relation, or discard arbitrarily many rows before
+   the limit. Full counts, OFFSET and pagination drains are forbidden.
+   Load only the admitted candidate population within the same snapshot and
+   enforce the same cap when reading facts. Charge the bounded count and every
+   subsequent statement in the native qualification.
 3. Impose an **8 MiB combined uncompressed input and response budget**. Reserve space
    for identifiers, text/JSON, fixed scalar fields, response encoding and overhead.
    Screen sizes before fetching, parsing or converting variable-width fields, including
@@ -911,7 +919,9 @@ hardware/storage and the explicit A2 disposition. Independent observations are r
   and a large named project, even with an empty requested hour. Under deferral, prove
   the missing-path refusal before Session traversal. Also seed small complete stores
   to test row/byte budget minus one, at the boundary and plus one, including the cost
-  of a single oversized value. Test missing indexes, unreadable stores, cancellation,
+  of a single oversized value. Verify that the exception's key-only count stops at
+  4,097 before any fact read and that admitted reports label the whole-project or
+  whole-store basis with its count. Test missing indexes, unreadable stores, cancellation,
   contention, stale UI requests and absence of hidden facet calls or lazy DDL.
 - Capture SQLite plans, candidate/PK visits and VM steps; PostgreSQL actual rows,
   loops, filtered rows, heap fetches and buffers. Measure every statement plus fetched,
