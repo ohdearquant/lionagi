@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 import re
 import sqlite3
 import time
 from itertools import accumulate
+from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException, Query
@@ -17,6 +19,8 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import IntegrityError as SAIntegrityError
 
 import lionhub.orchestration.engine_definitions as _engine_registry
+from lionagi._paths import LIONAGI_HOME
+from lionagi.libs.path_safety import contain_relative_path
 from lionagi.ln import short_id
 from lionhub.orchestration.schedule.validation import (
     _svc_validate_action_model,
@@ -45,6 +49,12 @@ class NameConflictError(Exception):
 
 
 _PRESET_BUDGET_BOUNDS = (1, 100)
+
+_ENGINE_EXPORT_ROOT = Path(
+    os.environ.get(
+        "LIONAGI_STUDIO_ENGINE_EXPORT_ROOT", (LIONAGI_HOME / "engine-exports").absolute()
+    )
+)
 
 # Safe shell-token pattern: no leading '-', no shell metacharacters.
 _SAFE_TOKEN_RE = re.compile(r"^[a-zA-Z0-9_./:@\-\+= ]+$")
@@ -75,6 +85,22 @@ def _missing_preset_options(definitions: dict, options: dict) -> list[str]:
     ]
 
 
+def _resolve_engine_export_dir(value: str) -> str:
+    """Resolve an export option inside the daemon's configured output directory."""
+    try:
+        root = _ENGINE_EXPORT_ROOT.expanduser()
+        if not root.is_absolute():
+            raise ValueError("the configured root must be absolute")
+        target = contain_relative_path(value, root, "options.export_dir")
+        if target.exists() and not target.is_dir():
+            raise ValueError("the export destination is not a directory")
+        return str(target)
+    except (ValueError, OSError, RuntimeError):
+        raise ValueError(
+            "options.export_dir must name a directory inside the Studio export root"
+        ) from None
+
+
 def _validate_preset_options(kind: str, options: Any) -> None:
     """Check submitted or compiled options against the registered kind's descriptor."""
     if not isinstance(options, dict):
@@ -90,6 +116,8 @@ def _validate_preset_options(kind: str, options: Any) -> None:
     for key, val in options.items():
         if error := _option_value_error(key, val):
             raise ValueError(error)
+        if key == "export_dir":
+            _resolve_engine_export_dir(val)
     if missing := _missing_preset_options(definitions, options):
         raise ValueError(f"the {kind!r} engine kind requires a non-blank options.{missing[0]}")
 
