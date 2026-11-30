@@ -952,8 +952,9 @@ signature before implementation. Existing launches continue to use their current
    when the orchestration path already enforces it. A suggested roster or a list of available
    profiles cannot establish which roles will run. If a required observation for a known leg
    is missing or disagrees with its requirement, record which leg and server failed and refuse
-   before calling the planner. A written graph already supplies its assignments and skips paid
-   planning.
+   before calling the planner. The planner and each known leg start and attest before the
+   planner's first model call, so refusal there costs no model call. A written graph already
+   supplies its assignments and skips paid planning.
 2. For an assignment first selected by the planner or at a later reactive spawn, check that
    particular leg before its first model call and, in governed execution, before its
    `OPERATION_STARTED` append. A required failure denies that leg and is visible in parent
@@ -963,7 +964,9 @@ signature before implementation. Existing launches continue to use their current
 
 **Who can attest.** The D6 spawning adapter produces the D8 `CapabilityReport` from the same
 child leg and receiving server connection that the check covers. The child keeps that report,
-keyed by its minted actor, with the server and leg it describes. Parent `job.status` aggregates
+keyed by its minted actor, with the server and leg it describes. The adapter writes the report;
+the leg's model and the tools it runs cannot write or edit it, and a report from any other
+writer reads as unavailable. Parent `job.status` aggregates
 the child reports and retains each denial or degradation reason. It cannot substitute its own
 probe, another child's result, a declared server list, or an actor string written to a launch
 configuration. The same actor can be minted for multiple runs, so the report must stay with the
@@ -971,8 +974,8 @@ particular child that produced it. The child attests after its process starts an
 first model call, because the actor, route and counts it reports exist only once its server
 connection is open. D8's refusal before spawn still applies to every control the adapter can
 judge from the compiled plan. For these observations, which cannot be made before spawn, the
-refusal point is the child's first model call instead, and a child that has not attested makes
-none.
+refusal point is instead the child's first model call and, in governed execution, its
+`OPERATION_STARTED` append. A child that has not attested makes neither.
 
 For each server the report distinguishes the requested actor or explicit anonymous intent from
 the actor actually observed. An anonymous fallback cannot supply the caller's intent. The report
