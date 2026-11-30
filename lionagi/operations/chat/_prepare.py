@@ -328,7 +328,8 @@ def _system_head(entries, current, ins, guidance):
     updated = head.with_updates(guidance=guidance(head))
     if not entries:
         return updated
-    entries[0].content = updated
+    first = entries[0]
+    first.content = updated
     return current
 
 
