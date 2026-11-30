@@ -287,6 +287,8 @@ artifacts = [
     "lionagi/py.typed",
     "lionhub/src/lionhub/py.typed",
     "lionhub/src/lionhub/agent/casts/packs/*.yaml",
+    "lionhub/src/lionhub/providers/*/models.yaml",
+    "lionagi/service/connections/openai_models.yaml",
     "apps/studio/backend/src/lionagi_studio/py.typed",
     "apps/studio/backend/src/lionagi_studio/compatibility.json",
 ]
