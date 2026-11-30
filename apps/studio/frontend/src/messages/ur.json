@@ -704,6 +704,7 @@
       "summary": "⁨{running}⁩ چل رہے · ⁨{attention}⁩ توجہ طلب"
     },
     "attention": {
+      "incomplete": "توجہ طلب اشیا کا ڈیٹا نامکمل ہے۔",
       "title": "توجہ درکار ہے",
       "viewAll": "سب دیکھیں →",
       "open": "کھولیں →",

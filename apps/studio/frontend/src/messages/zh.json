@@ -859,6 +859,7 @@
       "summary": "{running} 个运行中 · {attention} 个需关注"
     },
     "attention": {
+      "incomplete": "需要关注的项目数据不完整。",
       "title": "需要关注",
       "viewAll": "查看全部 →",
       "open": "打开 →",

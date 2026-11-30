@@ -703,6 +703,7 @@
       "summary": "{running, plural, one {#টি রানিং} other {#টি রানিং}} · {attention, plural, one {#টির মনোযোগ দরকার} other {#টির মনোযোগ দরকার}}"
     },
     "attention": {
+      "incomplete": "মনোযোগ প্রয়োজন এমন আইটেমের তথ্য অসম্পূর্ণ।",
       "title": "মনোযোগ দরকার",
       "viewAll": "সব দেখুন →",
       "open": "খুলুন →",

@@ -53,8 +53,13 @@ export default function MissionControl() {
             <p className="mt-0.5 font-data tabular-nums text-[length:var(--t-xs)] text-content-muted">
               {t("page.summary", {
                 running: runningCount,
-                attention: attentionCount,
+                attention: attentionCount ?? "—",
               })}
+            </p>
+          )}
+          {!isInitialLoad && attentionCount === null && (
+            <p role="status" className="text-xs text-content-muted">
+              {t("attention.incomplete")}
             </p>
           )}
         </div>

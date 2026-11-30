@@ -400,7 +400,7 @@ def _play_needs_attention(status: Any, meta: dict[str, Any], verdict: dict[str, 
     return meta.get("attention_opt_in") is True
 
 
-async def list_gated_plays() -> list[dict[str, Any]]:
+async def list_gated_plays(*, limit: int | None = None) -> list[dict[str, Any]]:
     """Every play, across every show, currently waiting on a real human
     decision at its gate — read live (disk status winning over any DB row
     for the same play), the same merge ``get_show()`` performs.
@@ -437,38 +437,26 @@ async def list_gated_plays() -> list[dict[str, Any]]:
         for play in show.get("plays", []):
             meta = play.get("meta") or {}
             verdict = play.get("verdict") or {}
-            if play.get("live_state") == "unavailable":
-                out.append(
-                    {
-                        "id": f"play:{topic}:{play['name']}",
-                        "topic": topic,
-                        "play_name": play["name"],
-                        "status": None,
-                        "started_at": meta.get("started_at"),
-                        "updated_at": play.get("updated_at"),
-                        "feedback": verdict.get("feedback"),
-                        "session_id": play.get("session_id"),
-                        "live_state": "unavailable",
-                        "live_error": play.get("live_error"),
-                    }
-                )
+            unavailable = play.get("live_state") == "unavailable"
+            status = None if unavailable else meta.get("status")
+            if not unavailable and not _play_needs_attention(status, meta, verdict):
                 continue
-            status = meta.get("status")
-            if not _play_needs_attention(status, meta, verdict):
-                continue
-            out.append(
-                {
-                    "id": f"play:{topic}:{play['name']}",
-                    "topic": topic,
-                    "play_name": play["name"],
-                    "status": status,
-                    "started_at": meta.get("started_at"),
-                    "updated_at": play.get("updated_at"),
-                    "feedback": verdict.get("feedback"),
-                    "session_id": play.get("session_id"),
-                    "live_state": "ok",
-                }
-            )
+            if limit is not None and len(out) >= limit:
+                return out
+            row = {
+                "id": f"play:{topic}:{play['name']}",
+                "topic": topic,
+                "play_name": play["name"],
+                "status": status,
+                "started_at": meta.get("started_at"),
+                "updated_at": play.get("updated_at"),
+                "feedback": verdict.get("feedback"),
+                "session_id": play.get("session_id"),
+                "live_state": "unavailable" if unavailable else "ok",
+            }
+            if unavailable:
+                row["live_error"] = play.get("live_error")
+            out.append(row)
     return out
 
 

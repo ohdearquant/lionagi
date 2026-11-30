@@ -745,6 +745,7 @@
       "summary": "{running}개 실행 중 · {attention}개 주의 필요"
     },
     "attention": {
+      "incomplete": "주의가 필요한 항목의 데이터가 불완전합니다.",
       "title": "주의 필요",
       "viewAll": "모두 보기 →",
       "open": "열기 →",

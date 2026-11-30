@@ -704,6 +704,7 @@
       "summary": "{running} çalışıyor · {attention} dikkat gerektiriyor"
     },
     "attention": {
+      "incomplete": "İlgilenilmesi gereken öğelerin verileri eksik.",
       "title": "dikkat gerekiyor",
       "viewAll": "tümünü gör →",
       "open": "aç →",

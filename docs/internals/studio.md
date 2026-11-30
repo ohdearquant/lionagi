@@ -1086,11 +1086,9 @@ in that zone), and the next plan reports `UNCHANGED`.
 
 ## apps/studio/backend/src/lionagi_studio/services/attention.py
 
-Durable discharge lifecycle for Studio's needs-attention queue. The queue
-itself stays client-derived (`boardReducer.buildAttentionItems`); this
-module only persists what an operator decided about one derived item —
-acknowledged / resolved / expected / snoozed — keyed by the item id the
-reducer already builds (`run:<id>` | `inv:<id>` | `sched:<id>`). It never
+Durable discharge lifecycle for Studio's needs-attention queue. This module
+persists the operator's decision to acknowledge, resolve, expect or snooze an
+item. It uses the same stable item identifier as the read projection. It never
 writes to a run, invocation, or schedule's own status, which stays the
 honest record of what actually happened. Every write also appends to an
 append-only history ledger so a discharged item can explain who discharged
@@ -1108,6 +1106,24 @@ resurrection, not to arbitrate between concurrent edits to a row that's
 still there to retry against. Guarding active-row updates too would break
 the idempotent-retry promise — an operator's own retried PUT looks, from the
 server's point of view, exactly like a stale revision against an active row.
+
+## Attention projection
+
+`GET /api/attention/` serves the ordered active and discharged items to both
+Mission Control and the Attention page. The browser requests `include_board=true`
+to use the same sample for its running and recent-work sections. The daemon
+samples sources independently and reports `fresh`, `stale`, or `never_loaded`
+per source with its sampling time. A failed runs or invocation read fails the
+whole request. Optional read failures keep the last sample in this process,
+and an optional source that has never loaded leaves the attention count unknown.
+A stale disposition ends at its recorded deadline according to the response
+clock. Schedules, gated plays and dispositions identify when the sample was
+truncated.
+
+If an older daemon returns 404 for this route, the browser uses its existing
+queue projection and reads. A missing required source on a daemon that serves
+the route returns 424 and stays a board error. The fallback stays until support
+ends for daemons that lack the route.
 
 ## apps/studio/backend/src/lionagi_studio/services/leo.py
 

@@ -687,6 +687,7 @@
       "summary": "{running, plural, other {# berjalan}} · {attention, plural, other {# perlu perhatian}}"
     },
     "attention": {
+      "incomplete": "Data untuk item yang perlu diperhatikan belum lengkap.",
       "title": "Perlu perhatian",
       "viewAll": "Lihat semua →",
       "open": "Buka →",

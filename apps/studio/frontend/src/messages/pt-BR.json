@@ -715,6 +715,7 @@
       "summary": "{running, plural, one {# em execução} other {# em execução}} · {attention, plural, one {# precisa de atenção} other {# precisam de atenção}}"
     },
     "attention": {
+      "incomplete": "Os dados dos itens que precisam de atenção estão incompletos.",
       "title": "Precisa de atenção",
       "viewAll": "Ver todos →",
       "open": "Abrir →",

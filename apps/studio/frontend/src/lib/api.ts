@@ -2733,6 +2733,44 @@ export interface AttentionDispositionHistoryEntry {
   created_at: number;
 }
 
+export interface AttentionReadItem {
+  id: string;
+  kind: "run" | "invocation" | "schedule" | "play";
+  name: string;
+  reason: "streak" | "failed" | "stale" | "stuck" | "gated";
+  started_at: number | string | null;
+  href: string;
+  status: string | null;
+  streak_count?: number;
+  reason_summary?: string;
+  disposition?: AttentionDisposition;
+  session_id?: string | null;
+}
+
+export interface AttentionBoardSample {
+  now: number;
+  sources: Record<
+    "runs" | "invocations" | "schedules" | "gated_plays" | "dispositions",
+    {
+      state: "fresh" | "stale" | "never_loaded";
+      sampled_at: number | null;
+      error_class: "timeout" | "unavailable" | "read_failed" | null;
+      truncated: boolean;
+    }
+  >;
+  active: AttentionReadItem[];
+  discharged: AttentionReadItem[];
+  unacknowledged_count: number | null;
+  system_empty: boolean;
+  runs: RunSummary[];
+  invocations: InvocationSummary[];
+}
+
+/** Read both Mission Control and Attention from the same server-owned projection. */
+export function readAttentionBoard(): Promise<AttentionBoardSample> {
+  return fetchJson<AttentionBoardSample>("/api/attention/?include_board=true");
+}
+
 /** Batch-read current, non-lapsed dispositions keyed by item_id. */
 export async function listAttentionDispositions(): Promise<Record<string, AttentionDisposition>> {
   const res = await fetchJson<{ dispositions: Record<string, AttentionDisposition> }>(

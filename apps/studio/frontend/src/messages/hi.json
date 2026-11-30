@@ -716,6 +716,7 @@
       "summary": "{running, plural, one {# चल रहा} other {# चल रहे}} · {attention, plural, one {# को ध्यान चाहिए} other {# को ध्यान चाहिए}}"
     },
     "attention": {
+      "incomplete": "ध्यान देने वाले आइटमों की जानकारी अधूरी है।",
       "title": "ध्यान चाहिए",
       "viewAll": "सभी देखें →",
       "open": "खोलें →",

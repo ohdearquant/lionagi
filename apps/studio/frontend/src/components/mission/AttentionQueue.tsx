@@ -45,7 +45,7 @@ interface Props {
    * from the same computation — they used to disagree, because the heading
    * counted every active item while the summary counted only unanswered ones,
    * and the two sat a line apart under labels that both said "attention". */
-  unacknowledgedCount: number;
+  unacknowledgedCount: number | null;
   nowSec: number;
   dataState: "loading" | "live" | "stale" | "error";
 }
@@ -95,11 +95,11 @@ const SNOOZE_DURATIONS: { seconds: number; labelKey: string }[] = [
   { seconds: 24 * 3600, labelKey: "24h" },
 ];
 
-function elapsedLabel(startedAt: number | null, nowSec: number): string {
+function elapsedLabel(startedAt: number | string | null, nowSec: number): string {
   if (startedAt == null) return "—";
   // Timestamps are float epochs — floor so sub-minute ages never render
   // fractional seconds.
-  const s = Math.max(0, Math.floor(nowSec - startedAt));
+  const s = Math.max(0, Math.floor(nowSec - Number(startedAt)));
   return formatElapsed(s, { showSeconds: false });
 }
 
@@ -134,7 +134,7 @@ export default function AttentionQueue({
                 color: "var(--accent)",
               }}
             >
-              {unacknowledgedCount}
+              {unacknowledgedCount ?? "—"}
             </span>
           }
         >

@@ -751,6 +751,7 @@
       "summary": "{running, plural, other {# 件実行中}} · {attention, plural, other {# 件要対応}}"
     },
     "attention": {
+      "incomplete": "対応が必要な項目のデータは一部取得できていません。",
       "title": "要対応",
       "viewAll": "すべて表示 →",
       "open": "開く →",

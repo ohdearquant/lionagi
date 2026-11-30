@@ -1,5 +1,5 @@
 {
-  "count": 154,
+  "count": 155,
   "routes": [
     {
       "ordinal": 0,
@@ -5876,6 +5876,43 @@
         "module": "lionhub.serve.daemon.services.dispatch",
         "qualname": "get_dispatch"
       }
+    },
+    {
+      "ordinal": 154,
+      "path": "/api/attention/",
+      "methods": [
+        "GET"
+      ],
+      "name": "read_attention_board",
+      "response_model": "lionagi_studio.services.attention_board.AttentionBoard",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttentionBoard"
+              }
+            }
+          }
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": null,
+      "tags": [
+        "attention"
+      ],
+      "summary": null,
+      "description": "Project the same attention rows for tools and both browser views.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionagi_studio.services.attention_board",
+        "qualname": "read_attention_board"
+      }
     }
   ],
   "openapi": {
@@ -11250,9 +11287,43 @@
             "422": "@fixture/validation-error-response"
           }
         }
+      },
+      "/api/attention/": {
+        "get": {
+          "tags": [
+            "attention"
+          ],
+          "summary": "Read Attention Board",
+          "description": "Project the same attention rows for tools and both browser views.",
+          "parameters": [
+            {
+              "name": "include_board",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "boolean",
+                "default": false,
+                "title": "Include Board"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/AttentionBoard"
+                  }
+                }
+              }
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        }
       }
     },
-    "path_count": 120,
+    "path_count": 121,
     "schemas": {
       "AcknowledgeEffectRequest": {
         "properties": {
@@ -13743,8 +13814,239 @@
           "metadata"
         ],
         "title": "DispatchTransition"
+      },
+      "AttentionBoard": {
+        "properties": {
+          "now": {
+            "type": "number",
+            "title": "Now"
+          },
+          "sources": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AttentionSource"
+            },
+            "type": "object",
+            "title": "Sources"
+          },
+          "active": {
+            "items": {
+              "$ref": "#/components/schemas/AttentionItem"
+            },
+            "type": "array",
+            "title": "Active"
+          },
+          "discharged": {
+            "items": {
+              "$ref": "#/components/schemas/AttentionItem"
+            },
+            "type": "array",
+            "title": "Discharged"
+          },
+          "unacknowledged_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unacknowledged Count"
+          },
+          "system_empty": {
+            "type": "boolean",
+            "title": "System Empty"
+          },
+          "runs": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runs"
+          },
+          "invocations": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invocations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "now",
+          "sources",
+          "active",
+          "discharged",
+          "unacknowledged_count",
+          "system_empty"
+        ],
+        "title": "AttentionBoard"
+      },
+      "AttentionItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "play",
+              "schedule",
+              "run",
+              "invocation"
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "streak",
+              "gated",
+              "stuck",
+              "failed",
+              "stale"
+            ],
+            "title": "Reason"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "href": {
+            "type": "string",
+            "title": "Href"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "streak_count": {
+            "type": "integer",
+            "title": "Streak Count"
+          },
+          "reason_summary": {
+            "type": "string",
+            "title": "Reason Summary"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "disposition": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Disposition"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "reason",
+          "started_at",
+          "href",
+          "status"
+        ],
+        "title": "AttentionItem"
+      },
+      "AttentionSource": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "fresh",
+              "stale",
+              "never_loaded"
+            ],
+            "title": "State"
+          },
+          "sampled_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampled At"
+          },
+          "error_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "timeout",
+                  "unavailable",
+                  "read_failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Class"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "AttentionSource"
       }
     },
-    "schema_count": 41
+    "schema_count": 44
   }
 }

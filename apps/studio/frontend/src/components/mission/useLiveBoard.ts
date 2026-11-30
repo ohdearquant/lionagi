@@ -1,7 +1,7 @@
 /**
  * Data-source hook for Mission Control.
  *
- * Polls runs + invocations APIs every 3s. Drives a client-side watchdog:
+ * Polls the attention projection every 3s. Drives a client-side watchdog:
  * if the fetch loop is silent for >5s, state transitions to "stale".
  * The reducer is the single integration point — swapping the poll for an
  * SSE subscription only requires changing this file.
@@ -12,6 +12,8 @@
 
 import { useEffect, useReducer, useRef } from "react";
 import {
+  ApiError,
+  readAttentionBoard,
   listRuns,
   listInvocations,
   listSchedules,
@@ -19,11 +21,42 @@ import {
   listGatedPlays,
 } from "@/lib/api";
 import { boardReducer, initialBoardState } from "./boardReducer";
-import type { BoardState } from "./boardReducer";
+import type { BoardAction, BoardState } from "./boardReducer";
 
 const POLL_INTERVAL_MS = 3_000;
 const STALE_THRESHOLD_MS = 5_000;
 const STABLE_RESUMPTION_COUNT = 2;
+
+async function readBoard(): Promise<BoardAction> {
+  try {
+    return { type: "DATA_SAMPLE", sample: await readAttentionBoard() };
+  } catch (error) {
+    // Keep the browser projection until the supported daemons all expose this route.
+    if (!(error instanceof ApiError) || error.status !== 404) throw error;
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  // Schedules, dispositions, and gated plays each feed one part of the
+  // board only — a failed fetch must not take down the whole board, so
+  // all three degrade to null (keep last-known) rather than rejecting
+  // the poll.
+  const [runsResp, invsResp, schedulesResp, dispositionsResp, gatedPlaysResp] = await Promise.all([
+    listRuns({ per_page: 200 }),
+    listInvocations({ limit: 100 }),
+    listSchedules({ enabled: true }).catch(() => null),
+    listAttentionDispositions().catch(() => null),
+    listGatedPlays().catch(() => null),
+  ]);
+  return {
+    type: "DATA_OK",
+    runs: runsResp.runs,
+    invocations: invsResp.invocations,
+    schedules: schedulesResp?.schedules ?? null,
+    dispositions: dispositionsResp,
+    gatedPlays: gatedPlaysResp,
+    nowSec,
+  };
+}
 
 export function useLiveBoard(): BoardState {
   const [state, dispatch] = useReducer(boardReducer, undefined, initialBoardState);
@@ -89,19 +122,7 @@ export function useLiveBoard(): BoardState {
       if (inFlight) return;
       inFlight = true;
       try {
-        const nowSec = Math.floor(Date.now() / 1000);
-        // Schedules, dispositions, and gated plays each feed one part of the
-        // board only — a failed fetch must not take down the whole board, so
-        // all three degrade to null (keep last-known) rather than rejecting
-        // the poll.
-        const [runsResp, invsResp, schedulesResp, dispositionsResp, gatedPlaysResp] =
-          await Promise.all([
-            listRuns({ per_page: 200 }),
-            listInvocations({ limit: 100 }),
-            listSchedules({ enabled: true }).catch(() => null),
-            listAttentionDispositions().catch(() => null),
-            listGatedPlays().catch(() => null),
-          ]);
+        const action = await readBoard();
         if (!active) return;
 
         lastSuccessAt = Date.now();
@@ -115,15 +136,7 @@ export function useLiveBoard(): BoardState {
           // hysteresis holds back has not resumed it, so a silence after that
           // success is no new transition to report.
           staleDispatched = false;
-          dispatch({
-            type: "DATA_OK",
-            runs: runsResp.runs,
-            invocations: invsResp.invocations,
-            schedules: schedulesResp?.schedules ?? null,
-            dispositions: dispositionsResp,
-            gatedPlays: gatedPlaysResp,
-            nowSec,
-          });
+          dispatch(action);
         }
       } catch (err) {
         if (!active) return;

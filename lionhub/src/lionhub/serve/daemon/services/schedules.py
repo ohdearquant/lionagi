@@ -608,11 +608,14 @@ async def list_schedules(
     trigger_type: str | None = None,
     project: str | None = None,
     include_recent_runs: bool = False,
+    limit: int = 100,
 ) -> list[dict[str, Any]]:
     if state_db_known_absent():
         return []
     async with StateDB(readonly=read_only_open_supported()) as db:
-        rows = await db.list_schedules(enabled=enabled, trigger_type=trigger_type, project=project)
+        rows = await db.list_schedules(
+            enabled=enabled, trigger_type=trigger_type, project=project, limit=limit
+        )
         ids = [row["id"] for row in rows]
         used_by_id = await db.count_schedule_runs_batch(ids, chain_depth=0)
         streaks_by_id = await db.schedule_run_streaks(ids)

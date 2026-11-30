@@ -705,6 +705,7 @@
       "summary": "{running} đang chạy · {attention} cần chú ý"
     },
     "attention": {
+      "incomplete": "Dữ liệu về các mục cần chú ý chưa đầy đủ.",
       "title": "cần chú ý",
       "viewAll": "xem tất cả →",
       "open": "mở →",
