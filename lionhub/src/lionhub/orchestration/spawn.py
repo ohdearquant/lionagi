@@ -30,6 +30,7 @@ from lionagi.service.providers import (
     normalize_effort,
 )
 from lionhub.orchestration._plugin_files import _resolve_plugin_file, _warn_if_shadowing_plugin_file
+from lionhub.orchestration._profile_mcp import MCP_NONE
 from lionhub.orchestration.frontmatter import _strip_frontmatter_prefix
 from lionhub.orchestration.frontmatter import parse_frontmatter as _parse_frontmatter
 from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, WORKLOADS
@@ -1494,12 +1495,15 @@ def _parse_profile_account(name: str, frontmatter: dict) -> tuple[str | None, st
     return account, codex_home
 
 
+_MCP_KEY = "mcp"
+
+
 def _parse_profile_mcp(name: str, frontmatter: dict) -> str | None:
     """Read the profile MCP policy without silently ignoring an invalid declaration."""
-    if "mcp" not in frontmatter:
+    if _MCP_KEY not in frontmatter:
         return None
-    raw = frontmatter["mcp"]
-    if isinstance(raw, str) and raw == "none":
+    raw = frontmatter[_MCP_KEY]
+    if isinstance(raw, str) and raw == MCP_NONE:
         return raw
     raise ConfigurationError(f"agent profile {name!r}: mcp must be 'none'")
 
@@ -1530,8 +1534,8 @@ def _parse_profile_scratch(name: str, frontmatter: dict) -> str | None:
 _MAX_FRONTMATTER_DEPTH = 64
 
 
-def _node_depth(root: Any) -> int:
-    """The deepest nesting of mapping and sequence nodes under *root*, as written.
+def _frontmatter_structure(root: Any) -> tuple[int, bool]:
+    """The written collection depth and whether any mapping has an MCP key.
 
     Depth is read from where each node is written, by how many other collections' text
     encloses its own, never from the edges between nodes: an alias edge can reach a deeply
@@ -1541,6 +1545,7 @@ def _node_depth(root: Any) -> int:
     import yaml
 
     spans: list[tuple[int, int]] = []
+    has_mcp_key = False
     pending = [root]
     seen: set[int] = set()
     while pending:
@@ -1550,7 +1555,10 @@ def _node_depth(root: Any) -> int:
         seen.add(id(node))
         spans.append((node.start_mark.index, node.end_mark.index))
         if isinstance(node, yaml.MappingNode):
-            pending.extend(child for pair in node.value for child in pair)
+            for key, value in node.value:
+                if _is_mcp_node_key(key):
+                    has_mcp_key = True
+                pending.extend((key, value))
         else:
             pending.extend(node.value)
     # Enclosing spans come first: by start, and the longer of two that start together.
@@ -1562,7 +1570,7 @@ def _node_depth(root: Any) -> int:
             open_ends.pop()
         open_ends.append(end)
         deepest = max(deepest, len(open_ends))
-    return deepest
+    return deepest, has_mcp_key
 
 
 def _token_depth(tokens: list[Any]) -> int:
@@ -1604,8 +1612,111 @@ def _malformed_opener_span(text: str) -> str | None:
     return text[3 : len(text) if second is None else second.start()]
 
 
-def _check_profile_mcp_frontmatter(name: str, text: str) -> None:
-    """Refuse an unreadable or ambiguous MCP declaration without changing other settings."""
+def _mentions_unread_profile_key(
+    block: str, key: str, *, unescaped: str | None = None, key_lines_only: bool = False
+) -> bool:
+    """Look for a setting in unreadable text with its existing recovery rules."""
+    from lionhub.orchestration.frontmatter import _with_unescaped_scalars
+
+    if key_lines_only:
+        # After prompt text only a declaration at the start of a line counts.
+        return (
+            re.search(
+                rf"""^[ \t]*["']?{re.escape(key)}["']?[ \t]*:""",
+                _with_unescaped_scalars(block),
+                re.M,
+            )
+            is not None
+        )
+    if key == _MCP_KEY:
+        # The MCP setting refuses any undecodable spelling, even in a value or comment.
+        return key in block.lower() or "\\" in block
+    return key in (unescaped if unescaped is not None else _with_unescaped_scalars(block))
+
+
+def _profile_tokens_have_key(block: str, key: str) -> bool:
+    import yaml
+
+    # An unclosed frontmatter block can itself be readable YAML. Preserve
+    # its existing key-token behavior, including anchors and aliases.
+    try:
+        tokens = list(yaml.scan(block, Loader=yaml.SafeLoader))
+    except yaml.YAMLError:
+        return False
+    if _token_depth(tokens) > _MAX_FRONTMATTER_DEPTH:
+        # Deeper than the bound reads as unreadable, at any recursion limit.
+        return _mentions_unread_profile_key(block, key)
+    anchors: dict[str, str] = {}
+    expecting_key = False
+    pending_anchor = None
+    for token in tokens:
+        if isinstance(token, yaml.AnchorToken):
+            pending_anchor = token.value
+        elif pending_anchor is not None and isinstance(token, yaml.ScalarToken):
+            anchors[pending_anchor] = token.value
+            pending_anchor = None
+        elif pending_anchor is not None and not isinstance(token, yaml.TagToken):
+            pending_anchor = None
+        if isinstance(token, yaml.KeyToken):
+            expecting_key = True
+        elif expecting_key and isinstance(token, yaml.ScalarToken):
+            expecting_key = False
+            if token.value == key:
+                return True
+        elif expecting_key and isinstance(token, yaml.AliasToken):
+            expecting_key = False
+            if anchors.get(token.value) == key:
+                return True
+        elif expecting_key and not isinstance(token, (yaml.TagToken, yaml.AnchorToken)):
+            expecting_key = False
+    return False
+
+
+def _is_mcp_node_key(key: Any) -> bool:
+    import yaml
+
+    return isinstance(key, yaml.ScalarNode) and key.value == _MCP_KEY
+
+
+def _mcp_declarations(root: Any) -> int:
+    """Count up to two declarations reaching the top mapping, including repeated aliases."""
+    import yaml
+
+    memo: dict[int, int] = {}
+    active: set[int] = set()
+
+    def count(node: Any) -> tuple[int, bool]:
+        if not isinstance(node, yaml.MappingNode):
+            return 0, True
+        identity = id(node)
+        if identity in active:
+            # This return depends on the current path. Never cache a count that uses it.
+            return 0, False
+        if identity in memo:
+            return memo[identity], True
+        active.add(identity)
+        total = 0
+        complete = True
+        for key, value in node.value:
+            if key.tag == "tag:yaml.org,2002:merge":
+                sources = value.value if isinstance(value, yaml.SequenceNode) else [value]
+                for source in sources:
+                    subtotal, independent = count(source)
+                    total += subtotal
+                    complete = complete and independent
+            elif _is_mcp_node_key(key):
+                total += 1
+        active.remove(identity)
+        total = min(2, total)
+        if complete:
+            memo[identity] = total
+        return total, complete
+
+    return count(root)[0]
+
+
+def _check_profile_mcp_frontmatter(name: str, text: str) -> tuple[dict, str, Any] | None:
+    """Validate the MCP declaration and return an already-read nonempty leading mapping."""
     if not text.startswith("---"):
         return
 
@@ -1613,56 +1724,16 @@ def _check_profile_mcp_frontmatter(name: str, text: str) -> None:
 
     from lionhub.orchestration.frontmatter import _FM_SPLIT, _load_frontmatter_yaml
 
-    def unreadable_yaml_has_sensitive_text(block: str) -> bool:
-        # In unreadable YAML, no fragment can be reliably identified as a key
-        # or value. Refuse either signal even in comments or scalar text.
-        return "mcp" in block.lower() or "\\" in block
-
-    def readable_yaml_has_mcp_key(block: str) -> bool:
-        # An unclosed frontmatter block can itself be readable YAML. Preserve
-        # its existing key-token behavior, including anchors and aliases.
-        try:
-            tokens = list(yaml.scan(block, Loader=yaml.SafeLoader))
-        except yaml.YAMLError:
-            return False
-        if _token_depth(tokens) > _MAX_FRONTMATTER_DEPTH:
-            # Deeper than the bound reads as unreadable, at any recursion limit.
-            return unreadable_yaml_has_sensitive_text(block)
-        anchors: dict[str, str] = {}
-        expecting_key = False
-        pending_anchor = None
-        for token in tokens:
-            if isinstance(token, yaml.AnchorToken):
-                pending_anchor = token.value
-            elif pending_anchor is not None and isinstance(token, yaml.ScalarToken):
-                anchors[pending_anchor] = token.value
-                pending_anchor = None
-            elif pending_anchor is not None and not isinstance(token, yaml.TagToken):
-                pending_anchor = None
-            if isinstance(token, yaml.KeyToken):
-                expecting_key = True
-            elif expecting_key and isinstance(token, yaml.ScalarToken):
-                expecting_key = False
-                if token.value == "mcp":
-                    return True
-            elif expecting_key and isinstance(token, yaml.AliasToken):
-                expecting_key = False
-                if anchors.get(token.value) == "mcp":
-                    return True
-            elif expecting_key and not isinstance(token, (yaml.TagToken, yaml.AnchorToken)):
-                expecting_key = False
-        return False
-
     malformed = _malformed_opener_span(text)
     parts = _FM_SPLIT.split(text.strip(), maxsplit=2)
     if malformed is not None or len(parts) < 3:
         block = text[3:] if malformed is None else malformed
-        try:
-            _load_frontmatter_yaml(block)
-        except (yaml.YAMLError, RecursionError):
-            sensitive = unreadable_yaml_has_sensitive_text(block)
-        else:
-            sensitive = readable_yaml_has_mcp_key(block)
+        reads, _ = _read_profile_settings(block)
+        sensitive = (
+            _profile_tokens_have_key(block, _MCP_KEY)
+            if reads
+            else _mentions_unread_profile_key(block, _MCP_KEY)
+        )
         if sensitive and malformed is not None:
             raise ConfigurationError(
                 f"agent profile {name!r}: frontmatter with mcp text or a backslash opens "
@@ -1678,9 +1749,10 @@ def _check_profile_mcp_frontmatter(name: str, text: str) -> None:
     try:
         # Check construction as well as syntax: an unsupported YAML tag can
         # otherwise make the ordinary frontmatter reader discard the block.
-        _load_frontmatter_yaml(block)
+        document = _load_frontmatter_yaml(block)
         root = yaml.compose(block, Loader=yaml.SafeLoader)
-        too_deep = _node_depth(root) > _MAX_FRONTMATTER_DEPTH
+        depth, has_mcp_key = _frontmatter_structure(root)
+        too_deep = depth > _MAX_FRONTMATTER_DEPTH
     except RecursionError:
         # The loaders recurse once per level, so the stack ran out either on a block nested
         # past what it allows or in a caller already deep in its own stack. The scanner does
@@ -1693,7 +1765,7 @@ def _check_profile_mcp_frontmatter(name: str, text: str) -> None:
             raise
         too_deep = True
     except yaml.YAMLError:
-        if unreadable_yaml_has_sensitive_text(block):
+        if _mentions_unread_profile_key(block, _MCP_KEY):
             raise ConfigurationError(
                 f"agent profile {name!r}: frontmatter could not be parsed (invalid YAML); "
                 "it mentions mcp or contains a backslash; fix the YAML to proceed"
@@ -1708,43 +1780,24 @@ def _check_profile_mcp_frontmatter(name: str, text: str) -> None:
             f"{_MAX_FRONTMATTER_DEPTH} levels; flatten its settings to proceed"
         )
 
-    def contains_mcp_key(node: Any) -> bool:
-        pending = [node]
-        seen: set[int] = set()
-        while pending:
-            current = pending.pop()
-            if id(current) in seen:
-                continue
-            seen.add(id(current))
-            if isinstance(current, yaml.MappingNode):
-                for key, value in current.value:
-                    if isinstance(key, yaml.ScalarNode) and key.value == "mcp":
-                        return True
-                    pending.extend((key, value))
-            elif isinstance(current, yaml.SequenceNode):
-                pending.extend(current.value)
-        return False
-
     # A profile frontmatter must be a mapping. Other YAML shapes are normally
     # ignored, but ignoring one that contains this policy could remove it.
-    if not isinstance(root, yaml.MappingNode) and contains_mcp_key(root):
+    if not isinstance(root, yaml.MappingNode) and has_mcp_key:
         raise ConfigurationError(f"agent profile {name!r}: mcp frontmatter is invalid or repeated")
 
-    def declarations(node: Any, path: frozenset[int]) -> int:
-        if not isinstance(node, yaml.MappingNode) or id(node) in path:
-            return 0
-        path = path | {id(node)}
-        total = 0
-        for key, value in node.value:
-            if key.tag == "tag:yaml.org,2002:merge":
-                sources = value.value if isinstance(value, yaml.SequenceNode) else [value]
-                total += sum(declarations(source, path) for source in sources)
-            elif isinstance(key, yaml.ScalarNode) and key.value == "mcp":
-                total += 1
-        return total
-
-    if declarations(root, frozenset()) > 1:
+    count = _mcp_declarations(root)
+    if count > 1:
         raise ConfigurationError(f"agent profile {name!r}: mcp frontmatter is invalid or repeated")
+    if not count and has_mcp_key:
+        from lionhub.orchestration.console import warn
+
+        warn(
+            f"agent profile {name!r}: nested mcp does not set the profile's MCP policy; "
+            "declare mcp at the top level"
+        )
+    if isinstance(document, dict) and document:
+        return document, parts[2].strip(), root
+    return None
 
 
 _CONTAIN_KEY = "contain_user_settings"
@@ -1788,7 +1841,7 @@ def _model_keys(block: str) -> set[str]:
     return {key for match in _MODEL_KEY_LINE.finditer(block) for key in match.groups() if key}
 
 
-def _contain_flag_values(block: str) -> list[Any]:
+def _contain_flag_values(block: str, *, root: Any = None) -> list[Any]:
     """The value each top-level ``contain_user_settings`` key of *block*, a frontmatter block
     that reads as YAML, gives the flag. Keys are found on the parsed nodes, so a quoted key, an
     indented block, ``? contain_user_settings`` and a merge key all count; an explicit key wins
@@ -1811,10 +1864,10 @@ def _contain_flag_values(block: str) -> list[Any]:
                 explicit.append(value)
         return explicit or merged
 
-    loader = yaml.SafeLoader(block)
+    loader = yaml.SafeLoader(block if root is None else "")
     try:
         values: list[Any] = []
-        for node in value_nodes(loader.get_single_node(), set()):
+        for node in value_nodes(loader.get_single_node() if root is None else root, set()):
             if (
                 isinstance(node, yaml.ScalarNode)
                 and node.tag == "tag:yaml.org,2002:bool"
@@ -2095,9 +2148,16 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             settings = dict.fromkeys((key for key in _CONTAINMENT_KEYS if key in document), True)
             light = document.get("workload") == "light"
         else:
-            block = _with_unescaped_scalars(block)
-            settings = dict.fromkeys((key for key in _CONTAINMENT_KEYS if key in block), True)
-            light = _LIGHT_WORKLOAD_LINE.search(block) is not None
+            unescaped = _with_unescaped_scalars(block)
+            settings = dict.fromkeys(
+                (
+                    key
+                    for key in _CONTAINMENT_KEYS
+                    if _mentions_unread_profile_key(block, key, unescaped=unescaped)
+                ),
+                True,
+            )
+            light = _LIGHT_WORKLOAD_LINE.search(unescaped) is not None
         if light:
             settings["workload"] = "light"
         return settings
@@ -2157,9 +2217,8 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             refuse_unread_tool_settings(block, key_lines_only=True)
 
     def refuse_misplaced_mcp(block: str, reads: bool, document: Any, line: int) -> None:
-        if (reads and isinstance(document, dict) and "mcp" in document) or (
-            not reads
-            and re.search(r"^[ \t]*[\"']?mcp[\"']?[ \t]*:", _with_unescaped_scalars(block), re.M)
+        if (reads and isinstance(document, dict) and _MCP_KEY in document) or (
+            not reads and _mentions_unread_profile_key(block, _MCP_KEY, key_lines_only=True)
         ):
             raise ConfigurationError(
                 f"agent profile {name!r}: the --- block on line {line} follows prompt text "
@@ -2207,7 +2266,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         refuse_unread_deny_read(block)
         refuse_unread_model_settings(block)
         settings = containment_settings(block, document)
-        if _CONTAIN_KEY in _with_unescaped_scalars(block):
+        if _mentions_unread_profile_key(block, _CONTAIN_KEY):
             # Keep containment for mentions in an unclosed user-settings block.
             settings[_CONTAIN_KEY] = True
         what = f"its frontmatter does not read as YAML settings ({reason})"
@@ -2276,13 +2335,17 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
     original = text
     text = _strip_frontmatter_prefix(original)
     line_offset = _profile_line_offset(original, len(original) - len(text))
-    _check_profile_mcp_frontmatter(name, text)
-    frontmatter, body = _parse_frontmatter(text)
+    checked = _check_profile_mcp_frontmatter(name, text)
+    if checked is None:
+        frontmatter, body = _parse_frontmatter(text)
+        root = None
+    else:
+        frontmatter, body, root = checked
     if not frontmatter:
         frontmatter = _settings_of_unread_frontmatter(name, text, line_offset=line_offset)
     else:
         source = _check_readable_profile_settings(name, text, frontmatter, line_offset=line_offset)
-        values = _contain_flag_values(source)
+        values = _contain_flag_values(source, root=root)
         if len(values) > 1:
             # YAML keeps the last of a repeated key; the flag is off only when every one reads
             # false, so moving a line cannot turn containment off.

@@ -32,7 +32,7 @@ from lionagi.ln.concurrency.errors import shield_quietly
 from lionagi.session.exchange import Exchange
 from lionhub.agent.casts.emission import SpawnRequest, TaskAssignment
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
-from lionhub.orchestration import normalize_dep_indices, plan, role_node_builder
+from lionhub.orchestration import _profile_mcp, normalize_dep_indices, plan, role_node_builder
 from lionhub.orchestration.console import progress
 from lionhub.orchestration.console import warn as _warn
 from lionhub.orchestration.flow.checkpoint import (
@@ -885,7 +885,7 @@ class _DagState:
     # planned leg's actions= wiring. Populated in _build_dag's per-leg loop.
     worker_branches: dict[str, object] = field(default_factory=dict)
     messenger_bound: dict[str, bool] = field(default_factory=dict)
-    worker_profile_mcp_sources: dict[str, str] = field(default_factory=dict)
+    contained_worker_profiles: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -983,7 +983,7 @@ async def _build_dag(
     role_artifact_defaults: dict[str, dict | None] = {}
     worker_branches: dict[str, object] = {}
     worker_messenger_bound: dict[str, bool] = {}
-    worker_profile_mcp_sources: dict[str, str] = {}
+    contained_worker_profiles: dict[str, str] = {}
     spawn_assignees = sorted({ta.assignee for ta in assignments})
 
     # The plan is the run's own statement of which workers it will have, made
@@ -995,7 +995,7 @@ async def _build_dag(
     for i, ta in enumerate(assignments):
         try:
             entry = checkpoint_plan[i] if checkpoint_plan is not None else {}
-            recorded_source = (
+            recorded_profile_name = (
                 entry.get("profile_mcp_source") if entry.get("profile_mcp_disabled") else None
             )
             w_branch, w_model, w_profile, messenger_bound = await build_worker_branch(
@@ -1007,17 +1007,21 @@ async def _build_dag(
                 grant_spawn=_may_spawn(ta.assignee),
                 spawn_assignees=spawn_assignees,
                 modes=ta.modes or None,
-                **({"recorded_profile_mcp_source": recorded_source} if recorded_source else {}),
+                **(
+                    {"recorded_profile_mcp_source": recorded_profile_name}
+                    if recorded_profile_name
+                    else {}
+                ),
             )
         except BaseException as exc:
             attribute_worker_build_failure(exc, agent_id=agent_ids[i], role=ta.assignee)
             raise
         worker_branches[agent_ids[i]] = w_branch
         worker_messenger_bound[agent_ids[i]] = messenger_bound
-        if recorded_source:
-            worker_profile_mcp_sources[agent_ids[i]] = recorded_source
-        elif not env.bare and getattr(w_profile, "mcp", None) == "none":
-            worker_profile_mcp_sources[agent_ids[i]] = w_profile.name
+        if recorded_profile_name:
+            contained_worker_profiles[agent_ids[i]] = recorded_profile_name
+        elif not env.bare and getattr(w_profile, "mcp", None) == _profile_mcp.MCP_NONE:
+            contained_worker_profiles[agent_ids[i]] = w_profile.name
         worker_models.append(w_model)
         role_base.setdefault(ta.assignee, w_branch)
 
@@ -1155,7 +1159,7 @@ async def _build_dag(
         role_artifact_defaults=role_artifact_defaults,
         worker_branches=worker_branches,
         messenger_bound=worker_messenger_bound,
-        worker_profile_mcp_sources=worker_profile_mcp_sources,
+        contained_worker_profiles=contained_worker_profiles,
     )
 
 
@@ -1361,11 +1365,9 @@ def _reconstruct_spawned_nodes(
         # instruction and context.
         role_branch = rebuild_branch(assignee)
         if profile_mcp_disabled and entry["status"] == "failed" and retry_failed:
-            if getattr(env, "mcp_config_explicit", False):
-                raise CLIInputRefusedError(
-                    "resume refused: an agent profile declares mcp: none and cannot be combined "
-                    "with --mcp-config."
-                )
+            _profile_mcp.check_config_for(
+                CLIInputRefusedError, env.mcp_config_explicit, action="resume"
+            )
             # Reconstructed nodes are already in the graph, so the reactive spawn
             # callback never runs. Give this retry its own contained branch rather
             # than reusing the (possibly unrestricted) role or orchestrator.
@@ -1377,14 +1379,7 @@ def _reconstruct_spawned_nodes(
                 model = getattr(role_branch, "chat_model", None)
                 if model is not None:
                     strip_connector_grant(model.endpoint.config.kwargs)
-            role_branch.metadata["mcp_launch"] = {
-                "mcp_config": None,
-                "no_mcp_config": True,
-                "no_mcp_config_source": "profile",
-                "launch_dir": str(
-                    Path(getattr(env, "mcp_launch_dir", None) or os.getcwd()).resolve()
-                ),
-            }
+            _profile_mcp.record_on_branch(role_branch, env.mcp_launch_dir)
             model = getattr(role_branch, "chat_model", None)
             if model is not None and getattr(model, "is_cli", False):
                 from ._orchestration import _isolate_worker_cli_config
@@ -1982,7 +1977,7 @@ async def _execute_dag(
                 retry_branch = executor.operation_branches.get(escalation_retry.id)
                 if _claude_worker_contained(getattr(retry_branch, "chat_model", None)):
                     spawn_fields["emitter_contains_user_settings"] = True
-                if _profile_disabled_mcp(retry_branch):
+                if _profile_mcp.branch_disables_mcp(retry_branch):
                     spawn_fields["profile_mcp_disabled"] = True
             _checkpoint_tasks.append(
                 _asyncio.ensure_future(
@@ -2280,15 +2275,6 @@ async def _execute_dag(
         else None
     )
 
-    def _profile_disabled_mcp(branch: Any) -> bool:
-        metadata = getattr(branch, "metadata", None)
-        launch = metadata.get("mcp_launch") if isinstance(metadata, dict) else None
-        return (
-            isinstance(launch, dict)
-            and launch.get("no_mcp_config") is True
-            and launch.get("no_mcp_config_source") == "profile"
-        )
-
     def _build_spawn_node(req: SpawnRequest, emitter: Any) -> Any:
         # Whether the worker that emitted the request ran contained is recorded for
         # _spawn_branch_setup. A request naming no assignee can be cloned from the
@@ -2366,13 +2352,12 @@ async def _execute_dag(
             if req.assignee
             else None
         )
-        profile_mcp_disabled = _profile_disabled_mcp(emitter_branch) or _profile_disabled_mcp(
-            target_branch
-        )
-        if profile_mcp_disabled and getattr(env, "mcp_config_explicit", False):
-            raise CLIInputRefusedError(
-                "spawn refused: an agent profile declares mcp: none and cannot be combined "
-                "with --mcp-config."
+        profile_mcp_disabled = _profile_mcp.branch_disables_mcp(
+            emitter_branch
+        ) or _profile_mcp.branch_disables_mcp(target_branch)
+        if profile_mcp_disabled:
+            _profile_mcp.check_config_for(
+                CLIInputRefusedError, env.mcp_config_explicit, action="spawn"
             )
         node = _role_spawn_node(req, emitter)
         if workload is not None:
@@ -2400,24 +2385,15 @@ async def _execute_dag(
         orchestrator_clone = source_branch is env.orc_branch
         profile_mcp_disabled = (
             bool(operation.metadata.get("profile_mcp_disabled"))
-            or _profile_disabled_mcp(source_branch)
-            or getattr(env, "mcp_disabled_by_profile", False)
+            or _profile_mcp.branch_disables_mcp(source_branch)
+            or env.mcp_disabled_by_profile
         )
-        if profile_mcp_disabled and getattr(env, "mcp_config_explicit", False):
-            raise CLIInputRefusedError(
-                "spawn refused: an agent profile declares mcp: none and cannot be combined "
-                "with --mcp-config."
-            )
         if profile_mcp_disabled:
+            _profile_mcp.check_config_for(
+                CLIInputRefusedError, env.mcp_config_explicit, action="spawn"
+            )
             operation.metadata["profile_mcp_disabled"] = True
-            branch.metadata["mcp_launch"] = {
-                "mcp_config": None,
-                "no_mcp_config": True,
-                "no_mcp_config_source": "profile",
-                "launch_dir": str(
-                    Path(getattr(env, "mcp_launch_dir", None) or os.getcwd()).resolve()
-                ),
-            }
+            _profile_mcp.record_on_branch(branch, env.mcp_launch_dir)
         # The clone inherits the emitter's prompt. Retarget its destination and
         # only describe that destination as a workspace when one is assigned.
         _retarget_spawn_prompt(
@@ -3336,9 +3312,8 @@ async def _run_flow(
                 else {}
             ),
         )
-        if getattr(env, "mcp_disabled_by_profile", False):
-            _checkpoint_config["no_mcp_config"] = True
-            _checkpoint_config["no_mcp_config_source"] = "profile"
+        if env.mcp_disabled_by_profile:
+            _checkpoint_config.update(_profile_mcp.recorded_choice())
             _checkpoint_config.pop("mcp_submit_snapshot", None)
             _checkpoint_config.pop("mcp_config_origin", None)
         if _checkpoint_config.get("mcp_config_origin") == "explicit" and (
@@ -4033,7 +4008,7 @@ async def _run_flow_inner(
     # Preserve each planned worker's profile-origin refusal and its source.
     # A current profile can tighten a resumed plan, never loosen one.
     for i, agent_id in enumerate(agent_ids):
-        source = dag_state.worker_profile_mcp_sources.get(agent_id)
+        source = dag_state.contained_worker_profiles.get(agent_id)
         if source is not None:
             checkpoint_plan[i]["profile_mcp_disabled"] = True
             checkpoint_plan[i]["profile_mcp_source"] = source

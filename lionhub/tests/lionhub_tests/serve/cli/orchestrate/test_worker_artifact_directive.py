@@ -822,6 +822,7 @@ async def _spawned_branch_kwargs(
 
             _isolate_worker_cli_config(role_branch.chat_model, contain_user_settings=True)
     env = SimpleNamespace(
+        mcp_disabled_by_profile=False,
         orc_branch=orchestrator,
         run=SimpleNamespace(agent_artifact_dir=lambda aid: tmp_path / "artifacts" / aid),
         session=SimpleNamespace(branches=[], observe=lambda *a, **k: None),
