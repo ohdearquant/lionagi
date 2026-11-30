@@ -7,7 +7,8 @@
 - **Date**: 2026-11-04
 - **Relations**: extends ADR-0070; amends ADR-0035 D5, ADR-0057 D4, ADR-0058 D1/D2/D5, and ADR-0070 D4;
   referenced from ADR-0057 D2 and D4, ADR-0064 D5, ADR-0070 D3 and D4, ADR-0071 D3, and ADR-0095
-  (Native upgrade and maintenance)
+  (Native upgrade and maintenance); D1's selection is constrained by the proposed ADR-0095
+  amendment on identity-unverified dispositions
 
 ## Amendment 1 (2026-11-29): D3 seeding goes through the existing occurrence writers
 
