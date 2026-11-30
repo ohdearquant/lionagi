@@ -121,6 +121,27 @@ def test_a_refused_value_is_not_echoed_in_the_error(build, field):
 # --- AccountRoutingError ----------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"route": SENTINEL},
+        {"code": RouterErrorCode.AUTH_FAILED},
+        {"http_status": 429},
+        {"http_status": None},
+        {"attempt_id": SENTINEL},
+        {"account": "invalid label"},
+        {"billing_block": "credit_balance_low"},
+    ],
+)
+def test_auth_ledger_busy_route_refuses_unqualified_or_unsafe_fields(changes):
+    fields = dict(
+        code=RouterErrorCode.LEDGER_BUSY, route="json", attempt_id=ATTEMPT, http_status=401
+    )
+    with pytest.raises(ValueError, match="route") as caught:
+        AccountRoutingError(**(fields | changes))
+    assert SENTINEL not in str(caught.value)
+
+
 def test_a_rejection_error_names_its_type_and_class():
     error = AccountRoutingError(
         RouterErrorCode.REQUEST_REJECTED,

@@ -112,6 +112,14 @@ def _check_member(field: str, value: Any, allowed: frozenset[str]) -> None:
         raise ValueError(f"{field} is not one of its allowed values")
 
 
+def _valid_account_label(value: object) -> bool:
+    return (
+        type(value) is str
+        and re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", value) is not None
+        and "sk-ant" not in value.lower()
+    )
+
+
 def _validate_reason(reason: object) -> str:
     if not isinstance(reason, str) or _REASON_RE.fullmatch(reason) is None:
         raise ValueError("invalid reason code")
@@ -130,6 +138,7 @@ class AccountRoutingError(Exception):
     ``provider_error_type`` and ``rejection_class`` are accepted only with
     ``RouterErrorCode.REQUEST_REJECTED``: with any other code they raise ``ValueError``.
     ``block_reason`` identifies the current reason for a refused non-billing probe.
+    ``route`` identifies a routed 401/403 whose ledger write reported busy.
     """
 
     def __init__(
@@ -143,6 +152,7 @@ class AccountRoutingError(Exception):
         rejection_class: str | None = None,
         billing_block: str | None = None,
         block_reason: str | None = None,
+        route: Literal["json", "stream"] | None = None,
     ) -> None:
         _check_member("provider_error_type", provider_error_type, _PROVIDER_ERROR_TYPES)
         _check_member("rejection_class", rejection_class, _REJECTION_CLASSES)
@@ -158,6 +168,18 @@ class AccountRoutingError(Exception):
                 raise ValueError("expected a non-billing block reason")
         elif block_reason is not None:
             raise ValueError("block_reason is set only on a probe_block_not_billing error")
+        if route is not None and not (
+            type(route) is str
+            and route in ("json", "stream")
+            and code is RouterErrorCode.LEDGER_BUSY
+            and type(http_status) is int
+            and http_status in (401, 403)
+            and type(attempt_id) is UUID
+            and billing_block is None
+            and (account is None or _valid_account_label(account))
+        ):
+            raise ValueError("route requires an observed routed 401/403 ledger_busy")
+        self.route = route
         self.code = code
         self.account = account
         self.attempt_id = attempt_id
@@ -173,6 +195,8 @@ class AccountRoutingError(Exception):
             parts.append(f"attempt={attempt_id}")
         if http_status is not None:
             parts.append(f"status={http_status}")
+        if route is not None:
+            parts.append(f"route={route}")
         if provider_error_type is not None:
             parts.append(f"type={provider_error_type}")
         if rejection_class is not None:

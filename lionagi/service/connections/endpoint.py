@@ -255,7 +255,7 @@ class _RoutedAttemptError(Exception):
     """Private failure passed between the request and retry layers.
 
     Its message holds only the code; ``account``, ``attempt_id``, ``http_status``,
-    ``provider_error_type``, ``rejection_class`` and ``billing_block`` are attributes.
+    ``provider_error_type``, ``rejection_class``, ``billing_block`` and ``route`` are attributes.
     Raised ``from None``, it still keeps the exception it replaced as ``__context__``.
     """
 
@@ -269,7 +269,9 @@ class _RoutedAttemptError(Exception):
         provider_error_type: str | None = None,
         rejection_class: str | None = None,
         billing_block: str | None = None,
+        route: Literal["json", "stream"] | None = None,
     ) -> None:
+        self.route = route
         self.code = code
         self.account = account
         self.attempt_id = attempt_id
@@ -650,6 +652,7 @@ class Endpoint:
             provider_error_type=exc.provider_error_type,
             rejection_class=exc.rejection_class,
             billing_block=exc.billing_block,
+            route=exc.route,
         )
 
     def _assert_ssrf_safe_url(self) -> None:

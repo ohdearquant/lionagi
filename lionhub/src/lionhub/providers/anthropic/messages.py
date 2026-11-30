@@ -934,12 +934,7 @@ class AnthropicMessagesEndpoint(Endpoint):
                 status = response.status_code
                 reason = None if status == 200 else _rejection_reason(status)
                 if reason == "auth_required":
-                    # Both writes are shielded from cancellation. The block goes first because
-                    # a ledger error on the first write stops the second from running: losing
-                    # the attempt's reason only keeps its ceiling held, while losing the block
-                    # would leave the refused key free to be reserved again.
-                    await router.block(attempt, reason)
-                    await router.settle_unknown(attempt, reason, http_status=status)
+                    await router._record_auth_refusal(attempt, status, "json")
                     raise _RoutedNoRetryError(
                         RouterErrorCode.AUTH_FAILED.value,
                         account=attempt.account,
@@ -1066,6 +1061,7 @@ class AnthropicMessagesEndpoint(Endpoint):
                 account=exc.account,
                 attempt_id=exc.attempt_id,
                 http_status=exc.http_status,
+                route=exc.route,
             ) from None
         except (_RoutedNoRetryError, _RoutedRetryableError):
             await anyio.lowlevel.checkpoint()
@@ -1463,15 +1459,9 @@ class AnthropicMessagesEndpoint(Endpoint):
                     status = response.status_code
                     reason = None if status == 200 else _rejection_reason(status)
                     if reason == "auth_required":
-                        # Both writes are shielded from cancellation. The block goes first
-                        # because a ledger error on the first write stops the second from
-                        # running: losing the attempt's reason only keeps its ceiling held,
-                        # while losing the block would leave the refused key free to be
-                        # reserved again. The attempt counts as settled before the writes, so
-                        # a cancellation arriving during them does not record a second outcome.
+                        # A cancellation during the writes must not record a second outcome.
                         settled = True
-                        await router.block(attempt, reason)
-                        await router.settle_unknown(attempt, reason, http_status=status)
+                        await router._record_auth_refusal(attempt, status, "stream")
                         raise AccountRoutingError(
                             RouterErrorCode.AUTH_FAILED,
                             account=attempt.account,

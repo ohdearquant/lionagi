@@ -5,11 +5,10 @@
 from __future__ import annotations
 
 import json
-import re
 import threading
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Literal, Mapping
 from uuid import UUID, uuid4
 
 from pydantic import SecretStr
@@ -30,6 +29,7 @@ from lionagi.service.accounts._types import (
     Scope,
     StreamUsageEstimate,
     UnknownOutcome,
+    _valid_account_label,
 )
 
 from ._credentials import CredentialSources, resolve_account_key
@@ -77,6 +77,13 @@ class RouterAttempt:
     @property
     def account(self) -> str:
         return self.reservation.account
+
+    @property
+    def _safe_account_label(self) -> str | None:
+        label = self.account
+        if _valid_account_label(label) and mask_key_runs(label, self.key) == label:
+            return label
+        return None
 
     @property
     def attempt_id(self) -> UUID:
@@ -144,14 +151,7 @@ class AccountRouter:
                 scope, attempt_id, quote, self.accounts, cert=cache.cert
             )
         attempt = await self._attempt_with_key(reservation, body, ttls, cache)
-        label = attempt.account
-        if (
-            not isinstance(label, str)
-            or re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", label) is None
-            or "sk-ant" in label.lower()
-            or mask_key_runs(label, attempt.key) != label
-        ):
-            label = None
+        label = attempt._safe_account_label
         record_selected_attempt(
             attempt_id=str(attempt.attempt_id), provider="anthropic", account_label=label
         )
@@ -308,6 +308,27 @@ class AccountRouter:
     async def block(self, attempt: RouterAttempt, reason: str) -> None:
         with CancelScope(shield=True):
             await self.ledger.block("anthropic", attempt.account, reason)
+
+    async def _record_auth_refusal(
+        self, attempt: RouterAttempt, http_status: int, route: Literal["json", "stream"]
+    ) -> None:
+        # The durable block goes first; a refused second write must leave it in place.
+        try:
+            await self.block(attempt, "auth_required")
+            await self.settle_unknown(attempt, "auth_required", http_status=http_status)
+            return
+        except AccountRoutingError as exc:
+            if exc.code is not RouterErrorCode.LEDGER_BUSY:
+                raise
+
+        # The replacement describes only observed request facts. Discard the ledger error context.
+        raise AccountRoutingError(
+            RouterErrorCode.LEDGER_BUSY,
+            account=attempt._safe_account_label,
+            attempt_id=attempt.attempt_id,
+            http_status=http_status,
+            route=route,
+        ) from None
 
     async def settle_stream_end(
         self,

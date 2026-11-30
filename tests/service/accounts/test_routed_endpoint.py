@@ -12,7 +12,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from datetime import datetime, timedelta
 from uuid import uuid4
 
@@ -35,6 +35,7 @@ from lionagi.service.connections.endpoint_config import EndpointConfig
 from lionagi.service.imodel import _branch_routing_context, iModel
 from lionagi.service.resilience import RetryConfig
 from lionagi.session.branch import Branch
+from lionhub.providers.anthropic._prompt_cache import routed_cache_evidence
 from lionhub.providers.anthropic.accounts._credentials import CredentialSources
 from lionhub.providers.anthropic.accounts._ledger import CredentialLedger
 from lionhub.providers.anthropic.accounts._pricing import (
@@ -1249,6 +1250,123 @@ async def test_auth_failure_blocks_the_bound_account_without_retrying(monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["json", "stream"])
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("busy_write", ["block", "settle"], ids=["block-busy", "block-committed"])
+async def test_busy_auth_write_reports_the_observed_route_and_only_durable_eligibility(
+    tmp_path, monkeypatch, route, status, busy_write
+):
+    label = "primary-account"
+    # The 403 arm exercises an otherwise valid account label suppressed by the key mask.
+    key = label if status == 403 else CANARY
+    path = _install_accounts(
+        monkeypatch,
+        tmp_path,
+        accounts=[{"name": label, "key_env": KEY_NAME, "budget_usd": "100"}],
+        key=key,
+    )
+    model, transport = _model(monkeypatch, [StubResponse(status, {"error": CANARY})])
+    router = router_module.get_router()
+    router.ledger.busy_timeout_s = 0
+    writes = []
+    held = []
+
+    def trace_write(name):
+        original = getattr(router.ledger, name)
+
+        async def write(*args, **kwargs):
+            writes.append(name)
+            if name != busy_write:
+                return await original(*args, **kwargs)
+            with closing(sqlite3.connect(path)) as writer:
+                writer.execute("BEGIN IMMEDIATE")
+                held.extend(writer.execute("SELECT id, ceiling_nusd FROM attempt"))
+                return await original(*args, **kwargs)
+
+        monkeypatch.setattr(router.ledger, name, write)
+
+    trace_write("block")
+    trace_write("settle")
+    with pytest.raises(AccountRoutingError) as caught:
+        await _send(model, route == "stream")
+
+    error = caught.value
+    assert type(error) is AccountRoutingError
+    assert error.code is RouterErrorCode.LEDGER_BUSY
+    assert error.route == route and error.http_status == status
+    assert error.account == (None if status == 403 else label)
+    assert f"route={route}" in str(error)
+    for linked in _every_linked_error(error):
+        assert CANARY not in str(linked)
+        if status == 403:
+            assert label not in str(linked)
+    assert len(transport.calls) == 1
+    assert writes == (["block"] if busy_write == "block" else ["block", "settle"])
+
+    [(attempt_id, ceiling)] = held
+    assert ceiling > 0 and str(error.attempt_id) == attempt_id
+    with closing(sqlite3.connect(path)) as reader:
+        assert reader.execute(
+            "SELECT id, ceiling_nusd, state, outcome, http_status, cost_nusd FROM attempt"
+        ).fetchall() == [(attempt_id, ceiling, "open", None, None, None)]
+        assert reader.execute(
+            "SELECT block_reason, block_generation FROM account WHERE name = ?", (label,)
+        ).fetchone() == ((None, 0) if busy_write == "block" else ("auth_required", 1))
+
+    # The same router and a new router with a separate ledger handle must agree on eligibility.
+    peer = router_module.AccountRouter(
+        sources=router.sources,
+        ledger=CredentialLedger(path),
+        accounts=router.accounts,
+        revision=router.revision,
+    )
+    for candidate in (router, peer):
+        admission = candidate.begin(
+            model.endpoint._account_scope(),
+            REQUEST,
+            [],
+            endpoint=model.endpoint,
+            request_kwargs={},
+            body_kwargs={"json": REQUEST},
+            cache_evidence_for=routed_cache_evidence,
+        )
+        if busy_write == "block":
+            assert (await admission).account == label
+        else:
+            with pytest.raises(AccountRoutingError) as refused:
+                await admission
+            assert refused.value.code is RouterErrorCode.ACCOUNT_BLOCKED
+    assert len(transport.calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["json", "stream"])
+async def test_busy_after_send_without_response_has_no_auth_route(monkeypatch, tmp_path, route):
+    path = _install_accounts(monkeypatch, tmp_path)
+    model, transport = _model(monkeypatch, [_FailingResponse(httpx.ConnectError("no response"))])
+    ledger = router_module.get_router().ledger
+    writes = []
+
+    async def busy(attempt_id, evidence, **kwargs):
+        writes.append((evidence.reason_code, kwargs.get("http_status")))
+        raise AccountRoutingError(RouterErrorCode.LEDGER_BUSY)
+
+    monkeypatch.setattr(ledger, "settle", busy)
+    with pytest.raises(AccountRoutingError) as caught:
+        await _send(model, route == "stream")
+    assert str(caught.value) == "ledger_busy"
+    assert (
+        caught.value.account,
+        caught.value.attempt_id,
+        caught.value.http_status,
+        caught.value.route,
+    ) == (None, None, None, None)
+    assert writes == [("transport_error", None)]
+    assert len(transport.calls) == 1
+    assert _http_statuses(path) == [(None,)]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("value", "code"),
     [
@@ -1494,6 +1612,12 @@ async def test_call_ledger_busy_reaches_the_caller_unchanged_and_is_not_retried(
 
     assert type(caught.value) is AccountRoutingError
     assert caught.value.code is RouterErrorCode.LEDGER_BUSY
+    assert (
+        caught.value.account,
+        caught.value.attempt_id,
+        caught.value.http_status,
+        caught.value.route,
+    ) == (None, None, None, None)
     assert len(begins) == 1
     assert transport.calls == []
 
@@ -1515,6 +1639,12 @@ async def test_stream_ledger_busy_reaches_the_caller_unchanged_and_is_not_retrie
 
     assert type(caught.value) is AccountRoutingError
     assert caught.value.code is RouterErrorCode.LEDGER_BUSY
+    assert (
+        caught.value.account,
+        caught.value.attempt_id,
+        caught.value.http_status,
+        caught.value.route,
+    ) == (None, None, None, None)
     assert len(begins) == 1
     assert transport.calls == []
 
