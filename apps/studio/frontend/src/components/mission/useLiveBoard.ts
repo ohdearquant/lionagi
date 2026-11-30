@@ -148,7 +148,8 @@ export function useLiveBoard(): BoardState {
         wasStaleRef.current = false;
         dispatch({
           type: "DATA_ERROR",
-          message: err instanceof Error ? err.message : "API unreachable",
+          message:
+            err instanceof Error || err instanceof DOMException ? err.message : "API unreachable",
         });
       } finally {
         // Both branches above return early once unmounted, so releasing the
