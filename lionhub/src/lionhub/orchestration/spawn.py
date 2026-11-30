@@ -1756,6 +1756,8 @@ _FLAG_KEY_LINE = re.compile(
 )
 # A line that sets deny_read as a key, in a mapping or a list item, quoted or not.
 _DENY_READ_KEY_LINE = re.compile(r"^[ \t]*(?:-[ \t]+)*[\"']?(deny_read)[\"']?[ \t]*:", re.M)
+# A line that sets model or effort as a key, in a mapping or a list item, quoted or not.
+_MODEL_KEY_LINE = re.compile(r"^[ \t]*(?:-[ \t]+)*[\"']?(model|effort)[\"']?[ \t]*:", re.M)
 _LIGHT_WORKLOAD_LINE = re.compile(
     r"""^(?:workload|"workload"|'workload')[ \t]*:[ \t]+(?:light|"light"|'light')"""
     r"(?:[ \t]+(?:#[^\r\n]*)?)?\r?$",
@@ -2055,7 +2057,7 @@ def _check_readable_profile_settings(
 
 
 def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -> dict[str, Any]:
-    """Retain containment and refuse discarded tool settings.
+    """Retain containment and refuse discarded tool, deny_read, model and effort settings.
 
     A containment flag in a readable mapping, or a mention in an unreadable block,
     enables the corresponding containment. The light workload also restricts the
@@ -2116,6 +2118,24 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
                 "read what it denies; fix the frontmatter to proceed"
             )
 
+    def refuse_unread_model_settings(block: str, *, key_lines_only: bool = False) -> None:
+        """Refuse a frontmatter whose model or effort cannot be read.
+
+        Ignoring it would run the worker on the default model and effort rather than the
+        ones the profile names, so a block that opens the file refuses on any mention, and
+        a hidden one on a line that sets either as a key, as for tools and deny_read.
+        """
+        block = _with_unescaped_scalars(block)
+        if key_lines_only:
+            found = set(_MODEL_KEY_LINE.findall(block))
+        else:
+            found = {key for key in ("model", "effort") if key in block}
+        if named := [key for key in ("model", "effort") if key in found]:
+            raise ConfigurationError(
+                f"agent profile {name!r}: {' and '.join(named)} could not be read, and the "
+                "worker would run on the defaults; fix the frontmatter to proceed"
+            )
+
     def refuse_misplaced_tools(block: str, reads: bool, document: Any, opening: int) -> None:
         if reads:
             _refuse_readable_tool_settings(
@@ -2138,8 +2158,10 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         reads, document = _read_profile_settings(block)
         refuse_misplaced_mcp(block, reads, document, opening + 1)
         unescaped = _with_unescaped_scalars(block)
-        declared = set(_FLAG_KEY_LINE.findall(unescaped)) | set(
-            _DENY_READ_KEY_LINE.findall(unescaped)
+        declared = (
+            set(_FLAG_KEY_LINE.findall(unescaped))
+            | set(_DENY_READ_KEY_LINE.findall(unescaped))
+            | set(_MODEL_KEY_LINE.findall(unescaped))
         )
         refuse_misplaced_tools(block, reads, document, opening)
         if not reads or isinstance(document, dict):
@@ -2171,6 +2193,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             return {}
         refuse_unread_tool_settings(block)
         refuse_unread_deny_read(block)
+        refuse_unread_model_settings(block)
         settings = containment_settings(block, document)
         if _CONTAIN_KEY in _with_unescaped_scalars(block):
             # Keep containment for mentions in an unclosed user-settings block.
@@ -2198,6 +2221,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         refuse_misplaced_mcp(block, reads, document, 1)
         refuse_misplaced_tools(block, reads, document, 0)
         refuse_unread_deny_read(block, key_lines_only=True)
+        refuse_unread_model_settings(block, key_lines_only=True)
         if closing is not None and closing != delimiters[-1]:
             # The closing rule opens a later span only if another rule bounds it.
             # The final fence has already been checked.
