@@ -782,6 +782,9 @@ in the half-open interval from end minus period to end. A Session spanning two p
 belongs to the period containing its creation. Every chart and accessible table names
 the project/scope, exact UTC bounds and creation basis. Use 12 five-minute buckets for
 one hour, 24 hourly buckets for 24 hours and seven 24-hour buckets for seven days.
+Buckets count back from the fixed end instant, not from UTC clock boundaries. Each is
+half-open, from its start inclusive to its end exclusive, so a Session created on a
+boundary falls in exactly one bucket.
 
 Apply the same Fleet visibility rule to live and imported rows, including suppression of
 mirrored engine transcripts linked to their parent. A NULL or shared CLI run ID does not
@@ -798,7 +801,7 @@ See `lionhub/src/lionhub/serve/daemon/services/sessions.py::SessionFilter.where`
 | --- | --- |
 | What spend did these Sessions report? | Sum the same unrounded USD values the public run details expose. Reuse `lionhub/src/lionhub/serve/daemon/services/sessions.py::display_cost`, including its Codex estimate mask. Show reported and unknown counts. Empty or entirely unknown cost is unreported; at least one measured zero with no other reported spend displays $0. A partial-coverage sum is labelled **Reported spend**. Add decimal representations of the public numbers; round only the displayed amount. |
 | How long did completed work take? | Per bucket, show the exact median of measured durations for known terminal Sessions and measured/eligible counts. Use a finite, nonnegative recorded duration or the detail projection’s measured start/end fallback. Exclude approximate ends, invalid intervals and missing measurements. Zero is measured. With no measurements show “No measured duration”. For an even count take the mean of the two middle values. See `lionhub/src/lionhub/serve/daemon/services/sessions.py::get_session`. |
-| How are outcomes changing? | Show completed, failed, cancelled, running and unknown counts. Reuse `apps/studio/backend/src/lionagi_studio/services/stats.py::_BUCKET_STATUS_MAP`: completed succeeds; failed, timed_out and completed_empty fail; cancelled and aborted are cancellations. Failure rate is failed divided by all known terminal outcomes, including cancellations. Show numerator and denominator. Running and NULL/unrecognized status are excluded from the rate. A zero denominator is unknown. Read the stored status before any detail-view fallback. |
+| How are outcomes changing? | Show completed, failed, cancelled, running and unknown counts. Reuse `apps/studio/backend/src/lionagi_studio/services/stats.py::_BUCKET_STATUS_MAP`: completed succeeds; failed, timed_out and completed_empty fail; cancelled and aborted are cancellations. Failure rate is the failed count, which holds all three failing statuses, divided by the sum of the completed, failed and cancelled counts, so the shown counts add up to its denominator. Show numerator and denominator. Running and NULL/unrecognized status are excluded from the rate. A zero denominator is unknown. Read the stored status before any detail-view fallback. |
 | Which saved workflows were used? | Count one recorded launch per Session with a valid `workflow_def_id` in its persisted metadata, grouped by ID. Use the latest recorded launch name within the cohort, breaking creation-time ties by Session ID. Keep the ID available when names collide, change or become unavailable. Count all remaining Sessions under **No recorded workflow definition**. A later failure still counts as a launch. See `apps/studio/backend/src/lionagi_studio/services/workflow_run.py::run_workflow_def`. |
 
 **Spend by served model remains unknown.** The Session model can be a default for a
@@ -833,7 +836,8 @@ declares two access paths and both native engines qualify them:
   project (**Unassigned**) included as a group of its own.
 
 No index is authorized here, including on first read. Until that version is present, every
-scope returns **unavailable** before reading Session data. No global count, unbounded
+scope of an existing store returns **unavailable** before reading Session data. A store
+that does not exist has no version, and A3 item 1 gives it the empty cohort. No global count, unbounded
 aggregate, whole-project or whole-store traversal, or scan-until-enough-matches is a
 fallback.
 
