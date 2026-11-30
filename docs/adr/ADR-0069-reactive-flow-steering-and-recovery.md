@@ -1005,7 +1005,7 @@ version or implement the journal.
    `_run_flow_inner` requires a planned run, so a written graph makes no synthesis call even when
    `--with-synthesis` is given.
 
-Authority: items 1 to 9 are implemented under this amendment's acceptance. Item 9 applies to
+Authority: items 1 to 9 may be implemented now that this amendment is accepted. Item 9 applies to
 Amendment 4's version 4 writer and reader:
 `lionhub/src/lionhub/orchestration/flow/checkpoint.py::CheckpointWriter.to_dict` writes
 version 4 when the run's config carries a `graph` record, and
