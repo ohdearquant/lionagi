@@ -30,7 +30,7 @@ file-oriented fields, and a workflow definition is a database-current JSON graph
 - `workflow_defs` keeps one row per logical definition and gains `namespace` (default `''`),
   `head_revision_id` and `deleted_at`. Uniqueness moves from `name` to `(namespace, name)` and
   holds among rows whose `deleted_at` is null. A create under a deleted name makes a new
-  definition id, and the deleted definition's revisions stay readable by id.
+  definition id, and the deleted definition's revisions stay readable under its own id.
 - Nothing in this amendment sets `namespace`: every row holds `''` and the column is reserved, so
   no caller supplies one.
 - A new `workflow_revisions` table holds `id`, `workflow_def_id`, `revision` (1, 2, ... per
@@ -59,10 +59,10 @@ file-oriented fields, and a workflow definition is a database-current JSON graph
   edit from A to B and back to A, one hash names two revisions, because the no-op above compares
   with head only.
 - Delete sets `deleted_at` and hides the definition from lists and name lookup. It removes no
-  revision and hides none: every revision of a deleted definition stays readable by id, by
-  revision and by hash. Every revision read goes through the same routes and checks as a
-  definition read today, and `deleted_at` is not one of those checks. A read by id of a deleted
-  definition returns its head.
+  revision and hides none: under a deleted definition's id, every revision stays readable by
+  revision and by hash, and a read that names neither returns its head, as for a definition that
+  is not deleted. Every revision read goes through the same routes and checks as a definition
+  read today, and `deleted_at` is not one of those checks.
 - A run resolves one frozen revision before it compiles, and records `workflow_revision_id`,
   `workflow_revision` and `workflow_content_hash` beside `workflow_def_id` and `workflow_def_name`.
   The compiler takes that resolved revision, never a mutable row, so a run admitted on revision 2
@@ -148,8 +148,9 @@ Acceptance, in the implementing changes' tests:
   spec, give one successor and one 409, and an `expected_revision` beyond head is a 409;
 - saving the same spec twice leaves one revision;
 - after saves of A, B and A again, a read by A's hash returns revision 3;
-- delete then create under the same name gives a new definition id, and the revisions of both
-  definitions stay readable by id, by revision and by hash;
+- delete then create under the same name gives a new definition id, and under each definition id
+  its revisions stay readable by revision and by hash;
+- a read of a deleted definition's id that names no revision and no hash returns its head;
 - every row's `namespace` is `''` after create and after the migration;
 - a string default on an integer input is refused at save, never at run;
 - a `default: null` is refused at save;
