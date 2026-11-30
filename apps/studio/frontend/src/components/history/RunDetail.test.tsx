@@ -14,6 +14,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "use-intl";
 import RunStepCard from "@/components/RunStepCard";
+import { LOCALES } from "@/i18n/locales";
+import { messagesForLocale } from "@/i18n/messages";
 import enMessages from "@/messages/en.json";
 import type { SessionDetail } from "@/lib/api";
 import type { RunStep, WorkerGraph } from "@/lib/types";
@@ -213,12 +215,8 @@ describe("fleet/SessionDetail.tsx — renders RunDetail without fullPage", () =>
   });
 
   it("leaves no run-detail-only Engine runs translation behind in any locale", () => {
-    const messagesDir = path.resolve(HISTORY_DIR, "../../messages");
-    for (const filename of fs.readdirSync(messagesDir).filter((name) => name.endsWith(".json"))) {
-      const messages = JSON.parse(fs.readFileSync(path.join(messagesDir, filename), "utf-8")) as {
-        fleet?: { detail?: Record<string, unknown> };
-      };
-      expect(messages.fleet?.detail, filename).not.toHaveProperty("engineRuns");
+    for (const { code } of LOCALES) {
+      expect(messagesForLocale(code).fleet.detail, code).not.toHaveProperty("engineRuns");
     }
   });
 });
