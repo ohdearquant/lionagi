@@ -315,6 +315,13 @@ _PRUNE_REFERENCE_INDEXES = (
     "ON dispatch_outbox(session_id) WHERE session_id IS NOT NULL",
 )
 
+# The dispatch list's newest-first order. Stores created before the declaration get
+# the index from this table, for the same reason as the indexes above.
+_DISPATCH_LIST_ORDER_INDEX = (
+    "CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_created "
+    "ON dispatch_outbox(created_at DESC, id)",
+)
+
 RECENT_VISIBLE_INDEXES = {
     direction: (
         "CREATE INDEX IF NOT EXISTS idx_sessions_recent_visible "
@@ -359,6 +366,7 @@ MIGRATION_INDEXES: dict[str, tuple[str, ...]] = {
         "CREATE INDEX IF NOT EXISTS idx_status_transitions_eligible_order "
         "ON status_transitions(created_at, id) WHERE delivery_eligible IS TRUE",
         *_PRUNE_REFERENCE_INDEXES,
+        *_DISPATCH_LIST_ORDER_INDEX,
     ),
     "postgresql": (
         "CREATE INDEX IF NOT EXISTS idx_sessions_status_updated "
@@ -393,6 +401,7 @@ MIGRATION_INDEXES: dict[str, tuple[str, ...]] = {
         "CREATE INDEX IF NOT EXISTS idx_status_transitions_eligible_order "
         "ON status_transitions(created_at, id) WHERE delivery_eligible IS TRUE",
         *_PRUNE_REFERENCE_INDEXES,
+        *_DISPATCH_LIST_ORDER_INDEX,
     ),
 }
 

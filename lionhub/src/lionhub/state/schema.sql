@@ -1010,6 +1010,10 @@ CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_schedule_run
 -- Pruning a session clears session_id on its dispatches the same way.
 CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_session
   ON dispatch_outbox(session_id) WHERE session_id IS NOT NULL;
+-- The dispatch list reads the newest rows first; this index hands a bounded list
+-- its rows in that order, so the list does not sort the whole outbox.
+CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_created
+  ON dispatch_outbox(created_at DESC, id);
 
 -- ── Approvals (studio operator permission ledger) ──────────────────────────
 -- Server-side confirm-flow: a mutating action is proposed, a human grants or

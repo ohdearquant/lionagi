@@ -1207,6 +1207,13 @@ Index(
     sqlite_where=text("session_id IS NOT NULL"),
     postgresql_where=text("session_id IS NOT NULL"),
 )
+# The dispatch list reads the newest rows first; this index hands a bounded list
+# its rows in that order, so the list does not sort the whole outbox.
+Index(
+    "idx_dispatch_outbox_created",
+    dispatch_outbox.c.created_at.desc(),
+    dispatch_outbox.c.id,
+)
 
 # run_tags
 # Free-form review labels on a run (session); kept in canonical metadata (not
