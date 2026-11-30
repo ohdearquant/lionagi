@@ -25,6 +25,7 @@ _GATE_EXPORTS = (
     "GateResult",
     "adapt_legacy_hook",
     "adapt_session_gate",
+    "adapt_tool_hook",
     "run_gate_pass",
 )
 
@@ -33,6 +34,21 @@ _GATE_EXPORTS = (
 def test_agent_gate_exports_are_the_core_objects(name):
     assert agent_gate.__all__ == core_gate.__all__ == _GATE_EXPORTS
     assert getattr(agent_gate, name) is getattr(core_gate, name)
+
+
+async def test_old_hook_adapter_warns_and_keeps_empty_argument_rewrites():
+    from lionagi.protocols.action.gate import adapt_tool_hook
+
+    def hook(*_args):
+        return {}
+
+    with pytest.warns(DeprecationWarning, match="adapt_tool_hook") as warning:
+        legacy = agent_gate.adapt_legacy_hook("guard", hook)
+    assert warning[0].filename == __file__
+    canonical = adapt_tool_hook("guard", hook)
+    for evaluate in (legacy, canonical):
+        result = await evaluate("echo", "read", {"value": "original"})
+        assert result.allowed and result.mutated_args == {}
 
 
 @pytest.mark.parametrize("errored", [False, True], ids=["denial", "fault"])
@@ -76,7 +92,7 @@ async def test_core_gate_fault_keeps_logger_and_stops_the_pass(caplog):
     args = {"action": "read"}
     with caplog.at_level(logging.ERROR, logger="lionagi.agent.gate"):
         actual_args, denied = await core_gate.run_gate_pass(
-            [core_gate.adapt_legacy_hook("guard", unavailable), later], "file", "read", args
+            [core_gate.adapt_tool_hook("guard", unavailable), later], "file", "read", args
         )
     assert actual_args is args
     assert denied.allowed is False
@@ -101,7 +117,7 @@ async def test_core_gate_rewrite_reaches_the_next_control():
         return core_gate.GateResult(False, "policy", tool_name, action, "denied")
 
     actual_args, denied = await core_gate.run_gate_pass(
-        [core_gate.adapt_legacy_hook("rewrite", rewrite), deny],
+        [core_gate.adapt_tool_hook("rewrite", rewrite), deny],
         "file",
         "write",
         {"action": "write", "path": "unsafe.txt"},

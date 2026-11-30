@@ -16,29 +16,14 @@ two UTCs -- one requested, one fallen back to -- must not read the same.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 
 import pytest
 
 from tests._scheduler_claims import fire_with_claim
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 pytest.importorskip("fastapi", reason="studio extra not installed")
 pytest.importorskip("croniter", reason="studio extra not installed")
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Per-test temp file DB.
-
-    Only the one binding is patched, because only one is read. ``StateDB``
-    resolves the default at call time from its own module, and the schedules
-    service no longer decides anything from a path: it asks the configured
-    store. Patching a name the service does not read would pin nothing while
-    looking like it pinned something.
-    """
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
 
 
 def _pin_scheduler_tz(monkeypatch: pytest.MonkeyPatch, name: str, source: str) -> None:

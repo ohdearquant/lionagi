@@ -27,22 +27,15 @@ import pytest
 from lionagi._feature_errors import MissingFeatureError
 from lionhub.orchestration.job import (
     EXIT_CODE_ENVIRONMENT_ERROR,
-    clear_run_allocation,
     mark_run_allocated,
 )
 from lionhub.serve.cli import machine
+from tests._job_test_support import _no_run_allocated as _no_run_allocated
 
 cli_main = importlib.import_module("lionhub.serve.cli.main")
 
 REPO_ROOT = Path(__file__).resolve().parents[5]
 SOURCE_PATH = os.pathsep.join([str(REPO_ROOT), str(REPO_ROOT / "lionhub" / "src")])
-
-
-@pytest.fixture(autouse=True)
-def _no_run_allocated():
-    clear_run_allocation()
-    yield
-    clear_run_allocation()
 
 
 def _one_object(out: str) -> dict:

@@ -1,13 +1,13 @@
 # ADR-0139: CLI package location and console-script ownership
 
-- **Status**: Proposed; D1 is adopted with the CLI at `lionhub.serve.cli` (Amendment 5); D5 and the 2.0 release date stay Proposed
+- **Status**: Proposed; D1 is adopted with the CLI at `lionhub.serve.cli` (Amendment 5); D5 is adopted with a `cli` extra on the core distribution (Amendment 7); the 2.0 release date stays Proposed
 - **Kind**: Aspirational
 - **Implementation-status**: partial. The D2 step-3 module moves are complete. Step 6 moved the
   CLI to `lionhub.serve.cli`, with `li` targeting `lionhub.serve.cli.main:main` and
   `lionagi/_moved.py` recording the compatibility paths.
   `test_optional_command_feature_errors_are_unchanged` is in
-  `lionhub/tests/lionhub_tests/serve/cli/test_cli_catalog_boundary.py`. D5 and the 2.0 date remain
-  open.
+  `lionhub/tests/lionhub_tests/serve/cli/test_cli_catalog_boundary.py`. D5 as amended by
+  Amendment 7 is not yet implemented, and the 2.0 date remains open.
 - **Area**: cli-surface
 - **Date**: 2026-10-26
 - **Relations**: resolves the CLI decisions deferred by ADR-0136 D7. Amendment 5 follows the
@@ -274,6 +274,49 @@ taking effect at the cutover in item 5.
   import identity and warning targets, and cold CLI help.
 - Preserve the distinction among admitted, absent and fenced paths. A newly
   discoverable path does not grant a new MCP operation.
+
+## Amendment 7 (2026-11-29) — the hub owns li at 2.0, and lionagi[cli] installs it
+
+**Status**: Accepted.
+
+**Context.** D5 was Proposed pending a project decision. The project has decided that the hub
+distribution owns `li` from 2.0, on the condition that the core distribution offers an extra that
+installs it. As written, D5 names `python -m pip install lionhub` as the one install command for the
+working CLI. A user who asks for the CLI by the package name they already know would then get a
+core-only install, with nothing in that package's metadata that leads to `li`.
+
+**Decision.**
+
+1. D5 is adopted with the change in item 2. Its ownership table stands: from 2.0 only `lionhub`
+   declares `li`, with the target `lionhub.serve.cli.main:main`, and a core-only install has no
+   `li` and no stub.
+2. From 2.0 the `lionagi` distribution declares an optional dependency group named `cli`. Its one
+   requirement is `lionhub` at a version compatible with that `lionagi` release. The exact
+   constraint belongs to ADR-0136 D1's distribution release record, like the other version
+   constraints in D5. The extra adds no package files and declares no console script: the `li` it
+   brings is the one `lionhub` owns. The documented install command for the working CLI is
+   `pip install "lionagi[cli]"`. `pip install lionhub` stays correct and installs the same files.
+3. The extra makes a metadata cycle: `lionagi[cli]` requires `lionhub`, and `lionhub` requires
+   `lionagi`. That both supported installers resolve it is a test in item 5, not an assumption.
+4. Nothing changes through 1.x. The one distribution still ships `lionhub` and declares `li`
+   (ADR-0136 D1), and this amendment adds no `cli` extra to a 1.x release.
+5. One pull request adds the extra, as part of the 2.0 split and before the 2.0 release, and it
+   carries the installation tests for these rows, run with real wheels under pip and uv. They join
+   D6's table and do not replace any of its rows.
+
+   | Scenario | Required final result |
+   | --- | --- |
+   | Fresh `lionagi[cli]` 2.0 | Compatible core and hub installed; one hub-owned `li`; basic CLI works. |
+   | `pip install -U "lionagi[cli]"` from bundled 1.x | Old script and bundled hub files removed; one hub-owned `li`; no core ownership claim. |
+   | `lionagi[cli]` with a compatible hub already installed | Hub left as installed; still one script owner. |
+   | Remove hub after installing `lionagi[cli]` | Script and hub files disappear; core remains usable. |
+
+6. D6's row for `pip install -U lionagi` from bundled 1.x stands: that upgrade removes `li`. The
+   2.0 release notes and the installation guide give `pip install "lionagi[cli]"` as the command
+   that keeps it.
+
+**Failure tests:** `test_cli_extra_installs_hub_owned_li`,
+`test_cli_extra_declares_no_console_script` and `test_cli_extra_upgrade_from_bundled_1x`.
 
 ## Context
 
@@ -722,7 +765,8 @@ and the existing D2/D4 boundary and removal guards.
 ### D5 — The hub distribution owns li at 2.0
 
 Proposed, pending the same project decision as D1; the date of the 2.0 release is also a project
-decision, which this record does not set.
+decision, which this record does not set. Amendment 7 adopts this decision with a `cli` extra on
+the core distribution.
 
 From the 2.0 core/hub split:
 

@@ -27,9 +27,13 @@ from ..registry import studio_route
 
 _PLAYBOOKS_ROOT = LIONAGI_HOME / "playbooks"
 
-# Bundled read-only templates, shipped inside the installed package (see
-# builtin_playbooks/README.md) so they're available on a real deployment.
-_BUILTIN_PLAYBOOKS_ROOT = Path(__file__).resolve().parent.parent / "builtin_playbooks"
+# Source checkouts read the same examples that the wheel maps into the package.
+_PACKAGE = Path(__file__).resolve().parents[1]
+_BUILTIN_PLAYBOOKS_ROOT = (
+    _PACKAGE.parents[4] / "examples" / "playbooks"
+    if _PACKAGE.parts[-5:] == ("apps", "studio", "backend", "src", "lionagi_studio")
+    else _PACKAGE / "builtin_playbooks"
+)
 
 
 class _PlaybookDumper(yaml.SafeDumper):

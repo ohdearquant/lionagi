@@ -518,6 +518,7 @@ export function branchToRunStep(
   for (const m of msgs) {
     const kind = classifyLC(m.lion_class);
     const content = (m.content ?? {}) as Record<string, unknown>;
+    const servedModel = kind === "assistant" ? m.model_attribution?.served_model : undefined;
 
     // A withheld payload leaves nothing for the readers below to find, and each
     // fails differently and silently: a system message vanishes on its
@@ -529,6 +530,7 @@ export function branchToRunStep(
       runMessages.push({
         role: kind === "user" || kind === "assistant" ? kind : "system",
         content: "",
+        ...(servedModel ? { servedModel } : {}),
         withheld: true,
         sender: m.sender ?? "",
         timestamp: m.timestamp,
@@ -562,6 +564,7 @@ export function branchToRunStep(
       runMessages.push({
         role: "assistant",
         content: String(content.assistant_response ?? content.response ?? ""),
+        ...(servedModel ? { servedModel } : {}),
         sender: m.sender ?? "",
         timestamp: m.timestamp,
       });

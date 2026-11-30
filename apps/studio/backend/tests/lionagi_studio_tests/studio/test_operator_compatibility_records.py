@@ -708,6 +708,49 @@ async def test_a_refused_setup_records_a_store_refusal_not_a_retryable_model_fai
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("repair_pending", [False, True], ids=["older-schema", "pending-repair"])
+async def test_turn_on_store_requiring_migration_records_remedy(
+    tmp_path, monkeypatch, repair_pending
+):
+    from lionhub.state import db as db_mod
+
+    path = tmp_path / "state.db"
+    monkeypatch.delenv("LIONAGI_STATE_AUTO_MIGRATE", raising=False)
+    monkeypatch.setattr(
+        db_mod, "settings", db_mod.settings.model_copy(update={"LIONAGI_STATE_DB_URL": str(path)})
+    )
+    monkeypatch.setattr(runs_mod, "RUNS_ROOT", tmp_path / "runs")
+    version = db_mod.SCHEMA_VERSION if repair_pending else str(int(db_mod.SCHEMA_VERSION) - 1)
+    async with db_mod.StateDB() as db:
+        if repair_pending:
+            await db.execute(
+                "DELETE FROM schema_meta WHERE key = 'migration.session_ended_at_backfill'"
+            )
+        else:
+            await db.execute("UPDATE schema_meta SET value = ? WHERE key = 'version'", (version,))
+
+    engine = Mock(side_effect=AssertionError("provider must not run"))
+    coordinator = OperatorCoordinator(store=OperatorStore(path), engine_factory=engine)
+    await coordinator.startup()
+    try:
+        cid, request_id = await _submit(coordinator)
+        turn = await _await_finished_turn(coordinator.store, request_id)
+        frames = await coordinator.store.list_frames(cid)
+    finally:
+        await coordinator.shutdown()
+
+    engine.assert_not_called()
+    assert (turn["status"], turn["errorCode"]) == ("failed", "store_refused")
+    (error,) = [frame["payload"]["error"] for frame in frames if frame["type"] == "error"]
+    assert error["code"] == "store_refused"
+    assert error["retryable"] is False
+    assert "li state migrate" in error["message"]
+    assert error["details"] == {}
+    async with db_mod.StateDB(readonly=True) as db:
+        assert await db.schema_version() == version
+
+
+@pytest.mark.asyncio
 async def test_an_ordinary_setup_failure_stays_a_retryable_model_failure(tmp_path, monkeypatch):
     """A group holding only ordinary errors is still recorded as before."""
     from lionagi.ln.concurrency import BaseExceptionGroup

@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import time
-from pathlib import Path
 
 import pytest
 
@@ -37,16 +36,9 @@ from lionhub.state.content_pruned import (
     content_was_pruned,
 )
 from lionhub.state.db import StateDB
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 DAY = 86400.0
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Per-test temp file DB: patches DEFAULT_DB_PATH so StateDB() opens it."""
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
 
 
 async def _seed_message(

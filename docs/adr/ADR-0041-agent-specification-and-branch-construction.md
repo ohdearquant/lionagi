@@ -2,11 +2,51 @@
 
 - **Status**: Accepted, amended 2026-10-17, 2026-10-25, 2026-10-27, 2026-11-20 and 2026-11-21 (see
   Amendments 1 to 5); Amendment 6 (2026-11-22) accepted 2026-11-23; Amendment 7 (2026-11-23)
-  Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed
+  Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
+  Amendment 10 (2026-11-29) Proposed
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 10 (2026-11-29) — a coding sub-agent keeps its parent's command grant only under the parent's confinement
+
+**Status: Proposed.**
+
+Amendment 3 makes the command-environment opt-in an operator setting on the specification and on
+the coding toolkit. The toolkit's `subagent` tool (`lionhub/src/lionhub/tools/coding.py`,
+`subagent`) composes a child specification with no opt-in and builds a fresh coding toolkit for
+it, so the child's commands run with the default environment even when the operator granted names
+to the parent. This amendment decides when the child keeps the parent's grant.
+
+Decision:
+
+- **Inheritance.** The child specification carries the parent's opt-in names unchanged when all
+  three hold at the call: the child's working directory, resolved, is the resolved workspace root
+  of the toolkit serving the call; the child's permission preset is the parent's; and the child
+  runs under the parent's operating-system confinement (Amendment 2's sandbox on or off, with the
+  same policy). The names are read from the toolkit instance that serves the call, never looked up
+  again by name. A parent whose permissions are not one of the `subagent` presets never passes its
+  grant.
+- **Otherwise the default.** When any of the three differs, the child gets Amendment 3's default
+  environment and nothing from the parent. The `subagent` result names the condition that
+  differed.
+- **Arguments only narrow.** `cwd` and `permissions` are tool-call arguments. Under this rule they
+  can only make a child lose the parent's grant. No argument names a variable, and no argument
+  value gives a child a name the operator did not grant the parent. Amendment 3's sentence that no
+  tool-call argument can change the grant holds unchanged.
+- **Nothing is added.** The child's set is the parent's set, not combined with any other list.
+  `LIONAGI_STATE_DB_URL` stays excluded as in Amendment 3.
+
+Required checks use isolated settings and synthetic values:
+
+- A child with the parent's root, preset and confinement sees exactly the granted name in `env`.
+- One check per condition: a child given another working directory, a child with a wider preset
+  (for example `allow_all` under a `safe` parent), and a child under other confinement each see no
+  granted name, and each result names its condition.
+- A mutation that makes the condition always true turns at least one of those checks red.
+
+Limits: Amendment 3's limits apply to the child as they do to the parent.
 
 ## Amendment 9 (2026-11-27) — a leg host whose legs reach only their caller's computer
 
@@ -42,8 +82,11 @@ Decision:
   loopback stand-in for the model API, so that request is readable
   (`lionhub/src/lionhub/providers/anthropic/claude_read_probe.py`, module docstring;
   `lionhub/src/lionhub/providers/openai/codex_sandbox_probe.py`, module docstring).
-  - claude_code: `--tools ""`, `--strict-mcp-config`, `--mcp-config` naming the host-written file
-    of D3, and `--allowed-tools mcp__<server>`. A probe writes a record to
+  - claude_code: `--settings '{"env":{"ENABLE_TOOL_SEARCH":"false"}}'`, `--tools ""`,
+    `--strict-mcp-config`, `--mcp-config` naming the host-written file of D3, and
+    `--allowed-tools mcp__<server>` (`claude_tools_probe.tools_off_flags`). With tool search on,
+    Claude Code offers a placeholder for the tools it would load later even under `--tools ""`, so
+    the launch owns `--settings` and refuses a second one. A probe writes a record to
     `LIONAGI_HOME/claude-tools-probes`, keyed by the binary's resolved path, version and bytes. Its
     arms:
     1. every model request in the run, the first and each later one, offers exactly the stand-in
@@ -59,14 +102,33 @@ Decision:
     holds the same tool flags as the launch. As a second check, the host ends a leg whose stream's
     init event lists a tool outside `mcp__<server>__`. That event is the CLI's own report, so it
     never stands in for the record.
+
+    Measured on Claude Code 2.1.332 with these flags: both model requests of the run offered
+    `mcp__probe__ping` and nothing else, and the same run without `--tools ""` offered `Bash` and
+    the other built-in tools. Every arm passes.
   - codex: refused until a record with the same four arms passes. The stand-in reads codex's
-    Responses `tools` array, so the record is taken the same way. Which codex settings, if any,
-    remove its shell, patch and web search tools from that array is measured and recorded in this
-    amendment before it is accepted. Until a record passes, the refusal reads "no measured switch
-    turns this provider's native tools off".
+    Responses `tools` array, so the record is taken the same way
+    (`lionhub/src/lionhub/providers/openai/codex_tools_probe.py`). Measured on codex 0.162.1,
+    each candidate under `--strict-config` after the contained launch's MCP flags:
+    - `-c mcp_servers.<server>.tools.<tool>.approval_mode="approve"`: accepted under
+      `--strict-config`, and the one server connects and answers its call;
+    - `-c mcp_servers.<server>.default_tools_approval_mode="approve"`: the same;
+    - the per-tool `approval_mode` key above with `--disable collaboration_modes`: the same.
+
+    Every run kept the ambient servers out, and every run still offered four tools of codex's own
+    beside the server's: `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource`
+    and `request_user_input`. None of these three settings removes them, so no record passes and
+    codex stays refused, with the refusal "no measured switch turns this provider's native tools
+    off". The approval key, scoped to that one server, is needed in any case: under approval policy
+    `never`, codex refuses every MCP tool call its configuration does not approve.
   - gemini-cli: refused. lionagi passes the CLI no tool switch
     (`lionhub/src/lionhub/providers/google/gemini_code.py`, `GeminiCodeRequest._cmd_args`) and has
     no stand-in for its service, so nothing on the host can show which tools it offers its model.
+    The Antigravity CLI 1.5.19 also keeps its sign-in in the macOS keychain. The child sandbox
+    denies the keychain service unless the global setting `child_sandbox.agy_keychain` is true
+    (`lionhub/src/lionhub/agent/child_sandbox.py::agy_keychain_allowed`), and that setting opens
+    it to the agy policy alone. Turning it on lets a confined agy sign in; it does not lift this
+    refusal, which rests on the missing tool record.
 
   Open: under these rules a caller whose leg profile runs on codex or gemini-cli can launch no leg
   at all, since none runs on the caller's machine either. That narrows the usual verbs for those

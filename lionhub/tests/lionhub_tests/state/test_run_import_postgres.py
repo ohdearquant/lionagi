@@ -20,6 +20,7 @@ from sqlalchemy import event, text
 
 from lionhub.serve.cli import state as state_mod
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 from ._pg_cleanup import delete_imported_session_with_retry
 
@@ -74,14 +75,12 @@ async def _seeded_store(pg_url: str, original: dict[str, Any]):
 
         db.create_progression = track_progression
         try:
-            await db.create_progression(keeper_progression)
-            await db.create_session(
-                {
-                    "id": keeper_id,
-                    "progression_id": keeper_progression,
-                    "source_kind": "imported_fs",
-                    "status": "completed",
-                }
+            await seed_progression_session(
+                db,
+                id=keeper_id,
+                progression_id=keeper_progression,
+                source_kind="imported_fs",
+                status="completed",
             )
             await db.insert_message(state_mod._msg_from_collection_entry(original))
             await db.append_to_progression(keeper_progression, original["id"])

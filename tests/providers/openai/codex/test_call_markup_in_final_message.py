@@ -173,13 +173,32 @@ async def test_the_ascii_bar_form_fails_too():
     assert len(errors) == 1, f"expected one error chunk, got {errors}"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            f'{NARRATION}\n<{BAR}DSML{BAR} invoke name="x">',
+            id="test_an_opening_invoke_tag_fails",
+        ),
+        pytest.param(
+            f"<{BAR}DSML{BAR} function_calls>",
+            id="test_a_function_calls_tag_alone_fails",
+        ),
+        pytest.param(
+            f'<{BAR}DSML{BAR} parameter name="x">',
+            id="test_a_parameter_tag_alone_fails",
+        ),
+        pytest.param(
+            f'<{BAR}{BAR}DSML{BAR}{BAR} invoke name="x">',
+            id="test_the_double_bar_form_fails",
+        ),
+    ],
+)
 @pytest.mark.asyncio
-async def test_an_opening_invoke_tag_fails():
-    """An opening tag is as much a written call as the closing tail."""
-    text = f'{NARRATION}\n<{BAR}DSML{BAR} invoke name="x">'
+async def test_written_call_tag_fails_the_turn(text):
     _, session = await _parse([_agent_message(text), _turn_completed()])
 
-    assert session.is_error is True, f"the opening invoke tag went unnoticed: {text!r}"
+    assert session.is_error is True, text
 
 
 @pytest.mark.asyncio
@@ -319,20 +338,20 @@ async def test_a_non_streamed_call_raises_for_the_failed_session():
 # --- the turn's last non-empty agent text of any shape ---
 
 
+@pytest.mark.parametrize(
+    "blank",
+    [
+        pytest.param("", id="test_an_empty_message_does_not_supersede_markup"),
+        pytest.param("\n", id="test_a_whitespace_only_message_does_not_supersede_markup"),
+    ],
+)
 @pytest.mark.asyncio
-async def test_an_empty_message_does_not_supersede_markup():
-    """An empty agent_message is not the turn's last text and cannot clear it."""
-    events = [
-        _agent_message(MARKUP_FIXTURE),
-        _agent_message(""),
-        _turn_completed(),
-    ]
+async def test_blank_message_keeps_previous_markup(blank):
+    events = [_agent_message(MARKUP_FIXTURE), _agent_message(blank), _turn_completed()]
     chunks, session = await _parse(events)
 
-    assert session.is_error is True, (
-        "an empty message replaced the markup message and the turn completed"
-    )
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
+    assert session.is_error is True
+    assert len(_markup_errors(chunks)) == 1
 
 
 @pytest.mark.asyncio
@@ -555,14 +574,81 @@ async def test_markup_inside_a_tilde_fence_completes():
     assert session.is_error is False, f"a tilde-fenced block was read as a call: {text!r}"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            f"Use `<{BAR}DSML{BAR} invoke>` in the prompt instead, it is just documentation.",
+            id="test_markup_inside_an_inline_code_span_completes",
+        ),
+        pytest.param(
+            f'```\n    ```\n<{BAR}DSML{BAR} invoke name="x">\n```',
+            id="test_an_indented_fence_line_does_not_close_a_fence_early",
+        ),
+        pytest.param(
+            f'- ```xml\n  <{BAR}DSML{BAR} invoke name="x">\n  ```',
+            id="test_a_fence_inside_a_list_item_quotes_the_markup",
+        ),
+        pytest.param(
+            f'\\\\`<{BAR}DSML{BAR} invoke name="x">`',
+            id="test_a_doubled_backslash_before_a_backtick_still_opens_a_span",
+        ),
+        pytest.param(
+            f'Example:\n\n    <{BAR}DSML{BAR} invoke name="x">\n',
+            id="test_an_indented_code_block_quotes_the_markup",
+        ),
+        pytest.param(
+            f'```\n<{BAR}DSML{BAR} invoke name="x">\n`````\nDone.',
+            id="test_a_longer_closer_line_hides_the_markup_it_contains",
+        ),
+        pytest.param(
+            f"The model wrote:\r\n~~~\r\n{MARKUP_TAIL}\r\n~~~\r\nThat is the markup.",
+            id="test_a_crlf_tilde_fence_quotes_the_markup",
+        ),
+        pytest.param(
+            f"Example:\n````markdown\n```\n{MARKUP_TAIL}\n```\n````\nDone.",
+            id="test_a_four_backtick_fence_holds_a_three_backtick_block",
+        ),
+        pytest.param(
+            f"```\n{MARKUP_TAIL}",
+            id="test_an_unclosed_fence_is_code_to_the_end_of_the_message",
+        ),
+        pytest.param(
+            f'# Title\n    <{BAR}DSML{BAR} invoke name="x">',
+            id="test_an_indented_line_after_a_heading_is_an_indented_code_block",
+        ),
+        pytest.param(
+            f'```xml\n<{BAR}DSML{BAR} invoke name="x">\n```  ',
+            id="test_a_closer_with_trailing_spaces_closes_the_fence",
+        ),
+        pytest.param(
+            f'~~~\n<{BAR}DSML{BAR} invoke name="x">\n~~~\t',
+            id="test_a_closer_with_a_trailing_tab_closes_the_fence",
+        ),
+        pytest.param(
+            f'- > ```\n  > <{BAR}DSML{BAR} invoke name="x">\n  > ```',
+            id="test_a_fence_inside_a_list_item_quote_quotes_the_markup",
+        ),
+        pytest.param(
+            f'1. > ```\n   > <{BAR}DSML{BAR} invoke name="x">\n   > ```',
+            id="test_a_fence_inside_an_ordered_list_item_quote_quotes_the_markup",
+        ),
+        pytest.param(
+            f'Use `<{BAR}DSML{BAR} invoke name="x">\n2. y`',
+            id="test_a_numbered_marker_other_than_one_does_not_interrupt_a_paragraph",
+        ),
+        pytest.param(
+            f'&lt{BAR}DSML{BAR} invoke name="x">',
+            id="test_an_entity_without_a_semicolon_names_no_tag",
+        ),
+    ],
+)
 @pytest.mark.asyncio
-async def test_markup_inside_an_inline_code_span_completes():
-    """A tag between backticks is quoted the same way."""
-    text = f"Use `<{BAR}DSML{BAR} invoke>` in the prompt instead, it is just documentation."
+async def test_final_message_without_visible_markup_completes(text):
     chunks, session = await _parse([_agent_message(text), _turn_completed()])
 
-    assert session.is_error is False, f"a tag inside an inline code span failed the turn: {text!r}"
-    assert _markup_errors(chunks) == [], f"quoted markup produced an error chunk: {chunks}"
+    assert session.is_error is False, text
+    assert _markup_errors(chunks) == []
 
 
 @pytest.mark.asyncio
@@ -582,75 +668,105 @@ async def test_markup_outside_code_still_fails_alongside_quoted_markup():
 # --- block structure ends an inline span and marks code ---
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            f'- Use the `build command\n- <{BAR}DSML{BAR} invoke name="x">\n- Run `ls`.',
+            id="test_a_list_item_line_ends_an_inline_span_before_the_markup",
+        ),
+        pytest.param(
+            f'Stray ` backtick\n# Heading <{BAR}DSML{BAR} invoke name="x">\nAlso `x` here.',
+            id="test_a_heading_line_ends_an_inline_span_before_the_markup",
+        ),
+        pytest.param(
+            f'Stray ` backtick\n> Quote <{BAR}DSML{BAR} invoke name="x">\nAlso `x` here.',
+            id="test_a_blockquote_line_ends_an_inline_span_before_the_markup",
+        ),
+        pytest.param(
+            f'Done.\n\n    ```\n\n<{BAR}DSML{BAR} invoke name="x">\n\n```python\nx = 1\n```',
+            id="test_a_fence_opener_indented_four_spaces_is_an_indented_code_block",
+        ),
+        pytest.param(
+            f'\t```\n<{BAR}DSML{BAR} invoke name="x">\n\t```',
+            id="test_a_tab_indented_fence_line_is_an_indented_code_block",
+        ),
+        pytest.param(
+            f"&lt;{BAR}DSML{BAR} invoke name=&quot;x&quot;&gt;",
+            id="test_an_html_escaped_tag_is_read_as_the_reader_sees_it",
+        ),
+        pytest.param(
+            f"I'll check the ` char.\n\n{MARKUP_FIXTURE}\n\nThen `x` is fine.",
+            id="test_a_stray_backtick_in_another_paragraph_does_not_hide_markup",
+        ),
+        pytest.param(
+            f'```<{BAR}DSML{BAR} invoke name="x">``',
+            id="test_three_backticks_closed_by_two_do_not_hide_markup",
+        ),
+        pytest.param(
+            f"I'll check the ` char.\r\n\r\n{MARKUP_FIXTURE}\r\n\r\nThen `x` is fine.",
+            id="test_a_crlf_blank_line_ends_an_inline_span",
+        ),
+        pytest.param(
+            f"```\nquoted\n````\n{MARKUP_FIXTURE}\n```",
+            id="test_a_longer_closer_closes_a_fence_and_the_text_after_it_is_read",
+        ),
+        pytest.param(
+            f"```see `<{BAR}DSML{BAR} invoke>` here\n{MARKUP_FIXTURE}\n```",
+            id="test_a_backtick_line_with_a_backtick_in_its_info_string_opens_no_fence",
+        ),
+        pytest.param(
+            f'{NARRATION} \\`<{BAR}DSML{BAR} invoke name="x">\\`',
+            id="test_escaped_backticks_do_not_quote_the_markup",
+        ),
+        pytest.param(
+            f'Let me run it:\n    <{BAR}DSML{BAR} invoke name="x">',
+            id="test_an_indented_line_after_a_paragraph_line_is_that_paragraphs_text",
+        ),
+        pytest.param(
+            f'Let me run it:\n\t<{BAR}DSML{BAR} invoke name="x">',
+            id="test_a_tab_indented_line_after_a_paragraph_line_is_that_paragraphs_text",
+        ),
+        pytest.param(
+            f'- Call:\n    <{BAR}DSML{BAR} invoke name="x">',
+            id="test_an_indented_line_under_a_list_item_line_is_that_items_text",
+        ),
+        pytest.param(
+            f'> Here:\n>     <{BAR}DSML{BAR} invoke name="x">',
+            id="test_an_indented_line_under_a_quote_line_is_that_quotes_text",
+        ),
+        pytest.param(
+            f'> ```xml\n<{BAR}DSML{BAR} invoke name="x">\n> ```',
+            id="test_a_line_outside_the_openers_quote_ends_the_fence",
+        ),
+        pytest.param(
+            f'- ```xml\n  code\n<{BAR}DSML{BAR} invoke name="x">',
+            id="test_a_line_outside_the_openers_list_indent_ends_the_fence",
+        ),
+        pytest.param(
+            f'`code\\` <{BAR}DSML{BAR} invoke name="x">`',
+            id="test_an_escaped_backtick_closes_an_open_span",
+        ),
+        pytest.param(
+            f'Stray `a\n===\n<{BAR}DSML{BAR} invoke name="x">\n`',
+            id="test_a_setext_underline_ends_the_paragraph_before_it",
+        ),
+        pytest.param(
+            f'Use `<{BAR}DSML{BAR} invoke name="x">\n1. y`',
+            id="test_a_numbered_marker_of_one_does_interrupt_a_paragraph",
+        ),
+        pytest.param(
+            f'Stray ` backtick\n***\n<{BAR}DSML{BAR} invoke name="x"> `',
+            id="test_a_thematic_break_ends_the_paragraph_before_it",
+        ),
+    ],
+)
 @pytest.mark.asyncio
-async def test_a_list_item_line_ends_an_inline_span_before_the_markup():
-    """An inline span stays inside one paragraph, and a list item is its own block."""
-    text = f'- Use the `build command\n- <{BAR}DSML{BAR} invoke name="x">\n- Run `ls`.'
+async def test_visible_markup_in_final_message_emits_one_error(text):
     chunks, session = await _parse([_agent_message(text), _turn_completed()])
 
-    assert session.is_error is True, f"a list item line did not end the span: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_heading_line_ends_an_inline_span_before_the_markup():
-    """An ATX heading starts a new block, so a stray backtick before it quotes nothing."""
-    text = f'Stray ` backtick\n# Heading <{BAR}DSML{BAR} invoke name="x">\nAlso `x` here.'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"a heading line did not end the span: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_blockquote_line_ends_an_inline_span_before_the_markup():
-    """A blockquote line starts a new block too."""
-    text = f'Stray ` backtick\n> Quote <{BAR}DSML{BAR} invoke name="x">\nAlso `x` here.'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"a blockquote line did not end the span: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_fence_opener_indented_four_spaces_is_an_indented_code_block():
-    """Four spaces make an indented code block, not a fence opener; the markup after
-    it is prose and fails the turn."""
-    text = f'Done.\n\n    ```\n\n<{BAR}DSML{BAR} invoke name="x">\n\n```python\nx = 1\n```'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"a four-space line opened a fence: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_tab_indented_fence_line_is_an_indented_code_block():
-    """A tab before the fence is an indented code block; the markup is prose."""
-    text = f'\t```\n<{BAR}DSML{BAR} invoke name="x">\n\t```'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"a tab-indented line opened a fence: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_an_indented_fence_line_does_not_close_a_fence_early():
-    """Four spaces inside a fence is content, not a closer; the block still quotes."""
-    text = f'```\n    ```\n<{BAR}DSML{BAR} invoke name="x">\n```'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"an indented line closed the fence early: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_fence_inside_a_list_item_quotes_the_markup():
-    """A list marker before a fence puts the fence in that list item, so it is code."""
-    text = f'- ```xml\n  <{BAR}DSML{BAR} invoke name="x">\n  ```'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"a list-item fence was read as a call: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
+    assert session.is_error is True, text
+    assert len(_markup_errors(chunks)) == 1
 
 
 @pytest.mark.asyncio
@@ -660,76 +776,6 @@ async def test_a_fence_inside_an_ordered_list_item_quotes_the_markup():
     _, session = await _parse([_agent_message(text), _turn_completed()])
 
     assert session.is_error is False, f"an ordered-list fence was read as a call: {text!r}"
-
-
-@pytest.mark.asyncio
-async def test_a_doubled_backslash_before_a_backtick_still_opens_a_span():
-    """A backtick is escaped only after an odd run of backslashes, so two do not escape."""
-    text = f'\\\\`<{BAR}DSML{BAR} invoke name="x">`'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"a doubled backslash suppressed the span: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_an_indented_code_block_quotes_the_markup():
-    """Four spaces after a blank line start an indented code block, so the tag is code."""
-    text = f'Example:\n\n    <{BAR}DSML{BAR} invoke name="x">\n'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"an indented code block was read as a call: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_an_html_escaped_tag_is_read_as_the_reader_sees_it():
-    """An entity that spells the tag names it on screen, so it fails the turn too."""
-    text = f"&lt;{BAR}DSML{BAR} invoke name=&quot;x&quot;&gt;"
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"an escaped tag was read as prose: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_longer_closer_line_hides_the_markup_it_contains():
-    """A five-backtick line closes a three-backtick fence, so its contents are quoted."""
-    text = f'```\n<{BAR}DSML{BAR} invoke name="x">\n`````\nDone.'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"a longer closer did not hold the block open: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
-
-
-# --- the markup pattern ---
-
-
-@pytest.mark.asyncio
-async def test_a_function_calls_tag_alone_fails():
-    """The opening function_calls tag is part of the model's call markup."""
-    text = f"<{BAR}DSML{BAR} function_calls>"
-    _, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"the function_calls tag went unnoticed: {text!r}"
-
-
-@pytest.mark.asyncio
-async def test_a_parameter_tag_alone_fails():
-    """A parameter tag alone is the same written call."""
-    text = f'<{BAR}DSML{BAR} parameter name="x">'
-    _, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"the parameter tag went unnoticed: {text!r}"
-
-
-@pytest.mark.asyncio
-async def test_the_double_bar_form_fails():
-    """A model that writes two bars on each side is writing the same tag."""
-    text = f'<{BAR}{BAR}DSML{BAR}{BAR} invoke name="x">'
-    _, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"the double-bar form went unnoticed: {text!r}"
 
 
 # --- a consumer that stops at the end-of-stream sentinel, as a streamed run does ---
@@ -908,52 +954,6 @@ async def test_two_turns_where_the_first_ends_with_markup_stay_failed():
     )
 
 
-# --- a whitespace-only message is not the turn's last visible text ---
-
-
-@pytest.mark.asyncio
-async def test_a_whitespace_only_message_does_not_supersede_markup():
-    """A message with no visible text cannot take the markup message's place."""
-    events = [
-        _agent_message(MARKUP_FIXTURE),
-        _agent_message("\n"),
-        _turn_completed(),
-    ]
-    chunks, session = await _parse(events)
-
-    assert session.is_error is True, (
-        "a whitespace-only message replaced the markup message and the turn completed"
-    )
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-# --- an inline code span stays inside one paragraph and needs a matching run ---
-
-
-@pytest.mark.asyncio
-async def test_a_stray_backtick_in_another_paragraph_does_not_hide_markup():
-    """The span would cross a blank line, so it does not quote the markup between them."""
-    text = f"I'll check the ` char.\n\n{MARKUP_FIXTURE}\n\nThen `x` is fine."
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, (
-        f"two stray backticks in separate paragraphs quoted the markup: {text!r}"
-    )
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_three_backticks_closed_by_two_do_not_hide_markup():
-    """A run closes only on a run of the same length, so the markup stays visible."""
-    text = f'```<{BAR}DSML{BAR} invoke name="x">``'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, (
-        f"a three-backtick run closed on two backticks and quoted the markup: {text!r}"
-    )
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
 # --- the legacy terminal event reports an outcome, it does not retract one ---
 
 
@@ -1054,80 +1054,6 @@ async def test_endpoint_stream_reports_a_failed_legacy_result_before_the_sentine
     assert "boom" in failed[0].content, f"the failure text was lost: {failed[0].content!r}"
 
 
-# --- line ends and fence rules ---
-
-
-@pytest.mark.asyncio
-async def test_a_crlf_blank_line_ends_an_inline_span():
-    """A CRLF blank line is a paragraph break, so stray backticks do not quote the markup."""
-    text = f"I'll check the ` char.\r\n\r\n{MARKUP_FIXTURE}\r\n\r\nThen `x` is fine."
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"a CRLF blank line did not end the span: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_crlf_tilde_fence_quotes_the_markup():
-    """A fence written with CRLF line ends closes, so its contents are a quotation."""
-    text = f"The model wrote:\r\n~~~\r\n{MARKUP_TAIL}\r\n~~~\r\nThat is the markup."
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"a CRLF fence did not close: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_four_backtick_fence_holds_a_three_backtick_block():
-    """An inner three-backtick line does not close a four-backtick fence."""
-    text = f"Example:\n````markdown\n```\n{MARKUP_TAIL}\n```\n````\nDone."
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"the inner fence closed the outer one: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_longer_closer_closes_a_fence_and_the_text_after_it_is_read():
-    """A four-backtick line closes a three-backtick fence; markup after it is prose."""
-    text = f"```\nquoted\n````\n{MARKUP_FIXTURE}\n```"
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"the markup after the closed fence was hidden: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_backtick_line_with_a_backtick_in_its_info_string_opens_no_fence():
-    """A line like ```py `x` is prose with a code span, so it does not hide the call after it."""
-    text = f"```see `<{BAR}DSML{BAR} invoke>` here\n{MARKUP_FIXTURE}\n```"
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"an info string with a backtick opened a fence: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_an_unclosed_fence_is_code_to_the_end_of_the_message():
-    """A fence that never closes runs to the end of its container, as CommonMark
-    reads it, so markup after its opener is code."""
-    text = f"```\n{MARKUP_TAIL}"
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"markup inside an unclosed fence was read: {text!r}"
-    assert _markup_errors(chunks) == []
-
-
-@pytest.mark.asyncio
-async def test_escaped_backticks_do_not_quote_the_markup():
-    """A backslash-escaped backtick opens no span."""
-    text = f'{NARRATION} \\`<{BAR}DSML{BAR} invoke name="x">\\`'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"escaped backticks quoted the markup: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
 # --- a recorded failure, non-string text and the legacy event's own text ---
 
 
@@ -1196,208 +1122,6 @@ async def test_clean_legacy_result_text_does_not_replace_pending_markup():
     chunks, session = await _parse(events)
 
     assert session.is_error is True, "clean result text superseded the pending markup"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-# --- an indented line cannot interrupt an open paragraph ---
-
-
-@pytest.mark.asyncio
-async def test_an_indented_line_after_a_paragraph_line_is_that_paragraphs_text():
-    """Four spaces after a paragraph line continue it, so the markup is prose."""
-    text = f'Let me run it:\n    <{BAR}DSML{BAR} invoke name="x">'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, (
-        f"an indented line after a paragraph line was read as code: {text!r}"
-    )
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_tab_indented_line_after_a_paragraph_line_is_that_paragraphs_text():
-    """A tab is the same: it cannot interrupt an open paragraph either."""
-    text = f'Let me run it:\n\t<{BAR}DSML{BAR} invoke name="x">'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"a tab-indented line hid the markup: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_an_indented_line_under_a_list_item_line_is_that_items_text():
-    """A list item's continuation at four spaces is the item's text, not code."""
-    text = f'- Call:\n    <{BAR}DSML{BAR} invoke name="x">'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"a list-item continuation was read as code: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_an_indented_line_under_a_quote_line_is_that_quotes_text():
-    """A quoted paragraph's continuation at four spaces is its text, not code."""
-    text = f'> Here:\n>     <{BAR}DSML{BAR} invoke name="x">'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"a quoted continuation was read as code: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_an_indented_line_after_a_heading_is_an_indented_code_block():
-    """A heading opens no paragraph, so an indented line under it is code."""
-    text = f'# Title\n    <{BAR}DSML{BAR} invoke name="x">'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"a heading did not end the paragraph above it: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
-
-
-# --- a closer may carry trailing spaces or tabs ---
-
-
-@pytest.mark.asyncio
-async def test_a_closer_with_trailing_spaces_closes_the_fence():
-    """A closer's trailing spaces are not content, so the fence closes."""
-    text = f'```xml\n<{BAR}DSML{BAR} invoke name="x">\n```  '
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"a closer with trailing spaces did not close: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_closer_with_a_trailing_tab_closes_the_fence():
-    """A tab after a tilde closer is not content either."""
-    text = f'~~~\n<{BAR}DSML{BAR} invoke name="x">\n~~~\t'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"a closer with a trailing tab did not close: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
-
-
-# --- a fence inside nested containers, and a closer outside them ---
-
-
-@pytest.mark.asyncio
-async def test_a_fence_inside_a_list_item_quote_quotes_the_markup():
-    """A list marker and a quote marker before a fence are both containers of it."""
-    text = f'- > ```\n  > <{BAR}DSML{BAR} invoke name="x">\n  > ```'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"a fence in nested containers was read as a call: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_fence_inside_an_ordered_list_item_quote_quotes_the_markup():
-    """The ordered-list form works the same way."""
-    text = f'1. > ```\n   > <{BAR}DSML{BAR} invoke name="x">\n   > ```'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"an ordered nested fence was read as a call: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_line_outside_the_openers_quote_ends_the_fence():
-    """A body line that drops the quote marker leaves the quote, so the fence ends
-    there and the markup after it is prose."""
-    text = f'> ```xml\n<{BAR}DSML{BAR} invoke name="x">\n> ```'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"a quoted fence held on to a line outside its quote: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_line_outside_the_openers_list_indent_ends_the_fence():
-    """A body line indented less than the list item's content leaves the item, so
-    the fence ends there and the markup on that line is prose."""
-    text = f'- ```xml\n  code\n<{BAR}DSML{BAR} invoke name="x">'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, (
-        f"a list-item fence held on to a line outside the item: {text!r}"
-    )
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-# --- an escaped backtick may close a span ---
-
-
-@pytest.mark.asyncio
-async def test_an_escaped_backtick_closes_an_open_span():
-    """A backslash-escaped backtick opens no span, but it does close one."""
-    text = f'`code\\` <{BAR}DSML{BAR} invoke name="x">`'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"an escaped closer hid the markup: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-# --- a setext underline ends a paragraph ---
-
-
-@pytest.mark.asyncio
-async def test_a_setext_underline_ends_the_paragraph_before_it():
-    """A run of `=` under a paragraph line makes it a heading, so the markup after
-    the underline is prose."""
-    text = f'Stray `a\n===\n<{BAR}DSML{BAR} invoke name="x">\n`'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"a setext underline did not end the paragraph: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-# --- a numbered marker other than `1.` does not interrupt a paragraph ---
-
-
-@pytest.mark.asyncio
-async def test_a_numbered_marker_other_than_one_does_not_interrupt_a_paragraph():
-    """`2.` cannot start a list inside an open paragraph, so the span stays open
-    and the tag in it is code."""
-    text = f'Use `<{BAR}DSML{BAR} invoke name="x">\n2. y`'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"`2.` interrupted the paragraph: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_numbered_marker_of_one_does_interrupt_a_paragraph():
-    """`1.` does start a list inside an open paragraph, so the span before it ends
-    and the tag is prose."""
-    text = f'Use `<{BAR}DSML{BAR} invoke name="x">\n1. y`'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"`1.` did not interrupt the paragraph: {text!r}"
-    assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
-
-
-# --- an entity needs its semicolon ---
-
-
-@pytest.mark.asyncio
-async def test_an_entity_without_a_semicolon_names_no_tag():
-    """A bare `&lt` is literal text to a reader, so the tag it would spell is not
-    on screen and the turn completes."""
-    text = f'&lt{BAR}DSML{BAR} invoke name="x">'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is False, f"a bare `&lt` was decoded as a tag: {text!r}"
-    assert _markup_errors(chunks) == [], f"a quotation was reported as a call: {chunks}"
-
-
-@pytest.mark.asyncio
-async def test_a_thematic_break_ends_the_paragraph_before_it():
-    """A run of `*` on its own line is a thematic break, so the backtick above
-    it and the one after the markup pair with nothing and the markup is prose."""
-    text = f'Stray ` backtick\n***\n<{BAR}DSML{BAR} invoke name="x"> `'
-    chunks, session = await _parse([_agent_message(text), _turn_completed()])
-
-    assert session.is_error is True, f"a thematic break did not end the paragraph: {text!r}"
     assert len(_markup_errors(chunks)) == 1, f"expected one markup error chunk, got {chunks}"
 
 

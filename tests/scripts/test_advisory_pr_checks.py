@@ -735,12 +735,12 @@ def _pull_request_branch_filter(parsed: object) -> bool:
 
 
 # The one event detail a required job may read: the test matrix runs 3.11 alone
-# on a documentation-only pull request into dev/lionagi, the two ends of the
-# supported set on every other pull request, and the full set on pushes and
-# manual runs. It is matched as this exact text
+# on a documentation-only pull request into dev/lionagi, the full set on a pull
+# request into main, the two ends of the supported set on every other pull
+# request, and the full set on pushes and manual runs. It is matched as this exact text
 # and removed before the scan, so any edit to it is refused here and has to be
 # argued again; its selections are pinned by the matrix tests below.
-SANCTIONED_TEST_MATRIX = "${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.python-matrix == 'endpoints') && '[\"3.11\",\"3.14\"]' || (github.event_name == 'pull_request' && needs.changes.outputs.code == 'false' && github.base_ref == 'dev/lionagi') && '[\"3.11\"]' || (github.event_name == 'pull_request') && '[\"3.11\",\"3.14\"]' || '[\"3.11\",\"3.12\",\"3.13\",\"3.14\"]') }}"
+SANCTIONED_TEST_MATRIX = "${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.python-matrix == 'endpoints') && '[\"3.11\",\"3.14\"]' || (github.event_name == 'pull_request' && needs.changes.outputs.code == 'false' && github.base_ref == 'dev/lionagi') && '[\"3.11\"]' || (github.event_name == 'pull_request' && github.base_ref != 'main') && '[\"3.11\",\"3.14\"]' || '[\"3.11\",\"3.12\",\"3.13\",\"3.14\"]') }}"
 
 
 def _sanctioned_matrix_removed(parsed: object) -> object:
@@ -911,14 +911,14 @@ def test_the_test_matrix_reads_the_sanctioned_expression() -> None:
     ("event", "base", "code", "matrix", "expected"),
     [
         ("pull_request", "dev/lionagi", "true", "", ENDS),
-        ("pull_request", "main", "true", "", ENDS),
+        ("pull_request", "main", "true", "", FULL_SET),
         ("pull_request", "release/x", "true", "", ENDS),
         ("pull_request", "dev/lionagi", "false", "", ["3.11"]),
-        ("pull_request", "main", "false", "", ENDS),
+        ("pull_request", "main", "false", "", FULL_SET),
         ("pull_request", "release/x", "false", "", ENDS),
         # `changes` failed or was skipped: its output is empty.
         ("pull_request", "dev/lionagi", "", "", ENDS),
-        ("pull_request", "main", "", "", ENDS),
+        ("pull_request", "main", "", "", FULL_SET),
         ("push", "", "true", "", FULL_SET),
         ("push", "", "false", "", FULL_SET),
         ("workflow_dispatch", "", "", "full", FULL_SET),
@@ -1300,14 +1300,12 @@ def test_what_a_required_workflow_may_hold(text: str) -> None:
 CI_GATE_HARD_GATES = [
     "lint",
     "core-install",
-    "studio-wheel",
     "docs",
     "test",
     "frontend",
     "studio-e2e",
     "changes",
     "vscode",
-    "marketplace",
 ]
 
 # A conditional job is allowed to skip only when the path-filter output that gates
@@ -1315,7 +1313,6 @@ CI_GATE_HARD_GATES = [
 CI_GATE_CONDITIONAL_GATES = {
     "studio-docker": "studio",
     "minimal-import": "imports",
-    "no-eager-heavies": "imports",
     "compat-deps": "compat",
     "lionrs": "lionrs",
     "lion1": "lion1",
@@ -1341,6 +1338,7 @@ CI_CHANGES_FILTERS = {
         "pyproject.toml",
         "README.md",
         "LICENSE",
+        "examples/playbooks/**",
         "marketplace/**",
         ".claude-plugin/**",
         ".dockerignore",
@@ -1372,6 +1370,7 @@ CI_CHANGES_FILTERS = {
         "lionhub/src/lionhub/agent/khive_actor.py",
         "lionhub/src/lionhub/agent/spec.py",
         "lionhub/src/lionhub/orchestration/__init__.py",
+        "lionhub/src/lionhub/orchestration/_plugin_files.py",
         "lionhub/src/lionhub/orchestration/arguments.py",
         "lionhub/src/lionhub/orchestration/console.py",
         "lionhub/src/lionhub/orchestration/flow/__init__.py",

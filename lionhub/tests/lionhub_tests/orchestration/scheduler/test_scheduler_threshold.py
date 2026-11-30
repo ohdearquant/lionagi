@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from tests._scheduler_claims import fire_with_claim
+from tests._state_seed import seed_progression_session
 
 
 def _minimal_schedule(**overrides) -> dict:
@@ -884,36 +885,26 @@ async def test_metric_unreported_sessions_counts_null_cost_terminal_sessions_in_
 
     await _make_session(state, "s1", status="completed", ended_at=100.0, total_cost_usd=1.5)
     # s2 never got a total_cost_usd update -- terminal but unreported.
-    await state.create_progression("prog-s2")
-    await state.create_session(
-        {
-            "id": "s2",
-            "progression_id": "prog-s2",
-            "status": "completed",
-            "started_at": 99.0,
-            "ended_at": 110.0,
-        }
+    await seed_progression_session(
+        state,
+        id="s2",
+        progression_id="prog-s2",
+        status="completed",
+        started_at=99.0,
+        ended_at=110.0,
     )
     # s3-running: unreported cost is expected mid-flight, not a gap.
-    await state.create_progression("prog-s3")
-    await state.create_session(
-        {
-            "id": "s3-running",
-            "progression_id": "prog-s3",
-            "status": "running",
-            "started_at": 105.0,
-        }
+    await seed_progression_session(
+        state, id="s3-running", progression_id="prog-s3", status="running", started_at=105.0
     )
     # s4-before-window: unreported but outside the window.
-    await state.create_progression("prog-s4")
-    await state.create_session(
-        {
-            "id": "s4-before-window",
-            "progression_id": "prog-s4",
-            "status": "completed",
-            "started_at": 9.0,
-            "ended_at": 10.0,
-        }
+    await seed_progression_session(
+        state,
+        id="s4-before-window",
+        progression_id="prog-s4",
+        status="completed",
+        started_at=9.0,
+        ended_at=10.0,
     )
 
     unreported = await state.metric_unreported_sessions("total_cost_usd", window_start=50.0)

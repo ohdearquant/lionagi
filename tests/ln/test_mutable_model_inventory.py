@@ -282,12 +282,6 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "Call(func=Attribute(value=Name(id='object', ctx=Load()), attr='__setattr__', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='name', ctx=Load()), Call(func=Name(id='_track_mutable', ctx=Load()), args=[Call(func=Name(id='getattr', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='name', ctx=Load())], keywords=[]), Attribute(value=Name(id='self', ctx=Load()), attr='_touch_revision', ctx=Load())], keywords=[])], keywords=[])",
     ): "a render-input field set by name",
     (
-        "lionhub.providers.anthropic.claude_code",
-        "ClaudeCodeCLIEndpoint._call",
-        "setattr-arguments",
-        "Call(func=Attribute(value=Name(id='object', ctx=Load()), attr='__setattr__', ctx=Load()), args=[Name(id='req2', ctx=Load()), Name(id='_runtime_field', ctx=Load()), Call(func=Name(id='getattr', ctx=Load()), args=[Name(id='request', ctx=Load()), Name(id='_runtime_field', ctx=Load())], keywords=[])], keywords=[])",
-    ): "a runtime field copied by name",
-    (
         "lionagi.service.connections.endpoint_config",
         "EndpointConfig.update",
         "setattr-arguments",

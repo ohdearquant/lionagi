@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import text
 
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 
 async def _session(db, metadata=None):
@@ -136,14 +137,8 @@ async def test_postgres_two_connections_increment_atomically(pg_url):
     sid = str(uuid.uuid4())
     progression = str(uuid.uuid4())
     async with StateDB(url=pg_url) as first, StateDB(url=pg_url) as second:
-        await first.create_progression(progression)
-        await first.create_session(
-            {
-                "id": sid,
-                "progression_id": progression,
-                "status": "running",
-                "node_metadata": {"pid": 123},
-            }
+        await seed_progression_session(
+            first, id=sid, progression_id=progression, status="running", node_metadata={"pid": 123}
         )
         row = await first.get_session(sid)
         first_result, second_result = await asyncio.gather(

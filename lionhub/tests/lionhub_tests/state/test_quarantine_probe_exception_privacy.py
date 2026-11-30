@@ -9,6 +9,7 @@ import pytest
 
 from lionhub.state._quarantine_identity import QuarantineProbeError, is_current_quarantine
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 
 @pytest.mark.parametrize("kind", ["session", "invocation"])
@@ -19,15 +20,13 @@ async def test_probe_failure_has_no_private_exception_graph(kind, failure, tmp_p
         metadata = {"pid": 123, "pid_create_time": 42.0, "pid_host": "local"}
         if kind == "session":
             progression_id = str(uuid.uuid4())
-            await db.create_progression(progression_id)
-            await db.create_session(
-                {
-                    "id": entity_id,
-                    "progression_id": progression_id,
-                    "status": "running",
-                    "started_at": 1.0,
-                    "node_metadata": metadata,
-                }
+            await seed_progression_session(
+                db,
+                id=entity_id,
+                progression_id=progression_id,
+                status="running",
+                started_at=1.0,
+                node_metadata=metadata,
             )
             get = db.get_session
         else:

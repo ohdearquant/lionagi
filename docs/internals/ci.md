@@ -142,10 +142,11 @@ verification shell with mock HTTP responses. These checks do not publish images.
 
 ## Test lanes
 
-Pull requests run Python 3.11 and 3.14, with only 3.11 for documentation-only
-changes into `dev/lionagi`. The full Python 3.11–3.14 set runs on pushes to
-`main` and `develop`, so a failure exclusive to 3.12 or 3.13 shows on the push
-that follows a merge rather than on the pull request. A separate workflow
+Pull requests into `main` run the full Python 3.11–3.14 set. Other pull
+requests run Python 3.11 and 3.14, with only 3.11 for documentation-only
+changes into `dev/lionagi`. The full set also runs on pushes to `main` and
+`develop`, so a failure exclusive to 3.12 or 3.13 in a pull request into
+`dev/lionagi` shows on the pull request that takes `dev/lionagi` into `main`. A separate workflow
 runs the full set against the current `dev/lionagi` commit daily at 07:23 UTC and
 on manual dispatch. The scheduled run skips a commit already verified by the
 previous successful scheduled run and reports failures through a single labeled

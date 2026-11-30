@@ -243,3 +243,28 @@ does not use your normal `~/.lionagi/state.db`.
 
 For the backend, desktop shell, and product-level instructions, see the
 [Studio README](../README.md) and [Studio getting-started guide](../../../docs/guides/studio-getting-started.md).
+
+## Translating Studio
+
+English defines the message keys in `src/messages/en.json`. Each other locale
+keeps its translations in the matching JSON file. A literal string stays fixed
+when the English copy changes. Set a leaf to `null` to follow the English
+wording for that key, including later edits.
+
+Text retained across several locales is stored in
+`src/messages/shared/fixed.json`. Each group names the locales that use its
+fixed strings, indexed by the full message key. A locale can override a shared
+entry with its own literal or an explicit English reference. An omitted key
+needs a named fixed entry. Studio reports missing and unknown keys.
+
+From this directory, export a complete nested ICU catalog for a translation
+tool and import the edited file:
+
+```sh
+npm run --silent messages -- export fr > /tmp/studio-fr.json
+npm run --silent messages -- import fr /tmp/studio-fr.json
+```
+
+Import preserves each unchanged source choice and writes changed translations
+as local literals. Add new keys to English and provide a translation for every
+supported locale. Run `npm test -- src/i18n` to check coverage and ICU rendering.

@@ -242,6 +242,7 @@ _MIGRATED_AREAS = {
     "approvals",
     "admin",
     "schedules",
+    "dispatch",
     "stats",
     "attention",
     "hooks",

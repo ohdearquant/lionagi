@@ -13,6 +13,7 @@ import Modal from "@/components/ui/Modal";
 import Timestamp from "@/components/ui/Timestamp";
 import { listTeams, getTeam } from "@/lib/api";
 import type { TeamSummary, TeamDetail } from "@/lib/api";
+import { observeRead } from "@/lib/observeRead";
 
 export interface TeamsRouteSearch {
   s?: string;
@@ -38,25 +39,18 @@ function useTeamsData() {
   const [error, setError] = useState(false);
 
   const load = useCallback(() => {
-    let alive = true;
     setLoading(true);
     setError(false);
-    listTeams({ limit: PAGE_SIZE, offset: 0 })
-      .then((res) => {
-        if (!alive) return;
+    return observeRead(
+      listTeams({ limit: PAGE_SIZE, offset: 0 }),
+      (res) => {
         setTeams(res.teams);
         setTotal(res.total);
         setHasNext(res.has_next);
-      })
-      .catch(() => {
-        if (alive) setError(true);
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
+      },
+      () => setError(true),
+      setLoading,
+    );
   }, []);
 
   const loadMore = useCallback(async () => {
@@ -190,24 +184,11 @@ function TeamDetailModal({ teamId, onClose }: { teamId: string; onClose: () => v
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    let alive = true;
     /* eslint-disable react-hooks/set-state-in-effect -- synchronous resets clear stale state before the async fetch resolves */
     setLoading(true);
     setError(false);
     /* eslint-enable react-hooks/set-state-in-effect */
-    getTeam(teamId)
-      .then((d) => {
-        if (alive) setTeam(d);
-      })
-      .catch(() => {
-        if (alive) setError(true);
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
+    return observeRead(getTeam(teamId), setTeam, () => setError(true), setLoading);
   }, [teamId]);
 
   return (

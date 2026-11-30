@@ -58,6 +58,7 @@ _GOLDEN_ROUTES: tuple[tuple[str, str], ...] = (
     ("DELETE", "/api/hooks/library/{name}"),
     ("DELETE", "/api/mcp/servers/{name}"),
     ("DELETE", "/api/operator/conversations/{conversation_id}"),
+    ("DELETE", "/api/operator/conversations/{conversation_id}/attachments/{attachment_id}"),
     ("DELETE", "/api/playbooks/{name}"),
     ("DELETE", "/api/projects/{name}"),
     ("DELETE", "/api/schedules/{schedule_id}"),
@@ -82,6 +83,8 @@ _GOLDEN_ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", "/api/engine-catalog/blueprints"),
     ("GET", "/api/engine-catalog/preset"),
     ("GET", "/api/engine-catalog/presets"),
+    ("GET", "/api/dispatch/"),
+    ("GET", "/api/dispatch/{id}"),
     ("GET", "/api/engine-defs/"),
     ("GET", "/api/engine-defs/{def_id}"),
     ("GET", "/api/engine-runs/"),
@@ -96,6 +99,7 @@ _GOLDEN_ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", "/api/mcp/servers/{name}"),
     ("GET", "/api/operator/conversations"),
     ("GET", "/api/operator/conversations/{conversation_id}"),
+    ("GET", "/api/operator/conversations/{conversation_id}/attachments/{attachment_id}"),
     ("GET", "/api/operator/conversations/{conversation_id}/stream"),
     ("GET", "/api/operator/hooks"),
     ("GET", "/api/operator/models"),
@@ -165,6 +169,7 @@ _GOLDEN_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", "/api/mcp/servers/{name}/enable"),
     ("POST", "/api/mcp/servers/{name}/validate"),
     ("POST", "/api/operator/conversations"),
+    ("POST", "/api/operator/conversations/{conversation_id}/attachments"),
     ("POST", "/api/operator/conversations/{conversation_id}/effects/{effect_id}/ack"),
     ("POST", "/api/operator/conversations/{conversation_id}/fork"),
     (
@@ -287,7 +292,7 @@ def test_golden_route_table_matches_pinned_snapshot():
 
 
 def test_golden_route_count_pinned():
-    assert len(_GOLDEN_ROUTES) == 148
+    assert len(_GOLDEN_ROUTES) == 153
 
 
 def _compiled_match_shape(path_template: str) -> str:

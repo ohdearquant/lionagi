@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 from lionhub.orchestration.schedule.timing import (
@@ -98,6 +98,29 @@ OPERATOR_CWD_ENV_VAR = "LIONAGI_STUDIO_OPERATOR_CWD"
 OPERATOR_CWD_DEFAULT: Path = Path.home().resolve()
 OPERATOR_CWD_RULE_ENV = f"env:{OPERATOR_CWD_ENV_VAR}"
 OPERATOR_CWD_RULE_DEFAULT = "daemon-config-default:user-home"
+
+
+@dataclass(frozen=True, slots=True)
+class OperatorAttachmentLimits:
+    max_image_bytes: int = 3_750_000
+    max_image_edge: int = 8_000
+    max_conversation_count: int = 50
+    max_conversation_bytes: int = 100_000_000
+    max_root_bytes: int = 1_000_000_000
+
+    @classmethod
+    def from_environment(cls) -> OperatorAttachmentLimits:
+        values = {}
+        for item in fields(cls):
+            name = f"LIONAGI_STUDIO_OPERATOR_ATTACHMENT_{item.name.upper()}"
+            try:
+                value = int(os.environ.get(name, item.default))
+            except ValueError as exc:
+                raise ValueError(f"{name} must be a positive 64-bit integer") from exc
+            if not 0 < value < 1 << 63:
+                raise ValueError(f"{name} must be a positive 64-bit integer")
+            values[item.name] = value
+        return cls(**values)
 
 
 @dataclass(frozen=True, slots=True)

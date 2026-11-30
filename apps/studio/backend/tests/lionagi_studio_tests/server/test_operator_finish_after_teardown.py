@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 
 import pytest
 
@@ -89,6 +90,176 @@ async def test_done_waits_for_teardown_before_next_turn(tmp_path, monkeypatch):
     finally:
         release.set()
         await asyncio.wait_for(coordinator.shutdown(), 10)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["once", "persistent", "unknown", "lost-commit-reply"])
+async def test_operator_names_session_when_terminal_write_fails(tmp_path, monkeypatch, failure):
+    path = tmp_path / "state.db"
+    _patch_state_db(monkeypatch, path)
+    store = OperatorStore(path)
+    coordinator = OperatorCoordinator(store=store, engine_factory=MessageWritingEngine)
+    update = StateDB.update_status
+    attempts = 0
+
+    if failure == "persistent":
+        # A real SQLite refusal during the guarded update. Other writes, including the
+        # Operator's diagnostic frame in this database, remain available.
+        async with StateDB(path) as db:
+            await db.execute(
+                "CREATE TRIGGER refuse_terminal BEFORE UPDATE OF status ON sessions "
+                "WHEN NEW.status = 'completed' BEGIN "
+                "SELECT RAISE(ABORT, 'fixture terminal update refused'); END"
+            )
+
+    async def fail_terminal_write(self, entity_type, entity_id, **kwargs):
+        nonlocal attempts
+        if entity_type == "session" and kwargs["new_status"] == "completed":
+            attempts += 1
+            if attempts == 1 and failure != "persistent":
+                if failure == "unknown":
+
+                    async def unavailable(_sid):
+                        raise sqlite3.OperationalError("fixture readback failure")
+
+                    monkeypatch.setattr(self, "get_session", unavailable)
+                if failure == "lost-commit-reply":
+                    await update(self, entity_type, entity_id, **kwargs)
+                raise sqlite3.OperationalError("fixture terminal write failure")
+        return await update(self, entity_type, entity_id, **kwargs)
+
+    monkeypatch.setattr(StateDB, "update_status", fail_terminal_write)
+    await coordinator.startup()
+    cid = (await coordinator.create_conversation())["conversation"]["id"]
+    try:
+        first = await coordinator.submit(
+            cid, instruction="first", context=_CONTEXT, expected_last_sequence=0
+        )
+        frames = await _wait_done(store, cid)
+        sid = next(
+            f["payload"]["result"]["runId"]
+            for f in frames
+            if f["type"] == "tool_result" and f["payload"].get("result", {}).get("runId")
+        )
+        async with StateDB(path) as db:
+            initial = await db.get_session(sid)
+        last_sequence = frames[-1]["sequence"]
+        second = await coordinator.submit(
+            cid, instruction="second", context=_CONTEXT, expected_last_sequence=last_sequence
+        )
+        later = await _wait_done_since(store, cid, last_sequence)
+        expected = "completed" if failure == "lost-commit-reply" else "failed"
+        assert [f["payload"]["outcome"] for f in _done_for(later, second["requestId"])] == [
+            expected
+        ]
+        if expected == "failed":
+            (blocked,) = [f["payload"]["error"] for f in later if f["type"] == "error"]
+            assert blocked["code"] == "conflict"
+            assert sid in blocked["message"] and "running" in blocked["message"]
+            assert blocked["details"]["blockingSessionId"] == sid
+            assert blocked["retryable"] is False
+            (first_error,) = [f["payload"]["error"] for f in frames if f["type"] == "error"]
+            assert first_error["code"] == "service_failure"
+            observed = "unknown" if failure == "unknown" else "running"
+            assert sid in first_error["message"] and observed in first_error["message"]
+            assert first_error["details"]["runId"] == sid
+            assert first_error["retryable"] is False
+            async with StateDB(path) as db:
+                after = await db.get_session(sid)
+            assert initial["status"] == after["status"] == "running"
+            assert initial["cli_worker_generation"] == after["cli_worker_generation"]
+            assert attempts == 1
+        else:
+            assert initial["status"] == "completed"
+            assert not any(f["type"] == "error" for f in frames + later)
+        assert [f["payload"]["outcome"] for f in _done_for(frames, first["requestId"])] == [
+            expected
+        ]
+    finally:
+        await asyncio.wait_for(coordinator.shutdown(), 10)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("problem", "status", "code"),
+    [(RuntimeError, "failed", "model_failure"), (asyncio.CancelledError, "cancelled", "cancelled")],
+)
+async def test_operator_preserves_engine_error_with_lost_status(
+    tmp_path, monkeypatch, problem, status, code
+):
+    path = tmp_path / "state.db"
+    _patch_state_db(monkeypatch, path)
+    store = OperatorStore(path)
+
+    class InterruptedEngine(MessageWritingEngine):
+        async def _stream(self, turn):
+            async for event in super()._stream(turn):
+                yield event
+            raise problem("test engine stopped")
+
+    coordinator = OperatorCoordinator(store=store, engine_factory=InterruptedEngine)
+    update = StateDB.update_status
+
+    async def unavailable(self, entity_type, entity_id, **kwargs):
+        if entity_type == "session" and kwargs["new_status"] == status:
+            raise sqlite3.OperationalError("fixture terminal write failure")
+        return await update(self, entity_type, entity_id, **kwargs)
+
+    monkeypatch.setattr(StateDB, "update_status", unavailable)
+    await coordinator.startup()
+    try:
+        cid = (await coordinator.create_conversation())["conversation"]["id"]
+        turn = await coordinator.submit(
+            cid, instruction="first", context=_CONTEXT, expected_last_sequence=0
+        )
+        frames = await _wait_done(store, cid)
+        (error,) = [f["payload"]["error"] for f in frames if f["type"] == "error"]
+        assert error["code"] == code and error["retryable"] is False
+        assert error["details"]["runId"] in error["message"]
+        assert "could not confirm" in error["message"] and "running" in error["message"]
+        assert _done_for(frames, turn["requestId"])[0]["payload"]["outcome"] == status
+    finally:
+        await coordinator.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_operator_waits_for_existing_session_owner_to_finish(tmp_path, monkeypatch):
+    from lionagi import Branch
+
+    path = tmp_path / "state.db"
+    _patch_state_db(monkeypatch, path)
+    store = OperatorStore(path)
+    coordinator = OperatorCoordinator(store=store, engine_factory=MessageWritingEngine)
+    await coordinator.startup()
+    cid = (await coordinator.create_conversation())["conversation"]["id"]
+    branch_id = await store.claim_branch_id(cid)
+    live = await runs_mod.setup_agent_persist(Branch(id=branch_id), share_db=False)
+    try:
+        sid = live["session_id"]
+        generation = (await live["db"].get_session(sid))["cli_worker_generation"]
+        await coordinator.submit(
+            cid, instruction="blocked", context=_CONTEXT, expected_last_sequence=0
+        )
+        frames = await _wait_done(store, cid)
+        (error,) = [f["payload"]["error"] for f in frames if f["type"] == "error"]
+        assert error["code"] == "conflict" and error["details"]["blockingSessionId"] == sid
+        row = await live["db"].get_session(sid)
+        assert row["status"] == "running" and row["cli_worker_generation"] == generation
+        assert await runs_mod.teardown_agent_persist(live, status="completed") in {
+            "completed",
+            "completed_empty",
+        }
+        live = None
+        last = frames[-1]["sequence"]
+        accepted = await coordinator.submit(
+            cid, instruction="now available", context=_CONTEXT, expected_last_sequence=last
+        )
+        later = await _wait_done_since(store, cid, last)
+        assert _done_for(later, accepted["requestId"])[0]["payload"]["outcome"] == "completed"
+    finally:
+        if live is not None:
+            await runs_mod.teardown_agent_persist(live, status="cancelled")
+        await coordinator.shutdown()
 
 
 @pytest.mark.asyncio

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,27 @@ SNAPSHOT_SEARCHED_FROM_KEY = "lionagiSnapshotSearchedFrom"
 MCP_CONFIG_COPY_NAME = "mcp-config.json"
 # Beside the copy, the absolute path the caller named, kept as provenance only.
 MCP_CONFIG_NAMED_KEY = "mcp_config_named"
+
+
+def _valid_recorded_mcp_path(path: object, is_absolute: Callable[[str], bool]) -> bool:
+    return isinstance(path, str) and bool(path.strip()) and is_absolute(path)
+
+
+def _valid_recorded_mcp_origin(
+    origin: object,
+    path: object,
+    disabled: object,
+    *,
+    other_path: object = None,
+    is_absolute: Callable[[str], bool] = os.path.isabs,
+) -> bool:
+    """Check the recorded file choice before applying the caller's provenance rules."""
+    return (
+        origin in ("explicit", "submit_snapshot")
+        and disabled is False
+        and other_path is None
+        and _valid_recorded_mcp_path(path, is_absolute)
+    )
 
 
 class McpConfigError(SubmitInputError):

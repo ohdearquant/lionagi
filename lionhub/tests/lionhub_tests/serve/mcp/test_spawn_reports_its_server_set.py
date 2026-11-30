@@ -19,15 +19,8 @@ import json
 import pytest
 
 from lionhub.serve.mcp import config, jobs
-
-
-@pytest.fixture
-def sandbox(monkeypatch, tmp_path):
-    monkeypatch.setattr(config, "JOBS_DIR", tmp_path / "jobs")
-    monkeypatch.setattr("lionhub.orchestration.runs.RUNS_ROOT", tmp_path / "runs")
-    monkeypatch.setattr(config, "li_command", lambda: ["echo"])
-    monkeypatch.setattr(jobs, "_read_lifecycle", lambda run_id: None)
-    return tmp_path
+from tests._mcp_config_test_support import sandbox as sandbox
+from tests._mcp_config_test_support import submit_dir as submit_dir
 
 
 class _FakeProc:
@@ -38,19 +31,6 @@ class _FakeProc:
         # submit() hands the child to a thread that waits on it; this one has
         # already exited.
         return 0
-
-
-@pytest.fixture
-def submit_dir(monkeypatch, tmp_path):
-    """A submitting directory with no MCP config above it.
-
-    The search walks to the filesystem root, so an ancestor's real .mcp.json
-    would otherwise decide these tests.
-    """
-    d = tmp_path / "submit"
-    d.mkdir()
-    monkeypatch.chdir(d)
-    return d
 
 
 @pytest.fixture

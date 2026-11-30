@@ -17,6 +17,7 @@ import type { ScheduleSummary } from "@/lib/types";
 
 const TABLE_FILE = path.resolve(__dirname, "SchedulesTable.tsx");
 const SRC = fs.readFileSync(TABLE_FILE, "utf-8");
+const RUN_CONTROLS = fs.readFileSync(path.resolve(__dirname, "ScheduleRunControls.tsx"), "utf-8");
 
 const api = vi.hoisted(() => ({
   triggerSchedule: vi.fn(() => Promise.resolve({ run_id: "run-abcdefgh" })),
@@ -127,17 +128,18 @@ describe("SchedulesTable — source contract", () => {
   });
 
   it("uses StatusPill with the session taxonomy for the last-run cell", () => {
-    expect(SRC).toContain('taxonomy="session"');
+    expect(SRC).toContain("<ScheduleLastRun");
+    expect(RUN_CONTROLS).toContain('taxonomy="session"');
   });
 
   it("renders the server's classification and never a raw error_detail", () => {
-    expect(SRC).toContain("run.error_class");
-    expect(SRC).not.toContain("run.error_detail");
+    expect(RUN_CONTROLS).toContain("run.error_class");
+    expect(SRC + RUN_CONTROLS).not.toContain("run.error_detail");
   });
 
   it("never leaks the raw error_detail into a hover title — only the classified line", () => {
-    expect(SRC).not.toMatch(/title=\{run\.error_detail/);
-    expect(SRC).toContain("title={errorLine}");
+    expect(SRC + RUN_CONTROLS).not.toMatch(/title=\{run\.error_detail/);
+    expect(RUN_CONTROLS).toContain("title={errorLine}");
   });
 
   it("has a sortable Next fire header wired to the sort toggle", () => {

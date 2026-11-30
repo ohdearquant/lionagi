@@ -416,29 +416,9 @@
             "default": false,
             "x-flag": "--fast"
           },
-          "verbose": {
-            "type": "boolean",
-            "description": "Stream the agent's output as it is produced instead of printing only the final result, and silence the progress lines that would interleave with it.",
-            "default": false,
-            "x-flag": "--verbose",
-            "x-aliases": [
-              "-v"
-            ]
-          },
-          "theme": {
-            "type": "string",
-            "enum": [
-              "light",
-              "dark"
-            ],
-            "description": "Pick the colour scheme printed output is tuned for: 'light' or 'dark' terminal.",
-            "x-flag": "--theme"
-          },
-          "effort": {
-            "type": "string",
-            "description": "Override effort (overrides spec suffix). claude: low|medium|high|xhigh|max. codex: none|minimal|low|medium|high|xhigh|max|ultra (max/ultra clamp per model support). gemini-code/gemini-cli: folded into --model as Low|Medium|High (Gemini 3.1 Pro has no Medium).",
-            "x-flag": "--effort"
-          },
+          "verbose": "@fixture/run-verbose",
+          "theme": "@fixture/run-theme",
+          "effort": "@fixture/run-effort",
           "cwd": {
             "type": "string",
             "description": "Directory the agent's process runs in \u2014 the repo or worktree it acts on. Defaults to the current directory.",
@@ -449,21 +429,9 @@
             "description": "Include this sender label in the configured terminal notice.",
             "x-flag": "--notify-sender"
           },
-          "timeout": {
-            "type": "integer",
-            "description": "Hard wall-clock timeout in seconds. When set, a [DEADLINE] preamble is injected into the agent's prompt so the agent knows its time budget and can pace reasoning accordingly.",
-            "x-flag": "--timeout"
-          },
-          "invocation": {
-            "type": "string",
-            "description": "Parent invocation id (from `li invoke start`). Groups this session under a skill orchestration record. Optional.",
-            "x-flag": "--invocation"
-          },
-          "project": {
-            "type": "string",
-            "description": "Explicit project name for this session. Overrides auto-detection from .lionagi/config.toml or git remote.",
-            "x-flag": "--project"
-          },
+          "timeout": "@fixture/run-timeout",
+          "invocation": "@fixture/run-invocation",
+          "project": "@fixture/run-project",
           "resume_on_timeout": {
             "type": "boolean",
             "description": "If the run terminates on `timeout`, automatically fire one resume of the same session with 'continue and conclude the task' and report the combined result. Bounded to a single auto-resume; a timeout on the resumed leg terminates normally. Same effect as an agent profile's 'resume_on_timeout: once'.",
@@ -1506,29 +1474,9 @@
             "default": false,
             "x-flag": "--fast"
           },
-          "verbose": {
-            "type": "boolean",
-            "description": "Stream the agent's output as it is produced instead of printing only the final result, and silence the progress lines that would interleave with it.",
-            "default": false,
-            "x-flag": "--verbose",
-            "x-aliases": [
-              "-v"
-            ]
-          },
-          "theme": {
-            "type": "string",
-            "enum": [
-              "light",
-              "dark"
-            ],
-            "description": "Pick the colour scheme printed output is tuned for: 'light' or 'dark' terminal.",
-            "x-flag": "--theme"
-          },
-          "effort": {
-            "type": "string",
-            "description": "Override effort (overrides spec suffix). claude: low|medium|high|xhigh|max. codex: none|minimal|low|medium|high|xhigh|max|ultra (max/ultra clamp per model support). gemini-code/gemini-cli: folded into --model as Low|Medium|High (Gemini 3.1 Pro has no Medium).",
-            "x-flag": "--effort"
-          },
+          "verbose": "@fixture/run-verbose",
+          "theme": "@fixture/run-theme",
+          "effort": "@fixture/run-effort",
           "cwd": {
             "type": "string",
             "description": "Directory the agent's process runs in \u2014 the repo or worktree it acts on. Defaults to the current directory.",
@@ -1539,21 +1487,9 @@
             "description": "Include this sender label in the configured terminal notice.",
             "x-flag": "--notify-sender"
           },
-          "timeout": {
-            "type": "integer",
-            "description": "Hard wall-clock timeout in seconds. When set, a [DEADLINE] preamble is injected into the agent's prompt so the agent knows its time budget and can pace reasoning accordingly.",
-            "x-flag": "--timeout"
-          },
-          "invocation": {
-            "type": "string",
-            "description": "Parent invocation id (from `li invoke start`). Groups this session under a skill orchestration record. Optional.",
-            "x-flag": "--invocation"
-          },
-          "project": {
-            "type": "string",
-            "description": "Explicit project name for this session. Overrides auto-detection from .lionagi/config.toml or git remote.",
-            "x-flag": "--project"
-          },
+          "timeout": "@fixture/run-timeout",
+          "invocation": "@fixture/run-invocation",
+          "project": "@fixture/run-project",
           "resume_on_timeout": {
             "type": "boolean",
             "description": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed in a future release. Only `li agent` implements it.",
@@ -1776,29 +1712,9 @@
             "default": false,
             "x-flag": "--fast"
           },
-          "verbose": {
-            "type": "boolean",
-            "description": "Stream the agent's output as it is produced instead of printing only the final result, and silence the progress lines that would interleave with it.",
-            "default": false,
-            "x-flag": "--verbose",
-            "x-aliases": [
-              "-v"
-            ]
-          },
-          "theme": {
-            "type": "string",
-            "enum": [
-              "light",
-              "dark"
-            ],
-            "description": "Pick the colour scheme printed output is tuned for: 'light' or 'dark' terminal.",
-            "x-flag": "--theme"
-          },
-          "effort": {
-            "type": "string",
-            "description": "Override effort (overrides spec suffix). claude: low|medium|high|xhigh|max. codex: none|minimal|low|medium|high|xhigh|max|ultra (max/ultra clamp per model support). gemini-code/gemini-cli: folded into --model as Low|Medium|High (Gemini 3.1 Pro has no Medium).",
-            "x-flag": "--effort"
-          },
+          "verbose": "@fixture/run-verbose",
+          "theme": "@fixture/run-theme",
+          "effort": "@fixture/run-effort",
           "cwd": {
             "type": "string",
             "description": "Directory the agent's process runs in \u2014 the repo or worktree it acts on. Defaults to the current directory.",
@@ -1809,21 +1725,9 @@
             "description": "Include this sender label in the configured terminal notice.",
             "x-flag": "--notify-sender"
           },
-          "timeout": {
-            "type": "integer",
-            "description": "Hard wall-clock timeout in seconds. When set, a [DEADLINE] preamble is injected into the agent's prompt so the agent knows its time budget and can pace reasoning accordingly.",
-            "x-flag": "--timeout"
-          },
-          "invocation": {
-            "type": "string",
-            "description": "Parent invocation id (from `li invoke start`). Groups this session under a skill orchestration record. Optional.",
-            "x-flag": "--invocation"
-          },
-          "project": {
-            "type": "string",
-            "description": "Explicit project name for this session. Overrides auto-detection from .lionagi/config.toml or git remote.",
-            "x-flag": "--project"
-          },
+          "timeout": "@fixture/run-timeout",
+          "invocation": "@fixture/run-invocation",
+          "project": "@fixture/run-project",
           "resume_on_timeout": {
             "type": "boolean",
             "description": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed in a future release. Only `li agent` implements it.",
@@ -1988,11 +1892,7 @@
         "type": "object",
         "title": "schedule apply",
         "properties": {
-          "file": {
-            "type": "string",
-            "description": "Path to a ScheduleSet YAML file.",
-            "x-positional": true
-          },
+          "file": "@fixture/schedule-set-file",
           "dry_run": {
             "type": "boolean",
             "description": "Show the reconciliation plan with resolved values; no database writes.",
@@ -2005,12 +1905,7 @@
             "default": false,
             "x-flag": "--adopt"
           },
-          "as_json": {
-            "type": "boolean",
-            "description": "Emit JSON.",
-            "default": false,
-            "x-flag": "--json"
-          }
+          "as_json": "@fixture/schedule-json"
         },
         "additionalProperties": false,
         "required": [
@@ -2194,11 +2089,7 @@
         "type": "object",
         "title": "schedule delete",
         "properties": {
-          "id": {
-            "type": "string",
-            "description": "Id of the schedule, as returned by `li schedule list` in its `id` field.",
-            "x-positional": true
-          }
+          "id": "@fixture/schedule-id"
         },
         "additionalProperties": false,
         "required": [
@@ -2216,11 +2107,7 @@
         "type": "object",
         "title": "schedule disable",
         "properties": {
-          "id": {
-            "type": "string",
-            "description": "Id of the schedule, as returned by `li schedule list` in its `id` field.",
-            "x-positional": true
-          },
+          "id": "@fixture/schedule-id",
           "reason": {
             "type": "string",
             "description": "Optional explanation recorded when an enabled schedule is disabled. Refused if already disabled; no reason or history entry is added.",
@@ -2243,11 +2130,7 @@
         "type": "object",
         "title": "schedule enable",
         "properties": {
-          "id": {
-            "type": "string",
-            "description": "Id of the schedule, as returned by `li schedule list` in its `id` field.",
-            "x-positional": true
-          }
+          "id": "@fixture/schedule-id"
         },
         "additionalProperties": false,
         "required": [
@@ -2292,11 +2175,7 @@
         "type": "object",
         "title": "schedule get",
         "properties": {
-          "id": {
-            "type": "string",
-            "description": "Id of the schedule, as returned by `li schedule list` in its `id` field.",
-            "x-positional": true
-          }
+          "id": "@fixture/schedule-id"
         },
         "additionalProperties": false,
         "required": [
@@ -2339,12 +2218,7 @@
             "description": "Schedule run ID.",
             "x-positional": true
           },
-          "as_json": {
-            "type": "boolean",
-            "description": "Emit JSON.",
-            "default": false,
-            "x-flag": "--json"
-          }
+          "as_json": "@fixture/schedule-json"
         },
         "additionalProperties": false,
         "required": [
@@ -2362,11 +2236,7 @@
         "type": "object",
         "title": "schedule runs",
         "properties": {
-          "id": {
-            "type": "string",
-            "description": "Id of the schedule, as returned by `li schedule list` in its `id` field.",
-            "x-positional": true
-          },
+          "id": "@fixture/schedule-id",
           "limit": {
             "type": "integer",
             "description": "Max runs to return, 1-200 (default: 20).",
@@ -2381,12 +2251,7 @@
             "description": "Filter by run status; repeatable (e.g. failed, timed_out).",
             "x-flag": "--status"
           },
-          "as_json": {
-            "type": "boolean",
-            "description": "Emit JSON.",
-            "default": false,
-            "x-flag": "--json"
-          }
+          "as_json": "@fixture/schedule-json"
         },
         "additionalProperties": false,
         "required": [
@@ -2404,23 +2269,14 @@
         "type": "object",
         "title": "schedule status",
         "properties": {
-          "id": {
-            "type": "string",
-            "description": "Id of the schedule, as returned by `li schedule list` in its `id` field.",
-            "x-positional": true
-          },
+          "id": "@fixture/schedule-id",
           "wait": {
             "type": "boolean",
             "description": "Wait for the latest in-flight run to finish first.",
             "default": false,
             "x-flag": "--wait"
           },
-          "as_json": {
-            "type": "boolean",
-            "description": "Emit JSON.",
-            "default": false,
-            "x-flag": "--json"
-          }
+          "as_json": "@fixture/schedule-json"
         },
         "additionalProperties": false,
         "required": [
@@ -2438,11 +2294,7 @@
         "type": "object",
         "title": "schedule trigger",
         "properties": {
-          "id": {
-            "type": "string",
-            "description": "Id of the schedule, as returned by `li schedule list` in its `id` field.",
-            "x-positional": true
-          },
+          "id": "@fixture/schedule-id",
           "wait": {
             "type": "boolean",
             "description": "Block until the fired occurrence reaches a terminal status (retries a short grace period first, since the occurrence row isn't durably written until just after this returns a run id), then print its outcome and exit non-zero on failure.",
@@ -2466,17 +2318,8 @@
         "type": "object",
         "title": "schedule validate",
         "properties": {
-          "file": {
-            "type": "string",
-            "description": "Path to a ScheduleSet YAML file.",
-            "x-positional": true
-          },
-          "as_json": {
-            "type": "boolean",
-            "description": "Emit JSON.",
-            "default": false,
-            "x-flag": "--json"
-          }
+          "file": "@fixture/schedule-set-file",
+          "as_json": "@fixture/schedule-json"
         },
         "additionalProperties": false,
         "required": [

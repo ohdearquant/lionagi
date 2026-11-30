@@ -136,11 +136,6 @@ def test_required_option_detection_uses_registry_metadata(monkeypatch):
         "test_cmd": {"type": "string", "required": False},
     }
     monkeypatch.setitem(engine_defs.KIND_META, "research", meta)
-    monkeypatch.setattr(
-        engine_defs,
-        "_ALLOWED_OPTIONS_KEYS",
-        engine_defs._ALLOWED_OPTIONS_KEYS | {"future_input", "another_input"},
-    )
     empty = engine_defs._catalog_annotate_row({"kind": "research", "options": "{}"})
     assert empty["reasons"] == ["required_option_missing"]
     assert empty["missing_option_keys"] == ["another_input", "future_input"]
@@ -919,3 +914,50 @@ async def test_oversized_utf8_options_are_isolated_in_http(catalog_app):
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200
             assert detail.json() == rows[row_id]
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [
+        ("bad " + "[" * 33, "options_undecodable"),
+        ("]" * 33 + "[" * 64, "options_malformed"),
+        ('"unterminated' + "[" * 64, "options_malformed"),
+        ('"invalid\\z" ' + "[" * 33, "options_undecodable"),
+        ('"invalid\\\n' + "[" * 64, "options_malformed"),
+    ],
+)
+def test_malformed_options_keep_the_depth_error_precedence(raw, reason):
+    from lionagi_studio.services.engine_defs import _catalog_options
+
+    assert _catalog_options(raw) == (None, reason)
+
+
+async def test_utf16_catalog_keeps_utf8_byte_reasons_for_malformed_and_binary_options(catalog_app):
+    db_path, client = catalog_app
+    with sqlite3.connect(db_path) as db:
+        db.executescript("PRAGMA encoding='UTF-16be'; CREATE TABLE seed(x); DROP TABLE seed;")
+    await _initialize(db_path)
+    # Unescaped NUL is malformed JSON within the byte limit. Outside it the
+    # size refusal takes precedence, including when JSON quoting expands a NUL.
+    prefix = '{"x":"é\x00\\"'
+    exact = prefix + "x" * (65536 - len(prefix.encode()))
+    _insert(
+        db_path,
+        [
+            ("a", "within", "research", exact),
+            ("b", "above", "research", exact + "x"),
+            ("c", "binary", "research", b"x" * 65537),
+            ("d", "null", "research", None),
+        ],
+    )
+    async with client as ac:
+        listing = await ac.get("/api/engine-catalog/presets")
+        assert listing.status_code == 200
+        rows = listing.json()["items"]
+        assert [row["reasons"] for row in rows] == [
+            ["options_malformed"],
+            ["options_undecodable"],
+            ["options_undecodable"],
+            [],
+        ]
+        assert all("had_options" not in row for row in rows)

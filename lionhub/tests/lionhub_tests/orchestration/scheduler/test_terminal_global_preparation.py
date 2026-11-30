@@ -4,17 +4,15 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
-import os
-import socket
-import subprocess
 
 import pytest
 
 from lionhub.orchestration.scheduler import terminal_reconciliation
 from lionhub.state.lifecycle import settings_delivery
 from lionhub.state.lifecycle.reconciler import DeliveryOutcome, PreparedDelivery
+from tests._offline_effects import forbid_external_effects
+from tests._state_seed import seed_progression_session
 
 
 def _forbid(*_args, **_kwargs):
@@ -23,15 +21,7 @@ def _forbid(*_args, **_kwargs):
 
 @pytest.fixture(autouse=True)
 def _offline(monkeypatch):
-    for name in ("Popen", "run", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, _forbid)
-    for name in ("create_subprocess_exec", "create_subprocess_shell"):
-        monkeypatch.setattr(asyncio, name, _forbid)
-    for name in ("kill", "killpg", "system"):
-        monkeypatch.setattr(os, name, _forbid, raising=False)
-    for name in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, name, _forbid)
-    monkeypatch.setattr(socket, "create_connection", _forbid)
+    forbid_external_effects(monkeypatch, _forbid)
 
 
 class FakeDB:
@@ -176,9 +166,8 @@ async def test_global_replay_validation_controls_real_ledger(
     monkeypatch.setattr(settings_delivery, "load_global_settings_layer", lambda: settings)
     async with StateDB(tmp_path / "state.db") as db:
         await register_consumer(db, "settings-test", start="all")
-        await db.create_progression("progression")
-        await db.create_session(
-            {"id": "session", "progression_id": "progression", "status": "running"}
+        await seed_progression_session(
+            db, id="session", progression_id="progression", status="running"
         )
         db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         assert await db.update_status(
@@ -227,9 +216,8 @@ async def test_invalid_global_then_fixed_settings_retry_acks_same_event(tmp_path
     monkeypatch.setattr(settings_delivery, "build_handler", fake_build)
     async with StateDB(tmp_path / "state.db") as db:
         await register_consumer(db, "settings-test", start="all")
-        await db.create_progression("progression")
-        await db.create_session(
-            {"id": "session", "progression_id": "progression", "status": "running"}
+        await seed_progression_session(
+            db, id="session", progression_id="progression", status="running"
         )
         db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         assert await db.update_status(
@@ -283,9 +271,8 @@ async def test_real_global_yaml_root_controls_ack(tmp_path, monkeypatch, source,
     monkeypatch.setenv("HOME", str(home))
     async with StateDB(tmp_path / "state.db") as db:
         await register_consumer(db, "settings-test", start="all")
-        await db.create_progression("progression")
-        await db.create_session(
-            {"id": "session", "progression_id": "progression", "status": "running"}
+        await seed_progression_session(
+            db, id="session", progression_id="progression", status="running"
         )
         db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         assert await db.update_status(

@@ -13,6 +13,8 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 
+from tests._state_seed import seed_progression_session
+
 pytestmark = pytest.mark.asyncio(loop_scope="function")
 
 
@@ -529,14 +531,12 @@ async def test_unpersisted_orchestration_masks_an_outer_owner(
     await db.open()
     outer_id, generation = str(uuid4()), str(uuid4())
     progression_id = str(uuid4())
-    await db.create_progression(progression_id)
-    await db.create_session(
-        {
-            "id": outer_id,
-            "progression_id": progression_id,
-            "status": "running",
-            "cli_worker_generation": generation,
-        }
+    await seed_progression_session(
+        db,
+        id=outer_id,
+        progression_id=progression_id,
+        status="running",
+        cli_worker_generation=generation,
     )
     outer = h.workers._WorkerSpawnOwner(db, session_id=outer_id, generation_id=generation)
     observations = []

@@ -24,6 +24,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from . import _agent_run_stubs as run_stubs
+
 
 def _wire_agent_stubs(monkeypatch, tmp_path: Path):
     """Monkeypatch all external I/O in _run_agent so tests run without real I/O."""
@@ -51,26 +53,8 @@ def _wire_agent_stubs(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr(agent_mod, "setup_agent_persist", fake_setup)
     monkeypatch.setattr(agent_mod, "teardown_agent_persist", fake_teardown)
-    monkeypatch.setattr(agent_mod, "save_last_branch_pointer", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        agent_mod,
-        "_provenance",
-        SimpleNamespace(
-            resolve_model_spec=lambda p, m: f"{p}/{m}",
-            agent_definition_hash=lambda n: "abc",
-        ),
-    )
-    monkeypatch.setattr(agent_mod, "resolve_artifact_contract", lambda **_: None)
-    monkeypatch.setattr(
-        agent_mod,
-        "allocate_run",
-        lambda: SimpleNamespace(
-            run_id="r",
-            artifact_root=tmp_path / "artifacts",
-            stream_dir=tmp_path / "stream",
-            branches_dir=tmp_path / "branches",
-        ),
-    )
+    run_stubs.patch_run_metadata(monkeypatch, agent_mod)
+    run_stubs.patch_run_allocation(monkeypatch, agent_mod, tmp_path)
     return Branch
 
 
