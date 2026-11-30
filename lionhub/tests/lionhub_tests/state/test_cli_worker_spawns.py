@@ -18,6 +18,7 @@ from sqlalchemy import text
 from lionhub.state import db as db_module
 from lionhub.state.compat import CompatibilityProfile, StateCompatibilityRefused, read_closure
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 pytestmark = pytest.mark.asyncio(loop_scope="function")
 
@@ -31,16 +32,14 @@ async def db(tmp_path):
 async def _owner(db, *, session_id="Opaque/Owner", generation=None, source_kind="live"):
     generation = str(uuid.uuid4()) if generation is None else generation
     progression = str(uuid.uuid4())
-    await db.create_progression(progression)
-    await db.create_session(
-        {
-            "id": session_id,
-            "progression_id": progression,
-            "status": "running",
-            "invocation_kind": "agent",
-            "source_kind": source_kind,
-            "cli_worker_generation": generation,
-        }
+    await seed_progression_session(
+        db,
+        id=session_id,
+        progression_id=progression,
+        status="running",
+        invocation_kind="agent",
+        source_kind=source_kind,
+        cli_worker_generation=generation,
     )
     return session_id, generation
 

@@ -12,6 +12,7 @@ import pytest_asyncio
 from sqlalchemy import event, text
 
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 
 def uid() -> str:
@@ -218,15 +219,8 @@ async def test_a_failure_inside_the_transaction_commits_no_message(db: StateDB):
 
 async def test_the_session_activity_clock_moves_in_the_same_batch(db: StateDB):
     prog, sid = uid(), uid()
-    await db.create_progression(prog)
-    await db.create_session(
-        {
-            "id": sid,
-            "progression_id": prog,
-            "created_at": 1.0,
-            "updated_at": 1.0,
-            "last_message_at": 1.0,
-        }
+    await seed_progression_session(
+        db, id=sid, progression_id=prog, created_at=1.0, updated_at=1.0, last_message_at=1.0
     )
 
     await db.insert_messages(

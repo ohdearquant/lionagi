@@ -48,6 +48,7 @@ from tests._kill_test_support import _seed_session_with_id as _seed_session_with
 from tests._kill_test_support import _seed_show as _seed_show
 from tests._kill_test_support import _spawn_marked_child as _spawn_marked_child
 from tests._kill_test_support import temp_db_path as temp_db_path
+from tests._state_seed import seed_progression_session
 
 
 def _mock_runner_probe(monkeypatch: pytest.MonkeyPatch, pid: int, state: str) -> None:
@@ -567,15 +568,13 @@ async def test_do_kill_all_stale_recycled_pid_swept_with_correlation(
     async with StateDB() as db:
         sid = str(uuid.uuid4())
         prog = str(uuid.uuid4())
-        await db.create_progression(prog)
-        await db.create_session(
-            {
-                "id": sid,
-                "progression_id": prog,
-                "status": "running",
-                "started_at": old_start,
-                "node_metadata": {"pid": 12345, "pid_create_time": 100.0},
-            }
+        await seed_progression_session(
+            db,
+            id=sid,
+            progression_id=prog,
+            status="running",
+            started_at=old_start,
+            node_metadata={"pid": 12345, "pid_create_time": 100.0},
         )
 
     rc = await _do_kill_all_stale(threshold_seconds=3600, dry_run=False)
@@ -615,15 +614,13 @@ async def test_do_kill_all_stale_not_ours_evidence_reports_pid_was_alive(
     async with StateDB() as db:
         sid = str(uuid.uuid4())
         prog = str(uuid.uuid4())
-        await db.create_progression(prog)
-        await db.create_session(
-            {
-                "id": sid,
-                "progression_id": prog,
-                "status": "running",
-                "started_at": old_start,
-                "node_metadata": {"pid": 12345, "pid_create_time": 100.0},
-            }
+        await seed_progression_session(
+            db,
+            id=sid,
+            progression_id=prog,
+            status="running",
+            started_at=old_start,
+            node_metadata={"pid": 12345, "pid_create_time": 100.0},
         )
 
     rc = await _do_kill_all_stale(threshold_seconds=3600, dry_run=False)
@@ -668,15 +665,13 @@ async def test_do_kill_all_stale_matching_correlation_skips_live(
     async with StateDB() as db:
         sid = str(uuid.uuid4())
         prog = str(uuid.uuid4())
-        await db.create_progression(prog)
-        await db.create_session(
-            {
-                "id": sid,
-                "progression_id": prog,
-                "status": "running",
-                "started_at": old_start,
-                "node_metadata": {"pid": 12345, "pid_create_time": 100.0},
-            }
+        await seed_progression_session(
+            db,
+            id=sid,
+            progression_id=prog,
+            status="running",
+            started_at=old_start,
+            node_metadata={"pid": 12345, "pid_create_time": 100.0},
         )
 
     rc = await _do_kill_all_stale(threshold_seconds=3600, dry_run=False)

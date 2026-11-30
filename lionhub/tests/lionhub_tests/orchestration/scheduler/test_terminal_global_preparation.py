@@ -15,6 +15,7 @@ import pytest
 from lionhub.orchestration.scheduler import terminal_reconciliation
 from lionhub.state.lifecycle import settings_delivery
 from lionhub.state.lifecycle.reconciler import DeliveryOutcome, PreparedDelivery
+from tests._state_seed import seed_progression_session
 
 
 def _forbid(*_args, **_kwargs):
@@ -176,9 +177,8 @@ async def test_global_replay_validation_controls_real_ledger(
     monkeypatch.setattr(settings_delivery, "load_global_settings_layer", lambda: settings)
     async with StateDB(tmp_path / "state.db") as db:
         await register_consumer(db, "settings-test", start="all")
-        await db.create_progression("progression")
-        await db.create_session(
-            {"id": "session", "progression_id": "progression", "status": "running"}
+        await seed_progression_session(
+            db, id="session", progression_id="progression", status="running"
         )
         db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         assert await db.update_status(
@@ -227,9 +227,8 @@ async def test_invalid_global_then_fixed_settings_retry_acks_same_event(tmp_path
     monkeypatch.setattr(settings_delivery, "build_handler", fake_build)
     async with StateDB(tmp_path / "state.db") as db:
         await register_consumer(db, "settings-test", start="all")
-        await db.create_progression("progression")
-        await db.create_session(
-            {"id": "session", "progression_id": "progression", "status": "running"}
+        await seed_progression_session(
+            db, id="session", progression_id="progression", status="running"
         )
         db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         assert await db.update_status(
@@ -283,9 +282,8 @@ async def test_real_global_yaml_root_controls_ack(tmp_path, monkeypatch, source,
     monkeypatch.setenv("HOME", str(home))
     async with StateDB(tmp_path / "state.db") as db:
         await register_consumer(db, "settings-test", start="all")
-        await db.create_progression("progression")
-        await db.create_session(
-            {"id": "session", "progression_id": "progression", "status": "running"}
+        await seed_progression_session(
+            db, id="session", progression_id="progression", status="running"
         )
         db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         assert await db.update_status(

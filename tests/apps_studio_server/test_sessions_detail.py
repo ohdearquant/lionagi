@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import lionhub.state.db as state_db_mod
+from tests._state_seed import seed_progression_session
 
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 
@@ -59,24 +60,22 @@ async def seed_session(
 ) -> str:
     prog_id = f"{session_id}-prog"
     async with StateDB(db_path) as db:
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "created_at": 100.0,
-                "updated_at": 100.0,
-                "progression_id": prog_id,
-                "name": "Test Session",
-                "status": status,
-                "started_at": started_at,
-                "ended_at": ended_at,
-                "artifacts_path": artifacts_path,
-                "artifact_contract_json": artifact_contract_json,
-                "artifact_verification_json": artifact_verification_json,
-                "node_metadata": node_metadata,
-                "invocation_kind": "flow",
-                "source_kind": "live",
-            }
+        await seed_progression_session(
+            db,
+            id=session_id,
+            created_at=100.0,
+            updated_at=100.0,
+            progression_id=prog_id,
+            name="Test Session",
+            status=status,
+            started_at=started_at,
+            ended_at=ended_at,
+            artifacts_path=artifacts_path,
+            artifact_contract_json=artifact_contract_json,
+            artifact_verification_json=artifact_verification_json,
+            node_metadata=node_metadata,
+            invocation_kind="flow",
+            source_kind="live",
         )
     return prog_id
 

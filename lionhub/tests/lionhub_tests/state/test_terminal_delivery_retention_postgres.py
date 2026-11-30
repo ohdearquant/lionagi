@@ -35,6 +35,7 @@ from lionhub.state.lifecycle.deliveries import (
     register_consumer,
     retire_consumer,
 )
+from tests._state_seed import seed_progression_session
 
 from ._pg_cleanup import drop_test_database
 from .test_terminal_delivery_retention import CONSUMER, _mixed_session, _terminal
@@ -791,9 +792,8 @@ async def test_postgresql_orphan_progression_delete_probes_instead_of_rescanning
             await _terminal(db, "victim")
             await _terminal(db, "victim-shared-branch")
             await _terminal(db, "victim-shared-session")
-            await db.create_progression("keeper")
-            await db.create_session(
-                {"id": "keeper", "progression_id": "keeper", "status": "running"}
+            await seed_progression_session(
+                db, id="keeper", progression_id="keeper", status="running"
             )
             async with db.transaction() as conn:
                 await conn.execute(

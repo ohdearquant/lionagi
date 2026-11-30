@@ -8,19 +8,18 @@ import uuid
 import pytest
 
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 
 async def _make_quarantined(db, kind):
     if kind == "session":
-        await db.create_progression("p")
-        await db.create_session(
-            {
-                "id": "s",
-                "progression_id": "p",
-                "status": "running",
-                "started_at": 1.0,
-                "node_metadata": {"pid": 123, "pid_create_time": 12.0},
-            }
+        await seed_progression_session(
+            db,
+            id="s",
+            progression_id="p",
+            status="running",
+            started_at=1.0,
+            node_metadata={"pid": 123, "pid_create_time": 12.0},
         )
         entity_id = "s"
         get = db.get_session

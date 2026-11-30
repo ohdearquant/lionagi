@@ -16,6 +16,7 @@ import pytest
 from lionhub.orchestration.scheduler import terminal_reconciliation as service
 from lionhub.state.lifecycle import notify_settings, settings_delivery
 from lionhub.state.lifecycle.reconciler import DeliveryOutcome
+from tests._state_seed import seed_progression_session
 
 
 def _forbid(*_args, **_kwargs):
@@ -190,8 +191,7 @@ async def test_python_build_rejection_records_global_and_leaves_ledger_owed(
 
     async with StateDB(tmp_path / "state.db") as db:
         await register_consumer(db, "test-global", start="all")
-        await db.create_progression("p1")
-        await db.create_session({"id": "s1", "progression_id": "p1", "status": "running"})
+        await seed_progression_session(db, id="s1", progression_id="p1", status="running")
         db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         assert await db.update_status(
             "session", "s1", new_status="failed", reason_code="session.stale.no_heartbeat"
@@ -244,8 +244,7 @@ async def test_never_returning_diagnostic_follows_real_ledger_ack(tmp_path, monk
     )
     async with StateDB(tmp_path / "state.db") as db:
         await register_consumer(db, "test-global", start="all")
-        await db.create_progression("p1")
-        await db.create_session({"id": "s1", "progression_id": "p1", "status": "running"})
+        await seed_progression_session(db, id="s1", progression_id="p1", status="running")
         db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         assert await db.update_status(
             "session", "s1", new_status="failed", reason_code="session.stale.no_heartbeat"

@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._state_seed import seed_progression_session
+
 pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 
 from lionhub.state.db import StateDB
@@ -18,17 +20,15 @@ async def _session(
     invocation_id: str | None = None,
     invocation_kind: str | None = None,
 ) -> None:
-    await db.create_progression(progression_id)
-    await db.create_session(
-        {
-            "id": session_id,
-            "created_at": 100.0,
-            "started_at": 100.0,
-            "progression_id": progression_id,
-            "status": "running",
-            "invocation_id": invocation_id,
-            "invocation_kind": invocation_kind,
-        }
+    await seed_progression_session(
+        db,
+        id=session_id,
+        created_at=100.0,
+        started_at=100.0,
+        progression_id=progression_id,
+        status="running",
+        invocation_id=invocation_id,
+        invocation_kind=invocation_kind,
     )
 
 

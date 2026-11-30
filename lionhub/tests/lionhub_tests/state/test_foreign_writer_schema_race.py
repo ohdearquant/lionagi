@@ -11,6 +11,7 @@ import pytest
 
 from lionhub.state.db import StateDB
 from lionhub.state.lifecycle.callbacks import TerminalCallbackRegistry
+from tests._state_seed import seed_progression_session
 
 from .test_terminal_consumer_compatibility import _foreign_store
 
@@ -30,9 +31,8 @@ async def test_foreign_schema_change_between_commit_and_push(
     async with StateDB(path, compatibility=profile, owner="principal:a") as db:
         service = db._lifecycle_service()
         service._terminal_callbacks = callbacks
-        await db.create_progression("progression")
-        await db.create_session(
-            {"id": "session", "progression_id": "progression", "status": "running"}
+        await seed_progression_session(
+            db, id="session", progression_id="progression", status="running"
         )
         original = service._emit_terminal_event
         captured = []

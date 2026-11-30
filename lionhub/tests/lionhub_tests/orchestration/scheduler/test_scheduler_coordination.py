@@ -17,6 +17,7 @@ import pytest_asyncio
 from lionhub.orchestration.scheduler.coordination import compute_files_overlap
 from lionhub.orchestration.scheduler.signals import SchedulerSignalBus, ScheduleRunSucceeded
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 
 @pytest_asyncio.fixture
@@ -46,14 +47,12 @@ async def _make_worker_session(
     """One session ("worker") with one branch whose progression carries one
     ActionRequest message per path in *file_paths*."""
     session_prog = f"{session_id}-prog"
-    await db.create_progression(session_prog)
-    await db.create_session(
-        {
-            "id": session_id,
-            "progression_id": session_prog,
-            "invocation_id": invocation_id,
-            "status": "completed",
-        }
+    await seed_progression_session(
+        db,
+        id=session_id,
+        progression_id=session_prog,
+        invocation_id=invocation_id,
+        status="completed",
     )
 
     branch_prog = f"{branch_id}-prog"

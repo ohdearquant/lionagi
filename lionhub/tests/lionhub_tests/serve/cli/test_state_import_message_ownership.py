@@ -15,6 +15,7 @@ from sqlalchemy import event
 from lionhub.serve.cli import state as state_mod
 from lionhub.state import db as db_mod
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 
 def _message(message_id: str, value: Any) -> dict:
@@ -37,9 +38,8 @@ def _make_run(runs, value: Any):
 
 
 async def _keeper(db, membership: str):
-    await db.create_progression("keeper-session-progress")
-    await db.create_session(
-        {"id": "keeper", "progression_id": "keeper-session-progress", "status": "running"}
+    await seed_progression_session(
+        db, id="keeper", progression_id="keeper-session-progress", status="running"
     )
     await db.insert_message(_message("shared", "original"))
     if membership == "session":
@@ -163,8 +163,7 @@ async def test_conflicting_import_is_reported_and_leaves_keeper_unchanged(tmp_pa
 async def test_json_boolean_and_number_are_distinct_content(tmp_path, original, replacement):
     run, manifest = _make_run(tmp_path / "runs", replacement)
     async with StateDB(tmp_path / "state.db") as db:
-        await db.create_progression("keeper-progress")
-        await db.create_session({"id": "keeper", "progression_id": "keeper-progress"})
+        await seed_progression_session(db, id="keeper", progression_id="keeper-progress")
         await db.insert_message(_message("shared", original))
         await db.append_to_progression("keeper-progress", "shared")
         before = await _snapshot(db)
@@ -332,8 +331,7 @@ async def test_json_scalar_string_content_is_not_decoded_twice(
     second.write_text(json.dumps(data))
     os.utime(second, (1_000_001, 1_000_001))
     async with StateDB(tmp_path / "state.db") as db:
-        await db.create_progression("keeper-progress")
-        await db.create_session({"id": "keeper", "progression_id": "keeper-progress"})
+        await seed_progression_session(db, id="keeper", progression_id="keeper-progress")
         message = _message("shared", "placeholder")
         message["content"] = original if original is not None else "placeholder"
         await db.insert_message(message)

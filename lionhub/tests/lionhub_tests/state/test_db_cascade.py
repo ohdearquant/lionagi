@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 
 @pytest_asyncio.fixture
@@ -105,8 +106,7 @@ async def test_delete_session_does_not_cascade_progression(db: StateDB):
     """sessions.progression_id has no cascade — the progression row survives a session delete (intentional; prune sweep handles cleanup)."""
     spid = str(uuid.uuid4())
     sid = str(uuid.uuid4())
-    await db.create_progression(spid)
-    await db.create_session({"id": sid, "progression_id": spid})
+    await seed_progression_session(db, id=sid, progression_id=spid)
 
     async with db._tx() as conn:
         await conn.execute(text("DELETE FROM sessions WHERE id = :id"), {"id": sid})
@@ -224,8 +224,7 @@ async def test_delete_session_referenced_by_play_is_rejected(db: StateDB):
 
     spid = str(uuid.uuid4())
     sid = str(uuid.uuid4())
-    await db.create_progression(spid)
-    await db.create_session({"id": sid, "progression_id": spid})
+    await seed_progression_session(db, id=sid, progression_id=spid)
 
     play_id = str(uuid.uuid4())
     await db.create_play(
