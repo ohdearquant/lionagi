@@ -697,7 +697,8 @@
         "failed": "kegagalan infra",
         "stale": "usang · tidak ada aktivitas",
         "stuck": "macet · tidak ada kemajuan",
-        "gated": "menunggu persetujuan"
+        "gated": "menunggu persetujuan",
+        "unavailable": "Tidak tersedia"
       },
       "more": "+{count, plural, other {# lagi}} — lihat semua →",
       "digestLatest": "terbaru: {name} · {age} lalu",

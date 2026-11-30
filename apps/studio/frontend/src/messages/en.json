@@ -995,7 +995,8 @@
         "failed": "infra failure",
         "stale": "stale · no activity",
         "stuck": "stuck · no progress",
-        "gated": "awaiting approval"
+        "gated": "awaiting approval",
+        "unavailable": "Unavailable"
       },
       "more": "+{count} more — view all →",
       "digestLatest": "latest: {name} · {age} ago",

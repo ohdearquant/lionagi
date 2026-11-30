@@ -14,7 +14,7 @@ from lionhub.state.reasons import SessionReasons
 from lionhub.state.session_naming import agent_role_label
 
 _Row = Mapping[str, Any]
-_Reason = Literal["streak", "gated", "stuck", "failed", "stale"]
+_Reason = Literal["streak", "gated", "stuck", "failed", "stale", "unavailable"]
 
 
 class AttentionItem(TypedDict):
@@ -31,7 +31,7 @@ class AttentionItem(TypedDict):
     disposition: NotRequired[dict[str, Any]]
 
 
-_ORDER = {"streak": 0, "gated": 1, "stuck": 2, "failed": 3, "stale": 4}
+_ORDER = {"streak": 0, "gated": 1, "unavailable": 1, "stuck": 2, "failed": 3, "stale": 4}
 _GATED = {"gated", "needs_review"}
 _FAILED = {"failed", "error", "failure"}
 # The board treats unrecognized run statuses as running, including legacy aliases.
@@ -154,6 +154,9 @@ def project_attention(
             "href": f"/fleet?s={session_id}" if session_id else "/fleet",
             "status": "gated" if play.get("status") is None else play["status"],
         }
+        if play.get("live_state") == "unavailable":
+            item["reason"] = "unavailable"
+            item["status"] = None
         if "session_id" in play:
             item["session_id"] = session_id
         if play.get("feedback"):
@@ -229,7 +232,7 @@ def project_attention(
             state = disposition.get("state")
             discharge_states = (
                 {"acknowledged"}
-                if item["reason"] == "gated"
+                if item["reason"] in {"gated", "unavailable"}
                 else {"resolved", "expected", "snoozed"}
             )
             if state in discharge_states:

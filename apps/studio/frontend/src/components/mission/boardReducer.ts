@@ -42,8 +42,8 @@ export interface BoardState {
   /** Server-persisted discharge dispositions, keyed by attention item id. */
   dispositions: Record<string, AttentionDisposition>;
   /**
-   * Plays currently in the `gated` lifecycle status, read live from the
-   * shows/plays backend — the only real source of a production gate.
+   * Plays with a confirmed gate or an explicit unavailable marker, read
+   * live from the shows/plays backend.
    * Sessions and invocations have no `gated` status in their vocabulary.
    */
   gatedPlays: GatedPlaySummary[];
@@ -70,16 +70,14 @@ export interface BoardState {
   errorMessage: string | null;
 }
 
-export type AttentionReason = "streak" | "failed" | "stale" | "stuck" | "gated";
+export type AttentionReason = AttentionReadItem["reason"];
 
-export interface AttentionItem {
+export type AttentionItem = {
   id: string;
   kind: "run" | "invocation" | "schedule" | "play";
   name: string;
-  reason: AttentionReason;
   startedAt: number | string | null;
   href: string;
-  status: string;
   /** Consecutive-failure count — present on "streak" items only. */
   streakCount?: number;
   /**
@@ -95,7 +93,10 @@ export interface AttentionItem {
    * landing on the bare fleet list.
    */
   sessionId?: string | null;
-}
+} & (
+  | { reason: "unavailable"; status: null }
+  | { reason: Exclude<AttentionReason, "unavailable">; status: string }
+);
 
 // ─── Actions ─────────────────────────────────────────────────────────────────
 
@@ -185,10 +186,11 @@ function buildAttentionItems(
       id: play.id,
       kind: "play",
       name: `${play.topic} / ${play.play_name}`,
-      reason: "gated",
+      ...(play.live_state === "unavailable"
+        ? { reason: "unavailable" as const, status: null }
+        : { reason: "gated" as const, status: play.status ?? "gated" }),
       startedAt: play.started_at,
       href: play.session_id ? `/fleet?s=${play.session_id}` : "/fleet",
-      status: play.status ?? "gated",
       sessionId: play.session_id,
       ...(play.feedback ? { reasonSummary: play.feedback } : {}),
     });
@@ -284,6 +286,7 @@ function buildAttentionItems(
   const ORDER: Record<AttentionReason, number> = {
     streak: 0,
     gated: 1,
+    unavailable: 1,
     stuck: 2,
     failed: 3,
     stale: 4,
@@ -327,7 +330,7 @@ function buildAttentionItems(
     // that a human explicitly acknowledged stayed in the active queue
     // forever, just restyled.
     const isDischarged = disposition
-      ? item.reason === "gated"
+      ? item.reason === "gated" || item.reason === "unavailable"
         ? disposition.state === "acknowledged"
         : DISCHARGED_STATES.has(disposition.state)
       : false;
@@ -346,10 +349,11 @@ function displayAttentionItem(row: AttentionReadItem, runs: ReadonlyMap<string, 
     id: row.id,
     kind: row.kind,
     name: run ? resolveRunLabel(run) : row.name,
-    reason: row.reason,
+    ...(row.reason === "unavailable"
+      ? { reason: row.reason, status: null }
+      : { reason: row.reason, status: row.status ?? "" }),
     startedAt: row.started_at,
     href: row.href,
-    status: row.status ?? "",
   };
   if (row.reason_summary !== undefined) item.reasonSummary = row.reason_summary;
   if (row.streak_count !== undefined) item.streakCount = row.streak_count;

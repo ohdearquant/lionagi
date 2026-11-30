@@ -839,6 +839,20 @@ describe("useLiveBoard — attention endpoint rollout", () => {
     });
     vi.mocked(listSchedules).mockResolvedValueOnce({ schedules: [] });
 
+    vi.mocked(listGatedPlays).mockResolvedValueOnce([
+      {
+        id: "play:show:review",
+        topic: "show",
+        play_name: "review",
+        live_state: "unavailable",
+        status: null,
+        started_at: null,
+        updated_at: null,
+        feedback: null,
+        session_id: null,
+      },
+    ]);
+
     await mount();
 
     expect(readAttentionBoard).toHaveBeenCalledOnce();
@@ -853,6 +867,13 @@ describe("useLiveBoard — attention endpoint rollout", () => {
     expect(listSchedules).toHaveBeenCalledWith({ enabled: true });
     expect(listAttentionDispositions).toHaveBeenCalledWith();
     expect(listGatedPlays).toHaveBeenCalledWith();
+    expect(latest?.attentionItems).toHaveLength(1);
+    expect(latest?.attentionItems[0]).toMatchObject({
+      id: "play:show:review",
+      reason: "unavailable",
+      status: null,
+    });
+    expect(latest?.unacknowledgedAttentionCount).toBe(1);
     expect(latest?.dataState).toBe("live");
     expect(latest?.activeRuns.map((run) => run.id)).toEqual(["session-1"]);
   });

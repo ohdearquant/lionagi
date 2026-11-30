@@ -214,15 +214,37 @@
         "gated_plays": [
           {"topic": "t", "play_name": "p", "id": "play:t:p"},
           {"topic": "t", "play_name": "q", "id": "play:t:q", "status": null, "live_state": "unavailable", "session_id": null, "feedback": null},
-          {"topic": "t", "play_name": "r", "id": "play:t:r", "status": "", "feedback": ""}
+          {"topic": "t", "play_name": "r", "id": "play:t:r", "status": "", "feedback": ""},
+          {"topic": "t", "play_name": "s", "id": "play:t:s", "status": null}
         ]
       },
       "active": [
         {"id": "play:t:p", "kind": "play", "name": "t / p", "reason": "gated", "started_at": null, "href": "/fleet", "status": "gated"},
-        {"id": "play:t:q", "kind": "play", "name": "t / q", "reason": "gated", "started_at": null, "href": "/fleet", "status": "gated", "session_id": null},
-        {"id": "play:t:r", "kind": "play", "name": "t / r", "reason": "gated", "started_at": null, "href": "/fleet", "status": ""}
+        {"id": "play:t:q", "kind": "play", "name": "t / q", "reason": "unavailable", "started_at": null, "href": "/fleet", "status": null, "session_id": null},
+        {"id": "play:t:r", "kind": "play", "name": "t / r", "reason": "gated", "started_at": null, "href": "/fleet", "status": ""},
+        {"id": "play:t:s", "kind": "play", "name": "t / s", "reason": "gated", "started_at": null, "href": "/fleet", "status": "gated"}
       ],
       "discharged": []
+    },
+    {
+      "id": "unreadable-play-discharge",
+      "input": {
+        "gated_plays": [
+          {"id": "play:t:review", "topic": "t", "play_name": "review", "live_state": "unavailable", "status": null},
+          {"id": "play:t:approve", "topic": "t", "play_name": "approve", "live_state": "ok", "status": "gate_failed"},
+          {"id": "play:t:r", "topic": "t", "play_name": "r", "live_state": "unavailable", "session_id": "session-r"},
+          {"id": "play:t:a", "topic": "t", "play_name": "a", "live_state": "unavailable"}
+        ],
+        "dispositions": {"play:t:r": {"state": "resolved"}, "play:t:a": {"state": "acknowledged"}}
+      },
+      "active": [
+        {"id": "play:t:review", "kind": "play", "name": "t / review", "reason": "unavailable", "started_at": null, "href": "/fleet", "status": null},
+        {"id": "play:t:approve", "kind": "play", "name": "t / approve", "reason": "gated", "started_at": null, "href": "/fleet", "status": "gate_failed"},
+        {"id": "play:t:r", "kind": "play", "name": "t / r", "reason": "unavailable", "started_at": null, "href": "/fleet?s=session-r", "status": null, "session_id": "session-r", "disposition": {"state": "resolved"}}
+      ],
+      "discharged": [
+        {"id": "play:t:a", "kind": "play", "name": "t / a", "reason": "unavailable", "started_at": null, "href": "/fleet", "status": null, "disposition": {"state": "acknowledged"}}
+      ]
     },
     {
       "id": "play-iso-then-epoch",

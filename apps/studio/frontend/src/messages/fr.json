@@ -726,7 +726,8 @@
         "failed": "échec infra",
         "stale": "inactif · aucune activité",
         "stuck": "bloqué · aucune progression",
-        "gated": "en attente d’approbation"
+        "gated": "en attente d’approbation",
+        "unavailable": "Indisponible"
       },
       "more": "+{count, plural, one {# autre} other {# autres}} — tout voir →",
       "digestLatest": "dernier : {name} · il y a {age}",
