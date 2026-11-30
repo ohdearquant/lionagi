@@ -7,17 +7,17 @@ from __future__ import annotations
 
 import uuid
 
+from tests._state_seed import seed_progression_session
+
 
 async def _session(db, *, generation, metadata):
     sid, progression = str(uuid.uuid4()), str(uuid.uuid4())
-    await db.create_progression(progression)
-    await db.create_session(
-        {
-            "id": sid,
-            "progression_id": progression,
-            "status": "running",
-            "cli_worker_generation": generation,
-            "node_metadata": metadata,
-        }
+    await seed_progression_session(
+        db,
+        id=sid,
+        progression_id=progression,
+        status="running",
+        cli_worker_generation=generation,
+        node_metadata=metadata,
     )
     return sid

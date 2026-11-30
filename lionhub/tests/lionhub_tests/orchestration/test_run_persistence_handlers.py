@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from lionhub.orchestration.run_persistence import persist_message
+from tests._state_seed import seed_progression_session
 
 # get_shared_db is the singleton accessor used by every persistence handler;
 # patching it controls which db instance the hooks operate on.
@@ -250,13 +251,8 @@ class TestPersistSessionStartReasonCode:
         await register_shared_db(db)
         _db_module._SHARED[null_url] = db
         try:
-            await db.create_progression("prog-start-1")
-            await db.create_session(
-                {
-                    "id": sid,
-                    "progression_id": "prog-start-1",
-                    "status": "running",
-                }
+            await seed_progression_session(
+                db, id=sid, progression_id="prog-start-1", status="running"
             )
 
             # Must NOT raise (the bug raised ValueError, swallowed by the bus).
@@ -396,8 +392,7 @@ async def _shared(db_url):
 
 
 async def _seed_session(db, sid, prog_id, status="running"):
-    await db.create_progression(prog_id)
-    await db.create_session({"id": sid, "progression_id": prog_id, "status": status})
+    await seed_progression_session(db, id=sid, progression_id=prog_id, status=status)
 
 
 async def _seed_branch(db, bid, sid, prog_id):
@@ -550,14 +545,8 @@ class TestSessionStartEmission:
         db = await _shared(db_path)
         try:
             sid, prog_id = "ss-prestamped-1", "prog-ss-4"
-            await db.create_progression(prog_id)
-            await db.create_session(
-                {
-                    "id": sid,
-                    "progression_id": prog_id,
-                    "status": "running",
-                    "started_at": 1.0,
-                }
+            await seed_progression_session(
+                db, id=sid, progression_id=prog_id, status="running", started_at=1.0
             )
 
             bus = HookBus()

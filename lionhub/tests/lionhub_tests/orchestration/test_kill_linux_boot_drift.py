@@ -18,6 +18,7 @@ from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli
 from tests._kill_linux_boot_drift_test_support import (
     _imported_run_manifest as _imported_run_manifest,
 )
+from tests._state_seed import seed_progression_session
 
 
 def test_inherited_marker_cannot_rescue_a_linux_start_mismatch(monkeypatch):
@@ -177,14 +178,12 @@ async def test_unknown_on_escalation_reports_sent_sigterm_without_a_terminal_wri
     monkeypatch.setattr(kill_service, "warn", warnings.append)
     sid, progression = str(uuid.uuid4()), str(uuid.uuid4())
     async with StateDB(path) as db:
-        await db.create_progression(progression)
-        await db.create_session(
-            {
-                "id": sid,
-                "progression_id": progression,
-                "status": "running",
-                "node_metadata": {"pid": 4242, "pid_create_time": 100.0},
-            }
+        await seed_progression_session(
+            db,
+            id=sid,
+            progression_id=progression,
+            status="running",
+            node_metadata={"pid": 4242, "pid_create_time": 100.0},
         )
         result = await kill_mod.kill_one(
             db, "session", sid, await db.get_session(sid), user_reason="", grace_seconds=0
@@ -263,14 +262,12 @@ async def test_direct_kill_dead_pid_keeps_non_linux_boot_refusal_path(tmp_path, 
     )
     sid, progression = str(uuid.uuid4()), str(uuid.uuid4())
     async with StateDB(path) as db:
-        await db.create_progression(progression)
-        await db.create_session(
-            {
-                "id": sid,
-                "progression_id": progression,
-                "status": "running",
-                "node_metadata": {"pid": 4242, "pid_boot_time": 900.0},
-            }
+        await seed_progression_session(
+            db,
+            id=sid,
+            progression_id=progression,
+            status="running",
+            node_metadata={"pid": 4242, "pid_boot_time": 900.0},
         )
         result = await kill_mod.kill_one(
             db, "session", sid, await db.get_session(sid), user_reason=""

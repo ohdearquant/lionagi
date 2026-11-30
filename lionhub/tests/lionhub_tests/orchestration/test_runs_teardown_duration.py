@@ -13,19 +13,14 @@ from lionhub.orchestration.runs import _teardown_common, find_incomplete_session
 from lionhub.state.db import StateDB
 from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli_logging
 from tests._runs_teardown_duration_test_support import db as db
+from tests._state_seed import seed_progression_session
 
 
 async def test_teardown_common_populates_duration_ms_from_started_at(db, monkeypatch):
     sid = "sess-duration-1"
     started_at = 1_700_000_000.0
-    await db.create_progression("prog-duration-1")
-    await db.create_session(
-        {
-            "id": sid,
-            "progression_id": "prog-duration-1",
-            "status": "running",
-            "started_at": started_at,
-        }
+    await seed_progression_session(
+        db, id=sid, progression_id="prog-duration-1", status="running", started_at=started_at
     )
 
     monkeypatch.setattr(time, "time", lambda: started_at + 12.5)
@@ -47,14 +42,8 @@ async def test_ordinary_success_teardown_persists_measured_end(db, monkeypatch):
     """Pin the ordinary successful completion path that repaired the live defect."""
     sid = "sess-success-end"
     started_at = 1_700_000_000.0
-    await db.create_progression("prog-success-end")
-    await db.create_session(
-        {
-            "id": sid,
-            "progression_id": "prog-success-end",
-            "status": "running",
-            "started_at": started_at,
-        }
+    await seed_progression_session(
+        db, id=sid, progression_id="prog-success-end", status="running", started_at=started_at
     )
 
     monkeypatch.setattr(time, "time", lambda: started_at + 7.25)
@@ -84,14 +73,8 @@ async def test_teardown_common_populates_duration_ms_on_zero_turn_timeout(db, mo
     NULL."""
     sid = "sess-duration-zero-turn"
     started_at = 1_700_000_000.0
-    await db.create_progression("prog-zero-turn")
-    await db.create_session(
-        {
-            "id": sid,
-            "progression_id": "prog-zero-turn",
-            "status": "running",
-            "started_at": started_at,
-        }
+    await seed_progression_session(
+        db, id=sid, progression_id="prog-zero-turn", status="running", started_at=started_at
     )
 
     monkeypatch.setattr(time, "time", lambda: started_at + 300.0)
@@ -120,15 +103,13 @@ async def test_find_incomplete_session_for_run_populates_duration_ms(tmp_path, m
     started_at = time.time() - 4.0
     async with StateDB(db_path) as db:
         prog_id = "prog-recover-1"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": "sess-recover-1",
-                "run_id": "run-recover-1",
-                "progression_id": prog_id,
-                "status": "running",
-                "started_at": started_at,
-            }
+        await seed_progression_session(
+            db,
+            id="sess-recover-1",
+            run_id="run-recover-1",
+            progression_id=prog_id,
+            status="running",
+            started_at=started_at,
         )
 
     row = await find_incomplete_session_for_run("run-recover-1")

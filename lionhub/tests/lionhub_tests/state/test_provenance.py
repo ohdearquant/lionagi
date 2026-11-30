@@ -17,6 +17,7 @@ from lionhub.state.provenance import (
     agent_definition_hash,
     resolve_model_spec,
 )
+from tests._state_seed import seed_progression_session
 
 
 @pytest_asyncio.fixture
@@ -138,17 +139,15 @@ def test_hash_is_16_chars():
 async def test_create_session_persists_provenance(db: StateDB):
     prog_id = _uid()
     sid = _uid()
-    await db.create_progression(prog_id)
-    await db.create_session(
-        {
-            "id": sid,
-            "progression_id": prog_id,
-            "status": "running",
-            "model": "claude/claude-sonnet-4-6",
-            "provider": "claude",
-            "effort": "high",
-            "agent_hash": "abc123def456",
-        }
+    await seed_progression_session(
+        db,
+        id=sid,
+        progression_id=prog_id,
+        status="running",
+        model="claude/claude-sonnet-4-6",
+        provider="claude",
+        effort="high",
+        agent_hash="abc123def456",
     )
     row = await db.get_session(sid)
     assert row["model"] == "claude/claude-sonnet-4-6"
@@ -161,8 +160,7 @@ async def test_create_session_provenance_nullable(db: StateDB):
     """Legacy callers that don't supply provenance keys must not crash."""
     prog_id = _uid()
     sid = _uid()
-    await db.create_progression(prog_id)
-    await db.create_session({"id": sid, "progression_id": prog_id, "status": "running"})
+    await seed_progression_session(db, id=sid, progression_id=prog_id, status="running")
     row = await db.get_session(sid)
     assert row["model"] is None
     assert row["provider"] is None
@@ -198,8 +196,7 @@ async def test_update_session_allows_provenance_columns(db: StateDB):
     """Backfill from filesystem runs can set provenance after the fact."""
     prog_id = _uid()
     sid = _uid()
-    await db.create_progression(prog_id)
-    await db.create_session({"id": sid, "progression_id": prog_id, "status": "running"})
+    await seed_progression_session(db, id=sid, progression_id=prog_id, status="running")
     await db.update_session(sid, model="openai/gpt-4.1", provider="openai", effort="medium")
     row = await db.get_session(sid)
     assert row["model"] == "openai/gpt-4.1"
@@ -211,8 +208,7 @@ async def test_set_session_provenance_rolls_back_on_upsert_failure(db: StateDB, 
     """A failing project upsert must not leave the session half of the write committed."""
     prog_id = _uid()
     sid = _uid()
-    await db.create_progression(prog_id)
-    await db.create_session({"id": sid, "progression_id": prog_id, "status": "running"})
+    await seed_progression_session(db, id=sid, progression_id=prog_id, status="running")
 
     async def _boom(*_a, **_k):
         raise RuntimeError("upsert failed")

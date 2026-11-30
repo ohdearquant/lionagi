@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager, closing
 import pytest
 
 import lionhub.state.db as state_db_mod
+from tests._state_seed import seed_progression_session
 
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 
@@ -91,16 +92,14 @@ async def _seed(path, members_by_branch, *, raw_by_branch=None, rows=None):
             for index, mid in enumerate(unique)
         ]
     async with StateDB(path) as db:
-        await db.create_progression("session-pool")
-        await db.create_session(
-            {
-                "id": "session",
-                "progression_id": "session-pool",
-                "created_at": 100.0,
-                "updated_at": 100.0,
-                "status": "completed",
-                "name": "session",
-            }
+        await seed_progression_session(
+            db,
+            id="session",
+            progression_id="session-pool",
+            created_at=100.0,
+            updated_at=100.0,
+            status="completed",
+            name="session",
         )
         for index, members in enumerate(members_by_branch):
             await db.create_progression(f"branch-{index}-pool")

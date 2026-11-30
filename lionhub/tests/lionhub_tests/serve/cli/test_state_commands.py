@@ -28,6 +28,7 @@ from lionhub.serve.cli.state import (
     _vacuum,
 )
 from lionhub.state.db import SCHEMA_VERSION, StateDB
+from tests._state_seed import seed_progression_session
 
 # Fixtures
 
@@ -843,16 +844,14 @@ async def test_doctor_preserves_a_live_imported_degraded_run(tmp_path, temp_db_p
 
     async with StateDB() as db:
         progression_id = str(uuid.uuid4())
-        await db.create_progression(progression_id)
-        await db.create_session(
-            {
-                "id": run_id,
-                "progression_id": progression_id,
-                "status": "running",
-                "started_at": old,
-                "node_metadata": None,
-                "source_kind": "imported_fs",
-            }
+        await seed_progression_session(
+            db,
+            id=run_id,
+            progression_id=progression_id,
+            status="running",
+            started_at=old,
+            node_metadata=None,
+            source_kind="imported_fs",
         )
 
     result = await _doctor(stale_hours=24, dry_run=False)
@@ -899,16 +898,14 @@ async def test_doctor_keeps_an_imported_degraded_run_whose_identity_cannot_be_ch
 
     async with StateDB() as db:
         progression_id = str(uuid.uuid4())
-        await db.create_progression(progression_id)
-        await db.create_session(
-            {
-                "id": run_id,
-                "progression_id": progression_id,
-                "status": "running",
-                "started_at": old,
-                "node_metadata": None,
-                "source_kind": "imported_fs",
-            }
+        await seed_progression_session(
+            db,
+            id=run_id,
+            progression_id=progression_id,
+            status="running",
+            started_at=old,
+            node_metadata=None,
+            source_kind="imported_fs",
         )
 
     result = await _doctor(stale_hours=24, dry_run=False)
@@ -1013,16 +1010,14 @@ async def test_doctor_judges_an_imported_run_by_its_recorded_process(
 
     async with StateDB() as db:
         progression_id = str(uuid.uuid4())
-        await db.create_progression(progression_id)
-        await db.create_session(
-            {
-                "id": run_id,
-                "progression_id": progression_id,
-                "status": "running",
-                "started_at": old,
-                "node_metadata": None,
-                "source_kind": "imported_fs",
-            }
+        await seed_progression_session(
+            db,
+            id=run_id,
+            progression_id=progression_id,
+            status="running",
+            started_at=old,
+            node_metadata=None,
+            source_kind="imported_fs",
         )
 
     result = await _doctor(stale_hours=24, dry_run=False)

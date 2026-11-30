@@ -28,6 +28,7 @@ from lionhub.state.db import SESSION_TERMINAL_STATUSES, StateDB
 from lionhub.state.lifecycle.callbacks import DEFAULT_TERMINAL_CALLBACKS
 from lionhub.state.reasons import RunReasons
 from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli_logging
+from tests._state_seed import seed_progression_session
 
 
 @pytest.fixture
@@ -52,16 +53,14 @@ _REASON_FOR = {
 async def _running_session(db: StateDB) -> str:
     sid = uuid.uuid4().hex[:12]
     prog = str(uuid.uuid4())
-    await db.create_progression(prog)
-    await db.create_session(
-        {
-            "id": sid,
-            "name": "agent",
-            "invocation_kind": "agent",
-            "progression_id": prog,
-            "status": "running",
-            "started_at": 1000.0,
-        }
+    await seed_progression_session(
+        db,
+        id=sid,
+        name="agent",
+        invocation_kind="agent",
+        progression_id=prog,
+        status="running",
+        started_at=1000.0,
     )
     return sid
 

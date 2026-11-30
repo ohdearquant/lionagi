@@ -24,6 +24,7 @@ from lionhub.serve.cli.orchestrate._control import _enqueue_control_inner
 from lionhub.serve.cli.status import EXIT_UNKNOWN
 from lionhub.state import engine as state_engine
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 from .._worker_fixtures import create_worker_session
 from .test_control_poller import (
@@ -45,17 +46,15 @@ def db_path(tmp_path, monkeypatch):
 
 async def _named_session(db, session_id, *, invocation_id=None):
     progression_id = f"progression-{session_id}"
-    await db.create_progression(progression_id)
-    await db.create_session(
-        {
-            "id": session_id,
-            "progression_id": progression_id,
-            "invocation_kind": "flow",
-            "invocation_id": invocation_id,
-            "status": "running",
-            "started_at": 1.0,
-            "node_metadata": {"flow_control_poller": "active"},
-        }
+    await seed_progression_session(
+        db,
+        id=session_id,
+        progression_id=progression_id,
+        invocation_kind="flow",
+        invocation_id=invocation_id,
+        status="running",
+        started_at=1.0,
+        node_metadata={"flow_control_poller": "active"},
     )
     return session_id
 

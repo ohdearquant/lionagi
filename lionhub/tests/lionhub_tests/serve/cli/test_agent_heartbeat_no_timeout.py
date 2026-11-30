@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 from . import _agent_run_stubs as run_stubs
 from ._worker_fixtures import WorkerSetup
@@ -33,15 +34,13 @@ def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 async def _make_running_agent_session(db: StateDB) -> str:
     sid = uuid.uuid4().hex[:12]
     pid = uuid.uuid4().hex
-    await db.create_progression(pid)
-    await db.create_session(
-        {
-            "id": sid,
-            "progression_id": pid,
-            "status": "running",
-            "invocation_kind": "agent",
-            "run_id": "20260801T060606-hbrun",
-        }
+    await seed_progression_session(
+        db,
+        id=sid,
+        progression_id=pid,
+        status="running",
+        invocation_kind="agent",
+        run_id="20260801T060606-hbrun",
     )
     return sid
 

@@ -17,6 +17,7 @@ from lionagi.testing import LionAGIMockFactory
 from lionhub.orchestration.runs import _make_message_handler
 from lionhub.state.compat import StateCompatibilityRefused
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 from ._managed_store import (
     OWNER,
@@ -44,9 +45,8 @@ async def test_repaired_turn_updates_the_stored_row_without_repeating_add_observ
     new_ids = []
     try:
         await db.create_progression("branch-progression")
-        await db.create_progression("session-progression")
-        await db.create_session(
-            {"id": session_id, "progression_id": "session-progression", "status": "running"}
+        await seed_progression_session(
+            db, id=session_id, progression_id="session-progression", status="running"
         )
         await db.create_branch(
             {"id": branch_id, "session_id": session_id, "progression_id": "branch-progression"}
@@ -113,8 +113,7 @@ async def _routed_store(branch, db, *, queues=None, new_ids=None, on_first_msg=N
     session = Session(default_branch=branch)
     session_id, branch_id = str(session.id), str(branch.id)
     await db.create_progression("bp")
-    await db.create_progression("sp")
-    await db.create_session({"id": session_id, "progression_id": "sp", "status": "running"})
+    await seed_progression_session(db, id=session_id, progression_id="sp", status="running")
     await db.create_branch({"id": branch_id, "session_id": session_id, "progression_id": "bp"})
     callback = _make_message_handler(
         db,

@@ -21,6 +21,7 @@ from lionhub.state.codex_mirror import (
     turn_context,
 )
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 
 def _rec(rtype: str, payload: dict, ts: str = "2026-07-29T12:00:00Z") -> dict:
@@ -431,16 +432,14 @@ async def test_delete_imported_session_refuses_live_rows(db):
     """The delete is owned by importers: a live run's session is never eligible,
     so a reconciliation sweep can never destroy real run history."""
     prog = "live-prog-1"
-    await db.create_progression(prog)
-    await db.create_session(
-        {
-            "id": "live-session-1",
-            "created_at": 1.0,
-            "progression_id": prog,
-            "name": "agent",
-            "status": "running",
-            "source_kind": "live",
-        }
+    await seed_progression_session(
+        db,
+        id="live-session-1",
+        created_at=1.0,
+        progression_id=prog,
+        name="agent",
+        status="running",
+        source_kind="live",
     )
     assert (
         await db.delete_imported_session("live-session-1", require_source_kind="imported_live")
@@ -562,16 +561,14 @@ async def test_delete_retains_a_message_a_live_session_points_at(db):
     pointed_mid, other_mids = msg_ids[0], msg_ids[1:]
 
     prog = "live-prog-ptr"
-    await db.create_progression(prog)
-    await db.create_session(
-        {
-            "id": "live-session-ptr",
-            "created_at": 1.0,
-            "progression_id": prog,
-            "name": "agent",
-            "status": "running",
-            "source_kind": "live",
-        }
+    await seed_progression_session(
+        db,
+        id="live-session-ptr",
+        created_at=1.0,
+        progression_id=prog,
+        name="agent",
+        status="running",
+        source_kind="live",
     )
     async with db._tx() as conn:
         await conn.execute(
@@ -697,16 +694,14 @@ async def test_delete_retains_a_progression_a_survivor_references(db):
     msgs_unreferenced = await db.get_progression(unreferenced[0])
     assert msgs_unreferenced
 
-    await db.create_progression("survivor-own-prog")
-    await db.create_session(
-        {
-            "id": "survivor-1",
-            "created_at": 1.0,
-            "progression_id": "survivor-own-prog",
-            "name": "agent",
-            "status": "running",
-            "source_kind": "live",
-        }
+    await seed_progression_session(
+        db,
+        id="survivor-1",
+        created_at=1.0,
+        progression_id="survivor-own-prog",
+        name="agent",
+        status="running",
+        source_kind="live",
     )
     async with db._tx() as conn:
         await conn.execute(
