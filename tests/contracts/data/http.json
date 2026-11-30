@@ -5812,19 +5812,7 @@
       "response_class": {
         "default_placeholder": "starlette.responses.JSONResponse"
       },
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DispatchList"
-              }
-            }
-          }
-        },
-        "422": "@fixture/validation-error-response"
-      },
+      "responses": "@fixture/dispatch-list-responses",
       "status_code": null,
       "tags": [
         "dispatch"
@@ -5849,22 +5837,7 @@
       "response_class": {
         "default_placeholder": "starlette.responses.JSONResponse"
       },
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DispatchDetail"
-              }
-            }
-          }
-        },
-        "404": {
-          "description": "Dispatch not found"
-        },
-        "422": "@fixture/validation-error-response"
-      },
+      "responses": "@fixture/dispatch-detail-responses",
       "status_code": null,
       "tags": [
         "dispatch"
@@ -11200,19 +11173,7 @@
               }
             }
           ],
-          "responses": {
-            "200": {
-              "description": "Successful Response",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/DispatchList"
-                  }
-                }
-              }
-            },
-            "422": "@fixture/validation-error-response"
-          }
+          "responses": "@fixture/dispatch-list-responses"
         }
       },
       "/api/dispatch/{id}": {
@@ -11233,22 +11194,7 @@
               }
             }
           ],
-          "responses": {
-            "200": {
-              "description": "Successful Response",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/DispatchDetail"
-                  }
-                }
-              }
-            },
-            "404": {
-              "description": "Dispatch not found"
-            },
-            "422": "@fixture/validation-error-response"
-          }
+          "responses": "@fixture/dispatch-detail-responses"
         }
       }
     },
@@ -13366,17 +13312,7 @@
             "type": "string",
             "title": "Status"
           },
-          "current_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current Reason"
-          },
+          "current_reason": "@fixture/dispatch-field-current-reason",
           "attempt": {
             "type": "integer",
             "title": "Attempt"
@@ -13393,17 +13329,7 @@
             "type": "boolean",
             "title": "Ack Required"
           },
-          "dedup_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dedup Key"
-          },
+          "dedup_key": "@fixture/dispatch-field-dedup-key",
           "session_id": {
             "anyOf": [
               {
@@ -13415,28 +13341,8 @@
             ],
             "title": "Session Id"
           },
-          "schedule_run_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Schedule Run Id"
-          },
-          "last_error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Error"
-          },
+          "schedule_run_id": "@fixture/dispatch-field-schedule-run-id",
+          "last_error": "@fixture/dispatch-field-last-error",
           "created_at": {
             "type": "number",
             "title": "Created At"
@@ -13452,17 +13358,7 @@
             ],
             "title": "Expires At"
           },
-          "updated_at": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          },
+          "updated_at": "@fixture/dispatch-field-updated-at",
           "transitions": {
             "items": {
               "$ref": "#/components/schemas/DispatchTransition"
@@ -13527,17 +13423,7 @@
             "type": "string",
             "title": "Status"
           },
-          "current_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current Reason"
-          },
+          "current_reason": "@fixture/dispatch-field-current-reason",
           "attempt": {
             "type": "integer",
             "title": "Attempt"
@@ -13554,17 +13440,7 @@
             "type": "boolean",
             "title": "Ack Required"
           },
-          "dedup_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dedup Key"
-          },
+          "dedup_key": "@fixture/dispatch-field-dedup-key",
           "session_id": {
             "anyOf": [
               {
@@ -13576,28 +13452,8 @@
             ],
             "title": "Session Id"
           },
-          "schedule_run_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Schedule Run Id"
-          },
-          "last_error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Error"
-          },
+          "schedule_run_id": "@fixture/dispatch-field-schedule-run-id",
+          "last_error": "@fixture/dispatch-field-last-error",
           "created_at": {
             "type": "number",
             "title": "Created At"
@@ -13613,17 +13469,7 @@
             ],
             "title": "Expires At"
           },
-          "updated_at": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          }
+          "updated_at": "@fixture/dispatch-field-updated-at"
         },
         "type": "object",
         "required": [
