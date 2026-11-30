@@ -1,6 +1,7 @@
 # ADR-0114: An executable flow definition, and roles whose declared capabilities are real
 
-- **Status**: Proposed (Amendment 1: 2026-08-10; Amendment 2: 2026-11-29, which withdraws D1)
+- **Status**: Proposed (Amendment 1: 2026-08-10; Amendment 2: 2026-11-29, Accepted, which
+  withdraws D1)
 - **Kind**: Aspirational (records the target state)
 - **Implementation-status**: not-started (no implementation commits identified as of
   2026-08-11; ADR-0113 D5 is blocked on the format this record designs)
@@ -399,7 +400,7 @@ exists; D10 is an exclusion with its future shape recorded.
 
 ## Amendment 2 (2026-11-29): where an authored graph lives
 
-**Status**: Proposed.
+**Status**: Accepted (2026-11-29). The base record and Amendment 1 remain Proposed.
 
 Two later decisions settle the question D1 answered. ADR-0073 Amendment 1 makes a saved workflow
 definition an immutable revision whose spec, at version 2, declares its inputs and outputs.
