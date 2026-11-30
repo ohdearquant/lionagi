@@ -269,10 +269,10 @@ class ClaudeCodeRequest(BaseModel):
         default=None,
         json_schema_extra=_cli("--disallowedTools", 43, "list_args"),
     )
-    tools: str | None = Field(
+    tools: list[str] | str | None = Field(
         default=None,
-        description="Restrict available tools (comma-separated or 'default')",
-        json_schema_extra=_cli("--tools", 44),
+        description="Restrict available tools with a list, a comma-separated string, or 'default'",
+        json_schema_extra={**_cli("--tools", 44), "cli_list_separator": ","},
     )
     permission_prompt_tool_name: str | None = Field(
         default=None,

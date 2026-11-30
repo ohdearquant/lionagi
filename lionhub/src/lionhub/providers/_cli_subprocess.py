@@ -2152,8 +2152,12 @@ def build_declarative_cli_args(model_instance: Any) -> list[str]:
         val = getattr(model_instance, field_name)
         if val is None:
             continue
-        if isinstance(val, list) and not val:
-            continue
+        if isinstance(val, list):
+            separator = extra.get("cli_list_separator")
+            if separator is not None:
+                val = separator.join(val)
+            elif not val:
+                continue
         if val is False and extra.get("cli_kind") != "bool_pair":
             continue
         flagged.append((extra["cli_order"], extra, val))
