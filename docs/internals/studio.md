@@ -1150,7 +1150,8 @@ to use the same sample for its running and recent-work sections. The daemon
 samples sources independently and reports `fresh`, `stale`, or `never_loaded`
 per source with its sampling time. A failed runs or invocation read fails the
 whole request. Optional read failures keep the last sample in this process,
-and an optional source that has never loaded leaves the attention count unknown.
+and an optional source that is stale or has never loaded leaves the attention
+count unknown and the system not empty.
 A stale disposition ends at its recorded deadline according to the response
 clock. Schedules, gated plays and dispositions identify when the sample was
 truncated.

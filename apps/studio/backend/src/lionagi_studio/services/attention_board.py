@@ -181,9 +181,9 @@ async def read_attention_board(request: Request, include_board: bool = False) ->
         "gated_plays": plays_source,
         "dispositions": dispositions_source,
     }
-    complete = not any(
-        source.state == "never_loaded" or source.truncated for source in sources.values()
-    )
+    # A stale source still projects its last rows, but the count cannot claim
+    # them as current: a deleted hold or a new gate is invisible until it reloads.
+    complete = not any(source.state != "fresh" or source.truncated for source in sources.values())
     return AttentionBoard(
         now=now,
         sources=sources,
