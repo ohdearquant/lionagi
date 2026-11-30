@@ -58,6 +58,10 @@ the composer, shown on wider screens, is off by default and saved per browser;
 when you turn it on, Operator allows each pending proposal as it arrives
 instead of waiting for a click. Leave it off to decide each request yourself.
 
+A proposal must fit in a single 64 KiB frame and within the turn’s remaining
+retention budget. If the full proposal cannot be saved for review, the tool
+returns an error immediately and there is no pending decision.
+
 ### Follow work into Fleet and Runs
 
 Open the **Fleet** tab beside Overview to find recorded Operator execution and
