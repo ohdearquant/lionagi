@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { Link } from "@tanstack/react-router";
 import { useTranslations } from "use-intl";
 import { listRuns } from "@/lib/api";
+import { observeRead } from "@/lib/observeRead";
 import { useFleet } from "./useFleet";
 import { createHistoryPager, terminalRecentRowsServerOrder } from "./fleetReducer";
 import type { HistoryPager } from "./fleetReducer";
@@ -803,7 +804,6 @@ export default function FleetView() {
   const costPagerRef = useRef<HistoryPager | null>(null);
   useEffect(() => {
     if (histSort !== "cost") return;
-    let active = true;
     const fetchCostPage = (page: number) =>
       listRuns({
         page,
@@ -817,24 +817,18 @@ export default function FleetView() {
     costPagerRef.current = createHistoryPager(fetchCostPage, 2, terminalRecentRowsServerOrder);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset stale state before async fetch, matching the rest of this file's fetch effects
     setCostSortLoading(true);
-    fetchCostPage(1)
-      .then((resp) => {
-        if (!active) return;
+    return observeRead(
+      fetchCostPage(1),
+      (resp) => {
         setCostSortedRows(terminalRecentRowsServerOrder(resp.runs));
         setCostHasMore(resp.has_next);
-      })
-      .catch(() => {
-        if (active) {
-          setCostSortedRows([]);
-          setCostHasMore(false);
-        }
-      })
-      .finally(() => {
-        if (active) setCostSortLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+      },
+      () => {
+        setCostSortedRows([]);
+        setCostHasMore(false);
+      },
+      setCostSortLoading,
+    );
   }, [histSort, urlProject, urlProjectNull, urlSearchText, urlKind]);
 
   // Polled rows win on id collision (fresher status); older pages fill the tail.

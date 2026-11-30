@@ -38,7 +38,7 @@ def _routed_payload(branch: Branch, monkeypatch) -> dict:
     """The final request the next turn sends when account routing is on."""
     model = branch.chat_model
     monkeypatch.setattr(model.endpoint, "_account_routing_enabled", lambda: True)
-    _, kw = _prepare_run_kwargs(
+    _, kw, _ = _prepare_run_kwargs(
         branch,
         "Now summarize it.",
         ChatParam(imodel=model, imodel_kw={}),

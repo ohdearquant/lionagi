@@ -14,6 +14,7 @@ import DrawerBackButton from "@/components/ui/DrawerBackButton";
 import DrawerHeader from "@/components/ui/DrawerHeader";
 import SectionLabel from "@/components/ui/SectionLabel";
 import Button from "@/components/ui/Button";
+import { observeRead } from "@/lib/observeRead";
 
 interface WorkflowDetailProps {
   id: string;
@@ -44,7 +45,6 @@ export function WorkflowDetail({ id, onBack, onDeleted }: WorkflowDetailProps) {
   }, [id]);
 
   useEffect(() => {
-    let alive = true;
     /* eslint-disable react-hooks/set-state-in-effect */
     setLoading(true);
     setError(null);
@@ -52,20 +52,12 @@ export function WorkflowDetail({ id, onBack, onDeleted }: WorkflowDetailProps) {
     setArmedDelete(false);
     /* eslint-enable react-hooks/set-state-in-effect */
 
-    getWorkflowDef(id)
-      .then((d) => {
-        if (alive) setDef(d);
-      })
-      .catch((e) => {
-        if (alive) setError(e instanceof Error ? e.message : t("loadError"));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-
-    return () => {
-      alive = false;
-    };
+    return observeRead(
+      getWorkflowDef(id),
+      setDef,
+      (e) => setError(e instanceof Error ? e.message : t("loadError")),
+      setLoading,
+    );
   }, [id, t]);
 
   useEffect(() => {
