@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 DATA_DIR = Path(__file__).parent / "data"
-_SURFACES = ("cli", "http")
+_SURFACES = ("cli", "http", "mcp")
 _REF = "@fixture/"
 
 
