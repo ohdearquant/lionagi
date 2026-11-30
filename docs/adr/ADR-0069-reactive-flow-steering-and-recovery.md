@@ -1,8 +1,8 @@
 # ADR-0069: Reactive flow steering and recovery
 
 - **Status**: Accepted, amended 2026-10-16 (see Amendment 1); Amendment 2 (2026-10-26) is Proposed;
-  Amendment 3 (2026-10-26, items 7 to 9 added 2026-11-29) is Proposed; Amendment 4 (2026-11-23) is
-  Proposed
+  Amendment 3 (2026-10-26, items 7 to 9 added 2026-11-29) is Accepted (2026-11-29); Amendment 4
+  (2026-11-23) is Proposed
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
@@ -872,7 +872,7 @@ When integrating this amendment, mark the earlier D4 as the v2 description and u
 
 ## Amendment 3 (2026-10-26) — resumable graceful flow deadlines
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-29).
 
 This amendment addresses #2833 by making explicit flow and playbook deadlines graceful and distinct from task failure, preserving completed work for checkpoint resume, and retaining the already shipped unset `--timeout` default provided by `add_common_cli_args`.
 
@@ -1005,9 +1005,15 @@ version or implement the journal.
    `_run_flow_inner` requires a planned run, so a written graph makes no synthesis call even when
    `--with-synthesis` is given.
 
-Authority: implementation of items 1 to 9 waits for this amendment's acceptance. Item 9 also
-waits for Amendment 4's: until it is accepted no version 4 checkpoint is written, and item 9
-constrains only the change that writes one.
+Authority: items 1 to 8 are implemented under this amendment's acceptance. Item 9 also waits
+for Amendment 4's. The version 4 writer and reader that Amendment 4 describes are already in
+the code: `lionhub/src/lionhub/orchestration/flow/checkpoint.py::CheckpointWriter.to_dict`
+writes version 4 when the run's config carries a `graph` record, and
+`lionhub/src/lionhub/orchestration/flow/checkpoint_version.py::_refuse_graph_version_mismatch`
+refuses a checkpoint whose version and `graph` record disagree. Until Amendment 4 is accepted,
+a written-graph run keeps its current deadline behavior and its reader checks only that
+pairing; item 9's drain rule and its three reader refusals land in the change that implements
+item 9.
 
 Binaries released before the single-file version guard used plain `json.loads` and ignored
 `version`. A base-only read by those binaries omits pending records stored only in the journal.
