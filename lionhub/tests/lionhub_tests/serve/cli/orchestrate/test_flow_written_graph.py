@@ -21,6 +21,7 @@ from lionagi.session.branch import Branch
 from lionagi.session.session import Session
 from lionhub.orchestration.engines import EngineRun, PlanningEngine
 from lionhub.orchestration.flow.checkpoint import FlowResumeError
+from lionhub.orchestration.flow.checkpoint_version import GRAPH_CHECKPOINT_VERSION
 from lionhub.orchestration.flow.graph import GRAPH_COPY_FILENAME, load_graph, write_graph_copy
 from lionhub.serve.cli.orchestrate import flow as flow_module
 from lionhub.serve.cli.orchestrate.flow import _run_flow_inner
@@ -220,7 +221,7 @@ async def test_a_failed_node_does_not_stop_the_nodes_that_need_it(
     )
 
     checkpoint = json.loads(env.run.checkpoint_path.read_text())
-    assert checkpoint["version"] == 4
+    assert checkpoint["version"] == GRAPH_CHECKPOINT_VERSION == 4
     assert checkpoint["ops"]["a"]["status"] == "failed"
     assert checkpoint["ops"]["b"]["status"] == "completed"
     assert "b" in seen, "the node needing a failed node did not run"
