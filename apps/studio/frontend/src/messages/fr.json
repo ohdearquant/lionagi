@@ -713,9 +713,11 @@
       "title": "Centre de contrôle",
       "subtitle": "État système live — attention, exécutions actives, historique récent",
       "ariaLabel": "Centre de contrôle",
-      "summary": "{running, plural, one {# en cours} other {# en cours}} · {attention, plural, one {# nécessite une attention} other {# nécessitent une attention}}"
+      "summary": "{running, plural, one {# en cours} other {# en cours}} · {attention, plural, one {# nécessite une attention} other {# nécessitent une attention}}",
+      "summaryRunningOnly": "{running, plural, one {# en cours} other {# en cours}}"
     },
     "attention": {
+      "incomplete": "Les données sur les éléments à traiter sont incomplètes.",
       "title": "Nécessite une attention",
       "viewAll": "Tout voir →",
       "open": "Ouvrir →",

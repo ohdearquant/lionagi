@@ -701,9 +701,11 @@
       "title": "Kontrollzentrum",
       "subtitle": "Live-Systemstatus — Aufmerksamkeit, aktive Ausführungen, letzter Verlauf",
       "ariaLabel": "Kontrollzentrum",
-      "summary": "{running, plural, one {# läuft} other {# laufen}} · {attention, plural, one {# benötigt Aufmerksamkeit} other {# benötigen Aufmerksamkeit}}"
+      "summary": "{running, plural, one {# läuft} other {# laufen}} · {attention, plural, one {# benötigt Aufmerksamkeit} other {# benötigen Aufmerksamkeit}}",
+      "summaryRunningOnly": "{running, plural, one {# läuft} other {# laufen}}"
     },
     "attention": {
+      "incomplete": "Die Daten zu Elementen, die Aufmerksamkeit erfordern, sind unvollständig.",
       "title": "Benötigt Aufmerksamkeit",
       "viewAll": "Alle anzeigen →",
       "open": "Öffnen →",

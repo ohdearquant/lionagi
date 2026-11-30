@@ -1,9 +1,17 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { boardReducer, initialBoardState } from "./boardReducer";
-import type { BoardState } from "./boardReducer";
+import type { AttentionItem, BoardState } from "./boardReducer";
 import type { RunSummary, ScheduleSummary } from "@/lib/types";
-import type { AttentionDisposition, GatedPlaySummary, InvocationSummary } from "@/lib/api";
+import type {
+  AttentionDisposition,
+  AttentionReadItem,
+  GatedPlaySummary,
+  InvocationSummary,
+} from "@/lib/api";
 import { resolveRunLabel } from "@/lib/runLabel";
+import { attentionBoardSample } from "./attentionBoard.fixture";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -192,6 +200,61 @@ describe("boardReducer — three distinct non-data states", () => {
 });
 
 // ─── Attention queue derivation ───────────────────────────────────────────────
+
+function projectionRow({
+  startedAt,
+  reasonSummary,
+  streakCount,
+  sessionId,
+  ...row
+}: AttentionItem) {
+  return {
+    ...row,
+    // The old gated-play feed can omit its time; the server emits null in this required field.
+    started_at: startedAt ?? null,
+    ...(reasonSummary !== undefined && { reason_summary: reasonSummary }),
+    ...(streakCount !== undefined && { streak_count: streakCount }),
+    ...(sessionId !== undefined && { session_id: sessionId }),
+  };
+}
+
+describe("boardReducer — shared attention projection", () => {
+  // Read only in Vitest. The production Docker build copies frontend/ alone.
+  const vectors: {
+    now_sec: number;
+    shared: {
+      id: string;
+      input: {
+        runs?: RunSummary[];
+        invocations?: InvocationSummary[];
+        schedules?: ScheduleSummary[];
+        dispositions?: Record<string, AttentionDisposition>;
+        gated_plays?: GatedPlaySummary[];
+      };
+      active: unknown[];
+      discharged: unknown[];
+    }[];
+  } = JSON.parse(
+    readFileSync(
+      resolve(__dirname, "../../../../tests/fixtures/attention_projection.json"),
+      "utf8",
+    ),
+  );
+  it.each(vectors.shared)("$id", ({ input: sample, active, discharged }) => {
+    // Pass sparse wire records through untouched, including historical string play timestamps.
+    const state = dispatchOk(
+      initialBoardState(),
+      sample.runs ?? [],
+      sample.invocations ?? [],
+      vectors.now_sec,
+      sample.schedules ?? [],
+      sample.dispositions ?? {},
+      sample.gated_plays ?? [],
+    );
+    expect(state.attentionItems.map(projectionRow)).toStrictEqual(active);
+    expect(state.dischargedAttentionItems.map(projectionRow)).toStrictEqual(discharged);
+  });
+});
 
 describe("boardReducer — attention queue derivation", () => {
   it("empty when no runs/invocations", () => {
@@ -866,5 +929,223 @@ describe("boardReducer — disposition join and active/discharged split", () => 
     );
     expect(s.attentionItems).toHaveLength(1);
     expect(s.attentionItems[0].disposition).toBeUndefined();
+  });
+});
+
+describe("boardReducer — server attention mapping", () => {
+  const projectedRun: AttentionReadItem = {
+    id: "run:session-1",
+    kind: "run",
+    name: "Server label",
+    reason: "failed",
+    started_at: 999_400,
+    href: "/runs/session-1",
+    status: "failed",
+  };
+
+  function disposition(itemId: string, state: AttentionDisposition["state"]): AttentionDisposition {
+    return {
+      item_id: itemId,
+      state,
+      note: null,
+      created_at: 999_900,
+      updated_at: 999_901,
+      expires_at: null,
+      actor: "operator",
+      source_status: "failed",
+      revision: 1,
+    };
+  }
+
+  it("empty when the server reports no attention", () => {
+    const s = boardReducer(initialBoardState(), {
+      type: "DATA_SAMPLE",
+      sample: attentionBoardSample(),
+    });
+    expect(s.attentionItems).toEqual([]);
+    expect(s.dischargedAttentionItems).toEqual([]);
+    expect(s.unacknowledgedAttentionCount).toBe(0);
+  });
+
+  it("keys and links a projected run by Session id, not CLI-run provenance", () => {
+    const reference = makeRun({
+      id: "session-1",
+      run_id: "cli-run-1",
+      status: "failed",
+      started_at: 999_400,
+    });
+    const sample = attentionBoardSample({
+      runs: [reference],
+      active: [projectedRun],
+      system_empty: false,
+      unacknowledged_count: 1,
+    });
+
+    const s = boardReducer(initialBoardState(), { type: "DATA_SAMPLE", sample });
+
+    expect(s.attentionItems[0].id).toBe("run:session-1");
+    expect(s.attentionItems[0].href).toBe("/runs/session-1");
+  });
+
+  it("a matched run's attention-queue name uses the shared browser resolver", () => {
+    const run = makeRun({
+      id: "session-1",
+      run_id: "cli-run-1",
+      status: "failed",
+      started_at: 999_400,
+      playbook_name: "pr-merge-review",
+      agent_name: "implementer",
+    });
+    const sample = attentionBoardSample({
+      runs: [run],
+      active: [projectedRun],
+      system_empty: false,
+      unacknowledged_count: 1,
+    });
+
+    const s = boardReducer(initialBoardState(), { type: "DATA_SAMPLE", sample });
+
+    expect(s.attentionItems[0].name).toBe(resolveRunLabel(run));
+  });
+
+  it("carries the server play feedback and session link as display fields", () => {
+    const sample = attentionBoardSample({
+      active: [
+        {
+          id: "play:show-1:p1",
+          kind: "play",
+          name: "show-1 / p1",
+          reason: "gated",
+          started_at: "2024-01-01T00:00:00Z",
+          status: "running_complete",
+          href: "/fleet?s=play-session",
+          session_id: "play-session",
+          reason_summary: "needs another pass on the retry logic",
+        },
+      ],
+      unacknowledged_count: 1,
+      system_empty: false,
+    });
+
+    const s = boardReducer(initialBoardState(), { type: "DATA_SAMPLE", sample });
+
+    expect(s.attentionItems).toEqual([
+      {
+        id: "play:show-1:p1",
+        kind: "play",
+        name: "show-1 / p1",
+        reason: "gated",
+        startedAt: "2024-01-01T00:00:00Z",
+        status: "running_complete",
+        href: "/fleet?s=play-session",
+        sessionId: "play-session",
+        reasonSummary: "needs another pass on the retry logic",
+      },
+    ]);
+  });
+
+  it("carries a server failure summary and leaves an omitted summary absent", () => {
+    const sample = attentionBoardSample({
+      active: [
+        { ...projectedRun, reason_summary: "ProviderQuotaError: usage limit reached" },
+        { ...projectedRun, id: "run:another-failure" },
+      ],
+      unacknowledged_count: 2,
+      system_empty: false,
+    });
+
+    const s = boardReducer(initialBoardState(), { type: "DATA_SAMPLE", sample });
+
+    expect(s.attentionItems[0].reasonSummary).toBe("ProviderQuotaError: usage limit reached");
+    expect(s.attentionItems[1]).not.toHaveProperty("reasonSummary");
+  });
+
+  it("uses the server's visible acknowledged rows and the reported unacknowledged count", () => {
+    const acknowledged = disposition(projectedRun.id, "acknowledged");
+    const sample = attentionBoardSample({
+      active: [
+        { ...projectedRun, disposition: acknowledged },
+        { ...projectedRun, id: "run:open-failure", href: "/runs/open-failure" },
+      ],
+      unacknowledged_count: 1,
+      system_empty: false,
+    });
+
+    const s = boardReducer(initialBoardState(), { type: "DATA_SAMPLE", sample });
+
+    expect(s.attentionItems).toHaveLength(2);
+    expect(s.attentionItems[0].disposition).toEqual(acknowledged);
+    expect(s.attentionItems[1]).not.toHaveProperty("disposition");
+    expect(s.dischargedAttentionItems).toEqual([]);
+    expect(s.unacknowledgedAttentionCount).toBe(1);
+  });
+
+  it("keeps both opaque server arrays in order and leaves an unknown count unknown", () => {
+    const sample = attentionBoardSample({
+      now: 1_000_003.9,
+      sources: {
+        gated_plays: {
+          state: "never_loaded",
+          sampled_at: null,
+          error_class: "read_failed",
+          truncated: false,
+        },
+      },
+      // This locally eligible run is absent from the server's queue.
+      runs: [makeRun({ run_id: "raw-failure", status: "failed", started_at: 999_400 })],
+      active: [
+        {
+          ...projectedRun,
+          id: "run:older",
+          href: "/runs/older",
+          reason: "stale",
+          started_at: 999_000,
+          status: null,
+        },
+        {
+          id: "sched:nightly",
+          kind: "schedule",
+          name: "nightly",
+          reason: "streak",
+          status: "failed",
+          href: "/schedules",
+          started_at: null,
+          streak_count: 3,
+        },
+      ],
+      discharged: [
+        {
+          ...projectedRun,
+          id: "run:older-closed",
+          href: "/runs/older-closed",
+          started_at: 999_000,
+          disposition: disposition("run:older-closed", "resolved"),
+        },
+        {
+          ...projectedRun,
+          id: "run:newer-closed",
+          href: "/runs/newer-closed",
+          started_at: 999_950,
+          disposition: disposition("run:newer-closed", "resolved"),
+        },
+      ],
+      unacknowledged_count: null,
+      system_empty: false,
+    });
+
+    const initial = { ...initialBoardState(), nowSec: 1_000_000 };
+    const s = boardReducer(initial, { type: "DATA_SAMPLE", sample });
+
+    expect(s.attentionItems.map((item) => item.id)).toEqual(["run:older", "sched:nightly"]);
+    expect(s.dischargedAttentionItems.map((item) => item.id)).toEqual([
+      "run:older-closed",
+      "run:newer-closed",
+    ]);
+    expect(s.attentionItems[0]).toMatchObject({ name: "Server label", status: "" });
+    expect(s.attentionItems[1]).toMatchObject({ streakCount: 3 });
+    expect(s.dischargedAttentionItems[0].disposition?.state).toBe("resolved");
+    expect(s.unacknowledgedAttentionCount).toBeNull();
+    expect(s.dataState).toBe("live");
+    expect(s.nowSec).toBe(1_000_003);
   });
 });

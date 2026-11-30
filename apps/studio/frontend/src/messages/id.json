@@ -684,9 +684,11 @@
       "title": "Pusat Kendali",
       "subtitle": "Status sistem live — perhatian, eksekusi aktif, riwayat terbaru",
       "ariaLabel": "pusat kendali",
-      "summary": "{running, plural, other {# berjalan}} · {attention, plural, other {# perlu perhatian}}"
+      "summary": "{running, plural, other {# berjalan}} · {attention, plural, other {# perlu perhatian}}",
+      "summaryRunningOnly": "{running, plural, other {# berjalan}}"
     },
     "attention": {
+      "incomplete": "Data untuk item yang perlu diperhatikan belum lengkap.",
       "title": "Perlu perhatian",
       "viewAll": "Lihat semua →",
       "open": "Buka →",

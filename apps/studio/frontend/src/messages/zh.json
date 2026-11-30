@@ -856,9 +856,11 @@
       "title": "任务中心",
       "subtitle": "系统实时状态 — 待关注事项、活跃运行与近期记录",
       "ariaLabel": "任务中心",
-      "summary": "{running} 个运行中 · {attention} 个需关注"
+      "summary": "{running} 个运行中 · {attention} 个需关注",
+      "summaryRunningOnly": "{running} 个运行中"
     },
     "attention": {
+      "incomplete": "需要关注的项目数据不完整。",
       "title": "需要关注",
       "viewAll": "查看全部 →",
       "open": "打开 →",

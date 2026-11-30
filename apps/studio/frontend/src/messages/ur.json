@@ -701,9 +701,11 @@
       "title": "مشن کنٹرول",
       "subtitle": "لائیو سسٹم اسٹیٹ — توجہ، فعال رنز، حالیہ ہسٹری",
       "ariaLabel": "مشن کنٹرول",
-      "summary": "⁨{running}⁩ چل رہے · ⁨{attention}⁩ توجہ طلب"
+      "summary": "⁨{running}⁩ چل رہے · ⁨{attention}⁩ توجہ طلب",
+      "summaryRunningOnly": "⁨{running}⁩ چل رہے"
     },
     "attention": {
+      "incomplete": "توجہ طلب اشیا کا ڈیٹا نامکمل ہے۔",
       "title": "توجہ درکار ہے",
       "viewAll": "سب دیکھیں →",
       "open": "کھولیں →",
