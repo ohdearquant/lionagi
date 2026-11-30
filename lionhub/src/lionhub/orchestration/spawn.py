@@ -323,9 +323,9 @@ _NO_BUILTIN_TOOLS = "none"
 def _profile_tool_settings(profile: Any) -> dict[str, Any]:
     """The tool-set fields *profile* declares, as Claude Code request settings.
 
-    ``tools`` names the built-in tools the agent has at all and becomes the one
-    comma-separated value ``--tools`` takes; ``allowed_tools`` and ``disallowed_tools`` stay
-    lists. Each declared field must be a list of non-empty tool names, and ``tools`` must
+    ``tools`` names the built-in tools the agent has at all. The Claude CLI serializes
+    the list when it builds ``--tools``. Each declared field must be a list of non-empty
+    tool names, and ``tools`` must
     name at least one: an empty list there is refused rather than read as either "no tools"
     or "no restriction". The one other value ``tools`` takes is the word ``none``, which
     declares an agent with no built-in tool and becomes the empty ``--tools`` value: the
@@ -342,7 +342,7 @@ def _profile_tool_settings(profile: Any) -> dict[str, Any]:
             continue
         raw = extra[key]
         if key == "tools" and isinstance(raw, str) and raw == _NO_BUILTIN_TOOLS:
-            settings[key] = ""
+            settings[key] = []
             continue
         if not isinstance(raw, list) or not all(isinstance(t, str) and t.strip() for t in raw):
             shape = "a list of non-empty tool names"
@@ -361,7 +361,7 @@ def _profile_tool_settings(profile: Any) -> dict[str, Any]:
                 f"{key}: {_NO_BUILTIN_TOOLS} with no list around it."
             )
         elif names:
-            settings[key] = ",".join(names)
+            settings[key] = names
         else:
             raise ConfigurationError(
                 f"agent profile {name!r} sets {key} to an empty list; name at least one tool, "

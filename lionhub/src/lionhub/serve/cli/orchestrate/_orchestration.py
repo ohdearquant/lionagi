@@ -13,7 +13,6 @@ import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, field, replace
-from itertools import accumulate
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -815,6 +814,23 @@ def _isolate_worker_cli_config(
 _CONTAINED_CLAUDE_TOOLS = ("Read", "Glob", "Grep", "Edit", "Write", "Bash", "WebFetch", "WebSearch")
 
 
+def _single_tool_rule_name(entry: str) -> str | None:
+    """Return a single rule's tool name when its optional pattern is balanced."""
+    tool, opened, pattern = entry.partition("(")
+    if not tool or any(c.isspace() or c in ",)" for c in tool):
+        return None
+    if not opened:
+        return tool
+    if not pattern.endswith(")") or "," in pattern:
+        return None
+    depth = 1
+    for character in pattern[:-1]:
+        depth += (character == "(") - (character == ")")
+        if depth == 0:
+            return None
+    return tool if depth == 1 else None
+
+
 def _contain_claude_worker(
     kwargs: dict, mcp_server_names: Iterable[str], role: str | None = None
 ) -> None:
@@ -851,11 +867,12 @@ def _contain_claude_worker(
     declared = kwargs.get("tools")
     if declared is None:
         tools = list(_CONTAINED_CLAUDE_TOOLS)
-    elif declared == "":
-        # The narrowest declaration there is; read as unset it would become the widest.
-        tools = []
     else:
-        tools = list(dict.fromkeys(t.strip() for t in declared.split(",")))
+        # Persisted models may still carry the previous comma-separated representation.
+        entries = (
+            (declared.split(",") if declared else ()) if isinstance(declared, str) else declared
+        )
+        tools = list(dict.fromkeys(t.strip() for t in entries))
     outside = [t for t in tools if t not in _CONTAINED_CLAUDE_TOOLS]
     if outside:
         raise ConfigurationError(
@@ -866,21 +883,8 @@ def _contain_claude_worker(
     contained_grants = [*tools, *grants]
     role_grants: list[str] = []
     for entry in kwargs.get("allowed_tools") or []:
-        # The CLI takes each entry as one argument, and nothing here knows how it would
-        # split one that carries two rules. So an entry is one rule: a tool name, then
-        # optionally one parenthesised argument pattern that closes at the entry's end.
-        tool, opened, pattern = entry.partition("(")
-        # The parenthesis depth after each character of the pattern, which starts inside
-        # the first "(".
-        depth = list(accumulate(((c == "(") - (c == ")") for c in pattern), initial=1))
-        one_rule = (
-            bool(tool)
-            and not any(c.isspace() or c in ",)" for c in tool)
-            and (
-                not opened or ("," not in pattern and 0 in depth and depth.index(0) == len(pattern))
-            )
-        )
-        if not one_rule:
+        tool = _single_tool_rule_name(entry)
+        if tool is None:
             raise ConfigurationError(
                 f"{source}: allowed_tools entry {entry!r} is not one rule. An entry is a tool "
                 "name with no whitespace, comma or parenthesis, then optionally one "
@@ -905,7 +909,7 @@ def _contain_claude_worker(
     kwargs["disable_slash_commands"] = True
     # Two vocabularies: --tools takes built-in tool names only, so the MCP grants go
     # to --allowedTools alone.
-    kwargs["tools"] = ",".join(tools)
+    kwargs["tools"] = tools
     kwargs["allowed_tools"] = contained_grants + role_grants
     kwargs["permission_mode"] = "dontAsk"
     kwargs["allow_dangerously_skip_permissions"] = False

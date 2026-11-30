@@ -2397,6 +2397,7 @@ async def _execute_dag(
         chat_model = getattr(branch, "chat_model", None)
         is_cli = bool(chat_model and getattr(chat_model, "is_cli", False))
         source_branch = getattr(branch, "metadata", {}).get("clone_from")
+        orchestrator_clone = source_branch is env.orc_branch
         profile_mcp_disabled = (
             bool(operation.metadata.get("profile_mcp_disabled"))
             or _profile_disabled_mcp(source_branch)
@@ -2427,7 +2428,7 @@ async def _execute_dag(
 
         if not is_cli:
             return
-        if getattr(branch, "metadata", {}).get("clone_from") is env.orc_branch:
+        if orchestrator_clone:
             # A copy of the orchestrator's model carries the tool settings of the
             # orchestrator's profile, which confine the orchestrator's own process. With
             # no role behind the request the spawn runs as a planned worker with no role
@@ -2464,14 +2465,15 @@ async def _execute_dag(
                 getattr(env, "mcp_servers", None), spawn_khive_actor, cwd=artifact_dir
             )
         )
+        assignee = operation.metadata.get("assignee")
         _isolate_worker_cli_config(
             chat_model,
             contain_user_settings=bool(operation.metadata.get("emitter_contains_user_settings")),
             mcp_server_names=worker_mcp_servers or (),
-            role=operation.metadata.get("assignee"),
+            role=role_by_worker.get(assignee, assignee),
         )
         contained = _claude_worker_contained(chat_model)
-        if getattr(branch, "metadata", {}).get("clone_from") is env.orc_branch and not env.effort:
+        if orchestrator_clone and not env.effort:
             # A copy of the orchestrator's model carries the effort that model was
             # built with, which a codex orchestrator derives from the user config
             # this node no longer loads. With no run-wide effort asked for, it runs
@@ -2499,7 +2501,7 @@ async def _execute_dag(
         # obtain a heavy agent. The orchestrator's own class confines only its own
         # process: with no worker behind the request, the spawn runs as a bare
         # worker does, heavy, the class an absent key means.
-        if branch.metadata.get("clone_from") is env.orc_branch:
+        if orchestrator_clone:
             emitter_workload = operation.metadata.get("emitter_workload")
             if emitter_workload is None:
                 kwargs.pop("workload", None)
