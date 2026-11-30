@@ -140,10 +140,12 @@ async def test_a_resumed_written_graph_makes_no_synthesis_call(
 
 
 @pytest.mark.asyncio
-async def test_a_dry_run_shows_the_written_graph_as_its_plan(tmp_path, runtime):
+@pytest.mark.parametrize("consumer_first", [False, True], ids=["producer-first", "consumer-first"])
+async def test_a_dry_run_shows_the_written_graph_as_its_plan(tmp_path, runtime, consumer_first):
     env = _make_env(tmp_path)
     env._name_counts = {}
-    source = _source(tmp_path, [_node("a"), _node("b", ["a"], exit_criteria="b is done")])
+    nodes = [_node("a"), _node("b", ["a"], exit_criteria="b is done")]
+    source = _source(tmp_path, nodes[::-1] if consumer_first else nodes)
 
     output = await _run_flow_inner(
         "codex/gpt-5.5", "", env=env, dry_run=True, reactive_spec="off", graph_source=source
@@ -184,6 +186,66 @@ def _engine_env(tmp_path, monkeypatch, fail: str | None = None) -> tuple[object,
     env.session = Session(default_branch=env.orc_branch)
     env._name_counts = {}
     return env, seen, flow_result
+
+
+@pytest.mark.asyncio
+async def test_consumer_first_run_persists_and_replays_its_dependency_order(
+    tmp_path, monkeypatch, runtime
+):
+    source = _source(tmp_path, [_node("consumer", ["producer"]), _node("producer")])
+    config = {"graph": source.record(), "with_synthesis": False}
+    with monkeypatch.context() as fresh:
+        env, seen, _ = _engine_env(tmp_path, fresh)
+        env.run.checkpoint_path = tmp_path / "fresh.json"
+        await _run_flow_inner(
+            "codex/gpt-5.5",
+            "",
+            env=env,
+            reactive_spec="off",
+            graph_source=source,
+            checkpoint_config=config,
+        )
+
+    assert list(seen) == ["producer", "consumer"]
+    assert "producer output" in json.dumps(seen["consumer"], default=str)
+    checkpoint = json.loads(env.run.checkpoint_path.read_bytes())
+    assert checkpoint["version"] == GRAPH_CHECKPOINT_VERSION == 4
+    assert [entry["agent_id"] for entry in checkpoint["plan"]] == ["producer", "consumer"]
+    deps = [entry["dep_indices"] for entry in checkpoint["plan"]]
+    assert deps == [[], [0]]
+    assert flow_module.critical_path_depth(deps) == 2
+    assert {key: entry["status"] for key, entry in checkpoint["ops"].items()} == {
+        "producer": "completed",
+        "consumer": "completed",
+    }
+
+    # Resume must replay even the saved field ordering without projecting the graph again.
+    saved_plan = b'"plan": ' + json.dumps(checkpoint["plan"]).encode()
+    assert saved_plan in env.run.checkpoint_path.read_bytes()
+    monkeypatch.setattr(
+        type(source), "plan", lambda self: pytest.fail("resume replanned the graph")
+    )
+    resumed, calls, _ = _engine_env(tmp_path, monkeypatch)
+    resumed.run.checkpoint_path = tmp_path / "resumed.json"
+    await _run_flow_inner(
+        "codex/gpt-5.5",
+        "",
+        env=resumed,
+        reactive_spec="off",
+        graph_source=source,
+        checkpoint_config=config,
+        resume_checkpoint=checkpoint,
+    )
+
+    assert calls == {}
+    assert saved_plan in resumed.run.checkpoint_path.read_bytes()
+    rebuilt = resumed.builder.get_graph()
+    producer, consumer = rebuilt.internal_nodes
+    assert [resumed.session.branches[n.branch_id].name for n in (producer, consumer)] == [
+        "producer",
+        "consumer",
+    ]
+    assert rebuilt.predecessor_ids(consumer) == (producer.id,)
 
 
 @pytest.mark.asyncio
