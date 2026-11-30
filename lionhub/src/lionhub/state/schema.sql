@@ -3,6 +3,27 @@
 -- shows, plays, definitions.
 --
 -- Field names match model_dump() output from the runtime objects.
+--
+-- Service-bootstrap sections. The projects, run_tags, approvals,
+-- approval_evidence and attention_dispositions sections below are also read
+-- on their own, when the service that owns each one is imported, through
+-- _service_ddl in lionhub/state/_service_schema.py. An edit to a section
+-- keeps these rules:
+--   1. A section opens with the line "-- service-bootstrap begin <name>" and
+--      closes with "-- service-bootstrap end <name>". Each marker is the whole
+--      line, with no leading or trailing whitespace, and ends in a newline,
+--      the last line of the file included.
+--   2. Sections do not nest or overlap: any other marker line inside a
+--      section ends it with an error.
+--   3. Inside a section, blank lines and lines whose first non-blank
+--      characters are "--" are dropped, and every other line is kept as
+--      written, trailing comments included. So a comment-only line may not
+--      sit inside a string literal that spans lines.
+--   4. A section holds at least one SQL line.
+--   5. A section's statements also run as part of this whole file, so each
+--      one is idempotent (CREATE ... IF NOT EXISTS).
+--   6. A missing or malformed section raises ValueError naming the section
+--      when its service module is imported.
 
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
