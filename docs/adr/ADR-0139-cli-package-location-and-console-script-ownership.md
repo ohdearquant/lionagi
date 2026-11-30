@@ -680,8 +680,8 @@ Built-in commands implemented outside core, including scheduling and plugin
 management, are discoverable because their declarations are in the hub-owned
 catalog. They need neither an earlier hub import nor caller registration.
 `casts`, `studio` and `schedule` are included; update targets as their owners
-move, including later waves (`lionhub/src/lionhub/serve/cli/catalog.py` `name="casts",`,
-`lionhub/src/lionhub/serve/cli/catalog.py` `name="studio",`, `lionhub/src/lionhub/serve/cli/catalog.py` `name="schedule",`).
+move, including later waves (`lionhub/src/lionhub/serve/cli/catalog.py` `CliSeed("casts",`,
+`lionhub/src/lionhub/serve/cli/catalog.py` `_cli_seed("studio",`, `lionhub/src/lionhub/serve/cli/catalog.py` `_cli_seed("schedule",`).
 Do not invent third-party command discovery: the current plugin capability schema
 has no CLI-command field (`lionagi/plugins/manifest.py::Capabilities`).
 The step-3 implementation chooses internal compiler factoring and fixtures;
