@@ -51,10 +51,15 @@ export default function MissionControl() {
             <Skeleton className="mt-1.5 h-3 w-40" />
           ) : (
             <p className="mt-0.5 font-data tabular-nums text-[length:var(--t-xs)] text-content-muted">
-              {t("page.summary", {
-                running: runningCount,
-                attention: attentionCount ?? "—",
-              })}
+              {/* An unknown count gets a line that takes no count: most locales
+                  format it as a plural, which a placeholder cannot fill. The
+                  incomplete-data line below says why it is missing. */}
+              {attentionCount === null
+                ? t("page.summaryRunningOnly", { running: runningCount })
+                : t("page.summary", {
+                    running: runningCount,
+                    attention: attentionCount,
+                  })}
             </p>
           )}
           {!isInitialLoad && attentionCount === null && (

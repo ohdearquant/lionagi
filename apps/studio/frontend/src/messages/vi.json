@@ -702,7 +702,8 @@
       "title": "trung tâm điều khiển",
       "subtitle": "trạng thái hệ thống live — chú ý, lần chạy đang hoạt động, lịch sử gần đây",
       "ariaLabel": "trung tâm điều khiển",
-      "summary": "{running} đang chạy · {attention} cần chú ý"
+      "summary": "{running} đang chạy · {attention} cần chú ý",
+      "summaryRunningOnly": "{running} đang chạy"
     },
     "attention": {
       "incomplete": "Dữ liệu về các mục cần chú ý chưa đầy đủ.",

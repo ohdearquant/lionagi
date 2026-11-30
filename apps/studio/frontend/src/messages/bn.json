@@ -700,7 +700,8 @@
       "title": "মিশন কন্ট্রোল",
       "subtitle": "লাইভ সিস্টেম স্টেট — মনোযোগ, সক্রিয় রান, সাম্প্রতিক হিস্ট্রি",
       "ariaLabel": "মিশন কন্ট্রোল",
-      "summary": "{running, plural, one {#টি রানিং} other {#টি রানিং}} · {attention, plural, one {#টির মনোযোগ দরকার} other {#টির মনোযোগ দরকার}}"
+      "summary": "{running, plural, one {#টি রানিং} other {#টি রানিং}} · {attention, plural, one {#টির মনোযোগ দরকার} other {#টির মনোযোগ দরকার}}",
+      "summaryRunningOnly": "{running, plural, one {#টি রানিং} other {#টি রানিং}}"
     },
     "attention": {
       "incomplete": "মনোযোগ প্রয়োজন এমন আইটেমের তথ্য অসম্পূর্ণ।",

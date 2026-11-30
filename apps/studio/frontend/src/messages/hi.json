@@ -713,7 +713,8 @@
       "title": "मिशन कंट्रोल",
       "subtitle": "लाइव सिस्टम स्थिति — ध्यान, सक्रिय रन, हाल का इतिहास",
       "ariaLabel": "मिशन कंट्रोल",
-      "summary": "{running, plural, one {# चल रहा} other {# चल रहे}} · {attention, plural, one {# को ध्यान चाहिए} other {# को ध्यान चाहिए}}"
+      "summary": "{running, plural, one {# चल रहा} other {# चल रहे}} · {attention, plural, one {# को ध्यान चाहिए} other {# को ध्यान चाहिए}}",
+      "summaryRunningOnly": "{running, plural, one {# चल रहा} other {# चल रहे}}"
     },
     "attention": {
       "incomplete": "ध्यान देने वाले आइटमों की जानकारी अधूरी है।",

@@ -712,7 +712,8 @@
       "title": "Central de Controle",
       "subtitle": "Estado do sistema ao vivo — atenção, execuções ativas, histórico recente",
       "ariaLabel": "Central de Controle",
-      "summary": "{running, plural, one {# em execução} other {# em execução}} · {attention, plural, one {# precisa de atenção} other {# precisam de atenção}}"
+      "summary": "{running, plural, one {# em execução} other {# em execução}} · {attention, plural, one {# precisa de atenção} other {# precisam de atenção}}",
+      "summaryRunningOnly": "{running, plural, one {# em execução} other {# em execução}}"
     },
     "attention": {
       "incomplete": "Os dados dos itens que precisam de atenção estão incompletos.",
