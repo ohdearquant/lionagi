@@ -649,3 +649,36 @@ def test_build_early_graph_drops_non_executable_nodes():
     assert "n4" not in ids
     edge_ids = {e["id"] for e in early["edges"]}
     assert "e3" not in edge_ids  # dangles to a dropped node
+
+
+@pytest.mark.parametrize("source", ["preset", "node"])
+@pytest.mark.parametrize("invalid", ["absolute", "parent", "symlink"])
+async def test_workflow_export_refusal_names_the_node(monkeypatch, tmp_path, source, invalid):
+    from lionagi_studio.services import engine_defs
+
+    root = tmp_path / "exports"
+    root.mkdir()
+    monkeypatch.setattr(engine_defs, "_ENGINE_EXPORT_ROOT", root)
+    out = tmp_path / "other"
+    out.mkdir()
+    if invalid == "symlink":
+        try:
+            (root / "redirect").symlink_to(out, target_is_directory=True)
+        except OSError:
+            pytest.skip("directory symlinks are unavailable")
+        export = "redirect/report"
+    else:
+        export = str(out) if invalid == "absolute" else "../other"
+
+    async def resolve(_engine_id):
+        options = {"export_dir": export} if source == "preset" else {}
+        return {"kind": "hypothesis", "options": options}
+
+    config = {"engine_def_id": "preset"}
+    if source == "node":
+        config["options"] = {"export_dir": export}
+    spec = {"nodes": [{"id": "producer", "kind": "engine", "config": config}], "edges": []}
+    with pytest.raises(WorkflowCompileError, match=r"options\.export_dir") as caught:
+        await compile_workflow_def(spec, resolve_engine_def=resolve)
+    assert caught.value.node_id == "producer"
+    assert list(out.iterdir()) == []

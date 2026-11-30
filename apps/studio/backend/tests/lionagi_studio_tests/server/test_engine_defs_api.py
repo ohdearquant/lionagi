@@ -1095,3 +1095,28 @@ async def test_empty_update_preserves_legacy_numeric_options_without_decoding(
     assert response.status_code == 200, response.text
     assert decoded_stored_options == [], "a read-only no-op must not decode stored options"
     assert await _raw_engine_row(db_path, def_id) == before
+
+
+async def test_export_preset_validates_writes_but_keeps_stored_options_visible(
+    patched_svc, monkeypatch, tmp_path
+):
+    svc, db_path = patched_svc
+    root = tmp_path / "exports"
+    monkeypatch.setattr(svc, "_ENGINE_EXPORT_ROOT", root)
+    base = {"name": "documented-export", "kind": "hypothesis"}
+
+    with pytest.raises(ValueError, match=r"options\.export_dir"):
+        await svc.create_engine_def({**base, "options": {"export_dir": str(tmp_path / "absolute")}})
+    created = await svc.create_engine_def({**base, "options": {"export_dir": "reports/daily"}})
+    with pytest.raises(ValueError, match=r"options\.export_dir"):
+        await svc.update_engine_def(created["id"], {"options": {"export_dir": "../outside"}})
+
+    legacy = await _seed_engine_def(
+        db_path,
+        kind="hypothesis",
+        options={"export_dir": str(tmp_path / "old")},
+    )
+    rows = {row["id"]: row for row in await svc.list_engine_defs()}
+    assert rows[created["id"]]["options"] == {"export_dir": "reports/daily"}
+    assert rows[legacy]["options"] == {"export_dir": str(tmp_path / "old")}
+    assert not root.exists()

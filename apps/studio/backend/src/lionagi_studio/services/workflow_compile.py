@@ -21,6 +21,7 @@ from lionagi.protocols.graph.edge import Edge, EdgeCondition
 from lionagi.protocols.graph.graph import Graph
 
 from .engine_defs import (
+    _resolve_engine_export_dir,
     _validate_budget,
     _validate_preset_options,
     is_registered_engine_kind,
@@ -579,7 +580,7 @@ def make_engine_operation(
         if engine_kind == "coding":
             run_kwargs["test_cmd"] = options.get("test_cmd")
         if engine_kind in ("coding", "hypothesis") and options.get("export_dir"):
-            run_kwargs["export_dir"] = options["export_dir"]
+            run_kwargs["export_dir"] = _resolve_engine_export_dir(options["export_dir"])
         if engine_kind == "coding" and engine_workspace:
             run_kwargs["workspace"] = engine_workspace
 
