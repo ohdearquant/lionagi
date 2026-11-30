@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 import lionhub.state.db as state_db_mod
+from tests._state_path_fixtures import temp_db_path_without_url as temp_db_path_without_url
 
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 pytest.importorskip("fastapi", reason="studio extra not installed")
@@ -182,6 +183,62 @@ async def test_workflow_run_end_to_end(patched_env):
     assert set(edges_by_id) == {"e1", "e2"}
     assert edges_by_id["e2"]["condition"] == "result != None"
     assert edges_by_id["e2"]["mode"] == "code"
+
+
+async def test_current_workflow_response_names_session_as_run_and_keeps_request_status(
+    patched_env, monkeypatch, temp_db_path_without_url
+):
+    """ADR-0123 row 4. Generate the completed fixture with a real workflow and a stub model.
+
+    The redacted fixture retains only generated Session keys and lifecycle fields for
+    comparison. The stub's messages, user and local paths stay in the temporary store.
+    """
+    from lionagi.session.session import Session
+    from lionagi_studio.services.workflow_run import run_workflow_def
+    from lionhub.serve.daemon.services.runs import get_run
+    from lionhub.state.db import StateDB
+    from lionhub.state.reasons import RunReasons
+
+    workflows, _ = patched_env
+    spec = {"version": 1, "nodes": [_spec()["nodes"][1]], "edges": []}
+    definition = await workflows.create_workflow_def({"name": "one-chat", "spec_json": spec})
+    completed_session = Session(default_branch=_mock_chat_branch())
+    completed = await run_workflow_def(definition["id"], _session=completed_session)
+    detail = await get_run(completed["run_id"])
+    assert detail is not None
+    assert completed["run_id"] == detail["id"] == detail["session_id"] == str(completed_session.id)
+    assert detail["run_id"] is None
+    assert detail["status"] == completed["status"] == "completed"
+    assert isinstance(detail["started_at"], float)
+    assert isinstance(detail["finished_at"], float)
+    assert detail["finished_at"] == detail["ended_at"]
+
+    # A second run exercises divergence by declaring an artifact its stub never produces.
+    create_session = StateDB.create_session
+
+    async def create_with_contract(db, row):
+        contract = {"expected": [{"id": "report", "path": "report.txt", "required": True}]}
+        await create_session(
+            db,
+            {
+                **row,
+                "artifacts_path": str(temp_db_path_without_url.parent),
+                "artifact_contract_json": contract,
+            },
+        )
+
+    monkeypatch.setattr(StateDB, "create_session", create_with_contract)
+    session = Session(default_branch=_mock_chat_branch())
+    response = await run_workflow_def(definition["id"], _session=session)
+    async with StateDB() as db:
+        stored = await db.get_session(str(session.id))
+
+    assert stored is not None
+    assert response["run_id"] == stored["id"] == str(session.id)
+    assert stored["run_id"] is None
+    assert response["status"] == "completed"
+    assert stored["status"] == "failed"
+    assert stored["status_reason_code"] == RunReasons.FAILED_MISSING_ARTIFACT
 
 
 async def test_workflow_run_all_agents_failed_reports_failed_not_completed(

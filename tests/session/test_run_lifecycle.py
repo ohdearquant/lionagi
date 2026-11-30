@@ -51,6 +51,39 @@ async def _drain(gen) -> list:
 # R0 — run() emits RunStart / RunEnd on the observer bus
 
 
+async def test_current_run_lifecycle_signals_identify_only_their_own_envelopes():
+    """ADR-0123 A1 row 1. These signals come from run() with a stub model."""
+    session = Session()
+    branch = session.default_branch
+    signals = []
+    for kind in (RunStart, RunEnd, RunFailed):
+        session.observe(kind, lambda signal, _: signals.append(signal))
+
+    branch.chat_model = _make_fake_cli_model(
+        [
+            StreamChunk(type="text", content="hello"),
+            StreamChunk(type="result", metadata={"usage": {"input_tokens": 7, "output_tokens": 2}}),
+        ]
+    )
+    await _drain(run(branch, "go", RunParam()))
+    branch.chat_model = _make_fake_cli_model([StreamChunk(type="error", content="fatal error")])
+    with pytest.raises(RuntimeError, match="fatal error") as raised:
+        await _drain(run(branch, "go", RunParam()))
+
+    assert [type(signal) for signal in signals] == [RunStart, RunEnd, RunStart, RunFailed]
+    ids = {signal.id for signal in signals}
+    assert len(ids) == 4 and ids.isdisjoint({session.id, branch.id})
+    for signal in signals:
+        payload = signal.model_dump()
+        assert payload["id"] == str(signal.id)
+        assert signal.id.version == 4
+        assert isinstance(payload["created_at"], float)
+        assert {"run_id", "session_id", "status"}.isdisjoint(payload)
+    end = signals[1]
+    assert (end.input_tokens, end.output_tokens, end.total_cost_usd) == (7, 2, None)
+    assert signals[-1].data is raised.value
+
+
 async def test_run_generator_emits_run_start_and_run_end():
     """run() must emit RunStart before any yield and RunEnd in finally."""
     s = Session()

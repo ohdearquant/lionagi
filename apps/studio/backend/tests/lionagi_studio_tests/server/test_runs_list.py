@@ -104,6 +104,43 @@ def test_runs_list_keeps_session_and_cli_run_identities_distinct(tmp_path, monke
     assert client.get(f"/api/runs/{row['run_id']}").status_code == 404
 
 
+async def test_current_run_row_distinguishes_missing_status_from_stored_null(tmp_path):
+    """ADR-0123 row 5. A missing status key defaults to success; missing counts default to zero."""
+    from lionhub.serve.daemon.services.runs import _run_row
+
+    db_path = tmp_path / "state.db"
+    session_id = str(uuid.uuid4())
+    linked_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+    provenance = "shared-cli-run"
+    linked_inputs = [{"id": sid, "run_id": provenance} for sid in linked_ids]
+    await _seed_sessions(db_path, [{"id": session_id, "status": None}, *linked_inputs])
+    async with StateDB(db_path) as db:
+        stored = await db.get_session(session_id)
+        # Represent a reader that selects fewer columns from the very same SQL row.
+        sparse = await db.fetch_one("SELECT id FROM sessions WHERE id = ?", (session_id,))
+        linked = await db.get_sessions_for_run(provenance)
+    now = time.time()
+    assert stored is not None and sparse is not None
+    explicit = _run_row(stored, now)
+    missing = _run_row(sparse, now)
+    measured = _run_row(
+        {**stored, "branch_count": 0, "message_count": 0, "total_cost_usd": 0.0}, now
+    )
+
+    assert explicit["id"] == explicit["session_id"] == session_id
+    assert explicit["run_id"] is None
+    projected = [_run_row(row, now) for row in linked]
+    assert {(row["id"], row["session_id"], row["run_id"]) for row in projected} == {
+        (sid, sid, provenance) for sid in linked_ids
+    }
+    assert explicit["status"] is None
+    assert missing["status"] == "completed"
+    assert (missing["branch_count"], missing["message_count"]) == (0, 0)
+    assert (measured["branch_count"], measured["message_count"]) == (0, 0)
+    assert missing["total_cost_usd"] is None
+    assert measured["total_cost_usd"] == 0.0
+
+
 def test_runs_list_does_not_fabricate_cli_run_id_for_unlinked_session(tmp_path, monkeypatch):
     db_path = tmp_path / "state.db"
     session_id = str(uuid.uuid4())
