@@ -2,7 +2,7 @@
 
 - **Status**: Accepted, amended 2026-10-16 (see Amendment 1); Amendment 2 (2026-10-26) is Proposed;
   Amendment 3 (2026-10-26, items 7 to 9 added 2026-11-29) is Accepted (2026-11-29); Amendment 4
-  (2026-11-23) is Proposed
+  (2026-11-23) is Accepted (2026-11-29)
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
@@ -15,7 +15,7 @@
   `status` alone, and files the settle check that would narrow that as delta rows 2,
   6, 7, 8, and 9; Amendment 2 (Proposed) specifies a version 3 checkpoint, a base
   snapshot plus an ordered journal, in place of D4's full snapshot per outcome, and
-  states which version 2 durability guarantees version 3 keeps; Amendment 4 (Proposed) lets a
+  states which version 2 durability guarantees version 3 keeps; Amendment 4 lets a
   flow run a written graph of agent legs in place of the planner
 
 ## Context
@@ -1005,15 +1005,14 @@ version or implement the journal.
    `_run_flow_inner` requires a planned run, so a written graph makes no synthesis call even when
    `--with-synthesis` is given.
 
-Authority: items 1 to 8 are implemented under this amendment's acceptance. Item 9 also waits
-for Amendment 4's. The version 4 writer and reader that Amendment 4 describes are already in
-the code: `lionhub/src/lionhub/orchestration/flow/checkpoint.py::CheckpointWriter.to_dict`
-writes version 4 when the run's config carries a `graph` record, and
+Authority: items 1 to 9 are implemented under this amendment's acceptance. Item 9 applies to
+Amendment 4's version 4 writer and reader:
+`lionhub/src/lionhub/orchestration/flow/checkpoint.py::CheckpointWriter.to_dict` writes
+version 4 when the run's config carries a `graph` record, and
 `lionhub/src/lionhub/orchestration/flow/checkpoint_version.py::_refuse_graph_version_mismatch`
-refuses a checkpoint whose version and `graph` record disagree. Until Amendment 4 is accepted,
-a written-graph run keeps its current deadline behavior and its reader checks only that
-pairing; item 9's drain rule and its three reader refusals land in the change that implements
-item 9.
+refuses a checkpoint whose version and `graph` record disagree. Until item 9 is implemented, a
+written-graph run keeps its current deadline behavior and its reader checks only that pairing;
+item 9's drain rule and its three reader refusals land in the change that implements item 9.
 
 Binaries released before the single-file version guard used plain `json.loads` and ignored
 `version`. A base-only read by those binaries omits pending records stored only in the journal.
@@ -1037,7 +1036,9 @@ artifact/output questions by recorded status alone.
 
 ## Amendment 4 (2026-11-23) — a flow can run a written graph with no planner
 
-**Status**: Proposed.
+**Status**: Accepted (2026-11-29). Implemented by #4773, which added the graph loader,
+`li o flow --graph`, `flow.submit(graph=...)` and the version 4 checkpoint writer and reader;
+#4785 later moved the checkpoint codec into `lionhub`.
 
 Issue #4542 asks for a graph of agent legs, each with a profile, a prompt and `needs`, run with "no planner, no reactive growth, and the same job record". A resume already runs a fixed plan: it rebuilds the assignments, `agent_ids` and `dep_indices` from the checkpoint and goes straight to `_build_dag` (`lionhub/src/lionhub/serve/cli/orchestrate/flow.py`, the resume branch of `_run_flow_inner`; D5). A written graph enters at the same point. Nothing in D1-D5 or Amendments 1-3 changes.
 
