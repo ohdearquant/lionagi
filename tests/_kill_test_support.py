@@ -10,7 +10,6 @@ import subprocess
 import sys
 import time
 import uuid
-from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -19,6 +18,7 @@ import pytest
 
 from lionagi.ln._proc import raw_create_time
 from lionhub.state.db import StateDB
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 
 def _script_create_time(fake_proc: MagicMock, value: float) -> None:
@@ -35,14 +35,6 @@ def _script_create_time(fake_proc: MagicMock, value: float) -> None:
     """
     fake_proc.create_time.return_value = value
     fake_proc._proc = fake_proc
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Redirect StateDB to a per-test temp file."""
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
 
 
 async def _seed_session(

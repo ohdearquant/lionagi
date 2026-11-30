@@ -4,7 +4,6 @@
 
 import json
 import sqlite3
-from pathlib import Path
 
 import pytest
 from sqlalchemy import event
@@ -12,14 +11,10 @@ from sqlalchemy.engine import Engine
 
 from lionhub.serve.daemon.services import schedules
 from lionhub.state.db import StateDB
+from tests import _state_path_fixtures
 from tests._state_seed import seed_progression_session
 
-
-@pytest.fixture
-def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", path)
-    return path
+isolated_db = _state_path_fixtures.temp_db_path
 
 
 async def create_schedule(db: StateDB, sid: str, **fields) -> None:

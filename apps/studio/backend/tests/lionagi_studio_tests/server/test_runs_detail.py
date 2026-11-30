@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -15,6 +14,7 @@ import lionhub.state.db as state_db_mod
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
 
+from lionagi_studio_tests.server._state_fixtures import patched_runs_svc as patched_runs_svc
 from lionhub.state.db import StateDB  # noqa: E402
 from lionhub.state.reasons import RunReasons  # noqa: E402
 
@@ -88,18 +88,6 @@ async def seed_branch(
                 "agent_name": name,
             }
         )
-
-
-@pytest.fixture
-def patched_runs_svc(tmp_path: Path, monkeypatch: Any):
-    """Patch sessions service to point at a tmp DB; return (svc, db_path)."""
-
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", db_path)
-
-    import lionhub.serve.daemon.services.runs as runs_svc
-
-    return runs_svc, db_path
 
 
 # Test 1 — get_run returns None for a missing run id

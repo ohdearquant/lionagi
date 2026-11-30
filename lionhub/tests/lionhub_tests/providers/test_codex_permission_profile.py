@@ -37,6 +37,8 @@ from lionhub.providers.openai._codex_permissions import (
 )
 from lionhub.providers.openai._codex_profile import codex_home_for_env
 from lionhub.providers.openai.codex import CodexCodeRequest, toml_override_value
+from tests._provider_cli_fixtures import record_dir as record_dir
+from tests._provider_cli_fixtures import sandbox_on as sandbox_on
 
 
 def _toml_loads(text: str) -> dict:
@@ -103,30 +105,12 @@ def _expected_profile(env, *, write, light=False, read_only=False, network=False
 
 
 @pytest.fixture
-def sandbox_on(monkeypatch):
-    """The child sandbox on with the default policy (the suite switches it off by default)."""
-    import lionhub.agent.child_sandbox as child_sandbox
-
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
-
-
-@pytest.fixture
 def sandbox_off(monkeypatch):
     import lionhub.agent.child_sandbox as child_sandbox
 
     monkeypatch.setattr(
         child_sandbox, "_global_settings", lambda: {"child_sandbox": {"enabled": False}}
     )
-
-
-@pytest.fixture
-def record_dir(tmp_path, monkeypatch):
-    """Probe records written under the test's own directory, never the real one."""
-    import lionagi._paths as paths
-
-    home = tmp_path / "lionagi-home"
-    monkeypatch.setattr(paths, "LIONAGI_HOME", home)
-    return home / "codex-sandbox-probes"
 
 
 def _fake_binary(directory: Path, version: str = "0.162.1") -> Path:

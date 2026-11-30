@@ -23,14 +23,7 @@ from lionhub.serve.cli.stats import (
     run_stats,
 )
 from lionhub.state.db import StateDB
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Per-test temp file DB: patches DEFAULT_DB_PATH so `li stats` uses a throw-away file."""
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 
 async def _seed_session(

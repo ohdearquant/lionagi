@@ -5,25 +5,19 @@
 from __future__ import annotations
 
 import uuid
-from pathlib import Path
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import event, text
 
 from lionhub.state.db import StateDB
+from tests import _state_db_fixtures
 from tests._state_seed import seed_progression_session
+
+db = _state_db_fixtures.url_db
 
 
 def uid() -> str:
     return str(uuid.uuid4())
-
-
-@pytest_asyncio.fixture
-async def db(tmp_path: Path):
-    state = StateDB(f"sqlite+aiosqlite:///{tmp_path / 'state.db'}")
-    async with state:
-        yield state
 
 
 def _msg(mid: str, t: float = 1.0) -> dict:

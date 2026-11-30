@@ -11,16 +11,16 @@ its dots or written with escapes. A guarded key (``sandbox_mode``, ``default_per
 
 from __future__ import annotations
 
-import stat
 from pathlib import Path
 
 import pytest
 
 from lionagi._errors import CLIInputRefusedError
 from lionhub.providers.openai import codex as codex_module
-from lionhub.providers.openai import codex_sandbox_probe as probe_module
-from lionhub.providers.openai._codex_permissions import REQUIRED_ARMS
 from lionhub.providers.openai.codex import CodexCodeRequest
+from tests._provider_cli_fixtures import sandbox_on as sandbox_on
+
+from .test_codex_profile_layers import passing_binary as passing_binary
 
 
 def _home(tmp_path: Path) -> dict[str, str]:
@@ -28,32 +28,6 @@ def _home(tmp_path: Path) -> dict[str, str]:
     home.mkdir(exist_ok=True)
     (home / "config.toml").write_text("")
     return {"CODEX_HOME": str(home)}
-
-
-@pytest.fixture
-def sandbox_on(monkeypatch):
-    """The child sandbox on with the default policy (the suite switches it off by default)."""
-    import lionhub.agent.child_sandbox as child_sandbox
-
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
-
-
-@pytest.fixture
-def passing_binary(tmp_path, monkeypatch):
-    """A codex binary with a passing probe record, as the launch's ``CODEX_CLI``."""
-    import lionagi._paths as paths
-
-    monkeypatch.setattr(paths, "LIONAGI_HOME", tmp_path / "lionagi-home")
-    directory = tmp_path / "bin"
-    directory.mkdir(parents=True, exist_ok=True)
-    binary = directory / "codex"
-    binary.write_text('#!/bin/sh\necho "codex-cli 0.162.1"\n')
-    binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
-    arms = {name: {"passed": True, "evidence": "rc=0 ok"} for name in REQUIRED_ARMS}
-    arms["deny_canary"].update(opened=1, of=1)
-    probe_module.write_record(str(binary), arms)
-    monkeypatch.setattr(codex_module, "CODEX_CLI", str(binary))
-    return binary
 
 
 def _plain(cwd: Path, env: dict[str, str], **kw):

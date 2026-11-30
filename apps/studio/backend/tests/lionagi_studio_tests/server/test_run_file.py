@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -19,6 +18,7 @@ from fastapi import HTTPException  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from lionagi.libs.path_safety import resolve_workspace_path  # noqa: E402
+from lionagi_studio_tests.server._state_fixtures import patched_runs_svc as patched_runs_svc
 from lionhub.state.db import StateDB  # noqa: E402
 
 
@@ -36,17 +36,6 @@ async def seed_session(db_path: Path, *, session_id: str, artifacts_path: str) -
                 "source_kind": "live",
             }
         )
-
-
-@pytest.fixture
-def patched_runs_svc(tmp_path: Path, monkeypatch: Any):
-
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", db_path)
-
-    import lionhub.serve.daemon.services.runs as runs_svc
-
-    return runs_svc, db_path
 
 
 async def test_happy_path_reads_file_content(patched_runs_svc, tmp_path):

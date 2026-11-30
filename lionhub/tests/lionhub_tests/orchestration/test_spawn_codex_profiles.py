@@ -26,15 +26,10 @@ from lionhub.orchestration.spawn import (
     build_imodel_from_spec,
     resolve_codex_config_profile,
 )
+from tests import _provider_cli_fixtures
 from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli_logging
 
-
-@pytest.fixture
-def codex_home(tmp_path, monkeypatch):
-    home = tmp_path / "codex_home"
-    home.mkdir()
-    monkeypatch.setenv("CODEX_HOME", str(home))
-    return home
+codex_home = _provider_cli_fixtures.underscored_codex_home
 
 
 def _write(home, name: str, body: str) -> None:

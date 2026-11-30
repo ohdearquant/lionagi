@@ -13,25 +13,13 @@ themselves and emit it clamped to the resolved model.
 import pytest
 
 from lionhub.orchestration.spawn import build_chat_model, build_imodel_from_spec
+from tests import _provider_cli_fixtures
 from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli_logging
+from tests._provider_cli_fixtures import (
+    refuse_codex_compatibility_lookup as refuse_codex_compatibility_lookup,
+)
 
-
-@pytest.fixture
-def codex_home(tmp_path, monkeypatch):
-    home = tmp_path / "codex-home"
-    home.mkdir()
-    monkeypatch.setenv("CODEX_HOME", str(home))
-    return home
-
-
-@pytest.fixture
-def refuse_codex_compatibility_lookup(monkeypatch):
-    from lionhub.providers import model_spec
-
-    def unexpected_lookup(*args, **kwargs):
-        pytest.fail("A selected Codex adapter called the adapter-less default")
-
-    monkeypatch.setattr(model_spec, "codex_unset_effort_default", unexpected_lookup)
+codex_home = _provider_cli_fixtures.hyphenated_codex_home
 
 
 def _write_global(codex_home, body: str) -> None:

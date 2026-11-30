@@ -23,6 +23,7 @@ import pytest
 from lionhub.serve.cli.monitor import _detail_invocation, _invocation_to_row, _run_table
 from lionhub.state.db import StateDB
 from lionhub.state.reasons import RunReasons
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 pytestmark = pytest.mark.anyio
 
@@ -30,13 +31,6 @@ pytestmark = pytest.mark.anyio
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
 
 
 async def _make_invocation(

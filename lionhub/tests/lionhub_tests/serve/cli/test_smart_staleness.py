@@ -16,15 +16,8 @@ from lionhub.serve.cli.kill import (
     _show_children_all_terminal,
 )
 from lionhub.state.db import StateDB
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 from tests._state_seed import seed_progression_session
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
-
 
 # Seed helpers
 
