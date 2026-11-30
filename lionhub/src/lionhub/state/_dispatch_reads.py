@@ -9,9 +9,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from lionagi.ln.concurrency import CancelScope
 from lionhub.state.db import StateDB, state_db_known_absent
 from lionhub.state.engine import make_engine
 
@@ -25,7 +26,10 @@ async def dispatch_snapshot():
         return
     if db.dialect == "sqlite":
         async with db, db.read_snapshot() as connection:
-            yield connection
+            has_outbox = await connection.run_sync(
+                lambda conn: inspect(conn).has_table("dispatch_outbox")
+            )
+            yield connection if has_outbox else None
         return
     # The native PostgreSQL engine handles DSN/SSL options. An ordinary StateDB
     # open also runs schema setup; this read needs only a repeatable snapshot.
@@ -37,7 +41,8 @@ async def dispatch_snapshot():
             )
             yield connection
     finally:
-        await engine.dispose()
+        with CancelScope(shield=True):
+            await engine.dispose()
 
 
 async def dispatch_rows(
