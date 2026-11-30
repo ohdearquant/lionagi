@@ -1,6 +1,6 @@
 # ADR-0073: Fixed workflow-definition execution
 
-- **Status**: Accepted; Amendment 1 (2026-11-29) Proposed
+- **Status**: Accepted; Amendment 1 (2026-11-29) Accepted
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
@@ -8,7 +8,7 @@
 
 ## Amendment 1 (2026-11-29) — immutable workflow revisions and declared input and output binding
 
-**Status: Proposed.** Origin: #3116 and #3117. This amendment decides delta 2 and delta 6 of the
+**Status: Accepted (2026-11-29).** Origin: #3116 and #3117. This amendment decides delta 2 and delta 6 of the
 delta table below. Deltas 1, 3, 4 and 5 are unchanged, and so is every decision for a version 1
 spec that A2 does not name.
 
@@ -61,7 +61,8 @@ file-oriented fields, and a workflow definition is a database-current JSON graph
 - Delete sets `deleted_at` and hides the definition from lists and name lookup. It removes no
   revision and hides none: every revision of a deleted definition stays readable by id, by
   revision and by hash. Every revision read goes through the same routes and checks as a
-  definition read today, and `deleted_at` is not one of those checks.
+  definition read today, and `deleted_at` is not one of those checks. A read by id of a deleted
+  definition returns its head.
 - A run resolves one frozen revision before it compiles, and records `workflow_revision_id`,
   `workflow_revision` and `workflow_content_hash` beside `workflow_def_id` and `workflow_def_name`.
   The compiler takes that resolved revision, never a mutable row, so a run admitted on revision 2
@@ -151,6 +152,7 @@ Acceptance, in the implementing changes' tests:
   definitions stay readable by id, by revision and by hash;
 - every row's `namespace` is `''` after create and after the migration;
 - a string default on an integer input is refused at save, never at run;
+- a `default: null` is refused at save;
 - a spec whose `version` is absent, `0`, `3`, `2.0`, `"2"` or `true` is refused at save;
 - an input declared required with a default is refused at save;
 - a placeholder naming an optional input that has no default is refused at save;
