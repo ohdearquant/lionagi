@@ -49,7 +49,7 @@ non-deterministic, which is the exact complement of the editor's problem.
 | designer | `lib/designer/flow.ts`, `lib/designer/topology.ts`, `components/designer/FlowCanvas.tsx` | 844 + 570 + 839 |
 | workflow | `lib/workflow/flow.ts`, `serialize.ts`, `validation.ts` | 129 + 163 + 120 |
 | run canvas | `lib/operationGraph.ts`, `components/canvas/` | 377 + … |
-| playbook editor | `components/GraphPlaybookEditor.tsx` | 220 |
+| playbook editor | [`components/GraphPlaybookEditor.tsx` at the measured revision](https://github.com/ohdearquant/lionagi/blob/b70deba9983334674a251e9158b423d0c747baed/apps/studio/frontend/src/components/GraphPlaybookEditor.tsx) | 220 |
 
 3,262 lines of implementation (plus 559 lines of tests) maintaining four opinions about what a
 graph is.
