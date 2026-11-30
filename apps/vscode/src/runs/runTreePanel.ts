@@ -170,7 +170,7 @@ export class RunTreePanel {
     const webview = this.panel.webview;
 
     const cssUri = webview.asWebviewUri(
-      vscode.Uri.file(path.join(this.context.extensionPath, "media", "runTree.css"))
+      vscode.Uri.file(path.join(this.context.extensionPath, "media", "runPanel.css"))
     );
     const jsUri = webview.asWebviewUri(
       vscode.Uri.file(path.join(this.context.extensionPath, "media", "runTree.js"))

@@ -8,6 +8,7 @@
  * is still streaming must abort the first stream silently, never surfacing the old
  * run's abort as an error on the newly-targeted run.
  */
+import { join } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as vscodeMock from "./mocks/vscode.js";
 import { RunDetailPanel } from "../src/runs/runDetailPanel.js";
@@ -245,6 +246,15 @@ describe("run panel stream subscriptions", () => {
   });
 
   describe.each(["detail", "tree"] as const)("%s panel", (kind) => {
+    it("links the shared run panel stylesheet", () => {
+      globalThis.fetch = abortingFetch() as unknown as typeof fetch;
+      const { html } = openPanel(kind).webview;
+      const stylesheets = html.match(/<link rel="stylesheet"[^>]*>/g);
+      expect(stylesheets).toEqual([
+        `<link rel="stylesheet" href="${join("/ext", "media", "runPanel.css")}">`,
+      ]);
+    });
+
     it("aborts a pending fetch without reporting an error or retrying", async () => {
       const fetchStub = abortingFetch();
       globalThis.fetch = fetchStub as unknown as typeof fetch;
