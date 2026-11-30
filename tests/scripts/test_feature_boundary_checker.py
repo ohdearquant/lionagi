@@ -190,6 +190,8 @@ from lionagi.ln import import_module as load
 importlib.import_module(name="lionagi.adapter")
 importlib.import_module(name=".contract", package="lionagi")
 __import__(name="lionagi.root")
+from builtins import __import__ as import_builtin
+import_builtin(name="lionagi.builtin_target")
 load(package_name="lionagi", module_name="sibling")
 importlib.import_module(name=computed)
 load(package_name=computed)
@@ -202,7 +204,13 @@ load(package_name=computed)
         for e in graph
         if e["source"] == "lionagi.foundation" and e["kind"] == "dynamic_literal"
     }
-    assert targets == {"lionagi.adapter", "lionagi.contract", "lionagi.root", "lionagi.sibling"}
+    assert targets == {
+        "lionagi.adapter",
+        "lionagi.contract",
+        "lionagi.root",
+        "lionagi.sibling",
+        "lionagi.builtin_target",
+    }
 
 
 def test_lazy_mapping_relative_and_source_module_sequence(tmp_path):

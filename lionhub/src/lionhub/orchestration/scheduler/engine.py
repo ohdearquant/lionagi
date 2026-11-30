@@ -44,6 +44,7 @@ from lionhub.orchestration.scheduler import threshold as _threshold
 from lionhub.orchestration.scheduler.scheduler_state import (
     SchedulerStateService,
     _DBSchedulerStateService,
+    _target_generation_kwargs,
     create_skipped_run,
     default_scheduler_state,
     flush_run_telemetry,
@@ -61,6 +62,7 @@ from lionhub.state.db import (
     SESSION_TERMINAL_STATUSES,
     TERMINAL_RUN_STATUSES,
     CursorClaim,
+    _github_poll_target,
 )
 from lionhub.state.lifecycle import ReasonRecord, ScheduleAuditContext
 from lionhub.state.lifecycle.callbacks import DEFAULT_TERMINAL_CALLBACKS, RunTerminalEnvelope
@@ -252,6 +254,7 @@ class _ThresholdCooldownClaim:
 class _GithubPollObservation:
     """One pass's confirmed progress, persisted only when its accounting settles."""
 
+    target_generation: int | None
     from_batch: bool = False
     poll_status: str | None = None
     scan_complete: bool = False
@@ -275,32 +278,20 @@ class _GithubPollObservation:
 class _GithubBatch:
     """Events a poll found that the fire cap kept it from dispatching, kept for its next turn.
 
-    The next turn dispatches them as found, without polling, at the due instant of the poll that
-    found them. ``row_cursor``, ``repo`` and ``github_filter`` are the schedule's values once that
-    poll ended; a schedule that no longer holds them has moved on, and the batch is dropped.
-    A page-limit change alone does not change the matching event filter.
+    A batch retains the poll's due instant and target, including the last dispatched cursor.
     """
 
     due_at: float
     items: list[Any]
-    row_cursor: Any
-    repo: Any
-    github_filter: Any
+    target: dict[str, Any]
     cycle_claimed: bool
     slot_claim: _GlobalSlotClaim | None = None
     target_generation: int | None = None
 
     def matches(self, schedule: dict) -> bool:
-        def event_filter(value):
-            if not isinstance(value, dict):
-                return value
-            return {k: v for k, v in value.items() if k != "merged_page_limit"}
-
         return (
-            schedule.get("github_cursor") == self.row_cursor
-            and schedule.get("github_repo") == self.repo
-            and event_filter(schedule.get("github_filter")) == event_filter(self.github_filter)
-            and schedule.get("poller_target_generation") == self.target_generation
+            schedule.get("poller_target_generation") == self.target_generation
+            and _github_poll_target(schedule) == self.target
         )
 
 
@@ -1709,8 +1700,7 @@ class SchedulerEngine:
         self, schedule: dict, now: float, batch: _GithubBatch | None = None
     ) -> bool:
         """Account for one settled poll pass without changing its dispatch result."""
-        observation = _GithubPollObservation()
-        expected_target_generation = schedule.get("poller_target_generation")
+        observation = _GithubPollObservation(schedule.get("poller_target_generation"))
         try:
             deferred = await self._github_due_pass_observed(schedule, now, batch, observation)
         except BaseException:
@@ -1719,7 +1709,7 @@ class SchedulerEngine:
                     await self._svc.record_github_poll_stagnation(
                         schedule["id"],
                         reset=True,
-                        expected_target_generation=expected_target_generation,
+                        expected_target_generation=observation.target_generation,
                     )
                 except BaseException:
                     # Progress accounting cannot replace the error or cancellation being unwound.
@@ -1733,21 +1723,21 @@ class SchedulerEngine:
                 await self._svc.record_github_poll_stagnation(
                     schedule["id"],
                     reset=True,
-                    expected_target_generation=expected_target_generation,
+                    expected_target_generation=observation.target_generation,
                 )
             else:
                 await self._svc.record_github_poll_stagnation(
                     schedule["id"],
                     reset=False,
                     page_limit=observation.page_limit,
-                    expected_target_generation=expected_target_generation,
+                    expected_target_generation=observation.target_generation,
                 )
         return deferred
 
     async def _github_target_current(
         self, schedule: dict, observation: _GithubPollObservation
     ) -> bool:
-        expected = schedule.get("poller_target_generation")
+        expected = observation.target_generation
         if expected is None:
             return True
         current = await self._svc.get_schedule(schedule["id"])
@@ -1783,14 +1773,14 @@ class SchedulerEngine:
             if batch.slot_claim is not None:
                 batch.slot_claim.release()
                 batch.slot_claim = None
-            if batch.target_generation != schedule.get("poller_target_generation"):
+            if batch.target_generation != observation.target_generation:
                 _log.debug(
                     "Schedule %s (%s): dropping GitHub batch target generation %s; "
                     "current generation %s",
                     schedule.get("name"),
                     schedule["id"],
                     batch.target_generation,
-                    schedule.get("poller_target_generation"),
+                    observation.target_generation,
                 )
             batch = None
         observation.from_batch = batch is not None
@@ -1822,7 +1812,7 @@ class SchedulerEngine:
             else:
                 observation.page_limit = resolve_merged_poll_page_limit(schedule)
                 self._github_poll_attempts[sid] = _GithubPollAttempt(
-                    now, schedule.get("poller_target_generation"), observation.page_limit
+                    now, observation.target_generation, observation.page_limit
                 )
                 poll_result = await github_poll(schedule)
                 observation.poll_status = poll_result.poll_status
@@ -1955,11 +1945,6 @@ class SchedulerEngine:
                             else NO_CURSOR_CLAIM
                         ),
                         expect_github_cursor=claimed_cursor,
-                        **(
-                            {"expect_target_generation": schedule["poller_target_generation"]}
-                            if schedule.get("poller_target_generation") is not None
-                            else {}
-                        ),
                         github_poll_observation=observation,
                     )
                     if fired:
@@ -1976,7 +1961,9 @@ class SchedulerEngine:
                         # event is not a re-execution. Bounded, because a refusal can be a property
                         # of this one event rather than the schedule, and holding the cursor forever
                         # would block every later event.
-                        refusals = await self._record_predispatch_refusal(schedule, item.cursor)
+                        refusals = await self._record_predispatch_refusal(
+                            schedule, item.cursor, observation
+                        )
                         if refusals is None:
                             await self._github_target_current(schedule, observation)
                             return False
@@ -2003,14 +1990,14 @@ class SchedulerEngine:
                             refusals,
                         )
                         cursor = item.cursor
-                        if not await self._clear_predispatch_refusals(schedule):
+                        if not await self._clear_predispatch_refusals(schedule, observation):
                             await self._github_target_current(schedule, observation)
                             return False
                         # The advance rides the trailing batched write below, since the refusing
                         # fire wrote its failed run row without a cursor advance; a crash here just
                         # re-offers the event.
                         continue
-                    if not await self._clear_predispatch_refusals(schedule):
+                    if not await self._clear_predispatch_refusals(schedule, observation):
                         await self._github_target_current(schedule, observation)
                         return False
                     # Tracked locally for the batched trailing write below, and idempotent if this
@@ -2050,11 +2037,7 @@ class SchedulerEngine:
                     sid,
                     github_cursor=cursor,
                     guard_cursor_forward=True,
-                    **(
-                        {"expect_target_generation": schedule["poller_target_generation"]}
-                        if schedule.get("poller_target_generation") is not None
-                        else {}
-                    ),
+                    **_target_generation_kwargs(observation.target_generation),
                 )
                 if updated is False and not await self._github_target_current(
                     schedule, observation
@@ -2068,11 +2051,9 @@ class SchedulerEngine:
                 self._github_batches[sid] = _GithubBatch(
                     due_at=due_at,
                     items=held_back,
-                    row_cursor=cursor,
-                    repo=schedule.get("github_repo"),
-                    github_filter=schedule.get("github_filter"),
+                    target=_github_poll_target(schedule) | {"github_cursor": cursor},
                     cycle_claimed=not unclaimed_poll_cycle,
-                    target_generation=schedule.get("poller_target_generation"),
+                    target_generation=observation.target_generation,
                 )
                 observation.held = True
             if cap_deferred:
@@ -2083,7 +2064,9 @@ class SchedulerEngine:
                 pre_rate_claim.release()
         return False
 
-    async def _record_predispatch_refusal(self, schedule: dict, event_cursor: str) -> int | None:
+    async def _record_predispatch_refusal(
+        self, schedule: dict, event_cursor: str, observation: _GithubPollObservation
+    ) -> int | None:
         """Count one pre-dispatch refusal of the event at *event_cursor*; returns the new total."""
         prior = schedule.get("predispatch_refusal_count") or 0
         if schedule.get("predispatch_refusal_event") != event_cursor:
@@ -2093,11 +2076,7 @@ class SchedulerEngine:
             schedule["id"],
             predispatch_refusal_event=event_cursor,
             predispatch_refusal_count=count,
-            **(
-                {"expect_target_generation": schedule["poller_target_generation"]}
-                if schedule.get("poller_target_generation") is not None
-                else {}
-            ),
+            **_target_generation_kwargs(observation.target_generation),
         )
         if updated is False:
             return None
@@ -2107,7 +2086,9 @@ class SchedulerEngine:
         schedule["predispatch_refusal_count"] = count
         return count
 
-    async def _clear_predispatch_refusals(self, schedule: dict) -> bool:
+    async def _clear_predispatch_refusals(
+        self, schedule: dict, observation: _GithubPollObservation
+    ) -> bool:
         """Drop the pre-dispatch refusal streak once the cursor moves past the event."""
         if not schedule.get("predispatch_refusal_count") and not schedule.get(
             "predispatch_refusal_event"
@@ -2117,11 +2098,7 @@ class SchedulerEngine:
             schedule["id"],
             predispatch_refusal_event=None,
             predispatch_refusal_count=0,
-            **(
-                {"expect_target_generation": schedule["poller_target_generation"]}
-                if schedule.get("poller_target_generation") is not None
-                else {}
-            ),
+            **_target_generation_kwargs(observation.target_generation),
         )
         if updated is False:
             return False
@@ -2727,7 +2704,6 @@ class SchedulerEngine:
         supersedes_run_id: str | None = None,
         expect_next_fire_at: CursorClaim,
         expect_github_cursor: CursorClaim = NO_CURSOR_CLAIM,
-        expect_target_generation: int | None = None,
         github_poll_observation: _GithubPollObservation | None = None,
     ) -> bool:
         """Thin wrapper that releases every admission claim on all exit paths.
@@ -2750,11 +2726,6 @@ class SchedulerEngine:
                 supersedes_run_id=supersedes_run_id,
                 expect_next_fire_at=expect_next_fire_at,
                 expect_github_cursor=expect_github_cursor,
-                **(
-                    {"expect_target_generation": expect_target_generation}
-                    if expect_target_generation is not None
-                    else {}
-                ),
                 github_poll_observation=github_poll_observation,
             )
         finally:
@@ -2784,7 +2755,7 @@ class SchedulerEngine:
         supersedes_run_id: str | None,
         expect_next_fire_at: CursorClaim,
         expect_github_cursor: CursorClaim = NO_CURSOR_CLAIM,
-        expect_target_generation: int | None = None,
+        github_poll_observation: _GithubPollObservation | None,
         setup_failed: bool = False,
     ) -> bool:
         """Durably record one occurrence row: the choke point both write sites take."""
@@ -2817,10 +2788,8 @@ class SchedulerEngine:
             schedule_fields=schedule_fields,
             expect_next_fire_at=expect_next_fire_at,
             expect_github_cursor=expect_github_cursor,
-            **(
-                {"expect_target_generation": expect_target_generation}
-                if expect_target_generation is not None
-                else {}
+            **_target_generation_kwargs(
+                github_poll_observation.target_generation if github_poll_observation else None
             ),
         )
 
@@ -2907,7 +2876,6 @@ class SchedulerEngine:
         supersedes_run_id: str | None = None,
         expect_next_fire_at: CursorClaim,
         expect_github_cursor: CursorClaim = NO_CURSOR_CLAIM,
-        expect_target_generation: int | None = None,
         github_poll_observation: _GithubPollObservation | None = None,
     ) -> bool:
         """Fire one occurrence of *schedule*; False only if it refused before anything committed."""
@@ -3027,11 +2995,7 @@ class SchedulerEngine:
                     expect_next_fire_at=expect_next_fire_at,
                     expect_github_cursor=expect_github_cursor,
                     setup_failed=True,
-                    **(
-                        {"expect_target_generation": expect_target_generation}
-                        if expect_target_generation is not None
-                        else {}
-                    ),
+                    github_poll_observation=github_poll_observation,
                 )
                 if not written_occurrence:
                     target_changed = False
@@ -3152,11 +3116,7 @@ class SchedulerEngine:
                 supersedes_run_id=supersedes_run_id,
                 expect_next_fire_at=expect_next_fire_at,
                 expect_github_cursor=expect_github_cursor,
-                **(
-                    {"expect_target_generation": expect_target_generation}
-                    if expect_target_generation is not None
-                    else {}
-                ),
+                github_poll_observation=github_poll_observation,
             )
             if not written_occurrence:
                 target_changed = False

@@ -1,0 +1,195 @@
+{
+  "nullable-description": {
+    "anyOf": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "null"
+      }
+    ],
+    "title": "Description"
+  },
+  "name-path-parameter": {
+    "name": "name",
+    "in": "path",
+    "required": true,
+    "schema": {
+      "type": "string",
+      "title": "Name"
+    }
+  },
+  "def-id-path-parameter": {
+    "name": "def_id",
+    "in": "path",
+    "required": true,
+    "schema": {
+      "type": "string",
+      "title": "Def Id"
+    }
+  },
+  "run-id-path-parameter": {
+    "name": "run_id",
+    "in": "path",
+    "required": true,
+    "schema": {
+      "type": "string",
+      "title": "Run Id"
+    }
+  },
+  "session-id-path-parameter": {
+    "name": "session_id",
+    "in": "path",
+    "required": true,
+    "schema": {
+      "type": "string",
+      "title": "Session Id"
+    }
+  },
+  "schedule-id-path-parameter": {
+    "name": "schedule_id",
+    "in": "path",
+    "required": true,
+    "schema": {
+      "type": "string",
+      "title": "Schedule Id"
+    }
+  },
+  "conversation-id-path-parameter": {
+    "name": "conversation_id",
+    "in": "path",
+    "required": true,
+    "schema": {
+      "type": "string",
+      "title": "Conversation Id"
+    }
+  },
+  "offset-query-parameter": {
+    "name": "offset",
+    "in": "query",
+    "required": false,
+    "schema": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0,
+      "title": "Offset"
+    }
+  },
+  "open-object-request-body": {
+    "required": true,
+    "content": {
+      "application/json": {
+        "schema": {
+          "type": "object",
+          "additionalProperties": true,
+          "title": "Body"
+        }
+      }
+    }
+  },
+  "validation-error-response": {
+    "description": "Validation Error",
+    "content": {
+      "application/json": {
+        "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+        }
+      }
+    }
+  },
+  "untyped-success-or-validation-error": {
+    "200": {
+      "description": "Successful Response",
+      "content": {
+        "application/json": {
+          "schema": {}
+        }
+      }
+    },
+    "422": "@fixture/validation-error-response"
+  },
+  "dispatch-field-current-reason": {
+    "anyOf": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "null"
+      }
+    ],
+    "title": "Current Reason"
+  },
+  "dispatch-field-dedup-key": {
+    "anyOf": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "null"
+      }
+    ],
+    "title": "Dedup Key"
+  },
+  "dispatch-field-schedule-run-id": {
+    "anyOf": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "null"
+      }
+    ],
+    "title": "Schedule Run Id"
+  },
+  "dispatch-field-last-error": {
+    "anyOf": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "null"
+      }
+    ],
+    "title": "Last Error"
+  },
+  "dispatch-field-updated-at": {
+    "anyOf": [
+      {
+        "type": "number"
+      },
+      {
+        "type": "null"
+      }
+    ],
+    "title": "Updated At"
+  },
+  "dispatch-list-responses": {
+    "200": {
+      "description": "Successful Response",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/DispatchList"
+          }
+        }
+      }
+    },
+    "422": "@fixture/validation-error-response"
+  },
+  "dispatch-detail-responses": {
+    "200": {
+      "description": "Successful Response",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/DispatchDetail"
+          }
+        }
+      }
+    },
+    "404": {
+      "description": "Dispatch not found"
+    },
+    "422": "@fixture/validation-error-response"
+  }
+}

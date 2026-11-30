@@ -14,6 +14,7 @@ import Button from "@/components/ui/Button";
 import SectionLabel from "@/components/ui/SectionLabel";
 import DrawerBackButton from "@/components/ui/DrawerBackButton";
 import DrawerHeader from "@/components/ui/DrawerHeader";
+import { observeRead } from "@/lib/observeRead";
 
 type Transport = "stdio" | "http";
 
@@ -245,27 +246,20 @@ export function McpServerDetail({ name, onBack, onDeleted }: DetailProps) {
   );
 
   const reload = useCallback(() => {
-    let alive = true;
     setLoading(true);
     setError(null);
-    getMcpServer(name)
-      .then((s) => {
-        if (!alive) return;
+    return observeRead(
+      getMcpServer(name),
+      (s) => {
         setServer(s);
         setForm(formFromServer(s));
         setEditing(false);
         setValidation(null);
         setSaveError(null);
-      })
-      .catch((e) => {
-        if (alive) setError(e instanceof Error ? e.message : "Failed to load");
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
+      },
+      (e) => setError(e instanceof Error ? e.message : "Failed to load"),
+      setLoading,
+    );
   }, [name]);
 
   useEffect(() => {

@@ -2,10 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A failed group signal still attempts direct-child cleanup."""
 
-import asyncio
-import os
-import socket
-import subprocess
+import signal
 from types import SimpleNamespace
 
 import pytest
@@ -13,22 +10,7 @@ import pytest
 from lionagi.ln import _proc
 from lionhub.providers import _cli_subprocess as cli
 
-
-def _forbid(*_args, **_kwargs):
-    raise AssertionError("fake-only test forbids process, signal and network effects")
-
-
-@pytest.fixture(autouse=True)
-def _offline(monkeypatch):
-    for name in ("Popen", "run", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, _forbid)
-    for name in ("create_subprocess_exec", "create_subprocess_shell"):
-        monkeypatch.setattr(asyncio, name, _forbid)
-    for name in ("kill", "killpg", "system"):
-        monkeypatch.setattr(os, name, _forbid, raising=False)
-    for name in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, name, _forbid)
-    monkeypatch.setattr(socket, "create_connection", _forbid)
+pytestmark = pytest.mark.usefixtures("offline_cli_teardown")
 
 
 @pytest.mark.asyncio
@@ -50,10 +32,10 @@ async def test_raising_group_signal_still_terminates_child_and_preserves_error(m
         actions.append("group")
         raise failure
 
-    def backstop(child, witnesses, *, signal_gate):
-        assert child is proc and witnesses == ((4242, 1.0),)
-        signal_gate.run(lambda: actions.append("backstop"), skipped=None)
-        return "unproven"
+    def witnessed_signal(pgid, witnesses, sig):
+        assert pgid == proc.pid and witnesses == ((4242, 1.0),) and sig == signal.SIGKILL
+        actions.append("backstop")
+        return False
 
     async def exited(_proc):
         return None
@@ -61,7 +43,7 @@ async def test_raising_group_signal_still_terminates_child_and_preserves_error(m
     proc.terminate = terminate
     proc.kill = kill
     monkeypatch.setattr(cli, "_witnesses_for_spawn", lambda *_: ((4242, 1.0),))
-    monkeypatch.setattr(cli, "_end_group_with_evidence", backstop)
+    monkeypatch.setattr(cli, "signal_group_if_witnessed", witnessed_signal)
     monkeypatch.setattr(_proc, "_safe_pgid", lambda _proc: 4242)
     monkeypatch.setattr(_proc, "_signal_group_outcome", group_signal)
     monkeypatch.setattr(_proc, "_await_child_exit", exited)
@@ -69,4 +51,7 @@ async def test_raising_group_signal_still_terminates_child_and_preserves_error(m
     result = await cli._bounded_cli_cleanup(proc, spawned, grace=0.02)
     assert result.outcome is cli._ChildGroupCleanup.UNCONFIRMED
     assert result.error is failure
-    assert actions == ["group", "terminate", "backstop"]
+    expected = ["group", "terminate"]
+    if hasattr(signal, "SIGKILL"):
+        expected.append("backstop")
+    assert actions == [*expected, "kill"]

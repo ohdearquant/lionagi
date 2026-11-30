@@ -205,7 +205,7 @@ def test_a_request_shows_the_context_where_its_history_first_does():
 
     token = _prepare._react_context.set([{"menu": MARKER}])
     try:
-        _, kw = _prepare._prepare_run_kwargs(branch, current, param, ins=current)
+        _, kw, _ = _prepare._prepare_run_kwargs(branch, current, param, ins=current)
     finally:
         _prepare._react_context.reset(token)
 
@@ -483,7 +483,7 @@ def test_an_instruction_the_progression_holds_takes_the_action_results_after_it_
 
     token = _prepare._react_context.set([{"menu": MARKER}])
     try:
-        _, kw = _prepare._prepare_run_kwargs(branch, earlier, param, ins=earlier)
+        _, kw, _ = _prepare._prepare_run_kwargs(branch, earlier, param, ins=earlier)
     finally:
         _prepare._react_context.reset(token)
 

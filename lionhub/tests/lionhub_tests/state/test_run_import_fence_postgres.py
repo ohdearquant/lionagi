@@ -20,6 +20,7 @@ from sqlalchemy import event, text
 from lionhub.serve.cli import state as state_mod
 from lionhub.state import db as db_mod
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 from ._pg_cleanup import delete_imported_session_with_retry
 
@@ -64,14 +65,12 @@ async def _stores(pg_url, monkeypatch):
     async with StateDB(url=pg_url) as importer, StateDB(url=pg_url) as writer:
         assert importer.dialect == writer.dialect == "postgresql"
         try:
-            await writer.create_progression(keeper_progression)
-            await writer.create_session(
-                {
-                    "id": keeper_id,
-                    "progression_id": keeper_progression,
-                    "source_kind": "imported_fs",
-                    "status": "running",
-                }
+            await seed_progression_session(
+                writer,
+                id=keeper_id,
+                progression_id=keeper_progression,
+                source_kind="imported_fs",
+                status="running",
             )
             yield (
                 importer,
@@ -168,14 +167,12 @@ async def test_postgres_existing_session_skips_before_shared_conflict_and_any_wr
             state_mod._msg_from_collection_entry(_message(shared_id, "old"))
         )
         await writer.append_to_progression(prog, shared_id)
-        await writer.create_progression(run_progression)
-        await writer.create_session(
-            {
-                "id": run_id,
-                "progression_id": run_progression,
-                "source_kind": "imported_fs",
-                "status": "running",
-            }
+        await seed_progression_session(
+            writer,
+            id=run_id,
+            progression_id=run_progression,
+            source_kind="imported_fs",
+            status="running",
         )
         run, manifest = _write_run(tmp_path, run_id, branch_id, [_message(shared_id, "new")])
         before_session = await writer.get_session(run_id)

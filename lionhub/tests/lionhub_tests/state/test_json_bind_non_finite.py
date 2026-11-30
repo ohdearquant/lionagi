@@ -10,22 +10,17 @@ import json
 import math
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.exc import StatementError
 
 from lionhub.state.db import StateDB, _to_json_column
 from lionhub.state.engine import _dumps_with_uuid
+from tests import _state_db_fixtures
+
+db = _state_db_fixtures.file_db
+
 
 NON_FINITE = [float("inf"), float("-inf"), float("nan")]
-
-
-@pytest_asyncio.fixture
-async def db(tmp_path):
-    state = StateDB(tmp_path / "state.db")
-    await state.open()
-    yield state
-    await state.close()
 
 
 async def _artifact_count(db: StateDB) -> int:

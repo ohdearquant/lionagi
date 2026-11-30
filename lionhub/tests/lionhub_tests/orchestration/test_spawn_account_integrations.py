@@ -90,7 +90,7 @@ def test_unclosed_mapping_with_account_containment_retains_it():
 
 
 def test_unclosed_readable_mapping_only_counts_account_containment_as_a_key():
-    profile = _parse_profile("role", "---\nmodel: codex\n# contain_account_integrations\n")
+    profile = _parse_profile("role", "---\nyolo: true\n# contain_account_integrations\n")
     assert profile.contain_account_integrations is None
 
 

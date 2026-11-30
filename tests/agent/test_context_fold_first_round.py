@@ -62,9 +62,8 @@ def _note(branch, first_index, words=1):
 
 
 def _decide(fold, cap=None):
-    view = {}
-    _ins, kw = _prepare_run_kwargs(
-        fold.branch, "the next step", ChatParam(), imodel=fold.branch.chat_model, cache_view=view
+    _ins, kw, view = _prepare_run_kwargs(
+        fold.branch, "the next step", ChatParam(), imodel=fold.branch.chat_model
     )
     if cap is None:
         return fold._decide_protection(view, kw["messages"])

@@ -717,7 +717,7 @@ async def test_bounded_forecast_differs_from_long_actual_instruction_without_cut
         assert forecast == math.ceil(forecast_raw * 2.0) < fold.fold_at * fold.cap
         view = [branch.msgs.messages[uid] for uid in branch.progression]
         assert fold._estimate_view(view) == forecast
-        _instruction, request = _prepare_run_kwargs(
+        _instruction, request, _ = _prepare_run_kwargs(
             branch, task, ChatParam.from_branch(branch), imodel=branch.chat_model
         )
         payload, _headers = branch.chat_model.endpoint.create_payload(request=request)
@@ -895,3 +895,80 @@ async def test_bounded_context_estimates_stay_advisory_beside_real_compiled_coun
         assert original.to_dict() == original_before
     finally:
         await branch.mdls.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("bound", "expected_compiles"), [(None, 9), (2500, 5)])
+async def test_clip_reuses_trial_view_without_changing_full_request_counts(
+    monkeypatch, bound, expected_compiles
+):
+    from collections import Counter
+
+    from yaml.emitter import Emitter
+
+    from lionagi.operations.chat import _prepare
+    from lionagi.session.branch import Branch
+
+    outputs = [
+        "\n".join(f"file {number}, ordinary result line {line}" for line in range(120))
+        for number in range(4)
+    ]
+    reference, _, _ = await _clip_fixture(outputs)
+    branch, _, originals = await _clip_fixture(outputs)
+    for source in (reference, branch):
+        source.chat_model.tool_result_max_chars = bound
+        source.chat_model.input_token_scale = 1.25
+
+    def custom_estimate(candidate):
+        # Each injected estimate may use the complete framed request and its own
+        # scratch metadata. Subsequent calls must receive an independent candidate.
+        if candidate is not reference:
+            assert not candidate.metadata.get("already_priced")
+            candidate.metadata["already_priced"] = True
+        return estimate_next_request_tokens(candidate)
+
+    slow = ContextFold(reference, cap=1000, estimate=custom_estimate)
+    fast = ContextFold(branch, cap=1000)
+    assert await slow._clip_once("work")
+    copy_branch = Branch.model_copy
+    compile_request = _prepare._prepare_run_kwargs
+    candidate_branches = []
+    compiles = []
+    analyses = Counter()
+    analyze = Emitter.analyze_scalar
+
+    def analyzed(emitter, scalar):
+        if scalar in outputs:
+            analyses[scalar] += 1
+        return analyze(emitter, scalar)
+
+    def copied(self, *args, **kwargs):
+        copy = copy_branch(self, *args, **kwargs)
+        candidate_branches.append(copy)
+        return copy
+
+    def compiled(candidate, *args, **kwargs):
+        compiles.append(candidate)
+        return compile_request(candidate, *args, **kwargs)
+
+    with monkeypatch.context() as hooks:
+        hooks.setattr(Branch, "model_copy", copied)
+        hooks.setattr(_prepare, "_prepare_run_kwargs", compiled)
+        hooks.setattr(Emitter, "analyze_scalar", analyzed)
+        assert await fast._clip_once("work")
+
+    assert len(candidate_branches) == 1
+    assert len(compiles) == expected_compiles
+    if bound is None:
+        # Once in the before-count, at most once more across all candidate compiles.
+        assert set(analyses) == set(outputs) and max(analyses.values()) <= 2
+    assert set(map(id, compiles)) == {id(branch), id(candidate_branches[0])}
+    assert [m.metadata["context_clip_kept"] for m in _active_results(branch)] == [[1024]] * 4
+    assert [m.content.output for m in _active_results(branch)] == [
+        m.content.output for m in _active_results(reference)
+    ]
+    assert _compiled_view_payload(branch) == _compiled_view_payload(reference)
+    assert (
+        fast.records[-1]["estimate_after"] == slow.records[-1]["estimate_after"] == fast.estimate()
+    )
+    assert all(m.content.output == output for m, output in zip(originals, outputs, strict=True))

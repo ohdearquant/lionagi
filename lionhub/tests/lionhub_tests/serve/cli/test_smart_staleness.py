@@ -16,14 +16,8 @@ from lionhub.serve.cli.kill import (
     _show_children_all_terminal,
 )
 from lionhub.state.db import StateDB
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
-
+from tests._state_path_fixtures import temp_db_path as temp_db_path
+from tests._state_seed import seed_progression_session
 
 # Seed helpers
 
@@ -197,15 +191,13 @@ async def test_do_kill_all_stale_does_not_sweep_play_with_live_session(
         # Session gets our own PID so the PID-sweep skips it (alive).
         sid = str(uuid.uuid4())
         pid_val = str(uuid.uuid4())
-        await db.create_progression(pid_val)
-        await db.create_session(
-            {
-                "id": sid,
-                "progression_id": pid_val,
-                "status": "running",
-                "started_at": old_time,
-                "node_metadata": {"pid": own_pid},
-            }
+        await seed_progression_session(
+            db,
+            id=sid,
+            progression_id=pid_val,
+            status="running",
+            started_at=old_time,
+            node_metadata={"pid": own_pid},
         )
         await _link_play_session(db, play_id, sid)
         await db.execute("UPDATE plays SET started_at = ? WHERE id = ?", (old_time, play_id))

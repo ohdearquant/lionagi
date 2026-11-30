@@ -11,6 +11,7 @@ from lionhub.state.db import StateDB
 from lionhub.state.lifecycle import ActorRecord, OverrideRecord, ReasonRecord, TransitionCommand
 from lionhub.state.lifecycle.service import SQLAlchemyLifecycleService
 from lionhub.state.reasons import RunReasons
+from tests._state_seed import seed_progression_session
 
 pytestmark = pytest.mark.asyncio
 
@@ -111,9 +112,8 @@ async def test_other_entities_keep_explicit_end_time_write(entity_type, tmp_path
         status = "cancelled"
         reason_code = RunReasons.CANCELLED_MANUAL_KILL
         if entity_type == "session":
-            await db.create_progression("progression")
-            await db.create_session(
-                {"id": "run", "progression_id": "progression", "status": "running"}
+            await seed_progression_session(
+                db, id="run", progression_id="progression", status="running"
             )
             table = "sessions"
         elif entity_type == "schedule_run":

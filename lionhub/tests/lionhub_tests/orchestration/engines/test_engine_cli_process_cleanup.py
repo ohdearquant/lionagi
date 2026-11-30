@@ -19,18 +19,23 @@ from lionhub.orchestration.engines.engine import Engine, EngineRun
 from lionhub.providers._cli_subprocess import ndjson_from_cli
 
 
-def _process_is_live(pid: int) -> bool:
+def _process_is_live(pid: int, *, observed: list[str | None] | None = None) -> bool:
     try:
-        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+        status = psutil.Process(pid).status()
     except psutil.NoSuchProcess:
-        return False
+        status = None
+    if observed is not None:
+        observed.append(status)
+    return status is not None and status != psutil.STATUS_ZOMBIE
 
 
-async def _wait_until_gone(pid: int, *, timeout: float = 3.0) -> bool:
+async def _wait_until_gone(
+    pid: int, *, timeout: float = 3.0, final_status: list[str | None] | None = None
+) -> bool:
     deadline = asyncio.get_running_loop().time() + timeout
     while _process_is_live(pid) and asyncio.get_running_loop().time() < deadline:
         await asyncio.sleep(0.02)
-    return not _process_is_live(pid)
+    return not _process_is_live(pid, observed=final_status)
 
 
 @pytest.mark.asyncio
@@ -435,14 +440,16 @@ async def test_a_spawn_arriving_after_the_run_drained_is_ended_not_tracked() -> 
 @pytest.mark.asyncio
 @pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX process groups")
 @pytest.mark.slow_timing
-async def test_a_late_spawn_whose_identity_was_not_captured_still_has_its_child_ended() -> None:
+async def test_a_late_spawn_whose_identity_was_not_captured_still_has_its_child_ended(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Without a start time there is no proof the group is ours, so no group
     signal is sent; the direct child is still ours through its handle, and a
     late spawn must not be left running because its identity was never read.
     """
     from lionhub.providers._cli_subprocess import SpawnedProcess, _observe_run_cli_spawns
 
-    captured: list[tuple[object, object]] = []
+    captured: list[tuple[asyncio.subprocess.Process, SpawnedProcess]] = []
     pids: dict[str, int] = {}
     child_code = "\n".join(
         (
@@ -465,14 +472,50 @@ async def test_a_late_spawn_whose_identity_was_not_captured_still_has_its_child_
         assert _process_is_live(pids["leader"])
 
         process, spawned = captured[0]
-        run._cli_tracking_closed = True
-        run._track_cli_process(
-            process, SpawnedProcess(pid=spawned.pid, pgid=spawned.pgid, create_time=None)
-        )
+        clock = asyncio.get_running_loop().time
+        start = clock()
+        kill_attempts: list[tuple[float, float, str]] = []
+        original_kill = process.kill
 
-        assert await _wait_until_gone(pids["leader"]), (
-            "a late spawn with no captured identity was left running"
-        )
+        def record_kill() -> None:
+            entered = clock() - start
+            try:
+                original_kill()
+            except OSError as error:
+                kill_attempts.append((entered, clock() - start, repr(error)))
+                raise
+            else:
+                kill_attempts.append((entered, clock() - start, "returned"))
+
+        run._cli_tracking_closed = True
+        with monkeypatch.context() as observer:
+            observer.setattr(process, "kill", record_kill)
+            run._track_cli_process(
+                process, SpawnedProcess(pid=spawned.pid, pgid=spawned.pgid, create_time=None)
+            )
+            observer_returned = clock() - start
+
+        pid = pids["leader"]
+        final_status: list[str | None] = []
+        poll_started = clock() - start
+        gone = await _wait_until_gone(pid, final_status=final_status)
+        message = "a late spawn with no captured identity was left running"
+        if not gone:
+            poll_returned = clock() - start
+            returncode = process.returncode
+            try:
+                pid_create_time: float | str = psutil.Process(pid).create_time()
+            except psutil.Error as error:
+                pid_create_time = repr(error)
+            message += (
+                f"; pid={pid}, spawn_pid={spawned.pid}, returncode={returncode}, "
+                f"final_status={final_status[0]!r}, spawn_create_time={spawned.create_time}, "
+                f"pid_create_time_after_poll={pid_create_time}, "
+                f"kill_attempts_s (entered, finished, result)={kill_attempts}, "
+                f"observer_returned_s={observer_returned:.6f}, "
+                f"poll_started_s={poll_started:.6f}, poll_returned_s={poll_returned:.6f}"
+            )
+        assert gone, message
     finally:
         for pid in pids.values():
             if _process_is_live(pid):

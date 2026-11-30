@@ -982,9 +982,11 @@
       "title": "Mission Control",
       "subtitle": "Live system state — attention, active runs, recent history",
       "ariaLabel": "Mission Control",
-      "summary": "{running} running · {attention} need attention"
+      "summary": "{running} running · {attention} need attention",
+      "summaryRunningOnly": "{running} running"
     },
     "attention": {
+      "incomplete": "Attention data is incomplete.",
       "title": "Needs attention",
       "viewAll": "View all →",
       "open": "Open →",
@@ -993,7 +995,8 @@
         "failed": "infra failure",
         "stale": "stale · no activity",
         "stuck": "stuck · no progress",
-        "gated": "awaiting approval"
+        "gated": "awaiting approval",
+        "unavailable": "Unavailable"
       },
       "more": "+{count} more — view all →",
       "digestLatest": "latest: {name} · {age} ago",

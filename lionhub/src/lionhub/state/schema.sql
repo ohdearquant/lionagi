@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS progressions (
 -- Auto-registered from session detection; also created explicitly via Studio.
 -- Uses name as primary key (project names are unique + used as FK in sessions.project).
 
+-- service-bootstrap begin projects
 CREATE TABLE IF NOT EXISTS projects (
     name         TEXT PRIMARY KEY,
     source       TEXT NOT NULL,
@@ -91,9 +92,11 @@ CREATE TABLE IF NOT EXISTS projects (
 
 CREATE INDEX IF NOT EXISTS idx_projects_source ON projects(source);
 CREATE INDEX IF NOT EXISTS idx_projects_updated ON projects(updated_at DESC);
+-- service-bootstrap end projects
 
 -- ── Run tags ──────────────────────────────────────────────────────────────
 -- User-defined m2m labels over runs (a run == a session). Free-form strings.
+-- service-bootstrap begin run_tags
 CREATE TABLE IF NOT EXISTS run_tags (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     tag        TEXT NOT NULL,
@@ -101,6 +104,7 @@ CREATE TABLE IF NOT EXISTS run_tags (
     PRIMARY KEY (session_id, tag)
 );
 CREATE INDEX IF NOT EXISTS idx_run_tags_tag ON run_tags(tag);
+-- service-bootstrap end run_tags
 
 -- ── Sessions ──────────────────────────────────────────────────────────────
 -- Scope boundary.  Owns a progression (the session-level message pool)
@@ -1014,6 +1018,7 @@ CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_session
 -- action's parameters, checked at consume time so a granted approval can
 -- only execute the exact action it was granted for.
 
+-- service-bootstrap begin approvals
 CREATE TABLE IF NOT EXISTS approvals (
   id            TEXT    PRIMARY KEY,
   action_kind   TEXT    NOT NULL,
@@ -1040,6 +1045,7 @@ CREATE INDEX IF NOT EXISTS idx_approvals_status
   ON approvals(status) WHERE status IN ('pending', 'granted');
 CREATE INDEX IF NOT EXISTS idx_approvals_session
   ON approvals(session_id) WHERE session_id IS NOT NULL;
+-- service-bootstrap end approvals
 
 -- ── Approval evidence (hash-chained audit trail) ────────────────────────────
 -- Append-only: every approval lifecycle event (proposed/granted/denied/
@@ -1053,6 +1059,7 @@ CREATE INDEX IF NOT EXISTS idx_approvals_session
 -- hashed payload carries them only when one is set, so an unattributed row
 -- hashes as rows written before these columns existed.
 
+-- service-bootstrap begin approval_evidence
 CREATE TABLE IF NOT EXISTS approval_evidence (
   id                    TEXT    PRIMARY KEY,
   sequence              INTEGER NOT NULL,
@@ -1081,6 +1088,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_approval_evidence_sequence
   ON approval_evidence(sequence);
 CREATE INDEX IF NOT EXISTS idx_approval_evidence_approval
   ON approval_evidence(approval_id);
+-- service-bootstrap end approval_evidence
 
 -- ── Attention dispositions (Studio needs-attention discharge lifecycle) ────
 -- One row per derived attention item (item_id == "run:<id>" | "inv:<id>" |
@@ -1088,6 +1096,7 @@ CREATE INDEX IF NOT EXISTS idx_approval_evidence_approval
 -- Records what an operator decided about seeing a condition; the source
 -- run/invocation/schedule status is never written here. See attention.py.
 
+-- service-bootstrap begin attention_dispositions
 CREATE TABLE IF NOT EXISTS attention_dispositions (
   item_id        TEXT    PRIMARY KEY,
   state          TEXT    NOT NULL
@@ -1128,3 +1137,4 @@ CREATE INDEX IF NOT EXISTS idx_attention_disposition_history_item
   ON attention_disposition_history(item_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_attention_disposition_history_sequence
   ON attention_disposition_history(sequence);
+-- service-bootstrap end attention_dispositions

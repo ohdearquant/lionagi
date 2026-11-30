@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from lionhub.orchestration.flow import checkpoint_codec as codec
 from lionhub.orchestration.flow.checkpoint_codec import (
@@ -226,7 +228,7 @@ def test_array_multiple_insertions_and_deletions_have_valid_order():
     assert thaw_json(apply_patch(expanded, removals)) == thaw_json(before)
 
 
-def test_array_multi_site_edits_keep_previous_per_index_diff():
+def test_short_multi_site_edits_keep_smaller_per_index_diff():
     before = freeze_json({"items": [1, 2, 3, 4]})
     target = freeze_json({"items": [0, 1, 2, 4, 5]})
     patch = diff_context(before, target)
@@ -237,6 +239,88 @@ def test_array_multi_site_edits_keep_previous_per_index_diff():
         PatchOp("add", "/items/-", 5),
     )
     assert thaw_json(apply_patch(before, patch)) == thaw_json(target)
+
+
+@pytest.mark.parametrize("kind", ["add", "remove", "mixed"])
+def test_multi_site_edits_use_two_ordered_operations(kind):
+    before_values = [True, 1, 1.0, -0.0, None, "same"] * 50
+    changed = before_values.copy()
+    if kind in {"remove", "mixed"}:
+        del changed[180]
+    if kind == "remove":
+        del changed[60]
+    else:
+        changed.insert(60, "new")
+    if kind == "add":
+        changed.insert(180, None)
+    before = freeze_json({"items": before_values})
+    target = freeze_json({"items": changed})
+    patch = diff_context(before, target)
+    assert len(patch) == 2
+    expected_ops = {
+        "add": ["add", "add"],
+        "remove": ["remove", "remove"],
+        "mixed": ["remove", "add"],
+    }
+    assert [op.op for op in patch] == expected_ops[kind]
+    indices = [int(op.path.rsplit("/", 1)[1]) for op in patch]
+    if kind != "mixed":
+        assert indices == sorted(indices, reverse=kind == "remove")
+    entry = freeze_json({"agent_id": "op", "status": "completed", "response": None})
+    line = encode_record(GENERATION, 1, "op", entry, patch)
+    assert len(line) < 300
+    assert compact(thaw_json(apply_patch(before, decode_record(line).patch))) == compact(
+        {"items": changed}
+    )
+
+
+@pytest.mark.parametrize("length", [0, 1, 31, 32, 33, 1023, 1024, 1025])
+def test_bulk_splice_vector_matches_incremental_construction(length):
+    leaves = [freeze_json({"id": [1, False]}), None, -0.0, True]
+    values = [leaves[index % len(leaves)] for index in range(length)]
+    incremental = codec._empty_array()
+    for index, value in enumerate(values):
+        incremental = codec._array_put(incremental, index, value)
+    bulk = codec._array_from_values(values)
+    assert bulk._depth == incremental._depth
+    assert compact(thaw_json(bulk)) == compact(thaw_json(incremental))
+    assert all(bulk[index] is value for index, value in enumerate(values))
+
+
+@pytest.mark.parametrize("insertion", ["over-limit", "large-string", "container"])
+def test_sparse_array_fallback_matches_the_per_index_record(monkeypatch, insertion):
+    original = list(range(240))
+    changed = list(original)
+    if insertion == "over-limit":
+        for position in range(180, 0, -20):
+            changed.insert(position, -1)
+    else:
+        changed.insert(160, "x" * 257 if insertion == "large-string" else {"nested": [1]})
+        changed.insert(20, -1)
+    old, target = freeze_json({"items": original}), freeze_json({"items": changed})
+    patch = diff_context(old, target)
+    monkeypatch.setattr(codec, "_sparse_array_patch", lambda *args: None)
+    assert patch == diff_context(old, target)
+    assert compact(thaw_json(apply_patch(old, patch))) == compact({"items": changed})
+
+
+_JSON_SCALARS = st.sampled_from([None, False, True, 0, 1, -1, 0.0, -0.0, 1.0, "", "x", "🙂"])
+
+
+@given(st.lists(_JSON_SCALARS, max_size=40), st.lists(_JSON_SCALARS, max_size=40))
+def test_array_diff_roundtrip_with_a_linear_record_bound(old, new):
+    before = freeze_json({"items": old})
+    target = freeze_json({"items": new})
+    patch = diff_context(before, target)
+    entry = freeze_json({"agent_id": "op", "status": "completed", "response": None})
+    record = encode_record(GENERATION, 1, "op", entry, patch)
+    # A single scalar member edit needs at most 65 bytes for this alphabet and path.
+    assert len(record) <= len(encode_record(GENERATION, 1, "op", entry, ())) + 65 * max(
+        len(old), len(new)
+    )
+    assert compact(thaw_json(apply_patch(before, decode_record(record).patch))) == compact(
+        {"items": new}
+    )
 
 
 @pytest.mark.parametrize(

@@ -14,8 +14,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "use-intl";
 import RunStepCard from "@/components/RunStepCard";
+import { LOCALES } from "@/i18n/locales";
+import { messagesForLocale } from "@/i18n/messages";
 import enMessages from "@/messages/en.json";
-import type { SessionDetail } from "@/lib/api";
+import type { SessionBranch, SessionDetail } from "@/lib/api";
 import type { RunStep, WorkerGraph } from "@/lib/types";
 
 vi.mock("@/components/ui/Markdown", () => ({
@@ -213,12 +215,8 @@ describe("fleet/SessionDetail.tsx — renders RunDetail without fullPage", () =>
   });
 
   it("leaves no run-detail-only Engine runs translation behind in any locale", () => {
-    const messagesDir = path.resolve(HISTORY_DIR, "../../messages");
-    for (const filename of fs.readdirSync(messagesDir).filter((name) => name.endsWith(".json"))) {
-      const messages = JSON.parse(fs.readFileSync(path.join(messagesDir, filename), "utf-8")) as {
-        fleet?: { detail?: Record<string, unknown> };
-      };
-      expect(messages.fleet?.detail, filename).not.toHaveProperty("engineRuns");
+    for (const { code } of LOCALES) {
+      expect(messagesForLocale(code).fleet.detail, code).not.toHaveProperty("engineRuns");
     }
   });
 });
@@ -807,6 +805,46 @@ describe("history/RunDetail.tsx — persisted branch totals survive message pagi
 });
 
 describe("history/RunDetail.tsx — live branch aggregates", () => {
+  it("renders each observed assistant model and refreshes its attribution on the existing card", async () => {
+    const { branchToRunStep } = await import("./RunDetail");
+    const branch: SessionBranch = {
+      id: "mirror-branch",
+      name: "mirror",
+      created_at: 10,
+      model: "branch-default",
+      messages: ["claude-first", "claude-second", undefined].map((model, index) => ({
+        id: `row-${index}`,
+        role: "assistant",
+        content: index === 1 ? null : { assistant_response: `answer-${index}` },
+        content_withheld: index === 1,
+        sender: null,
+        timestamp: 11 + index,
+        lion_class: "AssistantResponse",
+        model_attribution: model
+          ? { version: 1, source: "claude_jsonl", served_model: model }
+          : undefined,
+      })),
+    };
+    const step = branchToRunStep(branch, "running");
+    expect(step.messages?.map((message) => message.servedModel)).toEqual([
+      "claude-first",
+      "claude-second",
+      undefined,
+    ]);
+    const { container, rerender } = renderRunStepCards([step], true);
+    openConversationTab(container);
+    expect(container.textContent).toContain("claude-first");
+    expect(container.textContent).toContain("claude-second");
+    branch.messages[0].model_attribution = {
+      version: 1,
+      source: "claude_jsonl",
+      served_model: "claude-reconciled",
+    };
+    rerender([branchToRunStep(branch, "running")]);
+    expect(container.textContent).toContain("claude-reconciled");
+    expect(container.textContent).not.toContain("claude-first");
+  });
+
   it("refreshes the rendered memoized card duration after a terminal refetch", () => {
     const messages = [
       {

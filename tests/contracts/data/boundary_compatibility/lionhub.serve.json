@@ -42,6 +42,7 @@
       "os.getenv:\"LIONAGI_STUDIO_HOST\""
     ],
     "lionhub/src/lionhub/serve/daemon/leg_host.py": [
+      "os.environ.get:_HOLD_LOCK_ENV",
       "os.environ.get:_MAX_LAUNCHES_ENV",
       "os.environ.get:_TOKEN_ENV"
     ],
@@ -706,6 +707,14 @@
     ],
     "lionhub/src/lionhub/serve/daemon/services/control_consumers.py": [
       "session_has_control_consumer"
+    ],
+    "lionhub/src/lionhub/serve/daemon/services/dispatch.py": [
+      "DispatchDetail",
+      "DispatchList",
+      "DispatchSummary",
+      "DispatchTransition",
+      "get_dispatch",
+      "list_dispatches"
     ],
     "lionhub/src/lionhub/serve/daemon/services/engine_lookup.py": [
       "get_engine_def",

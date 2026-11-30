@@ -24,6 +24,9 @@ from lionhub.providers.model_spec import (
     reclamp_effort_for_model,
 )
 from tests._core_imports import ROOT
+from tests._provider_cli_fixtures import (
+    refuse_codex_compatibility_lookup as refuse_codex_compatibility_lookup,
+)
 from tests.service.test_hub_absent_characterization import _run_blocked
 
 
@@ -34,16 +37,6 @@ def global_ultra(tmp_path, monkeypatch):
     )
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
     return tmp_path
-
-
-@pytest.fixture
-def refuse_codex_compatibility_lookup(monkeypatch):
-    from lionhub.providers import model_spec
-
-    def unexpected_lookup(*args, **kwargs):
-        pytest.fail("A selected Codex adapter called the adapter-less default")
-
-    monkeypatch.setattr(model_spec, "codex_unset_effort_default", unexpected_lookup)
 
 
 class TestTheStudioOperatorSeam:

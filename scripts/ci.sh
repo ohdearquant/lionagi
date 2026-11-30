@@ -13,6 +13,7 @@ QUARANTINE_SCRIPT="$REPO_ROOT/scripts/quarantine.py"
 PY_HYGIENE_SCRIPT="$REPO_ROOT/scripts/lint_python_hygiene.py"
 COVERAGE_CHECK_SCRIPT="$REPO_ROOT/scripts/check_suite_coverage.py"
 TEST_ROOTS_SCRIPT="$REPO_ROOT/scripts/test_roots.py"
+TEST_SHARDS_SCRIPT="$REPO_ROOT/scripts/test_shards.py"
 
 _has_cmd() { command -v "$1" &>/dev/null; }
 
@@ -47,7 +48,39 @@ _discard_temporary_junit() {
 _check_suite_coverage() {
   local junit="$1" markexpr="$2"
   shift 2
-  uv run python "$COVERAGE_CHECK_SCRIPT" --junit "$junit" -m "$markexpr" "$@"
+  # `--` because a shard's targets carry --ignore options, which the check
+  # passes on to pytest rather than reading as its own.
+  uv run python "$COVERAGE_CHECK_SCRIPT" --junit "$junit" -m "$markexpr" -- "$@"
+}
+
+# The default targets of a suite lane, appended to the caller's `targets`: the
+# configured test roots, or with a shard name the arguments test_shards.py
+# gives for that shard. Both print paths relative to the repository, one per
+# line; a shard's --ignore lines are rewritten to absolute paths like the rest.
+_append_default_targets() {
+  local lines line
+  if [ $# -eq 0 ]; then
+    lines=$(uv run python "$TEST_ROOTS_SCRIPT") || return 1
+  else
+    lines=$(uv run python "$TEST_SHARDS_SCRIPT" "$1") || return 1
+  fi
+  while IFS= read -r line; do
+    case "$line" in
+      --ignore=*) targets+=("--ignore=$REPO_ROOT/${line#--ignore=}") ;;
+      *) targets+=("$REPO_ROOT/$line") ;;
+    esac
+  done <<< "$lines"
+}
+
+# `--shard NAME` in place of targets runs one CI shard of the suite.
+_shard_name() {
+  if [ "${1:-}" = "--shard" ]; then
+    if [ $# -ne 2 ] || [ -z "$2" ]; then
+      echo "--shard takes one shard name and no other targets" >&2
+      return 2
+    fi
+    echo "$2"
+  fi
 }
 
 lint-python() {
@@ -100,12 +133,13 @@ test-python() {
   # it; MAX_WORKER_RESTART=0 is the way back for a job that hits it. The coverage check below is what makes an
   # early end loud either way by checking distinct test IDs.
   local markexpr="${PYTEST_MARKEXPR:-not performance and not flaky_quarantine}"
-  local targets=("$@")
+  local targets=("$@") shard
+  shard=$(_shard_name "$@") || return $?
+  [ -z "$shard" ] || targets=()
   if [ ${#targets[@]} -eq 0 ]; then
-    local UV_PROJECT="$REPO_ROOT" roots root
+    local UV_PROJECT="$REPO_ROOT"
     export UV_PROJECT
-    roots=$(uv run python "$TEST_ROOTS_SCRIPT") || return 1
-    while IFS= read -r root; do targets+=("$REPO_ROOT/$root"); done <<< "$roots"
+    _append_default_targets ${shard:+"$shard"} || return 1
   fi
   local junit
   junit="$(_junit_report_path)"
@@ -126,12 +160,13 @@ test-python-cov() {
   echo "==> pytest with coverage"
   # --max-worker-restart and the coverage check: see test-python.
   local markexpr="${PYTEST_MARKEXPR:-not performance and not flaky_quarantine}"
-  local targets=("$@")
+  local targets=("$@") shard
+  shard=$(_shard_name "$@") || return $?
+  [ -z "$shard" ] || targets=()
   if [ ${#targets[@]} -eq 0 ]; then
-    local UV_PROJECT="$REPO_ROOT" roots root
+    local UV_PROJECT="$REPO_ROOT"
     export UV_PROJECT
-    roots=$(uv run python "$TEST_ROOTS_SCRIPT") || return 1
-    while IFS= read -r root; do targets+=("$REPO_ROOT/$root"); done <<< "$roots"
+    _append_default_targets ${shard:+"$shard"} || return 1
   fi
   local junit
   junit="$(_junit_report_path)"

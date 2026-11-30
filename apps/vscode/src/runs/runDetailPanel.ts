@@ -4,6 +4,7 @@ import * as crypto from "crypto";
 import type { StudioDeps } from "../extension.js";
 import type { Run, StudioEvent, InvocationDetail } from "../api/types.js";
 import { streamSession } from "../api/sse.js";
+import { retryRunStream } from "./retryRunStream.js";
 import { getAuthToken } from "../config.js";
 import { isTerminal, mergeRunDetail, runId } from "./runItem.js";
 
@@ -165,17 +166,11 @@ export class RunDetailPanel {
       this.postMessage({ type: "error", message: "Run has no stable identifier." });
       return;
     }
-    // Capture this run's controller. A mid-stream retarget() swaps this.ac, so
-    // the catch must test the controller this stream started with — otherwise an
-    // abort-induced throw from the old run would read the new run's live signal
-    // as not-aborted and post a spurious error onto the freshly targeted run.
-    const ac = this.ac;
-    const MAX_RETRIES = 3;
     let cursor: string | undefined;
-
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await streamSession(
+    await retryRunStream(
+      this.ac.signal,
+      (signal) =>
+        streamSession(
           this.deps.backend.baseUrl,
           id,
           getAuthToken() || undefined,
@@ -189,47 +184,11 @@ export class RunDetailPanel {
             }
             this.postMessage({ type: "event", event: e });
           },
-          ac.signal,
+          signal,
           { cursor, onCursor: (next) => (cursor = next) }
-        );
-        return;
-      } catch (err) {
-        if (ac.signal.aborted) {
-          return;
-        }
-        if (attempt >= MAX_RETRIES) {
-          this.postMessage({
-            type: "error",
-            message: err instanceof Error ? err.message : String(err),
-          });
-          return;
-        }
-        const delayMs = Math.min(4000, 1000 * 2 ** attempt);
-        if (!(await this.abortableDelay(delayMs, ac.signal))) {
-          return;
-        }
-      }
-    }
-  }
-
-  /** Resolve true after ms, or false immediately if the signal aborts first. */
-  private abortableDelay(ms: number, signal: AbortSignal): Promise<boolean> {
-    return new Promise((resolve) => {
-      if (signal.aborted) {
-        resolve(false);
-        return;
-      }
-      let timer: ReturnType<typeof setTimeout>;
-      const onAbort = (): void => {
-        clearTimeout(timer);
-        resolve(false);
-      };
-      timer = setTimeout(() => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(true);
-      }, ms);
-      signal.addEventListener("abort", onAbort, { once: true });
-    });
+        ),
+      (message) => this.postMessage({ type: "error", message })
+    );
   }
 
   private postMessage(msg: unknown): void {
@@ -241,7 +200,7 @@ export class RunDetailPanel {
     const webview = this.panel.webview;
 
     const cssUri = webview.asWebviewUri(
-      vscode.Uri.file(path.join(this.context.extensionPath, "media", "runDetail.css"))
+      vscode.Uri.file(path.join(this.context.extensionPath, "media", "runPanel.css"))
     );
     const jsUri = webview.asWebviewUri(
       vscode.Uri.file(path.join(this.context.extensionPath, "media", "runDetail.js"))

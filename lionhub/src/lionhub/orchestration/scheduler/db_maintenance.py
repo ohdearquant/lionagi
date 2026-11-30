@@ -8,13 +8,17 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Sequence
+from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import bindparam, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from lionagi._errors import LionError
+from lionagi.ln.concurrency import run_sync
 from lionhub.orchestration._prune_lineage import (
     _non_array_progression_sql,
     _progression_members,
@@ -24,6 +28,7 @@ from lionhub.orchestration._prune_lineage import (
 )
 from lionhub.orchestration.scheduler.retention_archive import archive_chunk_id, write_archive_chunk
 from lionhub.state.db import (
+    _NO_UNCONFIRMED_CLI_WORKERS,
     StateDB,
     _locked_cli_worker_prune_candidates,
     state_db_file,
@@ -73,6 +78,7 @@ async def _fetch_chunked(
     extra_params: Sequence[Any] = (),
     *,
     fetch_mappings: bool = False,
+    suffix: str = "",
 ) -> list[Any]:
     """SELECT *sql_prefix* + ' IN (?,?,...)' for *ids* in chunks; returns flat list.
 
@@ -85,7 +91,7 @@ async def _fetch_chunked(
         chunk = ids[i : i + _SQL_IN_CHUNK]
         ph = ", ".join("?" * len(chunk))
         result = await conn.execute(
-            *_q(f"{sql_prefix} IN ({ph})", (*extra_params, *chunk))  # noqa: S608
+            *_q(f"{sql_prefix} IN ({ph}){suffix}", (*extra_params, *chunk))  # noqa: S608
         )
         if fetch_mappings:
             results.extend(dict(r) for r in result.mappings().all())
@@ -333,66 +339,64 @@ async def _after_prune_chunk_committed(*, chunk_index: int, chunk_ids: list[str]
     return None
 
 
-async def _prune_session_chunk(
-    conn: AsyncConnection,
-    session_ids: list[str],
-    *,
-    sess_ph: str,
-    retention_sql: str,
-    retention_params: tuple[Any, ...],
-    archive_destination: Path | None,
-    archive_id: str,
-    deferred_direct_ids: set[str] | None = None,
-    deferred_progression_ids: set[str] | None = None,
-) -> tuple[int, int]:
-    """Archive-then-delete one chunk of candidate session ids in the
-    caller's transaction, running the same lock/recheck/soft-FK-nullify/
-    delete/orphan-cleanup sequence ``prune_old_data`` always had, scoped to
-    this chunk. When *archive_destination* is set, doomed rows are durably
-    archived before any DELETE runs; a failed archive write raises and the
-    caller's transaction rolls back, so this chunk's rows are refused
-    rather than lost. Returns the counts deleted and retained for consumer debt."""
-    dialect = conn.dialect.name
-    members = _progression_members(dialect)
-    non_array = _non_array_progression_sql(dialect)
-    message_table = _prune_temp_table(dialect, "prune_candidate_messages")
-
-    if not session_ids:
-        return 0, 0
-
-    session_ids = sorted(set(session_ids))
-
-    # Lock every candidate row for the rest of the transaction before its
-    # status is read — see `_session_retention_predicate` in
-    # docs/internals/studio.md on this race; the same hazard applies per chunk
-    # as it did to the whole set in the pre-chunking version of this function.
-    await _exec_chunked(
-        conn,
-        "UPDATE sessions SET updated_at = updated_at WHERE id",
-        session_ids,
+def _log_delivery_lock_timing(candidates: int, requested: float, granted: float) -> None:
+    _log.info(
+        "PostgreSQL prune delivery locks: candidates=%d wait_ms=%.3f hold_ms=%.3f",
+        candidates,
+        (granted - requested) * 1000,
+        (time.monotonic() - granted) * 1000,
     )
 
-    session_ids = await _locked_cli_worker_prune_candidates(conn, session_ids, dialect=dialect)
-    if not session_ids:
-        return 0, 0
 
-    # Recheck under lock, narrowed to this chunk's ids.
+class PruneArchiveRetryExhaustedError(PruneRaceError):
+    """No archive attempt obtained a stable, locked preimage for the session chunk."""
+
+
+class _ArchiveChangedError(Exception):
+    """The staged archive cannot authorize this delete."""
+
+
+_ARCHIVE_ATTEMPTS = 3
+_SESSION_PREIMAGES = ("artifacts", "plays", "team_messages", "dispatch_outbox")
+
+
+async def _eligible_sessions(
+    conn: AsyncConnection,
+    session_ids: Sequence[str],
+    retention_sql: str,
+    retention_params: tuple[Any, ...],
+    *,
+    snapshot: bool = False,
+) -> list[str]:
+    if snapshot:
+        retention_sql += f" AND {_NO_UNCONFIRMED_CLI_WORKERS}"
     rows = await _fetch_chunked(
         conn,
         f"SELECT id FROM sessions WHERE {retention_sql} AND id",  # noqa: S608
         session_ids,
         retention_params,
     )
-    session_ids = sorted({r[0] for r in rows})
-    if not session_ids:
-        return 0, 0
+    return sorted({r[0] for r in rows})
 
-    # SQLite's writer reservation already serializes enrollment, ACKs and pruning.
-    # PostgreSQL must also exclude new consumer registrations, which row locks
-    # cannot protect. Keep the consumer lock ahead of the ACK ledger lock.
-    if dialect == "postgresql":
+
+async def _lock_delivery_tables(
+    conn: AsyncConnection,
+    candidates: int,
+    after_transaction: AsyncExitStack | None,
+) -> None:
+    if conn.dialect.name == "postgresql":
+        requested = time.monotonic()
         await conn.execute(text("LOCK TABLE terminal_consumers IN SHARE MODE"))
+        if after_transaction is not None:
+            # The first grant already delays enrollment, including while waiting for the
+            # second grant. Both locks are released by the outer commit or rollback.
+            after_transaction.callback(
+                _log_delivery_lock_timing, candidates, requested, time.monotonic()
+            )
         await conn.execute(text("LOCK TABLE terminal_deliveries IN SHARE ROW EXCLUSIVE MODE"))
+
+
+async def _unowed_sessions(conn: AsyncConnection, session_ids: list[str]) -> tuple[list[str], int]:
     owed_rows = await _fetch_chunked(
         conn,
         "SELECT DISTINCT st.entity_id FROM status_transitions st "
@@ -405,9 +409,28 @@ async def _prune_session_chunk(
     )
     retained = {row[0] for row in owed_rows}
     session_ids = [session_id for session_id in session_ids if session_id not in retained]
-    if not session_ids:
-        return 0, len(retained)
+    return session_ids, len(retained)
 
+
+@dataclass
+class _SessionLineage:
+    progression_ids: list[str]
+    message_ids: list[str]
+    non_array_ids: set[str]
+    deferred_messages: set[str]
+    deferred_progressions: set[str]
+    non_array_count: int | None
+
+
+async def _session_lineage(
+    conn: AsyncConnection,
+    session_ids: list[str],
+    deferred_direct_ids: set[str] | None,
+    deferred_progression_ids: set[str] | None,
+) -> _SessionLineage:
+    dialect = conn.dialect.name
+    members = _progression_members(dialect)
+    non_array = _non_array_progression_sql(dialect)
     # Capture lineage references before the session cascade. Keep bind counts
     # bounded even if an operator configures a larger transaction chunk.
     lineage = text(
@@ -458,64 +481,149 @@ async def _prune_session_chunk(
             )
         ).scalar_one()
 
-    if archive_destination is not None:
-        # Archive-before-delete: durably write this chunk's doomed rows first.
-        # A failed write raises ArchiveWriteError, the caller's `async with
-        # db.transaction()` rolls back, and NOTHING in this chunk is deleted
-        # -- refusal without deletion on archive failure.
-        archived_sessions = await _fetch_chunked(
-            conn, "SELECT * FROM sessions WHERE id", session_ids, fetch_mappings=True
-        )
-        archived_branches = await _fetch_chunked(
-            conn,
-            "SELECT * FROM branches WHERE session_id",
-            session_ids,
-            fetch_mappings=True,
-        )
-        progression_rows = (
-            await _fetch_chunked(
-                conn,
-                "SELECT * FROM progressions WHERE id",
-                candidate_prog_ids,
-                fetch_mappings=True,
-            )
-            if candidate_prog_ids
-            else []
-        )
-        message_rows = (
-            await _fetch_chunked(
-                conn,
-                "SELECT * FROM messages WHERE id",
-                candidate_msg_ids,
-                fetch_mappings=True,
-            )
-            if candidate_msg_ids
-            else []
-        )
-        # Preimages of soft-FK rows this chunk is about to NULLIFY (not
-        # delete) below -- captured before the nullify so a restore can
-        # recover the original session linkage instead of leaving these
-        # rows permanently orphaned.
-        preimage_rows: dict[str, list[dict[str, Any]]] = {}
-        for table in ("artifacts", "plays", "team_messages", "dispatch_outbox"):
-            preimage_rows[table] = await _fetch_chunked(
-                conn,
-                f"SELECT * FROM {table} WHERE session_id",  # noqa: S608
-                session_ids,
-                fetch_mappings=True,
-            )
+    return _SessionLineage(
+        candidate_prog_ids,
+        candidate_msg_ids,
+        non_array_ids,
+        current_deferred_ids,
+        deferred_progressions,
+        non_array_count,
+    )
 
-        write_archive_chunk(
-            archive_destination,
-            archive_id,
-            {
-                "sessions": archived_sessions,
-                "branches": archived_branches,
-                "progressions": progression_rows,
-                "messages": message_rows,
-            },
-            preimages=preimage_rows,
+
+@dataclass
+class _SessionArchive:
+    tables: dict[str, list[dict[str, Any]]]
+    preimages: dict[str, list[dict[str, Any]]]
+    versions: dict[str, list[tuple[str, str, bytes]]]
+
+
+async def _session_archive(
+    conn: AsyncConnection,
+    sessions: list[str],
+    lineage: _SessionLineage,
+    *,
+    versioned: bool = False,
+    lock: bool = False,
+) -> _SessionArchive:
+    """Read v1 archive members and optional PostgreSQL tuple identities in the same query."""
+    tables, preimages, versions = {}, {}, {}
+    columns = "t.id" if lock else "t.*"
+    if versioned:
+        # Compare PostgreSQL's exact row encoding, including values such as NaN.
+        # The tuple version also distinguishes a replacement with identical data.
+        columns += ", t.xmin::text AS _prune_xmin, pg_catalog.record_send(t) AS _prune_image"
+    suffix = ' ORDER BY id COLLATE "C" FOR UPDATE' if lock else ""
+    for table, key, ids, group in (
+        ("sessions", "id", sessions, tables),
+        ("branches", "session_id", sessions, tables),
+        ("progressions", "id", lineage.progression_ids, tables),
+        ("messages", "id", lineage.message_ids, tables),
+        *((table, "session_id", sessions, preimages) for table in _SESSION_PREIMAGES),
+    ):
+        rows = await _fetch_chunked(
+            conn,
+            f"SELECT {columns} FROM {table} t WHERE t.{key}",  # noqa: S608
+            ids,
+            fetch_mappings=True,
+            suffix=suffix,
         )
+        if versioned:
+            rows.sort(key=lambda row: row["id"])
+            versions[table] = [
+                (row["id"], row.pop("_prune_xmin"), row.pop("_prune_image")) for row in rows
+            ]
+        group[table] = rows
+    return _SessionArchive(tables, preimages, versions)
+
+
+async def _verify_session_archive(
+    conn: AsyncConnection,
+    sessions: list[str],
+    lineage: _SessionLineage,
+    archive: _SessionArchive,
+) -> None:
+    if archive.tables["messages"]:
+        # JSON collection members have no FK. Their final survivor scan must see all
+        # committed writers and keep a new reference from racing the message DELETE.
+        await conn.execute(text("LOCK TABLE progressions IN SHARE ROW EXCLUSIVE MODE"))
+    # The caller holds each session FOR UPDATE, fencing new FK attachments. Lock and
+    # compare its branches, affected dependencies and soft-FK preimages through deletion.
+    current = await _session_archive(conn, sessions, lineage, versioned=True, lock=True)
+    if current.versions != archive.versions:
+        raise _ArchiveChangedError
+    # Excluded progressions have no ZIP member. Their shape determines whether
+    # references are deferred. The roots and branches naming them are already locked.
+    excluded = {
+        row["progression_id"] for table in ("sessions", "branches") for row in archive.tables[table]
+    } - set(lineage.progression_ids)
+    if excluded:
+        shape = _non_array_progression_sql("postgresql")
+        rows = await _fetch_chunked(
+            conn,
+            f"SELECT p.id, {shape} FROM progressions p WHERE p.id",  # noqa: S608
+            sorted(excluded),
+            suffix=' ORDER BY id COLLATE "C" FOR UPDATE',
+        )
+        if {row[0] for row in rows if row[1]} != (excluded & lineage.non_array_ids):
+            raise _ArchiveChangedError
+
+
+async def _archive_orphans(
+    conn: AsyncConnection,
+    sessions: list[str],
+    archive: _SessionArchive,
+    lineage: _SessionLineage,
+) -> list[str]:
+    """Resolve shared owners before the delivery fence, with the verified rows still locked."""
+    messages = [row["id"] for row in archive.tables["messages"]]
+    if not lineage.message_ids:
+        return []
+    remaining = _retained_message_ids_sql(
+        "postgresql",
+        excluded_progressions_sql="SELECT id FROM orphans",
+        excluded_sessions_sql="SELECT id FROM victims",
+        count_non_arrays=True,
+    )
+    result = await conn.execute(
+        text(
+            "WITH victims(id) AS (SELECT unnest(CAST(:sessions AS text[]))), "  # noqa: S608
+            "orphans(id) AS (SELECT p.id FROM progressions p WHERE p.id = ANY(CAST(:progs AS text[]))"
+            " AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.progression_id = p.id"
+            " AND s.id NOT IN (SELECT id FROM victims))"
+            " AND NOT EXISTS (SELECT 1 FROM branches b WHERE b.progression_id = p.id"
+            " AND b.session_id NOT IN (SELECT id FROM victims))), "
+            "candidates(id) AS (SELECT unnest(CAST(:messages AS text[]))), "
+            f"retained_messages(id, n) AS (SELECT id, count(*) FROM ({remaining}) refs(id) "
+            "WHERE id IS NULL OR id IN (SELECT id FROM candidates) GROUP BY id) "
+            "SELECT 'progression', id FROM orphans UNION ALL SELECT 'message', id FROM ("
+            "SELECT id FROM candidates EXCEPT SELECT id FROM retained_messages) AS orphan_messages"
+            " UNION ALL SELECT 'non-array-count', "
+            "COALESCE((SELECT n FROM retained_messages WHERE id IS NULL), 0)::text"
+        ),
+        {"sessions": sessions, "progs": lineage.progression_ids, "messages": messages},
+    )
+    rows = result.fetchall()
+    lineage.non_array_count = int(next(value for kind, value in rows if kind == "non-array-count"))
+    # Only remove progressions that were unowned when determining the surviving messages.
+    lineage.progression_ids = sorted(row[1] for row in rows if row[0] == "progression")
+    return sorted(row[1] for row in rows if row[0] == "message")
+
+
+async def _delete_session_lineage(
+    conn: AsyncConnection,
+    session_ids: list[str],
+    sess_ph: str,
+    lineage: _SessionLineage,
+    *,
+    orphan_messages: list[str] | None = None,
+) -> int:
+    dialect = conn.dialect.name
+    message_table = _prune_temp_table(dialect, "prune_candidate_messages")
+    candidate_prog_ids = lineage.progression_ids
+    candidate_msg_ids = lineage.message_ids
+    non_array_ids = lineage.non_array_ids
+    non_array_count = lineage.non_array_count
 
     # Every destructive statement carries the terminal condition itself, for the
     # same race (see `_session_retention_predicate` in docs/internals/studio.md).
@@ -530,7 +638,7 @@ async def _prune_session_chunk(
             f" AND terminal_session.status IN ({sess_ph}))"
         )
 
-    for table in ("artifacts", "plays", "team_messages", "dispatch_outbox"):
+    for table in _SESSION_PREIMAGES:
         await _exec_chunked(
             conn,
             f"UPDATE {table} SET session_id = NULL WHERE session_id",  # noqa: S608
@@ -599,7 +707,9 @@ async def _prune_session_chunk(
             sorted(non_array_ids),
         )
     )
-    if candidate_msg_ids:
+    if orphan_messages is not None:
+        await _exec_chunked(conn, "DELETE FROM messages WHERE id", orphan_messages)
+    elif candidate_msg_ids:
         # One DELETE for the whole chunk. Its survivor check reads every progression's collection
         # in the store, and a DELETE per batch of ids repeated that read inside the write
         # transaction; the candidates go into a scratch table so the check runs once.
@@ -633,12 +743,155 @@ async def _prune_session_chunk(
             deferred_count,
             non_array_count - deferred_count,
         )
-    if deferred_direct_ids is not None:
-        deferred_direct_ids.update(current_deferred_ids)
-    if deferred_progression_ids is not None:
-        deferred_progression_ids.update(deferred_progressions)
 
-    return sessions_pruned, len(retained)
+    return sessions_pruned
+
+
+async def _prune_session_chunk(
+    conn: AsyncConnection,
+    session_ids: list[str],
+    *,
+    sess_ph: str,
+    retention_sql: str,
+    retention_params: tuple[Any, ...],
+    archive_destination: Path | None,
+    archive_id: str,
+    deferred_direct_ids: set[str] | None = None,
+    deferred_progression_ids: set[str] | None = None,
+    after_transaction: AsyncExitStack | None = None,
+) -> tuple[int, int]:
+    """Prune within the existing SQLite writer or PostgreSQL delivery transaction."""
+    dialect = conn.dialect.name
+    _prune_temp_table(dialect, "prune_candidate_messages")
+    session_ids = sorted(set(session_ids))
+    if not session_ids:
+        return 0, 0
+    await _exec_chunked(conn, "UPDATE sessions SET updated_at = updated_at WHERE id", session_ids)
+    locked = await _locked_cli_worker_prune_candidates(conn, session_ids, dialect=dialect)
+    eligible = await _eligible_sessions(conn, locked, retention_sql, retention_params)
+    if not eligible:
+        return 0, 0
+    await _lock_delivery_tables(conn, len(eligible), after_transaction)
+    session_ids, retained = await _unowed_sessions(conn, eligible)
+    if not session_ids:
+        return 0, retained
+    lineage = await _session_lineage(
+        conn, session_ids, deferred_direct_ids, deferred_progression_ids
+    )
+    if archive_destination is not None:
+        archive = await _session_archive(conn, session_ids, lineage)
+        write_archive_chunk(
+            archive_destination, archive_id, archive.tables, preimages=archive.preimages
+        )
+    deleted = await _delete_session_lineage(conn, session_ids, sess_ph, lineage)
+    if deferred_direct_ids is not None:
+        deferred_direct_ids.update(lineage.deferred_messages)
+    if deferred_progression_ids is not None:
+        deferred_progression_ids.update(lineage.deferred_progressions)
+    return deleted, retained
+
+
+async def _commit_session_chunk(
+    db: StateDB,
+    session_ids: list[str],
+    *,
+    sess_ph: str,
+    retention_sql: str,
+    retention_params: tuple[Any, ...],
+    archive_destination: Path | None,
+    cutoff: float,
+    chunk_index: int,
+    kind: str = "prune",
+    deferred_direct_ids: set[str],
+    deferred_progression_ids: set[str],
+) -> tuple[int, int, str]:
+    archive_id = archive_chunk_id(cutoff=cutoff, chunk_index=chunk_index, kind=kind)
+    if db.dialect != "postgresql" or archive_destination is None:
+        async with AsyncExitStack() as after_transaction, db.transaction() as conn:
+            deleted, retained = await _prune_session_chunk(
+                conn,
+                session_ids,
+                sess_ph=sess_ph,
+                retention_sql=retention_sql,
+                retention_params=retention_params,
+                archive_destination=archive_destination,
+                archive_id=archive_id,
+                deferred_direct_ids=deferred_direct_ids,
+                deferred_progression_ids=deferred_progression_ids,
+                after_transaction=after_transaction,
+            )
+
+        return deleted, retained, archive_id
+
+    for attempt in range(1, _ARCHIVE_ATTEMPTS + 1):
+        async with db.read_snapshot() as conn:
+            eligible = await _eligible_sessions(
+                conn, session_ids, retention_sql, retention_params, snapshot=True
+            )
+            staged, _ = await _unowed_sessions(conn, eligible)
+            lineage = await _session_lineage(
+                conn, staged, deferred_direct_ids, deferred_progression_ids
+            )
+            archive = await _session_archive(conn, staged, lineage, versioned=True)
+        published = None
+        if staged:
+            published = await run_sync(
+                write_archive_chunk,
+                archive_destination,
+                archive_id,
+                archive.tables,
+                preimages=archive.preimages,
+            )
+        checking_archive = True
+        try:
+            async with AsyncExitStack() as after_transaction, db.transaction() as conn:
+                locked = await _locked_cli_worker_prune_candidates(
+                    conn, session_ids, dialect="postgresql"
+                )
+                eligible = await _eligible_sessions(conn, locked, retention_sql, retention_params)
+                if not set(staged).issubset(eligible):
+                    raise _ArchiveChangedError
+                if staged:
+                    await _verify_session_archive(conn, staged, lineage, archive)
+                    orphan_messages = await _archive_orphans(conn, staged, archive, lineage)
+                checking_archive = False
+                if eligible:
+                    await _lock_delivery_tables(conn, len(eligible), after_transaction)
+                unowed, retained = await _unowed_sessions(conn, eligible)
+                if unowed != staged:
+                    raise _ArchiveChangedError
+                if not staged:
+                    return 0, retained, archive_id
+                deleted = await _delete_session_lineage(
+                    conn, staged, sess_ph, lineage, orphan_messages=orphan_messages
+                )
+            deferred_direct_ids.update(lineage.deferred_messages)
+            deferred_progression_ids.update(lineage.deferred_progressions)
+            return deleted, retained, archive_id
+        except (_ArchiveChangedError, DBAPIError) as exc:
+            # These backend states certify a failed transaction. An interrupted commit
+            # can have an unknown outcome and must keep its ZIP and propagate immediately.
+            retryable = True
+            if isinstance(exc, DBAPIError):
+                sqlstate = getattr(exc.orig, "sqlstate", None) or ""
+                retryable = sqlstate in {"55P03", "40P01", "40001"}
+                # A pre-delete data exception rejects this ZIP but retains its diagnostic.
+                if not retryable and not (checking_archive and sqlstate.startswith("22")):
+                    raise
+            if published is not None:
+                await run_sync(published.unlink)
+            if not retryable:
+                raise
+            _log.info(
+                "PostgreSQL prune archive retry: candidates=%d attempt=%d",
+                len(session_ids),
+                attempt,
+            )
+            if attempt == _ARCHIVE_ATTEMPTS:
+                raise PruneArchiveRetryExhaustedError(
+                    f"Could not verify session archive {archive_id} after {attempt} attempts"
+                ) from exc
+            archive_id = archive_chunk_id(cutoff=cutoff, chunk_index=chunk_index, kind=kind)
 
 
 async def _prune_run_chunk(
@@ -790,23 +1043,19 @@ async def prune_terminal_sessions_by_id(session_ids: Sequence[str]) -> int:
 
     async with StateDB() as db:
         for chunk_index, chunk_ids in enumerate(chunks):
-            archive_id = archive_chunk_id(
+            deleted, retained, _ = await _commit_session_chunk(
+                db,
+                chunk_ids,
+                sess_ph=sess_ph,
+                retention_sql=retention_sql,
+                retention_params=retention_params,
+                archive_destination=PRUNE_ARCHIVE_DIR,
                 cutoff=prune_started_at,
                 chunk_index=chunk_index,
                 kind="session-explicit",
+                deferred_direct_ids=deferred_direct_ids,
+                deferred_progression_ids=deferred_progression_ids,
             )
-            async with db.transaction() as conn:
-                deleted, retained = await _prune_session_chunk(
-                    conn,
-                    chunk_ids,
-                    sess_ph=sess_ph,
-                    retention_sql=retention_sql,
-                    retention_params=retention_params,
-                    archive_destination=PRUNE_ARCHIVE_DIR,
-                    archive_id=archive_id,
-                    deferred_direct_ids=deferred_direct_ids,
-                    deferred_progression_ids=deferred_progression_ids,
-                )
             pruned += deleted
             retained_for_delivery += retained
 
@@ -825,8 +1074,8 @@ async def prune_old_data(
 ) -> dict[str, int]:
     """Archive-then-prune terminal sessions/runs/dispatches older than their
     keep windows. All three root kinds are pruned in chunks of at most
-    ``PRUNE_CHUNK_ROWS`` ids, each archived (if ``PRUNE_ARCHIVE_DIR`` is set)
-    and deleted in its own short transaction, so an interrupted run keeps
+    ``PRUNE_CHUNK_ROWS`` ids. Each chunk is archived (when configured) before
+    deletion, which commits in its own transaction, so an interrupted run keeps
     every chunk that already committed; a failed archive write aborts the
     remainder of the pass. Soft-FK children are nullified before DELETE
     since they lack CASCADE. After each committed chunk the pass waits
@@ -881,19 +1130,18 @@ async def prune_old_data(
             size=PRUNE_CHUNK_ROWS,
         ):
             chunk_index += 1
-            archive_id = archive_chunk_id(cutoff=cutoff, chunk_index=chunk_index)
-            async with db.transaction() as conn:
-                chunk_pruned, retained = await _prune_session_chunk(
-                    conn,
-                    chunk_ids,
-                    sess_ph=sess_ph,
-                    retention_sql=retention_sql,
-                    retention_params=retention_params,
-                    archive_destination=PRUNE_ARCHIVE_DIR,
-                    archive_id=archive_id,
-                    deferred_direct_ids=deferred_direct_ids,
-                    deferred_progression_ids=deferred_progression_ids,
-                )
+            chunk_pruned, retained, archive_id = await _commit_session_chunk(
+                db,
+                chunk_ids,
+                sess_ph=sess_ph,
+                retention_sql=retention_sql,
+                retention_params=retention_params,
+                archive_destination=PRUNE_ARCHIVE_DIR,
+                cutoff=cutoff,
+                chunk_index=chunk_index,
+                deferred_direct_ids=deferred_direct_ids,
+                deferred_progression_ids=deferred_progression_ids,
+            )
             # Outside the transaction: this chunk has already committed and its
             # write lock has already been released. A crash here (or in the
             # next chunk's setup) keeps every chunk committed so far -- the
@@ -901,10 +1149,7 @@ async def prune_old_data(
             # point without it rolling back the chunk that just landed.
             sessions_pruned += chunk_pruned
             sessions_retained_for_delivery += retained
-            # An archive is only ever written when the chunk actually deleted
-            # something (see _prune_session_chunk: an empty post-recheck
-            # chunk returns before write_archive_chunk runs), so chunk_pruned
-            # tracks archive existence exactly.
+            # Record only the successful attempt whose deletion committed.
             if PRUNE_ARCHIVE_DIR is not None and chunk_pruned:
                 session_archive_ids.append(archive_id)
             await _after_prune_chunk_committed(chunk_index=chunk_index, chunk_ids=chunk_ids)

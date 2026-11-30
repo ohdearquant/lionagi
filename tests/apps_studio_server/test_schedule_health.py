@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import time
 import uuid
-from pathlib import Path
 
 import pytest
 
@@ -30,13 +29,7 @@ from lionhub.serve.daemon.services.schedules import (  # noqa: E402
     update_schedule,
 )
 from lionhub.state.db import StateDB  # noqa: E402
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 
 async def _make_schedule(**overrides) -> str:

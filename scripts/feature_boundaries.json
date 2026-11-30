@@ -661,6 +661,10 @@
       "layer": "sdk",
       "owner": "messages"
     },
+    "lionagi.protocols.messages._result_render": {
+      "layer": "sdk",
+      "owner": "messages"
+    },
     "lionagi.protocols.messages.action_request": {
       "layer": "sdk",
       "owner": "messages"
@@ -930,43 +934,43 @@
       "owner": "studio"
     },
     "lionagi.testing": {
-      "layer": "adapter",
+      "layer": "root",
       "owner": "testing"
     },
     "lionagi.testing._branch": {
-      "layer": "adapter",
+      "layer": "root",
       "owner": "testing"
     },
     "lionagi.testing._endpoint": {
-      "layer": "adapter",
+      "layer": "root",
       "owner": "testing"
     },
     "lionagi.testing._env": {
-      "layer": "adapter",
+      "layer": "root",
       "owner": "testing"
     },
     "lionagi.testing._legacy": {
-      "layer": "adapter",
+      "layer": "root",
       "owner": "testing"
     },
     "lionagi.testing._script": {
-      "layer": "adapter",
+      "layer": "root",
       "owner": "testing"
     },
     "lionagi.testing._types": {
-      "layer": "adapter",
+      "layer": "root",
       "owner": "testing"
     },
     "lionagi.testing.helpers": {
-      "layer": "adapter",
+      "layer": "root",
       "owner": "testing"
     },
     "lionagi.testing.loaders": {
-      "layer": "adapter",
+      "layer": "root",
       "owner": "testing"
     },
     "lionagi.testing.pytest_plugin": {
-      "layer": "adapter",
+      "layer": "root",
       "owner": "testing"
     },
     "lionagi.utils": {

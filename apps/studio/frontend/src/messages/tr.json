@@ -25,9 +25,6 @@
     "footer": {
       "healthy": "backend sağlıklı",
       "unhealthy": "backend erişilemiyor",
-      "db": "DB",
-      "version": "v",
-      "ecosystemLink": "khive.ai",
       "ecosystemPrefix": "Lion Studio,",
       "ecosystemSuffix": "ekosisteminin bir parçasıdır",
       "ecosystemNewTab": "yeni sekmede açılır"
@@ -39,143 +36,24 @@
       "attention": "Dikkat"
     },
     "topbar": {
-      "khiveLink": "khive.ai",
       "newTab": "yeni sekmede açılır"
     }
   },
   "runResume": {
-    "title": "Continue this run",
-    "description": "Send a follow-up into the saved branch, even after the original run finished.",
-    "branch": "Branch",
-    "chooseBranch": "Choose a branch",
-    "instruction": "Follow-up instruction",
-    "placeholder": "What should this branch do next?",
-    "instructionRequired": "Enter a follow-up instruction.",
-    "noBranches": "This run has no resumable branch.",
-    "failed": "Could not resume this run.",
-    "copyFailed": "Could not copy the command.",
-    "accepted": "Follow-up accepted",
-    "viewActivity": "View activity",
-    "submitting": "Resuming…",
-    "submit": "Resume",
-    "shortcut": "⌘/Ctrl+Enter",
     "checkingAvailability": "Bu çalıştırmanın devam ettirilip ettirilemeyeceği kontrol ediliyor…",
     "availabilityFailed": "Bu çalıştırmanın devam ettirilip ettirilemeyeceği belirlenemedi.",
     "notResumable": "Bu çalıştırma devam ettirilemez.",
     "continueDescription": "Kaydedilmiş planı kaldığı yerden yeniden oynatır — yeni talimat yok, seçilecek dal yok.",
-    "continueSubmit": "Devam et",
-    "cli": {
-      "title": "CLI escape hatch",
-      "copy": "Copy",
-      "copied": "Copied",
-      "help": "Use this command in a terminal if browser resume is unavailable."
-    }
+    "continueSubmit": "Devam et"
   },
   "operator": {
-    "title": "Operator",
-    "command": "Toggle Operator",
-    "ariaLabel": "Operator conversation",
-    "close": "Close Operator",
-    "resize": "Resize Operator",
-    "loading": "Loading conversation",
-    "stop": "Stop",
-    "stopping": "Stopping…",
-    "retry": "Retry",
-    "newConversation": "Start a new conversation",
-    "jumpToLatest": "Jump to latest",
-    "loadOlder": "Load earlier activity",
-    "connection": {
-      "idle": "Ready",
-      "connecting": "Connecting",
-      "open": "Live",
-      "reconnecting": "Reconnecting",
-      "error": "Connection error"
-    },
-    "empty": {
-      "title": "What should we do?",
-      "body": "Ask Operator to investigate, explain, launch work, or prepare a change. Work it starts remains visible across Studio.",
-      "example": "Try: “Show me what needs attention.”"
-    },
-    "error": {
-      "title": "Conversation unavailable"
-    },
-    "errors": {
-      "load": "Could not load this conversation.",
-      "send": "Could not send this instruction.",
-      "stop": "Could not stop the current turn.",
-      "decision": "Could not record that decision.",
-      "effect": "Could not acknowledge this interface action.",
-      "rename": "Could not rename this conversation.",
-      "pin": "Could not update this conversation.",
-      "archive": "Could not update this conversation.",
-      "fork": "Could not fork this conversation."
-    },
-    "composer": {
-      "label": "Instruction",
-      "placeholder": "Ask Operator to investigate or run something…",
-      "busyPlaceholder": "Operator is working…",
-      "hint": "Enter to send · Shift+Enter for a new line",
-      "send": "Send",
-      "sending": "Sending…",
-      "autoAllow": "Auto-allow proposals"
-    },
-    "message": {
-      "you": "You",
-      "operator": "Operator",
-      "copy": "Copy",
-      "copied": "Copied"
-    },
-    "tool": {
-      "read": "read",
-      "draft": "draft",
-      "done": "Tool completed",
-      "failed": "Tool failed"
-    },
-    "proposal": {
-      "ariaLabel": "Action requiring permission",
-      "title": "Permission required",
-      "noTarget": "No versioned target",
-      "review": "Review exact command",
-      "elided": "Part of this command is hidden. Allow approves all of it.",
-      "elidedCharacters": "{count} characters are hidden. Allow approves all of it.",
-      "risk": {
-        "mutate": "change",
-        "execute": "execute",
-        "admin": "admin"
-      },
-      "allow": "Allow",
-      "deny": "Deny",
-      "deciding": "Saving…",
-      "resolved": "Decision recorded"
-    },
-    "confirmation": {
-      "required": "Waiting for your decision",
-      "confirmed": "Permission granted",
-      "denied": "Permission denied",
-      "cancelled": "Action cancelled",
-      "expired": "Permission expired",
-      "executed": "Approved action completed"
-    },
-    "effect": {
-      "requested": "Requested interface action: {kind}"
-    },
     "truncation": {
       "title": "Bu turun bir kısmı saklanmadı",
       "summary": "{frames} kare saklanmadı · {size}",
       "limit": " · sınır: {limit}"
     },
-    "outcome": {
-      "completed": "Turn completed",
-      "failed": "Turn failed",
-      "cancelled": "Turn stopped"
-    },
-    "run": {
-      "open": "Open run"
-    },
     "model": {
-      "label": "Model",
       "default": "Varsayılan",
-      "unavailable": "{model} (unavailable)",
       "recommendedGroup": "{provider} · önerilen",
       "legacyGroup": "Eski seçim",
       "efforts": "Çaba: {efforts}",
@@ -185,31 +63,9 @@
     "effort": {
       "label": "Çaba",
       "default": "Varsayılan"
-    },
-    "list": {
-      "toggle": "Conversations",
-      "ariaLabel": "Conversations",
-      "ariaLabelSelected": "Conversations: {title}",
-      "filter": {
-        "active": "Active",
-        "archived": "Archived",
-        "all": "All"
-      },
-      "pin": "Pin",
-      "unpin": "Unpin",
-      "archive": "Archive",
-      "unarchive": "Unarchive",
-      "fork": "Fork",
-      "forking": "Forking…",
-      "rename": "Rename",
-      "renameAriaLabel": "Rename {title}",
-      "renamePlaceholder": "Conversation title",
-      "empty": "No conversations yet",
-      "untitled": "Untitled conversation"
     }
   },
   "playfield": {
-    "title": "Playfield",
     "subtitle": "projeler genelindeki çalışan ve kuyruğa alınmış Play ve oturumlar",
     "allProjects": "tüm projeler",
     "unassigned": "atanmamış",
@@ -238,9 +94,6 @@
     "newWorkflow": "yeni iş akışı",
     "newAgent": "yeni ajan",
     "loading": "yükleniyor…",
-    "loadError": "Some catalog sources are unavailable.",
-    "detailEmptyTitle": "Choose something to inspect",
-    "detailEmptyBody": "Select an item from the catalog to see its configuration and activity.",
     "empty": {
       "all": "öğe bulunamadı.",
       "allHint": "başlamak için ilk ajanını veya iş akışını oluştur.",
@@ -281,7 +134,6 @@
       "saveDone": "kaydedildi",
       "createTitle": "yeni iş akışı",
       "createName": "iş akışı adı",
-      "createNamePlaceholder": "my-workflow",
       "createSpec": "spesifikasyon (YAML)",
       "createSpecPlaceholder": "description: Bu iş akışının ne yaptığı\nprompt: |\\n  Yönergeni buraya yaz",
       "creating": "oluşturuluyor…",
@@ -299,7 +151,6 @@
       "fieldModel": "model",
       "fieldEffort": "efor",
       "fieldPermission": "izin",
-      "fieldYolo": "Yolo",
       "modelPlaceholder": "örn. claude/claude-sonnet-4-6",
       "systemPromptPlaceholder": "sistem prompt’u…",
       "versionCount": "{count, plural, one {# sürüm} other {# sürüm}}",
@@ -320,10 +171,8 @@
       "skillTools": "İzin Verilen Araçlar",
       "skillInstructions": "Talimatlar",
       "pluginHooks": "Kancalar",
-      "pluginMcp": "MCP",
       "pluginMcpServers": "MCP Sunucuları",
       "pluginHooksSection": "Kanca Yapılandırması",
-      "pluginReadmeSection": "README",
       "yes": "Evet",
       "no": "Hayır",
       "usageCoverage": "Bu beceri veya eklentinin izleme kapsamı bilinmiyor; yalnızca kaydedilen çağrılar gösterilir. Başarı oranı, sona eren kayıtlar içindeki başarılı çalıştırmaları sayar. Son kayıtlardaki süreler güncellemeden itibaren hesaplanır.",
@@ -355,74 +204,7 @@
     },
     "tabsAria": "kitaplık sekmeleri",
     "masterAria": "kitaplık kataloğu",
-    "detailAria": "öğe ayrıntısı",
-    "filterMcp": "MCP Server",
-    "newMcpServer": "New MCP Server",
-    "mcp": {
-      "transport": "Transport",
-      "transportStdio": "Command (stdio)",
-      "transportHttp": "URL (http)",
-      "command": "Command",
-      "commandPlaceholder": "e.g. npx",
-      "args": "Arguments",
-      "argsPlaceholder": "One argument per line",
-      "env": "Environment",
-      "envPlaceholder": "KEY=value, one per line",
-      "envHint": "Values are never shown once saved. Leave a KEY= line as-is to keep it, or delete the line to remove that key.",
-      "envValuesHidden": "Values are never sent back to the browser once saved.",
-      "noEnv": "No environment variables configured.",
-      "url": "URL",
-      "timeout": "Timeout (seconds)",
-      "enabled": "Enabled",
-      "disabled": "Disabled",
-      "checkConnection": "Check connection",
-      "checking": "Checking…",
-      "lastCheck": "Last connection check",
-      "neverChecked": "Never checked",
-      "connectionOk": "Connected",
-      "connectionFailed": "Failed",
-      "validationOk": "Configuration is valid.",
-      "remove": "Remove",
-      "confirmDelete": "Remove MCP server \"{name}\"? This cannot be undone.",
-      "createTitle": "New MCP Server",
-      "createName": "Server name",
-      "createNamePlaceholder": "my-server",
-      "creating": "Creating…",
-      "create": "Create",
-      "createError": "Could not create this server."
-    },
-    "filterHooks": "Hooks",
-    "hooks": {
-      "title": "Hooks",
-      "description": "Named, reusable hooks defined once here, then assembled per agent: each agent binds hooks from this library to events (before a tool call, on prompt submit, after a response). The same assembly runs on any provider CLI.",
-      "libraryTitle": "Hook library",
-      "newHook": "New hook",
-      "emptyLibrary": "No hooks defined yet. Create one to make it assemblable by every agent.",
-      "emptyLibraryHint": "Define hooks in the library first — attachments bind library hooks to events.",
-      "operatorTitle": "Operator assembly",
-      "operatorDescription": "Hooks the Studio Operator runs. The Operator inherits no user or project settings, so hooks attached here are the only ones its turns load.",
-      "enabled": "Enabled",
-      "save": "Save",
-      "saving": "Saving…",
-      "savedNotice": "Saved — applies from the next turn.",
-      "cancel": "Cancel",
-      "delete": "Delete",
-      "fieldName": "Name",
-      "fieldDescription": "Description",
-      "fieldCommand": "Command",
-      "fieldTimeout": "Timeout (seconds)",
-      "nameRequired": "A hook needs a name.",
-      "timeoutInvalid": "Timeout must be a number.",
-      "noAttachments": "No hooks attached.",
-      "attachmentHook": "Hook",
-      "attachmentOn": "on",
-      "attachmentEvent": "Event",
-      "attachmentMatcher": "Matcher",
-      "matcherPlaceholder": "matcher (optional)",
-      "removeAttachment": "Remove attachment",
-      "addAttachment": "Attach hook",
-      "agentSectionTitle": "Hooks"
-    }
+    "detailAria": "öğe ayrıntısı"
   },
   "history": {
     "title": "geçmiş",
@@ -469,7 +251,6 @@
       "model": "model",
       "effort": "efor",
       "project": "proje",
-      "id": "ID",
       "started": "başladı",
       "duration": "süre",
       "plays": "Play",
@@ -494,7 +275,6 @@
       "statTokensIn": "girdi tokenları",
       "statTokensOut": "çıktı tokenları",
       "statTopic": "konu",
-      "statPlay": "Play",
       "statPlaybook": "iş akışı",
       "waitingMessages": "mesajlar bekleniyor…",
       "noMessages": "kayıtlı mesaj yok",
@@ -543,34 +323,8 @@
       "collapseGraph": "Yürütme grafiğini daralt",
       "closeExpandedGraph": "Kapat",
       "nodeNoBranch": "“{node}” için dal bulunamadı — bu adım henüz başlamadı.",
-      "viewGraph": "Graph",
-      "viewList": "List",
-      "viewToggleLabel": "Graph or list view",
-      "selectedNode": "Selected: {node}",
       "controls": {
-        "pause": "Pause",
-        "pausePhasePausing": "Pausing…",
-        "pausePhasePaused": "Paused",
-        "resume": "Resume gate",
-        "steer": "Steer",
-        "steerSend": "Send",
-        "steerPlaceholder": "Message to steer the run…",
-        "confirmYes": "Confirm",
-        "confirmCancel": "Cancel",
-        "proposeFailed": "Could not propose the command.",
-        "confirmFailed": "Could not confirm the command.",
-        "confirm": {
-          "pause": "Confirm pause?",
-          "resume": "Confirm resume?",
-          "message": "Confirm sending this message?"
-        },
         "reason": {
-          "run-terminal": "This run has ended.",
-          "agent-no-pause-seam": "An agent run has no pause seam inside a single turn — steer instead.",
-          "no-live-consumer": "This run is a mirrored or imported session, so no runner would deliver a control.",
-          "already-pause-requested": "A pause has already been requested.",
-          "not-paused": "The run is not paused.",
-          "still-pausing": "Still finishing in-flight operations.",
           "no-executable-path": "Bunu gerçekleştirecek bir komut henüz yok.",
           "no-project-scope": "Bu çalışmanın bir projesi yok, bu nedenle hiçbir denetim yetkilendirilemez."
         }
@@ -590,10 +344,6 @@
       "data": "Veri"
     },
     "health": {
-      "stateDb": "State DB",
-      "stateDbSuffix": "state DB",
-      "wal": "WAL",
-      "walSuffix": "WAL",
       "phantoms": "phantom oturumlar",
       "phantomsNone": "algılanmadı",
       "manageLink": "bakımda yönet →",
@@ -603,8 +353,6 @@
       "manageBelow": "aşağıda yönet"
     },
     "maintenance": {
-      "vacuum": "Vacuum",
-      "checkpoint": "Checkpoint",
       "prune": "phantom’ları temizle",
       "running": "çalışıyor…",
       "done": "tamam",
@@ -648,7 +396,6 @@
       "backendBase": "backend URL",
       "version": "sürüm",
       "language": "dil",
-      "apiBase": "API base",
       "studioVersion": "Studio sürümü",
       "switchToLight": "açık temaya geç",
       "switchToDark": "koyu temaya geç",
@@ -720,7 +467,6 @@
     "cal": {
       "today": "bugün",
       "next": "sonraki",
-      "runCount": "×{count}",
       "more": "{count, plural, one {+# daha} other {+# daha}}",
       "noItems": "bu günde hiçbir şey yok.",
       "prevPeriod": "önceki",
@@ -744,13 +490,9 @@
       "description": "açıklama",
       "descriptionPlaceholder": "isteğe bağlı açıklama",
       "triggerType": "tetikleyici türü",
-      "triggerCron": "Cron",
-      "triggerInterval": "Interval",
-      "triggerGithub": "GitHub Poll",
       "cronExpr": "cron ifadesi",
       "cronHint": "standart 5 alanlı cron (min hr dom mon dow)",
       "intervalSec": "interval (saniye)",
-      "githubRepo": "GitHub repo",
       "githubEvent": "olay filtresi",
       "githubEventPrMerged": "PR birleştirildi",
       "githubEventPrOpened": "PR açıldı",
@@ -764,7 +506,6 @@
       "kindAgent": "ajan",
       "kindFlow": "akış",
       "kindFanout": "fanout",
-      "kindPlay": "Play",
       "model": "model",
       "modelHint": "zamanlanmış eylemler CLI üzerinden çalışır — claude_code/, codex/, gemini-cli/ veya pi/ modeli kullan. API sağlayıcı dizeleri tetiklenme anında başarısız olur.",
       "agentName": "ajan adı",
@@ -796,9 +537,6 @@
       "descriptionPlaceholder": "isteğe bağlı açıklama…",
       "sectionTrigger": "tetikleyici",
       "triggerType": "tetikleyici türü",
-      "triggerCron": "Cron",
-      "triggerInterval": "Interval",
-      "triggerGithub": "GitHub poll",
       "cronExpr": "cron ifadesi",
       "cronHint": "standart 5 alanlı cron (dakika saat gün ay haftanın günü)",
       "intervalSec": "interval (saniye)",
@@ -816,7 +554,6 @@
       "kindAgent": "ajan",
       "kindFlow": "akış",
       "kindFanout": "fanout",
-      "kindPlay": "Play",
       "model": "model",
       "modelHint": "CLI motor model string’i, örn. claude_code/sonnet",
       "agentName": "ajan adı",
@@ -863,7 +600,6 @@
       "colNextFire": "sonraki çalışma",
       "colActions": "eylemler",
       "neverRun": "hiç çalışmadı",
-      "notScheduled": "—",
       "editAction": "düzenle"
     },
     "trigger": {
@@ -935,7 +671,6 @@
       "back": "geri",
       "loading": "oturum yükleniyor…",
       "loadError": "oturum yüklenemedi.",
-      "id": "ID",
       "branches": "dallar",
       "model": "model",
       "provider": "sağlayıcı",
@@ -959,22 +694,6 @@
       "empty": "bu filtreyle eşleşen geçmiş oturum yok.",
       "loadMore": "daha fazla yükle",
       "loadingMore": "yükleniyor…"
-    },
-    "filters": {
-      "searchPlaceholder": "Search sessions…",
-      "searchAria": "Search sessions by name or agent",
-      "allProjects": "All projects",
-      "noProject": "No project",
-      "projectAria": "Filter by project",
-      "projectSearchPlaceholder": "Search projects…",
-      "projectSearchAria": "Search projects",
-      "groupRecent": "Recent",
-      "groupAll": "All projects",
-      "noMatches": "No projects match your search",
-      "loadError": "Failed to load projects",
-      "retry": "Retry",
-      "dismiss": "Dismiss",
-      "clear": "Clear filters"
     }
   },
   "mission": {
@@ -982,9 +701,11 @@
       "title": "görev kontrol merkezi",
       "subtitle": "canlı sistem durumu — dikkat, aktif çalıştırmalar, son geçmiş",
       "ariaLabel": "görev kontrol merkezi",
-      "summary": "{running} çalışıyor · {attention} dikkat gerektiriyor"
+      "summary": "{running} çalışıyor · {attention} dikkat gerektiriyor",
+      "summaryRunningOnly": "{running} çalışıyor"
     },
     "attention": {
+      "incomplete": "İlgilenilmesi gereken öğelerin verileri eksik.",
       "title": "dikkat gerekiyor",
       "viewAll": "tümünü gör →",
       "open": "aç →",
@@ -993,7 +714,8 @@
         "failed": "altyapı hatası",
         "stale": "hareketsiz · etkinlik yok",
         "stuck": "takıldı · ilerleme yok",
-        "gated": "onay bekliyor"
+        "gated": "onay bekliyor",
+        "unavailable": "Kullanılamıyor"
       },
       "more": "{count, plural, one {+# daha — tümünü gör →} other {+# daha — tümünü gör →}}",
       "digestLatest": "en son: {name} · {age} önce",
@@ -1065,10 +787,6 @@
     "pulse": {
       "title": "nabız",
       "windowLabel": "etkinlik penceresi",
-      "window": {
-        "24h": "24h",
-        "7d": "7d"
-      },
       "loading": "etkinlik yükleniyor…",
       "error": "etkinlik kullanılamıyor · {message}",
       "unreachable": "API erişilemiyor",
@@ -1205,7 +923,6 @@
     "paletteLabel": "düğüm paleti",
     "createTitle": "yeni iş akışı",
     "createName": "ad",
-    "createNamePlaceholder": "my-workflow",
     "createDescription": "açıklama",
     "createDescriptionPlaceholder": "bu iş akışı ne yapar?",
     "create": "oluştur",
@@ -1217,16 +934,13 @@
     "engineModel": "model geçersiz kılma",
     "engineModelPlaceholder": "motor varsayılanını kullanmak için boş bırak",
     "gateCondition": "koşul",
-    "gateConditionPlaceholder": "verdict == \"APPROVE\"",
     "gateConditionHint": "ikinci giden bağlantı else dalıdır.",
     "chatPrompt": "prompt",
     "chatPromptPlaceholder": "bu chat adımı için yönerge…",
     "outgoingEdges": "giden bağlantılar",
     "edgeCondition": "koşul",
-    "edgeConditionPlaceholder": "output == \"ok\"",
     "edgeConditionHint": "kaydedildiğinde veya çalıştırıldığında doğrulanır.",
     "edgeConditionWarning": "geçerli bir ifade olmayabilir, kaydedilirken tekrar denetlenir.",
-    "edgeConditionTarget": "→ {target}",
     "edgeConditionInputUnsupported": "bir giriş (input) düğümünden çıkan kenarlarda koşul desteklenmez — ara bir düğüm üzerinden yönlendirin.",
     "noOutgoingEdges": "giden bağlantı yok",
     "kinds": {
@@ -1237,7 +951,6 @@
       "engine": "motor",
       "gate": "karar"
     },
-    "yamlPaneTitle": "YAML",
     "yamlApply": "uygula",
     "yamlDiscard": "vazgeç",
     "yamlMoreErrors": "{count, plural, one {+# daha} other {+# daha}}",
@@ -1250,26 +963,11 @@
     "rackEmpty": "henüz iş akışı yok."
   },
   "daemon": {
-    "unreachable": {
-      "title": "Studio needs a local lionagi daemon",
-      "body": "Studio couldn't reach a daemon at {base}. Default port is 8765; your data stays on your machine.",
-      "install": "pip install \"lionagi[studio]\"",
-      "run": "li studio"
-    },
-    "wrongApp": {
-      "title": "Another program is using this port",
-      "body": "Something answered at {base}, but it isn't a lionagi daemon.",
-      "fix": "Stop that program, or point the daemon at a different port:",
-      "command": "li studio --port 8766"
-    },
     "accessRequired": {
       "title": "Bu daemon bir erişim belirteci gerektiriyor",
       "body": "{base} adresinde bir lionagi daemon'u yanıt verdi ancak bu sayfayı reddetti. Bir daemon, başka bir kaynaktaki sayfayı yalnızca erişim belirteciyle kabul eder; li studio komutu bu sayfayı açarken ona bir belirteç verir.",
-      "fix": "Studio'yu erişimle açmak için bunu daemon'un çalıştığı yerde çalıştırın:",
-      "command": "li studio"
-    },
-    "retry": "Retry",
-    "dismiss": "Dismiss"
+      "fix": "Studio'yu erişimle açmak için bunu daemon'un çalıştığı yerde çalıştırın:"
+    }
   },
   "teams": {
     "title": "Takımlar",

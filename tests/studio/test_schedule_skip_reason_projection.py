@@ -20,6 +20,10 @@ from lionhub.serve.cli import machine_schedule
 from lionhub.serve.cli import schedule as schedule_cli
 from lionhub.serve.daemon.services import run_view, schedules
 from lionhub.state.db import StateDB
+from tests import _state_path_fixtures
+
+isolated_db = _state_path_fixtures.temp_db_path
+
 
 _CAPACITY_REASON = "schedule.deferred.capacity"
 _CAPACITY_SUMMARY = (
@@ -42,13 +46,6 @@ _SKIP_REASONS = (
         "configured spend budget is exhausted.",
     ),
 )
-
-
-@pytest.fixture
-def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", path)
-    return path
 
 
 async def _seed_skipped_run(reason_code: str, reason_summary: str) -> None:

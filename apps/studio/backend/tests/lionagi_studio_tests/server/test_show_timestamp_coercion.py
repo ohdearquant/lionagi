@@ -5,8 +5,6 @@
 from __future__ import annotations
 
 import json
-import time
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -14,22 +12,10 @@ import pytest
 from lionagi_studio.services import shows as shows_mod
 from lionhub.state import db as db_mod
 from lionhub.state.db import StateDB
+from tests._environment_fixtures import non_utc_local_timezone as non_utc_local_timezone
 
 UTC_EPOCH = 1704067200.0
 FIELDS = ("started_at", "ended_at", "merged_at")
-
-
-@pytest.fixture()
-def non_utc_local_timezone(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    if not hasattr(time, "tzset"):
-        pytest.skip("The non-UTC local-time regression requires tzset")
-    try:
-        with monkeypatch.context() as patch:
-            patch.setenv("TZ", "Etc/GMT+7")
-            time.tzset()
-            yield
-    finally:
-        time.tzset()
 
 
 async def _import_play(

@@ -52,363 +52,187 @@ class Moved(NamedTuple):
     removed_in: str
 
 
+def _moves(deprecated_in: str, removed_in: str, *paths: tuple[str, str]) -> tuple[Moved, ...]:
+    return tuple(Moved(old, new, deprecated_in, removed_in) for old, new in paths)
+
+
 MOVED: tuple[Moved, ...] = (
-    Moved("lionagi.orchestration", "lionhub.orchestration", "0.37.0", "2.0.0"),
-    Moved("lionagi.engines", "lionhub.orchestration.engines", "0.37.0", "2.0.0"),
-    Moved("lionagi.dispatch", "lionhub.orchestration.dispatch", "0.37.0", "2.0.0"),
-    Moved("lionagi.work", "lionhub.orchestration.work", "0.37.0", "2.0.0"),
-    Moved("lionagi.mcp", "lionhub.serve.mcp", "0.37.0", "2.0.0"),
-    Moved("lionagi.providers", "lionhub.providers", "0.37.0", "2.0.0"),
-    Moved("lionagi.lndl", "lionhub.lndl", "0.37.0", "2.0.0"),
-    Moved("lionagi.tools", "lionhub.tools", "0.38.0", "2.0.0"),
-    Moved("lionagi.agent", "lionhub.agent", "0.38.0", "2.0.0"),
-    Moved("lionagi.casts", "lionhub.agent.casts", "0.38.0", "2.0.0"),
-    Moved("lionagi.hooks.external", "lionhub.hooks.external", "0.38.0", "2.0.0"),
-    Moved("lionagi.operations.lndl_middle", "lionhub.lndl.middle", "0.37.0", "2.0.0"),
-    Moved("lionagi.providers._provider_errors", "lionagi._provider_errors", "0.37.0", "2.0.0"),
-    Moved(
-        "lionagi.providers._secret_resolution",
-        "lionagi.service.accounts._secret_resolution",
+    *_moves(
         "0.37.0",
         "2.0.0",
+        ("lionagi.orchestration", "lionhub.orchestration"),
+        ("lionagi.engines", "lionhub.orchestration.engines"),
+        ("lionagi.dispatch", "lionhub.orchestration.dispatch"),
+        ("lionagi.work", "lionhub.orchestration.work"),
+        ("lionagi.mcp", "lionhub.serve.mcp"),
+        ("lionagi.providers", "lionhub.providers"),
+        ("lionagi.lndl", "lionhub.lndl"),
     ),
-    Moved(
-        "lionagi.providers._subagent_admission",
-        "lionhub.providers._subagent_admission",
+    *_moves(
+        "0.38.0",
+        "2.0.0",
+        ("lionagi.tools", "lionhub.tools"),
+        ("lionagi.agent", "lionhub.agent"),
+        ("lionagi.casts", "lionhub.agent.casts"),
+        ("lionagi.hooks.external", "lionhub.hooks.external"),
+    ),
+    *_moves(
         "0.37.0",
         "2.0.0",
+        ("lionagi.operations.lndl_middle", "lionhub.lndl.middle"),
+        ("lionagi.providers._provider_errors", "lionagi._provider_errors"),
+        ("lionagi.providers._secret_resolution", "lionagi.service.accounts._secret_resolution"),
+        ("lionagi.providers._subagent_admission", "lionhub.providers._subagent_admission"),
+        ("lionagi.providers.openai._chat_schemas", "lionagi.service.connections._chat_schemas"),
     ),
-    Moved(
-        "lionagi.providers.openai._chat_schemas",
-        "lionagi.service.connections._chat_schemas",
-        "0.37.0",
-        "2.0.0",
-    ),
-    Moved("lionagi.cli", "lionhub.serve.cli", "0.38.0", "2.0.0"),
-    Moved("lionagi.cli._argtypes", "lionhub.orchestration.arguments", "0.38.0", "2.0.0"),
-    Moved("lionagi.cli._code_identity", "lionhub.serve.diagnostics", "0.38.0", "2.0.0"),
-    Moved("lionagi.cli._logging", "lionhub.orchestration.console", "0.38.0", "2.0.0"),
-    Moved("lionagi.cli._mirror_settings", "lionhub.serve.mirror_settings", "0.38.0", "2.0.0"),
-    Moved("lionagi.cli._project", "lionhub.orchestration.project", "0.38.0", "2.0.0"),
-    Moved("lionagi.cli._mcp_resolve", "lionhub.orchestration.mcp_config", "0.38.0", "2.0.0"),
-    Moved("lionagi.cli._team_service", "lionhub.orchestration.team", "0.38.0", "2.0.0"),
-    Moved(
-        "lionagi.cli._engine_definitions",
-        "lionhub.orchestration.engine_definitions",
+    *_moves(
         "0.38.0",
         "2.0.0",
+        ("lionagi.cli", "lionhub.serve.cli"),
+        ("lionagi.cli._argtypes", "lionhub.orchestration.arguments"),
+        ("lionagi.cli._code_identity", "lionhub.serve.diagnostics"),
+        ("lionagi.cli._logging", "lionhub.orchestration.console"),
+        ("lionagi.cli._mirror_settings", "lionhub.serve.mirror_settings"),
+        ("lionagi.cli._project", "lionhub.orchestration.project"),
+        ("lionagi.cli._mcp_resolve", "lionhub.orchestration.mcp_config"),
+        ("lionagi.cli._team_service", "lionhub.orchestration.team"),
+        ("lionagi.cli._engine_definitions", "lionhub.orchestration.engine_definitions"),
+        ("lionagi.cli._util", "lionhub.orchestration.job"),
+        ("lionagi.cli._inspection", "lionhub.orchestration.inspection"),
+        ("lionagi.cli._providers", "lionhub.orchestration.spawn"),
+        ("lionagi.cli._orchestrate_parsing", "lionhub.orchestration.flow.parsing"),
+        ("lionagi.cli._schedule_parsing", "lionhub.orchestration.schedule.parsing"),
+        ("lionagi.cli._mirror_service", "lionhub.serve.mirror"),
+        ("lionagi.cli._runs", "lionhub.orchestration.runs"),
+        ("lionagi.cli._kill_service", "lionhub.orchestration.kill"),
+        ("lionagi.cli.orchestrate._checkpoint", "lionhub.orchestration.flow.checkpoint"),
     ),
-    Moved("lionagi.cli._util", "lionhub.orchestration.job", "0.38.0", "2.0.0"),
-    Moved("lionagi.cli._inspection", "lionhub.orchestration.inspection", "0.38.0", "2.0.0"),
-    Moved("lionagi.cli._providers", "lionhub.orchestration.spawn", "0.38.0", "2.0.0"),
-    Moved(
-        "lionagi.cli._orchestrate_parsing", "lionhub.orchestration.flow.parsing", "0.38.0", "2.0.0"
-    ),
-    Moved(
-        "lionagi.cli._schedule_parsing", "lionhub.orchestration.schedule.parsing", "0.38.0", "2.0.0"
-    ),
-    Moved("lionagi.cli._mirror_service", "lionhub.serve.mirror", "0.38.0", "2.0.0"),
-    Moved("lionagi.cli._runs", "lionhub.orchestration.runs", "0.38.0", "2.0.0"),
-    Moved("lionagi.cli._kill_service", "lionhub.orchestration.kill", "0.38.0", "2.0.0"),
-    Moved(
-        "lionagi.cli.orchestrate._checkpoint",
-        "lionhub.orchestration.flow.checkpoint",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved("lionagi._flow_spec", "lionhub.orchestration.flow.spec", "1.0.0", "2.0.0"),
-    Moved(
-        "lionagi._checkpoint_version",
-        "lionhub.orchestration.flow.checkpoint_version",
+    *_moves(
         "1.0.0",
         "2.0.0",
+        ("lionagi._flow_spec", "lionhub.orchestration.flow.spec"),
+        ("lionagi._checkpoint_version", "lionhub.orchestration.flow.checkpoint_version"),
+        ("lionagi._checkpoint_v3_codec", "lionhub.orchestration.flow.checkpoint_codec"),
+        ("lionagi._command_env", "lionhub.tools.command_env"),
+        ("lionagi._command_env_metadata", "lionhub.tools.command_env_metadata"),
+        ("lionagi._spec_limits", "lionhub.orchestration.spec_limits"),
+        ("lionagi.ln._paths", "lionhub.tools._paths"),
+        ("lionagi.service._subagent_admission", "lionhub.providers._subagent_admission"),
+        # The Studio application. Daemon-owned modules that once lived under lionagi.studio keep
+        # their own, longer rows, which win over this one. lionagi.studio and
+        # lionagi.studio.services stay in core as empty packages, and lionagi.studio.operator as
+        # one that only forwards three names, so those modules' old names import without the
+        # application installed; the finder steps aside for all three.
+        ("lionagi.studio", "lionagi_studio"),
     ),
-    Moved(
-        "lionagi._checkpoint_v3_codec",
-        "lionhub.orchestration.flow.checkpoint_codec",
+    *_moves(
+        "0.38.0",
+        "2.0.0",
+        (
+            "lionagi.studio.services._schedule_validation",
+            "lionhub.orchestration.schedule.validation",
+        ),
+        (
+            "lionagi.studio.services.schedule_action_validation",
+            "lionhub.orchestration.schedule.action_validation",
+        ),
+        ("lionagi.studio.services.schedule_timing", "lionhub.orchestration.schedule.timing"),
+        ("lionagi.studio._timezone_rules", "lionhub.orchestration.schedule._timezone_rules"),
+        (
+            "lionagi.studio.services.schedule_execution_root",
+            "lionhub.orchestration.schedule.execution_root",
+        ),
+        (
+            "lionagi.studio.services.schedule_declaration",
+            "lionhub.orchestration.schedule.declaration",
+        ),
+        ("lionagi.studio.services.schedule_export", "lionhub.orchestration.schedule.export"),
+        ("lionagi.studio.services.project_lookup", "lionhub.orchestration.project_store"),
+        ("lionagi.studio.scheduler", "lionhub.orchestration.scheduler"),
+        (
+            "lionagi.studio.services.scheduler_state",
+            "lionhub.orchestration.scheduler.scheduler_state",
+        ),
+        (
+            "lionagi.studio.services.db_maintenance",
+            "lionhub.orchestration.scheduler.db_maintenance",
+        ),
+        (
+            "lionagi.studio.services.retention_archive",
+            "lionhub.orchestration.scheduler.retention_archive",
+        ),
+        ("lionagi.studio.services.lifecycle", "lionhub.orchestration.scheduler.lifecycle"),
+        (
+            "lionagi.studio.services.terminal_reconciliation",
+            "lionhub.orchestration.scheduler.terminal_reconciliation",
+        ),
+        ("lionagi.studio.services._db", "lionhub.orchestration.state_store"),
+        ("lionagi.integrations", "lionhub.integrations"),
+        ("lionagi.studio._host", "lionhub.serve.daemon._host"),
+        ("lionagi.studio._traceback_dump", "lionhub.serve.daemon._traceback_dump"),
+        ("lionagi.studio.daemon_log", "lionhub.serve.daemon.daemon_log"),
+        ("lionagi.studio.reconnect", "lionhub.serve.daemon.reconnect"),
+        ("lionagi.studio.services._io", "lionhub.serve.daemon.services._io"),
+        ("lionagi.studio.services._path_safety", "lionhub.serve.daemon.services._path_safety"),
+        ("lionagi.studio.services._sse", "lionhub.serve.daemon.services._sse"),
+        (
+            "lionagi.studio.services.artifact_verification",
+            "lionhub.serve.daemon.services.artifact_verification",
+        ),
+        ("lionagi.studio.services.signals", "lionhub.serve.daemon.services.signals"),
+        ("lionagi.studio.services.run_view", "lionhub.serve.daemon.services.run_view"),
+        (
+            "lionagi.studio.services.task_applications",
+            "lionhub.serve.daemon.services.task_applications",
+        ),
+        ("lionagi.studio.operator.redact", "lionhub.serve.daemon.services.redact"),
+        ("lionagi.studio.launch_access", "lionhub.serve.daemon.launch_access"),
+        ("lionagi.studio.services.runs", "lionhub.serve.daemon.services.runs"),
+        ("lionagi.studio.services.run_resume", "lionhub.serve.daemon.services.run_resume"),
+        (
+            "lionagi.studio.services.run_resume_worker",
+            "lionhub.serve.daemon.services.run_resume_worker",
+        ),
+        ("lionagi.studio.services.engine_runs", "lionhub.serve.daemon.services.engine_runs"),
+        ("lionagi.studio.services.invocations", "lionhub.serve.daemon.services.invocations"),
+        ("lionagi.studio.services.launches", "lionhub.serve.daemon.services.launches"),
+        ("lionagi.studio.services.identity", "lionhub.serve.daemon.services.identity"),
+        ("lionagi.studio.services.pairing", "lionhub.serve.daemon.services.pairing"),
+        ("lionagi.studio.services.sessions", "lionhub.serve.daemon.services.sessions"),
+        ("lionagi.studio.services.admin", "lionhub.serve.daemon.services.admin"),
+        ("lionagi.studio.services.schedules", "lionhub.serve.daemon.services.schedules"),
+        ("lionagi.studio.services._session_tail", "lionhub.serve.daemon.services._session_tail"),
+    ),
+    *_moves(
         "1.0.0",
         "2.0.0",
+        ("lionagi.state", "lionhub.state"),
+        ("lionagi._log_channels", "lionhub.state.log_channels"),
+        ("lionagi._cli_worker_context", "lionhub.state.cli_worker_context"),
+        ("lionagi.hooks._message_retry", "lionhub.state.message_retry"),
+        ("lionagi.hooks._persistence_handlers", "lionhub.orchestration.run_persistence"),
+        # The Anthropic account engine. Its seam (types, routing scope, request guard and usage
+        # shape) stays in lionagi.service.accounts.
+        (
+            "lionagi.service.accounts._credentials",
+            "lionhub.providers.anthropic.accounts._credentials",
+        ),
+        ("lionagi.service.accounts._ledger", "lionhub.providers.anthropic.accounts._ledger"),
+        ("lionagi.service.accounts._pricing", "lionhub.providers.anthropic.accounts._pricing"),
+        ("lionagi.service.accounts._router", "lionhub.providers.anthropic.accounts._router"),
+        # The CLI providers' tables and parse_model_spec. The effort vocabulary and the model-name
+        # suffix grammar stay in lionagi.service.providers, which forwards the moved names.
+        ("lionagi.service._model_spec", "lionhub.providers.model_spec"),
+        # The YAML frontmatter parser for agent, skill and plugin definition files.
+        ("lionagi.libs.frontmatter", "lionhub.orchestration.frontmatter"),
+        # The CLI command declaration types and the registration marker the catalog reads.
+        ("lionagi._auto", "lionhub.serve.cli.registration"),
     ),
-    Moved("lionagi._command_env", "lionhub.tools.command_env", "1.0.0", "2.0.0"),
-    Moved("lionagi._command_env_metadata", "lionhub.tools.command_env_metadata", "1.0.0", "2.0.0"),
-    Moved("lionagi._spec_limits", "lionhub.orchestration.spec_limits", "1.0.0", "2.0.0"),
-    Moved("lionagi.ln._paths", "lionhub.tools._paths", "1.0.0", "2.0.0"),
-    Moved(
-        "lionagi.service._subagent_admission",
-        "lionhub.providers._subagent_admission",
-        "1.0.0",
-        "2.0.0",
-    ),
-    # The Studio application. Daemon-owned modules that once lived under lionagi.studio keep
-    # their own, longer rows, which win over this one. lionagi.studio and
-    # lionagi.studio.services stay in core as empty packages, and lionagi.studio.operator as
-    # one that only forwards three names, so those modules' old names import without the
-    # application installed; the finder steps aside for all three.
-    Moved("lionagi.studio", "lionagi_studio", "1.0.0", "2.0.0"),
-    Moved(
-        "lionagi.studio.services._schedule_validation",
-        "lionhub.orchestration.schedule.validation",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.schedule_action_validation",
-        "lionhub.orchestration.schedule.action_validation",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.schedule_timing",
-        "lionhub.orchestration.schedule.timing",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio._timezone_rules",
-        "lionhub.orchestration.schedule._timezone_rules",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.schedule_execution_root",
-        "lionhub.orchestration.schedule.execution_root",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.schedule_declaration",
-        "lionhub.orchestration.schedule.declaration",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.schedule_export",
-        "lionhub.orchestration.schedule.export",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.project_lookup",
-        "lionhub.orchestration.project_store",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved("lionagi.studio.scheduler", "lionhub.orchestration.scheduler", "0.38.0", "2.0.0"),
-    Moved(
-        "lionagi.studio.services.scheduler_state",
-        "lionhub.orchestration.scheduler.scheduler_state",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.db_maintenance",
-        "lionhub.orchestration.scheduler.db_maintenance",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.retention_archive",
-        "lionhub.orchestration.scheduler.retention_archive",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.lifecycle",
-        "lionhub.orchestration.scheduler.lifecycle",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.terminal_reconciliation",
-        "lionhub.orchestration.scheduler.terminal_reconciliation",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved("lionagi.studio.services._db", "lionhub.orchestration.state_store", "0.38.0", "2.0.0"),
-    Moved("lionagi.integrations", "lionhub.integrations", "0.38.0", "2.0.0"),
-    Moved(
-        "lionagi.studio._host",
-        "lionhub.serve.daemon._host",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio._traceback_dump",
-        "lionhub.serve.daemon._traceback_dump",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.daemon_log",
-        "lionhub.serve.daemon.daemon_log",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.reconnect",
-        "lionhub.serve.daemon.reconnect",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services._io",
-        "lionhub.serve.daemon.services._io",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services._path_safety",
-        "lionhub.serve.daemon.services._path_safety",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services._sse",
-        "lionhub.serve.daemon.services._sse",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.artifact_verification",
-        "lionhub.serve.daemon.services.artifact_verification",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.signals",
-        "lionhub.serve.daemon.services.signals",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.run_view",
-        "lionhub.serve.daemon.services.run_view",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.task_applications",
-        "lionhub.serve.daemon.services.task_applications",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.operator.redact", "lionhub.serve.daemon.services.redact", "0.38.0", "2.0.0"
-    ),
-    Moved("lionagi.studio.launch_access", "lionhub.serve.daemon.launch_access", "0.38.0", "2.0.0"),
-    Moved("lionagi.studio.services.runs", "lionhub.serve.daemon.services.runs", "0.38.0", "2.0.0"),
-    Moved(
-        "lionagi.studio.services.run_resume",
-        "lionhub.serve.daemon.services.run_resume",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.run_resume_worker",
-        "lionhub.serve.daemon.services.run_resume_worker",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.engine_runs",
-        "lionhub.serve.daemon.services.engine_runs",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.invocations",
-        "lionhub.serve.daemon.services.invocations",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.launches",
-        "lionhub.serve.daemon.services.launches",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.identity",
-        "lionhub.serve.daemon.services.identity",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.pairing",
-        "lionhub.serve.daemon.services.pairing",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.sessions",
-        "lionhub.serve.daemon.services.sessions",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services.admin", "lionhub.serve.daemon.services.admin", "0.38.0", "2.0.0"
-    ),
-    Moved(
-        "lionagi.studio.services.schedules",
-        "lionhub.serve.daemon.services.schedules",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.studio.services._session_tail",
-        "lionhub.serve.daemon.services._session_tail",
-        "0.38.0",
-        "2.0.0",
-    ),
-    Moved("lionagi.state", "lionhub.state", "1.0.0", "2.0.0"),
-    Moved("lionagi._log_channels", "lionhub.state.log_channels", "1.0.0", "2.0.0"),
-    Moved("lionagi._cli_worker_context", "lionhub.state.cli_worker_context", "1.0.0", "2.0.0"),
-    Moved("lionagi.hooks._message_retry", "lionhub.state.message_retry", "1.0.0", "2.0.0"),
-    Moved(
-        "lionagi.hooks._persistence_handlers",
-        "lionhub.orchestration.run_persistence",
-        "1.0.0",
-        "2.0.0",
-    ),
-    # The Anthropic account engine. Its seam (types, routing scope, request guard and usage
-    # shape) stays in lionagi.service.accounts.
-    Moved(
-        "lionagi.service.accounts._credentials",
-        "lionhub.providers.anthropic.accounts._credentials",
-        "1.0.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.service.accounts._ledger",
-        "lionhub.providers.anthropic.accounts._ledger",
-        "1.0.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.service.accounts._pricing",
-        "lionhub.providers.anthropic.accounts._pricing",
-        "1.0.0",
-        "2.0.0",
-    ),
-    Moved(
-        "lionagi.service.accounts._router",
-        "lionhub.providers.anthropic.accounts._router",
-        "1.0.0",
-        "2.0.0",
-    ),
-    # The CLI providers' tables and parse_model_spec. The effort vocabulary and the model-name
-    # suffix grammar stay in lionagi.service.providers, which forwards the moved names.
-    Moved("lionagi.service._model_spec", "lionhub.providers.model_spec", "1.0.0", "2.0.0"),
-    # The YAML frontmatter parser for agent, skill and plugin definition files.
-    Moved("lionagi.libs.frontmatter", "lionhub.orchestration.frontmatter", "1.0.0", "2.0.0"),
-    # The CLI command declaration types and the registration marker the catalog reads.
-    Moved("lionagi._auto", "lionhub.serve.cli.registration", "1.0.0", "2.0.0"),
-    # The async PostgreSQL Node adapter, registered by the core on first use of its key.
-    Moved(
-        "lionagi.adapters.async_postgres_adapter",
-        "lionhub.integrations.postgres_adapter",
+    *_moves(
         "1.1.0",
         "2.0.0",
+        # The async PostgreSQL Node adapter, registered by the core on first use of its key.
+        ("lionagi.adapters.async_postgres_adapter", "lionhub.integrations.postgres_adapter"),
     ),
 )
 

@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from lionhub.serve.daemon.daemon_log import SCHEDULER_LOGGER
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 from .test_leg_host_lifespan import _quiet_lifespan, _serve_once
 
@@ -78,13 +79,6 @@ async def test_a_hold_value_that_is_neither_on_nor_off_stops_the_start(
         await _serve_once(app)
 
     assert started == []
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
 
 
 async def _row(schedule_id: str) -> dict:

@@ -253,6 +253,7 @@ def _project_original(
 class _ProjectionSession:
     def __init__(self, branch: Any, max_chars: int, *, authority=None):
         self.max_chars = max_chars
+        self._borrows_sources = authority is not None
         if authority is None:
             self._pile = branch.msgs.messages
             self._positions = {str(uid): i for i, uid in enumerate(branch.msgs.progression)}

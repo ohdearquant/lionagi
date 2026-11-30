@@ -47,6 +47,7 @@ function AttentionPage() {
   );
 
   const isInitialLoad = board.dataState === "loading";
+  const incomplete = board.unacknowledgedAttentionCount === null;
 
   return (
     <div className="flex h-full w-full flex-col">
@@ -101,6 +102,12 @@ function AttentionPage() {
           ))}
         </div>
 
+        {!isInitialLoad && incomplete && (
+          <p role="status" className="text-sm text-content-muted">
+            {t("attention.incomplete")}
+          </p>
+        )}
+
         {isInitialLoad ? (
           <div className="space-y-2">
             {Array.from({ length: 4 }, (_, i) => (
@@ -108,15 +115,17 @@ function AttentionPage() {
             ))}
           </div>
         ) : items.length === 0 ? (
-          <EmptyState
-            glyph="✓"
-            title={t(
-              `attention.page.empty${filter.charAt(0).toUpperCase()}${filter.slice(1)}` as Parameters<
-                typeof t
-              >[0],
-            )}
-            className="pb-16"
-          />
+          !incomplete && (
+            <EmptyState
+              glyph="✓"
+              title={t(
+                `attention.page.empty${filter.charAt(0).toUpperCase()}${filter.slice(1)}` as Parameters<
+                  typeof t
+                >[0],
+              )}
+              className="pb-16"
+            />
+          )
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto rounded border border-edge">
             {items.map((item, idx) => (

@@ -19,7 +19,6 @@ import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -36,20 +35,14 @@ from lionhub.serve.cli._context_from import (
     resolve_context_refs,
 )
 from lionhub.state.db import StateDB
+from tests import _state_path_fixtures
+
+from . import _agent_run_stubs as run_stubs
 
 # Fixtures
 
 
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Per-test temp DB; mirrors lionhub/tests/lionhub_tests/serve/cli/test_status.py's fixture."""
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    monkeypatch.setattr(
-        "lionhub.state.db.settings",
-        SimpleNamespace(LIONAGI_STATE_DB_URL=None),
-    )
-    return db_path
+temp_db_path = _state_path_fixtures.temp_db_path_without_url
 
 
 @pytest.fixture
@@ -405,8 +398,7 @@ def _wire_agent_stubs(
         return operate_return
 
     monkeypatch.setattr(Branch, "operate", fake_operate)
-    monkeypatch.setattr(iModelManager, "shutdown", AsyncMock())
-    monkeypatch.setattr(agent_mod, "resolve_persisted_effort", lambda *a, **kw: None)
+    run_stubs.patch_model_defaults(monkeypatch, agent_mod, iModelManager)
 
     async def fake_setup(*a, **kw):
         return None
@@ -416,16 +408,7 @@ def _wire_agent_stubs(
 
     monkeypatch.setattr(agent_mod, "setup_agent_persist", fake_setup)
     monkeypatch.setattr(agent_mod, "teardown_agent_persist", fake_teardown)
-    monkeypatch.setattr(agent_mod, "save_last_branch_pointer", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        agent_mod,
-        "_provenance",
-        SimpleNamespace(
-            resolve_model_spec=lambda p, m: f"{p}/{m}",
-            agent_definition_hash=lambda n: "abc",
-        ),
-    )
-    monkeypatch.setattr(agent_mod, "resolve_artifact_contract", lambda **_: None)
+    run_stubs.patch_run_metadata(monkeypatch, agent_mod)
 
 
 @pytest.mark.asyncio

@@ -178,6 +178,7 @@ _EXPECTED_PROVIDER_MODULES = frozenset(
     {
         "lionagi.testing._endpoint",
         "lionhub.providers._agentic_handlers",
+        "lionhub.providers._cli_runtime_fields",
         "lionhub.providers._cli_subprocess",
         "lionhub.providers._empty_turn",
         "lionhub.providers._multipart",

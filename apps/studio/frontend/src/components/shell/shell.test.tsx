@@ -10,6 +10,7 @@
 import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { messagesForLocale } from "@/i18n/messages";
 
 const SHELL_DIR = path.resolve(__dirname);
 
@@ -94,13 +95,9 @@ describe("StatusFooter.tsx — khive.ai ecosystem note", () => {
 });
 
 describe("messages — topbar + footer.ecosystem keys present in both locales", () => {
-  const MESSAGES_DIR = path.resolve(SHELL_DIR, "../../messages");
-
   for (const locale of ["en", "zh"]) {
-    it(`${locale}.json has shell.topbar.khiveLink and shell.footer.ecosystem*`, () => {
-      const messages = JSON.parse(
-        fs.readFileSync(path.join(MESSAGES_DIR, `${locale}.json`), "utf-8"),
-      );
+    it(`${locale} has shell.topbar.khiveLink and shell.footer.ecosystem*`, () => {
+      const messages = messagesForLocale(locale);
       expect(messages.shell.topbar.khiveLink).toBe("khive.ai");
       expect(messages.shell.footer.ecosystemLink).toBe("khive.ai");
       expect(typeof messages.shell.footer.ecosystemPrefix).toBe("string");

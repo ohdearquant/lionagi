@@ -716,171 +716,86 @@ async def _resolve_invocation_terminal_flow(
     *,
     fallback_status: str,
 ) -> tuple[str, str, str, list[dict], dict]:
+    from lionhub.orchestration._invocation_terminal import (
+        _child_evidence_refs,
+        _child_outcome,
+        _inspect_child_sessions,
+    )
     from lionhub.state.db import StateDB
     from lionhub.state.reasons import RunReasons
 
     async with StateDB() as db:
         sessions = await db.list_sessions_for_invocation(invocation_id)
-        child_statuses = [str(s.get("status") or "") for s in sessions]
-        evidence_refs = [{"kind": "session", "id": s["id"]} for s in sessions if s.get("id")]
-        metadata: dict = {"child_statuses": child_statuses}
+        status, evidence_refs, metadata = _inspect_child_sessions(sessions)
 
-        # Precedence: timed_out > failed > aborted > cancelled > completed_empty
-        # > completed. completed_empty outranks completed so one silently
-        # empty leg still taints the flow's terminal status.
-        if child_statuses:
-            if any(s == "timed_out" for s in child_statuses):
-                return (
-                    "timed_out",
-                    RunReasons.TIMED_OUT_DEADLINE,
-                    "Flow timed out because at least one child session timed out.",
-                    evidence_refs,
-                    metadata,
-                )
-            if any(s == "failed" for s in child_statuses):
-                return (
-                    "failed",
-                    RunReasons.FAILED_EXCEPTION,
-                    "Flow failed because at least one child session failed.",
-                    evidence_refs,
-                    metadata,
-                )
-            if any(s == "aborted" for s in child_statuses):
-                return (
-                    "aborted",
-                    RunReasons.CANCELLED_SIGINT,
-                    "Flow was aborted because at least one child session was aborted (SIGINT).",
-                    evidence_refs,
-                    metadata,
-                )
-            if any(s == "cancelled" for s in child_statuses):
-                return (
-                    "cancelled",
-                    RunReasons.CANCELLED_SYSTEM,
-                    "Flow was cancelled because at least one child session was cancelled.",
-                    evidence_refs,
-                    metadata,
-                )
-            if any(s == "completed_empty" for s in child_statuses) and all(
-                s in ("completed", "completed_empty") for s in child_statuses
+        if status == "completed":
+            # These reasons can qualify a clean completion in this order.
+            for reason, evidence_key, summary in (
+                (
+                    RunReasons.COMPLETED_SPAWN_REFUSED,
+                    "spawn_refused_session_ids",
+                    "Flow completed, but at least one child session refused "
+                    "reactively requested work because its spawn capacity "
+                    "was exhausted.",
+                ),
+                (
+                    RunReasons.COMPLETED_GATE_REJECTED,
+                    "gate_rejected_session_ids",
+                    "Flow completed successfully, but a gate rejected "
+                    "mid-DAG in at least one child session and its "
+                    "dependent subtree was short-circuited instead of "
+                    "running against the rejected baseline.",
+                ),
+                (
+                    RunReasons.COMPLETED_FINALIZE_ERROR,
+                    "finalize_error_session_ids",
+                    "Flow completed successfully, but at least one child "
+                    "session recorded a non-output finalize error (a "
+                    "best-effort teardown step failed after that "
+                    "child's own DAG already produced its result).",
+                ),
             ):
-                return (
-                    "completed_empty",
-                    RunReasons.COMPLETED_EMPTY_NO_EVIDENCE,
-                    "Flow exited clean but at least one child session produced no "
-                    "commits ahead of base and no artifacts.",
-                    evidence_refs,
-                    metadata,
-                )
-            if all(s == "completed" for s in child_statuses):
-                spawn_refused = [
-                    s
-                    for s in sessions
-                    if str(s.get("status_reason_code") or "") == RunReasons.COMPLETED_SPAWN_REFUSED
+                matching = [
+                    session
+                    for session in sessions
+                    if str(session.get("status_reason_code") or "") == reason
                 ]
-                if spawn_refused:
-                    spawn_metadata = dict(metadata)
-                    spawn_metadata["spawn_refused_session_ids"] = [
-                        s["id"] for s in spawn_refused if s.get("id")
-                    ]
-                    return (
-                        "completed",
-                        RunReasons.COMPLETED_SPAWN_REFUSED,
-                        "Flow completed, but at least one child session refused "
-                        "reactively requested work because its spawn capacity "
-                        "was exhausted.",
-                        [{"kind": "session", "id": s["id"]} for s in spawn_refused if s.get("id")],
-                        spawn_metadata,
-                    )
-                # A "completed" child may still carry COMPLETED_GATE_REJECTED
-                # (a gate rejected mid-DAG and short-circuited its dependent
-                # subtree) — surface that at the invocation level too, or it
-                # flattens back to a plain clean-pass COMPLETED_OK and the
-                # distinction this reason code exists for is lost.
-                gate_rejected = [
-                    s
-                    for s in sessions
-                    if str(s.get("status_reason_code") or "") == RunReasons.COMPLETED_GATE_REJECTED
-                ]
-                if gate_rejected:
-                    gate_metadata = dict(metadata)
-                    gate_metadata["gate_rejected_session_ids"] = [
-                        s["id"] for s in gate_rejected if s.get("id")
-                    ]
-                    return (
-                        "completed",
-                        RunReasons.COMPLETED_GATE_REJECTED,
-                        "Flow completed successfully, but a gate rejected "
-                        "mid-DAG in at least one child session and its "
-                        "dependent subtree was short-circuited instead of "
-                        "running against the rejected baseline.",
-                        [{"kind": "session", "id": s["id"]} for s in gate_rejected if s.get("id")],
-                        gate_metadata,
-                    )
-                # A "completed" child may still carry COMPLETED_FINALIZE_ERROR
-                # (a guarded best-effort teardown step failed) — surface that
-                # degraded reason at the invocation level rather than hiding it.
-                degraded = [
-                    s
-                    for s in sessions
-                    if str(s.get("status_reason_code") or "") == RunReasons.COMPLETED_FINALIZE_ERROR
-                ]
-                if degraded:
-                    degraded_metadata = dict(metadata)
-                    degraded_metadata["finalize_error_session_ids"] = [
-                        s["id"] for s in degraded if s.get("id")
-                    ]
-                    return (
-                        "completed",
-                        RunReasons.COMPLETED_FINALIZE_ERROR,
-                        "Flow completed successfully, but at least one child "
-                        "session recorded a non-output finalize error (a "
-                        "best-effort teardown step failed after that "
-                        "child's own DAG already produced its result).",
-                        [{"kind": "session", "id": s["id"]} for s in degraded if s.get("id")],
-                        degraded_metadata,
-                    )
-                return (
-                    "completed",
-                    RunReasons.COMPLETED_OK,
-                    "All child sessions completed successfully.",
-                    evidence_refs,
-                    metadata,
-                )
+                if matching:
+                    matched_evidence = _child_evidence_refs(matching)
+                    metadata[evidence_key] = [ref["id"] for ref in matched_evidence]
+                    return ("completed", reason, summary, matched_evidence, metadata)
 
-        if fallback_status == "completed":
-            return (
-                "completed",
-                RunReasons.COMPLETED_OK,
-                "Flow completed successfully.",
-                evidence_refs,
-                metadata,
+        if status == "aborted":
+            outcome = (
+                "aborted",
+                RunReasons.CANCELLED_SIGINT,
+                "Flow was aborted because at least one child session was aborted (SIGINT).",
             )
-        if fallback_status == "timed_out":
-            return (
+        elif status is not None:
+            outcome = _child_outcome(status, "Flow")
+        elif fallback_status == "completed":
+            outcome = ("completed", RunReasons.COMPLETED_OK, "Flow completed successfully.")
+        elif fallback_status == "timed_out":
+            outcome = (
                 "timed_out",
                 RunReasons.TIMED_OUT_DEADLINE,
                 "Flow exceeded its configured timeout.",
-                evidence_refs,
-                metadata,
             )
-        if fallback_status == "aborted":
-            return (
+        elif fallback_status == "aborted":
+            outcome = (
                 "aborted",
                 RunReasons.CANCELLED_SIGINT,
                 "Flow was aborted by the user (SIGINT).",
-                evidence_refs,
-                metadata,
             )
-        if fallback_status == "cancelled":
-            return (
+        elif fallback_status == "cancelled":
+            outcome = (
                 "cancelled",
                 RunReasons.CANCELLED_SYSTEM,
                 "Flow was cancelled by the runtime.",
-                evidence_refs,
-                metadata,
             )
-        return "failed", RunReasons.FAILED_EXCEPTION, "Flow failed.", evidence_refs, metadata
+        else:
+            outcome = ("failed", RunReasons.FAILED_EXCEPTION, "Flow failed.")
+        return (*outcome, evidence_refs, metadata)
 
 
 def _fallback_notify_reason(status: str) -> str:
@@ -2482,6 +2397,7 @@ async def _execute_dag(
         chat_model = getattr(branch, "chat_model", None)
         is_cli = bool(chat_model and getattr(chat_model, "is_cli", False))
         source_branch = getattr(branch, "metadata", {}).get("clone_from")
+        orchestrator_clone = source_branch is env.orc_branch
         profile_mcp_disabled = (
             bool(operation.metadata.get("profile_mcp_disabled"))
             or _profile_disabled_mcp(source_branch)
@@ -2512,7 +2428,7 @@ async def _execute_dag(
 
         if not is_cli:
             return
-        if getattr(branch, "metadata", {}).get("clone_from") is env.orc_branch:
+        if orchestrator_clone:
             # A copy of the orchestrator's model carries the tool settings of the
             # orchestrator's profile, which confine the orchestrator's own process. With
             # no role behind the request the spawn runs as a planned worker with no role
@@ -2549,14 +2465,15 @@ async def _execute_dag(
                 getattr(env, "mcp_servers", None), spawn_khive_actor, cwd=artifact_dir
             )
         )
+        assignee = operation.metadata.get("assignee")
         _isolate_worker_cli_config(
             chat_model,
             contain_user_settings=bool(operation.metadata.get("emitter_contains_user_settings")),
             mcp_server_names=worker_mcp_servers or (),
-            role=operation.metadata.get("assignee"),
+            role=role_by_worker.get(assignee, assignee),
         )
         contained = _claude_worker_contained(chat_model)
-        if getattr(branch, "metadata", {}).get("clone_from") is env.orc_branch and not env.effort:
+        if orchestrator_clone and not env.effort:
             # A copy of the orchestrator's model carries the effort that model was
             # built with, which a codex orchestrator derives from the user config
             # this node no longer loads. With no run-wide effort asked for, it runs
@@ -2584,7 +2501,7 @@ async def _execute_dag(
         # obtain a heavy agent. The orchestrator's own class confines only its own
         # process: with no worker behind the request, the spawn runs as a bare
         # worker does, heavy, the class an absent key means.
-        if branch.metadata.get("clone_from") is env.orc_branch:
+        if orchestrator_clone:
             emitter_workload = operation.metadata.get("emitter_workload")
             if emitter_workload is None:
                 kwargs.pop("workload", None)
@@ -4202,29 +4119,28 @@ async def _resume_flow(
     # as authorizations or provenance claims in the checkpoint itself.
     config.pop("reject_legacy_mcp_snapshot", None)
     config.pop("mcp_launch_dir_unrecorded", None)
-    from lionhub.orchestration.mcp_config import LegacyMcpReplayError, _format_recorded_mcp_path
+    from lionhub.orchestration.mcp_config import (
+        LegacyMcpReplayError,
+        _format_recorded_mcp_path,
+        _valid_recorded_mcp_origin,
+        _valid_recorded_mcp_path,
+    )
+
+    def absolute(path: str) -> bool:
+        return Path(path).is_absolute()
 
     origin = config.get("mcp_config_origin")
     snapshot = config.get("mcp_submit_snapshot")
     launch_dir = config.get("mcp_launch_dir")
     if "no_mcp_config" in config and not isinstance(config["no_mcp_config"], bool):
         raise FlowResumeError("The recorded MCP choice is invalid; start a fresh run.")
-    if launch_dir is not None and (
-        not isinstance(launch_dir, str)
-        or not launch_dir.strip()
-        or not Path(launch_dir).is_absolute()
-    ):
+    if launch_dir is not None and not _valid_recorded_mcp_path(launch_dir, absolute):
         raise FlowResumeError("The recorded MCP launch directory is invalid; start a fresh run.")
     if "mcp_config_named" in config:
         # A checkpoint that names the config it was given points at the run directory's copy
         # of that set; the named path is provenance and is never read (ADR-0041 Amendment 8).
         named = config["mcp_config_named"]
-        if (
-            origin != "explicit"
-            or not isinstance(named, str)
-            or not named.strip()
-            or not Path(named).is_absolute()
-        ):
+        if origin != "explicit" or not _valid_recorded_mcp_path(named, absolute):
             raise FlowResumeError(
                 "The checkpoint has an invalid record of the MCP config it was named; "
                 "start a fresh run."
@@ -4238,23 +4154,12 @@ async def _resume_flow(
             )
     if origin is not None or snapshot is not None:
         named_config = config.get("mcp_config")
-        valid_explicit = (
-            origin == "explicit"
-            and snapshot is None
-            and isinstance(named_config, str)
-            and bool(named_config.strip())
-            and Path(named_config).is_absolute()
-            and config.get("no_mcp_config") is False
+        chosen, other = (
+            (snapshot, named_config) if origin == "submit_snapshot" else (named_config, snapshot)
         )
-        valid_snapshot = (
-            origin == "submit_snapshot"
-            and isinstance(snapshot, str)
-            and bool(snapshot.strip())
-            and Path(snapshot).is_absolute()
-            and named_config is None
-            and config.get("no_mcp_config") is False
-        )
-        if not (valid_explicit or valid_snapshot):
+        if not _valid_recorded_mcp_origin(
+            origin, chosen, config.get("no_mcp_config"), other_path=other, is_absolute=absolute
+        ):
             raise FlowResumeError(
                 "Checkpoint has an invalid MCP config origin for recorded file "
                 f"{_format_recorded_mcp_path(snapshot)}; start a fresh run."

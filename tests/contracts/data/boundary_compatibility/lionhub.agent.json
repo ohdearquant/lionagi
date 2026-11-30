@@ -51,7 +51,7 @@
       "__all__ = (\n    \"create_agent\",\n    \"CREATE_AGENT_BRANCH_ORIGIN_KEY\",\n    \"_chain_pre_hooks\",\n    \"_chain_post_hooks\",\n)"
     ],
     "lionhub/src/lionhub/agent/gate.py": [
-      "__all__ = (\n    \"ControlUnavailableError\",\n    \"GateDeniedError\",\n    \"GateEvaluator\",\n    \"GateResult\",\n    \"adapt_legacy_hook\",\n    \"adapt_session_gate\",\n    \"run_gate_pass\",\n)"
+      "__all__ = (\n    \"ControlUnavailableError\",\n    \"GateDeniedError\",\n    \"GateEvaluator\",\n    \"GateResult\",\n    \"adapt_legacy_hook\",\n    \"adapt_session_gate\",\n    \"adapt_tool_hook\",\n    \"run_gate_pass\",\n)"
     ],
     "lionhub/src/lionhub/agent/hooks.py": [
       "__all__ = (\n    \"auto_format_python\",\n    \"guard_destructive\",\n    \"guard_email_in_headers\",\n    \"guard_paths\",\n    \"log_tool_call\",\n    \"log_tool_use\",\n)"

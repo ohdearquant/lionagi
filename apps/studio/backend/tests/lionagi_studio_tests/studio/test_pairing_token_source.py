@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from lionagi_studio_tests.studio._launch_fixtures import fresh_launch as fresh_launch
+
 fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -22,19 +24,6 @@ _PAIR = "/api/studio/pair"
 _HOSTED = "https://lion-studio.khive.ai"
 _HEADERS = {"Host": "127.0.0.1:8765", "Origin": _HOSTED}
 _CONFIGURED = "configured-operator-token"
-
-
-@pytest.fixture()
-def fresh_launch(monkeypatch):
-    """A process with no launch bearer and no codes yet."""
-    import lionhub.serve.daemon.launch_access as launch_access
-
-    monkeypatch.setattr(launch_access, "_bearer", None)
-    monkeypatch.setattr(launch_access, "_codes", {})
-    monkeypatch.setattr(launch_access, "_capabilities", {}, raising=False)
-    monkeypatch.setattr(launch_access, "_launch_codes", {}, raising=False)
-    monkeypatch.setattr(launch_access, "_launch_origins", set())
-    return launch_access
 
 
 @pytest.fixture(autouse=True)

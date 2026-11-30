@@ -49,6 +49,17 @@ class _WorkerSpawnAdmissionError(ProviderError):
     retryable: ClassVar[bool] = False
 
 
+class _RunningSessionAdmissionError(_WorkerSpawnAdmissionError):
+    """The stored branch belongs to a running session that this setup cannot join."""
+
+    def __init__(self, session_id: str) -> None:
+        self.session_id = session_id
+        super().__init__(
+            f"Session {session_id} is still running in the state store. "
+            "Resuming it requires its execution continuation."
+        )
+
+
 class ProviderQuotaError(ProviderError):
     """The provider CLI rejected the request due to usage/rate limits."""
 
