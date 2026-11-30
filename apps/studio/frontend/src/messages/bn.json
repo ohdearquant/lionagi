@@ -25,9 +25,6 @@
     "footer": {
       "healthy": "Backend সচল",
       "unhealthy": "Backend অচল",
-      "db": "DB",
-      "version": "v",
-      "ecosystemLink": "khive.ai",
       "ecosystemPrefix": "Lion Studio ",
       "ecosystemSuffix": " ইকোসিস্টেমের অংশ",
       "ecosystemNewTab": "নতুন ট্যাবে খুলবে"
@@ -39,143 +36,24 @@
       "attention": "দৃষ্টি"
     },
     "topbar": {
-      "khiveLink": "khive.ai",
       "newTab": "নতুন ট্যাবে খুলবে"
     }
   },
   "runResume": {
-    "title": "Continue this run",
-    "description": "Send a follow-up into the saved branch, even after the original run finished.",
-    "branch": "Branch",
-    "chooseBranch": "Choose a branch",
-    "instruction": "Follow-up instruction",
-    "placeholder": "What should this branch do next?",
-    "instructionRequired": "Enter a follow-up instruction.",
-    "noBranches": "This run has no resumable branch.",
-    "failed": "Could not resume this run.",
-    "copyFailed": "Could not copy the command.",
-    "accepted": "Follow-up accepted",
-    "viewActivity": "View activity",
-    "submitting": "Resuming…",
-    "submit": "Resume",
-    "shortcut": "⌘/Ctrl+Enter",
     "checkingAvailability": "এই রানটি পুনরায় শুরু করা যায় কিনা তা যাচাই করা হচ্ছে…",
     "availabilityFailed": "এই রানটি পুনরায় শুরু করা যায় কিনা তা নির্ধারণ করা যায়নি।",
     "notResumable": "এই রানটি পুনরায় শুরু করা যায় না।",
     "continueDescription": "যেখানে থেমেছিল সেখান থেকে সংরক্ষিত পরিকল্পনা পুনরায় চালায় — নতুন নির্দেশ নেই, বেছে নেওয়ার জন্য শাখা নেই।",
-    "continueSubmit": "চালিয়ে যান",
-    "cli": {
-      "title": "CLI escape hatch",
-      "copy": "Copy",
-      "copied": "Copied",
-      "help": "Use this command in a terminal if browser resume is unavailable."
-    }
+    "continueSubmit": "চালিয়ে যান"
   },
   "operator": {
-    "title": "Operator",
-    "command": "Toggle Operator",
-    "ariaLabel": "Operator conversation",
-    "close": "Close Operator",
-    "resize": "Resize Operator",
-    "loading": "Loading conversation",
-    "stop": "Stop",
-    "stopping": "Stopping…",
-    "retry": "Retry",
-    "newConversation": "Start a new conversation",
-    "jumpToLatest": "Jump to latest",
-    "loadOlder": "Load earlier activity",
-    "connection": {
-      "idle": "Ready",
-      "connecting": "Connecting",
-      "open": "Live",
-      "reconnecting": "Reconnecting",
-      "error": "Connection error"
-    },
-    "empty": {
-      "title": "What should we do?",
-      "body": "Ask Operator to investigate, explain, launch work, or prepare a change. Work it starts remains visible across Studio.",
-      "example": "Try: “Show me what needs attention.”"
-    },
-    "error": {
-      "title": "Conversation unavailable"
-    },
-    "errors": {
-      "load": "Could not load this conversation.",
-      "send": "Could not send this instruction.",
-      "stop": "Could not stop the current turn.",
-      "decision": "Could not record that decision.",
-      "effect": "Could not acknowledge this interface action.",
-      "rename": "Could not rename this conversation.",
-      "pin": "Could not update this conversation.",
-      "archive": "Could not update this conversation.",
-      "fork": "Could not fork this conversation."
-    },
-    "composer": {
-      "label": "Instruction",
-      "placeholder": "Ask Operator to investigate or run something…",
-      "busyPlaceholder": "Operator is working…",
-      "hint": "Enter to send · Shift+Enter for a new line",
-      "send": "Send",
-      "sending": "Sending…",
-      "autoAllow": "Auto-allow proposals"
-    },
-    "message": {
-      "you": "You",
-      "operator": "Operator",
-      "copy": "Copy",
-      "copied": "Copied"
-    },
-    "tool": {
-      "read": "read",
-      "draft": "draft",
-      "done": "Tool completed",
-      "failed": "Tool failed"
-    },
-    "proposal": {
-      "ariaLabel": "Action requiring permission",
-      "title": "Permission required",
-      "noTarget": "No versioned target",
-      "review": "Review exact command",
-      "elided": "Part of this command is hidden. Allow approves all of it.",
-      "elidedCharacters": "{count} characters are hidden. Allow approves all of it.",
-      "risk": {
-        "mutate": "change",
-        "execute": "execute",
-        "admin": "admin"
-      },
-      "allow": "Allow",
-      "deny": "Deny",
-      "deciding": "Saving…",
-      "resolved": "Decision recorded"
-    },
-    "confirmation": {
-      "required": "Waiting for your decision",
-      "confirmed": "Permission granted",
-      "denied": "Permission denied",
-      "cancelled": "Action cancelled",
-      "expired": "Permission expired",
-      "executed": "Approved action completed"
-    },
-    "effect": {
-      "requested": "Requested interface action: {kind}"
-    },
     "truncation": {
       "title": "এই টার্নের কিছু অংশ সংরক্ষিত হয়নি",
       "summary": "{frames}টি ফ্রেম সংরক্ষিত হয়নি · {size}",
       "limit": " · সীমা: {limit}"
     },
-    "outcome": {
-      "completed": "Turn completed",
-      "failed": "Turn failed",
-      "cancelled": "Turn stopped"
-    },
-    "run": {
-      "open": "Open run"
-    },
     "model": {
-      "label": "Model",
       "default": "ডিফল্ট",
-      "unavailable": "{model} (unavailable)",
       "recommendedGroup": "{provider} · প্রস্তাবিত",
       "legacyGroup": "পুরোনো নির্বাচন",
       "efforts": "প্রচেষ্টা: {efforts}",
@@ -185,31 +63,9 @@
     "effort": {
       "label": "প্রচেষ্টা",
       "default": "ডিফল্ট"
-    },
-    "list": {
-      "toggle": "Conversations",
-      "ariaLabel": "Conversations",
-      "ariaLabelSelected": "Conversations: {title}",
-      "filter": {
-        "active": "Active",
-        "archived": "Archived",
-        "all": "All"
-      },
-      "pin": "Pin",
-      "unpin": "Unpin",
-      "archive": "Archive",
-      "unarchive": "Unarchive",
-      "fork": "Fork",
-      "forking": "Forking…",
-      "rename": "Rename",
-      "renameAriaLabel": "Rename {title}",
-      "renamePlaceholder": "Conversation title",
-      "empty": "No conversations yet",
-      "untitled": "Untitled conversation"
     }
   },
   "playfield": {
-    "title": "Playfield",
     "subtitle": "সব প্রোজেক্ট জুড়ে রানিং ও কিউড Play এবং সেশন",
     "allProjects": "সব প্রোজেক্ট",
     "unassigned": "অ্যাসাইন করা নেই",
@@ -238,9 +94,6 @@
     "newWorkflow": "নতুন ওয়ার্কফ্লো",
     "newAgent": "নতুন এজেন্ট",
     "loading": "লোড হচ্ছে…",
-    "loadError": "Some catalog sources are unavailable.",
-    "detailEmptyTitle": "Choose something to inspect",
-    "detailEmptyBody": "Select an item from the catalog to see its configuration and activity.",
     "empty": {
       "all": "কোনো আইটেম পাওয়া যায়নি।",
       "allHint": "শুরু করতে আপনার প্রথম এজেন্ট বা ওয়ার্কফ্লো তৈরি করুন।",
@@ -281,7 +134,6 @@
       "saveDone": "সেভ হয়েছে",
       "createTitle": "নতুন ওয়ার্কফ্লো",
       "createName": "ওয়ার্কফ্লোর নাম",
-      "createNamePlaceholder": "my-workflow",
       "createSpec": "স্পেক (YAML)",
       "createSpecPlaceholder": "description: এই ওয়ার্কফ্লো কী করে\nprompt: |\\n  এখানে আপনার নির্দেশনা",
       "creating": "তৈরি হচ্ছে…",
@@ -299,7 +151,6 @@
       "fieldModel": "মডেল",
       "fieldEffort": "এফোর্ট",
       "fieldPermission": "অনুমতি",
-      "fieldYolo": "Yolo",
       "modelPlaceholder": "যেমন claude/claude-sonnet-4-6",
       "systemPromptPlaceholder": "সিস্টেম প্রম্পট…",
       "versionCount": "{count, plural, one {#টি ভার্সন} other {#টি ভার্সন}}",
@@ -320,10 +171,8 @@
       "skillTools": "অনুমোদিত টুলস",
       "skillInstructions": "নির্দেশনা",
       "pluginHooks": "হুকস",
-      "pluginMcp": "MCP",
       "pluginMcpServers": "MCP সার্ভার",
       "pluginHooksSection": "হুক কনফিগারেশন",
-      "pluginReadmeSection": "README",
       "yes": "হ্যাঁ",
       "no": "না",
       "usageCoverage": "এই দক্ষতা বা প্লাগইনের ট্র্যাকিংয়ের পরিধি অজানা; শুধু নথিভুক্ত আহ্বান দেখানো হয়। সমাপ্ত রেকর্ডগুলির মধ্যে সফলভাবে সম্পন্ন রান দিয়ে সাফল্যের হার গণনা করা হয়। সাম্প্রতিক সময়গুলি আপডেটের পর থেকে গণনা করা হয়।",
@@ -355,74 +204,7 @@
     },
     "tabsAria": "লাইব্রেরি ট্যাব",
     "masterAria": "লাইব্রেরি ক্যাটালগ",
-    "detailAria": "আইটেমের বিস্তারিত",
-    "filterMcp": "MCP Server",
-    "newMcpServer": "New MCP Server",
-    "mcp": {
-      "transport": "Transport",
-      "transportStdio": "Command (stdio)",
-      "transportHttp": "URL (http)",
-      "command": "Command",
-      "commandPlaceholder": "e.g. npx",
-      "args": "Arguments",
-      "argsPlaceholder": "One argument per line",
-      "env": "Environment",
-      "envPlaceholder": "KEY=value, one per line",
-      "envHint": "Values are never shown once saved. Leave a KEY= line as-is to keep it, or delete the line to remove that key.",
-      "envValuesHidden": "Values are never sent back to the browser once saved.",
-      "noEnv": "No environment variables configured.",
-      "url": "URL",
-      "timeout": "Timeout (seconds)",
-      "enabled": "Enabled",
-      "disabled": "Disabled",
-      "checkConnection": "Check connection",
-      "checking": "Checking…",
-      "lastCheck": "Last connection check",
-      "neverChecked": "Never checked",
-      "connectionOk": "Connected",
-      "connectionFailed": "Failed",
-      "validationOk": "Configuration is valid.",
-      "remove": "Remove",
-      "confirmDelete": "Remove MCP server \"{name}\"? This cannot be undone.",
-      "createTitle": "New MCP Server",
-      "createName": "Server name",
-      "createNamePlaceholder": "my-server",
-      "creating": "Creating…",
-      "create": "Create",
-      "createError": "Could not create this server."
-    },
-    "filterHooks": "Hooks",
-    "hooks": {
-      "title": "Hooks",
-      "description": "Named, reusable hooks defined once here, then assembled per agent: each agent binds hooks from this library to events (before a tool call, on prompt submit, after a response). The same assembly runs on any provider CLI.",
-      "libraryTitle": "Hook library",
-      "newHook": "New hook",
-      "emptyLibrary": "No hooks defined yet. Create one to make it assemblable by every agent.",
-      "emptyLibraryHint": "Define hooks in the library first — attachments bind library hooks to events.",
-      "operatorTitle": "Operator assembly",
-      "operatorDescription": "Hooks the Studio Operator runs. The Operator inherits no user or project settings, so hooks attached here are the only ones its turns load.",
-      "enabled": "Enabled",
-      "save": "Save",
-      "saving": "Saving…",
-      "savedNotice": "Saved — applies from the next turn.",
-      "cancel": "Cancel",
-      "delete": "Delete",
-      "fieldName": "Name",
-      "fieldDescription": "Description",
-      "fieldCommand": "Command",
-      "fieldTimeout": "Timeout (seconds)",
-      "nameRequired": "A hook needs a name.",
-      "timeoutInvalid": "Timeout must be a number.",
-      "noAttachments": "No hooks attached.",
-      "attachmentHook": "Hook",
-      "attachmentOn": "on",
-      "attachmentEvent": "Event",
-      "attachmentMatcher": "Matcher",
-      "matcherPlaceholder": "matcher (optional)",
-      "removeAttachment": "Remove attachment",
-      "addAttachment": "Attach hook",
-      "agentSectionTitle": "Hooks"
-    }
+    "detailAria": "আইটেমের বিস্তারিত"
   },
   "history": {
     "title": "হিস্ট্রি",
@@ -469,7 +251,6 @@
       "model": "মডেল",
       "effort": "এফোর্ট",
       "project": "প্রোজেক্ট",
-      "id": "ID",
       "started": "শুরু হয়েছে",
       "duration": "সময়কাল",
       "plays": "Play",
@@ -494,7 +275,6 @@
       "statTokensIn": "ইনপুট টোকেন",
       "statTokensOut": "আউটপুট টোকেন",
       "statTopic": "টপিক",
-      "statPlay": "Play",
       "statPlaybook": "ওয়ার্কফ্লো",
       "waitingMessages": "মেসেজের জন্য অপেক্ষা…",
       "noMessages": "কোনো মেসেজ রেকর্ড করা হয়নি",
@@ -543,34 +323,8 @@
       "collapseGraph": "এক্সিকিউশন গ্রাফ সংকুচিত করুন",
       "closeExpandedGraph": "বন্ধ করুন",
       "nodeNoBranch": "“{node}”-এর জন্য কোনো ব্রাঞ্চ পাওয়া যায়নি — এই ধাপটি এখনও শুরু হয়নি।",
-      "viewGraph": "Graph",
-      "viewList": "List",
-      "viewToggleLabel": "Graph or list view",
-      "selectedNode": "Selected: {node}",
       "controls": {
-        "pause": "Pause",
-        "pausePhasePausing": "Pausing…",
-        "pausePhasePaused": "Paused",
-        "resume": "Resume gate",
-        "steer": "Steer",
-        "steerSend": "Send",
-        "steerPlaceholder": "Message to steer the run…",
-        "confirmYes": "Confirm",
-        "confirmCancel": "Cancel",
-        "proposeFailed": "Could not propose the command.",
-        "confirmFailed": "Could not confirm the command.",
-        "confirm": {
-          "pause": "Confirm pause?",
-          "resume": "Confirm resume?",
-          "message": "Confirm sending this message?"
-        },
         "reason": {
-          "run-terminal": "This run has ended.",
-          "agent-no-pause-seam": "An agent run has no pause seam inside a single turn — steer instead.",
-          "no-live-consumer": "This run is a mirrored or imported session, so no runner would deliver a control.",
-          "already-pause-requested": "A pause has already been requested.",
-          "not-paused": "The run is not paused.",
-          "still-pausing": "Still finishing in-flight operations.",
           "no-executable-path": "এটি সম্পন্ন করার জন্য এখনও কোনো কমান্ড নেই।",
           "no-project-scope": "এই রানের কোনো প্রকল্প নেই, তাই কোনো নিয়ন্ত্রণ অনুমোদন করা যাবে না।"
         }
@@ -592,8 +346,6 @@
     "health": {
       "stateDb": "স্টেট DB",
       "stateDbSuffix": "স্টেট DB",
-      "wal": "WAL",
-      "walSuffix": "WAL",
       "phantoms": "ফ্যান্টম সেশন",
       "phantomsNone": "কিছু শনাক্ত হয়নি",
       "manageLink": "মেইনটেন্যান্সে ম্যানেজ করুন →",
@@ -603,15 +355,12 @@
       "manageBelow": "নিচে ম্যানেজ করুন"
     },
     "maintenance": {
-      "vacuum": "Vacuum",
-      "checkpoint": "Checkpoint",
       "prune": "ফ্যান্টম ছাঁটাই",
       "running": "চলছে…",
       "done": "সম্পন্ন",
       "error": "ত্রুটি",
       "checkpointWal": "WAL Checkpoint",
       "pruneOldData": "পুরনো ডেটা ছাঁটাই",
-      "vacuumDb": "Vacuum DB",
       "prunePhantoms": "{plural, select, s {{count}টি ফ্যান্টম ছাঁটাই করুন} other {{count}টি ফ্যান্টম ছাঁটাই করুন}}",
       "hint": "Checkpoint WAL ফ্লাশ করে। Prune keep_days পেরোনো সমাপ্ত সেশন সরায়। Vacuum খালি হওয়া পেজ ফিরিয়ে আনে।",
       "vacuumSkipped": "Vacuum স্কিপ করা হয়েছে: কোনো স্টেট DB নেই।",
@@ -623,8 +372,7 @@
       "confirmPrune": "{count, plural, one {#টি ফ্যান্টম সেশন ছাঁটাই করবেন?} other {সব #টি ফ্যান্টম সেশন ছাঁটাই করবেন?}}",
       "prunedCount": "{count, plural, one {#টি সেশন ছাঁটাই হয়েছে।} other {#টি সেশন ছাঁটাই হয়েছে।}}",
       "pruneFailed": "Prune ব্যর্থ",
-      "triggerEvery": "প্রতি {sec}s",
-      "triggerPoll": "poll {sec}s"
+      "triggerEvery": "প্রতি {sec}s"
     },
     "schedules": {
       "empty": "কোনো শিডিউল নেই।",
@@ -653,9 +401,7 @@
       "switchToLight": "লাইটে যান",
       "switchToDark": "ডার্কে যান",
       "switchToEn": "ইংরেজিতে যান",
-      "switchToZh": "切换为中文",
-      "english": "ইংরেজি",
-      "chinese": "中文"
+      "english": "ইংরেজি"
     },
     "adminEvents": {
       "actionPlaceholder": "কার্যক্রম দিয়ে ফিল্টার করুন",
@@ -720,7 +466,6 @@
     "cal": {
       "today": "আজ",
       "next": "পরের",
-      "runCount": "×{count}",
       "more": "{count, plural, one {+আরও #টি} other {+আরও #টি}}",
       "noItems": "এই দিনে কিছু নেই।",
       "prevPeriod": "আগের",
@@ -744,9 +489,6 @@
       "description": "বিবরণ",
       "descriptionPlaceholder": "ঐচ্ছিক বিবরণ",
       "triggerType": "ট্রিগারের ধরন",
-      "triggerCron": "Cron",
-      "triggerInterval": "Interval",
-      "triggerGithub": "GitHub Poll",
       "cronExpr": "Cron এক্সপ্রেশন",
       "cronHint": "স্ট্যান্ডার্ড ৫-ফিল্ড cron (min hr dom mon dow)",
       "intervalSec": "Interval (সেকেন্ড)",
@@ -763,8 +505,6 @@
       "actionKind": "অ্যাকশনের ধরন",
       "kindAgent": "এজেন্ট",
       "kindFlow": "ফ্লো",
-      "kindFanout": "Fanout",
-      "kindPlay": "Play",
       "model": "মডেল",
       "modelHint": "শিডিউল করা অ্যাকশন CLI দিয়ে রান হয় — claude_code/, codex/, gemini-cli/ বা pi/ মডেল ব্যবহার করুন। API প্রোভাইডার স্ট্রিং ফায়ারের সময় ব্যর্থ হয়।",
       "agentName": "এজেন্টের নাম",
@@ -796,8 +536,6 @@
       "descriptionPlaceholder": "ঐচ্ছিক বিবরণ…",
       "sectionTrigger": "ট্রিগার",
       "triggerType": "ট্রিগারের ধরন",
-      "triggerCron": "Cron",
-      "triggerInterval": "Interval",
       "triggerGithub": "GitHub পোল",
       "cronExpr": "Cron এক্সপ্রেশন",
       "cronHint": "স্ট্যান্ডার্ড ৫-ফিল্ড cron (minute hour day month weekday)",
@@ -815,8 +553,6 @@
       "actionKind": "অ্যাকশনের ধরন",
       "kindAgent": "এজেন্ট",
       "kindFlow": "ফ্লো",
-      "kindFanout": "Fanout",
-      "kindPlay": "Play",
       "model": "মডেল",
       "modelHint": "CLI ইঞ্জিন মডেল স্ট্রিং, যেমন claude_code/sonnet",
       "agentName": "এজেন্টের নাম",
@@ -863,7 +599,6 @@
       "colNextFire": "পরবর্তী রান",
       "colActions": "ক্রিয়া",
       "neverRun": "কখনও না",
-      "notScheduled": "—",
       "editAction": "সম্পাদনা করুন"
     },
     "trigger": {
@@ -935,7 +670,6 @@
       "back": "পিছনে",
       "loading": "সেশন লোড হচ্ছে…",
       "loadError": "সেশন লোড করতে ব্যর্থ।",
-      "id": "ID",
       "branches": "ব্রাঞ্চ",
       "model": "মডেল",
       "provider": "প্রোভাইডার",
@@ -959,22 +693,6 @@
       "empty": "এই ফিল্টারের সঙ্গে কোনো পুরনো সেশন মেলে না।",
       "loadMore": "আরও লোড করুন",
       "loadingMore": "লোড হচ্ছে…"
-    },
-    "filters": {
-      "searchPlaceholder": "Search sessions…",
-      "searchAria": "Search sessions by name or agent",
-      "allProjects": "All projects",
-      "noProject": "No project",
-      "projectAria": "Filter by project",
-      "projectSearchPlaceholder": "Search projects…",
-      "projectSearchAria": "Search projects",
-      "groupRecent": "Recent",
-      "groupAll": "All projects",
-      "noMatches": "No projects match your search",
-      "loadError": "Failed to load projects",
-      "retry": "Retry",
-      "dismiss": "Dismiss",
-      "clear": "Clear filters"
     }
   },
   "mission": {
@@ -1050,8 +768,7 @@
         "colStatus": "অবস্থা",
         "colUptime": "আপটাইম",
         "colLastActivity": "সর্বশেষ কার্যকলাপ",
-        "colKind": "ধরন",
-        "colId": "ID"
+        "colKind": "ধরন"
       }
     },
     "recent": {
@@ -1065,10 +782,6 @@
     "pulse": {
       "title": "পালস",
       "windowLabel": "অ্যাক্টিভিটি উইন্ডো",
-      "window": {
-        "24h": "24h",
-        "7d": "7d"
-      },
       "loading": "অ্যাক্টিভিটি লোড হচ্ছে…",
       "error": "অ্যাক্টিভিটি উপলব্ধ নয় · {message}",
       "unreachable": "API পৌঁছানো যায় না",
@@ -1205,7 +918,6 @@
     "paletteLabel": "নোড প্যালেট",
     "createTitle": "নতুন ওয়ার্কফ্লো",
     "createName": "নাম",
-    "createNamePlaceholder": "my-workflow",
     "createDescription": "বিবরণ",
     "createDescriptionPlaceholder": "এই ওয়ার্কফ্লো কী করে?",
     "create": "তৈরি করুন",
@@ -1217,27 +929,19 @@
     "engineModel": "মডেল ওভাররাইড",
     "engineModelPlaceholder": "ইঞ্জিন ডিফল্ট ব্যবহার করতে খালি রাখুন",
     "gateCondition": "শর্ত",
-    "gateConditionPlaceholder": "verdict == \"APPROVE\"",
     "gateConditionHint": "দ্বিতীয় আউটগোয়িং এজটি else ব্রাঞ্চ।",
     "chatPrompt": "প্রম্পট",
     "chatPromptPlaceholder": "এই chat ধাপের নির্দেশনা…",
     "outgoingEdges": "আউটগোয়িং এজ",
     "edgeCondition": "শর্ত",
-    "edgeConditionPlaceholder": "output == \"ok\"",
     "edgeConditionHint": "সংরক্ষণ বা চালানোর সময় এটি যাচাই করা হয়।",
     "edgeConditionWarning": "এটি একটি বৈধ এক্সপ্রেশন নাও হতে পারে — সংরক্ষণের সময় আবার যাচাই করা হবে।",
-    "edgeConditionTarget": "→ {target}",
     "edgeConditionInputUnsupported": "ইনপুট নোড থেকে আসা এজে শর্ত সমর্থিত নয় — একটি মধ্যবর্তী নোডের মাধ্যমে গেট করুন।",
     "noOutgoingEdges": "কোনো আউটগোয়িং এজ নেই",
     "kinds": {
       "input": "ইনপুট",
-      "chat": "Chat",
-      "parse": "Parse",
-      "fanout": "Fan Out",
-      "engine": "ইঞ্জিন",
-      "gate": "Gate"
+      "engine": "ইঞ্জিন"
     },
-    "yamlPaneTitle": "YAML",
     "yamlApply": "প্রয়োগ করুন",
     "yamlDiscard": "ডিসকার্ড",
     "yamlMoreErrors": "{count, plural, one {+আরও #টি} other {+আরও #টি}}",
@@ -1250,26 +954,11 @@
     "rackEmpty": "এখনও কোনো ওয়ার্কফ্লো নেই।"
   },
   "daemon": {
-    "unreachable": {
-      "title": "Studio needs a local lionagi daemon",
-      "body": "Studio couldn't reach a daemon at {base}. Default port is 8765; your data stays on your machine.",
-      "install": "pip install \"lionagi[studio]\"",
-      "run": "li studio"
-    },
-    "wrongApp": {
-      "title": "Another program is using this port",
-      "body": "Something answered at {base}, but it isn't a lionagi daemon.",
-      "fix": "Stop that program, or point the daemon at a different port:",
-      "command": "li studio --port 8766"
-    },
     "accessRequired": {
       "title": "এই ডেমনের একটি অ্যাক্সেস টোকেন প্রয়োজন",
       "body": "{base}-এ একটি lionagi ডেমন সাড়া দিয়েছে, কিন্তু এই পেজটি প্রত্যাখ্যান করেছে। ডেমন অন্য অরিজিনের পেজ কেবল অ্যাক্সেস টোকেন থাকলেই গ্রহণ করে, আর li studio কমান্ড এই পেজটি খোলার সময় এটিকে একটি টোকেন দেয়।",
-      "fix": "অ্যাক্সেসসহ Studio খুলতে ডেমন যেখানে চলছে সেখানে এটি চালান:",
-      "command": "li studio"
-    },
-    "retry": "Retry",
-    "dismiss": "Dismiss"
+      "fix": "অ্যাক্সেসসহ Studio খুলতে ডেমন যেখানে চলছে সেখানে এটি চালান:"
+    }
   },
   "teams": {
     "title": "দল",

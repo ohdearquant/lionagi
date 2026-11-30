@@ -6,7 +6,6 @@
       "library": "Pustaka",
       "schedules": "Penjadwalan",
       "system": "Sistem",
-      "operator": "Operator",
       "toggleTheme": "Alihkan tema",
       "switchToZh": "Beralih ke bahasa Mandarin",
       "switchToEn": "Beralih ke bahasa Inggris",
@@ -25,9 +24,6 @@
     "footer": {
       "healthy": "Backend sehat",
       "unhealthy": "Backend tidak terjangkau",
-      "db": "DB",
-      "version": "v",
-      "ecosystemLink": "khive.ai",
       "ecosystemPrefix": "Lion Studio adalah bagian dari",
       "ecosystemSuffix": "ekosistem",
       "ecosystemNewTab": "membuka di tab baru"
@@ -39,143 +35,24 @@
       "attention": "Perhatian"
     },
     "topbar": {
-      "khiveLink": "khive.ai",
       "newTab": "membuka di tab baru"
     }
   },
   "runResume": {
-    "title": "Continue this run",
-    "description": "Send a follow-up into the saved branch, even after the original run finished.",
-    "branch": "Branch",
-    "chooseBranch": "Choose a branch",
-    "instruction": "Follow-up instruction",
-    "placeholder": "What should this branch do next?",
-    "instructionRequired": "Enter a follow-up instruction.",
-    "noBranches": "This run has no resumable branch.",
-    "failed": "Could not resume this run.",
-    "copyFailed": "Could not copy the command.",
-    "accepted": "Follow-up accepted",
-    "viewActivity": "View activity",
-    "submitting": "Resuming…",
-    "submit": "Resume",
-    "shortcut": "⌘/Ctrl+Enter",
     "checkingAvailability": "Memeriksa apakah proses ini dapat dilanjutkan…",
     "availabilityFailed": "Tidak dapat menentukan apakah proses ini dapat dilanjutkan.",
     "notResumable": "Proses ini tidak dapat dilanjutkan.",
     "continueDescription": "Memutar ulang rencana yang tersimpan dari titik terakhir — tanpa instruksi baru, tanpa cabang untuk dipilih.",
-    "continueSubmit": "Lanjutkan",
-    "cli": {
-      "title": "CLI escape hatch",
-      "copy": "Copy",
-      "copied": "Copied",
-      "help": "Use this command in a terminal if browser resume is unavailable."
-    }
+    "continueSubmit": "Lanjutkan"
   },
   "operator": {
-    "title": "Operator",
-    "command": "Toggle Operator",
-    "ariaLabel": "Operator conversation",
-    "close": "Close Operator",
-    "resize": "Resize Operator",
-    "loading": "Loading conversation",
-    "stop": "Stop",
-    "stopping": "Stopping…",
-    "retry": "Retry",
-    "newConversation": "Start a new conversation",
-    "jumpToLatest": "Jump to latest",
-    "loadOlder": "Load earlier activity",
-    "connection": {
-      "idle": "Ready",
-      "connecting": "Connecting",
-      "open": "Live",
-      "reconnecting": "Reconnecting",
-      "error": "Connection error"
-    },
-    "empty": {
-      "title": "What should we do?",
-      "body": "Ask Operator to investigate, explain, launch work, or prepare a change. Work it starts remains visible across Studio.",
-      "example": "Try: “Show me what needs attention.”"
-    },
-    "error": {
-      "title": "Conversation unavailable"
-    },
-    "errors": {
-      "load": "Could not load this conversation.",
-      "send": "Could not send this instruction.",
-      "stop": "Could not stop the current turn.",
-      "decision": "Could not record that decision.",
-      "effect": "Could not acknowledge this interface action.",
-      "rename": "Could not rename this conversation.",
-      "pin": "Could not update this conversation.",
-      "archive": "Could not update this conversation.",
-      "fork": "Could not fork this conversation."
-    },
-    "composer": {
-      "label": "Instruction",
-      "placeholder": "Ask Operator to investigate or run something…",
-      "busyPlaceholder": "Operator is working…",
-      "hint": "Enter to send · Shift+Enter for a new line",
-      "send": "Send",
-      "sending": "Sending…",
-      "autoAllow": "Auto-allow proposals"
-    },
-    "message": {
-      "you": "You",
-      "operator": "Operator",
-      "copy": "Copy",
-      "copied": "Copied"
-    },
-    "tool": {
-      "read": "read",
-      "draft": "draft",
-      "done": "Tool completed",
-      "failed": "Tool failed"
-    },
-    "proposal": {
-      "ariaLabel": "Action requiring permission",
-      "title": "Permission required",
-      "noTarget": "No versioned target",
-      "review": "Review exact command",
-      "elided": "Part of this command is hidden. Allow approves all of it.",
-      "elidedCharacters": "{count} characters are hidden. Allow approves all of it.",
-      "risk": {
-        "mutate": "change",
-        "execute": "execute",
-        "admin": "admin"
-      },
-      "allow": "Allow",
-      "deny": "Deny",
-      "deciding": "Saving…",
-      "resolved": "Decision recorded"
-    },
-    "confirmation": {
-      "required": "Waiting for your decision",
-      "confirmed": "Permission granted",
-      "denied": "Permission denied",
-      "cancelled": "Action cancelled",
-      "expired": "Permission expired",
-      "executed": "Approved action completed"
-    },
-    "effect": {
-      "requested": "Requested interface action: {kind}"
-    },
     "truncation": {
       "title": "Sebagian giliran ini tidak disimpan",
       "summary": "{frames} bingkai tidak disimpan · {size}",
       "limit": " · batas: {limit}"
     },
-    "outcome": {
-      "completed": "Turn completed",
-      "failed": "Turn failed",
-      "cancelled": "Turn stopped"
-    },
-    "run": {
-      "open": "Open run"
-    },
     "model": {
-      "label": "Model",
       "default": "Default",
-      "unavailable": "{model} (unavailable)",
       "recommendedGroup": "{provider} · direkomendasikan",
       "legacyGroup": "Pilihan lama",
       "efforts": "Usaha: {efforts}",
@@ -185,31 +62,9 @@
     "effort": {
       "label": "Usaha",
       "default": "Default"
-    },
-    "list": {
-      "toggle": "Conversations",
-      "ariaLabel": "Conversations",
-      "ariaLabelSelected": "Conversations: {title}",
-      "filter": {
-        "active": "Active",
-        "archived": "Archived",
-        "all": "All"
-      },
-      "pin": "Pin",
-      "unpin": "Unpin",
-      "archive": "Archive",
-      "unarchive": "Unarchive",
-      "fork": "Fork",
-      "forking": "Forking…",
-      "rename": "Rename",
-      "renameAriaLabel": "Rename {title}",
-      "renamePlaceholder": "Conversation title",
-      "empty": "No conversations yet",
-      "untitled": "Untitled conversation"
     }
   },
   "playfield": {
-    "title": "Playfield",
     "subtitle": "Semua play dan sesi yang berjalan atau diantrekan di semua proyek",
     "allProjects": "Semua proyek",
     "unassigned": "Belum ditetapkan",
@@ -217,7 +72,6 @@
     "groupActive": "{count, plural, other {# aktif}}",
     "table": {
       "run": "Eksekusi",
-      "status": "Status",
       "agents": "Agen",
       "elapsed": "Berjalan",
       "updated": "Diperbarui"
@@ -230,17 +84,11 @@
     "filterAll": "Semua",
     "filterAgent": "Agen",
     "filterWorkflow": "Alur kerja",
-    "filterPlaybook": "Playbook",
-    "filterSkill": "Skill",
-    "filterPlugin": "Plugin",
     "filterEngine": "Mesin",
     "searchPlaceholder": "Filter menurut nama atau deskripsi…",
     "newWorkflow": "Alur kerja baru",
     "newAgent": "Agen baru",
     "loading": "Memuat…",
-    "loadError": "Some catalog sources are unavailable.",
-    "detailEmptyTitle": "Choose something to inspect",
-    "detailEmptyBody": "Select an item from the catalog to see its configuration and activity.",
     "empty": {
       "all": "Tidak ada item ditemukan.",
       "allHint": "Buat agen atau alur kerja pertama Anda untuk memulai.",
@@ -257,8 +105,7 @@
     "table": {
       "kind": "Jenis",
       "name": "Nama",
-      "description": "Deskripsi",
-      "meta": "Meta"
+      "description": "Deskripsi"
     },
     "drawer": {
       "kind": "Jenis",
@@ -281,8 +128,6 @@
       "saveDone": "Tersimpan",
       "createTitle": "Alur kerja baru",
       "createName": "Nama alur kerja",
-      "createNamePlaceholder": "my-workflow",
-      "createSpec": "Spec (YAML)",
       "createSpecPlaceholder": "description: Apa yang dilakukan alur kerja ini\nprompt: |\\n  Instruksi Anda di sini",
       "creating": "Membuat…",
       "create": "Buat",
@@ -299,7 +144,6 @@
       "fieldModel": "Model",
       "fieldEffort": "Upaya",
       "fieldPermission": "Izin",
-      "fieldYolo": "Yolo",
       "modelPlaceholder": "mis. claude/claude-sonnet-4-6",
       "systemPromptPlaceholder": "Prompt sistem…",
       "versionCount": "{count, plural, other {# versi}}",
@@ -320,10 +164,8 @@
       "skillTools": "Alat yang Diizinkan",
       "skillInstructions": "Instruksi",
       "pluginHooks": "Hook",
-      "pluginMcp": "MCP",
       "pluginMcpServers": "Server MCP",
       "pluginHooksSection": "Konfigurasi Hook",
-      "pluginReadmeSection": "README",
       "yes": "Ya",
       "no": "Tidak",
       "usageCoverage": "Cakupan pelacakan keterampilan atau plugin ini tidak diketahui; hanya pemanggilan tercatat yang ditampilkan. Keberhasilan menghitung eksekusi yang berhasil di antara catatan yang telah berakhir. Waktu terbaru dihitung sejak pembaruan.",
@@ -350,79 +192,11 @@
       "fieldType": "Tipe",
       "fieldDefault": "Default",
       "fieldHelp": "Bantuan",
-      "promptTitle": "Prompt",
       "recentRunsTitle": "Eksekusi terbaru"
     },
     "tabsAria": "Tab pustaka",
     "masterAria": "Katalog pustaka",
-    "detailAria": "Detail item",
-    "filterMcp": "MCP Server",
-    "newMcpServer": "New MCP Server",
-    "mcp": {
-      "transport": "Transport",
-      "transportStdio": "Command (stdio)",
-      "transportHttp": "URL (http)",
-      "command": "Command",
-      "commandPlaceholder": "e.g. npx",
-      "args": "Arguments",
-      "argsPlaceholder": "One argument per line",
-      "env": "Environment",
-      "envPlaceholder": "KEY=value, one per line",
-      "envHint": "Values are never shown once saved. Leave a KEY= line as-is to keep it, or delete the line to remove that key.",
-      "envValuesHidden": "Values are never sent back to the browser once saved.",
-      "noEnv": "No environment variables configured.",
-      "url": "URL",
-      "timeout": "Timeout (seconds)",
-      "enabled": "Enabled",
-      "disabled": "Disabled",
-      "checkConnection": "Check connection",
-      "checking": "Checking…",
-      "lastCheck": "Last connection check",
-      "neverChecked": "Never checked",
-      "connectionOk": "Connected",
-      "connectionFailed": "Failed",
-      "validationOk": "Configuration is valid.",
-      "remove": "Remove",
-      "confirmDelete": "Remove MCP server \"{name}\"? This cannot be undone.",
-      "createTitle": "New MCP Server",
-      "createName": "Server name",
-      "createNamePlaceholder": "my-server",
-      "creating": "Creating…",
-      "create": "Create",
-      "createError": "Could not create this server."
-    },
-    "filterHooks": "Hooks",
-    "hooks": {
-      "title": "Hooks",
-      "description": "Named, reusable hooks defined once here, then assembled per agent: each agent binds hooks from this library to events (before a tool call, on prompt submit, after a response). The same assembly runs on any provider CLI.",
-      "libraryTitle": "Hook library",
-      "newHook": "New hook",
-      "emptyLibrary": "No hooks defined yet. Create one to make it assemblable by every agent.",
-      "emptyLibraryHint": "Define hooks in the library first — attachments bind library hooks to events.",
-      "operatorTitle": "Operator assembly",
-      "operatorDescription": "Hooks the Studio Operator runs. The Operator inherits no user or project settings, so hooks attached here are the only ones its turns load.",
-      "enabled": "Enabled",
-      "save": "Save",
-      "saving": "Saving…",
-      "savedNotice": "Saved — applies from the next turn.",
-      "cancel": "Cancel",
-      "delete": "Delete",
-      "fieldName": "Name",
-      "fieldDescription": "Description",
-      "fieldCommand": "Command",
-      "fieldTimeout": "Timeout (seconds)",
-      "nameRequired": "A hook needs a name.",
-      "timeoutInvalid": "Timeout must be a number.",
-      "noAttachments": "No hooks attached.",
-      "attachmentHook": "Hook",
-      "attachmentOn": "on",
-      "attachmentEvent": "Event",
-      "attachmentMatcher": "Matcher",
-      "matcherPlaceholder": "matcher (optional)",
-      "removeAttachment": "Remove attachment",
-      "addAttachment": "Attach hook",
-      "agentSectionTitle": "Hooks"
-    }
+    "detailAria": "Detail item"
   },
   "history": {
     "title": "Riwayat",
@@ -455,7 +229,6 @@
     "table": {
       "name": "Nama",
       "kind": "Jenis",
-      "status": "Status",
       "started": "Dimulai",
       "duration": "Durasi"
     },
@@ -465,11 +238,9 @@
       "noArtifacts": "Tidak ada artefak.",
       "noSessions": "Tidak ada sesi.",
       "topic": "Topik",
-      "skill": "Skill",
       "model": "Model",
       "effort": "Upaya",
       "project": "Proyek",
-      "id": "ID",
       "started": "Dimulai",
       "duration": "Durasi",
       "plays": "Play",
@@ -485,7 +256,6 @@
       "sectionFiles": "File",
       "sectionEvents": "Peristiwa",
       "sectionExecutionGraph": "Graf eksekusi",
-      "statStatus": "Status",
       "statDuration": "Durasi",
       "statBranches": "Branch",
       "statMessages": "Pesan",
@@ -494,7 +264,6 @@
       "statTokensIn": "Token masuk",
       "statTokensOut": "Token keluar",
       "statTopic": "Topik",
-      "statPlay": "Play",
       "statPlaybook": "Alur kerja",
       "waitingMessages": "Menunggu pesan…",
       "noMessages": "Tidak ada pesan tercatat",
@@ -503,8 +272,6 @@
       "showOlderEvents": "Tampilkan {count, number} peristiwa yang lebih lama",
       "expandEventDetails": "Tampilkan detail peristiwa",
       "gateOutcome": "Gate: {verdict} · {major} besar, {minor} kecil",
-      "gateOutcomeSimple": "Gate: {verdict}",
-      "live": "live",
       "noBranchErrors": "Tidak ada kesalahan terdeteksi di semua branch.",
       "noFiles": "Tidak ada operasi file terdeteksi.",
       "sectionInvocation": "Invokasi",
@@ -543,34 +310,8 @@
       "collapseGraph": "Ciutkan grafik eksekusi",
       "closeExpandedGraph": "Tutup",
       "nodeNoBranch": "Tidak ada cabang yang ditemukan untuk “{node}” — langkah ini belum dimulai.",
-      "viewGraph": "Graph",
-      "viewList": "List",
-      "viewToggleLabel": "Graph or list view",
-      "selectedNode": "Selected: {node}",
       "controls": {
-        "pause": "Pause",
-        "pausePhasePausing": "Pausing…",
-        "pausePhasePaused": "Paused",
-        "resume": "Resume gate",
-        "steer": "Steer",
-        "steerSend": "Send",
-        "steerPlaceholder": "Message to steer the run…",
-        "confirmYes": "Confirm",
-        "confirmCancel": "Cancel",
-        "proposeFailed": "Could not propose the command.",
-        "confirmFailed": "Could not confirm the command.",
-        "confirm": {
-          "pause": "Confirm pause?",
-          "resume": "Confirm resume?",
-          "message": "Confirm sending this message?"
-        },
         "reason": {
-          "run-terminal": "This run has ended.",
-          "agent-no-pause-seam": "An agent run has no pause seam inside a single turn — steer instead.",
-          "no-live-consumer": "This run is a mirrored or imported session, so no runner would deliver a control.",
-          "already-pause-requested": "A pause has already been requested.",
-          "not-paused": "The run is not paused.",
-          "still-pausing": "Still finishing in-flight operations.",
           "no-executable-path": "Belum ada perintah yang dapat menjalankan tindakan ini.",
           "no-project-scope": "Proses ini tidak memiliki proyek, sehingga kontrol tidak dapat diotorisasi."
         }
@@ -592,8 +333,6 @@
     "health": {
       "stateDb": "DB state",
       "stateDbSuffix": "DB state",
-      "wal": "WAL",
-      "walSuffix": "WAL",
       "phantoms": "Sesi phantom",
       "phantomsNone": "Tidak ada yang terdeteksi",
       "manageLink": "Kelola di Pemeliharaan →",
@@ -603,15 +342,11 @@
       "manageBelow": "kelola di bawah"
     },
     "maintenance": {
-      "vacuum": "Vacuum",
-      "checkpoint": "Checkpoint",
       "prune": "Pangkas phantom",
       "running": "Berjalan…",
       "done": "Selesai",
       "error": "Kesalahan",
-      "checkpointWal": "Checkpoint WAL",
       "pruneOldData": "Pangkas data lama",
-      "vacuumDb": "Vacuum DB",
       "prunePhantoms": "{plural, select, s {Pangkas {count} phantom} other {Pangkas {count} phantom}}",
       "hint": "Checkpoint membilas WAL. Prune menghapus sesi yang telah berakhir setelah keep_days. Vacuum mengambil kembali halaman yang dibebaskan.",
       "vacuumSkipped": "Vacuum dilewati: tidak ada DB status.",
@@ -623,8 +358,7 @@
       "confirmPrune": "{count, plural, other {Pangkas semua # sesi phantom?}}",
       "prunedCount": "{count, plural, other {# sesi dipangkas.}}",
       "pruneFailed": "Prune gagal",
-      "triggerEvery": "setiap {sec}s",
-      "triggerPoll": "poll {sec}s"
+      "triggerEvery": "setiap {sec}s"
     },
     "schedules": {
       "empty": "Tidak ada penjadwalan.",
@@ -653,9 +387,7 @@
       "switchToLight": "Beralih ke terang",
       "switchToDark": "Beralih ke gelap",
       "switchToEn": "Beralih ke bahasa Inggris",
-      "switchToZh": "切换为中文",
-      "english": "Inggris",
-      "chinese": "中文"
+      "english": "Inggris"
     },
     "adminEvents": {
       "actionPlaceholder": "Filter berdasarkan aksi",
@@ -720,7 +452,6 @@
     "cal": {
       "today": "Hari ini",
       "next": "berikutnya",
-      "runCount": "×{count}",
       "more": "+{count, plural, other {# lagi}}",
       "noItems": "Tidak ada apa pun pada hari ini.",
       "prevPeriod": "Sebelumnya",
@@ -744,9 +475,6 @@
       "description": "Deskripsi",
       "descriptionPlaceholder": "Deskripsi opsional",
       "triggerType": "Jenis pemicu",
-      "triggerCron": "Cron",
-      "triggerInterval": "Interval",
-      "triggerGithub": "GitHub Poll",
       "cronExpr": "Ekspresi cron",
       "cronHint": "cron 5-field standar (min hr dom mon dow)",
       "intervalSec": "Interval (detik)",
@@ -763,13 +491,10 @@
       "actionKind": "Jenis tindakan",
       "kindAgent": "Agen",
       "kindFlow": "Alur",
-      "kindFanout": "Fanout",
-      "kindPlay": "Play",
       "model": "Model",
       "modelHint": "Tindakan terjadwal berjalan melalui CLI — gunakan model claude_code/, codex/, gemini-cli/, atau pi/. String penyedia API gagal saat pemicuan.",
       "agentName": "Nama agen",
       "playbookName": "Nama playbook",
-      "prompt": "Prompt",
       "promptPlaceholder": "Prompt tugas untuk eksekusi terjadwal…",
       "project": "Proyek",
       "missedFire": "Pemicuan terlewat",
@@ -796,8 +521,6 @@
       "descriptionPlaceholder": "Deskripsi opsional…",
       "sectionTrigger": "Pemicu",
       "triggerType": "Jenis pemicu",
-      "triggerCron": "Cron",
-      "triggerInterval": "Interval",
       "triggerGithub": "poll GitHub",
       "cronExpr": "Ekspresi cron",
       "cronHint": "cron 5-field standar (menit jam hari bulan hari-kerja)",
@@ -815,13 +538,10 @@
       "actionKind": "Jenis tindakan",
       "kindAgent": "Agen",
       "kindFlow": "Alur",
-      "kindFanout": "Fanout",
-      "kindPlay": "Play",
       "model": "Model",
       "modelHint": "String model mesin CLI, mis. claude_code/sonnet",
       "agentName": "Nama agen",
       "playbookName": "Nama playbook",
-      "prompt": "Prompt",
       "promptPlaceholder": "Apa yang harus dilakukan agen setiap kali ini aktif…",
       "githubVarsHint": "Variabel template yang tersedia untuk prompt Anda:",
       "project": "Proyek",
@@ -863,7 +583,6 @@
       "colNextFire": "Berikutnya",
       "colActions": "Tindakan",
       "neverRun": "Belum pernah",
-      "notScheduled": "—",
       "editAction": "Edit"
     },
     "trigger": {
@@ -935,7 +654,6 @@
       "back": "Kembali",
       "loading": "Memuat sesi…",
       "loadError": "Gagal memuat sesi.",
-      "id": "ID",
       "branches": "Branch",
       "model": "Model",
       "provider": "Penyedia",
@@ -959,22 +677,6 @@
       "empty": "Tidak ada sesi lampau yang cocok dengan filter ini.",
       "loadMore": "Muat lebih banyak",
       "loadingMore": "Memuat…"
-    },
-    "filters": {
-      "searchPlaceholder": "Search sessions…",
-      "searchAria": "Search sessions by name or agent",
-      "allProjects": "All projects",
-      "noProject": "No project",
-      "projectAria": "Filter by project",
-      "projectSearchPlaceholder": "Search projects…",
-      "projectSearchAria": "Search projects",
-      "groupRecent": "Recent",
-      "groupAll": "All projects",
-      "noMatches": "No projects match your search",
-      "loadError": "Failed to load projects",
-      "retry": "Retry",
-      "dismiss": "Dismiss",
-      "clear": "Clear filters"
     }
   },
   "mission": {
@@ -1047,11 +749,9 @@
       "viewTable": "Tabel",
       "table": {
         "colName": "Nama",
-        "colStatus": "Status",
         "colUptime": "Waktu aktif",
         "colLastActivity": "Aktivitas terakhir",
-        "colKind": "Jenis",
-        "colId": "ID"
+        "colKind": "Jenis"
       }
     },
     "recent": {
@@ -1065,10 +765,6 @@
     "pulse": {
       "title": "Pulsa",
       "windowLabel": "Jendela aktivitas",
-      "window": {
-        "24h": "24h",
-        "7d": "7d"
-      },
       "loading": "Memuat aktivitas…",
       "error": "Aktivitas tidak tersedia · {message}",
       "unreachable": "API tidak terjangkau",
@@ -1121,7 +817,6 @@
     },
     "edge": {
       "kindReaction": "reaksi",
-      "kindLoop": "loop",
       "kindPipeline": "serah-terima",
       "kindQuiescence": "setelah semua stabil",
       "descReaction": "Unit baru diluncurkan setiap kali sinyal ini dikirimkan.",
@@ -1160,7 +855,6 @@
     "noCommands": "Tidak ada perintah tercatat.",
     "noErrors": "Tidak ada kesalahan. Semua pemanggilan alat berhasil.",
     "argsChip": "argumen",
-    "outputChip": "output",
     "countTools": "{count, plural, other {# alat}}",
     "countFailed": "{count, plural, other {# gagal}}",
     "countFiles": "{count, plural, other {# file}}",
@@ -1200,12 +894,10 @@
     "back": "Kembali",
     "validationIssues": "{count, plural, other {# masalah}}",
     "inspectorEmpty": "Pilih node untuk diperiksa",
-    "nodeLabel": "Label",
     "deleteNode": "Hapus node",
     "paletteLabel": "Palet node",
     "createTitle": "Alur kerja baru",
     "createName": "Nama",
-    "createNamePlaceholder": "my-workflow",
     "createDescription": "Deskripsi",
     "createDescriptionPlaceholder": "Apa yang dilakukan alur kerja ini?",
     "create": "Buat",
@@ -1217,27 +909,18 @@
     "engineModel": "Override model",
     "engineModelPlaceholder": "Kosongkan untuk menggunakan default mesin",
     "gateCondition": "Kondisi",
-    "gateConditionPlaceholder": "verdict == \"APPROVE\"",
     "gateConditionHint": "Edge keluar kedua adalah branch else.",
-    "chatPrompt": "Prompt",
     "chatPromptPlaceholder": "Instruksi untuk langkah chat ini…",
     "outgoingEdges": "Edge keluar",
     "edgeCondition": "Kondisi",
-    "edgeConditionPlaceholder": "output == \"ok\"",
     "edgeConditionHint": "Divalidasi saat menyimpan atau menjalankan.",
     "edgeConditionWarning": "Mungkin bukan ekspresi yang valid — akan diperiksa lagi saat menyimpan.",
-    "edgeConditionTarget": "→ {target}",
     "edgeConditionInputUnsupported": "Kondisi tidak didukung pada edge yang keluar dari node input — arahkan melalui node perantara.",
     "noOutgoingEdges": "Tidak ada edge keluar",
     "kinds": {
       "input": "Input",
-      "chat": "Chat",
-      "parse": "Parse",
-      "fanout": "Fan Out",
-      "engine": "Mesin",
-      "gate": "Gate"
+      "engine": "Mesin"
     },
-    "yamlPaneTitle": "YAML",
     "yamlApply": "Terapkan",
     "yamlDiscard": "Buang",
     "yamlMoreErrors": "+{count, plural, other {# lagi}}",
@@ -1250,26 +933,11 @@
     "rackEmpty": "Belum ada alur kerja."
   },
   "daemon": {
-    "unreachable": {
-      "title": "Studio needs a local lionagi daemon",
-      "body": "Studio couldn't reach a daemon at {base}. Default port is 8765; your data stays on your machine.",
-      "install": "pip install \"lionagi[studio]\"",
-      "run": "li studio"
-    },
-    "wrongApp": {
-      "title": "Another program is using this port",
-      "body": "Something answered at {base}, but it isn't a lionagi daemon.",
-      "fix": "Stop that program, or point the daemon at a different port:",
-      "command": "li studio --port 8766"
-    },
     "accessRequired": {
       "title": "Daemon ini memerlukan token akses",
       "body": "Daemon lionagi menjawab di {base}, tetapi menolak halaman ini. Daemon hanya menerima halaman dari origin lain yang membawa token akses, dan perintah li studio memberikannya ke halaman ini saat membukanya.",
-      "fix": "Jalankan ini di tempat daemon berjalan untuk membuka Studio dengan akses:",
-      "command": "li studio"
-    },
-    "retry": "Retry",
-    "dismiss": "Dismiss"
+      "fix": "Jalankan ini di tempat daemon berjalan untuk membuka Studio dengan akses:"
+    }
   },
   "teams": {
     "title": "Tim",
@@ -1307,7 +975,6 @@
     "emptyBody": "Proses engine muncul di sini setelah sebuah engine (misalnya `li engine`) mencatat sebuah pemanggilan.",
     "table": {
       "kind": "Jenis",
-      "status": "Status",
       "started": "Dimulai",
       "session": "Sesi"
     },
@@ -1317,7 +984,6 @@
       "started": "Dimulai",
       "ended": "Berakhir",
       "exportDir": "Direktori ekspor",
-      "error": "Error",
       "spec": "Spesifikasi"
     }
   },
