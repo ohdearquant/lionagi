@@ -701,7 +701,8 @@
       "title": "görev kontrol merkezi",
       "subtitle": "canlı sistem durumu — dikkat, aktif çalıştırmalar, son geçmiş",
       "ariaLabel": "görev kontrol merkezi",
-      "summary": "{running} çalışıyor · {attention} dikkat gerektiriyor"
+      "summary": "{running} çalışıyor · {attention} dikkat gerektiriyor",
+      "summaryRunningOnly": "{running} çalışıyor"
     },
     "attention": {
       "incomplete": "İlgilenilmesi gereken öğelerin verileri eksik.",

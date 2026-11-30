@@ -97,9 +97,18 @@ const SNOOZE_DURATIONS: { seconds: number; labelKey: string }[] = [
 
 function elapsedLabel(startedAt: number | string | null, nowSec: number): string {
   if (startedAt == null) return "—";
-  // Timestamps are float epochs — floor so sub-minute ages never render
-  // fractional seconds.
-  const s = Math.max(0, Math.floor(nowSec - Number(startedAt)));
+  // Timestamps are float epochs, but a gated play carries the start its play
+  // state recorded, which can be an ISO string. A value that reads as neither
+  // gets no age.
+  const epochSec =
+    typeof startedAt === "number"
+      ? startedAt
+      : startedAt.trim() !== "" && Number.isFinite(Number(startedAt))
+        ? Number(startedAt)
+        : Date.parse(startedAt) / 1000;
+  if (!Number.isFinite(epochSec)) return "—";
+  // Floor so sub-minute ages never render fractional seconds.
+  const s = Math.max(0, Math.floor(nowSec - epochSec));
   return formatElapsed(s, { showSeconds: false });
 }
 
