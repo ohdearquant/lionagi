@@ -534,7 +534,7 @@ type ToolResultPayload = {
   truncation?: PayloadTruncation;
 };
 type UiCommandPayload = { effect: UiEffect };
-type ProposalPayload = { proposal: CommandProposal; truncation?: PayloadTruncation };
+type ProposalPayload = { proposal: CommandProposal };
 type ConfirmationPayload = {
   proposalId: string; state: "required" | "confirmed" | "expired" | "executed";
   truncation?: PayloadTruncation;
@@ -575,8 +575,12 @@ Exact frame semantics:
 - `truncation` frames are written only by the D7 retention rule.
 - A payload that D7's per-frame limit shortened carries `truncation: PayloadTruncation`,
   naming the limit and the original size. Its long strings are cut; when its structure alone
-  is over the limit, the stored payload holds only that field, and `elidedFields` names up
-  to 32 of the dropped fields. A client shows such a frame's content as shortened.
+  is over the limit, the stored payload holds only `truncation`, and `elidedFields` names up
+  to 32 of the dropped fields. Such a payload lacks its frame type's required fields, so a
+  client reads it by `truncation` alone and shows the frame's content as shortened.
+- A `proposal` frame is never shortened. A proposal whose payload is over the per-frame
+  limit is refused, and D7's rule for a refused `proposal` frame applies, so a user is never
+  asked to confirm a proposal whose full content no client can show.
 - Stream delivery is ordered by `sequence`; reconnect may redeliver a frame after the
   client's cursor. Clients deduplicate by `(conversationId, sequence)`.
 - Every accepted request ends in exactly one durable `done` frame, including cancellation,
@@ -817,10 +821,11 @@ Conversation replay and model context are separate:
 
 Retention and replay of a turn's frames:
 
-- Each turn retains at most 2,000 frames and 8 MiB of serialized payload, and each frame at
-  most 64 KiB of payload. These are Studio defaults, not provider limits.
+- Each turn retains at most 2,000 frames and 8 MiB of serialized payload, not counting its
+  `truncation`, `error`, and `done` frames, and each frame at most 64 KiB of payload. These
+  are Studio defaults, not provider limits.
 - A payload over the per-frame limit is stored shortened, as D2's `truncation` field
-  describes.
+  describes, except a `proposal` payload, which is refused as D2 states.
 - The first frame a turn cannot retain under its frame or byte limit is not stored and
   takes no sequence; a `truncation` frame with `final: false` is stored in its place, naming
   the limit reached, and its counts cover that one frame. Later refused frames are counted
@@ -987,7 +992,8 @@ This section records what the tree holds against each decision. It changes no de
   retention limits are constants with no setting that overrides them; an `error` frame
   written during a turn, such as the one a denial writes, is checked against the limits and
   can be refused; a refused `proposal` frame leaves its pending proposal row, created before
-  the frame, so the tool waits until expiry on a proposal no stream client sees; `ui_command`
+  the frame, so the tool waits until expiry on a proposal no stream client sees; a `proposal`
+  payload over the per-frame limit is stored shortened instead of refused; `ui_command`
   frames and their effect rows are written without the retention check.
 - **D8**: built: append-only `admin_events` rows per transition; `audit_unavailable` before
   any command when the confirmation's audit cannot be written; an executed command whose
