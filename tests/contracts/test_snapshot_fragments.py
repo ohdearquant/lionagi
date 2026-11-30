@@ -1,12 +1,12 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Round-trip guarantees for the CLI and OpenAPI expectation files."""
+"""Round-trip guarantees for the public-surface expectation files."""
 
 import json
 
 import pytest
 
-from tests.contracts._snapshot import compact, expand
+from tests.contracts._snapshot import compact, expand, load_baseline
 
 
 def test_snapshot_fragments_preserve_literals_types_and_object_order():
@@ -33,6 +33,14 @@ def test_reused_nested_fragments_expand_to_independent_objects():
     first["actions"].append("--other")
     assert second == {"actions": ["--help"]}
     assert fragments["actions"] == ["--help"]
+
+
+def test_loaded_mcp_projections_have_independent_argument_schemas():
+    projections = load_baseline("mcp")["projections"]
+    agent_theme = projections["agent"]["schema"]["properties"]["theme"]
+    flow_theme = projections["orchestrate flow"]["schema"]["properties"]["theme"]
+    assert agent_theme is not flow_theme
+    assert agent_theme["enum"] is not flow_theme["enum"]
 
 
 @pytest.mark.parametrize(
