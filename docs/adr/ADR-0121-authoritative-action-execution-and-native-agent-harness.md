@@ -961,6 +961,11 @@ signature before implementation. Existing launches continue to use their current
    A planner that has already selected it may have incurred cost. Earlier planning spend and
    independently admitted work remain visible.
 
+A generative flow therefore has the early guarantee only for the legs known before planning, and
+the planner's spend is what a generative flow costs under strict preflight. Refusing every leg
+whose role is not known before planning was rejected: a generative flow assigns its roles while
+it plans, so that rule would refuse every generative flow.
+
 **Who can attest.** The D6 spawning adapter produces the D8 `CapabilityReport` from the same
 child leg and receiving server connection that the check covers. The child keeps that report,
 keyed by its minted actor, with the server and leg it describes. Parent `job.status` aggregates
