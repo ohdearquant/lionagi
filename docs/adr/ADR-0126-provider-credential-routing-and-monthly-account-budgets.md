@@ -1,6 +1,6 @@
 # ADR-0126: Provider credential routing and monthly account budgets
 
-- **Status**: Accepted, amended 2026-10-14, 2026-10-26, 2026-10-28, 2026-10-30, 2026-11-01, 2026-11-02, 2026-11-09, 2026-11-10, 2026-11-12, 2026-11-14 and 2026-11-17 (see Amendments 1 to 16).
+- **Status**: Accepted, amended 2026-10-14, 2026-10-26, 2026-10-28, 2026-10-30, 2026-11-01, 2026-11-02, 2026-11-09, 2026-11-10, 2026-11-12, 2026-11-14 and 2026-11-17 (see Amendments 1 to 16). Amendment 17 (2026-11-30) is proposed.
 - **Kind**: Aspirational
 - **Implementation-status**: Partial. D1–D6 and Amendments 1–8 support routed requests. D4 still returns a plain reservation without a single-use dispatch ticket; D6 chooses not-sent by request entry without revoking a ticket and joining the worker. See the current rules and Amendment 9 implementation status below.
 - **Area**: service-providers
@@ -2079,3 +2079,111 @@ including the statement waits described in Amendment 16 Decision 3.
   the token nor returns early.
 - The existing test that the admission bound never fires after the worker
   started stays green.
+
+## Amendment 17: An operator lists and reconciles open attempts
+
+- **Status**: Proposed
+- **Date**: 2026-11-30
+
+### The instruction this serves
+
+[Issue #4257](https://github.com/ohdearquant/lionagi/issues/4257), "accounts ledger: an attempt that
+ends without a priced response holds its ceiling until the month ends", asks in its fix shape:
+
+> 2. Persist the HTTP status and provider error type on every attempt that ends with a response, so the evidence the amendment keys on exists after the fact.
+> 3. Add the operator surface proposed in #4129 (option 1): list open attempts with their outcome, status and age, and reconcile one attempt, or all attempts with one outcome, at a stated cost with a source reference. Keep adjustment ids deterministic so a re-run writes nothing.
+
+This amendment answers item 3. Decision 1 states how the accepted amendments already answer
+item 2. Items 1 and 4 are outside this amendment.
+
+### Context
+
+An operator can hold evidence of a charge for a routed attempt that has no complete provider
+response. The ledger already settles one open attempt with a sourced reconciliation in one
+transaction (`lionhub/src/lionhub/providers/anthropic/accounts/_ledger.py::CredentialLedger.reconcile`).
+It has no per-attempt listing, and no meaning for a reconciliation of several attempts, including a
+retry after a run that stopped part way. Since Amendment 11, a matching committed admission closes
+a strictly older open hold at zero once its lease has passed, so a hold no longer waits for the end
+of the month; reads, refusals and other credit periods can still leave a row open.
+
+### Decision
+
+1. **The accepted evidence rules stand.** Amendments 7, 9 and 10 govern what an attempt records,
+   and they supersede the request for an HTTP status and provider error type on every response.
+   Amendment 10 keeps the first status that a committed ending write recorded for the attempt,
+   including 200 on a stream that ended early; a missing status means none was recorded.
+   Amendment 7 keeps the first validated type and class of a qualifying `request_rejected` write.
+   Amendment 9 decides which status and type pairs settle at zero. A status in the diagnostic
+   column alone never establishes a typed settlement.
+2. **The census reads and writes nothing.** For one provider, one account and one ledger credit
+   period, it lists each open attempt with its ID, its recorded outcome, its age from the stored
+   creation time and the HTTP evidence it recorded. A missing outcome is shown as `unknown`. A live
+   call and an attempt interrupted before its ending write can show the same row, and the census
+   infers nothing about any process from an age or a null field. It runs in one read transaction
+   through the existing bounded runner, and runs no lease sweep and no provider call.
+3. **Where the selection lives.** An operator-supplied operation ID, a UUID, names each
+   reconciliation operation, and the operator reuses it to retry. The ledger keeps one row per
+   operation in a supplemental table, `reconciliation_operation`, added to a version 1 ledger by
+   `CREATE TABLE IF NOT EXISTS` under the schema lock and required by the unlocked fast path, as the
+   warm-prefix and probe-failure tables are
+   (`lionhub/src/lionhub/providers/anthropic/accounts/_ledger.py::CredentialLedger._ensure_schema`).
+   `user_version` stays 1. The row holds the operation ID as its key; the provider, account and
+   credit period; the selector, which is one attempt ID or one outcome to match; the cost per
+   attempt in nano-USD; the source reference; the selected attempt IDs as a sorted JSON array; and
+   the creation time.
+4. **When the selection is written.** The first call with a new operation ID runs one write
+   transaction. It validates the scope, reads the matching open attempts, refuses when a named
+   attempt lies outside the provider, account or period, and inserts the operation row with the
+   selected IDs. That transaction commits before any adjustment of the operation begins, so no
+   adjustment exists without its committed record, and reading the selection and freezing it are
+   one step against concurrent settlement. An empty selection is recorded as an empty array.
+5. **A retry reads the record, never the selector.** A call with an existing operation ID compares
+   the provider, account, period, selector, cost and source with the stored row. Any difference is
+   refused before any write, naming the operation ID. On a match the stored attempt IDs are
+   applied: an attempt opened later never joins, and an empty operation stays empty.
+6. **One adjustment per attempt, each in its own transaction.** The adjustment ID of an attempt is
+   derived from the operation ID and the attempt ID with `uuid5` under a namespace of its own, built
+   in one place as the lease adjustment IDs are
+   (`lionhub/src/lionhub/providers/anthropic/accounts/_ledger.py::_lease_adjustment_id`). Each
+   selected attempt is settled through the existing single-attempt reconciliation transaction, so
+   its range, overflow and conflict rules apply unchanged. An identical retry writes nothing, and a
+   retry after a commit whose acknowledgement was lost replays as a match. A conflicting target,
+   cost or source, including an attempt that settled on its own before its adjustment, is reported
+   naming that attempt; it neither undoes nor stops the adjustments of the others. The stated cost
+   applies to each selected attempt: three attempts at 10,000 nano-USD record 30,000 nano-USD. Cost
+   enters settled spend once, through the attempt, and the reconciliation adjustment carries zero
+   delta. Missing usage is no basis for an operator to enter zero.
+7. **Typed closure stays separate.** Ordinary sourced reconciliation uses independent billing
+   evidence and the attempt's stored period, including an earlier period the operator names.
+   Amendment 9 decision 4 still requires qualifying typed evidence, its validated source and the
+   current admission period for a new typed closure, and a matching replay of one may come after
+   the period rolls over. Selecting several rows gives typed evidence to none of them.
+
+### Consequences
+
+An operator can list the holds a process left open and close them, and a retry after any
+interruption ends where one uninterrupted run would have ended. The ledger gains one supplemental
+table; no existing table changes and `user_version` stays 1. Late validated usage after closure
+still follows Amendment 11, positive-cost runtime evidence after a reconciliation still produces
+Amendment 13's warning, and a reconciliation is not a successful billing probe under Amendment 15.
+A missing outcome supports no claim about an earlier process and no change to a provider invoice.
+The command-line spelling is an implementation choice.
+
+### Verification
+
+- The census lists a null outcome as `unknown` and a legacy null status as null, and the ledger's
+  rows and change count are the same after the call as before it.
+- Selection by one ID, by one outcome over several attempts at one per-attempt cost, and in an
+  explicitly named earlier period. An attempt of another account or period is refused, and neither
+  an operation row nor an adjustment is written.
+- An empty and a non-empty operation, then a new matching attempt: a retry applies only the stored
+  set, and the empty operation stays empty.
+- A run stopped after the operation row commits and before the first adjustment, and a run stopped
+  after one of three adjustments: the retry produces exactly the adjustment IDs, count, per-attempt
+  costs and total spend of an uninterrupted run.
+- A retry with a changed cost, source, selector or scope is refused naming the operation ID, and
+  nothing is written.
+- An attempt that the runtime settles between the freeze and its adjustment is reported as a
+  conflict naming it, and the other attempts still settle.
+- An existing version 1 ledger gains the table on its first open, the unlocked fast path requires
+  it, and `user_version` stays 1.
