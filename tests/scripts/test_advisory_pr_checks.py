@@ -1370,6 +1370,7 @@ CI_CHANGES_FILTERS = {
         "lionhub/src/lionhub/agent/khive_actor.py",
         "lionhub/src/lionhub/agent/spec.py",
         "lionhub/src/lionhub/orchestration/__init__.py",
+        "lionhub/src/lionhub/orchestration/_plugin_files.py",
         "lionhub/src/lionhub/orchestration/arguments.py",
         "lionhub/src/lionhub/orchestration/console.py",
         "lionhub/src/lionhub/orchestration/flow/__init__.py",
