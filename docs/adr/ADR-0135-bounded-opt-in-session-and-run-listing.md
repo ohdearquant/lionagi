@@ -769,7 +769,7 @@ and uses refresh for a new traversal.
 This amendment requires project review and signature before implementation. It adds a
 report after Fleet project grouping lands. D1–D6 continue to govern listing. The report
 reads existing state and introduces no schema, index, migration or write-time aggregate.
-The access-path decision in A2 is open. [Project grouping](https://github.com/ohdearquant/lionagi/issues/3056) · [Analytics](https://github.com/ohdearquant/lionagi/issues/3057)
+A2 adopts a bounded-candidate exception to the indexed-window requirement. [Project grouping](https://github.com/ohdearquant/lionagi/issues/3056) · [Analytics](https://github.com/ohdearquant/lionagi/issues/3057)
 
 ### A1 — One period and project for every metric
 
@@ -827,9 +827,10 @@ compatibility DDL lives in `lionhub/src/lionhub/state/schema.sql`.
 Session-creation range for All projects or a creation range within named/NULL project.
 Under the indexed-window requirement the affected scopes must return **unavailable**
 before reading Session data. The product cannot promise an exact All/24h report on a
-large store with these indexes. There are two implementation choices for the owner:
+large store with these indexes. This amendment adopts the first of the two paths below and
+defers the second:
 
-- **Recommended narrow first delivery, only if explicitly approved:** admit scopes whose
+- **Bounded-candidate exception (adopted).** Admit scopes whose
   *entire indexed candidate population* fits the budget below. For a named project seek
   its exact non-NULL project entry. For All or Unassigned use an unfiltered primary-key
   traversal within the authorized store. Choose one basis up front and run the bounded
@@ -843,10 +844,11 @@ large store with these indexes. There are two implementation choices for the own
   operator select a smaller named project. If the selected basis cannot be enforced,
   return unavailable. This exception supplies bounded small-scope results without
   satisfying the requested creation-time access path.
-- **Otherwise defer activation** until a separately proposed and signed schema slot
-  **after version 12** supplies an appropriate time/project access path and both native
-  engines qualify it. No index is authorized here, including on first read. In either
-  case, no global count, unbounded aggregate or scan-until-enough-matches is a fallback.
+- **A creation-time access path is deferred** until a separately proposed and signed schema
+  slot **after version 12** supplies an appropriate time/project access path and both native
+  engines qualify it. Until then every scope outside the exception returns unavailable. No
+  index is authorized here, including on first read. No global count, unbounded aggregate or
+  scan-until-enough-matches is a fallback.
 
 ### A3 — One bounded read snapshot or a refusal
 
@@ -914,10 +916,10 @@ hardware/storage and the explicit A2 disposition. Independent observations are r
   complete snapshot. No served-model amount may appear.
 - Seed **20,000, 200,000 and 1,000,000** historical Sessions with dense, sparse,
   NULL-heavy, mirror-heavy, tied-time, wide-metadata and physically churned data.
-  Keep a small named project identical as unrelated history grows. Under the narrow
-  choice, prove exact results for that project and prompt refusal for All, Unassigned
-  and a large named project, even with an empty requested hour. Under deferral, prove
-  the missing-path refusal before Session traversal. Also seed small complete stores
+  Keep a small named project identical as unrelated history grows. Prove exact
+  results for that project and prompt refusal for All, Unassigned and a large named
+  project, even with an empty requested hour. Where no admitted basis can be enforced,
+  prove the missing-path refusal before Session traversal. Also seed small complete stores
   to test row/byte budget minus one, at the boundary and plus one, including the cost
   of a single oversized value. Verify that the exception's key-only count stops at
   4,097 before any fact read and that admitted reports label the whole-project or
