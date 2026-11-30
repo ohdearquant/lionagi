@@ -773,6 +773,15 @@ async def _resolve_invocation_terminal_flow(
             )
         elif status is not None:
             outcome = _child_outcome(status, "Flow")
+        elif metadata["child_statuses"] and fallback_status == "completed":
+            # A clean flow exit doesn't establish completion of an unfinished child.
+            outcome = (
+                "completed_empty",
+                RunReasons.COMPLETED_EMPTY_NO_EVIDENCE,
+                "Flow exited cleanly while at least one child session had not "
+                "reached a terminal status; the flow's exit is not evidence that "
+                "the child's work finished.",
+            )
         elif fallback_status == "completed":
             outcome = ("completed", RunReasons.COMPLETED_OK, "Flow completed successfully.")
         elif fallback_status == "timed_out":
