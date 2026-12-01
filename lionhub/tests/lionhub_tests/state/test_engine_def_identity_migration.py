@@ -10,7 +10,7 @@ from contextlib import closing
 
 import pytest
 from sqlalchemy import CheckConstraint, MetaData
-from sqlalchemy.dialects import sqlite
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.schema import CreateTable
 
 from lionhub.state.db import _SCHEMA_PATH, SchemaMigrationRequiredError, StateDB
@@ -18,6 +18,18 @@ from lionhub.state.schema_meta import engine_defs
 
 _INSERT = "INSERT INTO engine_defs (id,name,kind,created_at,updated_at) VALUES (?,?,?,0,0)"
 _STAMP = "SELECT value FROM schema_meta WHERE key='version'"
+
+
+def test_preset_identity_check_is_sqlite_only_after_metadata_copy():
+    scoped = engine_defs.to_metadata(MetaData(), schema="first_scope")
+    copied = scoped.to_metadata(MetaData(), schema="second_scope")
+    for table in (engine_defs, scoped, copied):
+        sqlite_ddl = str(CreateTable(table).compile(dialect=sqlite.dialect()))
+        pg_ddl = str(CreateTable(table).compile(dialect=postgresql.dialect()))
+        assert "ck_engine_defs_text_identity" in sqlite_ddl
+        assert "typeof(id) = 'text' AND typeof(kind) = 'text'" in sqlite_ddl
+        assert "ck_engine_defs_text_identity" not in pg_ddl
+        assert "typeof(" not in pg_ddl
 
 
 def _declaration(source, *, legacy):
