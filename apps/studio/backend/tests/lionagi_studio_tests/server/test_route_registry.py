@@ -21,6 +21,9 @@ from lionagi_studio.registry import iter_studio_routes as _iter_at_import  # noq
 # migrated area is registered now — before the autouse fixture clears _ROUTES.
 _AREAS_AT_IMPORT = {r.area for r in _iter_at_import()}
 _KEYS_AT_IMPORT = [(r.path, r.method) for r in _iter_at_import()]
+_ROUTES_AT_IMPORT = [
+    (r.handler.__module__, r.method, r.path, r.area, r.tags) for r in _iter_at_import()
+]
 
 # Fixtures
 
@@ -267,6 +270,80 @@ def test_loaded_registry_has_no_duplicate_routes():
 
     load_studio_route_modules()  # must not raise on a second call
     assert len(_KEYS_AT_IMPORT) == len(set(_KEYS_AT_IMPORT)), "duplicate (path, method) in registry"
+
+
+# The area each route module registers under. A route's area selects it in
+# iter_studio_routes(area=...) and, unless the route passes its own tags, is
+# its only OpenAPI tag.
+_MODULE_AREAS = {
+    "lionagi_studio.services.agents": "agents",
+    "lionagi_studio.services.approvals": "approvals",
+    "lionagi_studio.services.attention": "attention",
+    "lionagi_studio.services.attention_board": "attention",
+    "lionagi_studio.services.casts": "casts",
+    "lionagi_studio.services.definitions": "definitions",
+    "lionagi_studio.services.engine_defs": "engine-defs",
+    "lionagi_studio.services.hooks_library": "hooks",
+    "lionagi_studio.services.mcp_servers": "mcp",
+    "lionagi_studio.services.operator": "operator",
+    "lionagi_studio.services.operator_hooks": "operator",
+    "lionagi_studio.services.playbooks": "playbooks",
+    "lionagi_studio.services.plugins": "plugins",
+    "lionagi_studio.services.projects": "projects",
+    "lionagi_studio.services.run_tags": "sessions",
+    "lionagi_studio.services.shows": "shows",
+    "lionagi_studio.services.skills": "skills",
+    "lionagi_studio.services.stats": "stats",
+    "lionagi_studio.services.teams": "teams",
+    "lionagi_studio.services.workflow_defs": "workflow-defs",
+    "lionhub.serve.daemon.services.admin": "admin",
+    "lionhub.serve.daemon.services.dispatch": "dispatch",
+    "lionhub.serve.daemon.services.engine_runs": "engine-runs",
+    "lionhub.serve.daemon.services.identity": "identity",
+    "lionhub.serve.daemon.services.invocations": "invocations",
+    "lionhub.serve.daemon.services.launches": "launches",
+    "lionhub.serve.daemon.services.pairing": "pairing",
+    "lionhub.serve.daemon.services.run_resume": "runs",
+    "lionhub.serve.daemon.services.runs": "runs",
+    "lionhub.serve.daemon.services.schedules": "schedules",
+    "lionhub.serve.daemon.services.sessions": "sessions",
+}
+
+# Every route whose tags differ from the default (area,).
+_NON_DEFAULT_TAGS = {
+    ("GET", "/artifacts/by-session/{session_id}"): ("artifacts",),
+    ("GET", "/artifacts/{artifact_id}"): ("artifacts",),
+    ("GET", "/identity"): (),
+    ("GET", "/schedules/runs/{run_id}"): ("schedules", "schedule-runs"),
+    ("GET", "/stats"): (),
+    ("GET", "/stats/activity"): (),
+    ("GET", "/stats/spend"): (),
+    ("GET", "/stats/spend/rollup"): (),
+    ("POST", "/shows/import"): ("shows", "shows"),
+    ("POST", "/studio/disconnect"): (),
+    ("POST", "/studio/pair"): (),
+    ("POST", "/studio/pairing-codes"): (),
+}
+
+
+def test_every_route_carries_its_module_area_and_pinned_tags():
+    modules = {module for module, *_ in _ROUTES_AT_IMPORT}
+    assert modules == set(_MODULE_AREAS), (
+        f"route modules drifted: missing={set(_MODULE_AREAS) - modules}, "
+        f"unexpected={modules - set(_MODULE_AREAS)}"
+    )
+    wrong_area = [
+        (module, method, path, area)
+        for module, method, path, area, _tags in _ROUTES_AT_IMPORT
+        if area != _MODULE_AREAS[module]
+    ]
+    assert not wrong_area, f"routes outside their module's area: {wrong_area}"
+    non_default = {
+        (method, path): tags
+        for _module, method, path, area, tags in _ROUTES_AT_IMPORT
+        if tags != (area,)
+    }
+    assert non_default == _NON_DEFAULT_TAGS
 
 
 # 6. Live app still exposes its full route table (behavior-preservation gate)
