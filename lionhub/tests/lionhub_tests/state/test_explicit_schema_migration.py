@@ -264,6 +264,7 @@ async def test_incomplete_current_store_requires_end_time_repair(store_url, monk
 
 
 async def test_version_six_migration_only_stamps_the_store(store_url, monkeypatch):
+    monkeypatch.setattr(state_db, "SCHEMA_VERSION", "7")
     await _seed(store_url, "6")
     _, before, _ = await _snapshot(store_url)
     writes = []
@@ -419,3 +420,38 @@ async def test_competing_callers_raise_the_version_once(
 
     assert stamps == ["6"]
     assert (await _snapshot(store_url))[0] == state_db.SCHEMA_VERSION
+
+
+async def test_engine_def_identity_across_backends(store_url):
+    """Check physical nullability and direct driver writes on the shared SQLite/PostgreSQL fixture."""
+    from sqlalchemy.exc import DBAPIError
+
+    await _seed(store_url, "7")
+    await _migrate(store_url)
+    engine = create_async_engine(store_url)
+    insert = text(
+        "INSERT INTO engine_defs (id,name,kind,created_at,updated_at) VALUES (:id,:name,:kind,0,0)"
+    )
+    try:
+        async with engine.begin() as conn:
+            columns = await conn.run_sync(lambda sync: inspect(sync).get_columns("engine_defs"))
+            address = {c["name"]: (c["nullable"], str(c["type"]).upper()) for c in columns}
+            assert address["id"] == address["kind"] == (False, "TEXT")
+            for no, (identity, kind) in enumerate(
+                ((None, "research"), (b"\xffid", "research"), ("valid", b"\xffkind"))
+            ):
+                with pytest.raises(DBAPIError):
+                    async with conn.begin_nested():
+                        await conn.execute(
+                            insert, {"id": identity, "name": f"invalid-{no}", "kind": kind}
+                        )
+            for identity, kind in (("", "research"), ("é試", "研究")):
+                await conn.execute(insert, {"id": identity, "name": f"label-{kind}", "kind": kind})
+                assert (
+                    await conn.scalar(
+                        text("SELECT kind FROM engine_defs WHERE id=:id"), {"id": identity}
+                    )
+                    == kind
+                )
+    finally:
+        await engine.dispose()
