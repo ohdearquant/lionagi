@@ -2130,18 +2130,30 @@ unretried. It does not cover these writes, which run after the provider has answ
    After a billing rejection, the refused transaction is the one that carries the block; the
    attempt stays open at its ceiling, as Amendment 12 Decision 2 already says of a ledger error,
    until the Amendment 11 lease closes it. A refused block from either path is recorded by
-   `AccountRouter` as pending, with its reason (`auth_required`, or the billing class) and the time
-   read from the ledger's clock immediately before the refused call. Any other exception
-   propagates as before.
+   `AccountRouter` as a pending entry. The record holds at most one entry per account, keyed by
+   the account's label. An entry is the pair of its reason (`auth_required`, or the billing class)
+   and its time, the ledger's clock read immediately before the refused call. A later refusal on
+   the same account, with the same reason or another, replaces the entry with its own reason and
+   time, so the entry always carries the latest refusal; an operator clear between the two
+   refusals does not stop the second, which the provider gave after that clear. The time is read
+   in this process from the clock the ledger itself uses (`CredentialLedger.read_clock`), with no
+   ledger call, so it cannot be refused with `ledger_busy` or `ledger_unavailable`. A clock that
+   returns no aware time raises `ValueError` before the block write is tried, and it propagates.
+   Any other exception propagates as before.
 2. **The router writes a held block before it reserves.** Before `begin` or `begin_probe` reserves
    anything, it writes every pending block itself. Concurrent calls therefore each write before
    they reserve, and none can reserve ahead of the write. A write that lands removes its entry. A
    write the ledger refuses fails that `begin` with the ledger's own code, keeps the entry, and is
    tried again by the next `begin`. No reservation in this process can therefore choose the
-   account until its block is in the ledger. The record lives in one router in one process and
-   takes no lock, so it is safe when that router serves calls from more than one event loop: each
-   call writes the entries itself before it reserves, the write is idempotent under Decision 3,
-   and a call removes an entry only if it is unchanged since that call read it.
+   account until its block is in the ledger. The record lives in one router in one process. That
+   router serves calls from more than one event loop, and so from more than one thread, so one
+   `threading.Lock` guards the record. It is held for three steps only, and never across an
+   await: replacing an entry under Decision 1, copying the entries before the writes, and
+   removing an entry after its write. A call removes an entry only if the account's entry still
+   equals, by value, the (reason, time) pair that call copied. An entry a later refusal replaced
+   while the write ran differs in its reason or its time, so it stays for the next `begin`; a
+   replacement equal in both is the same block. Two calls that copy the same entry may both
+   write it; the write is idempotent under Decision 3, so the account changes once.
 3. **An operator clear wins over a late write.** The pending write is conditional. In one
    transaction the ledger writes the block as `block()` does, unless the account already has a
    block or an `unblock` adjustment for that account has a `created_at` at or after the pending
@@ -2150,9 +2162,12 @@ unretried. It does not cover these writes, which run after the provider has answ
    Both `CredentialLedger.clear_block` and the Amendment 15 probe clear write that adjustment
    (`lionhub/src/lionhub/providers/anthropic/accounts/_ledger.py::CredentialLedger._clear_block_in_transaction`).
    When such a clear exists, the write changes nothing, the entry is dropped, and one INFO line
-   names the account. A key an operator cleared after the refused response is not blocked again
-   by that earlier answer, which is the guarantee Amendment 12 Decision 2 gives an identical
-   replay.
+   names the account. The guarantee is stated against the entry's time. A clear recorded at or
+   after it wins, and the held block is never written. A clear recorded before it, including one
+   between the provider's answer and that reading, loses and the block is written, exactly as
+   it would have been had the refused write succeeded, since that write would have landed after
+   the clear. For a clear at or after the entry's time, this is the guarantee Amendment 12
+   Decision 2 gives an identical replay.
 4. **The caller gets the provider's answer.** After a 401 or 403, the caller receives
    `AccountRoutingError(auth_failed)` with the account, the attempt id and the HTTP status whether
    both writes committed, one was refused, or both were. After a billing rejection whose
@@ -2187,7 +2202,11 @@ unretried. It does not cover these writes, which run after the provider has answ
 - **Other refused writes.** A refused settlement of any other outcome, a non-billing rejection
   included, writes no block and still reaches the caller as the ledger's code, as before.
 - **Clock.** Decision 3 compares two readings of the ledger's clock. The ledger is a local file,
-  so the processes that share it read the same host clock.
+  so the processes that share it read the same host clock. It is the wall clock, not a monotonic
+  one, so a backward step can invert the comparison either way. Between an entry's reading and a
+  later clear, the clear reads as earlier and the held block is written over it. Between a clear
+  and a later entry's reading, the clear reads as later and stops the block of a refusal that
+  followed it.
 
 ### Alternatives considered
 
@@ -2216,9 +2235,12 @@ Each item is a test, and each names a control that must behave differently.
    unrelated account fails with the ledger's code, sends nothing, and keeps the entry.
 3. A refused block, then `clear_block`, then `begin`: no block is written, the entry is gone, and
    the account is reserved. Control: a clear dated before the pending entry does not stop the
-   write. An account already blocked for another reason keeps that reason and its block
-   generation, and the entry is gone. Two concurrent `begin` calls with one entry advance the
-   block generation once.
+   write. An entry a second refusal replaces while its write runs stays, and the next `begin`
+   writes it. Control: an entry left unchanged is removed. An account already blocked for another
+   reason keeps that reason and its block generation, and the entry is gone. The block generation
+   is the ledger's per-account counter that advances by one on every update of `block_reason` that
+   sets a reason or clears one, a write repeating the reason already there included. Two concurrent
+   `begin` calls with one entry advance the block generation once.
 4. On the request path and on the streamed path, after a 401 with the block refused as
    `ledger_busy` and again as `ledger_unavailable`: the caller receives `auth_failed` with the
    account, the attempt id and the status, and the request is not retried. Control: the behavior
