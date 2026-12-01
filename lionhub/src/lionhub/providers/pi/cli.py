@@ -9,7 +9,7 @@ import contextlib
 import json
 import logging
 import os
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 from textwrap import shorten
@@ -37,6 +37,7 @@ from lionhub.providers._cli_subprocess import (
     discover_cli,
     ndjson_from_cli,
     print_readable,
+    redact_runtime_fields_in_place,
     validate_message_prompt,
 )
 from lionhub.providers._subagent_admission import (
@@ -243,6 +244,11 @@ class PiCodeRequest(BaseModel):
             return data
         for prefix, prov, strip in _PI_MODEL_PROVIDER_MAP:
             if model.startswith(prefix):
+                if not isinstance(data, MutableMapping):
+                    # A read-only mapping cannot take the inferred provider, so it goes
+                    # on a copy, after redaction refuses one that carries env or on_spawn.
+                    redact_runtime_fields_in_place(data)
+                    data = dict(data)
                 data["provider"] = prov
                 if strip:
                     data["model"] = model[len(prefix) :]
