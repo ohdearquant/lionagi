@@ -122,6 +122,7 @@ from lionhub.state.reasons import (
 from lionhub.state.schema_meta import definitions as _definitions_table
 from lionhub.state.schema_meta import metadata
 from lionhub.state.schema_meta import schedules as _schedules_table
+from lionhub.state.schema_migrations import MIGRATION_COLUMN_TYPES as _MIGRATION_COLUMN_TYPES
 from lionhub.state.schema_migrations import MIGRATION_COLUMNS as _MIGRATION_COLUMNS
 from lionhub.state.schema_migrations import MIGRATION_CONSTRAINTS as _MIGRATION_CONSTRAINTS
 from lionhub.state.schema_migrations import MIGRATION_INDEXES as _MIGRATION_INDEXES
@@ -2158,6 +2159,7 @@ class StateDB:
         # After create_all, which guarantees sessions exists for a store that never had it, and
         # before any write carrying a value the pre-existing CHECK does not name.
         await self._reconcile_constraints(conn)
+        await self._reconcile_column_types(conn)
         await conn.execute(
             text(
                 "UPDATE engine_runs SET parent_session_id = session_id "
@@ -2209,6 +2211,7 @@ class StateDB:
     _MIGRATION_COLUMNS: dict[str, list[tuple[str, str]]] = _MIGRATION_COLUMNS
     _MIGRATION_INDEXES: dict[str, tuple[str, ...]] = _MIGRATION_INDEXES
     _MIGRATION_CONSTRAINTS: dict[str, tuple[str, ...]] = _MIGRATION_CONSTRAINTS
+    _MIGRATION_COLUMN_TYPES: dict[str, tuple[str, ...]] = _MIGRATION_COLUMN_TYPES
 
     async def _reconcile_columns(self, conn: AsyncConnection) -> None:
         for table, columns in self._MIGRATION_COLUMNS.items():
@@ -2310,6 +2313,11 @@ class StateDB:
     async def _reconcile_constraints(self, conn) -> None:
         """Widen CHECK constraints that ``metadata.create_all`` cannot alter; PostgreSQL only."""
         for statement in self._MIGRATION_CONSTRAINTS.get(self.dialect, ()):
+            await conn.execute(text(statement))
+
+    async def _reconcile_column_types(self, conn) -> None:
+        """Widen column types that ``metadata.create_all`` cannot alter; PostgreSQL only."""
+        for statement in self._MIGRATION_COLUMN_TYPES.get(self.dialect, ()):
             await conn.execute(text(statement))
 
     async def _backfill_dispatched_at_once(self, conn) -> None:
