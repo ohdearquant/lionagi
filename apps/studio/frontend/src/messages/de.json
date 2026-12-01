@@ -903,6 +903,8 @@
     "tabAria": "Tab {label}, {position} von {total}"
   },
   "workflow": {
+    "pinnedRevision": "Workflow {name} · Revision {version}",
+    "unpinnedRevision": "Workflow {name} · Revision nicht festgehalten",
     "editorTitle": "Workflow-Editor",
     "save": "Speichern",
     "saving": "Wird gespeichert…",

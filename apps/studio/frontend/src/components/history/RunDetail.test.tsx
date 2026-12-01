@@ -37,6 +37,7 @@ vi.mock("@/lib/api", async () => {
   return {
     ...actual,
     getSession: vi.fn(),
+    getWorkflowRevision: vi.fn(),
     getSessionSignalPage: vi.fn(),
     getInvocation: vi.fn(),
     streamSession: vi.fn(() => () => {}),
@@ -2639,6 +2640,53 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
       unmount,
     };
   }
+
+  it("loads the historical workflow graph by its pinned revision and identifies an unpinned run", async () => {
+    const { getWorkflowRevision } = await import("@/lib/api");
+    vi.mocked(getWorkflowRevision).mockResolvedValue({
+      id: "historical-id",
+      workflow_def_id: "logical-id",
+      revision: 2,
+      content_hash: "stored-hash",
+      spec_json: { version: 1, nodes: [], edges: [], inputs: ["historic"], outputs: [] },
+    });
+    const session = {
+      ...sessionWithBranches(edgedGraph),
+      workflow_provenance: "pinned",
+      workflow_def_id: "logical-id",
+      workflow_def_name: "Original",
+      workflow_revision_id: "historical-id",
+      workflow_revision: 2,
+      workflow_content_hash: "stored-hash",
+    };
+    const { container, unmount, rerenderWithRun } = await mountRunDetail(session);
+    try {
+      const summary = [...container.querySelectorAll("summary")].find((item) =>
+        item.textContent?.includes("Original"),
+      );
+      expect(summary?.textContent).toContain("revision 2");
+      expect(getWorkflowRevision).not.toHaveBeenCalled();
+      await act(async () => {
+        const details = summary!.parentElement as HTMLDetailsElement;
+        details.open = true;
+        details.dispatchEvent(new Event("toggle"));
+      });
+      expect(getWorkflowRevision).toHaveBeenCalledWith("logical-id", 2);
+      expect(container.textContent).toContain("stored-hash");
+      expect(container.textContent).toContain("historic");
+      await rerenderWithRun("old", {
+        ...sessionWithBranches(edgedGraph),
+        id: "old",
+        workflow_provenance: "unpinned",
+        workflow_def_id: "old-id",
+        workflow_def_name: "Old workflow",
+      });
+      expect(container.textContent).toContain("Old workflow · revision unpinned");
+      expect(container.textContent).not.toContain("stored-hash");
+    } finally {
+      unmount();
+    }
+  });
 
   async function openExpandedGraph(container: HTMLDivElement) {
     const expand = container.querySelector<HTMLButtonElement>(

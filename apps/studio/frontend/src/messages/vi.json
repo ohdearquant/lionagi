@@ -904,6 +904,8 @@
     "tabAria": "thẻ {label} {position}/{total}"
   },
   "workflow": {
+    "pinnedRevision": "Quy trình {name} · phiên bản {version}",
+    "unpinnedRevision": "Quy trình {name} · chưa cố định phiên bản",
     "editorTitle": "trình sửa quy trình làm việc",
     "save": "lưu",
     "saving": "đang lưu…",

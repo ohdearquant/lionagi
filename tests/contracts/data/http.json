@@ -11358,7 +11358,39 @@
           ],
           "summary": "Get Workflow Def",
           "parameters": [
-            "@fixture/def-id-path-parameter"
+            {
+              "name": "content_hash",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Content Hash"
+              }
+            },
+            "@fixture/def-id-path-parameter",
+            {
+              "name": "revision",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Revision"
+              }
+            }
           ],
           "responses": {
             "200": {
@@ -13934,6 +13966,29 @@
       },
       "UpdateWorkflowDefRequest": {
         "properties": {
+          "expected_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
           "name": {
             "anyOf": [
               {

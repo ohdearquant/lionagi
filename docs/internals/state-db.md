@@ -93,6 +93,45 @@ Setting `LIONAGI_STATE_AUTO_MIGRATE=1` opts native writable opens into the same
 migration path during an upgrade. The setting defaults to off. Use the same
 offline cutover when opting in.
 
+### Workflow definition revisions
+
+Schema version 9 introduces immutable graph revisions. An upgrade from version
+8 backfills workflows. An upgrade from version 7 first applies the preset
+identity checks, then backfills workflows in the same transaction. If either
+step fails, the origin version and its data remain available. Stop older Studio and
+daemon writers and run `li state migrate` before restarting them. Migration
+preserves each definition's public id, name and timestamps and writes revision 1
+from its last saved graph. A draft with no graph becomes revision 1 of the JSON
+value `null`. Its SHA-256 is
+`74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b`.
+Earlier saves that were overwritten before migration cannot be recovered.
+
+The state store hashes the UTF-8 bytes of JSON with recursively sorted object
+keys, compact separators and unescaped Unicode. An integral number is written as an integer. Other finite numbers use their shortest round-trip spelling, with decimal preferred on a tie. Array order is
+significant. All reads of a revision decode these same stored bytes. Live
+definition names are unique within the reserved empty namespace. Deleting a
+definition removes it from list and name lookups, frees its name and rejects
+new runs. A direct read by definition id still returns its head. Reusing the
+name creates a new id.
+
+Studio's `GET /api/workflow-defs/{id}` returns the current definition with
+`revision_id`, `revision` and `content_hash`. A PUT carrying `expected_revision`
+returns HTTP 409 when the head changed. Equivalent graph content keeps the
+current revision, including a metadata-only edit. A changed graph advances
+the head and appends a revision in one transaction. PostgreSQL serializes
+writers on the definition row and SQLite uses its existing immediate write
+transaction.
+
+Use `GET /api/workflow-defs/{id}?revision=2` to read revision 2, or pass
+`content_hash` to read the newest revision containing those bytes. Both
+return the immutable revision record, including its creation time and source
+identifiers. A fixed run resolves one such snapshot before compilation.
+Its session detail reports the admitted revision id, revision number and hash.
+Studio uses the definition id and revision number to read that graph even
+after rename or deletion. Historical workflow sessions retain their original name
+and id and report `workflow_provenance: "unpinned"`. Model, tool and profile
+resolution have their own provenance.
+
 ### Durable CLI worker records
 
 Schema version 5 adds nullable `sessions.cli_worker_generation` and
