@@ -9,6 +9,8 @@ import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from hashlib import sha256
+from io import BytesIO, TextIOWrapper
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -1150,6 +1152,36 @@ def load_agent_profile(name: str, *, cwd: Path | None = None) -> AgentProfile:
     enabled + version-compatible (see ``lionagi.plugins``). Project-local
     directories are found from *cwd*, the process working directory by default.
     """
+    return _load_agent_profile(name, cwd, Path.read_text)
+
+
+@dataclass(frozen=True)
+class _AgentProfileSource:
+    path: str
+    content_hash: str
+
+
+def _load_agent_profile_with_source(
+    name: str, *, cwd: Path | None = None
+) -> tuple[AgentProfile, _AgentProfileSource]:
+    source: _AgentProfileSource | None = None
+
+    def read_text(path: Path) -> str:
+        nonlocal source
+        data = path.read_bytes()
+        source = _AgentProfileSource(str(path.absolute()), sha256(data).hexdigest())
+        # Preserve Path.read_text's default decoding and universal newline handling.
+        with TextIOWrapper(BytesIO(data)) as stream:
+            return stream.read()
+
+    profile = _load_agent_profile(name, cwd, read_text)
+    assert source is not None
+    return profile, source
+
+
+def _load_agent_profile(
+    name: str, cwd: Path | None, read_text: Callable[[Path], str]
+) -> AgentProfile:
     plugin_token = "/" in name
     if plugin_token:
         # A `<plugin>/<name>` token is opaque to the bare-name validator
@@ -1176,7 +1208,7 @@ def load_agent_profile(name: str, *, cwd: Path | None = None) -> AgentProfile:
 
                 check_lionagi_dir("agent profile", path, d)
                 _warn_if_shadowing_plugin_profile(name)
-                text = path.read_text()
+                text = read_text(path)
                 profile = _parse_profile(name, text)
                 if not is_user_lionagi_dir(d):
                     _refuse_profile_account(name, path, profile)
@@ -1185,7 +1217,7 @@ def load_agent_profile(name: str, *, cwd: Path | None = None) -> AgentProfile:
 
     plugin_path = _resolve_plugin_profile_path(name)
     if plugin_path is not None:
-        profile = _parse_profile(name, plugin_path.read_text())
+        profile = _parse_profile(name, read_text(plugin_path))
         _refuse_profile_account(name, plugin_path, profile)
         return profile
 

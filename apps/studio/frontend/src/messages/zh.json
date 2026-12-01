@@ -1093,6 +1093,10 @@
   "workflow": {
     "pinnedRevision": "工作流 {name} · 修订版 {version}",
     "unpinnedRevision": "工作流 {name} · 未固定修订版",
+    "recordedProfiles": "已记录的工作流配置",
+    "profileSourcePath": "配置来源路径",
+    "profileContentHash": "内容哈希",
+    "profileToolSettings": "工具设置",
     "editorTitle": "工作流编辑器",
     "save": "保存",
     "saving": "保存中…",

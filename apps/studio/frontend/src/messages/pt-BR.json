@@ -943,6 +943,10 @@
   "workflow": {
     "pinnedRevision": "Fluxo {name} · revisão {version}",
     "unpinnedRevision": "Fluxo {name} · revisão não fixada",
+    "recordedProfiles": "Perfis registrados do fluxo de trabalho",
+    "profileSourcePath": "Caminho de origem do perfil",
+    "profileContentHash": "Hash do conteúdo",
+    "profileToolSettings": "Configurações de ferramentas",
     "editorTitle": "Editor de fluxo de trabalho",
     "save": "Salvar",
     "saving": "Salvando…",

@@ -13440,6 +13440,18 @@
               }
             ],
             "title": "Expected Spec"
+          },
+          "expected_profiles": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Profiles"
           }
         },
         "type": "object",

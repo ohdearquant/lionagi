@@ -946,6 +946,10 @@
   "workflow": {
     "pinnedRevision": "سير العمل {name} · المراجعة {version}",
     "unpinnedRevision": "سير العمل {name} · المراجعة غير مثبتة",
+    "recordedProfiles": "ملفات تعريف سير العمل المسجلة",
+    "profileSourcePath": "مسار مصدر ملف التعريف",
+    "profileContentHash": "بصمة المحتوى",
+    "profileToolSettings": "إعدادات الأدوات",
     "editorTitle": "محرّر سير العمل",
     "save": "حفظ",
     "saving": "جارٍ الحفظ…",
