@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
@@ -2309,6 +2310,54 @@ async def test_recompute_next_fire_noop_when_unchanged(monkeypatch, caplog):
     assert not any("shifted" in r.message for r in caplog.records)
 
 
+def _startup_now(monkeypatch):
+    pytest.importorskip("croniter", reason="studio extra not installed")
+    import lionhub.orchestration.schedule.timing as timing
+    import lionhub.orchestration.scheduler.engine as engine_mod
+
+    monkeypatch.setattr(timing, "SCHEDULER_TZ", "America/New_York")
+    fixed_now = datetime(2026, 7, 2, 10, 0, 0, tzinfo=NY).timestamp()
+    monkeypatch.setattr(engine_mod.time, "time", lambda: fixed_now)
+    return fixed_now
+
+
+def _startup_engine(schedule, *, update=None):
+    from lionhub.orchestration.scheduler.engine import SchedulerEngine
+
+    svc = _make_svc()
+    svc.list_schedules = AsyncMock(return_value=[schedule])
+    if update is not None:
+        svc.update_schedule = AsyncMock(side_effect=update)
+    return svc, SchedulerEngine(svc=svc)
+
+
+def _track_startup_fires(engine):
+    original_tracked_fire = engine._tracked_fire
+    tracked_calls: list[tuple] = []
+
+    def _spy_tracked_fire(*args, **kwargs):
+        tracked_calls.append((args, kwargs))
+        return original_tracked_fire(*args, **kwargs)
+
+    engine._tracked_fire = _spy_tracked_fire  # type: ignore[method-assign]
+    return tracked_calls
+
+
+@contextmanager
+def _successful_agent_subprocess():
+    with (
+        patch(
+            "lionhub.orchestration.scheduler.subprocess.build_argv",
+            return_value=(["uv", "run", "li", "agent", "ping"], None),
+        ),
+        patch(
+            "lionhub.orchestration.scheduler.subprocess.spawn_and_wait",
+            new=AsyncMock(return_value=(0, "")),
+        ),
+    ):
+        yield
+
+
 @pytest.mark.asyncio
 async def test_recompute_armed_cron_schedules_shifts_and_logs_on_startup(monkeypatch, caplog):
     """(c1) Daemon-start recompute shifts a stale-but-still-future
@@ -2316,15 +2365,7 @@ async def test_recompute_armed_cron_schedules_shifts_and_logs_on_startup(monkeyp
     for) and logs once. A *past due* next_fire_at is a different case —
     see test_recompute_armed_cron_schedules_leaves_past_due_untouched below,
     it must not be touched here."""
-    pytest.importorskip("croniter", reason="studio extra not installed")
-    import lionhub.orchestration.schedule.timing as timing
-    import lionhub.orchestration.scheduler.engine as engine_mod
-    from lionhub.orchestration.scheduler.engine import SchedulerEngine
-
-    monkeypatch.setattr(timing, "SCHEDULER_TZ", "America/New_York")
-
-    fixed_now = datetime(2026, 7, 2, 10, 0, 0, tzinfo=NY).timestamp()
-    monkeypatch.setattr(engine_mod.time, "time", lambda: fixed_now)
+    fixed_now = _startup_now(monkeypatch)
 
     # Stale but still-future next_fire_at, as if computed under the old
     # (wrong) timezone interpretation.
@@ -2332,9 +2373,7 @@ async def test_recompute_armed_cron_schedules_shifts_and_logs_on_startup(monkeyp
     stale_schedule = _minimal_schedule(
         id="sched-stale", cron_expr="0 18 * * *", next_fire_at=stale_future
     )
-    svc = _make_svc()
-    svc.list_schedules = AsyncMock(return_value=[stale_schedule])
-    engine = SchedulerEngine(svc=svc)
+    svc, engine = _startup_engine(stale_schedule)
 
     with caplog.at_level(logging.INFO):
         await engine._recompute_armed_cron_schedules()
@@ -2348,15 +2387,7 @@ async def test_recompute_armed_cron_schedules_leaves_past_due_untouched(monkeypa
     """A schedule whose stored next_fire_at is already due at startup must
     not be recomputed into the future here -- that would erase the
     missed-fire recovery _check_missed_fires() is about to apply."""
-    pytest.importorskip("croniter", reason="studio extra not installed")
-    import lionhub.orchestration.schedule.timing as timing
-    import lionhub.orchestration.scheduler.engine as engine_mod
-    from lionhub.orchestration.scheduler.engine import SchedulerEngine
-
-    monkeypatch.setattr(timing, "SCHEDULER_TZ", "America/New_York")
-
-    fixed_now = datetime(2026, 7, 2, 10, 0, 0, tzinfo=NY).timestamp()
-    monkeypatch.setattr(engine_mod.time, "time", lambda: fixed_now)
+    fixed_now = _startup_now(monkeypatch)
 
     past_due_schedule = _minimal_schedule(
         id="sched-past-due",
@@ -2364,9 +2395,7 @@ async def test_recompute_armed_cron_schedules_leaves_past_due_untouched(monkeypa
         next_fire_at=fixed_now - 3600,
         missed_fire_policy="run_once",
     )
-    svc = _make_svc()
-    svc.list_schedules = AsyncMock(return_value=[past_due_schedule])
-    engine = SchedulerEngine(svc=svc)
+    svc, engine = _startup_engine(past_due_schedule)
 
     with caplog.at_level(logging.INFO):
         await engine._recompute_armed_cron_schedules()
@@ -2382,15 +2411,7 @@ async def test_startup_missed_fire_run_once_recovers_and_advances(monkeypatch):
     missed_fire_policy="run_once" gets exactly one recovery fire through
     _check_missed_fires() (not erased by the earlier recompute pass), and
     next_fire_at ends up in the future once that fire completes."""
-    pytest.importorskip("croniter", reason="studio extra not installed")
-    import lionhub.orchestration.schedule.timing as timing
-    import lionhub.orchestration.scheduler.engine as engine_mod
-    from lionhub.orchestration.scheduler.engine import SchedulerEngine
-
-    monkeypatch.setattr(timing, "SCHEDULER_TZ", "America/New_York")
-
-    fixed_now = datetime(2026, 7, 2, 10, 0, 0, tzinfo=NY).timestamp()
-    monkeypatch.setattr(engine_mod.time, "time", lambda: fixed_now)
+    fixed_now = _startup_now(monkeypatch)
 
     schedule = _minimal_schedule(
         id="sched-run-once",
@@ -2398,32 +2419,13 @@ async def test_startup_missed_fire_run_once_recovers_and_advances(monkeypatch):
         next_fire_at=fixed_now - 3600,
         missed_fire_policy="run_once",
     )
-    svc = _make_svc()
-    svc.list_schedules = AsyncMock(return_value=[schedule])
 
     # Persists into the same dict list_schedules() keeps returning, mirroring a real DB.
-    svc.update_schedule = AsyncMock(side_effect=persisting_update_schedule(schedule))
-    engine = SchedulerEngine(svc=svc)
+    svc, engine = _startup_engine(schedule, update=persisting_update_schedule(schedule))
 
-    original_tracked_fire = engine._tracked_fire
-    tracked_calls: list[tuple] = []
+    tracked_calls = _track_startup_fires(engine)
 
-    def _spy_tracked_fire(*args, **kwargs):
-        tracked_calls.append((args, kwargs))
-        return original_tracked_fire(*args, **kwargs)
-
-    engine._tracked_fire = _spy_tracked_fire  # type: ignore[method-assign]
-
-    with (
-        patch(
-            "lionhub.orchestration.scheduler.subprocess.build_argv",
-            return_value=(["uv", "run", "li", "agent", "ping"], None),
-        ),
-        patch(
-            "lionhub.orchestration.scheduler.subprocess.spawn_and_wait",
-            new=AsyncMock(return_value=(0, "")),
-        ),
-    ):
+    with _successful_agent_subprocess():
         # Startup ordering: recompute pass first, then the missed-fire check
         # (mirrors start() -> _tick_loop()).
         await engine._recompute_armed_cron_schedules()
@@ -2456,13 +2458,9 @@ async def test_startup_missed_fire_run_once_not_double_fired_by_immediate_tick(
     synchronously before _check_missed_fires() returns, so the immediately
     following _tick() does not see the same stale past-due next_fire_at and
     queue a second, duplicate fire for it."""
-    pytest.importorskip("croniter", reason="studio extra not installed")
-    import lionhub.orchestration.schedule.timing as timing
-    import lionhub.orchestration.scheduler.engine as engine_mod
+    fixed_now = _startup_now(monkeypatch)
     import lionhub.state.db as state_db_mod
-    from lionhub.orchestration.scheduler.engine import SchedulerEngine
 
-    monkeypatch.setattr(timing, "SCHEDULER_TZ", "America/New_York")
     # _tick() also runs the dispatch-outbox scan and the D3 task-worker tick
     # (_deliver_due_dispatches / _run_task_worker_tick), both of which open a
     # StateDB() at the default path — redirect it so this test never touches
@@ -2470,40 +2468,20 @@ async def test_startup_missed_fire_run_once_not_double_fired_by_immediate_tick(
     fake_db = tmp_path / "state.db"
     monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", fake_db)
 
-    fixed_now = datetime(2026, 7, 2, 10, 0, 0, tzinfo=NY).timestamp()
-    monkeypatch.setattr(engine_mod.time, "time", lambda: fixed_now)
-
     schedule = _minimal_schedule(
         id="sched-run-once-tick",
         cron_expr="0 0 * * *",
         next_fire_at=fixed_now - 3600,
         missed_fire_policy="run_once",
     )
-    svc = _make_svc()
-    svc.list_schedules = AsyncMock(return_value=[schedule])
 
     # Persists into the same dict list_schedules() keeps returning, mirroring a real DB.
-    svc.update_schedule = AsyncMock(side_effect=persisting_update_schedule(schedule))
-    engine = SchedulerEngine(svc=svc)
+    svc, engine = _startup_engine(schedule, update=persisting_update_schedule(schedule))
 
-    original_tracked_fire = engine._tracked_fire
-    tracked_calls: list[tuple] = []
-
-    def _spy_tracked_fire(*args, **kwargs):
-        tracked_calls.append((args, kwargs))
-        return original_tracked_fire(*args, **kwargs)
-
-    engine._tracked_fire = _spy_tracked_fire  # type: ignore[method-assign]
+    tracked_calls = _track_startup_fires(engine)
 
     with (
-        patch(
-            "lionhub.orchestration.scheduler.subprocess.build_argv",
-            return_value=(["uv", "run", "li", "agent", "ping"], None),
-        ),
-        patch(
-            "lionhub.orchestration.scheduler.subprocess.spawn_and_wait",
-            new=AsyncMock(return_value=(0, "")),
-        ),
+        _successful_agent_subprocess(),
         patch(
             "lionhub.orchestration.scheduler.lifecycle.run_periodic_reapers",
             new=AsyncMock(return_value={}),
@@ -2547,19 +2525,12 @@ async def test_startup_missed_fire_run_once_reserve_failure_skips_recovery(monke
     reserve — otherwise the external action runs twice in one cycle. Net
     result: exactly one fire total, and it is the normal scheduled one,
     not a missed_recovery fire."""
-    pytest.importorskip("croniter", reason="studio extra not installed")
-    import lionhub.orchestration.schedule.timing as timing
-    import lionhub.orchestration.scheduler.engine as engine_mod
+    fixed_now = _startup_now(monkeypatch)
     import lionhub.state.db as state_db_mod
-    from lionhub.orchestration.scheduler.engine import SchedulerEngine
 
-    monkeypatch.setattr(timing, "SCHEDULER_TZ", "America/New_York")
     # Same real-DB hazard as the sibling test above: _tick() opens StateDB()
     # at the default path via _deliver_due_dispatches / _run_task_worker_tick.
     monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", tmp_path / "state.db")
-
-    fixed_now = datetime(2026, 7, 2, 10, 0, 0, tzinfo=NY).timestamp()
-    monkeypatch.setattr(engine_mod.time, "time", lambda: fixed_now)
 
     schedule = _minimal_schedule(
         id="sched-run-once-reserve-fail",
@@ -2567,8 +2538,6 @@ async def test_startup_missed_fire_run_once_reserve_failure_skips_recovery(monke
         next_fire_at=fixed_now - 3600,
         missed_fire_policy="run_once",
     )
-    svc = _make_svc()
-    svc.list_schedules = AsyncMock(return_value=[schedule])
 
     calls = {"n": 0}
 
@@ -2583,27 +2552,12 @@ async def test_startup_missed_fire_run_once_reserve_failure_skips_recovery(monke
             raise RuntimeError("storage briefly unavailable")
         return await _persist(sid, **kwargs)
 
-    svc.update_schedule = AsyncMock(side_effect=_first_write_fails)
-    engine = SchedulerEngine(svc=svc)
+    svc, engine = _startup_engine(schedule, update=_first_write_fails)
 
-    original_tracked_fire = engine._tracked_fire
-    tracked_calls: list[tuple] = []
-
-    def _spy_tracked_fire(*args, **kwargs):
-        tracked_calls.append((args, kwargs))
-        return original_tracked_fire(*args, **kwargs)
-
-    engine._tracked_fire = _spy_tracked_fire  # type: ignore[method-assign]
+    tracked_calls = _track_startup_fires(engine)
 
     with (
-        patch(
-            "lionhub.orchestration.scheduler.subprocess.build_argv",
-            return_value=(["uv", "run", "li", "agent", "ping"], None),
-        ),
-        patch(
-            "lionhub.orchestration.scheduler.subprocess.spawn_and_wait",
-            new=AsyncMock(return_value=(0, "")),
-        ),
+        _successful_agent_subprocess(),
         patch(
             "lionhub.orchestration.scheduler.lifecycle.run_periodic_reapers",
             new=AsyncMock(return_value={}),
@@ -2636,15 +2590,7 @@ async def test_startup_missed_fire_skip_records_no_recovery_and_advances(monkeyp
     """Same startup ordering, but missed_fire_policy="skip": no recovery
     fire is created, and next_fire_at still ends up in the future (advanced
     by the skip-recording path itself)."""
-    pytest.importorskip("croniter", reason="studio extra not installed")
-    import lionhub.orchestration.schedule.timing as timing
-    import lionhub.orchestration.scheduler.engine as engine_mod
-    from lionhub.orchestration.scheduler.engine import SchedulerEngine
-
-    monkeypatch.setattr(timing, "SCHEDULER_TZ", "America/New_York")
-
-    fixed_now = datetime(2026, 7, 2, 10, 0, 0, tzinfo=NY).timestamp()
-    monkeypatch.setattr(engine_mod.time, "time", lambda: fixed_now)
+    fixed_now = _startup_now(monkeypatch)
 
     schedule = _minimal_schedule(
         id="sched-skip",
@@ -2652,11 +2598,8 @@ async def test_startup_missed_fire_skip_records_no_recovery_and_advances(monkeyp
         next_fire_at=fixed_now - 3600,
         missed_fire_policy="skip",
     )
-    svc = _make_svc()
-    svc.list_schedules = AsyncMock(return_value=[schedule])
 
-    svc.update_schedule = AsyncMock(side_effect=persisting_update_schedule(schedule))
-    engine = SchedulerEngine(svc=svc)
+    svc, engine = _startup_engine(schedule, update=persisting_update_schedule(schedule))
 
     with patch.object(engine, "_tracked_fire") as mock_tracked:
         await engine._recompute_armed_cron_schedules()
@@ -2679,15 +2622,7 @@ async def test_check_missed_fires_run_once_equality_boundary_is_due(monkeypatch)
     not bypassed to the normal tick path: the startup recompute treats
     <= now as past-due (see _recompute_armed_cron_schedules), so the
     missed-fire guard must match with > now (strictly future), not >= now."""
-    pytest.importorskip("croniter", reason="studio extra not installed")
-    import lionhub.orchestration.schedule.timing as timing
-    import lionhub.orchestration.scheduler.engine as engine_mod
-    from lionhub.orchestration.scheduler.engine import SchedulerEngine
-
-    monkeypatch.setattr(timing, "SCHEDULER_TZ", "America/New_York")
-
-    fixed_now = datetime(2026, 7, 2, 10, 0, 0, tzinfo=NY).timestamp()
-    monkeypatch.setattr(engine_mod.time, "time", lambda: fixed_now)
+    fixed_now = _startup_now(monkeypatch)
 
     schedule = _minimal_schedule(
         id="sched-run-once-eq",
@@ -2695,10 +2630,7 @@ async def test_check_missed_fires_run_once_equality_boundary_is_due(monkeypatch)
         next_fire_at=fixed_now,
         missed_fire_policy="run_once",
     )
-    svc = _make_svc()
-    svc.list_schedules = AsyncMock(return_value=[schedule])
-    svc.update_schedule = AsyncMock()
-    engine = SchedulerEngine(svc=svc)
+    svc, engine = _startup_engine(schedule)
 
     with patch.object(engine, "_tracked_fire") as mock_tracked:
         await engine._check_missed_fires()
@@ -2713,15 +2645,7 @@ async def test_check_missed_fires_skip_equality_boundary_is_due(monkeypatch):
     """Same equality boundary for missed_fire_policy="skip": next_fire_at
     == now must be recorded as a missed-fire skip, not silently fall
     through to the normal tick's due-check."""
-    pytest.importorskip("croniter", reason="studio extra not installed")
-    import lionhub.orchestration.schedule.timing as timing
-    import lionhub.orchestration.scheduler.engine as engine_mod
-    from lionhub.orchestration.scheduler.engine import SchedulerEngine
-
-    monkeypatch.setattr(timing, "SCHEDULER_TZ", "America/New_York")
-
-    fixed_now = datetime(2026, 7, 2, 10, 0, 0, tzinfo=NY).timestamp()
-    monkeypatch.setattr(engine_mod.time, "time", lambda: fixed_now)
+    fixed_now = _startup_now(monkeypatch)
 
     from lionhub.state.reasons import ScheduleReasons
 
@@ -2731,10 +2655,7 @@ async def test_check_missed_fires_skip_equality_boundary_is_due(monkeypatch):
         next_fire_at=fixed_now,
         missed_fire_policy="skip",
     )
-    svc = _make_svc()
-    svc.list_schedules = AsyncMock(return_value=[schedule])
-    svc.update_schedule = AsyncMock()
-    engine = SchedulerEngine(svc=svc)
+    svc, engine = _startup_engine(schedule)
 
     with patch.object(engine, "_tracked_fire") as mock_tracked:
         await engine._check_missed_fires()
@@ -2749,23 +2670,14 @@ async def test_check_missed_fires_skip_equality_boundary_is_due(monkeypatch):
 async def test_recompute_armed_cron_schedules_unchanged_no_log(monkeypatch, caplog):
     """(d) A schedule that's already correct produces no write and no log
     during the daemon-start sweep."""
-    pytest.importorskip("croniter", reason="studio extra not installed")
-    import lionhub.orchestration.schedule.timing as timing
-    import lionhub.orchestration.scheduler.engine as engine_mod
+    fixed_now = _startup_now(monkeypatch)
     from lionhub.orchestration.scheduler.engine import SchedulerEngine
-
-    monkeypatch.setattr(timing, "SCHEDULER_TZ", "America/New_York")
-
-    fixed_now = datetime(2026, 7, 2, 10, 0, 0, tzinfo=NY).timestamp()
-    monkeypatch.setattr(engine_mod.time, "time", lambda: fixed_now)
 
     schedule = _minimal_schedule(id="sched-stable", cron_expr="0 18 * * *")
     probe = SchedulerEngine(svc=_make_svc())
     schedule["next_fire_at"] = probe._compute_next_fire(schedule, fixed_now)
 
-    svc = _make_svc()
-    svc.list_schedules = AsyncMock(return_value=[schedule])
-    engine = SchedulerEngine(svc=svc)
+    svc, engine = _startup_engine(schedule)
 
     with caplog.at_level(logging.INFO):
         await engine._recompute_armed_cron_schedules()
