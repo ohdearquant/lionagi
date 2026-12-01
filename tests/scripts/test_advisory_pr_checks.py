@@ -1411,6 +1411,7 @@ CI_CHANGES_FILTERS = {
         "apps/studio/backend/src/lionagi_studio/**",
         "lionhub/tests/conftest.py",
         "tests/_shared_conftest.py",
+        "tests/_shared_hooks.py",
         "lionhub/tests/lionhub_tests/state/conftest.py",
         "lionhub/tests/lionhub_tests/state/test_compatibility_*.py",
         ".github/workflows/ci.yml",
