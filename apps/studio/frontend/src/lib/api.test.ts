@@ -416,6 +416,19 @@ describe("fetchJson unsafe-request content type", () => {
 
     expect(new Headers(captured[0]?.headers).has("content-type")).toBe(false);
   });
+
+  it("reads the pinned revision through the workflow definition endpoint", async () => {
+    const captured = captureFetch();
+    const { getWorkflowRevision } = await import("./api");
+
+    await getWorkflowRevision("a b", 2);
+
+    const [[url]] = vi.mocked(fetch).mock.calls;
+    const request = new URL(String(url), "http://localhost");
+    expect(request.pathname).toBe("/api/workflow-defs/a%20b");
+    expect(request.search).toBe("?revision=2");
+    expect(captured[0]?.method ?? "GET").toBe("GET");
+  });
 });
 
 describe("generic SSE retry policy", () => {

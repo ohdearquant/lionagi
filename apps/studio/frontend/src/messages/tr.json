@@ -905,6 +905,8 @@
     "tabAria": "{label} sekmesi {position}/{total}"
   },
   "workflow": {
+    "pinnedRevision": "{name} iş akışı · sürüm {version}",
+    "unpinnedRevision": "{name} iş akışı · sürüm sabitlenmemiş",
     "editorTitle": "iş akışı düzenleyici",
     "save": "kaydet",
     "saving": "kaydediliyor…",

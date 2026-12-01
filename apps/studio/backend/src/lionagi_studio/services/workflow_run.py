@@ -14,6 +14,8 @@ import time
 import uuid
 from typing import Any
 
+from lionhub.state.workflow_revisions import ResolvedWorkflowRevision
+
 __all__ = ("run_workflow_def", "WorkflowNotFoundError")
 
 
@@ -110,6 +112,25 @@ async def _teardown_run_persist(
         await db.close()
 
 
+async def _compile_revision(revision: ResolvedWorkflowRevision, *, base_dir: str | None):
+    from . import engine_defs
+    from .workflow_compile import WorkflowCompileError, build_early_graph, compile_workflow_def
+
+    spec = revision.spec
+    if not spec:
+        raise WorkflowCompileError("workflow definition has no spec_json to run")
+
+    async def resolve_engine(ref: str) -> dict[str, Any] | None:
+        return await engine_defs.get_engine_def(ref) or await engine_defs.get_engine_def_by_name(
+            ref
+        )
+
+    graph, _ = await compile_workflow_def(
+        spec, resolve_engine_def=resolve_engine, base_dir=base_dir
+    )
+    return graph, build_early_graph(spec)
+
+
 async def run_workflow_def(
     def_id: str,
     inputs: dict[str, Any] | None = None,
@@ -121,32 +142,18 @@ async def run_workflow_def(
     Raises WorkflowNotFoundError (404) or WorkflowCompileError (422) on
     compile failure -- never a bare 500 for those two cases."""
     from lionagi.session.session import Session
+    from lionhub.state.db import StateDB, state_db_known_absent
 
-    from . import engine_defs
-    from .workflow_compile import WorkflowCompileError, compile_workflow_def, make_engine_operation
-    from .workflow_defs import get_workflow_def
+    from .workflow_compile import make_engine_operation
 
-    defn = await get_workflow_def(def_id)
-    if defn is None:
+    revision = None
+    if not state_db_known_absent():
+        async with StateDB() as db:
+            revision = await db.resolve_workflow_revision(def_id)
+    if revision is None:
         raise WorkflowNotFoundError(f"Workflow definition {def_id!r} not found")
 
-    spec = defn.get("spec_json")
-    if not spec:
-        raise WorkflowCompileError("workflow definition has no spec_json to run")
-
-    async def _resolve_engine_def(ref: str) -> dict[str, Any] | None:
-        found = await engine_defs.get_engine_def(ref)
-        if found is None:
-            found = await engine_defs.get_engine_def_by_name(ref)
-        return found
-
-    graph, _id_map = await compile_workflow_def(
-        spec, resolve_engine_def=_resolve_engine_def, base_dir=base_dir
-    )
-
-    from .workflow_compile import build_early_graph
-
-    early_graph = build_early_graph(spec)
+    graph, early_graph = await _compile_revision(revision, base_dir=base_dir)
 
     session = _session if _session is not None else Session()
 
@@ -155,8 +162,11 @@ async def run_workflow_def(
         invocation_kind="flow",
         extra_node_metadata={
             "early_graph": early_graph,
-            "workflow_def_id": def_id,
-            "workflow_def_name": defn.get("name"),
+            "workflow_def_id": revision.workflow_def_id,
+            "workflow_def_name": revision.workflow_def_name,
+            "workflow_revision_id": revision.revision_id,
+            "workflow_revision": revision.revision,
+            "workflow_content_hash": revision.content_hash,
         },
     )
 

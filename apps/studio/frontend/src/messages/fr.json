@@ -915,6 +915,8 @@
     "tabAria": "onglet {label} {position} sur {total}"
   },
   "workflow": {
+    "pinnedRevision": "Flux {name} · révision {version}",
+    "unpinnedRevision": "Flux {name} · révision non enregistrée",
     "editorTitle": "Éditeur de workflow",
     "save": "Enregistrer",
     "saving": "Enregistrement…",
