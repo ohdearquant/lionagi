@@ -2410,15 +2410,7 @@ async def test_recompute_armed_cron_schedules_leaves_exactly_due_untouched(monke
     """A stored next_fire_at equal to the startup clock is due, not future:
     recomputing it would move the fire to the next cron slot and skip the
     one that is due now."""
-    pytest.importorskip("croniter", reason="studio extra not installed")
-    import lionhub.orchestration.schedule.timing as timing
-    import lionhub.orchestration.scheduler.engine as engine_mod
-    from lionhub.orchestration.scheduler.engine import SchedulerEngine
-
-    monkeypatch.setattr(timing, "SCHEDULER_TZ", "America/New_York")
-
-    fixed_now = datetime(2026, 7, 2, 10, 0, 0, tzinfo=NY).timestamp()
-    monkeypatch.setattr(engine_mod.time, "time", lambda: fixed_now)
+    fixed_now = _startup_now(monkeypatch)
 
     due_schedule = _minimal_schedule(
         id="sched-exactly-due",
@@ -2426,9 +2418,7 @@ async def test_recompute_armed_cron_schedules_leaves_exactly_due_untouched(monke
         next_fire_at=fixed_now,
         missed_fire_policy="run_once",
     )
-    svc = _make_svc()
-    svc.list_schedules = AsyncMock(return_value=[due_schedule])
-    engine = SchedulerEngine(svc=svc)
+    svc, engine = _startup_engine(due_schedule)
 
     with caplog.at_level(logging.INFO):
         await engine._recompute_armed_cron_schedules()
