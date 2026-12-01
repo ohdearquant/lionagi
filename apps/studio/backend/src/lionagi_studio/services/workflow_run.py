@@ -130,9 +130,10 @@ async def _compile_revision(
         raise WorkflowCompileError("workflow definition has no spec_json to run")
 
     # Older stored definitions can contain a map that bypassed the v1 save format.
-    # Treat an explicit sensitive declaration as a refusal before compiling either route.
-    version, declarations = spec.get("version"), spec.get("inputs")
-    if type(version) is int and version == 1 and isinstance(declarations, dict):
+    # Every spec the compiler runs untyped (any version other than 2) treats an
+    # explicit sensitive declaration as a refusal before compiling either route.
+    declarations = spec.get("inputs")
+    if spec.get("version") != 2 and isinstance(declarations, dict):
         for name, declaration in declarations.items():
             if isinstance(declaration, dict) and declaration.get("sensitive") is True:
                 raise WorkflowCompileError(

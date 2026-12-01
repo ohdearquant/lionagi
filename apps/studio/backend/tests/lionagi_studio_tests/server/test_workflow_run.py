@@ -1741,9 +1741,10 @@ async def test_library_profile_launch_rechecks_revision_and_role(
         assert await db.list_sessions() == []
 
 
+@pytest.mark.parametrize("version", [1, "1", None, 3], ids=["v1", "text", "missing", "other"])
 @pytest.mark.parametrize("operation", ["check-run", "run"])
 async def test_legacy_sensitive_input_refuses_before_session(
-    patched_env, unstarted_workflow, operation
+    patched_env, unstarted_workflow, operation, version
 ):
     import httpx
 
@@ -1751,6 +1752,10 @@ async def test_legacy_sensitive_input_refuses_before_session(
 
     definition_id = "historical-sensitive-map"
     spec = _spec()
+    if version is None:
+        del spec["version"]
+    else:
+        spec["version"] = version
     spec["inputs"] = {"token": {"sensitive": True}}
     async with state_db_mod.StateDB() as db:
         await db.create_workflow_def(
