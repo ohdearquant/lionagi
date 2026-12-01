@@ -1490,9 +1490,16 @@ async def test_profile_refusal_precedes_session(patched_env, fixed_profile, monk
     persist.assert_not_awaited()
 
 
-@pytest.mark.parametrize("pin_profiles", [True, False], ids=["checked-profiles", "fresh-profiles"])
+@pytest.mark.parametrize(
+    ("pin_profiles", "with_tools"),
+    [
+        pytest.param(True, False, id="checked-profiles"),
+        pytest.param(False, False, id="fresh-profiles"),
+        pytest.param(True, True, id="checked-profiles-with-tools"),
+    ],
+)
 async def test_library_check_and_launch_profile_workflow(
-    patched_env, fixed_profile, monkeypatch, pin_profiles
+    patched_env, fixed_profile, monkeypatch, pin_profiles, with_tools
 ):
     from unittest.mock import Mock
 
@@ -1512,7 +1519,14 @@ async def test_library_check_and_launch_profile_workflow(
     url = f"/api/workflow-defs/{saved['id']}"
     request = {"inputs": {"topic": "bound value"}, "expected_spec": spec}
 
-    raw_profile = fixed_profile.read_bytes().replace(b"\n", b"\r\n")
+    profile_model = "claude_code/claude-sonnet-4-6" if with_tools else "openai/gpt-4.1-mini"
+    tool_settings = {"tools": ["Read"]} if with_tools else {}
+    profile_bytes = fixed_profile.read_bytes()
+    if with_tools:
+        profile_bytes = (
+            f"---\nmodel: {profile_model}\neffort: low\ntools: [Read]\n---\nReview carefully."
+        ).encode()
+    raw_profile = profile_bytes.replace(b"\n", b"\r\n")
     fixed_profile.write_bytes(raw_profile)
     lookup = Mock(wraps=spawn._load_agent_profile_with_source)
     worker = AsyncMock(wraps=workers.build_worker_branch)
@@ -1525,10 +1539,11 @@ async def test_library_check_and_launch_profile_workflow(
     models = []
 
     def inert_model(model_spec, **settings):
-        assert model_spec == "openai/gpt-4.1-mini"
+        assert model_spec == profile_model
         parsed, effort = settings["_prepared_spec"]
-        assert parsed.model == model_spec
+        assert parsed.model == profile_model
         assert effort == "low"
+        assert settings["tool_settings"] == tool_settings
         model = LionAGIMockFactory.create_mocked_imodel(response=next(replies))
         models.append(model)
         return model
@@ -1571,9 +1586,9 @@ async def test_library_check_and_launch_profile_workflow(
         expected_identity = {
             "source_path": str(fixed_profile),
             "content_hash": sha256(raw_profile).hexdigest(),
-            "model": "openai/gpt-4.1-mini",
+            "model": profile_model,
             "effort": "low",
-            "tool_settings": {},
+            "tool_settings": tool_settings,
         }
         profiles = {node["id"]: expected_identity for node in spec["nodes"]}
         assert ready.json() == {"ready": True, "profiles": profiles}

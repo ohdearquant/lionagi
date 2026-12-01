@@ -121,7 +121,6 @@ if _config.settings.LIONAGI_STATE_DB_URL is not None:
     _config.AppSettings._instance = _config.settings
 
 import asyncio
-import inspect
 import json
 import signal
 import socket
