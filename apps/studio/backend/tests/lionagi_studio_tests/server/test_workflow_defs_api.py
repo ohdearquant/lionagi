@@ -170,18 +170,12 @@ async def test_update_invalid_spec_raises(patched_svc):
 
 
 async def test_delete(patched_svc):
-    from fastapi import HTTPException
-
     svc, _ = patched_svc
     result = await svc.create_workflow_def({"name": "del-flow"})
     assert await svc.delete_workflow_def(result["id"]) is True
-    assert await svc.get_workflow_def(result["id"]) is None
-    with pytest.raises(HTTPException) as exc_info:
-        await svc.get_workflow_def_route(result["id"])
-    assert exc_info.value.status_code == 404
-    pinned = await svc.get_workflow_def_route(result["id"], revision=1)
-    assert pinned["workflow_def_id"] == result["id"]
-    assert pinned["revision"] == 1
+    head = await svc.get_workflow_def(result["id"])
+    assert head["id"] == result["id"]
+    assert head["revision"] == 1
     assert await svc.list_workflow_defs() == []
     assert await svc.update_workflow_def(result["id"], {"description": "hidden"}) is False
     assert await svc.delete_workflow_def(result["id"]) is False
@@ -359,8 +353,8 @@ async def test_revisions_remain_readable_after_delete_and_recreate(patched_svc):
         assert await db.get_workflow_def_by_name("history") is None
         replacement = await svc.create_workflow_def({"name": "history", "spec_json": changed})
         assert replacement["id"] != def_id
-        assert await db.get_workflow_def(def_id) is None
-        deleted_head = await db.get_workflow_def(def_id, revision=3)
+        deleted_head = await db.get_workflow_def(def_id)
+        assert deleted_head["revision"] == 3
         assert deleted_head["spec_json"] == original
         assert deleted_head["content_hash"] == first["content_hash"]
         assert await db.resolve_workflow_revision(def_id) is None
@@ -465,7 +459,10 @@ async def test_two_http_editors_share_one_successor(patched_svc):
         ).json() == by_revision
         assert (await client.get(path, params={"revision": 3})).status_code == 404
         assert (await client.delete(path)).status_code == 200
-        assert (await client.get(path)).status_code == 404
+        deleted = await client.get(path)
+        assert deleted.status_code == 200
+        deleted_head = deleted.json()
+        assert deleted_head == {**head, "updated_at": deleted_head["updated_at"]}
         assert (await client.post(f"{path}/run", json={})).status_code == 404
         historical = await client.get(path, params={"revision": 1})
         assert historical.status_code == 200

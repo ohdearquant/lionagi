@@ -8452,10 +8452,7 @@ class StateDB:
             raise ValueError("choose either revision or content_hash")
         head = revision is None and content_hash is None
         if head:
-            # Deleting hides the head. Recorded revisions stay readable by number or hash.
-            query = workflow_row_query().where(
-                _workflow_defs.c.id == def_id, _workflow_defs.c.deleted_at.is_(None)
-            )
+            query = workflow_row_query().where(_workflow_defs.c.id == def_id)
         else:
             query = select(_workflow_revisions).where(
                 _workflow_revisions.c.workflow_def_id == def_id
