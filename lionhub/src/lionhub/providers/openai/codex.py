@@ -2112,6 +2112,9 @@ class CodexCodeRequest(BaseModel):
         from lionhub.providers.model_spec import _clamp_codex_effort
 
         _redact_codex_runtime_fields_in_place(values)
+        if not isinstance(values, Mapping):
+            # Pydantic reports input that is not a mapping as a model_type error.
+            return values
         values = cls._resolve_config_profile(values)
 
         model = values.get("model", cls.model_fields["model"].default)

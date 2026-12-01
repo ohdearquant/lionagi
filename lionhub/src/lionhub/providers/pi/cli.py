@@ -9,7 +9,7 @@ import contextlib
 import json
 import logging
 import os
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from textwrap import shorten
@@ -233,6 +233,9 @@ class PiCodeRequest(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _infer_provider_from_model(cls, data):
+        if not isinstance(data, Mapping):
+            # Pydantic reports input that is not a mapping as a model_type error.
+            return data
         if data.get("provider"):
             return data
         model = data.get("model") or ""
