@@ -61,6 +61,7 @@ VALID_FIELD_VALUES = {
     "save": "./results",
     "show_graph": True,
     "steps": {},
+    "strict_args": True,
     "team_attach": "existing-team",
     "team_mode": "new-team",
     "with_synthesis": True,

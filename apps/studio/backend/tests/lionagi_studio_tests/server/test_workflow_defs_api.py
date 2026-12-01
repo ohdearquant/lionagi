@@ -92,7 +92,7 @@ async def test_create_name_conflict_raises(patched_svc):
 async def test_bad_version_raises(patched_svc):
     svc, _ = patched_svc
     with pytest.raises(ValueError, match="version"):
-        await svc.create_workflow_def({"name": "v2", "spec_json": _spec(version=2)})
+        await svc.create_workflow_def({"name": "unsupported", "spec_json": _spec(version=3)})
 
 
 async def test_bad_node_kind_raises(patched_svc):

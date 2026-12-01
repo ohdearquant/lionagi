@@ -3017,13 +3017,33 @@ export interface WorkflowEdge {
   condition?: string;
 }
 
-export interface WorkflowSpec {
-  version: 1;
+type WorkflowFieldType = "string" | "integer" | "number" | "boolean" | "object" | "array";
+
+export interface WorkflowInput {
+  type: WorkflowFieldType;
+  required?: boolean;
+  sensitive?: boolean;
+  default?: unknown;
+  maximum?: number;
+  minimum?: number;
+  max_length?: number;
+  max_items?: number;
+  max_depth?: number;
+}
+
+export interface WorkflowOutput {
+  type: WorkflowFieldType;
+  from_node: string;
+  required?: boolean;
+}
+
+export type WorkflowSpec = {
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
-  inputs: string[];
-  outputs: string[];
-}
+} & (
+  | { version: 1; inputs: string[]; outputs: string[] }
+  | { version: 2; inputs: Record<string, WorkflowInput>; outputs: Record<string, WorkflowOutput> }
+);
 
 export interface WorkflowDef {
   revision_id: string;

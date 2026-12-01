@@ -552,11 +552,13 @@ prompt: |
   Run a {mode} audit of {input}. Cite source evidence for every finding.
 ```
 
+A template fills each `{identifier}` once. Legacy playbooks warn about an undeclared or unbound placeholder and preserve its text. Add `strict_args: true` to refuse an undeclared or unbound placeholder before execution. Strict playbooks retain the existing `str`, `int`, `float`, and `bool` argument types and defaults. `{input}` names the positional argument. A supplied empty string, zero or false is a bound argument.
+
 A playbook carries two kinds of key, read by different code.
 
 **Runtime fields** configure the flow: `model`, `agent`, `effort`, `prompt`,
 `workers`, `max_ops`, deprecated `max_agents`, `with_synthesis`, `bare`,
-`dry_run`, `show_graph`, `save`, `team_mode`, `team_attach`, `reactive`, and
+`dry_run`, `show_graph`, `strict_args`, `save`, `team_mode`, `team_attach`, `reactive`, and
 `artifacts`. `_validate_spec_fields` in `cli/orchestrate/__init__.py` checks
 the type and bounds of whichever of these are present. It is a type check, not
 a field list: it does not enumerate a closed set and does not reject unknown
