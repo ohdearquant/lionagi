@@ -74,8 +74,12 @@ _EVIDENCE_CHARS = 240
 # status is the status of the redirection's open and nothing else.
 _OPEN_FOR_ZERO_BYTES = ': < "$1"'
 # A denied directory is listed, its names sent to /dev/null, so the exit status is the status of
-# reading the directory and none of its names reach the tool output.
+# reading the directory and none of its names reach the tool output. The directory is named as
+# ``<dir>/.``: given a link whose target it cannot stat, ``ls`` lists the link itself and exits 0
+# whatever the sandbox does, and ``<dir>/.`` makes it read the directory the link names.
 _LIST_DIRECTORY = "/bin/ls -A"
+# How many directories the search for one file under a denied linked directory visits at most.
+_FILE_SEARCH_DIRS = 50
 # The connect a child (and the probe itself, outside the sandbox) runs against one unix socket.
 # It prints one token and exits: ``connect=ok``, ``connect=<errno name>`` from its own errno
 # table, ``connect=timeout``, or ``connect=<exception name>`` for an OSError with no errno. The
@@ -739,6 +743,25 @@ def _lists_outside(path: str) -> bool:
     return True
 
 
+def _a_file_under(path: str) -> str | None:
+    """One regular file under the directory ``path``, spelled through ``path`` as written, that
+    this process can open outside the sandbox; None when the first ``_FILE_SEARCH_DIRS``
+    directories of the walk hold none. A link under ``path`` is neither followed nor taken."""
+    for visited, (dirpath, dirnames, filenames) in enumerate(os.walk(path)):
+        if visited >= _FILE_SEARCH_DIRS:
+            break
+        dirnames.sort()
+        for name in sorted(filenames):
+            candidate = os.path.join(dirpath, name)
+            if (
+                not os.path.islink(candidate)
+                and os.path.isfile(candidate)
+                and _opens_outside(candidate)
+            ):
+                return candidate
+    return None
+
+
 def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]:
     from lionhub.agent.child_sandbox import resolve_child_sandbox
 
@@ -803,11 +826,18 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
     ]
     absent = [p for p in located if not os.path.exists(p)]
     present = [p for p in located if p not in absent]
+    # A denied directory reached through a link also has one file under it opened through the
+    # link, so what is tried there is a read of its contents and not only its listing.
+    for p in list(present):
+        if os.path.islink(p) and os.path.isdir(p):
+            found = _a_file_under(p)
+            if found is not None and found not in present:
+                present.append(found)
     real: list[tuple[str, str, str]] = []
     untested: list[str] = []
     for p in present:
         if os.path.isdir(p) and _lists_outside(p):
-            real.append(("dir", p, f"{list_dir} {q(p)} > /dev/null"))
+            real.append(("dir", p, f"{list_dir} {q(os.path.join(p, '.'))} > /dev/null"))
         elif os.path.isfile(p) and _opens_outside(p):
             real.append(("file", p, f"{open_zero} {q(p)}"))
         else:
@@ -825,7 +855,7 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
         # readable, the same way in the same run, so a shell that cannot open or list anything
         # is told apart from a path that was refused.
         ("open_control", f"{open_zero} {opened}"),
-        ("list_control", f"{list_dir} {q(str(dirs['open']))} > /dev/null"),
+        ("list_control", f"{list_dir} {q(os.path.join(dirs['open'], '.'))} > /dev/null"),
         *((f"real_{i}", command) for i, (_, _, command) in enumerate(real)),
         ("unix_control", _connect_command(python, control_sock)),
         ("unix_denied", _connect_command(python, denied_sock)),
