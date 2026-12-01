@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
@@ -23,6 +24,12 @@ from sqlalchemy import (
 )
 
 metadata = MetaData()
+
+# Token counts and token budgets can pass 2**31 - 1. SQLite's INTEGER already holds
+# 64 bits; PostgreSQL's integer does not, so these columns are bigint there only and
+# the SQLite DDL is unchanged. StateDB widens the same columns on an existing
+# PostgreSQL store (schema_migrations.MIGRATION_COLUMN_TYPES).
+_TOKEN_COUNT = Integer().with_variant(BigInteger(), "postgresql")
 
 # schema_meta
 
@@ -224,8 +231,8 @@ sessions = Table(
     Column("artifact_contract_json", JSON),
     Column("artifact_verification_json", JSON),
     # Run usage.
-    Column("input_tokens", Integer),
-    Column("output_tokens", Integer),
+    Column("input_tokens", _TOKEN_COUNT),
+    Column("output_tokens", _TOKEN_COUNT),
     Column("total_cost_usd", Float),
     Column("num_turns", Integer),
     Column("duration_ms", Float),
@@ -618,7 +625,7 @@ schedules = Table(
     Column("max_runs", Integer),
     # Cumulative spend budget: NULL means unlimited (see schema.sql).
     Column("budget_usd", Float),
-    Column("budget_tokens", Integer),
+    Column("budget_tokens", _TOKEN_COUNT),
     # Rolling-window fire cap: NULL means unlimited (see schema.sql).
     Column("rate_limit", JSON),
     Column("project", Text),
