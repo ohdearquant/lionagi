@@ -5,45 +5,26 @@
  * strokeWidth 2.25–2.5 so optical weight stays ~1px.
  */
 
-import type { SVGProps } from "react";
+import { IconFrame as Icon, type IconProps } from "./IconFrame";
 
-export type IconProps = SVGProps<SVGSVGElement> & { size?: number };
+export type { IconProps } from "./IconFrame";
 
-function Icon({ size = 16, children, ...props }: IconProps) {
+function renderPath(props: IconProps, d: string) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.5}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      {...props}
-    >
-      {children}
-    </svg>
+    <Icon {...props}>
+      <path d={d} />
+    </Icon>
   );
 }
 
 /* ── Status & feedback ───────────────────────────────────────────────────── */
 
 export function IconCheck(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M5 12.5l4.5 4.5L19 7" />
-    </Icon>
-  );
+  return renderPath(props, "M5 12.5l4.5 4.5L19 7");
 }
 
 export function IconClose(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M18 6L6 18M6 6l12 12" />
-    </Icon>
-  );
+  return renderPath(props, "M18 6L6 18M6 6l12 12");
 }
 
 export function IconDotFilled(props: IconProps) {
@@ -73,11 +54,7 @@ export function IconDotHalf(props: IconProps) {
 }
 
 export function IconPause(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M9 6v12M15 6v12" />
-    </Icon>
-  );
+  return renderPath(props, "M9 6v12M15 6v12");
 }
 
 /** Circle-slash — vetoed / not allowed. */
@@ -92,10 +69,9 @@ export function IconBan(props: IconProps) {
 
 /** Double tilde — approximate / provisional verdict. */
 export function IconApprox(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M5 9.5c2-2.2 4.5-2.2 6.5 0s4.5 2.2 6.5 0M5 15c2-2.2 4.5-2.2 6.5 0s4.5 2.2 6.5 0" />
-    </Icon>
+  return renderPath(
+    props,
+    "M5 9.5c2-2.2 4.5-2.2 6.5 0s4.5 2.2 6.5 0M5 15c2-2.2 4.5-2.2 6.5 0s4.5 2.2 6.5 0",
   );
 }
 
@@ -139,60 +115,32 @@ export function IconInfo(props: IconProps) {
 /* ── Navigation & disclosure ─────────────────────────────────────────────── */
 
 export function IconChevronRight(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M9 5l7 7-7 7" />
-    </Icon>
-  );
+  return renderPath(props, "M9 5l7 7-7 7");
 }
 
 export function IconChevronDown(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M5 9l7 7 7-7" />
-    </Icon>
-  );
+  return renderPath(props, "M5 9l7 7 7-7");
 }
 
 export function IconChevronUp(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M5 15l7-7 7 7" />
-    </Icon>
-  );
+  return renderPath(props, "M5 15l7-7 7 7");
 }
 
 export function IconChevronLeft(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M15 5l-7 7 7 7" />
-    </Icon>
-  );
+  return renderPath(props, "M15 5l-7 7 7 7");
 }
 
 export function IconArrowLeft(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M19 12H5M11 18l-6-6 6-6" />
-    </Icon>
-  );
+  return renderPath(props, "M19 12H5M11 18l-6-6 6-6");
 }
 
 export function IconArrowRight(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M5 12h14M13 6l6 6-6 6" />
-    </Icon>
-  );
+  return renderPath(props, "M5 12h14M13 6l6 6-6 6");
 }
 
 /** Up-right arrow — external link / outbound fetch. */
 export function IconArrowUpRight(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M7 17L17 7M9 7h8v8" />
-    </Icon>
-  );
+  return renderPath(props, "M7 17L17 7M9 7h8v8");
 }
 
 export function IconUndo(props: IconProps) {
@@ -244,11 +192,7 @@ export function IconTerminal(props: IconProps) {
 }
 
 export function IconPencil(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M17 3a2.83 2.83 0 014 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
-    </Icon>
-  );
+  return renderPath(props, "M17 3a2.83 2.83 0 014 4L7.5 20.5 2 22l1.5-5.5L17 3z");
 }
 
 export function IconCopy(props: IconProps) {
@@ -286,11 +230,7 @@ export function IconFanout(props: IconProps) {
 
 /** Gate — decision diamond. */
 export function IconGate(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M12 3L21 12 12 21 3 12z" />
-    </Icon>
-  );
+  return renderPath(props, "M12 3L21 12 12 21 3 12z");
 }
 
 /** Join — multiple inputs converging to one. */
@@ -317,20 +257,12 @@ export function IconInput(props: IconProps) {
 
 /** Reaction — lightning bolt event trigger. */
 export function IconReaction(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M13 3L4 14h7l0 7 9-11h-7l0-7z" />
-    </Icon>
-  );
+  return renderPath(props, "M13 3L4 14h7l0 7 9-11h-7l0-7z");
 }
 
 /** Debounce — funnel. */
 export function IconDebounce(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M4 4h16l-6 8v6l-4-2V12L4 4z" />
-    </Icon>
-  );
+  return renderPath(props, "M4 4h16l-6 8v6l-4-2V12L4 4z");
 }
 
 /** Run / play. */
@@ -385,28 +317,16 @@ export function IconPort(props: IconProps) {
 }
 
 export function IconPlus(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M12 5v14M5 12h14" />
-    </Icon>
-  );
+  return renderPath(props, "M12 5v14M5 12h14");
 }
 
 export function IconMinus(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M5 12h14" />
-    </Icon>
-  );
+  return renderPath(props, "M5 12h14");
 }
 
 /** Fit view — four corner brackets. */
 export function IconFitView(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
-    </Icon>
-  );
+  return renderPath(props, "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5");
 }
 
 /** Agent — head and shoulders. */
@@ -432,10 +352,9 @@ export function IconTeam(props: IconProps) {
 
 /** Tool / maintenance — wrench. */
 export function IconTool(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z" />
-    </Icon>
+  return renderPath(
+    props,
+    "M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z",
   );
 }
 
@@ -451,11 +370,7 @@ export function IconSynth(props: IconProps) {
 
 /** Shield — judge-gated. */
 export function IconShield(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M12 3l8 4v5c0 4.4-3.4 8.5-8 10-4.6-1.5-8-5.6-8-10V7l8-4z" />
-    </Icon>
-  );
+  return renderPath(props, "M12 3l8 4v5c0 4.4-3.4 8.5-8 10-4.6-1.5-8-5.6-8-10V7l8-4z");
 }
 
 export function IconSave(props: IconProps) {
@@ -483,10 +398,9 @@ export function IconLaunch(props: IconProps) {
 
 /** Invocation — burst rays. */
 export function IconInvocation(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
-    </Icon>
+  return renderPath(
+    props,
+    "M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83",
   );
 }
 
@@ -535,11 +449,7 @@ export function IconPlugin(props: IconProps) {
 
 /** Signal — sine wave. */
 export function IconSignal(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M2 12c1.5-4 3-4 4.5 0s3 4 4.5 0 3-4 4.5 0 3 4 4.5 0" />
-    </Icon>
-  );
+  return renderPath(props, "M2 12c1.5-4 3-4 4.5 0s3 4 4.5 0 3-4 4.5 0 3 4 4.5 0");
 }
 
 /** Trash — delete. */
@@ -568,11 +478,7 @@ export function IconEngine(props: IconProps) {
 
 /** Health — pulse line. */
 export function IconHealth(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
-    </Icon>
-  );
+  return renderPath(props, "M22 12h-4l-3 9L9 3l-3 9H2");
 }
 
 /** Schedule — clock. */
