@@ -362,6 +362,7 @@
       "end_child_group",
       "env_as_the_spawn_encodes_it",
       "make_cli_flag",
+      "message_entries",
       "ndjson_from_cli",
       "nul_refusal_message",
       "observe_spawned",
