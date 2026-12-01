@@ -2580,6 +2580,58 @@ class CredentialLedger:
         """Mark an existing account unavailable for new reservations."""
         await self._run(lambda: self._block_sync(provider, account, reason))
 
+    def read_clock(self) -> datetime:
+        """Return the instant the ledger's clock reads now, in UTC."""
+        value = self._clock()
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("clock must return an aware datetime")
+        return value.astimezone(UTC)
+
+    def _block_unless_cleared_sync(
+        self, provider: str, account: str, reason: str, since: datetime
+    ) -> bool:
+        reason = _validate_reason(reason)
+        with closing(self._connect()) as connection:
+            with _transaction(connection):
+                row = connection.execute(
+                    "SELECT block_reason FROM account WHERE provider = ? AND name = ?",
+                    (provider, account),
+                ).fetchone()
+                if row is None:
+                    raise LookupError(account)
+                if row[0] is not None:
+                    return False
+                clears = connection.execute(
+                    "SELECT created_at FROM adjustment "
+                    "WHERE provider = ? AND account = ? AND kind = 'unblock'",
+                    (provider, account),
+                ).fetchall()
+                for (created_at,) in clears:
+                    cleared_at = _aware_instant(created_at)
+                    if cleared_at is not None and cleared_at >= since:
+                        return False
+                connection.execute(
+                    "UPDATE account SET block_reason = ? WHERE provider = ? AND name = ?",
+                    (reason, provider, account),
+                )
+                _clear_warm_prefix(connection, provider, account)
+                return True
+
+    async def block_unless_cleared_since(
+        self, provider: str, account: str, reason: str, since: datetime
+    ) -> bool:
+        """Block an account for an earlier refusal unless it is blocked or was cleared since.
+
+        Writes nothing, and returns False, when the account already has a block or an
+        ``unblock`` adjustment for it is dated at or after ``since`` (ADR-0126 Amendment 17).
+        Returns True when the block was written.
+        """
+        if not isinstance(since, datetime) or since.tzinfo is None or since.utcoffset() is None:
+            raise ValueError("since must be an aware datetime")
+        return await self._run(
+            lambda: self._block_unless_cleared_sync(provider, account, reason, since)
+        )
+
     @staticmethod
     def _adjustment_row(connection: sqlite3.Connection, adjustment_id: UUID) -> tuple | None:
         return connection.execute(

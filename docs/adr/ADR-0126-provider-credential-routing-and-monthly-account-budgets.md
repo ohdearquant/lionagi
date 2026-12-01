@@ -2086,7 +2086,7 @@ including the statement waits described in Amendment 16 Decision 3.
 
 - **Status**: Accepted
 - **Date**: 2026-11-30
-- **Implementation-status**: Not implemented. The code change follows this amendment.
+- **Implementation-status**: Implemented: `AccountRouter.record_auth_refusal`, `AccountRouter.settle_rejection` and `AccountRouter._write_pending_blocks` in `lionhub/src/lionhub/providers/anthropic/accounts/_router.py`, and `CredentialLedger.block_unless_cleared_since` in `_ledger.py`. Verification arms 1 to 7 are `lionhub/tests/lionhub_tests/providers/anthropic/accounts/test_refused_account_block.py`.
 
 ### Context
 
