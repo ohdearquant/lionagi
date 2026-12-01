@@ -10,13 +10,31 @@ import warnings
 import pytest
 
 from lionhub.lndl.errors import LNDLError
-from lionhub.lndl.lexer import Lexer
+from lionhub.lndl.lexer import Lexer, Token, TokenType
 from lionhub.lndl.parser import ParseError, Parser, parse_value
 
 
 def _parse(text: str):
     tokens = Lexer(text).tokenize()
     return Parser(tokens, source_text=text).parse()
+
+
+@pytest.mark.parametrize(
+    ("tag", "method", "body_field"),
+    [
+        pytest.param("lvar", "parse_lvar", "content", id="lvar"),
+        pytest.param("lact", "parse_lact", "call", id="lact"),
+    ],
+)
+def test_declaration_body_uses_first_source_match(tag, method, body_field):
+    source = f"<{tag} result>\n first()  </{tag}>\n<{tag} result>second()</{tag}>"
+    parser = Parser(Lexer(source).tokenize(), source_text=source)
+    parse = getattr(parser, method)
+
+    assert getattr(parse(), body_field) == "first()"
+    parser.skip_newlines()
+    assert getattr(parse(), body_field) == "first()"
+    assert parser.current_token().type is TokenType.EOF
 
 
 class TestParseErrors:
@@ -26,12 +44,16 @@ class TestParseErrors:
             Parser(tokens).parse()
 
     def test_unclosed_lvar_raises(self):
-        with pytest.raises(ParseError, match="Unclosed lvar tag"):
+        with pytest.raises(ParseError) as caught:
             _parse("<lvar a>1")
+        assert caught.value.message == "Unclosed lvar tag - missing </lvar>"
+        assert caught.value.token == Token(TokenType.NUM, "1", 1, 9)
 
     def test_unclosed_lact_raises(self):
-        with pytest.raises(ParseError, match="Unclosed lact tag"):
+        with pytest.raises(ParseError) as caught:
             _parse("<lact a>fn()")
+        assert caught.value.message == "Unclosed lact tag - missing </lact>"
+        assert caught.value.token == Token(TokenType.ID, "fn", 1, 9)
 
     def test_duplicate_alias_lvar_lvar_raises(self):
         with pytest.raises(ParseError, match="Duplicate alias"):
