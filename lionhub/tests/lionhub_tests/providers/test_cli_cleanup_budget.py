@@ -408,7 +408,10 @@ async def test_witness_capture_is_independent_of_the_default_executor(monkeypatc
 @pytest.mark.asyncio
 async def test_missing_witness_deadline_keeps_lease_and_reserves_group_cleanup(monkeypatch, caplog):
     loop = asyncio.get_running_loop()
-    clock = loop.time()
+    # The cleanup budget adds grace to the start time and subtracts it again. A
+    # whole-second start keeps that arithmetic exact, so the waits it computes
+    # compare equal to multiples of grace.
+    clock = float(int(loop.time()))
     grace = 1.0
     proc = SimpleNamespace(pid=4242)
     spawned = cli.SpawnedProcess(4242, 4242, 1.0)

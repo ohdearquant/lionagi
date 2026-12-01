@@ -23,6 +23,8 @@ from functools import partial
 from pathlib import Path
 from threading import Thread
 from typing import Any
+from typing import NotRequired as _NotRequired
+from typing import TypedDict as _TypedDict
 from urllib.parse import unquote
 
 from lionagi._errors import (
@@ -2131,6 +2133,9 @@ def resolve_cli_workspace(repo: Path | None, workspace: str | None) -> Path:
 def validate_message_prompt(data: dict) -> dict:
     """Derive prompt/system_prompt from messages when prompt is unset (shared by Gemini, Pi, Codex request models)."""
     redact_runtime_fields_in_place(data)
+    if not isinstance(data, Mapping):
+        # Pydantic reports input that is not a mapping as a model_type error.
+        return data
     from lionagi import ln
 
     if data.get("prompt"):
@@ -2245,6 +2250,27 @@ def make_cli_flag(
     if neg_flag:
         d["cli_neg_flag"] = neg_flag
     return d
+
+
+class _CliFieldOptions(_TypedDict):
+    json_schema_extra: dict[str, Any]
+    description: _NotRequired[str]
+
+
+def _cli_field_options(
+    flag: str,
+    order: int,
+    kind: str = "value",
+    *,
+    description: str | None = None,
+    neg_flag: str | None = None,
+) -> _CliFieldOptions:
+    options: _CliFieldOptions = {
+        "json_schema_extra": make_cli_flag(flag, order, kind, neg_flag=neg_flag)
+    }
+    if description is not None:
+        options["description"] = description
+    return options
 
 
 def declarative_cli_flags(model: type) -> frozenset[str]:
