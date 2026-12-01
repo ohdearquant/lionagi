@@ -10,11 +10,11 @@ import asyncio
 import pytest
 
 from lionagi import Branch
-from lionagi._errors import ContainmentRefusedError
+from lionagi._errors import ConfigurationError, ContainmentRefusedError
 from lionagi.ln.concurrency._compat import ExceptionGroup
 from lionagi.session.signal import StructuredOutput
+from lionhub._judge_refusals import _JUDGE_REFUSALS
 from lionhub.agent.casts.emission import build_emission_operable
-from lionhub.agent.factory import _AgentSettingError
 from lionhub.orchestration.engines.engine import Engine, EngineBudgetError, JudgeVerdict
 from lionhub.orchestration.engines.hypothesis import (
     ApplicationMapped,
@@ -170,7 +170,7 @@ async def test_judge_text_fallback_for_weak_judges():
 
 @pytest.mark.parametrize("typed", [True, False], ids=["typed-deny", "text-deny"])
 @pytest.mark.parametrize("contained", [True, False], ids=["contained", "uncontained"])
-@pytest.mark.parametrize("error_type", [RuntimeError, EngineBudgetError])
+@pytest.mark.parametrize("error_type", [RuntimeError, EngineBudgetError, ConfigurationError])
 async def test_judge_notice_failure_does_not_reverse_a_deny(typed, contained, error_type, caplog):
     eng = _StubEngine(judge_model="scripted/judge", contain_account_integrations=contained)
     run = eng.new_run()
@@ -203,12 +203,19 @@ async def test_judge_notice_failure_does_not_reverse_a_deny(typed, contained, er
 
 
 @pytest.mark.parametrize("typed", [True, False], ids=["typed-deny", "text-deny"])
-@pytest.mark.parametrize("error_type", [ContainmentRefusedError, _AgentSettingError])
+@pytest.mark.parametrize("error_type", [ContainmentRefusedError, *_JUDGE_REFUSALS])
+@pytest.mark.parametrize("subclass", [False, True], ids=["registered", "subclass"])
 @pytest.mark.parametrize("wrapping", ["direct", "cause", "context", "hidden", "group"])
-async def test_judge_notice_propagates_strong_refusals(typed, error_type, wrapping):
+async def test_judge_notice_propagates_strong_refusals(typed, error_type, subclass, wrapping):
     eng = _StubEngine(judge_model="scripted/judge")
     run = eng.new_run()
-    refusal = error_type("refused")
+
+    class CallbackRefusal(error_type):
+        pass
+
+    refusal = (CallbackRefusal if subclass else error_type)("refused")
+    cause = ValueError("refusal cause")
+    refusal.__cause__ = cause
     error = refusal
     if wrapping != "direct":
         if wrapping == "group":
@@ -235,6 +242,8 @@ async def test_judge_notice_propagates_strong_refusals(typed, error_type, wrappi
     with pytest.raises(error_type) as caught:
         await eng.judge(run, "Q-1", "question")
     assert caught.value is refusal
+    assert caught.value.__cause__ is cause
+    assert caught.value.__context__ is None
 
 
 @pytest.mark.parametrize("chain", ["cycle", "exact-limit", "cycle-at-limit", "over-limit"])

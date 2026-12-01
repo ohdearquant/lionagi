@@ -490,6 +490,29 @@ async def test_callback_refusal_redacts_declared_home_and_exception_chain(
 
 
 @pytest.mark.asyncio(loop_scope="function")
+async def test_empty_mcp_final_command_refusal_keeps_its_redacted_diagnostic(scripted):
+    from lionagi._errors import _EmptyMcpArgvError
+
+    message = "The final Codex command cannot establish the empty MCP server set."
+    marker = "synthetic-callback-marker"
+
+    def refuse(_env):
+        raise _EmptyMcpArgvError(f"{message} {marker}") from ValueError(marker)
+
+    stream = scripted.cs.ndjson_from_cli(
+        [scripted.program], env={"API_KEY": marker}, _prepare_argv=refuse
+    )
+    async with contextlib.aclosing(stream):
+        with pytest.raises(_EmptyMcpArgvError) as error:
+            _ = [item async for item in stream]
+    assert type(error.value) is _EmptyMcpArgvError
+    assert error.value.args == (f"{message} [redacted]",)
+    assert error.value.__cause__ is None and error.value.__context__ is None
+    assert not scripted.spawn_entered.is_set()
+    assert scripted.released == 1
+
+
+@pytest.mark.asyncio(loop_scope="function")
 @pytest.mark.parametrize(
     ("variable", "secret"),
     [("API_KEY", "abc"), ("UNCLASSIFIED", "unclassified-long-value")],
