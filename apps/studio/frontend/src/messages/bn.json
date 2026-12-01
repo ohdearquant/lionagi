@@ -903,6 +903,8 @@
     "tabAria": "{label} ট্যাব {total}-এর মধ্যে {position}"
   },
   "workflow": {
+    "pinnedRevision": "কর্মপ্রবাহ {name} · সংস্করণ {version}",
+    "unpinnedRevision": "কর্মপ্রবাহ {name} · সংস্করণ নির্দিষ্ট করা হয়নি",
     "editorTitle": "ওয়ার্কফ্লো এডিটর",
     "save": "সেভ",
     "saving": "সেভ হচ্ছে…",

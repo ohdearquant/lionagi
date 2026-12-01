@@ -1475,6 +1475,12 @@ export interface SessionStreamSnapshot {
 }
 
 export interface SessionDetail {
+  workflow_def_id?: string;
+  workflow_def_name?: string | null;
+  workflow_provenance?: "pinned" | "unpinned";
+  workflow_revision_id?: string | null;
+  workflow_revision?: number;
+  workflow_content_hash?: string;
   id: string;
   name: string;
   invocation_kind?: string | null;
@@ -3020,6 +3026,9 @@ export interface WorkflowSpec {
 }
 
 export interface WorkflowDef {
+  revision_id: string;
+  revision: number;
+  content_hash: string;
   id: string;
   name: string;
   description: string | null;
@@ -3041,6 +3050,7 @@ export interface CreatedWorkflowDef {
 }
 
 export interface UpdateWorkflowDefRequest {
+  expected_revision?: number;
   name?: string;
   description?: string;
   spec_json?: WorkflowSpec;
@@ -3054,6 +3064,18 @@ export async function getWorkflowDef(defId: string): Promise<WorkflowDef> {
   return fetchJson<WorkflowDef>(`/api/workflow-defs/${encodeURIComponent(defId)}`);
 }
 
+export interface WorkflowRevision {
+  id: string;
+  workflow_def_id: string;
+  revision: number;
+  content_hash: string;
+  spec_json: WorkflowSpec | null;
+}
+
+export function getWorkflowRevision(defId: string, revision: number): Promise<WorkflowRevision> {
+  return fetchJson(`/api/workflow-defs/${encodeURIComponent(defId)}?revision=${revision}`);
+}
+
 export async function createWorkflowDef(
   body: CreateWorkflowDefRequest,
 ): Promise<CreatedWorkflowDef> {
@@ -3063,7 +3085,7 @@ export async function createWorkflowDef(
 export async function updateWorkflowDef(
   defId: string,
   body: UpdateWorkflowDefRequest,
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; revision: number }> {
   return writeJson(`/api/workflow-defs/${encodeURIComponent(defId)}`, "PUT", body);
 }
 

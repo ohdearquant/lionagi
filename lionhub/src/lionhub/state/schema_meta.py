@@ -1103,23 +1103,51 @@ Index("idx_engine_defs_name", engine_defs.c.name)
 Index("idx_engine_defs_kind", engine_defs.c.kind)
 Index("idx_engine_defs_updated", engine_defs.c.updated_at)
 
-# workflow_defs
-# Named workflow definitions from the Studio Designer; spec_json is the
-# versioned node/edge graph, validated in the studio service layer.
-
+# Logical workflow identities and their immutable, canonical graph revisions.
 workflow_defs = Table(
     "workflow_defs",
     metadata,
     Column("id", Text, primary_key=True),
-    Column("name", Text, nullable=False, unique=True),
+    Column("namespace", Text, nullable=False, server_default=""),
+    Column("name", Text, nullable=False),
     Column("description", Text),
-    Column("spec_json", JSON),
+    Column("head_revision_id", Text, nullable=False),
     Column("created_at", Float, nullable=False),
     Column("updated_at", Float, nullable=False),
+    Column("deleted_at", Float),
 )
-
-Index("idx_workflow_defs_name", workflow_defs.c.name)
+Index(
+    "idx_workflow_defs_live_name",
+    workflow_defs.c.namespace,
+    workflow_defs.c.name,
+    unique=True,
+    sqlite_where=text("deleted_at IS NULL"),
+    postgresql_where=text("deleted_at IS NULL"),
+)
 Index("idx_workflow_defs_updated", workflow_defs.c.updated_at)
+
+workflow_revisions = Table(
+    "workflow_revisions",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("workflow_def_id", Text, ForeignKey("workflow_defs.id"), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("spec_json", Text, nullable=False),
+    Column("content_hash", Text, nullable=False),
+    Column("source_kind", Text),
+    Column("source_session_id", Text),
+    Column("source_playbook_name", Text),
+    Column("source_plan_hash", Text),
+    Column("message", Text),
+    Column("created_at", Float, nullable=False),
+    UniqueConstraint("workflow_def_id", "revision"),
+)
+Index(
+    "idx_workflow_revisions_hash",
+    workflow_revisions.c.workflow_def_id,
+    workflow_revisions.c.content_hash,
+    workflow_revisions.c.revision,
+)
 
 # session_controls -- live-control transport
 # One row per operator control verb queued against a live session, polled by

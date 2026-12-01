@@ -216,7 +216,7 @@ async def test_v8_stamp_skips_incomplete_preset_shape_without_a_backup(tmp_path)
     before = _state(path)
     assert _ENGINE_DEF_IDENTITY_GUARD not in _stored_preset_ddl(path)
     await _migrate_and_close(path)
-    assert _state(path) == before
+    assert _state(path) == (SCHEMA_VERSION, *before[1:])
     assert not list(tmp_path.glob("state.db.pre-engine_defs.*.bak"))
 
 
@@ -289,7 +289,7 @@ async def test_legacy_preset_identity_rollback_and_preservation(tmp_path, monkey
     finally:
         await db.close()
     version, rows, links, objects = _state(path)
-    assert version == "8"
+    assert version == SCHEMA_VERSION
     assert (rows, links) == before[1:3]
     assert [obj for obj in objects if obj[0] != "table"] == [
         obj for obj in before[3] if obj[0] != "table"
@@ -338,7 +338,7 @@ async def test_a_completed_peer_keeps_its_pre_rebuild_backup(
             assert busy == 0 and copied == pages
         [path_to_backup] = tmp_path.glob("state.db.pre-engine_defs.*.bak")
         assert _state(path_to_backup) == before
-        assert _state(path)[:3] == ("8", *before[1:3])
+        assert _state(path)[:3] == (SCHEMA_VERSION, *before[1:3])
     finally:
         await first.close()
         await peer.close()
@@ -409,7 +409,7 @@ async def test_overlapping_migrations_retry_only_pending_rebuilds(
         if not peer_commits:
             busy, pages, copied = checkpoints[1]
             assert busy == 0 and copied == pages
-        assert _state(path)[:3] == ("8", *before[1:3])
+        assert _state(path)[:3] == (SCHEMA_VERSION, *before[1:3])
         backups = list(tmp_path.glob("state.db.pre-engine_defs.*.bak"))
         assert backups
         assert all(_state(backup) == before for backup in backups)
@@ -456,7 +456,7 @@ async def test_unversioned_native_partial_table_needs_explicit_migration(tmp_pat
     try:
         await db.migrate()
         assert (await db.get_engine_def(""))["name"] == "initial"
-        assert await db.schema_version() == "8"
+        assert await db.schema_version() == SCHEMA_VERSION
     finally:
         await db.close()
 

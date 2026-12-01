@@ -173,7 +173,11 @@ async def test_delete(patched_svc):
     svc, _ = patched_svc
     result = await svc.create_workflow_def({"name": "del-flow"})
     assert await svc.delete_workflow_def(result["id"]) is True
-    assert await svc.get_workflow_def(result["id"]) is None
+    head = await svc.get_workflow_def(result["id"])
+    assert head["id"] == result["id"]
+    assert head["revision"] == 1
+    assert await svc.list_workflow_defs() == []
+    assert await svc.update_workflow_def(result["id"], {"description": "hidden"}) is False
     assert await svc.delete_workflow_def(result["id"]) is False
 
 
@@ -237,6 +241,15 @@ async def test_gate_node_load_guard_names_the_node(patched_svc):
     assert exc_info.value.status_code == 422
     assert "n1" in str(exc_info.value.detail)
     assert "gate" in str(exc_info.value.detail)
+
+    # A read by revision or by hash serves the same stored spec, so it is refused the same way.
+    async with StateDB() as db:
+        stored = await db.get_workflow_def(def_id)
+    for pin in ({"revision": stored["revision"]}, {"content_hash": stored["content_hash"]}):
+        with pytest.raises(HTTPException) as exc_info:
+            await svc.get_workflow_def_route(def_id, **pin)
+        assert exc_info.value.status_code == 422
+        assert "n1" in str(exc_info.value.detail)
 
 
 # chat node config (WorkflowChatConfig)
@@ -319,3 +332,151 @@ async def test_edge_condition_valid_string_passes(patched_svc):
     spec["edges"][0]["condition"] = "result == 'go'"
     result = await svc.create_workflow_def({"name": "goodcond", "spec_json": spec})
     assert "id" in result
+
+
+async def test_revisions_remain_readable_after_delete_and_recreate(patched_svc):
+    from lionhub.state.db import StateDB
+
+    svc, _ = patched_svc
+    original = _spec()
+    created = await svc.create_workflow_def({"name": "history", "spec_json": original})
+    def_id = created["id"]
+    first = await svc.get_workflow_def(def_id)
+    assert first["revision"] == 1
+    async with StateDB() as db:
+        changed = _spec(outputs=["second"])
+        assert await db.update_workflow_def(def_id, spec_json=changed, expected_revision=1) == 2
+        assert await db.update_workflow_def(def_id, spec_json=dict(reversed(changed.items()))) == 2
+        assert await db.update_workflow_def(def_id, spec_json=original) == 3
+        second = await db.get_workflow_def(def_id, revision=2)
+        assert second["spec_json"] == changed
+        assert second["content_hash"] != first["content_hash"]
+        assert (await db.get_workflow_def(def_id, revision=3))["content_hash"] == first[
+            "content_hash"
+        ]
+        assert (await db.get_workflow_def(def_id, content_hash=first["content_hash"]))[
+            "revision"
+        ] == 3
+        assert (await db.get_workflow_def(def_id, content_hash=second["content_hash"])) == second
+        assert await db.delete_workflow_def(def_id)
+        assert await db.get_workflow_def_by_name("history") is None
+        replacement = await svc.create_workflow_def({"name": "history", "spec_json": changed})
+        assert replacement["id"] != def_id
+        deleted_head = await db.get_workflow_def(def_id)
+        assert deleted_head["revision"] == 3
+        assert deleted_head["spec_json"] == original
+        assert deleted_head["content_hash"] == first["content_hash"]
+        assert await db.resolve_workflow_revision(def_id) is None
+        assert (await db.get_workflow_def_by_name("history"))["id"] == replacement["id"]
+        assert await db.get_workflow_def(def_id, revision=2) == second
+        assert (await db.get_workflow_def(def_id, content_hash=first["content_hash"]))[
+            "revision"
+        ] == 3
+        assert (
+            await db.get_workflow_def(replacement["id"], content_hash=first["content_hash"]) is None
+        )
+        historical = await db.get_workflow_revision(second["id"])
+        assert historical["spec_json"] == changed
+        assert historical["workflow_def_id"] == def_id
+
+
+async def test_revision_metadata_is_kept_only_with_a_new_revision(patched_svc):
+    from lionhub.state.db import StateDB
+
+    svc, _ = patched_svc
+    created = await svc.create_workflow_def({"name": "metadata", "spec_json": _spec()})
+    def_id = created["id"]
+    changed = _spec(outputs=["second"])
+    async with StateDB() as db:
+        assert await db.update_workflow_def(def_id, spec_json=changed, message="first") == 2
+        # A name edit and a resent graph keep revision 2, so their metadata is ignored.
+        assert await db.update_workflow_def(def_id, name="renamed", message="ignored") == 2
+        assert (
+            await db.update_workflow_def(
+                def_id, spec_json=changed, message="ignored", source_kind="playbook"
+            )
+            == 2
+        )
+    saved = await svc.update_workflow_def_route(
+        def_id, svc.UpdateWorkflowDefRequest(description="edited", message="ignored")
+    )
+    assert saved == {"ok": True, "revision": 2}
+    head = await svc.get_workflow_def(def_id)
+    assert (head["name"], head["description"], head["revision"]) == ("renamed", "edited", 2)
+    async with StateDB() as db:
+        revision = await db.get_workflow_revision(head["revision_id"])
+    assert revision["message"] == "first"
+    assert revision["source_kind"] is None
+
+
+async def test_two_http_editors_share_one_successor(patched_svc):
+    import asyncio
+
+    import httpx
+
+    from lionagi_studio.app import app
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://127.0.0.1:8765",
+        headers={"Content-Type": "application/json"},
+    ) as client:
+        forbidden = await client.post(
+            "/api/workflow-defs/", json={"name": "forbidden", "namespace": "other"}
+        )
+        assert forbidden.status_code == 422
+        created = await client.post(
+            "/api/workflow-defs/", json={"name": "race", "spec_json": _spec()}
+        )
+        assert created.status_code == 201
+        assert set(created.json()) == {"id", "name", "created_at"}
+        path = f"/api/workflow-defs/{created.json()['id']}"
+        responses = await asyncio.gather(
+            *(
+                client.put(
+                    path, json={"expected_revision": 1, "spec_json": _spec(outputs=[output])}
+                )
+                for output in ("one", "two")
+            )
+        )
+        assert sorted(response.status_code for response in responses) == [200, 409]
+        assert next(r.json() for r in responses if r.status_code == 200) == {
+            "ok": True,
+            "revision": 2,
+        }
+        head = (await client.get(path)).json()
+        stale = await client.put(
+            path, json={"expected_revision": 1, "spec_json": head["spec_json"], "name": "stale"}
+        )
+        assert stale.status_code == 409
+        ahead = await client.put(
+            path, json={"expected_revision": 3, "spec_json": head["spec_json"]}
+        )
+        assert ahead.status_code == 409
+        assert (await client.get(path)).json() == head
+        assert (
+            await client.put(path, json={"expected_revision": 2, "spec_json": head["spec_json"]})
+        ).json() == {"ok": True, "revision": 2}
+        initial = await client.get(path, params={"revision": 1})
+        assert initial.status_code == 200
+        assert initial.json()["spec_json"] == _spec()
+        by_revision = (await client.get(path, params={"revision": 2})).json()
+        assert by_revision["id"] == head["revision_id"]
+        assert (
+            await client.get(path, params={"content_hash": head["content_hash"]})
+        ).json() == by_revision
+        assert (await client.get(path, params={"revision": 3})).status_code == 404
+        assert (await client.delete(path)).status_code == 200
+        deleted = await client.get(path)
+        assert deleted.status_code == 200
+        deleted_head = deleted.json()
+        assert deleted_head == {**head, "updated_at": deleted_head["updated_at"]}
+        assert (await client.post(f"{path}/run", json={})).status_code == 404
+        historical = await client.get(path, params={"revision": 1})
+        assert historical.status_code == 200
+        assert historical.json() == initial.json()
+        assert (await client.get(path, params={"revision": 2})).json() == by_revision
+        assert (
+            await client.get(path, params={"content_hash": head["content_hash"]})
+        ).json() == by_revision

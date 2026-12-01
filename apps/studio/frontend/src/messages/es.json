@@ -930,6 +930,8 @@
     "tabAria": "pestaña {label} {position} de {total}"
   },
   "workflow": {
+    "pinnedRevision": "Flujo {name} · revisión {version}",
+    "unpinnedRevision": "Flujo {name} · revisión sin fijar",
     "editorTitle": "Editor de flujos de trabajo",
     "save": "Guardar",
     "saving": "Guardando…",
