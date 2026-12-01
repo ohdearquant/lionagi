@@ -424,10 +424,14 @@ describe("bounded graph layout", () => {
     expect(layout).toHaveBeenCalledTimes(1);
     const rows = foldRows(result.nodes);
     expect(rows.map((row) => row.length)).toEqual(length === 12 ? [6, 6] : [6, 6, 1]);
-    expect(rowWidths(result.nodes)[0]).toBe(1500);
+    expect(rowWidths(result.nodes)[0]).toBe(FOLD_MAX_ROW_WIDTH);
     expect(result.width).toBe(1556);
 
-    // Compute the raw fit with the same padding as the canvas, before its readability clamp.
+    // The canvas fits whatever container it is mounted in, so there is no viewport size to
+    // import. 1280 x 560 is the reference panel FOLD_MAX_ROW_WIDTH is sized for (useLayout.ts)
+    // and the one the other fit tests use. Padding and zoom cap are the canvas fit options;
+    // a minimum zoom of 0 reads the raw fit before the readability clamp:
+    // 1280 / (1556 * 1.15) = 0.715.
     const rawFit = (width: number) =>
       getViewportForBounds(
         { x: 0, y: 0, width, height: result.height },
