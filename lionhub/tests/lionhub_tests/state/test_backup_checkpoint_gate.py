@@ -50,10 +50,12 @@ async def test_backup_refuses_when_the_checkpoint_reports_busy(tmp_path, monkeyp
         budget = timeout_ms / 1000
         elapsed = 0.0
         drivers = []
+        delays = []
 
         async def advance_clock(delay):
             nonlocal elapsed
             assert delay > 0
+            delays.append(delay)
             elapsed += delay
 
         async def _busy(sql, *, fetch, driver):
@@ -74,9 +76,13 @@ async def test_backup_refuses_when_the_checkpoint_reports_busy(tmp_path, monkeyp
 
         assert drivers and all(driver is drivers[0] for driver in drivers)
         if timeout_ms:
-            assert len(drivers) > 1
+            # Short polls, not one wait for the whole budget: about one attempt per 25 ms.
+            assert max(delays) <= 0.025
+            assert len(drivers) >= round(budget / 0.025)
             assert elapsed == pytest.approx(budget, rel=0, abs=1e-9)
         else:
+            assert len(drivers) == 1
+            assert delays == []
             assert elapsed == 0
         assert await drivers[0].execute_fetchall("PRAGMA busy_timeout") == [(timeout_ms,)]
         assert _backups(tmp_path) == [], "a backup file was written despite the refusal"
