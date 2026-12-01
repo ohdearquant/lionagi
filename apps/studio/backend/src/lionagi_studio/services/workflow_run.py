@@ -14,7 +14,7 @@ import time
 import uuid
 from typing import Any
 
-from lionhub.state.workflow_revisions import ResolvedWorkflowRevision
+from lionhub.state.workflow_revisions import ResolvedWorkflowRevision, canonical_workflow_json
 
 __all__ = ("run_workflow_def", "WorkflowNotFoundError")
 
@@ -113,7 +113,12 @@ async def _teardown_run_persist(
 
 
 async def _compile_revision(
-    revision: ResolvedWorkflowRevision, *, base_dir: str | None, inputs: dict[str, Any] | None
+    revision: ResolvedWorkflowRevision,
+    *,
+    base_dir: str | None,
+    inputs: dict[str, Any] | None,
+    check_only: bool = False,
+    expected_spec: dict[str, Any] | None = None,
 ):
     from . import engine_defs
     from .workflow_compile import WorkflowCompileError, build_early_graph, compile_workflow_def
@@ -121,6 +126,22 @@ async def _compile_revision(
     spec = revision.spec
     if not spec:
         raise WorkflowCompileError("workflow definition has no spec_json to run")
+
+    validate_for_launch = check_only or expected_spec is not None
+    if validate_for_launch:
+        from .workflow_defs import _validate_spec
+
+        try:
+            if (
+                expected_spec is not None
+                and canonical_workflow_json(expected_spec) != revision.canonical_spec
+            ):
+                raise WorkflowCompileError(
+                    "The saved workflow has changed. Reopen it before running."
+                )
+            _validate_spec(spec)
+        except (TypeError, ValueError) as exc:
+            raise WorkflowCompileError(str(exc)) from exc
 
     async def resolve_engine(ref: str) -> dict[str, Any] | None:
         return await engine_defs.get_engine_def(ref) or await engine_defs.get_engine_def_by_name(
@@ -130,6 +151,8 @@ async def _compile_revision(
     graph, node_ids = await compile_workflow_def(
         spec, resolve_engine_def=resolve_engine, base_dir=base_dir, inputs=inputs
     )
+    if validate_for_launch and not graph.internal_nodes:
+        raise WorkflowCompileError("The workflow has no executable nodes.")
     return graph, node_ids, build_early_graph(spec), spec
 
 
@@ -139,6 +162,8 @@ async def run_workflow_def(
     *,
     base_dir: str | None = None,
     _session: Any | None = None,
+    _check_only: bool = False,
+    _expected_spec: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Load, compile, and execute a WorkflowDef; return ``{run_id, status}``.
     Raises WorkflowNotFoundError (404) or WorkflowCompileError (422) on
@@ -160,11 +185,18 @@ async def run_workflow_def(
     if revision is None:
         raise WorkflowNotFoundError(f"Workflow definition {def_id!r} not found")
 
+    graph, node_ids, early_graph, spec = await _compile_revision(
+        revision,
+        base_dir=base_dir,
+        inputs=inputs,
+        check_only=_check_only,
+        expected_spec=_expected_spec,
+    )
+    if _check_only:
+        return {"ready": True}
+
     from ._workflow_bindings import _select_outputs
 
-    graph, node_ids, early_graph, spec = await _compile_revision(
-        revision, base_dir=base_dir, inputs=inputs
-    )
     typed = spec.get("version") == 2
 
     session = _session if _session is not None else Session()

@@ -1,5 +1,5 @@
 {
-  "count": 158,
+  "count": 159,
   "routes": [
     {
       "ordinal": 0,
@@ -6004,6 +6004,45 @@
         "module": "lionagi_studio.services.attention_board",
         "qualname": "read_attention_board"
       }
+    },
+    {
+      "ordinal": 158,
+      "path": "/api/workflow-defs/{def_id}/check-run",
+      "methods": [
+        "POST"
+      ],
+      "name": "check_workflow_run",
+      "response_model": "builtins.dict",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Response Check Workflow Run Api Workflow Defs  Def Id  Check Run Post"
+              }
+            }
+          }
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": null,
+      "tags": [
+        "workflow-defs"
+      ],
+      "summary": null,
+      "description": "Compile the supplied run arguments against the saved definition without starting a session.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionagi_studio.services.workflow_defs",
+        "qualname": "check_workflow_run_route"
+      }
     }
   ],
   "openapi": {
@@ -11390,6 +11429,16 @@
                 ],
                 "title": "Revision"
               }
+            },
+            {
+              "name": "validate_shape",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "boolean",
+                "default": false,
+                "title": "Validate Shape"
+              }
             }
           ],
           "responses": {
@@ -11518,9 +11567,46 @@
             "422": "@fixture/validation-error-response"
           }
         }
+      },
+      "/api/workflow-defs/{def_id}/check-run": {
+        "post": {
+          "tags": [
+            "workflow-defs"
+          ],
+          "summary": "Check Workflow Run",
+          "description": "Compile the supplied run arguments against the saved definition without starting a session.",
+          "parameters": [
+            "@fixture/def-id-path-parameter"
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunWorkflowDefRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "title": "Response Check Workflow Run Api Workflow Defs  Def Id  Check Run Post"
+                  }
+                }
+              }
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        }
       }
     },
-    "path_count": 123,
+    "path_count": 124,
     "schemas": {
       "AcknowledgeEffectRequest": {
         "properties": {
@@ -13342,6 +13428,18 @@
               }
             ],
             "title": "Base Dir"
+          },
+          "expected_spec": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Spec"
           }
         },
         "type": "object",

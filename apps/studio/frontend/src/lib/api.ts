@@ -307,7 +307,12 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
       message = formatValidationErrors(detail) ?? fallback;
     } else if (detail != null && typeof detail === "object") {
       const record = detail as Record<string, unknown>;
-      message = typeof record.message === "string" ? record.message : fallback;
+      message =
+        typeof record.message === "string"
+          ? record.message
+          : typeof record.error === "string"
+            ? record.error
+            : fallback;
     } else {
       message = fallback;
     }
@@ -3133,11 +3138,45 @@ export interface UpdateWorkflowDefRequest {
 }
 
 export async function listWorkflowDefs(): Promise<WorkflowDef[]> {
-  return fetchJson<WorkflowDef[]>("/api/workflow-defs/");
+  const limit = 200;
+  const rows = [];
+  for (let offset = 0; ; offset += limit) {
+    const page = await fetchJson<WorkflowDef[]>(
+      `/api/workflow-defs/?limit=${limit}&offset=${offset}`,
+    );
+    rows.push(...page);
+    if (page.length < limit) return rows;
+  }
+}
+
+interface WorkflowRunRequest {
+  inputs: Record<string, unknown>;
+  base_dir?: string;
+  expected_spec: WorkflowSpec | null;
+}
+
+export function checkWorkflowRun(id: string, request: WorkflowRunRequest, signal: AbortSignal) {
+  return fetchJson<{ ready: true }>(`/api/workflow-defs/${encodeURIComponent(id)}/check-run`, {
+    method: "POST",
+    body: JSON.stringify(request),
+    signal,
+  });
+}
+
+export function runWorkflowDef(id: string, request: WorkflowRunRequest) {
+  return fetchJson<{ run_id: string; status: string }>(
+    `/api/workflow-defs/${encodeURIComponent(id)}/run`,
+    {
+      method: "POST",
+      body: JSON.stringify(request),
+    },
+  );
 }
 
 export async function getWorkflowDef(defId: string): Promise<WorkflowDef> {
-  return fetchJson<WorkflowDef>(`/api/workflow-defs/${encodeURIComponent(defId)}`);
+  return fetchJson<WorkflowDef>(
+    `/api/workflow-defs/${encodeURIComponent(defId)}?validate_shape=true`,
+  );
 }
 
 export interface WorkflowRevision {

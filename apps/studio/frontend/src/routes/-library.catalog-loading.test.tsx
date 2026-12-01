@@ -351,7 +351,7 @@ describe("Library catalog loading", () => {
     ["plugin", ["listPlugins"]],
     ["mcp", ["listMcpServers"]],
     ["hooks", []],
-    ["workflow", []],
+    ["workflow", ["listWorkflowDefs"]],
     ["engine", ["listEnginePresets", "listEngineBlueprints"]],
     [
       "all",
@@ -361,6 +361,7 @@ describe("Library catalog loading", () => {
         "listPlaybooks",
         "listSkills",
         "listPlugins",
+        "listWorkflowDefs",
         "listMcpServers",
         "listEnginePresets",
         "listEngineBlueprints",
@@ -835,18 +836,18 @@ describe("Library catalog loading", () => {
     },
   );
 
-  it("preserves an explicit engine detail link without loading workflows", async () => {
+  it("keeps an engine detail on the engine tab scoped to its own catalog", async () => {
     api.listEnginePresets.mockResolvedValue([
       { id: "engine-id", name: "saved-engine", kind: "local" },
     ]);
-    await renderLibrary({ sel: "engine:saved-engine" });
+    await renderLibrary({ tab: "engine", sel: "engine:saved-engine" });
     expect(api.listEnginePresets).toHaveBeenCalledOnce();
     expect(api.listWorkflowDefs).not.toHaveBeenCalled();
     expect(router.search.sel).toBe("engine:saved-engine");
     expect(container.textContent).toContain("saved-engine");
   });
 
-  it("loads a hidden workflow only when an explicit detail link needs it", async () => {
+  it("uses the All workflow source for an explicit workflow detail", async () => {
     api.listWorkflowDefs.mockResolvedValue([{ id: "workflow-id", name: "saved-flow" }]);
     await renderLibrary({ sel: "workflow:saved-flow" });
     expect(api.listWorkflowDefs).toHaveBeenCalledOnce();
@@ -856,6 +857,21 @@ describe("Library catalog loading", () => {
       "workflow-id",
     );
   });
+
+  it.each(["all", "workflow"])(
+    "lists saved workflows on %s with the saved ID in detail",
+    async (tab) => {
+      api.listWorkflowDefs.mockResolvedValue([{ id: "saved-id", name: "Morning summary" }]);
+      await renderLibrary({ tab });
+      expect(container.querySelector("tbody")?.textContent).toContain("Morning summary");
+      expect(container.querySelector('[data-testid="workflow-detail"]')?.textContent).toBe(
+        "saved-id",
+      );
+      expect(container.querySelector('nav[aria-label="tabsAria"]')?.textContent).toContain(
+        "filterWorkflow",
+      );
+    },
+  );
 
   const completionCases = [
     ["agent create", "agent", "createAgent", "submit-agent", "newAgent"],
@@ -921,6 +937,7 @@ describe("Library catalog loading", () => {
               "listPlaybooks",
               "listSkills",
               "listPlugins",
+              "listWorkflowDefs",
               "listMcpServers",
               "listEnginePresets",
               "listEngineBlueprints",

@@ -52,12 +52,6 @@ const LIBRARY_TABS = [
 ] as const;
 type LibraryTab = (typeof LIBRARY_TABS)[number];
 
-// Kinds whose surfaces are not finished yet. They stay in LIBRARY_TABS so an
-// existing deep link still parses, but they get no tab and their items are
-// withheld from every list, including "all". Drop a kind from this set to
-// bring its surface back.
-const UNFINISHED_KINDS = new Set<string>(["workflow"]);
-
 export const Route = createFileRoute("/library")({
   validateSearch: (search: Record<string, unknown>): { tab?: LibraryTab; sel?: string } => {
     const tab = search.tab;
@@ -268,7 +262,6 @@ function useLibraryData(
     retryToken: number;
     invalidation: CatalogInvalidation;
   },
-  hidden = false,
 ) {
   const { reloadToken, retryToken, invalidation } = refresh;
   const [cache, setCache] = useState<SourceCache>({});
@@ -286,15 +279,9 @@ function useLibraryData(
     [],
   );
 
-  const wants = (kind: LibraryKind) =>
-    (tab === kind && (hidden || !UNFINISHED_KINDS.has(kind))) ||
-    (tab === "all" && !UNFINISHED_KINDS.has(kind));
+  const wants = (kind: LibraryKind) => tab === "all" || tab === kind;
   const wantedKinds = LIBRARY_KINDS.filter(wants);
   const wantedSources = Array.from(new Set(wantedKinds.flatMap((kind) => KIND_SOURCES[kind])));
-  // The effect runs on the scope and refresh tokens; wantedKinds is derived
-  // from the scope, so a stable key stands in for the wanted set.
-  const scope = `${tab ?? ""}:${hidden}`;
-
   useEffect(() => {
     const reload = reloadToken !== prevReloadToken.current;
     const retry = !reload && retryToken !== prevRetryToken.current;
@@ -369,8 +356,8 @@ function useLibraryData(
         },
       );
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- wantedSources derives from tab/hidden; cache is read only to pick what to request
-  }, [scope, reloadToken, retryToken, invalidation.token, hidden]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- wantedSources derives from tab; cache is read only to pick what to request
+  }, [tab, reloadToken, retryToken, invalidation.token]);
 
   const items = wantedKinds.flatMap((kind) =>
     KIND_SOURCES[kind].flatMap((source) => {
@@ -515,8 +502,9 @@ function LibraryPage() {
   const selectedHiddenKind =
     kindFilter !== "hooks" &&
     parsedSel &&
-    (UNFINISHED_KINDS.has(parsedSel.kind) ||
-      (parsedSel.kind === "engine" && kindFilter !== "all" && kindFilter !== "engine"))
+    (parsedSel.kind === "workflow" || parsedSel.kind === "engine") &&
+    kindFilter !== "all" &&
+    kindFilter !== parsedSel.kind
       ? parsedSel.kind
       : undefined;
   const mounted = useRef(false);
@@ -548,11 +536,11 @@ function LibraryPage() {
     invalidation,
   });
   // Detail navigation must not reload or hide the visible catalog.
-  const hidden = useLibraryData(
-    selectedHiddenKind,
-    { reloadToken, retryToken: hiddenRetryToken, invalidation },
-    true,
-  );
+  const hidden = useLibraryData(selectedHiddenKind, {
+    reloadToken,
+    retryToken: hiddenRetryToken,
+    invalidation,
+  });
   const items = [...visible.items, ...hidden.items];
   const { loading, allAgents } = visible;
   const engineSource = selectedHiddenKind === "engine" ? hidden : visible;
@@ -640,7 +628,7 @@ function LibraryPage() {
     (kindFilter === "all" || parsedSel.kind === kindFilter) &&
     (visible.writtenVersion[awaitedSel.source] ?? 0) <= awaitedSel.version;
 
-  const ALL_KIND_TABS: Array<{ value: LibraryTab; label: string }> = [
+  const KIND_TABS: Array<{ value: LibraryTab; label: string }> = [
     { value: "all", label: t("filterAll") },
     { value: "agent", label: t("filterAgent") },
     { value: "workflow", label: t("filterWorkflow") },
@@ -651,10 +639,8 @@ function LibraryPage() {
     { value: "mcp", label: t("filterMcp") },
     { value: "hooks", label: t("filterHooks") },
   ];
-  const KIND_TABS = ALL_KIND_TABS.filter((tab) => !UNFINISHED_KINDS.has(tab.value));
 
   const filtered = items.filter((item) => {
-    if (UNFINISHED_KINDS.has(item.kind)) return false;
     if (kindFilter !== "all" && item.kind !== kindFilter) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
@@ -668,10 +654,7 @@ function LibraryPage() {
     return true;
   });
 
-  const scopedItems = items.filter(
-    (item) =>
-      !UNFINISHED_KINDS.has(item.kind) && (kindFilter === "all" || item.kind === kindFilter),
-  );
+  const scopedItems = items.filter((item) => kindFilter === "all" || item.kind === kindFilter);
 
   // The row the detail pane shows when the URL names no selection: the first
   // row of the tab, or the first search match.
@@ -680,11 +663,10 @@ function LibraryPage() {
 
   // A workflow's detail loads by id, not by name, so a selection is only a
   // row while the catalog (or the create that just made it) still has it.
-  const selectedWorkflowId =
-    parsedSel?.kind === "workflow"
-      ? (items.find((i) => i.kind === "workflow" && i.name === parsedSel.name)?.meta ??
-        (optimisticWorkflow?.name === parsedSel.name ? optimisticWorkflow.id : null))
-      : null;
+  const workflowId = (name: string) =>
+    items.find((i) => i.kind === "workflow" && i.name === name)?.meta ??
+    (optimisticWorkflow?.name === name ? optimisticWorkflow.id : null);
+  const linkedWorkflowId = parsedSel?.kind === "workflow" && workflowId(parsedSel.name);
 
   // A selection belongs to the tab that shows it. A selection whose catalog
   // can still tell whether the row exists — a kind the tab is still fetching,
@@ -700,10 +682,11 @@ function LibraryPage() {
       ? hidden.loading ||
         hidden.kindStatus[selectedHiddenKind] === "failed" ||
         kindStatus[parsedSel.kind] === "failed" ||
-        !!selectedWorkflowId ||
+        !!linkedWorkflowId ||
         // The engine detail renders a not-found state with its Back control.
         parsedSel.kind === "engine"
-      : scopedItems.some(
+      : !!linkedWorkflowId ||
+        scopedItems.some(
           (item) =>
             item.kind === parsedSel.kind &&
             item.name === parsedSel.name &&
@@ -741,6 +724,7 @@ function LibraryPage() {
   // The detail pane shows the selection the URL names on this tab, and the
   // auto-selected row when it names none.
   const parsed = urlSelection ?? fallbackParsed;
+  const selectedWorkflowId = parsed?.kind === "workflow" && workflowId(parsed.name);
 
   // Resolve the agent/engine objects from the selection.
   const selectedAgent =
@@ -799,9 +783,7 @@ function LibraryPage() {
     kindFilter === "hooks"
       ? false
       : kindFilter === "all"
-        ? LIBRARY_KINDS.some(
-            (kind) => !UNFINISHED_KINDS.has(kind) && visible.kindStatus[kind] === "failed",
-          )
+        ? LIBRARY_KINDS.some((kind) => visible.kindStatus[kind] === "failed")
         : visible.kindStatus[kindFilter as LibraryKind] === "failed";
 
   const createLabel =
@@ -854,9 +836,7 @@ function LibraryPage() {
         >
           <span>
             {t("loadError")}{" "}
-            {ALL_KIND_TABS.filter(
-              (tab) => visible.kindStatus[tab.value as LibraryKind] === "failed",
-            )
+            {KIND_TABS.filter((tab) => visible.kindStatus[tab.value as LibraryKind] === "failed")
               .map((tab) => tab.label)
               .join(", ")}
           </span>
@@ -1167,7 +1147,7 @@ function LibraryPage() {
         <DrawerBackButton onClick={handleBack}>{t("drawer.back")}</DrawerBackButton>
         <DrawerHeader
           name={parsed!.name}
-          badge={ALL_KIND_TABS.find((tab) => tab.value === selectedHiddenKind)?.label}
+          badge={KIND_TABS.find((tab) => tab.value === selectedHiddenKind)?.label}
         />
         <div className="flex items-center gap-3 p-4" role={failed ? "alert" : "status"}>
           <span>{t(failed ? "loadError" : "loading")}</span>
@@ -1234,7 +1214,10 @@ function LibraryPage() {
   } else if (parsed?.kind === "workflow" && selectedWorkflowId) {
     detailPane = (
       <WorkflowDetail
+        key={selectedWorkflowId}
         id={selectedWorkflowId}
+        onSaved={() => invalidate("workflow")}
+        onLaunched={(id) => void navigate({ to: "/fleet", search: { s: id } })}
         onBack={handleBack}
         onDeleted={() => {
           if (!mounted.current) return;
