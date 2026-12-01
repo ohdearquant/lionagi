@@ -236,6 +236,9 @@ class PiCodeRequest(BaseModel):
         if data.get("provider"):
             return data
         model = data.get("model") or ""
+        if not isinstance(model, str):
+            # Field validation reports a model of the wrong type.
+            return data
         for prefix, prov, strip in _PI_MODEL_PROVIDER_MAP:
             if model.startswith(prefix):
                 data["provider"] = prov
