@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 
 -- Must match SCHEMA_VERSION in db.py, which re-stamps this row on every open
 -- so a migrated database reports the shape it now has.
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '8');
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '9');
 INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('created_at', strftime('%s', 'now'));
 
 -- ── Message types (int enum for lion_class) ───────────────────────────────
@@ -932,23 +932,26 @@ CREATE INDEX IF NOT EXISTS idx_engine_defs_updated
   ON engine_defs(updated_at DESC);
 
 -- ── Workflow definitions ──────────────────────────────────────────────────────
--- Named, persisted workflow graphs authored in the Studio Designer.  The
--- spec_json holds the canvas graph (nodes, edges, inputs, outputs) that the
--- frontend renders and serializes to YAML.
-
+-- Each graph is stored as its canonical JSON text (ADR-0073 A1).
 CREATE TABLE IF NOT EXISTS workflow_defs (
-  id          TEXT    PRIMARY KEY,
-  name        TEXT    NOT NULL UNIQUE,
-  description TEXT,
-  spec_json   JSON,
-  created_at  REAL    NOT NULL,
-  updated_at  REAL    NOT NULL
+  id TEXT PRIMARY KEY, namespace TEXT NOT NULL DEFAULT '', name TEXT NOT NULL,
+  description TEXT, head_revision_id TEXT NOT NULL, created_at REAL NOT NULL,
+  updated_at REAL NOT NULL, deleted_at REAL
 );
 
-CREATE INDEX IF NOT EXISTS idx_workflow_defs_name
-  ON workflow_defs(name);
-CREATE INDEX IF NOT EXISTS idx_workflow_defs_updated
-  ON workflow_defs(updated_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_defs_live_name
+  ON workflow_defs(namespace, name) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_workflow_defs_updated ON workflow_defs(updated_at);
+
+CREATE TABLE IF NOT EXISTS workflow_revisions (
+  id TEXT PRIMARY KEY, workflow_def_id TEXT NOT NULL REFERENCES workflow_defs(id),
+  revision INTEGER NOT NULL, spec_json TEXT NOT NULL, content_hash TEXT NOT NULL,
+  source_kind TEXT, source_session_id TEXT, source_playbook_name TEXT,
+  source_plan_hash TEXT, message TEXT, created_at REAL NOT NULL,
+  UNIQUE(workflow_def_id, revision)
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_revisions_hash
+  ON workflow_revisions(workflow_def_id, content_hash, revision);
 
 -- ── Session controls (ADR-0069 D1–D3: live-control transport) ───────────
 -- One row per operator control verb queued against a live session, polled by

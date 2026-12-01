@@ -884,6 +884,8 @@
     "tabAria": "tab {label} {position} dari {total}"
   },
   "workflow": {
+    "pinnedRevision": "Alur kerja {name} · revisi {version}",
+    "unpinnedRevision": "Alur kerja {name} · revisi tidak ditetapkan",
     "editorTitle": "Editor alur kerja",
     "save": "Simpan",
     "saving": "Menyimpan…",

@@ -57,11 +57,11 @@ from lionhub.providers._agentic_handlers import AgenticHandlersMixin
 from lionhub.providers._cli_runtime_fields import ChildEnvironment, SecretFillSkip, SpawnCallback
 from lionhub.providers._cli_subprocess import (
     Redacted,
+    _cli_field_options,
     _resolve_cli_path,
     build_declarative_cli_args,
     discover_cli,
     env_as_the_spawn_encodes_it,
-    make_cli_flag,
     ndjson_from_cli,
     nul_refusal_message,
     print_readable,
@@ -72,6 +72,9 @@ from lionhub.providers._cli_subprocess import (
     resolve_cli_workspace,
     reveal_redacted,
     validate_message_prompt,
+)
+from lionhub.providers._cli_subprocess import (
+    make_cli_flag as make_cli_flag,
 )
 from lionhub.providers._empty_turn import empty_turn_chunk, empty_turn_error, is_empty_turn
 from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, SubagentWorkload
@@ -1784,19 +1787,19 @@ class CodexCodeRequest(BaseModel):
 
     # ── model & runtime (order 10–19) ─────────────────────────────
     model: str | None = Field(
-        default="gpt-5.3-codex",
-        description="Codex model to use",
-        json_schema_extra=make_cli_flag("-m", 10),
+        default="gpt-5.3-codex", **_cli_field_options("-m", 10, description="Codex model to use")
     )
     profile: str | None = Field(
         default=None,
-        description="Configuration profile from ~/.codex/config.toml",
-        json_schema_extra=make_cli_flag("-p", 11),
+        **_cli_field_options(
+            "-p", 11, description="Configuration profile from ~/.codex/config.toml"
+        ),
     )
     oss: bool = Field(
         default=False,
-        description="Use local open-source model provider (Ollama)",
-        json_schema_extra=make_cli_flag("--oss", 12, "bool"),
+        **_cli_field_options(
+            "--oss", 12, "bool", description="Use local open-source model provider (Ollama)"
+        ),
     )
     search: bool = Field(
         default=False,
@@ -1833,8 +1836,9 @@ class CodexCodeRequest(BaseModel):
     ws: str | None = Field(default=None, exclude=True)
     add_dir: list[str] | None = Field(
         default=None,
-        description="Additional directories to grant write access",
-        json_schema_extra=make_cli_flag("--add-dir", 30, "repeat"),
+        **_cli_field_options(
+            "--add-dir", 30, "repeat", description="Additional directories to grant write access"
+        ),
     )
 
     # ── process (runtime-only, never rendered as CLI args) ─────────
@@ -1898,64 +1902,59 @@ class CodexCodeRequest(BaseModel):
     # ── output (order 50–59) ──────────────────────────────────────
     output_schema: str | Path | None = Field(
         default=None,
-        description="Path to JSON Schema file for structured output",
-        json_schema_extra=make_cli_flag("--output-schema", 50),
+        **_cli_field_options(
+            "--output-schema", 50, description="Path to JSON Schema file for structured output"
+        ),
     )
     output_last_message: str | Path | None = Field(
         default=None,
-        description="Write the final message to a file",
-        json_schema_extra=make_cli_flag("--output-last-message", 51),
+        **_cli_field_options(
+            "--output-last-message", 51, description="Write the final message to a file"
+        ),
     )
     color: CodexColorMode | None = Field(
-        default=None,
-        description="ANSI color mode",
-        json_schema_extra=make_cli_flag("--color", 52),
+        default=None, **_cli_field_options("--color", 52, description="ANSI color mode")
     )
 
     # ── features (order 60–69) ────────────────────────────────────
     skip_git_repo_check: bool = Field(
         default=True,
-        description=(
-            "Allow running outside a git repository. Default True: agents routinely "
-            "run in per-task artifact dirs that are not git repos, where codex would "
-            "otherwise refuse with 'Not inside a trusted directory'."
+        **_cli_field_options(
+            "--skip-git-repo-check",
+            60,
+            "bool",
+            description="Allow running outside a git repository. Default True: agents routinely run in per-task artifact dirs that are not git repos, where codex would otherwise refuse with 'Not inside a trusted directory'.",
         ),
-        json_schema_extra=make_cli_flag("--skip-git-repo-check", 60, "bool"),
     )
     ephemeral: bool = Field(
         default=False,
-        description="Don't persist session to disk",
-        json_schema_extra=make_cli_flag("--ephemeral", 61, "bool"),
+        **_cli_field_options(
+            "--ephemeral", 61, "bool", description="Don't persist session to disk"
+        ),
     )
     no_alt_screen: bool = Field(
         default=False,
-        description="Disable alternate screen mode for TUI",
-        json_schema_extra=make_cli_flag("--no-alt-screen", 62, "bool"),
+        **_cli_field_options(
+            "--no-alt-screen", 62, "bool", description="Disable alternate screen mode for TUI"
+        ),
     )
     include_plan_tool: bool = Field(
         default=False,
-        description="Include the plan tool in the conversation",
-        json_schema_extra=make_cli_flag("--include-plan-tool", 63, "bool"),
+        **_cli_field_options(
+            "--include-plan-tool",
+            63,
+            "bool",
+            description="Include the plan tool in the conversation",
+        ),
     )
     ignore_user_config: bool = Field(
         default=False,
-        description=(
-            "Do not load CODEX_HOME/config.toml for this invocation, so the user's "
-            "MCP servers and profiles stay out of the run. Codex keeps its normal "
-            "authentication store. The flag does not cover project layers, so a run "
-            "with this set is refused when one of them declares `mcp_servers`. The user "
-            "config's `sandbox_mode` and `[sandbox_workspace_write]` settings are passed "
-            "beside the flag unless the run's overrides set them, and the mode or a setting "
-            "that widens the sandbox refuses the run where a project layer sets it otherwise. "
-            "Its hook trust records and `[projects]` trust decisions are merged with any the "
-            "overrides write, so the hooks it trusts in CODEX_HOME/hooks.json still run and "
-            "codex derives a trusted project's sandbox and loads its layers as with the file. "
-            "A user config that cannot be read, declares hooks, sets a root `profile` key or "
-            "sets `default_permissions` is refused, since what it holds cannot ride beside the "
-            "flag. A `profile`, or overrides that select one, are refused with the flag, since "
-            "codex then loads no profile."
+        **_cli_field_options(
+            "--ignore-user-config",
+            64,
+            "bool",
+            description="Do not load CODEX_HOME/config.toml for this invocation, so the user's MCP servers and profiles stay out of the run. Codex keeps its normal authentication store. The flag does not cover project layers, so a run with this set is refused when one of them declares `mcp_servers`. The user config's `sandbox_mode` and `[sandbox_workspace_write]` settings are passed beside the flag unless the run's overrides set them, and the mode or a setting that widens the sandbox refuses the run where a project layer sets it otherwise. Its hook trust records and `[projects]` trust decisions are merged with any the overrides write, so the hooks it trusts in CODEX_HOME/hooks.json still run and codex derives a trusted project's sandbox and loads its layers as with the file. A user config that cannot be read, declares hooks, sets a root `profile` key or sets `default_permissions` is refused, since what it holds cannot ride beside the flag. A `profile`, or overrides that select one, are refused with the flag, since codex then loads no profile.",
         ),
-        json_schema_extra=make_cli_flag("--ignore-user-config", 64, "bool"),
     )
     require_hooks: bool = Field(
         default=False,
@@ -1974,13 +1973,11 @@ class CodexCodeRequest(BaseModel):
     # ── feature flags (order 70–79) ───────────────────────────────
     enable_features: list[str] | None = Field(
         default=None,
-        description="Feature flags to enable",
-        json_schema_extra=make_cli_flag("--enable", 70, "repeat"),
+        **_cli_field_options("--enable", 70, "repeat", description="Feature flags to enable"),
     )
     disable_features: list[str] | None = Field(
         default=None,
-        description="Feature flags to disable",
-        json_schema_extra=make_cli_flag("--disable", 71, "repeat"),
+        **_cli_field_options("--disable", 71, "repeat", description="Feature flags to disable"),
     )
     contain_account_integrations: bool = Field(
         default=False,
@@ -2112,6 +2109,9 @@ class CodexCodeRequest(BaseModel):
         from lionhub.providers.model_spec import _clamp_codex_effort
 
         _redact_codex_runtime_fields_in_place(values)
+        if not isinstance(values, Mapping):
+            # Pydantic reports input that is not a mapping as a model_type error.
+            return values
         values = cls._resolve_config_profile(values)
 
         model = values.get("model", cls.model_fields["model"].default)

@@ -227,8 +227,9 @@ describe("messages — leaf-key parity across all 16 locales", () => {
   // translated in all 16 locales.
   // 1119 adds the localized incomplete attention-source notice.
   // 1120 adds the running-only summary for an unknown attention count.
-  it("en.json has 1121 leaves", () => {
-    expect(EN_LEAVES.size).toBe(1121);
+  // 1123 adds the pinned and unpinned workflow revision labels in run detail.
+  it("en.json has 1123 leaves", () => {
+    expect(EN_LEAVES.size).toBe(1123);
   });
 
   it.each(LOCALES.map((l) => l.code))(

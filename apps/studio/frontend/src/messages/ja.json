@@ -955,6 +955,8 @@
     "tabAria": "{label}タブ {position}/{total}"
   },
   "workflow": {
+    "pinnedRevision": "ワークフロー {name} · リビジョン {version}",
+    "unpinnedRevision": "ワークフロー {name} · リビジョン未固定",
     "editorTitle": "ワークフローエディター",
     "save": "保存",
     "saving": "保存中…",
