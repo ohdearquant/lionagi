@@ -74,6 +74,8 @@ class APIUsageCollector:
                 "selected_attempts": [],
             }
         )
+        if decision.provider == "anthropic":
+            self._requests[-1].update(max_tokens=decision.max_tokens, effort=decision.effort)
         return index
 
     def _row(self, request_index: int) -> dict | None:

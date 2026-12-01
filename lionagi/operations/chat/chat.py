@@ -127,14 +127,17 @@ async def chat(
         # Recorded only as text: no cause, and an exception the caller is handling stays the context.
         raise error
 
+    reply = AssistantResponse.from_response(
+        api_call.response, sender=branch.id, recipient=branch.user
+    )
     if return_ins_res_message:
-        return ins, AssistantResponse.from_response(
-            api_call.response,
-            sender=branch.id,
-            recipient=branch.user,
-        )
-    return AssistantResponse.from_response(
-        api_call.response,
-        sender=branch.id,
-        recipient=branch.user,
-    ).response
+        raw = reply.model_response
+        if isinstance(raw, dict) and raw.get("stop_reason") == "max_tokens":
+            from lionagi.service._output_limit import _anthropic_output_settings
+
+            # The following answer or parse repair can carry different request settings.
+            limit, effort = _anthropic_output_settings(getattr(api_call, "payload", {}))
+            if limit is not None:
+                reply.metadata["output_settings"] = {"max_tokens": limit, "effort": effort}
+        return ins, reply
+    return reply.response

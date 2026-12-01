@@ -44,6 +44,16 @@ def _chars(payload):
 
 
 @pytest.mark.asyncio
+async def test_anthropic_run_record_includes_the_output_limit_and_unset_effort(leg, tmp_path):
+    leg.replies = [provider._last_round(), provider._answer("done")]
+    await leg.run(provider._profile(api_tools="read", max_output_tokens=12345))
+    _, manifest = _only_record(tmp_path)
+    for row, payload in zip(manifest["api_usage"]["requests"], leg.payloads, strict=True):
+        assert row["max_tokens"] == payload["max_tokens"] == 12345
+        assert row["effort"] == (payload.get("output_config") or {}).get("effort")
+
+
+@pytest.mark.asyncio
 async def test_openai_cache_counts_reach_real_run_manifest(leg, monkeypatch, tmp_path):
     from lionhub.providers.openai.chat import OpenaiChatEndpoint
 
@@ -80,6 +90,7 @@ async def test_openai_cache_counts_reach_real_run_manifest(leg, monkeypatch, tmp
     ]
     assert usage["account_labels"] == []
     assert all(row["selected_attempts"] == [] for row in usage["requests"])
+    assert all("max_tokens" not in row and "effort" not in row for row in usage["requests"])
     assert "test-openai-key" not in json.dumps(usage)
 
 
