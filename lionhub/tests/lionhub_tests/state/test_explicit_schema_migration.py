@@ -569,6 +569,46 @@ async def test_unversioned_legacy_workflows_require_explicit_migration(tmp_path,
         await db.close()
 
 
+@pytest.mark.parametrize(
+    ("ddl", "unversioned"),
+    [
+        (_LEGACY_WORKFLOW_DDL, True),
+        # The declaration names the old column only in a comment, so the table has no such column.
+        (
+            "CREATE TABLE workflow_defs (id TEXT PRIMARY KEY, -- formerly spec_json\n"
+            "name TEXT NOT NULL)",
+            False,
+        ),
+    ],
+    ids=["inline-graph", "comment-only"],
+)
+async def test_workflow_defs_backup_follows_the_revision_migration_check(
+    tmp_path, ddl, unversioned
+):
+    path = tmp_path / "state.db"
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(ddl)
+    store = StateDB(path)
+    engine = create_async_engine(store.url)
+    try:
+        async with engine.connect() as conn:
+            driver = (await conn.get_raw_connection()).driver_connection
+            store._migration_allowed = True
+            labels = await store._sqlite_rebuild_backup_labels(driver)
+            assert ("workflow_defs" in labels) is unversioned
+            # Without migration authority the revision migration refuses exactly the tables
+            # that would have been backed up, and leaves any other table alone.
+            store._migration_allowed = False
+            if unversioned:
+                with pytest.raises(state_db.SchemaMigrationRequiredError, match="li state migrate"):
+                    await store._migrate_workflow_revisions(conn)
+            else:
+                await store._migrate_workflow_revisions(conn)
+                assert not await conn.run_sync(lambda c: inspect(c).has_table("workflow_revisions"))
+    finally:
+        await engine.dispose()
+
+
 async def test_workflow_concurrent_writers_append_against_locked_head(store_url):
     from lionhub.state.workflow_revisions import WorkflowRevisionConflictError
 
