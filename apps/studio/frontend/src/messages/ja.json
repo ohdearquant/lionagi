@@ -985,6 +985,10 @@
   "workflow": {
     "pinnedRevision": "ワークフロー {name} · リビジョン {version}",
     "unpinnedRevision": "ワークフロー {name} · リビジョン未固定",
+    "recordedProfiles": "記録されたワークフロープロファイル",
+    "profileSourcePath": "プロファイルのソースパス",
+    "profileContentHash": "コンテンツハッシュ",
+    "profileToolSettings": "ツール設定",
     "editorTitle": "ワークフローエディター",
     "save": "保存",
     "saving": "保存中…",

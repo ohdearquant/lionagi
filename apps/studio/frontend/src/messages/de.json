@@ -933,6 +933,10 @@
   "workflow": {
     "pinnedRevision": "Workflow {name} · Revision {version}",
     "unpinnedRevision": "Workflow {name} · Revision nicht festgehalten",
+    "recordedProfiles": "Aufgezeichnete Workflow-Profile",
+    "profileSourcePath": "Quellpfad des Profils",
+    "profileContentHash": "Inhaltshash",
+    "profileToolSettings": "Werkzeugeinstellungen",
     "editorTitle": "Workflow-Editor",
     "save": "Speichern",
     "saving": "Wird gespeichert…",

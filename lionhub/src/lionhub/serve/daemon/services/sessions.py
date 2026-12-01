@@ -1689,6 +1689,9 @@ async def get_session(
         }
         if pinned:
             workflow.update({key: metadata[key] for key in keys})
+        profiles = metadata.get("workflow_profiles")
+        if isinstance(profiles, dict) and profiles:
+            workflow["workflow_profiles"] = profiles
 
     return {
         **workflow,

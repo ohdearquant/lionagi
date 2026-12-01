@@ -16,6 +16,7 @@ from lionagi.ln import Unset
 from lionagi.ln.concurrency import is_coro_func
 from lionagi.ln.types import UnsetType
 from lionagi.session.branch import Branch
+from lionhub._judge_refusals import _AgentSettingError
 
 from .khive_actor import KHIVE_ACTOR_ENV, is_khive_server
 from .spec import AgentSpec
@@ -93,12 +94,6 @@ def _hold_profile_deny_read(
             )
         if model.is_cli:
             endpoint.config.kwargs["profile_deny_read"] = list(entries)
-
-
-class _AgentSettingError(ConfigurationError):
-    """The resolved agent or model cannot carry a requested setting."""
-
-    __slots__ = ()
 
 
 def _api_effort_kwargs(provider: str, model: str, effort: str, *, origin: str = "explicit") -> dict:

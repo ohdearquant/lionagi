@@ -1220,6 +1220,10 @@
   "workflow": {
     "pinnedRevision": "Workflow {name} · revision {version}",
     "unpinnedRevision": "Workflow {name} · revision unpinned",
+    "recordedProfiles": "Recorded workflow profiles",
+    "profileSourcePath": "Profile source path",
+    "profileContentHash": "Content hash",
+    "profileToolSettings": "Tool settings",
     "editorTitle": "Workflow Editor",
     "save": "Save",
     "saving": "Saving…",

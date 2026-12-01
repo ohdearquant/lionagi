@@ -934,6 +934,10 @@
   "workflow": {
     "pinnedRevision": "Quy trình {name} · phiên bản {version}",
     "unpinnedRevision": "Quy trình {name} · chưa cố định phiên bản",
+    "recordedProfiles": "Hồ sơ quy trình đã ghi nhận",
+    "profileSourcePath": "Đường dẫn nguồn của hồ sơ",
+    "profileContentHash": "Mã băm nội dung",
+    "profileToolSettings": "Cài đặt công cụ",
     "editorTitle": "trình sửa quy trình làm việc",
     "save": "lưu",
     "saving": "đang lưu…",

@@ -151,7 +151,7 @@ class TestHookImportBehavior:
         assert not marker.exists()
 
     @pytest.mark.parametrize("kind", ["plain", "subclass", "missing"])
-    def test_import_failures_return_none(self, monkeypatch, kind):
+    def test_hook_initialization_import_failures_keep_their_cause(self, monkeypatch, kind):
         failure = _failure(kind)
 
         def fail(name, package=None):
@@ -159,10 +159,11 @@ class TestHookImportBehavior:
 
         with monkeypatch.context() as patch:
             patch.setattr(importlib, "import_module", fail)
-            result = settings._import_hook(
-                "failing_hook_contract:handler", trusted_hook_modules={"failing_hook_contract"}
-            )
-        assert result is None
+            with pytest.raises(ImportError) as caught:
+                settings._import_hook(
+                    "failing_hook_contract:handler", trusted_hook_modules={"failing_hook_contract"}
+                )
+        assert caught.value is failure or caught.value.__cause__ is failure
 
     @pytest.mark.parametrize("failure_type", [RuntimeError, ValueError, AttributeError])
     def test_other_initialization_failures_keep_the_original_exception(

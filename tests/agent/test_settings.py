@@ -135,7 +135,7 @@ def test_hook_trust_compares_moved_module_names_canonically(
     loaded: list[str] = []
 
     class HookModule:
-        handler = object()
+        handler = staticmethod(lambda: None)
 
     def import_module(name: str):
         loaded.append(name)
@@ -155,7 +155,7 @@ def test_custom_trusted_module_is_unchanged(monkeypatch):
     loaded: list[str] = []
 
     class HookModule:
-        handler = object()
+        handler = staticmethod(lambda: None)
 
     monkeypatch.setattr(ln, "import_module", lambda name: (loaded.append(name), HookModule)[1])
 

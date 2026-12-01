@@ -335,6 +335,7 @@ class RunWorkflowDefRequest(BaseModel):
     inputs: dict[str, Any] | None = None
     base_dir: str | None = None
     expected_spec: dict[str, Any] | None = None
+    expected_profiles: dict[str, Any] | None = None
 
 
 @studio_route(
@@ -370,6 +371,7 @@ async def _workflow_request(
             base_dir=body.base_dir,
             _check_only=check_only,
             _expected_spec=body.expected_spec,
+            _expected_profiles=body.expected_profiles,
         )
     except WorkflowNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

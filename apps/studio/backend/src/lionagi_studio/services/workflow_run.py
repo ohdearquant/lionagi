@@ -121,6 +121,7 @@ async def _compile_revision(
     check_only: bool = False,
     expected_spec: dict[str, Any] | None = None,
     get_agent_session: Callable[[], Any] | None = None,
+    record_profiles: Callable[[dict[str, dict[str, Any]]], None] | None = None,
 ):
     from . import engine_defs
     from .workflow_compile import WorkflowCompileError, build_early_graph, compile_workflow_def
@@ -168,6 +169,7 @@ async def _compile_revision(
         inputs=inputs,
         get_agent_session=get_agent_session,
         check_only=check_only,
+        record_profiles=record_profiles,
     )
     if validate_for_launch and not graph.internal_nodes:
         raise WorkflowCompileError("The workflow has no executable nodes.")
@@ -182,6 +184,7 @@ async def run_workflow_def(
     _session: Any | None = None,
     _check_only: bool = False,
     _expected_spec: dict[str, Any] | None = None,
+    _expected_profiles: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Load, compile, and execute a WorkflowDef; return ``{run_id, status}``.
     Raises WorkflowNotFoundError (404) or WorkflowCompileError (422) on
@@ -211,6 +214,19 @@ async def run_workflow_def(
             session = Session()
         return session
 
+    profiles: dict[str, dict[str, Any]] = {}
+
+    def record_profiles(resolved: dict[str, dict[str, Any]]) -> None:
+        if _expected_profiles is not None:
+            missing = object()
+            for node_id in sorted(resolved.keys() | _expected_profiles.keys()):
+                if resolved.get(node_id, missing) != _expected_profiles.get(node_id, missing):
+                    raise WorkflowCompileError(
+                        "The saved workflow profile has changed. Check it again before running.",
+                        node_id=node_id,
+                    )
+        profiles.update(resolved)
+
     graph, node_ids, early_graph, spec = await _compile_revision(
         revision,
         base_dir=base_dir,
@@ -218,9 +234,10 @@ async def run_workflow_def(
         check_only=_check_only,
         expected_spec=_expected_spec,
         get_agent_session=None if _check_only else get_session,
+        record_profiles=record_profiles,
     )
     if _check_only:
-        return {"ready": True}
+        return {"ready": True, **({"profiles": profiles} if profiles else {})}
 
     from ._workflow_bindings import _select_outputs
 
@@ -238,6 +255,7 @@ async def run_workflow_def(
             "workflow_revision_id": revision.revision_id,
             "workflow_revision": revision.revision,
             "workflow_content_hash": revision.content_hash,
+            **({"workflow_profiles": profiles} if profiles else {}),
         },
     )
 

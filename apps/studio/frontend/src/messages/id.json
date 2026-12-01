@@ -914,6 +914,10 @@
   "workflow": {
     "pinnedRevision": "Alur kerja {name} · revisi {version}",
     "unpinnedRevision": "Alur kerja {name} · revisi tidak ditetapkan",
+    "recordedProfiles": "Profil alur kerja yang tercatat",
+    "profileSourcePath": "Jalur sumber profil",
+    "profileContentHash": "Hash konten",
+    "profileToolSettings": "Pengaturan alat",
     "editorTitle": "Editor alur kerja",
     "save": "Simpan",
     "saving": "Menyimpan…",
