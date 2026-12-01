@@ -2137,15 +2137,26 @@ unretried. It does not cover these writes, which run after the provider has answ
    time, so the entry always carries the latest refusal; an operator clear between the two
    refusals does not stop the second, which the provider gave after that clear. The time is read
    in this process from the clock the ledger itself uses (`CredentialLedger.read_clock`), with no
-   ledger call, so it cannot be refused with `ledger_busy` or `ledger_unavailable`. A clock that
-   returns no aware time raises `ValueError` before the block write is tried, and it propagates.
-   Any other exception propagates as before.
+   ledger call, so it cannot be refused with `ledger_busy` or `ledger_unavailable`. The clock is
+   read before every block call, not only after a refusal. When it returns no aware time,
+   `CredentialLedger.read_clock` raises `ValueError` before the write is tried: the block is not
+   written and nothing is held, and after a billing rejection the settlement is not written
+   either. The attempt's handler then treats the `ValueError` as any other unexpected error in an
+   attempt, and the caller receives `transport_error` (Decision 4). On the request path the error
+   is not retried, and the handler records `transport_error` as the attempt's reason through
+   `settle_unknown`. On the streamed path the attempt already counts as settled, so no reason is
+   recorded, and the error is retryable: a retry's reservation reads the same clock, so with
+   retries configured the caller receives that reservation's `ValueError` instead. Every
+   reservation reads the same clock, so this needs a clock that worked when the attempt was
+   reserved and fails at the answer. Any other exception propagates as before.
 2. **The router writes a held block before it reserves.** Before `begin` or `begin_probe` reserves
-   anything, it writes every pending block itself. Concurrent calls therefore each write before
-   they reserve, and none can reserve ahead of the write. A write that lands removes its entry. A
-   write the ledger refuses fails that `begin` with the ledger's own code, keeps the entry, and is
-   tried again by the next `begin`. No reservation in this process can therefore choose the
-   account until its block is in the ledger. The record lives in one router in one process. That
+   anything, it writes every pending block itself, so concurrent calls each write the entries
+   they find before they reserve. A write that lands removes its entry. A write the ledger
+   refuses fails that `begin` with the ledger's own code, keeps the entry, and is tried again by
+   the next `begin`. No `begin` that starts its pending-write step after the entry is held can
+   therefore reserve the account until its block is in the ledger. A `begin` already past that
+   step can, as a reservation that commits before a successful block write can; nothing
+   re-checks the record at reservation. The record lives in one router in one process. That
    router serves calls from more than one event loop, and so from more than one thread, so one
    `threading.Lock` guards the record. It is held for three steps only, and never across an
    await: replacing an entry under Decision 1, copying the entries before the writes, and
@@ -2159,6 +2170,9 @@ unretried. It does not cover these writes, which run after the provider has answ
    block or an `unblock` adjustment for that account has a `created_at` at or after the pending
    entry's time. An account that is already blocked keeps its reason, and its entry is dropped:
    the account is already out of reservation, and concurrent writes of one entry change it once.
+   The account's block generation is the ledger's per-account counter that advances by one on
+   every update of `block_reason` that sets a reason or clears one, a write repeating the reason
+   already there included; a pending write that finds the account blocked leaves it unchanged.
    Both `CredentialLedger.clear_block` and the Amendment 15 probe clear write that adjustment
    (`lionhub/src/lionhub/providers/anthropic/accounts/_ledger.py::CredentialLedger._clear_block_in_transaction`).
    When such a clear exists, the write changes nothing, the entry is dropped, and one INFO line
@@ -2177,7 +2191,9 @@ unretried. It does not cover these writes, which run after the provider has answ
    as before. A ledger refusal is reported in the log, never in the error. This amends D6's
    401/403 row and Amendment 12 Decision 2 for the refused-write case only: there, the error
    propagates while the block is held in this process and not yet persisted. When no write is
-   refused, both stand unchanged.
+   refused, both stand unchanged. A clock that fails at the answer (Decision 1) is outside this
+   decision: the caller receives `transport_error`, or on a retried stream the `ValueError`, and
+   never `auth_failed` or `request_rejected`.
 
 ### Limits
 
@@ -2207,6 +2223,12 @@ unretried. It does not cover these writes, which run after the provider has answ
   later clear, the clear reads as earlier and the held block is written over it. Between a clear
   and a later entry's reading, the clear reads as later and stops the block of a refusal that
   followed it.
+- **A clock that fails at the answer.** If the ledger's clock returns no aware time after the
+  attempt was reserved, the refusal's block is neither written nor held, and the caller receives
+  `transport_error` or the `ValueError` (Decision 1). The attempt stays open until the
+  Amendment 11 lease, with `transport_error` as its reason on the request path and no reason on
+  the streamed path. A clock in that state also fails every later reservation with the same
+  `ValueError`, so no new scope can choose any account while it lasts.
 
 ### Alternatives considered
 
@@ -2215,8 +2237,9 @@ unretried. It does not cover these writes, which run after the provider has answ
 - Report `ledger_busy` or `ledger_unavailable` with the account, attempt id and status added:
   rejected. The caller's next step depends on the provider's refusal, and a ledger code invites a
   retry on the same key.
-- Write the pending block unconditionally: rejected. It can block a key an operator has just
-  cleared, with no bound on how late the write arrives.
+- Write the pending block unconditionally: rejected. It blocks a key cleared at any time after
+  the refusal, with no bound on how late the write arrives. Decision 3 bounds that to clears
+  recorded before the entry's time.
 - Close the gap for 401 and 403 only: rejected. A billing rejection blocks through a write the
   ledger can refuse in the same way, and leaving it open keeps the failure Amendment 12 removed.
 
@@ -2237,10 +2260,8 @@ Each item is a test, and each names a control that must behave differently.
    the account is reserved. Control: a clear dated before the pending entry does not stop the
    write. An entry a second refusal replaces while its write runs stays, and the next `begin`
    writes it. Control: an entry left unchanged is removed. An account already blocked for another
-   reason keeps that reason and its block generation, and the entry is gone. The block generation
-   is the ledger's per-account counter that advances by one on every update of `block_reason` that
-   sets a reason or clears one, a write repeating the reason already there included. Two concurrent
-   `begin` calls with one entry advance the block generation once.
+   reason keeps that reason and its block generation (Decision 3), and the entry is gone. Two
+   concurrent `begin` calls with one entry advance the block generation once.
 4. On the request path and on the streamed path, after a 401 with the block refused as
    `ledger_busy` and again as `ledger_unavailable`: the caller receives `auth_failed` with the
    account, the attempt id and the status, and the request is not retried. Control: the behavior
@@ -2254,3 +2275,10 @@ Each item is a test, and each names a control that must behave differently.
    ledger's code, and a new scope reserves the account again.
 6. The existing tests that `ledger_busy` from `begin` reaches the caller unchanged and is not
    retried stay green.
+7. A clock that fails at the answer, after a 401 and after a billing rejection, on the request
+   path and on the streamed path, with retries configured: the account has no block and no
+   pending entry, and the attempt stays open. On the request path the caller receives
+   `transport_error` and the attempt's reason is `transport_error`; on the streamed path the
+   caller receives the retry's `ValueError` and the attempt has no reason. Control: with the
+   clock working, the same refusal blocks the account and the caller receives `auth_failed` or
+   `request_rejected`.
