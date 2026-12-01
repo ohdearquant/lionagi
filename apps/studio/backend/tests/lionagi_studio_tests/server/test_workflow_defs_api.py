@@ -242,6 +242,15 @@ async def test_gate_node_load_guard_names_the_node(patched_svc):
     assert "n1" in str(exc_info.value.detail)
     assert "gate" in str(exc_info.value.detail)
 
+    # A read by revision or by hash serves the same stored spec, so it is refused the same way.
+    async with StateDB() as db:
+        stored = await db.get_workflow_def(def_id)
+    for pin in ({"revision": stored["revision"]}, {"content_hash": stored["content_hash"]}):
+        with pytest.raises(HTTPException) as exc_info:
+            await svc.get_workflow_def_route(def_id, **pin)
+        assert exc_info.value.status_code == 422
+        assert "n1" in str(exc_info.value.detail)
+
 
 # chat node config (WorkflowChatConfig)
 

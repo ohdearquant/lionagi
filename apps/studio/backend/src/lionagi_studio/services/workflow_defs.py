@@ -263,7 +263,7 @@ async def get_workflow_def_route(
     if data is None:
         raise HTTPException(status_code=404, detail=f"Workflow definition '{def_id}' not found")
     gate_ids = _find_gate_node_ids(data.get("spec_json"))
-    if gate_ids and revision is None and content_hash is None:
+    if gate_ids:
         raise HTTPException(
             status_code=422,
             detail=(
