@@ -463,6 +463,18 @@ _PROFILE_SHOW_SCHEMA = _own(
 
 # ── the registry ─────────────────────────────────────────────────────────────
 
+
+def _machine(cli_path: str, summary: str, *, admits: tuple[str, ...] = ()) -> Verb:
+    """Declare an individual machine command whose public name follows its CLI path."""
+    return Verb(
+        name=cli_path.replace(" ", "."),
+        summary=summary,
+        executor="machine",
+        cli_path=cli_path,
+        admits=admits,
+    )
+
+
 _REGISTERED: tuple[Verb, ...] = (
     Verb(
         name="agent.submit",
@@ -594,85 +606,43 @@ _REGISTERED: tuple[Verb, ...] = (
         executor="job",
         own_schema=_SERVER_INFO_SCHEMA,
     ),
-    Verb(
-        name="handshake",
-        summary="The machine-result contract version this build speaks.",
-        executor="machine",
-        cli_path="handshake",
-        admits=(),
-    ),
-    Verb(
-        name="doctor",
-        summary="Environment checks and which of them failed.",
-        executor="machine",
-        cli_path="doctor",
-        admits=(),
-    ),
-    Verb(
-        name="runs",
-        summary="Recorded runs on disk and what each one wrote.",
-        executor="machine",
-        cli_path="runs",
-        admits=("limit",),
-    ),
-    Verb(
-        name="lifecycle",
-        summary="What the lifecycle store records about one run: whether every session it "
+    _machine("handshake", "The machine-result contract version this build speaks."),
+    _machine("doctor", "Environment checks and which of them failed."),
+    _machine("runs", "Recorded runs on disk and what each one wrote.", admits=("limit",)),
+    _machine(
+        "lifecycle",
+        "What the lifecycle store records about one run: whether every session it "
         "opened has ended, and with what outcome.",
-        executor="machine",
-        cli_path="lifecycle",
         admits=("run_id",),
     ),
-    Verb(
-        name="schedule.list",
-        summary="Every schedule this Studio holds, with its trigger and enabled state.",
-        executor="machine",
-        cli_path="schedule list",
-        admits=(),
+    _machine(
+        "schedule list", "Every schedule this Studio holds, with its trigger and enabled state."
     ),
-    Verb(
-        name="schedule.get",
-        summary="One schedule in full, including its ten most recent runs.",
-        executor="machine",
-        cli_path="schedule get",
+    _machine(
+        "schedule get", "One schedule in full, including its ten most recent runs.", admits=("id",)
+    ),
+    _machine(
+        "schedule status",
+        "Did it work: the schedule header, its latest run, and that run's verdict.",
         admits=("id",),
     ),
-    Verb(
-        name="schedule.status",
-        summary="Did it work: the schedule header, its latest run, and that run's verdict.",
-        executor="machine",
-        cli_path="schedule status",
-        admits=("id",),
-    ),
-    Verb(
-        name="schedule.runs",
-        summary="Runs of one schedule, newest first, optionally filtered by status.",
-        executor="machine",
-        cli_path="schedule runs",
+    _machine(
+        "schedule runs",
+        "Runs of one schedule, newest first, optionally filtered by status.",
         admits=("id", "limit", "status"),
     ),
-    Verb(
-        name="schedule.limits",
-        summary="The global concurrent-fire cap and how many fires are in flight now.",
-        executor="machine",
-        cli_path="schedule limits",
-        admits=(),
+    _machine(
+        "schedule limits", "The global concurrent-fire cap and how many fires are in flight now."
     ),
-    Verb(
-        name="schedule.validate",
-        summary="Whether a ScheduleSet file resolves, and what each schedule resolves to.",
-        executor="machine",
-        cli_path="schedule validate",
+    _machine(
+        "schedule validate",
+        "Whether a ScheduleSet file resolves, and what each schedule resolves to.",
         admits=("file",),
     ),
-    Verb(
-        name="schedule.create",
-        summary=(
-            "Write a schedule row, and report when its trigger next resolves in the "
-            "scheduler's own timezone."
-        ),
-        executor="machine",
-        cli_path="schedule create",
+    _machine(
+        "schedule create",
+        "Write a schedule row, and report when its trigger next resolves in the "
+        "scheduler's own timezone.",
         admits=(
             "name",
             "trigger_type",
@@ -701,39 +671,29 @@ _REGISTERED: tuple[Verb, ...] = (
             "on_fail",
         ),
     ),
-    Verb(
-        name="schedule.trigger",
-        summary=("Fire a schedule now: reports the run id allocated, never that the run ran."),
-        executor="machine",
-        cli_path="schedule trigger",
+    _machine(
+        "schedule trigger",
+        "Fire a schedule now: reports the run id allocated, never that the run ran.",
         admits=("id",),
     ),
-    Verb(
-        name="schedule.enable",
-        summary="Let a schedule fire again. Reports the state that was committed.",
-        executor="machine",
-        cli_path="schedule enable",
+    _machine(
+        "schedule enable",
+        "Let a schedule fire again. Reports the state that was committed.",
         admits=("id",),
     ),
-    Verb(
-        name="schedule.disable",
-        summary="Stop a schedule firing. Reports the state that was committed.",
-        executor="machine",
-        cli_path="schedule disable",
+    _machine(
+        "schedule disable",
+        "Stop a schedule firing. Reports the state that was committed.",
         admits=("id", "reason"),
     ),
-    Verb(
-        name="schedule.delete",
-        summary="Remove a schedule row. Reports the deletion the store confirmed.",
-        executor="machine",
-        cli_path="schedule delete",
+    _machine(
+        "schedule delete",
+        "Remove a schedule row. Reports the deletion the store confirmed.",
         admits=("id",),
     ),
-    Verb(
-        name="schedule.export",
-        summary="Convert schedule rows into ScheduleSet documents, returned inline.",
-        executor="machine",
-        cli_path="schedule export",
+    _machine(
+        "schedule export",
+        "Convert schedule rows into ScheduleSet documents, returned inline.",
         admits=("legacy",),
     ),
     # ── observability reads ──────────────────────────────────────────────────
@@ -770,41 +730,30 @@ _REGISTERED: tuple[Verb, ...] = (
             )
         },
     ),
-    Verb(
-        name="invoke.list",
-        summary="Recent skill-level invocations, newest first.",
-        executor="machine",
-        cli_path="invoke list",
+    _machine(
+        "invoke list",
+        "Recent skill-level invocations, newest first.",
         admits=("skill", "status", "limit"),
     ),
-    Verb(
-        name="dispatch.ls",
-        summary="Rows in the durable dispatch outbox, newest first, without their payloads.",
-        executor="machine",
-        cli_path="dispatch ls",
+    _machine(
+        "dispatch ls",
+        "Rows in the durable dispatch outbox, newest first, without their payloads.",
         admits=("status", "limit"),
     ),
-    Verb(
-        name="dispatch.show",
-        summary="One dispatch row in full, including its payload and ack token.",
-        executor="machine",
-        cli_path="dispatch show",
+    _machine(
+        "dispatch show",
+        "One dispatch row in full, including its payload and ack token.",
         admits=("id",),
     ),
-    Verb(
-        name="dispatch.ack",
-        summary="Acknowledge a delivered dispatch with its ack token, so the queue "
+    _machine(
+        "dispatch ack",
+        "Acknowledge a delivered dispatch with its ack token, so the queue "
         "stops redelivering it. A wrong token is refused without echoing the real one.",
-        executor="machine",
-        cli_path="dispatch ack",
         admits=("id", "token"),
     ),
-    Verb(
-        name="dispatch.retry",
-        summary="Return a failed or dead-lettered dispatch to pending so delivery is "
-        "attempted again.",
-        executor="machine",
-        cli_path="dispatch retry",
+    _machine(
+        "dispatch retry",
+        "Return a failed or dead-lettered dispatch to pending so delivery is attempted again.",
         admits=("id",),
     ),
     Verb(
@@ -822,74 +771,34 @@ _REGISTERED: tuple[Verb, ...] = (
         # correctly, so "unknown parameter" would send a caller looking for a typo.
         refuses=_PURGE_SWEEP_REFUSALS,
     ),
-    Verb(
-        name="state.ls",
-        summary="Sessions in the lifecycle store with their branch and message counts.",
-        executor="machine",
-        cli_path="state ls",
+    _machine(
+        "state ls",
+        "Sessions in the lifecycle store with their branch and message counts.",
         admits=("limit", "status"),
     ),
-    Verb(
-        name="state.stats",
-        summary="Store and write-ahead-log size, per-table row counts, session status spread.",
-        executor="machine",
-        cli_path="state stats",
-        admits=(),
+    _machine(
+        "state stats",
+        "Store and write-ahead-log size, per-table row counts, session status spread.",
     ),
-    Verb(
-        name="state.version",
-        summary="The store's recorded schema version beside the one this build writes.",
-        executor="machine",
-        cli_path="state version",
-        admits=(),
+    _machine(
+        "state version", "The store's recorded schema version beside the one this build writes."
     ),
-    Verb(
-        name="state.terminal-consumer.list",
-        summary="Registered terminal consumers and their outstanding deliveries.",
-        executor="machine",
-        cli_path="state terminal-consumer list",
-        admits=(),
+    _machine(
+        "state terminal-consumer list",
+        "Registered terminal consumers and their outstanding deliveries.",
     ),
-    Verb(
-        name="team.list",
-        summary="Teams on disk with their members and message counts.",
-        executor="machine",
-        cli_path="team list",
-        admits=(),
-    ),
-    Verb(
-        name="team.create",
-        summary="Create a new team with named members.",
-        executor="machine",
-        cli_path="team create",
-        admits=("name", "members"),
-    ),
-    Verb(
-        name="team.show",
-        summary="Show team details and messages.",
-        executor="machine",
-        cli_path="team show",
-        admits=("team",),
-    ),
-    Verb(
-        name="team.send",
-        summary="Send a message to team members.",
-        executor="machine",
-        cli_path="team send",
+    _machine("team list", "Teams on disk with their members and message counts."),
+    _machine("team create", "Create a new team with named members.", admits=("name", "members")),
+    _machine("team show", "Show team details and messages.", admits=("team",)),
+    _machine(
+        "team send",
+        "Send a message to team members.",
         admits=("content", "team", "to", "sender", "from_op", "kind", "artifacts"),
     ),
-    Verb(
-        name="team.receive",
-        summary="Read inbox messages.",
-        executor="machine",
-        cli_path="team receive",
-        admits=("team", "member"),
-    ),
-    Verb(
-        name="plugin.info",
-        summary="One plugin's version, trust state, and everything its manifest declares.",
-        executor="machine",
-        cli_path="plugin info",
+    _machine("team receive", "Read inbox messages.", admits=("team", "member")),
+    _machine(
+        "plugin info",
+        "One plugin's version, trust state, and everything its manifest declares.",
         admits=("name",),
     ),
 )
