@@ -1,5 +1,6 @@
 import type { SignalEvent } from "./api";
-import type { NodeActivitySnapshot } from "./nodeActivity";
+import { activitySnapshot, emptyActivity, foldActivity, mergeActivity } from "./nodeActivity";
+import type { NodeActivityAggregate, NodeActivitySnapshot } from "./nodeActivity";
 import { advanceLane, NodeStatusReducer, OperationGraphReducer } from "./operationGraph";
 import type {
   LaneSignal,
@@ -42,147 +43,11 @@ interface LaneAggregate {
   count: number;
 }
 
-interface ActivityAggregate extends NodeActivitySnapshot {
-  firstOrder: number;
-  activityOrder: number;
-  textOrder: number;
-  counterOrder: number;
-}
-
-const TOOL_KINDS = new Set(["ToolCallStarted", "ToolCallCompleted"]);
-const STREAM_KINDS = new Set(["AssistantDelta", "MessageDelta"]);
 const BLOCKING_FINDING_SEVERITIES = new Set(["critical", "high"]);
 
 function laneSignal(event: SignalEvent): LaneSignal {
   const route = event.payload?.route;
   return typeof route === "string" ? { kind: event.kind, route } : event.kind;
-}
-
-function emptyActivity(): ActivityAggregate {
-  return {
-    activity: null,
-    activityDetail: null,
-    lastText: null,
-    counter: null,
-    lastEventAt: null,
-    liveSignalAt: null,
-    eventCount: 0,
-    firstOrder: Number.POSITIVE_INFINITY,
-    activityOrder: -1,
-    textOrder: -1,
-    counterOrder: -1,
-  };
-}
-
-function firstString(payload: Record<string, unknown> | undefined, keys: string[]): string | null {
-  if (!payload) return null;
-  for (const key of keys) {
-    const value = payload[key];
-    if (typeof value === "string" && value) return value;
-  }
-  return null;
-}
-
-function firstNumber(payload: Record<string, unknown> | undefined, keys: string[]): number | null {
-  if (!payload) return null;
-  for (const key of keys) {
-    const value = payload[key];
-    if (typeof value === "number" && Number.isFinite(value)) return value;
-  }
-  return null;
-}
-
-function foldActivity(target: ActivityAggregate, event: SignalEvent, order: number): void {
-  target.firstOrder = Math.min(target.firstOrder, order);
-  target.eventCount += 1;
-  if (target.lastEventAt === null || event.ts > target.lastEventAt) {
-    target.lastEventAt = event.ts;
-  }
-
-  const text = firstString(event.payload, ["text", "assistant_text", "delta"]);
-  if (text) {
-    target.lastText = text;
-    target.textOrder = order;
-  }
-
-  const count = firstNumber(event.payload, ["token_count", "tokens", "event_count"]);
-  if (count !== null) {
-    target.counter = count;
-    target.counterOrder = order;
-  }
-
-  const toolName = firstString(event.payload, ["tool_name", "tool"]);
-  if (
-    TOOL_KINDS.has(event.kind) ||
-    STREAM_KINDS.has(event.kind) ||
-    text ||
-    toolName ||
-    count !== null
-  ) {
-    if (target.liveSignalAt === null || event.ts > target.liveSignalAt) {
-      target.liveSignalAt = event.ts;
-    }
-  }
-
-  if (TOOL_KINDS.has(event.kind) || toolName) {
-    target.activity = "tool";
-    target.activityDetail = toolName;
-    target.activityOrder = order;
-  } else if (STREAM_KINDS.has(event.kind) || text) {
-    target.activity = "streaming";
-    target.activityDetail = null;
-    target.activityOrder = order;
-  } else if (event.kind === "NodeStarted") {
-    target.activity = "thinking";
-    target.activityDetail = null;
-    target.activityOrder = order;
-  } else if (event.kind === "NodeQueued") {
-    target.activity = "waiting";
-    target.activityDetail = null;
-    target.activityOrder = order;
-  }
-}
-
-function mergeActivity(target: ActivityAggregate, source: ActivityAggregate): void {
-  target.firstOrder = Math.min(target.firstOrder, source.firstOrder);
-  target.eventCount += source.eventCount;
-  if (
-    source.lastEventAt !== null &&
-    (target.lastEventAt === null || source.lastEventAt > target.lastEventAt)
-  ) {
-    target.lastEventAt = source.lastEventAt;
-  }
-  if (
-    source.liveSignalAt !== null &&
-    (target.liveSignalAt === null || source.liveSignalAt > target.liveSignalAt)
-  ) {
-    target.liveSignalAt = source.liveSignalAt;
-  }
-  if (source.textOrder > target.textOrder) {
-    target.lastText = source.lastText;
-    target.textOrder = source.textOrder;
-  }
-  if (source.counterOrder > target.counterOrder) {
-    target.counter = source.counter;
-    target.counterOrder = source.counterOrder;
-  }
-  if (source.activityOrder > target.activityOrder) {
-    target.activity = source.activity;
-    target.activityDetail = source.activityDetail;
-    target.activityOrder = source.activityOrder;
-  }
-}
-
-function activitySnapshot(source: ActivityAggregate): NodeActivitySnapshot {
-  return {
-    activity: source.activity,
-    activityDetail: source.activityDetail,
-    lastText: source.lastText,
-    counter: source.counter,
-    lastEventAt: source.lastEventAt,
-    liveSignalAt: source.liveSignalAt,
-    eventCount: source.eventCount,
-  };
 }
 
 export function gateOutcomeFromEvent(event: SignalEvent): SignalGateOutcome | null {
@@ -242,8 +107,8 @@ export class SignalProjection {
   private readonly graph = new OperationGraphReducer();
   private readonly statuses = new NodeStatusReducer();
 
-  private readonly activityByName = new Map<string, ActivityAggregate>();
-  private readonly unresolvedActivityByOp = new Map<string, ActivityAggregate>();
+  private readonly activityByName = new Map<string, NodeActivityAggregate>();
+  private readonly unresolvedActivityByOp = new Map<string, NodeActivityAggregate>();
   private readonly nameByOp = new Map<string, string>();
 
   private readonly laneOrder: string[] = [];
