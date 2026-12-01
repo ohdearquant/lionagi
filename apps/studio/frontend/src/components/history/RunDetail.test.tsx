@@ -2692,6 +2692,61 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
     }
   });
 
+  it("shows the recorded identity for each authored profile node and clears it on an older run", async () => {
+    const { container, unmount, rerenderWithRun } = await mountRunDetail({
+      ...sessionWithBranches(edgedGraph),
+      workflow_profiles: {
+        "review-node": {
+          source_path: "agents/review.md",
+          content_hash: "review-hash",
+          model: "codex/review-model",
+          effort: "high",
+          tool_settings: { allowed_tools: ["file-read", "search"] },
+        },
+        "gate-node": {
+          source_path: "agents/gate.md",
+          content_hash: "gate-hash",
+          model: "openai/gate-model",
+          effort: null,
+          tool_settings: {},
+        },
+      },
+    });
+    const profiles = () =>
+      [...container.querySelectorAll("details")].find(
+        (item) => item.querySelector("summary")?.textContent === "Recorded workflow profiles",
+      );
+    try {
+      const panel = profiles();
+      expect(panel).toBeDefined();
+      panel!.open = true;
+      const entries = panel!.querySelector("ul")!.children;
+      expect(entries).toHaveLength(2);
+      expect(entries[0].querySelector("p")?.textContent).toBe("review-node");
+      expect([...entries[0].querySelectorAll("dd")].map((field) => field.textContent)).toEqual([
+        "agents/review.md",
+        "review-hash",
+        "codex/review-model",
+        "high",
+        JSON.stringify({ allowed_tools: ["file-read", "search"] }, null, 2),
+      ]);
+      expect(entries[1].querySelector("p")?.textContent).toBe("gate-node");
+      expect([...entries[1].querySelectorAll("dd")].map((field) => field.textContent)).toEqual([
+        "agents/gate.md",
+        "gate-hash",
+        "openai/gate-model",
+        "—",
+        "{}",
+      ]);
+
+      await rerenderWithRun("older-run", { ...sessionWithBranches(edgedGraph), id: "older-run" });
+      expect(profiles()).toBeUndefined();
+      expect(container.textContent).not.toContain("review-hash");
+    } finally {
+      unmount();
+    }
+  });
+
   async function openExpandedGraph(container: HTMLDivElement) {
     const expand = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Expand execution graph"]',

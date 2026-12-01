@@ -222,6 +222,16 @@ system prompt → model → tools → MCP → emissions.
 | `chat_model` | `iModel \| None` | `None` | Prebuilt model to use verbatim; skips `spec.model` parsing |
 | `log_config` | `DataLoggerConfig \| dict \| None` | `None` | Logging config forwarded to the `Branch` |
 
+A configured Python `pre` hook must resolve to a callable in a trusted module.
+If its module, parent package or callable is missing, construction raises
+`ConfigurationError` naming the hook and tool. An unrecognized hook entry shape
+also fails construction for `pre`. For `post` and `on_error` hooks, an unavailable
+target or unrecognized entry produces a warning and the other hooks still register.
+An untrusted module raises `PermissionError` in every phase.
+An exception while a hook module initializes, including a missing dependency,
+propagates in every phase. Settings hooks are registered after both hook
+blocks validate, so a corrected settings file can be retried on the same spec.
+
 Returns a `Branch` ready for use with all tools registered and hooks attached.
 
 ```python
