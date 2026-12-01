@@ -29,6 +29,14 @@ class TokenType(Enum):
     EOF = auto()
 
 
+_DECLARATION_TOKENS = (
+    ("</lvar>", TokenType.LVAR_CLOSE),
+    ("</lact>", TokenType.LACT_CLOSE),
+    ("<lvar", TokenType.LVAR_OPEN),
+    ("<lact", TokenType.LACT_OPEN),
+)
+
+
 @dataclass
 class Token:
     type: TokenType
@@ -141,42 +149,15 @@ class Lexer:
                 continue
 
             if char == "<":
-                start_line = self.line
-                start_column = self.column
-
-                if self.text[self.pos : self.pos + 7] == "</lvar>":
-                    self.tokens.append(
-                        Token(TokenType.LVAR_CLOSE, "</lvar>", start_line, start_column)
-                    )
-                    self.pos += 7
-                    self.column += 7
-                    continue
-
-                if self.text[self.pos : self.pos + 7] == "</lact>":
-                    self.tokens.append(
-                        Token(TokenType.LACT_CLOSE, "</lact>", start_line, start_column)
-                    )
-                    self.pos += 7
-                    self.column += 7
-                    continue
-
-                if self.text[self.pos : self.pos + 5] == "<lvar":
-                    self.tokens.append(
-                        Token(TokenType.LVAR_OPEN, "<lvar", start_line, start_column)
-                    )
-                    self.pos += 5
-                    self.column += 5
-                    continue
-
-                if self.text[self.pos : self.pos + 5] == "<lact":
-                    self.tokens.append(
-                        Token(TokenType.LACT_OPEN, "<lact", start_line, start_column)
-                    )
-                    self.pos += 5
-                    self.column += 5
-                    continue
-
-                self.advance()
+                for spelling, kind in _DECLARATION_TOKENS:
+                    width = len(spelling)
+                    if self.text[self.pos : self.pos + width] == spelling:
+                        self.tokens.append(Token(kind, spelling, self.line, self.column))
+                        self.pos += width
+                        self.column += width
+                        break
+                else:
+                    self.advance()
                 continue
 
             if self.text[self.pos : self.pos + 4] == "OUT{":
