@@ -2138,17 +2138,21 @@ unretried. It does not cover these writes, which run after the provider has answ
    refusals does not stop the second, which the provider gave after that clear. The time is read
    in this process from the clock the ledger itself uses (`CredentialLedger.read_clock`), with no
    ledger call, so it cannot be refused with `ledger_busy` or `ledger_unavailable`. The clock is
-   read before every block call, not only after a refusal. When it returns no aware time,
-   `CredentialLedger.read_clock` raises `ValueError` before the write is tried: the block is not
-   written and nothing is held, and after a billing rejection the settlement is not written
-   either. The attempt's handler then treats the `ValueError` as any other unexpected error in an
-   attempt, and the caller receives `transport_error` (Decision 4). On the request path the error
-   is not retried, and the handler records `transport_error` as the attempt's reason through
-   `settle_unknown`. On the streamed path the attempt already counts as settled, so no reason is
-   recorded, and the error is retryable: a retry's reservation reads the same clock, so with
-   retries configured the caller receives that reservation's `ValueError` instead. Every
-   reservation reads the same clock, so this needs a clock that worked when the attempt was
-   reserved and fails at the answer. Any other exception propagates as before.
+   read before every block call, not only after a refusal. After a 401 or 403, a reading that
+   gives no aware time (`CredentialLedger.read_clock` raises `ValueError`) does not stop the
+   block call: if the block lands, D6's row stands as before this amendment. A refused block with
+   no reading has no time to be held under, so nothing is held, and `record_auth_refusal` raises
+   the `ValueError` without recording the attempt's reason. The attempt's handler treats it as
+   any other unexpected error in an attempt, and the caller receives `transport_error`. On the
+   request path the error is not retried, and the handler records `transport_error` as the
+   attempt's reason through `settle_unknown`. On the streamed path the handler records no
+   reason: its `settled` flag is set before the write
+   (`lionhub/src/lionhub/providers/anthropic/messages.py::AnthropicMessagesEndpoint._routed_stream_attempt`),
+   so its error branch skips `settle_unknown`, and the error is retryable. In both cases the
+   ledger keeps the attempt open. A retry's reservation reads the same clock, so while it still
+   fails the caller receives that reservation's `ValueError` instead. Every reservation reads
+   the same clock, so this case needs a clock that worked when the attempt was reserved and fails
+   at the answer. Any other exception propagates as before.
 2. **The router writes a held block before it reserves.** Before `begin` or `begin_probe` reserves
    anything, it writes every pending block itself, so concurrent calls each write the entries
    they find before they reserve. A write that lands removes its entry. A write the ledger
@@ -2191,9 +2195,9 @@ unretried. It does not cover these writes, which run after the provider has answ
    as before. A ledger refusal is reported in the log, never in the error. This amends D6's
    401/403 row and Amendment 12 Decision 2 for the refused-write case only: there, the error
    propagates while the block is held in this process and not yet persisted. When no write is
-   refused, both stand unchanged. A clock that fails at the answer (Decision 1) is outside this
-   decision: the caller receives `transport_error`, or on a retried stream the `ValueError`, and
-   never `auth_failed` or `request_rejected`.
+   refused, both stand unchanged. The one case this decision does not cover is a refused block
+   with no clock reading (Decision 1): the caller receives `transport_error`, or on a retried
+   stream the `ValueError`, never `auth_failed`.
 
 ### Limits
 
@@ -2223,12 +2227,17 @@ unretried. It does not cover these writes, which run after the provider has answ
   later clear, the clear reads as earlier and the held block is written over it. Between a clear
   and a later entry's reading, the clear reads as later and stops the block of a refusal that
   followed it.
-- **A clock that fails at the answer.** If the ledger's clock returns no aware time after the
-  attempt was reserved, the refusal's block is neither written nor held, and the caller receives
-  `transport_error` or the `ValueError` (Decision 1). The attempt stays open until the
-  Amendment 11 lease, with `transport_error` as its reason on the request path and no reason on
-  the streamed path. A clock in that state also fails every later reservation with the same
-  `ValueError`, so no new scope can choose any account while it lasts.
+- **A clock that fails at the answer.** A refused block with no reading (Decision 1) leaves the
+  refused account eligible, as a process exit does: no block and no pending entry record the
+  refusal, and the attempt stays open until the Amendment 11 lease. A billing rejection's
+  settlement reads the same clock itself, so a failing clock stops that transaction, block
+  included, whether or not the ledger would accept it, as it did before this amendment; the
+  caller and the attempt end as Decision 1 states for a refused block with no reading. While the
+  clock fails, every reservation fails with the same `ValueError`, so no scope can choose any
+  account. Once it answers, the next request that chooses the account, a streamed retry of the
+  same request included, sends the refused key once more, and that refusal blocks the account:
+  one more refused request per such event, measured on both paths after a refused 401 block
+  and after a billing rejection.
 
 ### Alternatives considered
 
@@ -2275,10 +2284,14 @@ Each item is a test, and each names a control that must behave differently.
    ledger's code, and a new scope reserves the account again.
 6. The existing tests that `ledger_busy` from `begin` reaches the caller unchanged and is not
    retried stay green.
-7. A clock that fails at the answer, after a 401 and after a billing rejection, on the request
-   path and on the streamed path, with retries configured: the account has no block and no
-   pending entry, and the attempt stays open. On the request path the caller receives
-   `transport_error` and the attempt's reason is `transport_error`; on the streamed path the
-   caller receives the retry's `ValueError` and the attempt has no reason. Control: with the
-   clock working, the same refusal blocks the account and the caller receives `auth_failed` or
-   `request_rejected`.
+7. A clock that fails at the answer (Decision 1), on the request path and on the streamed path,
+   with retries configured. After a 401 with a working ledger, the block is written, the reason
+   is `auth_required` and the caller receives `auth_failed`. After a 401 whose block is refused
+   with `ledger_busy` or `ledger_unavailable`, and after a billing rejection, nothing is held,
+   the account has no block and the attempt stays open; the caller receives `transport_error`
+   with reason `transport_error` on the request path, and the retry's `ValueError` with no
+   reason on the streamed path. Control: with the clock working, the refused 401 block is held
+   and the caller receives `auth_failed`, and the billing rejection blocks the account and the
+   caller receives `request_rejected`. A clock that fails once and then answers: the next
+   request on the account, or on the streamed path its retry, sends the refused key once more,
+   and that refusal blocks the account.
