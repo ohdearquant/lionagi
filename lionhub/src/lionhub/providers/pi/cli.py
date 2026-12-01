@@ -31,15 +31,13 @@ from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
 from lionhub.providers._cli_subprocess import (
     _INHERIT_STDIN,
+    _cli_field_options,
     _resolve_cli_path,
     build_declarative_cli_args,
     discover_cli,
     ndjson_from_cli,
     print_readable,
     validate_message_prompt,
-)
-from lionhub.providers._cli_subprocess import (
-    make_cli_flag as _cli,
 )
 from lionhub.providers._subagent_admission import (
     DEFAULT_WORKLOAD,
@@ -95,85 +93,86 @@ class PiCodeRequest(BaseModel):
     # ── provider & model (order 10–19) ────────────────────────────
     provider: str | None = Field(
         default=None,
-        description="API provider (google, anthropic, openai, deepseek, etc.)",
-        json_schema_extra=_cli("--provider", 10),
+        **_cli_field_options(
+            "--provider", 10, description="API provider (google, anthropic, openai, deepseek, etc.)"
+        ),
     )
     model: str | None = Field(
-        default=None,
-        description="Model pattern or ID",
-        json_schema_extra=_cli("--model", 11),
+        default=None, **_cli_field_options("--model", 11, description="Model pattern or ID")
     )
     api_key: str | None = Field(
         default=None,
         description="API key override (passed via env, not CLI args)",
     )
     thinking: PiThinkingLevel | None = Field(
-        default=None,
-        description="Reasoning depth level",
-        json_schema_extra=_cli("--thinking", 13),
+        default=None, **_cli_field_options("--thinking", 13, description="Reasoning depth level")
     )
 
     # ── session (order 20–29) ─────────────────────────────────────
     no_session: bool = Field(
         default=True,
-        description="Don't save session (ephemeral)",
-        json_schema_extra=_cli("--no-session", 20, "bool"),
+        **_cli_field_options(
+            "--no-session", 20, "bool", description="Don't save session (ephemeral)"
+        ),
     )
 
     # ── tools (order 30–39) ───────────────────────────────────────
     tools: list[str] | None = Field(
         default=None,
-        description="Comma-separated allowlist of tool names",
-        json_schema_extra=_cli("--tools", 30, "repeat"),
+        **_cli_field_options(
+            "--tools", 30, "repeat", description="Comma-separated allowlist of tool names"
+        ),
     )
     no_tools: bool = Field(
         default=False,
-        description="Disable all tools",
-        json_schema_extra=_cli("--no-tools", 31, "bool"),
+        **_cli_field_options("--no-tools", 31, "bool", description="Disable all tools"),
     )
     no_builtin_tools: bool = Field(
         default=False,
-        description="Disable built-in tools but keep extensions",
-        json_schema_extra=_cli("--no-builtin-tools", 32, "bool"),
+        **_cli_field_options(
+            "--no-builtin-tools",
+            32,
+            "bool",
+            description="Disable built-in tools but keep extensions",
+        ),
     )
 
     # ── prompt control (order 40–49) ──────────────────────────────
     system_prompt: str | None = Field(
         default=None,
-        description="Override default system prompt",
-        json_schema_extra=_cli("--system-prompt", 40),
+        **_cli_field_options("--system-prompt", 40, description="Override default system prompt"),
     )
     append_system_prompt: list[str] | None = Field(
         default=None,
-        description="Append text/file to system prompt",
-        json_schema_extra=_cli("--append-system-prompt", 41, "repeat"),
+        **_cli_field_options(
+            "--append-system-prompt", 41, "repeat", description="Append text/file to system prompt"
+        ),
     )
     no_context_files: bool = Field(
         default=False,
-        description="Disable AGENTS.md/CLAUDE.md loading",
-        json_schema_extra=_cli("--no-context-files", 42, "bool"),
+        **_cli_field_options(
+            "--no-context-files", 42, "bool", description="Disable AGENTS.md/CLAUDE.md loading"
+        ),
     )
 
     # ── extensions & skills (order 50–59) ─────────────────────────
     extension: list[str] | None = Field(
         default=None,
-        description="Load extension file(s)",
-        json_schema_extra=_cli("--extension", 50, "repeat"),
+        **_cli_field_options("--extension", 50, "repeat", description="Load extension file(s)"),
     )
     skill: list[str] | None = Field(
         default=None,
-        description="Load skill file or directory",
-        json_schema_extra=_cli("--skill", 51, "repeat"),
+        **_cli_field_options("--skill", 51, "repeat", description="Load skill file or directory"),
     )
     no_extensions: bool = Field(
         default=False,
-        description="Disable extension discovery",
-        json_schema_extra=_cli("--no-extensions", 52, "bool"),
+        **_cli_field_options(
+            "--no-extensions", 52, "bool", description="Disable extension discovery"
+        ),
     )
     no_skills: bool = Field(
         default=False,
-        description="Disable skill discovery",
-        json_schema_extra=_cli("--no-skills", 53, "bool"),
+        **_cli_field_options("--no-skills", 53, "bool", description="Disable skill discovery"),
     )
 
     # ── workspace (not a CLI flag, used for cwd) ──────────────────
