@@ -361,7 +361,10 @@ async def test_factory_refuses_an_unresolved_pre_hook_before_registering_tools(
         await branch.mdls.shutdown()
 
 
-def test_a_loader_error_for_an_existing_hook_module_propagates(monkeypatch):
+@pytest.mark.parametrize(
+    "stage", ["create_module", "exec_module"], ids=["create-module", "exec-module"]
+)
+def test_a_loader_error_for_an_existing_hook_module_propagates(monkeypatch, stage):
     from importlib.util import spec_from_loader
 
     name = "configured_loader_fixture"
@@ -372,12 +375,31 @@ def test_a_loader_error_for_an_existing_hook_module_propagates(monkeypatch):
             return spec_from_loader(fullname, self) if fullname == name else None
 
         def create_module(self, spec):
+            if stage == "create_module":
+                raise error
             return None
 
         def exec_module(self, module):
+            assert stage == "exec_module"
             raise error
 
     monkeypatch.setattr(sys, "meta_path", [Loader(), *sys.meta_path])
+    with pytest.raises(ModuleNotFoundError) as caught:
+        _import_hook(f"{name}:guard", trusted_hook_modules={name})
+    assert caught.value is error
+
+
+def test_unrelated_missing_name_from_hook_finder_propagates(monkeypatch):
+    name = "configured_hook_finder_fixture"
+    error = ModuleNotFoundError("finder dependency missing", name="absent_finder_dependency")
+
+    class Finder:
+        def find_spec(self, fullname, path, target=None):
+            if fullname == name:
+                raise error
+            return None
+
+    monkeypatch.setattr(sys, "meta_path", [Finder(), *sys.meta_path])
     with pytest.raises(ModuleNotFoundError) as caught:
         _import_hook(f"{name}:guard", trusted_hook_modules={name})
     assert caught.value is error
