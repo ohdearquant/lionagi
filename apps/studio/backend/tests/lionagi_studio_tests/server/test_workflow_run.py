@@ -1056,3 +1056,221 @@ async def test_definition_endpoints_validate_defaults_on_create_and_update(
     assert reason in failure.value.detail
     assert "private-example" not in failure.value.detail
     assert await definitions.get_workflow_def(created["id"]) == head
+
+
+async def test_library_shape_check_preserves_archived_workflow_reads(monkeypatch):
+    from fastapi import HTTPException
+
+    from lionagi_studio.services import workflow_defs
+
+    archived = {"spec_json": {"version": 0}}
+    fetch = AsyncMock(return_value=archived)
+    monkeypatch.setattr(workflow_defs, "get_workflow_def", fetch)
+    with pytest.raises(HTTPException) as error:
+        await workflow_defs.get_workflow_def_route("saved", validate_shape=True)
+    assert error.value.status_code == 422
+    for selector in ({"revision": 1}, {"content_hash": "a" * 64}):
+        assert (
+            await workflow_defs.get_workflow_def_route("saved", validate_shape=True, **selector)
+            == archived
+        )
+
+
+async def test_library_preflight_uses_canonical_graph_without_starting_a_run(
+    patched_env, unstarted_workflow
+):
+    from fastapi import HTTPException
+
+    svc, _ = patched_env
+    spec = _spec()
+    spec["nodes"].pop()
+    spec["edges"].pop()
+    workflow = await svc.create_workflow_def({"name": "preflight", "spec_json": spec})
+    position = spec["nodes"][0]["pos"]
+    position["x"] = 0.0  # The stored canonical JSON represents this as 0.
+    body = svc.RunWorkflowDefRequest(expected_spec=spec)
+    assert await svc.check_workflow_run_route(workflow["id"], body) == {"ready": True}
+
+    position["x"] = False  # JSON false and numeric zero are distinct.
+    with pytest.raises(HTTPException) as error:
+        await svc.check_workflow_run_route(
+            workflow["id"], svc.RunWorkflowDefRequest(expected_spec=spec)
+        )
+    assert error.value.status_code == 422
+    assert error.value.detail == {
+        "error": "The saved workflow has changed. Reopen it before running.",
+        "node_id": None,
+        "edge_id": None,
+    }
+    constructor, persist = unstarted_workflow
+    constructor.assert_not_called()
+    persist.assert_not_awaited()
+
+
+async def test_library_check_and_launch_match_saved_graph(patched_env, tmp_path):
+    """Use real HTTP handlers, real SQLite and the fixture's inert coding engine."""
+    import httpx
+
+    from lionagi_studio.app import app
+
+    _, engines = patched_env
+    preset = await engines.create_engine_def(
+        {"name": "offline", "kind": "coding", "options": {"test_cmd": "pytest"}}
+    )
+    spec = _spec()
+    spec["nodes"].pop(1)
+    node = spec["nodes"][1]
+    node["config"] = {"engine_def_id": preset["id"], "cwd": "."}
+    spec["edges"] = [{"id": "e1", "from": "in", "to": node["id"]}]
+    _FakeEngine.calls = []
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765"
+    ) as client:
+
+        async def save(name, content):
+            r = await client.post("/api/workflow-defs/", json={"name": name, "spec_json": content})
+            assert r.status_code == 201, r.text
+            return "/api/workflow-defs/" + r.json()["id"]
+
+        url = await save("offline-flow", spec)
+        draft = await save("draft", {"version": 1, "nodes": [], "edges": []})
+        assert {r["name"] for r in (await client.get("/api/workflow-defs/")).json()} == {
+            "offline-flow",
+            "draft",
+        }
+        for path, reason in [(url, "base_dir"), (draft, "executable")]:
+            check = await client.post(path + "/check-run", json={})
+            assert check.status_code == 422, check.text
+            assert reason in check.json()["detail"]["error"]
+
+        saved = (await client.get(url, params={"validate_shape": "true"})).json()
+        request = {
+            "inputs": {"topic": "ordinary"},
+            "base_dir": str(tmp_path),
+            "expected_spec": spec,
+        }
+        assert (await client.post(url + "/check-run", json=request)).json() == {"ready": True}
+        assert _FakeEngine.calls == []
+        launched = await client.post(url + "/run", json=request)
+        assert launched.status_code == 202, launched.text
+        assert launched.json()["status"] == "completed"
+        assert len(_FakeEngine.calls) == 1
+        session = await client.get("/api/sessions/" + launched.json()["run_id"])
+        assert session.status_code == 200
+        detail = session.json()
+        assert detail["workflow_provenance"] == "pinned"
+        assert detail["workflow_revision_id"] == saved["revision_id"]
+        assert detail["workflow_revision"] == saved["revision"]
+        assert detail["workflow_content_hash"] == saved["content_hash"]
+        graph = detail["graph"]
+        assert [n["id"] for n in graph["nodes"]] == ["in", "eng1"]
+        assert [(e["id"], e["source"], e["target"]) for e in graph["edges"]] == [
+            ("e1", "in", "eng1")
+        ]
+
+        node["config"]["engine_def_id"] = "missing-preset"
+        assert (await client.put(url, json={"spec_json": spec})).status_code == 200
+        request["expected_spec"] = None
+        invalid = await client.post(url + "/check-run", json=request)
+        assert invalid.status_code == 422
+        assert "unknown engine_def_id" in invalid.json()["detail"]["error"]
+        request["expected_spec"] = {"version": 1}
+        changed = await client.post(url + "/run", json=request)
+        assert changed.status_code == 422
+        assert "changed" in changed.json()["detail"]["error"]
+        assert len(_FakeEngine.calls) == 1
+
+
+async def test_library_check_and_launch_typed_workflow(patched_env, monkeypatch):
+    from unittest.mock import Mock
+
+    import httpx
+
+    import lionagi.session.session as session_mod
+    from lionagi_studio.app import app
+    from lionagi_studio.services import workflow_run
+
+    workflows, engines = patched_env
+    preset = await engines.create_engine_def({"name": "bound-engine", "kind": "research"})
+    spec = _spec()
+    spec["version"] = 2
+    spec["inputs"] = {"topic": {"type": "string", "required": True}}
+    spec["outputs"] = {"selected": {"from_node": "chat1", "type": "string", "required": True}}
+    spec["nodes"][1]["config"]["prompt"] = "Review {topic}."
+    spec["nodes"][2]["config"].update(engine_def_id=preset["id"], input_from="chat1")
+    saved = await workflows.create_workflow_def({"name": "typed-library", "spec_json": spec})
+    url = f"/api/workflow-defs/{saved['id']}"
+
+    init = session_mod.Session.__init__
+    constructor = Mock()
+
+    def init_with_mock_chat(session, **kwargs):
+        constructor()
+        kwargs.setdefault("default_branch", _mock_chat_branch())
+        init(session, **kwargs)
+
+    persist = AsyncMock(wraps=workflow_run._setup_run_persist)
+    monkeypatch.setattr(session_mod.Session, "__init__", init_with_mock_chat)
+    monkeypatch.setattr(workflow_run, "_setup_run_persist", persist)
+    _FakeEngine.calls = []
+    request = {"inputs": {"topic": "typed input"}, "expected_spec": spec}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765"
+    ) as client:
+        missing = await client.post(url + "/check-run", json={"expected_spec": spec})
+        assert missing.status_code == 422, missing.text
+        assert missing.json()["detail"] == {
+            "error": "missing workflow input topic",
+            "node_id": "chat1",
+            "edge_id": None,
+        }
+        revision_response = await client.get(url, params={"validate_shape": "true"})
+        assert revision_response.status_code == 200, revision_response.text
+        revision = revision_response.json()
+
+        ready = await client.post(url + "/check-run", json=request)
+        assert ready.status_code == 200, ready.text
+        assert ready.json() == {"ready": True}
+        constructor.assert_not_called()
+        persist.assert_not_awaited()
+        assert _FakeEngine.calls == []
+        async with state_db_mod.StateDB() as db:
+            assert await db.list_sessions() == []
+
+        launched = await client.post(url + "/run", json=request)
+        assert launched.status_code == 202, launched.text
+        result = launched.json()
+        assert result["status"] == "completed"
+        assert result["outputs"] == {"selected": "go"}
+        constructor.assert_called_once_with()
+        persist.assert_awaited_once()
+        assert [call["spec_input"] for call in _FakeEngine.calls] == ["go"]
+        session = await client.get("/api/sessions/" + result["run_id"])
+        assert session.status_code == 200, session.text
+        detail = session.json()
+        assert detail["workflow_revision_id"] == revision["revision_id"]
+        assert detail["workflow_content_hash"] == revision["content_hash"]
+        assert [node["id"] for node in detail["graph"]["nodes"]] == ["in", "chat1", "eng1"]
+
+
+async def test_library_check_leaves_a_missing_default_store_absent(
+    patched_env, monkeypatch, tmp_path, unstarted_workflow
+):
+    from fastapi import HTTPException
+
+    svc, _ = patched_env
+    monkeypatch.setattr(
+        state_db_mod,
+        "settings",
+        state_db_mod.settings.model_copy(update={"LIONAGI_STATE_DB_URL": None}),
+    )
+    path = tmp_path / "state.db"
+    assert not path.exists()
+    with pytest.raises(HTTPException) as error:
+        await svc.check_workflow_run_route("unavailable", svc.RunWorkflowDefRequest())
+    assert error.value.status_code == 404
+    assert not path.exists()
+    constructor, persist = unstarted_workflow
+    constructor.assert_not_called()
+    persist.assert_not_awaited()

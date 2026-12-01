@@ -314,6 +314,7 @@
       "NameConflictError",
       "RunWorkflowDefRequest",
       "UpdateWorkflowDefRequest",
+      "check_workflow_run_route",
       "create_workflow_def",
       "create_workflow_def_route",
       "delete_workflow_def",

@@ -35,15 +35,14 @@ experience, use `li studio --dev`.
 | `/fleet`     | Live orchestration and agent monitor, with run detail      |
 | `/attention` | Work needing operator attention                            |
 | `/mission`   | Attention, active work, recent history, pulse, and spend   |
-| `/library`   | Agents, playbooks, skills, plugins, teams, and MCP servers |
+| `/library`   | Browse reusable definitions and check or launch workflows  |
 | `/schedules` | Calendar, schedule editing, and execution history          |
 | `/system`    | Health, maintenance, definitions, engines, and engine runs |
 
-Legacy deep links such as `/designer` (redirects to the Library with
-`tab=workflow`, whose Workflow tab and items are hidden), `/runs/:id`,
-`/playbooks/:name`, `/teams`, and `/admin/maintenance` remain routed to their
-current space. For the hidden kinds, see the
-[Library availability note](../../../docs/reference/studio-surfaces.md#currently-unavailable-library-kinds).
+The legacy `/designer` link opens the Workflow tab in the
+[Library](../../../docs/reference/studio-surfaces.md#library).
+Links to `/runs/:id`, `/playbooks/:name`, `/teams`, and `/admin/maintenance`
+also redirect to their current space.
 
 ## Recorded usage
 

@@ -267,7 +267,10 @@ async def create_workflow_def_route(body: CreateWorkflowDefRequest) -> dict[str,
 
 @_get("/workflow-defs/{def_id}", name="get_workflow_def")
 async def get_workflow_def_route(
-    def_id: str, revision: int | None = None, content_hash: str | None = None
+    def_id: str,
+    revision: int | None = None,
+    content_hash: str | None = None,
+    validate_shape: bool = False,
 ) -> dict[str, Any]:
     try:
         data = await get_workflow_def(def_id, revision=revision, content_hash=content_hash)
@@ -286,6 +289,11 @@ async def get_workflow_def_route(
                 "remove or replace these nodes before it can be loaded."
             ),
         )
+    if validate_shape and revision is None and content_hash is None:
+        try:
+            _validate_spec(data.get("spec_json"))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     return data
 
 
@@ -324,6 +332,18 @@ async def delete_workflow_def_route(def_id: str) -> dict[str, Any]:
 class RunWorkflowDefRequest(BaseModel):
     inputs: dict[str, Any] | None = None
     base_dir: str | None = None
+    expected_spec: dict[str, Any] | None = None
+
+
+@studio_route(
+    "/workflow-defs/{def_id}/check-run",
+    method="POST",
+    area="workflow-defs",
+    name="check_workflow_run",
+)
+async def check_workflow_run_route(def_id: str, body: RunWorkflowDefRequest) -> dict[str, Any]:
+    """Compile the supplied run arguments against the saved definition without starting a session."""
+    return await _workflow_request(def_id, body, check_only=True)
 
 
 @_post("/workflow-defs/{def_id}/run", status_code=202, name="run_workflow_def")
@@ -332,11 +352,23 @@ async def run_workflow_def_route(def_id: str, body: RunWorkflowDefRequest) -> di
 
     run_id is the same id GET /api/sessions/{id} already reads — no new telemetry surface.
     """
+    return await _workflow_request(def_id, body, check_only=False)
+
+
+async def _workflow_request(
+    def_id: str, body: RunWorkflowDefRequest, *, check_only: bool
+) -> dict[str, Any]:
     from .workflow_compile import WorkflowCompileError
     from .workflow_run import WorkflowNotFoundError, run_workflow_def
 
     try:
-        return await run_workflow_def(def_id, body.inputs, base_dir=body.base_dir)
+        return await run_workflow_def(
+            def_id,
+            body.inputs,
+            base_dir=body.base_dir,
+            _check_only=check_only,
+            _expected_spec=body.expected_spec,
+        )
     except WorkflowNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except WorkflowCompileError as exc:

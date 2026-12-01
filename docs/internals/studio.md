@@ -775,6 +775,17 @@ an absolute path even when `manifest_dir` is itself relative.
   `session.flow` with `CancelledError` (a `BaseException`, bypasses `except
   Exception`); the run must be recorded cancelled, not the optimistic
   "completed" default, before re-propagating.
+- **Library workflow launch** — All and Workflows list the running instance's
+  stored workflow definitions. The selected definition opens in the existing
+  graph editor. Save edits before running. Supply named inputs as a JSON object
+  and an operator base directory when a node declares a working directory.
+  Studio posts those arguments to `/api/workflow-defs/{id}/check-run`. The check
+  uses the normal workflow and engine catalog reads and compiles the saved
+  definition with the typed inputs it declares. It starts no session or
+  workflow operation, writes no run records, and leaves a missing default
+  SQLite store absent. A successful check enables Run. The run endpoint
+  compiles again and refuses a changed saved graph. The returned session ID
+  opens the authored graph in Fleet.
 - **`run_workflow_def` error contract** — Raises `WorkflowNotFoundError`
   (404) or `WorkflowCompileError` (422, carries node_id/edge_id) on compile
   failure, never a bare 500. `base_dir` is a run-level containment root for

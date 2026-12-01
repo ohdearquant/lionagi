@@ -1845,3 +1845,31 @@ describe("a page paired by `li studio`", () => {
     },
   );
 });
+
+it("lists later workflow pages and preserves the structured compiler reason", async () => {
+  const { listWorkflowDefs, checkWorkflowRun } = await import("./api");
+  const result = (body: unknown, status: number = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(result(Array.from({ length: 200 }, (_, i) => ({ id: String(i) }))))
+    .mockResolvedValueOnce(result([{ id: "later-page" }]))
+    .mockResolvedValueOnce(
+      result({ detail: { error: "missing workflow input topic", node_id: "chat" } }, 422),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    expect((await listWorkflowDefs()).at(-1)?.id).toBe("later-page");
+    expect(fetcher.mock.calls[1][0]).toContain("offset=200");
+    await expect(
+      checkWorkflowRun(
+        "saved/id",
+        { inputs: {}, expected_spec: null },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow("missing workflow input topic");
+    expect(fetcher.mock.calls[2][0]).toContain("/saved%2Fid/check-run");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

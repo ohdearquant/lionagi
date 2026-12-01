@@ -149,13 +149,13 @@ describe("Library workflow creation identity", () => {
   });
 
   async function createWhileReloadIsPending(reload: Deferred<unknown[]>) {
-    api.listWorkflowDefs.mockReturnValueOnce(reload.promise);
+    api.listWorkflowDefs.mockResolvedValueOnce([]).mockReturnValueOnce(reload.promise);
 
     await act(async () => {
       root.render(<LibraryPage />);
     });
     await flush();
-    expect(api.listWorkflowDefs).not.toHaveBeenCalled();
+    expect(api.listWorkflowDefs).toHaveBeenCalledOnce();
 
     const newButton = [...container.querySelectorAll("button")].find((button) =>
       button.textContent?.includes("newWorkflow"),
@@ -170,7 +170,7 @@ describe("Library workflow creation identity", () => {
     await act(async () => completeButton?.click());
     await flush();
     expect(api.listAgents).toHaveBeenCalledTimes(2);
-    expect(api.listWorkflowDefs).toHaveBeenCalledOnce();
+    expect(api.listWorkflowDefs).toHaveBeenCalledTimes(2);
   }
 
   it("uses the returned id for detail while the catalog reload is delayed", async () => {
