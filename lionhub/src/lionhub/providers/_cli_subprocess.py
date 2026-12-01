@@ -2166,11 +2166,13 @@ def validate_message_prompt(data: dict) -> dict:
     if data.get("prompt"):
         return data
 
-    if not (msg := data.get("messages")):
+    # An empty one-shot iterable is truthy until it is read, so emptiness is
+    # checked again on the entries.
+    if not (msg := data.get("messages")) or not (entries := message_entries(msg)):
         raise ValueError("messages or prompt required")
 
     prompts = []
-    for message in message_entries(msg):
+    for message in entries:
         if message["role"] != "system":
             content = message["content"]
             if isinstance(content, dict | list):

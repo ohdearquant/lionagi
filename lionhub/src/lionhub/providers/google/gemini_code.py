@@ -415,7 +415,10 @@ class GeminiCodeRequest(BaseModel):
             return data
         if (data.get("resume") or data.get("continue_recent")) and data.get("messages"):
             data = dict(data)
-            content = message_entries(data["messages"])[-1]["content"]
+            if not (entries := message_entries(data["messages"])):
+                # An empty one-shot iterable is truthy until it is read.
+                raise ValueError("messages or prompt required")
+            content = entries[-1]["content"]
             data["prompt"] = ln.json_dumps(content) if isinstance(content, dict | list) else content
             return data
         return validate_message_prompt(data)
