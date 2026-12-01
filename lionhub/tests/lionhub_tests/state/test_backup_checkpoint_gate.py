@@ -9,6 +9,7 @@ them. Copying anyway produces a backup that restores cleanly while silently
 missing data, on the one path whose entire purpose is being able to go back.
 """
 
+import asyncio
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -38,37 +39,46 @@ def _backups(tmp_path: Path) -> list[Path]:
 
 
 @pytest.mark.parametrize(
-    ("timeout_ms", "ticks", "attempts"),
-    [(0, (1, 1, 1), 1), (250, (1, 1.1, 1.2, 1.25, 1.25), 2)],
+    "timeout_ms",
+    [0, 250],
     ids=["zero-wait", "one-budget"],
 )
-async def test_backup_refuses_when_the_checkpoint_reports_busy(
-    tmp_path, monkeypatch, timeout_ms, ticks, attempts
-):
+async def test_backup_refuses_when_the_checkpoint_reports_busy(tmp_path, monkeypatch, timeout_ms):
     monkeypatch.setattr(engine, "SQLITE_BUSY_TIMEOUT_MS", timeout_ms)
     db = await _seeded_db(tmp_path)
     try:
-        # busy=1 with pages left behind: SQLite falls back from TRUNCATE when it
-        # cannot get the locks in time, and says so in the value nobody read.
-        clock = Mock(wraps=db_module.time)
-        clock.monotonic.side_effect = ticks
-        monkeypatch.setattr(db_module, "time", clock)
+        budget = timeout_ms / 1000
+        elapsed = 0.0
         drivers = []
 
+        async def advance_clock(delay):
+            nonlocal elapsed
+            assert delay > 0
+            elapsed += delay
+
         async def _busy(sql, *, fetch, driver):
+            assert not drivers or elapsed < budget, "checkpoint retried after the deadline"
             assert sql == "PRAGMA wal_checkpoint(TRUNCATE)" and fetch
             assert await driver.execute_fetchall("PRAGMA busy_timeout") == [(0,)]
             drivers.append(driver)
             return (1, 7, 3)
 
-        monkeypatch.setattr(db, "_raw_sqlite_exec", _busy)
+        # Clock reads hold the last value. Only a retry sleep advances simulated time.
+        with monkeypatch.context() as patch:
+            patch.setattr(db_module, "time", Mock(wraps=db_module.time, monotonic=lambda: elapsed))
+            patch.setattr(db_module, "asyncio", Mock(wraps=db_module.asyncio, sleep=advance_clock))
+            patch.setattr(db, "_raw_sqlite_exec", _busy)
+            # Use the real loop clock to catch a retry that never advances the fake clock.
+            with pytest.raises(BackupNotTrustworthyError, match="busy=1"):
+                await asyncio.wait_for(db._backup_before_rebuild("definitions"), timeout=20)
 
-        with pytest.raises(BackupNotTrustworthyError) as excinfo:
-            await db._backup_before_rebuild("definitions")
-
-        assert len(drivers) == attempts and all(driver is drivers[0] for driver in drivers)
+        assert drivers and all(driver is drivers[0] for driver in drivers)
+        if timeout_ms:
+            assert len(drivers) > 1
+            assert elapsed == pytest.approx(budget, rel=0, abs=1e-9)
+        else:
+            assert elapsed == 0
         assert await drivers[0].execute_fetchall("PRAGMA busy_timeout") == [(timeout_ms,)]
-        assert "busy=1" in str(excinfo.value)
         assert _backups(tmp_path) == [], "a backup file was written despite the refusal"
     finally:
         await db.close()

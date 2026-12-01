@@ -53,8 +53,11 @@ from lionhub.state._quarantine_identity import (
     encode_identity,
 )
 from lionhub.state.compat import (
+    _IDENT,
     _LINEAGE_KEY,
     _NATIVE_LINEAGE,
+    _PUNCT,
+    _WORD,
     CompatibilityProfile,
     StateCompatibilityRefused,
     _names_another_application,
@@ -236,6 +239,12 @@ _CHAIN_DECISION_SCHEMA_VERSION = 7
 _ENGINE_DEF_IDENTITY_SCHEMA_VERSION = 8
 _ENGINE_DEF_IDENTITY_GUARD = (
     f"CONSTRAINT {_ENGINE_DEF_IDENTITY_CHECK} CHECK ({_ENGINE_DEF_IDENTITY_EXPRESSION})"
+)
+_ENGINE_DEF_IDENTITY_TOKENS = _sql_tokens(_ENGINE_DEF_IDENTITY_GUARD)
+_ENGINE_DEF_IDENTITY_NAMES = frozenset({_ENGINE_DEF_IDENTITY_CHECK, "typeof", "id", "kind"})
+_ENGINE_DEF_REBUILD_REFUSAL = (
+    "Cannot safely rebuild this engine_defs table declaration. Back up the store "
+    "and inspect its schema read-only before migration."
 )
 _SCHEMA_MIGRATION_LOCK_KEY = "lionhub.state.schema.migration"
 _DISPATCHED_AT_BACKFILL_KEY = "migration.dispatched_at_backfill"
@@ -2124,12 +2133,13 @@ class StateDB:
                 version == _CHAIN_DECISION_SCHEMA_VERSION - 1
                 and int(SCHEMA_VERSION) == _CHAIN_DECISION_SCHEMA_VERSION
             )
-            if (
-                self.dialect == "sqlite"
-                and (version is None or version < _ENGINE_DEF_IDENTITY_SCHEMA_VERSION)
-                and _ENGINE_DEF_IDENTITY_SCHEMA_VERSION <= int(SCHEMA_VERSION)
-            ):
-                await self._migrate_engine_def_identity(conn)
+            if self.dialect == "sqlite":
+                driver = (await conn.get_raw_connection()).driver_connection
+                rebuild = await self._engine_def_identity_rebuild_plan(
+                    driver, str(version) if version is not None else None
+                )
+                if rebuild is not None:
+                    await self._migrate_engine_def_identity(conn, *rebuild)
             if not stamp_only:
                 await self._apply_schema_changes(conn)
             if self._migration_allowed:
@@ -2910,43 +2920,104 @@ class StateDB:
 
     async def _sqlite_rebuild_backup_labels(self, driver) -> tuple[str, ...]:
         """Read which tables need a backup before starting the rebuild transaction."""
-        cursor = await driver.execute(
-            "SELECT name, sql FROM sqlite_master WHERE type='table' "
-            "AND name IN ('schedule_runs', 'definitions', 'engine_defs')"
+        create_sql = dict(
+            await driver.execute_fetchall(
+                "SELECT name, sql FROM sqlite_master WHERE type='table' "
+                "AND name IN ('schedule_runs', 'definitions', 'engine_defs', 'schema_meta')"
+            )
         )
-        try:
-            create_sql = dict(await cursor.fetchall())
-        finally:
-            await cursor.close()
 
         labels = []
         if self._schedule_runs_rebuild_needed(create_sql.get("schedule_runs")):
             labels.append("schedule_runs")
         if self._definitions_rebuild_needed(create_sql.get("definitions")):
             labels.append("definitions")
-        engine_ddl = create_sql.get("engine_defs")
-        if (
-            self._migration_allowed
-            and int(SCHEMA_VERSION) >= _ENGINE_DEF_IDENTITY_SCHEMA_VERSION
-            and engine_ddl
-            and _ENGINE_DEF_IDENTITY_GUARD not in engine_ddl
-        ):
-            labels.append("engine_defs")
+        if self._migration_allowed and "engine_defs" in create_sql:
+            version = None
+            if "schema_meta" in create_sql:
+                version = dict(await driver.execute_fetchall(_SCHEMA_META_GUARD_ROWS)).get(
+                    "version", ""
+                )
+            if await self._engine_def_identity_rebuild_plan(driver, version) is not None:
+                labels.append("engine_defs")
         return tuple(labels)
 
-    async def _migrate_engine_def_identity(self, conn: AsyncConnection) -> None:
-        create_sql = await self._sqlite_table_sql(conn, "engine_defs")
-        if create_sql is None:
-            return
-        columns = (await conn.exec_driver_sql("PRAGMA table_info(engine_defs)")).mappings()
-        id_not_null = next(column["notnull"] for column in columns if column["name"] == "id")
-        if id_not_null and _ENGINE_DEF_IDENTITY_GUARD in create_sql:
-            return
+    @staticmethod
+    async def _engine_def_identity_rebuild_plan(
+        driver, version: str | None
+    ) -> tuple[str, bool, bool] | None:
+        """Plan the v8 repair from this connection's current table declaration."""
+        target = str(_ENGINE_DEF_IDENTITY_SCHEMA_VERSION)
+        if int(SCHEMA_VERSION) < _ENGINE_DEF_IDENTITY_SCHEMA_VERSION or (
+            version is not None
+            and (
+                not isinstance(version, str)
+                or not _RECORDED_VERSION.fullmatch(version)
+                or (len(version), version) >= (len(target), target)
+            )
+        ):
+            return None
+        rows = await driver.execute_fetchall(
+            """SELECT stored.sql,
+                      max(lower(info.name) = 'id' AND info."notnull"),
+                      max(lower(info.name) = 'kind'),
+                      max(info.cid = 0 AND lower(info.name) = 'id' AND upper(info.type) = 'TEXT')
+               FROM sqlite_master AS stored
+               LEFT JOIN pragma_table_info('engine_defs') AS info ON TRUE
+               WHERE stored.type='table' AND stored.name='engine_defs'
+               GROUP BY stored.sql"""
+        )
+        if not rows:
+            return None
+        [(create_sql, not_null, has_kind, starts_with_id)] = rows
+        if not has_kind:
+            # A double-quoted name that is absent from the table can be read as a string.
+            raise SchemaMigrationRequiredError(_ENGINE_DEF_REBUILD_REFUSAL)
+        tokens = [
+            (_WORD, value)
+            if kind == _IDENT and value in _ENGINE_DEF_IDENTITY_NAMES
+            else (kind, value)
+            for kind, value in _sql_tokens(create_sql)
+        ]
+        # A named CHECK may be a table constraint or attached to a column.
+        # Strings and comments cannot contribute those tokens.
+        depth = 0
+        has_guard = False
+        for index, token in enumerate(tokens):
+            if token == (_PUNCT, "("):
+                depth += 1
+            elif token == (_PUNCT, ")"):
+                depth -= 1
+            elif depth == 1 and token == (_WORD, "constraint"):
+                if (
+                    tokens[index : index + len(_ENGINE_DEF_IDENTITY_TOKENS)]
+                    == _ENGINE_DEF_IDENTITY_TOKENS
+                ):
+                    has_guard = True
+                    break
+        if not_null and has_guard:
+            return None
+        if not starts_with_id:
+            raise SchemaMigrationRequiredError(_ENGINE_DEF_REBUILD_REFUSAL)
+        return create_sql, bool(not_null), has_guard
+
+    async def _migrate_engine_def_identity(
+        self, conn: AsyncConnection, create_sql: str, id_not_null: bool, has_guard: bool
+    ) -> None:
         if not self._migration_allowed:
             raise SchemaMigrationRequiredError(
                 "The engine_defs table needs text identity constraints. "
                 "Run li state migrate before opening the store for writing."
             )
+        # Both shipped SQLite declarations start with this column. Keep the rest of
+        # the original table definition, including any extra columns or constraints.
+        header = re.match(
+            r'^CREATE\s+TABLE\s+(?:"engine_defs"|engine_defs)\s*\(\s*(?:"id"|id)\s+TEXT\b',
+            create_sql,
+            re.IGNORECASE,
+        )
+        if header is None:
+            raise SchemaMigrationRequiredError(_ENGINE_DEF_REBUILD_REFUSAL)
         invalid = await conn.scalar(
             text(
                 "SELECT 1 FROM engine_defs "
@@ -2960,23 +3031,9 @@ class StateDB:
                 "hex(kind) read-only. Recover the intended text and its references from "
                 "authoritative records before retrying li state migrate."
             )
-        # Both shipped SQLite declarations start with this column. Keep the rest of
-        # the original table definition, including any extra columns or constraints.
-        header = re.match(
-            r'^CREATE\s+TABLE\s+(?:"engine_defs"|engine_defs)\s*\(\s*(?:"id"|id)\s+TEXT\b',
-            create_sql,
-            re.IGNORECASE,
-        )
-        if header is None:
-            raise SchemaMigrationRequiredError(
-                "Cannot safely rebuild this engine_defs table declaration. Back up the store "
-                "and inspect its schema read-only before migration."
-            )
         required = "" if id_not_null else " NOT NULL"
-        ddl = (
-            f"CREATE TABLE engine_defs_new (id TEXT{required} {_ENGINE_DEF_IDENTITY_GUARD}"
-            + create_sql[header.end() :]
-        )
+        guard = "" if has_guard else f" {_ENGINE_DEF_IDENTITY_GUARD}"
+        ddl = f"CREATE TABLE engine_defs_new (id TEXT{required}{guard}" + create_sql[header.end() :]
         await self._sqlite_rebuild_table(
             conn, "engine_defs", ddl, preserve_triggers=True, preserve_rowid=True
         )
