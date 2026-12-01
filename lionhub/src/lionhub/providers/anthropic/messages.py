@@ -934,12 +934,11 @@ class AnthropicMessagesEndpoint(Endpoint):
                 status = response.status_code
                 reason = None if status == 200 else _rejection_reason(status)
                 if reason == "auth_required":
-                    # Both writes are shielded from cancellation. The block goes first because
-                    # a ledger error on the first write stops the second from running: losing
-                    # the attempt's reason only keeps its ceiling held, while losing the block
-                    # would leave the refused key free to be reserved again.
-                    await router.block(attempt, reason)
-                    await router.settle_unknown(attempt, reason, http_status=status)
+                    # Both writes are shielded and both are tried. A refused block is held by
+                    # the router until its next reservation, and the caller gets auth_failed
+                    # whatever the ledger answered, except for a refused block while the clock
+                    # gives no reading (ADR-0126 Amendment 17).
+                    await router.record_auth_refusal(attempt, reason, http_status=status)
                     raise _RoutedNoRetryError(
                         RouterErrorCode.AUTH_FAILED.value,
                         account=attempt.account,
@@ -1463,15 +1462,14 @@ class AnthropicMessagesEndpoint(Endpoint):
                     status = response.status_code
                     reason = None if status == 200 else _rejection_reason(status)
                     if reason == "auth_required":
-                        # Both writes are shielded from cancellation. The block goes first
-                        # because a ledger error on the first write stops the second from
-                        # running: losing the attempt's reason only keeps its ceiling held,
-                        # while losing the block would leave the refused key free to be
-                        # reserved again. The attempt counts as settled before the writes, so
-                        # a cancellation arriving during them does not record a second outcome.
+                        # Both writes are shielded and both are tried. A refused block is held
+                        # by the router until its next reservation, and the caller gets
+                        # auth_failed whatever the ledger answered, except for a refused block
+                        # while the clock gives no reading (ADR-0126 Amendment 17).
+                        # The attempt counts as settled before the writes, so a cancellation
+                        # arriving during them does not record a second outcome.
                         settled = True
-                        await router.block(attempt, reason)
-                        await router.settle_unknown(attempt, reason, http_status=status)
+                        await router.record_auth_refusal(attempt, reason, http_status=status)
                         raise AccountRoutingError(
                             RouterErrorCode.AUTH_FAILED,
                             account=attempt.account,
