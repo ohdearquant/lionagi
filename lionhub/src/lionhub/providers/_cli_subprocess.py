@@ -2130,6 +2130,31 @@ def resolve_cli_workspace(repo: Path | None, workspace: str | None) -> Path:
     return resolved
 
 
+def message_entries(messages: Any) -> list[Mapping]:
+    """The entries of ``messages``, refused unless each is a mapping with a role and content.
+
+    The prompt is read off each entry's ``role`` and ``content``, so any other shape
+    would raise a bare TypeError or KeyError out of a validator. A ValueError is
+    reported by pydantic as a validation error instead.
+    """
+    if isinstance(messages, str | bytes | Mapping) or not isinstance(messages, Iterable):
+        raise ValueError(
+            "messages must be a list of mappings with role and content, "
+            f"got {type(messages).__name__}"
+        )
+    entries = list(messages)
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, Mapping):
+            raise ValueError(
+                f"messages[{index}] must be a mapping with role and content, "
+                f"got {type(entry).__name__}"
+            )
+        missing = [key for key in ("role", "content") if key not in entry]
+        if missing:
+            raise ValueError(f"messages[{index}] has no {' or '.join(missing)}")
+    return entries
+
+
 def validate_message_prompt(data: dict) -> dict:
     """Derive prompt/system_prompt from messages when prompt is unset (shared by Gemini, Pi, Codex request models)."""
     redact_runtime_fields_in_place(data)
@@ -2145,7 +2170,7 @@ def validate_message_prompt(data: dict) -> dict:
         raise ValueError("messages or prompt required")
 
     prompts = []
-    for message in msg:
+    for message in message_entries(msg):
         if message["role"] != "system":
             content = message["content"]
             if isinstance(content, dict | list):

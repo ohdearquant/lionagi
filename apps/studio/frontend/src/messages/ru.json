@@ -951,6 +951,8 @@
     "tabAria": "вкладка {label}, {position} из {total}"
   },
   "workflow": {
+    "pinnedRevision": "Процесс {name} · версия {version}",
+    "unpinnedRevision": "Процесс {name} · версия не зафиксирована",
     "editorTitle": "Редактор рабочего процесса",
     "save": "Сохранить",
     "saving": "Сохранение…",

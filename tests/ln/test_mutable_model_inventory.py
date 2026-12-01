@@ -3858,173 +3858,67 @@ def test_a_class_body_authority_binding_the_scan_cannot_read_is_refused(statemen
     ), errors
 
 
-_UNREADABLE_SHAPES = [
-    (
-        "S01",
-        "BASES = (HashableModel,)\nclass K(BASES[0]):\n    __hash__ = object.__hash__\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "S02",
-        "class Known(HashableModel):\n    model_config = ConfigDict({'frozen': True})\n",
-    ),
-    (
-        "S03",
-        "class Known(HashableModel):\n    model_config = dict([('frozen', True)])\n",
-    ),
-    (
-        "S04",
-        "class Known(HashableModel, **{'frozen': True}):\n    pass\n",
-    ),
-    (
-        "S05",
-        "FROZEN = {'unsafe_hash': True}\n@dataclass(**FROZEN)\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "S06",
-        "@dataclass(**{'unsafe_hash': True})\nclass Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "S07",
-        "class Known(HashableModel):\n    (model_config,) = ({'frozen': True},)\n",
-    ),
-    (
-        "S08",
-        "CFG = {'frozen': True}\nclass Known(HashableModel):\n    (model_config,) = (CFG,)\n",
-    ),
-    (
-        "S09",
-        "class Known(HashableModel):\n    _ = (model_config := {'frozen': True})\n",
-    ),
-    (
-        "S10",
-        "class Known(HashableModel):\n    pass\nsetattr([Known][0], '__hash__', object.__hash__)\n",
-    ),
-    (
-        "S11",
-        "class Known(HashableModel):\n    pass\n"
-        "setattr(globals()['Known'], '__hash__', object.__hash__)\n",
-    ),
-    (
-        "S12",
-        "class Known(HashableModel):\n    pass\n"
-        "type(Known).__setattr__(Known, '__hash__', object.__hash__)\n",
-    ),
-    (
-        "S13",
-        "K = type(*('K', (HashableModel,), {'__hash__': object.__hash__}))\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "S14",
-        "K = type('K', *((HashableModel,), {'__hash__': object.__hash__}))\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "S15",
-        "def add_hash(cls):\n    cls.__hash__ = object.__hash__\n    return cls\n"
-        "@add_hash\nclass Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "S16",
-        "class Plain:\n    __hash__ = object.__hash__\nPlain.__bases__ = (HashableModel,)\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "S17",
-        "class Known(HashableModel):\n    pass\ndel [Known][0].__hash__\n",
-    ),
-    (
-        "S18",
+_KNOWN_MODEL = "class Known(HashableModel):\n    pass\n"
+
+_UNREADABLE_SHAPES = {
+    "S01": "BASES = (HashableModel,)\nclass K(BASES[0]):\n    __hash__ = object.__hash__\n"
+    + _KNOWN_MODEL,
+    "S02": "class Known(HashableModel):\n    model_config = ConfigDict({'frozen': True})\n",
+    "S03": "class Known(HashableModel):\n    model_config = dict([('frozen', True)])\n",
+    "S04": "class Known(HashableModel, **{'frozen': True}):\n    pass\n",
+    "S05": "FROZEN = {'unsafe_hash': True}\n@dataclass(**FROZEN)\n" + _KNOWN_MODEL,
+    "S06": "@dataclass(**{'unsafe_hash': True})\n" + _KNOWN_MODEL,
+    "S07": "class Known(HashableModel):\n    (model_config,) = ({'frozen': True},)\n",
+    "S08": "CFG = {'frozen': True}\nclass Known(HashableModel):\n    (model_config,) = (CFG,)\n",
+    "S09": "class Known(HashableModel):\n    _ = (model_config := {'frozen': True})\n",
+    "S10": _KNOWN_MODEL + "setattr([Known][0], '__hash__', object.__hash__)\n",
+    "S11": _KNOWN_MODEL + "setattr(globals()['Known'], '__hash__', object.__hash__)\n",
+    "S12": _KNOWN_MODEL + "type(Known).__setattr__(Known, '__hash__', object.__hash__)\n",
+    "S13": "K = type(*('K', (HashableModel,), {'__hash__': object.__hash__}))\n" + _KNOWN_MODEL,
+    "S14": "K = type('K', *((HashableModel,), {'__hash__': object.__hash__}))\n" + _KNOWN_MODEL,
+    "S15": ("def add_hash(cls):\n    cls.__hash__ = object.__hash__\n    return cls\n@add_hash\n")
+    + _KNOWN_MODEL,
+    "S16": "class Plain:\n    __hash__ = object.__hash__\nPlain.__bases__ = (HashableModel,)\n"
+    + _KNOWN_MODEL,
+    "S17": _KNOWN_MODEL + "del [Known][0].__hash__\n",
+    "S18": (
         "from helpers import maker\n"
         "K = maker('K', (HashableModel,), {'__hash__': object.__hash__})\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "S19",
-        "class Meta(type):\n    pass\nclass Known(HashableModel):\n    pass\n"
-        "Known.__class__ = Meta\n",
-    ),
-    (
-        "S20",
+    )
+    + _KNOWN_MODEL,
+    "S19": "class Meta(type):\n    pass\n" + _KNOWN_MODEL + "Known.__class__ = Meta\n",
+    "S20": (
         "BASES = (HashableModel,)\nBase = BASES[0]\nclass K(Base):\n"
-        "    __hash__ = object.__hash__\nclass Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "S21",
-        "CFG = {'frozen': True}\nclass Known(HashableModel):\n    model_config = CFG.copy()\n",
-    ),
-    (
-        "S22",
+        "    __hash__ = object.__hash__\n"
+    )
+    + _KNOWN_MODEL,
+    "S21": "CFG = {'frozen': True}\nclass Known(HashableModel):\n    model_config = CFG.copy()\n",
+    "S22": (
         "def make_cfg():\n    return {}\nclass Known(HashableModel):\n"
-        "    model_config = make_cfg()\n",
+        "    model_config = make_cfg()\n"
     ),
-    (
-        "S23",
-        "class Known(HashableModel):\n    class Config:\n        (frozen,) = (True,)\n",
-    ),
-    (
-        "S24",
-        "class Known(HashableModel):\n    class Config:\n        _ = (frozen := True)\n",
-    ),
-    (
-        "S25",
-        "class Known(HashableModel):\n    *_, __hash__ = None, None, object.__hash__\n",
-    ),
-    (
-        "S26",
-        "class Known(HashableModel):\n    for __hash__ in (object.__hash__,):\n        pass\n",
-    ),
-    (
-        "S27",
-        "class Known(HashableModel):\n    for model_config in ({'frozen': True},):\n        pass\n",
-    ),
-    (
-        "S28",
-        "class Mixin: pass\nclass Known(HashableModel):\n    pass\nKnown.__bases__ += (Mixin,)\n",
-    ),
-    (
-        "S29",
+    "S23": "class Known(HashableModel):\n    class Config:\n        (frozen,) = (True,)\n",
+    "S24": "class Known(HashableModel):\n    class Config:\n        _ = (frozen := True)\n",
+    "S25": "class Known(HashableModel):\n    *_, __hash__ = None, None, object.__hash__\n",
+    "S26": "class Known(HashableModel):\n    for __hash__ in (object.__hash__,):\n        pass\n",
+    "S27": "class Known(HashableModel):\n    for model_config in ({'frozen': True},):\n        pass\n",
+    "S28": "class Mixin: pass\n" + _KNOWN_MODEL + "Known.__bases__ += (Mixin,)\n",
+    "S29": (
         "class Plain:\n    __hash__ = object.__hash__\n"
         "setattr(Plain, '__bases__', (HashableModel,))\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "S30",
-        "class Known(HashableModel):\n    pass\ndataclass(unsafe_hash=True)(Known)\n",
-    ),
-    (
-        "S31",
-        "class Known(HashableModel):\n    pass\ndataclass(cls=Known, unsafe_hash=True)\n",
-    ),
-    (
-        "S32",
-        "FROZEN = {'unsafe_hash': True}\nclass Known(HashableModel):\n    pass\n"
-        "dataclass(Known, **FROZEN)\n",
-    ),
-    (
-        "S33",
-        "class Known(HashableModel):\n    pass\ndataclass([Known][0], unsafe_hash=True)\n",
-    ),
-    (
-        "S34",
-        "class Known(HashableModel):\n    pass\ndelattr(Known, '__hash__')\n",
-    ),
-    (
-        "S35",
-        "class Known(HashableModel):\n    pass\ntype.__delattr__(Known, '__hash__')\n",
-    ),
-    (
-        "S36",
-        "ATTR = '__hash__'\nclass Known(HashableModel):\n    pass\n"
-        "type(Known).__setattr__(Known, ATTR, object.__hash__)\n",
-    ),
-    (
-        "S37",
-        "from helpers import add_hash\n@add_hash\nclass Known(HashableModel):\n    pass\n",
-    ),
-]
+    )
+    + _KNOWN_MODEL,
+    "S30": _KNOWN_MODEL + "dataclass(unsafe_hash=True)(Known)\n",
+    "S31": _KNOWN_MODEL + "dataclass(cls=Known, unsafe_hash=True)\n",
+    "S32": "FROZEN = {'unsafe_hash': True}\n" + _KNOWN_MODEL + "dataclass(Known, **FROZEN)\n",
+    "S33": _KNOWN_MODEL + "dataclass([Known][0], unsafe_hash=True)\n",
+    "S34": _KNOWN_MODEL + "delattr(Known, '__hash__')\n",
+    "S35": _KNOWN_MODEL + "type.__delattr__(Known, '__hash__')\n",
+    "S36": "ATTR = '__hash__'\n"
+    + _KNOWN_MODEL
+    + "type(Known).__setattr__(Known, ATTR, object.__hash__)\n",
+    "S37": "from helpers import add_hash\n@add_hash\n" + _KNOWN_MODEL,
+}
 # A helper module the shapes that follow a re-export need, so a re-exported name is
 # resolved after every module is scanned.
 _UNREADABLE_SHAPE_MODULES = {
@@ -4035,8 +3929,8 @@ _UNREADABLE_SHAPE_MODULES = {
 
 @pytest.mark.parametrize(
     "case",
-    _UNREADABLE_SHAPES,
-    ids=[shape[0] for shape in _UNREADABLE_SHAPES],
+    list(_UNREADABLE_SHAPES.items()),
+    ids=list(_UNREADABLE_SHAPES),
 )
 def test_a_class_shape_the_scan_cannot_read_is_reported(case):
     """Every class declaration, decorator, ``model_config`` assignment and class-writing
@@ -4056,242 +3950,135 @@ def test_a_class_shape_the_scan_cannot_read_is_reported(case):
     assert all(error.split(": ", 1)[0].count(":") == 2 for error in errors), errors
 
 
-_SCAN_REFUSAL_CASES = [
-    (
-        "C01",
-        "class Known(HashableModel):\n    pass\n"
-        "for (Known.__hash__, _) in [(object.__hash__, 0)]:\n    pass\n",
-    ),
-    (
-        "C02",
-        "class Known(HashableModel):\n    pass\n"
-        "for Known.__hash__, _ in [(object.__hash__, 0)]:\n    pass\n",
-    ),
-    (
-        "C03",
-        "from contextlib import nullcontext\nclass Known(HashableModel):\n    pass\n"
-        "with nullcontext((object.__hash__, 0)) as (Known.__hash__, _):\n    pass\n",
-    ),
-    (
-        "C04",
-        "class Known(HashableModel):\n    pass\n"
-        "_ = [None for (Known.__hash__, _) in [(object.__hash__, 0)]]\n",
-    ),
-    (
-        "C05",
-        "class Known(HashableModel):\n    pass\n"
-        "for [Known.__hash__] in [[object.__hash__]]:\n    pass\n",
-    ),
-    (
-        "C06",
-        "class Known(HashableModel):\n    pass\n"
-        "for Known.__hash__ in (object.__hash__,):\n    pass\n",
-    ),
-    (
-        "C07",
-        "class Known(HashableModel):\n    pass\nsetattr(*(Known, '__hash__', object.__hash__))\n",
-    ),
-    (
-        "C08",
-        "class Known(HashableModel):\n    pass\nsetattr(Known, '__hash__', object.__hash__)\n",
-    ),
-    (
-        "C09",
-        "CFG = {'frozen': True}\nclass Known(HashableModel):\n    model_config = CFG\n",
-    ),
-    (
-        "C10",
+_SCAN_REFUSAL_CASES = {
+    "C01": _KNOWN_MODEL + "for (Known.__hash__, _) in [(object.__hash__, 0)]:\n    pass\n",
+    "C02": _KNOWN_MODEL + "for Known.__hash__, _ in [(object.__hash__, 0)]:\n    pass\n",
+    "C03": "from contextlib import nullcontext\n"
+    + _KNOWN_MODEL
+    + "with nullcontext((object.__hash__, 0)) as (Known.__hash__, _):\n    pass\n",
+    "C04": _KNOWN_MODEL + "_ = [None for (Known.__hash__, _) in [(object.__hash__, 0)]]\n",
+    "C05": _KNOWN_MODEL + "for [Known.__hash__] in [[object.__hash__]]:\n    pass\n",
+    "C06": _KNOWN_MODEL + "for Known.__hash__ in (object.__hash__,):\n    pass\n",
+    "C07": _KNOWN_MODEL + "setattr(*(Known, '__hash__', object.__hash__))\n",
+    "C08": _KNOWN_MODEL + "setattr(Known, '__hash__', object.__hash__)\n",
+    "C09": "CFG = {'frozen': True}\nclass Known(HashableModel):\n    model_config = CFG\n",
+    "C10": (
         "BASE = {'populate_by_name': True}\nclass Known(HashableModel):\n"
-        "    model_config = BASE | {'frozen': True}\n",
+        "    model_config = BASE | {'frozen': True}\n"
     ),
-    (
-        "C11",
-        "BASE = {'frozen': True}\nclass Known(HashableModel):\n    model_config = {**BASE}\n",
-    ),
-    (
-        "C12",
-        "class Known(HashableModel):\n    model_config = {'frozen': True}\n",
-    ),
-    (
-        "C13",
+    "C11": "BASE = {'frozen': True}\nclass Known(HashableModel):\n    model_config = {**BASE}\n",
+    "C12": "class Known(HashableModel):\n    model_config = {'frozen': True}\n",
+    "C13": (
         "FROZEN = {'frozen': True}\nclass Known(HashableModel):\n"
-        "    model_config = ConfigDict(**FROZEN)\n",
+        "    model_config = ConfigDict(**FROZEN)\n"
     ),
-    (
-        "C14",
+    "C14": (
         "class Meta(type):\n    def __new__(m, n, b, d):\n"
         "        d['__hash__'] = object.__hash__\n"
         "        return super().__new__(m, n, b, d)\n"
-        "class Known(HashableModel, metaclass=Meta):\n    pass\n",
+        "class Known(HashableModel, metaclass=Meta):\n    pass\n"
     ),
-    (
-        "C15",
-        "BASES = (HashableModel,)\nK = type('K', BASES, {'__hash__': object.__hash__})\n"
-        "class Known(HashableModel):\n    pass\n",
+    "C15": "BASES = (HashableModel,)\nK = type('K', BASES, {'__hash__': object.__hash__})\n"
+    + _KNOWN_MODEL,
+    "C16": "K = type('K', (HashableModel,), {'__hash__': object.__hash__})\n" + _KNOWN_MODEL,
+    "C17": "BASES = (HashableModel,)\nclass K(*BASES):\n    __hash__ = object.__hash__\n"
+    + _KNOWN_MODEL,
+    "C18": "Sub = type(HashableModel)('Sub', (HashableModel,), {'__hash__': object.__hash__})\n"
+    + _KNOWN_MODEL,
+    "C19": _KNOWN_MODEL
+    + (
+        "flag = 1\nmatch flag:\n"
+        "    case _ if setattr(Known, '__hash__', object.__hash__):\n        pass\n"
     ),
-    (
-        "C16",
-        "K = type('K', (HashableModel,), {'__hash__': object.__hash__})\n"
-        "class Known(HashableModel):\n    pass\n",
+    "C20": _KNOWN_MODEL
+    + (
+        "try:\n    pass\n"
+        "except (setattr(Known, '__hash__', object.__hash__) or Exception):\n    pass\n"
     ),
-    (
-        "C17",
-        "BASES = (HashableModel,)\nclass K(*BASES):\n    __hash__ = object.__hash__\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "C18",
-        "Sub = type(HashableModel)('Sub', (HashableModel,), {'__hash__': object.__hash__})\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "C19",
-        "class Known(HashableModel):\n    pass\nflag = 1\nmatch flag:\n"
-        "    case _ if setattr(Known, '__hash__', object.__hash__):\n        pass\n",
-    ),
-    (
-        "C20",
-        "class Known(HashableModel):\n    pass\ntry:\n    pass\n"
-        "except (setattr(Known, '__hash__', object.__hash__) or Exception):\n    pass\n",
-    ),
-    (
-        "C21",
-        "class Known(HashableModel):\n    pass\nflag = 1\nmatch flag:\n"
-        "    case 1:\n        Known.__hash__ = object.__hash__\n",
-    ),
-    (
-        "C22",
-        "class Known(HashableModel):\n    pass\ntype Alias = int\n",
-    ),
-    (
-        "C23",
-        "class Known(HashableModel):\n    type Alias = int\n",
-    ),
-    (
-        "G01",
-        "class Known(HashableModel):\n    pass\n*_, Known.__hash__ = None, None, object.__hash__\n",
-    ),
-    (
-        "G02",
+    "C21": _KNOWN_MODEL
+    + ("flag = 1\nmatch flag:\n    case 1:\n        Known.__hash__ = object.__hash__\n"),
+    "C22": _KNOWN_MODEL + "type Alias = int\n",
+    "C23": "class Known(HashableModel):\n    type Alias = int\n",
+    "G01": _KNOWN_MODEL + "*_, Known.__hash__ = None, None, object.__hash__\n",
+    "G02": (
         "*_, Base = object, object, HashableModel\n"
-        "class Known(Base):\n    __hash__ = object.__hash__\n",
+        "class Known(Base):\n    __hash__ = object.__hash__\n"
     ),
-    (
-        "G03",
+    "G03": (
         "Base = object\nif True:\n    Base = HashableModel\n"
-        "class Known(Base):\n    __hash__ = object.__hash__\n",
+        "class Known(Base):\n    __hash__ = object.__hash__\n"
     ),
-    (
-        "G04",
-        "class Known(HashableModel):\n    pass\nclass Unrelated:\n    pass\n"
+    "G04": _KNOWN_MODEL
+    + (
+        "class Unrelated:\n    pass\n"
         "Target = Unrelated\nif True:\n    Target = Known\n"
-        "Target.__hash__ = object.__hash__\n",
+        "Target.__hash__ = object.__hash__\n"
     ),
-    (
-        "G05",
+    "G05": (
         "from dataclasses import dataclass\nfrom typing import runtime_checkable\n"
         "dec = runtime_checkable\nif True:\n    dec = dataclass\n"
-        "@dec(unsafe_hash=True)\nclass Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "G06",
+        "@dec(unsafe_hash=True)\n"
+    )
+    + _KNOWN_MODEL,
+    "G06": (
         "BASES = (HashableModel,)\nBase = object\nBase = BASES[0]\n"
-        "class Known(Base):\n    __hash__ = object.__hash__\n",
+        "class Known(Base):\n    __hash__ = object.__hash__\n"
     ),
-    (
-        "G07",
-        "from dataclasses import dataclass as dec\nfrom helpers import add_hash as dec\n"
-        "@dec\nclass Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "G08",
+    "G07": ("from dataclasses import dataclass as dec\nfrom helpers import add_hash as dec\n@dec\n")
+    + _KNOWN_MODEL,
+    "G08": (
         "make_cfg = dict\ndef make_cfg():\n    return {'frozen': True}\n"
-        "class Known(HashableModel):\n    model_config = make_cfg()\n",
+        "class Known(HashableModel):\n    model_config = make_cfg()\n"
     ),
-    (
-        "G09",
+    "G09": (
         "class BaseCfg:\n    frozen = True\n"
-        "class Known(HashableModel):\n    class Config(BaseCfg):\n        pass\n",
+        "class Known(HashableModel):\n    class Config(BaseCfg):\n        pass\n"
     ),
-    (
-        "G10",
-        "class Known(HashableModel):\n    pass\n"
+    "G10": _KNOWN_MODEL
+    + (
         "type(Known).__delattr__(Known, '__hash__')\n"
         "type(Known).__setattr__(*(Known, '__hash__', object.__hash__))\n"
-        "deleter = object.__delattr__\ndeleter(Known, '__hash__')\n",
+        "deleter = object.__delattr__\ndeleter(Known, '__hash__')\n"
     ),
-    (
-        "G11",
-        "class Known(HashableModel):\n    pass\nsetattr(Known, '__hash__', *(object.__hash__,))\n",
-    ),
-    (
-        "G12",
-        "class Known(HashableModel):\n    pass\n"
-        "setattr(Known, '__hash__', object.__hash__, frozen=True)\n",
-    ),
-    (
-        "G13",
-        "helper = None\nBase = helper\nBase = HashableModel\nclass Known(Base):\n    pass\n",
-    ),
-    (
-        "G14",
-        "class Known(HashableModel):\n    pass\n"
-        "deleter = object.__delattr__\ndeleter(Known, '__hash__')\n",
-    ),
-    (
-        "H01",
-        "class Known(HashableModel):\n    pass\n"
-        "super(type(Known), Known).__setattr__('__hash__', object.__hash__)\n",
-    ),
-    (
-        "H02",
-        "class M(type):\n    pass\nclass Known(HashableModel):\n    pass\n"
-        "super(M, M).__delattr__(Known, '__hash__')\n",
-    ),
-    (
-        "H03",
+    "G11": _KNOWN_MODEL + "setattr(Known, '__hash__', *(object.__hash__,))\n",
+    "G12": _KNOWN_MODEL + "setattr(Known, '__hash__', object.__hash__, frozen=True)\n",
+    "G13": "helper = None\nBase = helper\nBase = HashableModel\nclass Known(Base):\n    pass\n",
+    "G14": _KNOWN_MODEL + "deleter = object.__delattr__\ndeleter(Known, '__hash__')\n",
+    "H01": _KNOWN_MODEL + "super(type(Known), Known).__setattr__('__hash__', object.__hash__)\n",
+    "H02": "class M(type):\n    pass\n"
+    + _KNOWN_MODEL
+    + "super(M, M).__delattr__(Known, '__hash__')\n",
+    "H03": (
         "def make():\n    if True:\n        Base = HashableModel\n"
         "    class Added(Base):\n        __hash__ = object.__hash__\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "H04",
+    )
+    + _KNOWN_MODEL,
+    "H04": (
         "from dataclasses import dataclass\n"
         "def make():\n    if True:\n        dec = dataclass\n"
         "    @dec(unsafe_hash=True)\n    class Added(HashableModel):\n        pass\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "H05",
-        "class Known(HashableModel):\n    pass\n"
+    )
+    + _KNOWN_MODEL,
+    "H05": _KNOWN_MODEL
+    + (
         "def mutate():\n    if True:\n        Target = Known\n"
-        "    Target.__hash__ = object.__hash__\n",
+        "    Target.__hash__ = object.__hash__\n"
     ),
-    (
-        "H06",
-        "if True:\n    id = HashableModel\n"
-        "class Added(id):\n    __hash__ = object.__hash__\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "H07",
+    "H06": ("if True:\n    id = HashableModel\nclass Added(id):\n    __hash__ = object.__hash__\n")
+    + _KNOWN_MODEL,
+    "H07": (
         "def shadow(HashableModel):\n    if False:\n        HashableModel = object\n"
         "    class Local(HashableModel):\n        __hash__ = object.__hash__\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "H08",
+    )
+    + _KNOWN_MODEL,
+    "H08": (
         "from dataclasses import dataclass\nfrom helpers import add_hash as dec\n"
         "def make():\n    if False:\n        dec = dataclass\n"
         "    @dec\n    class Added(HashableModel):\n        pass\n"
-        "class Known(HashableModel):\n    pass\n",
-    ),
-    (
-        "H09",
-        "import helpers as mod\nimport dataclasses as mod\n"
-        "@mod.dataclass\nclass Known(HashableModel):\n    pass\n",
-    ),
-]
+    )
+    + _KNOWN_MODEL,
+    "H09": ("import helpers as mod\nimport dataclasses as mod\n@mod.dataclass\n") + _KNOWN_MODEL,
+}
 
 # The refusal each shape must produce on its own. The scan refuses a shape for one
 # reason; several shapes are refused by more than one rule at once, and a shape that
@@ -4339,7 +4126,7 @@ _TYPE_STATEMENT_CASES = {"C22", "C23"}
             ),
             id=case_id,
         )
-        for case_id, snippet in _SCAN_REFUSAL_CASES
+        for case_id, snippet in _SCAN_REFUSAL_CASES.items()
     ],
 )
 def test_a_shape_the_scan_cannot_read_is_refused_or_allowlisted(case_id, snippet):
