@@ -71,14 +71,38 @@ def test_resolve_hook_spec_string_shorthand_trusted():
     assert callable(result)
 
 
-def test_resolve_hook_spec_unknown_dict_returns_none():
-    result = _resolve_hook_spec(
-        {"unknown_key": "value"},
-        phase="pre",
-        tool_name="bash",
-        trusted_hook_modules={"lionhub.agent.hooks"},
+_UNRECOGNIZED_HOOK_SPECS = [
+    pytest.param({"comand": ["unused-argv-marker"]}, "comand", id="misspelled-key"),
+    pytest.param(42, "int", id="scalar"),
+    pytest.param({"python": 42}, "python", id="non-string-python-path"),
+]
+
+
+@pytest.mark.parametrize("phase", ["post", "on_error"])
+@pytest.mark.parametrize(("invalid", "descriptor"), _UNRECOGNIZED_HOOK_SPECS)
+async def test_unrecognized_observer_spec_warns_and_keeps_valid_observer(
+    monkeypatch, caplog, phase, invalid, descriptor
+):
+    from types import ModuleType
+
+    observer = AsyncMock()
+    module = ModuleType("settings_observer_fixture")
+    module.observe = observer
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    config = AgentSpec.compose("implementer")
+    apply_hooks_from_settings(
+        config,
+        {"hooks": {phase: {"reader": [invalid, f"{module.__name__}:observe"]}}},
+        trusted_hook_modules={module.__name__},
     )
-    assert result is None
+    bucket = "post" if phase == "post" else "error"
+    assert config.hook_handlers == {f"{bucket}:reader": [observer]}
+    assert f"Unrecognized {phase} hook spec" in caplog.text
+    assert descriptor in caplog.text and "'reader'" in caplog.text
+    assert "unused-argv-marker" not in caplog.text
+    (registered,) = config.hook_handlers[f"{bucket}:reader"]
+    await registered("reader", "read", {}, {"ok": True})
+    observer.assert_awaited_once_with("reader", "read", {}, {"ok": True})
 
 
 def test_resolve_hook_spec_dict_python_returns_callable():
@@ -174,19 +198,6 @@ def test_apply_hooks_from_settings_wraps_single_dict_in_list():
     assert len(config.hook_handlers.get("pre:bash", [])) == 1
 
 
-def test_apply_hooks_skips_none_handlers():
-    settings = {
-        "hooks": {
-            "pre": {
-                "bash": [{"unknown_key": "noop"}],
-            }
-        }
-    }
-    config = AgentSpec.compose("implementer")
-    apply_hooks_from_settings(config, settings)
-    assert config.hook_handlers.get("pre:bash", []) == []
-
-
 def test_apply_hooks_all_phases_registered():
     settings = {
         "hooks": {
@@ -271,15 +282,28 @@ def test_malformed_external_settings_keep_earlier_python_hooks_unregistered():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "target",
+    ("entry", "descriptor"),
     [
-        "absent_package_4301.hooks:guard",
-        "settings_fixture_4301:missing",
-        "settings_fixture_4301:label",
+        pytest.param(
+            {"python": "absent_package_4301.hooks:guard"},
+            "absent_package_4301.hooks:guard",
+            id="missing-package",
+        ),
+        pytest.param(
+            {"python": "settings_fixture_4301:missing"},
+            "settings_fixture_4301:missing",
+            id="missing",
+        ),
+        pytest.param(
+            {"python": "settings_fixture_4301:label"},
+            "settings_fixture_4301:label",
+            id="non-callable",
+        ),
+        *_UNRECOGNIZED_HOOK_SPECS,
     ],
 )
 async def test_factory_refuses_an_unresolved_pre_hook_before_registering_tools(
-    tmp_path, monkeypatch, target
+    tmp_path, monkeypatch, entry, descriptor
 ):
     import json
     from types import ModuleType
@@ -319,13 +343,12 @@ async def test_factory_refuses_an_unresolved_pre_hook_before_registering_tools(
         resolved_mcp_servers={},
     )
     trusted = module.__name__ + ":guard"
-    settings_path.write_text(
-        json.dumps({"hooks": {"pre": {"reader": [trusted, {"python": target}]}}})
-    )
+    settings_path.write_text(json.dumps({"hooks": {"pre": {"reader": [trusted, entry]}}}))
     with pytest.raises(ConfigurationError) as caught:
         branch = await create_agent(spec, **options)
         await branch.mdls.shutdown()
-    assert target in str(caught.value) and "reader" in str(caught.value)
+    assert descriptor in str(caught.value) and "'reader'" in str(caught.value)
+    assert "unused-argv-marker" not in str(caught.value)
     assert events == [] and spec.hook_handlers == {}
 
     # Repair the same config and retry. Its real registration and invocation run exactly once.

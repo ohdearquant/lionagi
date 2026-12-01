@@ -1149,6 +1149,8 @@ raises a configuration error naming the configured hook and tool. A non-callable
 attribute is an unresolved target. For `post` and `on_error`, an unresolved target
 produces a warning and only that observer is skipped. In every phase, an exception
 raised while a real hook module initializes, including a missing dependency, propagates.
+An unrecognized hook entry shape raises a configuration error for `pre` and produces a
+warning and skips the observer for `post` or `on_error`.
 
 Settings hook input has this shipped shape (`lionagi/agent/settings.py`):
 

@@ -136,25 +136,34 @@ def parse_external_hooks(external_config: dict[str, Any]) -> list[dict[str, Any]
 
 
 def _resolve_hook_spec(
-    spec: dict | str,
+    spec: Any,
     phase: str,
     tool_name: str,
     trusted_hook_modules: set[str] | frozenset[str],
 ) -> Callable | None:
     """Resolve a hook spec dict or import-path string to an async callable."""
-    if isinstance(spec, dict):
-        if "python" in spec:
-            spec = spec["python"]
-        elif "command" in spec:
-            return _make_shell_hook(spec["command"], phase, tool_name)
-        else:
-            return None
-    elif not isinstance(spec, str):
+    if isinstance(spec, dict) and "python" in spec:
+        import_path = spec["python"]
+    elif isinstance(spec, dict) and "command" in spec:
+        return _make_shell_hook(spec["command"], phase, tool_name)
+    else:
+        import_path = spec
+    if not isinstance(import_path, str):
+        shape = (
+            f"mapping with keys {list(spec)!r}" if isinstance(spec, dict) else type(spec).__name__
+        )
+        detail = (
+            f"Unrecognized {phase} hook spec ({shape}) for tool {tool_name!r}. "
+            "Expected a module:callable string or a mapping with a python path or command argv."
+        )
+        if phase == "pre":
+            raise ConfigurationError(detail)
+        logger.warning("%s Skipping observer.", detail)
         return None
-    handler = _import_hook(spec, trusted_hook_modules=trusted_hook_modules)
+    handler = _import_hook(import_path, trusted_hook_modules=trusted_hook_modules)
     if handler is None and phase == "pre":
         raise ConfigurationError(
-            f"Configured pre-tool hook {spec!r} for {tool_name!r} must resolve to a callable."
+            f"Configured pre-tool hook {import_path!r} for {tool_name!r} must resolve to a callable."
         )
     return handler
 
