@@ -382,6 +382,32 @@ describe("fetchJson unsafe-request content type", () => {
     });
   });
 
+  it("preserves JSON body bytes, methods, and escaped IDs on ordinary writes", async () => {
+    const captured = captureFetch();
+    const { createProject, updateSchedule, updateProject } = await import("./api");
+
+    await createProject({ name: "café" });
+    await updateSchedule("a/b", { enabled: false, max_runs: 0, on_fail: null });
+    await updateProject("a b", { github: undefined, description: "" });
+
+    const calls = vi.mocked(fetch).mock.calls;
+    expect(calls.map(([url]) => new URL(String(url), "http://localhost").pathname)).toEqual([
+      "/api/projects/",
+      "/api/schedules/a%2Fb",
+      "/api/projects/a%20b",
+    ]);
+    expect(captured.map(({ method, body }) => [method, body])).toEqual([
+      ["POST", '{"name":"café"}'],
+      ["PATCH", '{"enabled":false,"max_runs":0,"on_fail":null}'],
+      ["PUT", '{"description":""}'],
+    ]);
+    for (const init of captured) {
+      expect(new Headers(init.headers).get("content-type")).toBe("application/json");
+      expect(new Headers(init.headers).has("X-Studio-Decision-Token")).toBe(false);
+      expect(init.redirect).toBe("follow");
+    }
+  });
+
   it("does not add a content type to safe GET requests", async () => {
     const captured = captureFetch();
     const { getStats } = await import("./api");
@@ -389,6 +415,19 @@ describe("fetchJson unsafe-request content type", () => {
     await getStats();
 
     expect(new Headers(captured[0]?.headers).has("content-type")).toBe(false);
+  });
+
+  it("reads the pinned revision through the workflow definition endpoint", async () => {
+    const captured = captureFetch();
+    const { getWorkflowRevision } = await import("./api");
+
+    await getWorkflowRevision("a b", 2);
+
+    const [[url]] = vi.mocked(fetch).mock.calls;
+    const request = new URL(String(url), "http://localhost");
+    expect(request.pathname).toBe("/api/workflow-defs/a%20b");
+    expect(request.search).toBe("?revision=2");
+    expect(captured[0]?.method ?? "GET").toBe("GET");
   });
 });
 

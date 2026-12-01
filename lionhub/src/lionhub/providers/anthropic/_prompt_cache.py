@@ -175,14 +175,70 @@ def _reaches(mark: Point, entry: Point) -> bool:
     return mark.index >= entry.index and mark.position - entry.position < LOOKBACK
 
 
-def _legal(ttls: dict[float, str]) -> bool:
-    seen_short = False
-    for index in sorted(ttls):
-        if ttls[index] == "5m":
-            seen_short = True
-        elif seen_short:
+class _Marks:
+    """Caller and planner marks for one request, in the provider's block order."""
+
+    def __init__(self, blocks: list[Point]) -> None:
+        self.blocks = blocks
+        self.ttls = {p.index: p.mark for p in blocks if p.mark is not None}
+        self.roles = {i: ["caller"] for i in self.ttls}
+        self.degraded: list[str] = []
+        # Each content mark precedes the enclosing block's own mark.
+        self.nested = {(p.index, k): ttl for p in blocks for k, ttl in enumerate(p.nested)}
+
+    def has_slot(self) -> bool:
+        return len(self.nested) + len(self.ttls) < MAX_MARKS
+
+    def allows_ttl(self, index: int, ttl: str) -> bool:
+        order = self.nested.copy()
+        for i, lifetime in self.ttls.items():
+            order[i, len(self.blocks[i].nested)] = lifetime
+        order[index, len(self.blocks[index].nested)] = ttl
+        seen_short = False
+        for key in sorted(order):
+            if order[key] == "5m":
+                seen_short = True
+            elif seen_short:
+                return False
+        return True
+
+    def add(self, index: int, ttl: str, role: str) -> bool:
+        if index in self.ttls:
+            self.roles[index].append(role)
+            return True
+        if not self.has_slot():
             return False
-    return True
+        if not self.allows_ttl(index, ttl):
+            self.degraded.append(f"ttl_order:{role}")
+            return False
+        self.ttls[index] = ttl
+        self.roles[index] = [role]
+        return True
+
+    def reached(self, index: int) -> bool:
+        return any(_reaches(self.blocks[i], self.blocks[index]) for i in self.ttls)
+
+    def read(self, target: int, ttl: str, serving: list[tuple[Point, str]]) -> bool:
+        """Return whether TTL order refused the read of an established entry."""
+        if self.reached(target):
+            return False
+        for point, role in serving:
+            if _reaches(point, self.blocks[target]):
+                if self.add(point.index, "5m", role):
+                    self.roles[point.index].append("read")
+                    return False
+                return self.has_slot()
+        return not self.add(target, ttl, "read") and self.has_slot()
+
+    def stable(self, index: int) -> None:
+        if "caller" in self.roles.get(index, ()):
+            if self.allows_ttl(index, "1h"):
+                self.ttls[index] = "1h"
+            elif self.ttls[index] == "5m":
+                self.degraded.append("ttl_order:stable")
+            self.roles[index].append("stable")
+        else:
+            self.add(index, "1h", "stable")
 
 
 def _server_tools(payload: dict) -> bool:
@@ -274,16 +330,7 @@ def place(payload: dict, call: ledger_mod.PromptCacheCall | None) -> dict:
     routes = ledger_mod.placement_routes()
 
     blocks, caller_count = points(payload)
-    ttls: dict[int, str] = {p.index: p.mark for p in blocks if p.mark is not None}
-    roles: dict[int, list[str]] = {index: ["caller"] for index in ttls}
-    # The caller's marks inside a block's content are read before the block's own mark, so for
-    # the order of lifetimes they sit between that block and the one before it.
-    nested = {
-        p.index - 1 + (k + 1) / (len(p.nested) + 1): ttl
-        for p in blocks
-        for k, ttl in enumerate(p.nested)
-    }
-    degraded: list[str] = []
+    marks = _Marks(blocks)
 
     live = {
         p.index: rows[p.cert]
@@ -293,26 +340,6 @@ def place(payload: dict, call: ledger_mod.PromptCacheCall | None) -> dict:
     established = [i for i, row in live.items() if ledger_mod.established(row, routes)]
     unknown = [i for i in live if i not in established]
     partly = [i for i in unknown if any(ledger_mod.established(live[i], {r}) for r in routes)]
-
-    def free() -> bool:
-        return caller_count + sum(1 for i in ttls if "caller" not in roles[i]) < MAX_MARKS
-
-    def add(index: int, ttl: str, role: str) -> bool:
-        if index in ttls:
-            roles[index].append(role)
-            return True
-        if not free():
-            return False
-        trial = {**nested, **ttls, index: ttl}
-        if not _legal(trial):
-            degraded.append(f"ttl_order:{role}")
-            return False
-        ttls[index] = ttl
-        roles[index] = [role]
-        return True
-
-    def reached(index: int) -> bool:
-        return any(_reaches(blocks[m], blocks[index]) for m in ttls)
 
     last_message = len(payload.get("messages") or ()) - 1
     tail = next(
@@ -331,70 +358,46 @@ def place(payload: dict, call: ledger_mod.PromptCacheCall | None) -> dict:
     tail_skip = call.tail_skip if call is not None and continuing else None
     turn_mark = continuing and tail is not None and tail_skip is None
     # Anchors the compiler names, as (message, block) places in the sent messages.
-    anchor_points = [
-        point
-        for anchor in (anchors if continuing else ())
-        if (
-            point := next(
-                (
-                    p
-                    for p in blocks
-                    if p.tier == "messages" and p.markable and (p.message, p.slot) == anchor
-                ),
-                None,
-            )
-        )
-        is not None
-    ]
+    anchor_points = []
+    for anchor in anchors if continuing else ():
+        for point in blocks:
+            if (
+                point.tier == "messages"
+                and point.markable
+                and (point.message, point.slot) == anchor
+            ):
+                anchor_points.append(point)
+                break
 
     # 1. Read the deepest entry held on every route.
     target = max(established) if established and conversation else None
-    slot_free = caller_count < MAX_MARKS
     order_refused = False
-    if target is not None and not reached(target):
-        # A mark this request places anyway serves as the read when it reaches the entry.
+    if target is not None:
         serving = [(tail, "tail")] if turn_mark else []
-        serving += [(point, "anchor") for point in anchor_points]
-        server = next(
-            ((point, role) for point, role in serving if _reaches(point, blocks[target])), None
-        )
-        if server is not None:
-            point, role = server
-            if add(point.index, "5m", role):
-                roles[point.index].append("read")
-            else:
-                order_refused = free()
-        elif not add(target, live[target].get("ttl") or "5m", "read"):
-            order_refused = free()
-
+        serving.extend((point, "anchor") for point in anchor_points)
+        order_refused = marks.read(target, live[target].get("ttl") or "5m", serving)
     # 2. The end of the turn, when more of the conversation follows and no fold comes first.
     if turn_mark:
-        add(tail.index, "5m", "tail")
+        marks.add(tail.index, "5m", "tail")
     # 3. One hour on the end of the tools and system blocks.
     if stable is not None:
-        if stable.index in ttls and "caller" in roles[stable.index]:
-            # A caller's mark here is raised to one hour when every earlier mark is one hour,
-            # the marks inside earlier blocks' content and its own included.
-            if _legal({**nested, **ttls, stable.index: "1h"}):
-                ttls[stable.index] = "1h"
-            elif ttls[stable.index] == "5m":
-                degraded.append("ttl_order:stable")
-            roles[stable.index].append("stable")
-        else:
-            add(stable.index, "1h", "stable")
+        marks.stable(stable.index)
     # 4. Probe deeper entries whose evidence is unknown, deepest first.
     if conversation:
         floor = target if target is not None else -1
         for index in sorted((i for i in unknown if i > floor), reverse=True):
-            if reached(index):
+            if marks.reached(index):
                 continue
-            if not add(index, live[index].get("ttl") or "5m", "probe") and not free():
-                degraded.append("probe_slots")
+            if (
+                not marks.add(index, live[index].get("ttl") or "5m", "probe")
+                and not marks.has_slot()
+            ):
+                marks.degraded.append("probe_slots")
                 break
     # 5. The anchors, when more of the conversation follows. Each takes a mark of its own: a
     # later mark that reaches it reads an entry there but never writes or refreshes one.
     for point in anchor_points:
-        add(point.index, "5m", "anchor")
+        marks.add(point.index, "5m", "anchor")
 
     # The guarantee is judged on the marks as they will be sent.
     g1: Any
@@ -402,26 +405,26 @@ def place(payload: dict, call: ledger_mod.PromptCacheCall | None) -> dict:
         g1 = {"excluded": "route_unselected" if partly else "no_established_candidate"}
     elif evicted_until and evicted_until > now:
         g1 = {"excluded": "ledger_evicted"}
-    elif not slot_free and not reached(target):
+    elif caller_count >= MAX_MARKS and not marks.reached(target):
         g1 = {"excluded": "caller_marks"}
     elif order_refused:
         g1 = {"excluded": "ttl_order"}
     elif live[target].get("length") is None:
         g1 = {"excluded": "length_unknown"}
     else:
-        g1 = "met" if reached(target) else "defect"
+        g1 = "met" if marks.reached(target) else "defect"
 
-    _write(payload, blocks, ttls, roles)
-    marks = [
+    _write(payload, blocks, marks.ttls, marks.roles)
+    placed = [
         {
             "index": i,
             "position": blocks[i].position,
             "tier": blocks[i].tier,
             "cert": blocks[i].cert,
-            "ttl": ttls[i],
-            "roles": roles[i],
+            "ttl": marks.ttls[i],
+            "roles": marks.roles[i],
         }
-        for i in sorted(ttls)
+        for i in sorted(marks.ttls)
     ]
     landing = [
         {
@@ -431,18 +434,18 @@ def place(payload: dict, call: ledger_mod.PromptCacheCall | None) -> dict:
             "established_on": sorted(r for r in routes if ledger_mod.established(live[i], {r})),
         }
         for i in sorted(live)
-        if reached(i)
+        if marks.reached(i)
     ]
     record: dict[str, Any] = {
         "cert_version": CERT_VERSION,
         "intent": intent,
         "routes": sorted(routes),
         "blocks": len(blocks),
-        "marks": marks,
+        "marks": placed,
         "landing": landing,
         "candidates": {"established": len(established), "unknown": len(unknown)},
         "g1": g1,
-        "degraded": degraded,
+        "degraded": marks.degraded,
         "server_tools": _server_tools(payload),
     }
     if tail_skip is not None:

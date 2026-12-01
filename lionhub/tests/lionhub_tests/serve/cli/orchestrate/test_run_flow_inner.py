@@ -478,6 +478,16 @@ async def test_run_flow_inner_records_effective_spawn_capacity(
     assert checkpoint["max_spawn"] == 0
     assert env._finalize_extras["reactive"] is True
     assert env._finalize_extras["max_spawn"] == 0
+    # The same dependency has a position in the checkpoint and an ordinal in terminal metadata.
+    assert [(leg["agent_id"], leg["dep_indices"]) for leg in checkpoint["plan"]] == [
+        ("researcher", []),
+        ("implementer", [0]),
+    ]
+    operations = fake_runtime.call_args.kwargs["extras"]["operations"]
+    assert [(op["id"], op["depends_on"]) for op in operations] == [
+        ("researcher", []),
+        ("implementer", ["1"]),
+    ]
 
 
 @pytest.mark.asyncio

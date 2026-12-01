@@ -35,16 +35,10 @@ from lionhub.serve.cli.monitor import (
 )
 from lionhub.serve.cli.status import EXIT_RUNNING, EXIT_UNKNOWN
 from lionhub.state.db import SCHEDULE_RUN_TERMINAL_STATUSES, StateDB
+from tests._state_path_fixtures import temp_db_path as temp_db_path
+from tests._state_seed import seed_progression_session
 
 # Fixtures
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Per-test temp DB; patch DEFAULT_DB_PATH so StateDB() opens it."""
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
 
 
 @pytest.fixture
@@ -2256,14 +2250,12 @@ async def test_effective_session_status_reconcile_populates_duration_ms(
             }
         )
         engine_prog = str(uuid.uuid4())
-        await db.create_progression(engine_prog)
-        await db.create_session(
-            {
-                "id": "engine-recon-1",
-                "progression_id": engine_prog,
-                "status": "completed",
-                "started_at": profile_started_at,
-            }
+        await seed_progression_session(
+            db,
+            id="engine-recon-1",
+            progression_id=engine_prog,
+            status="completed",
+            started_at=profile_started_at,
         )
         await _set_fields(db, "sessions", profile_id, current_phase="executing")
 

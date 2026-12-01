@@ -11,7 +11,8 @@ import os
 import shutil
 import stat
 import tempfile
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from copy import deepcopy
 from pathlib import Path
 from textwrap import shorten
 from typing import Any, Literal
@@ -34,19 +35,17 @@ from lionagi.service.types.cli_session import CLISession
 from lionagi.service.types.stream_chunk import StreamChunk
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
+from lionhub.providers._cli_runtime_fields import ChildEnvironment, SecretFillSkip, SpawnCallback
 from lionhub.providers._cli_subprocess import (
-    Redacted,
-    SpawnedProcess,
+    _cli_field_options,
     _name_reads_as_credential,
     _resolve_cli_path,
     build_declarative_cli_args,
     claude_code_auth_env,
     declarative_cli_flags,
     discover_cli,
-    env_as_the_spawn_encodes_it,
     ndjson_from_cli,
     print_readable,
-    raise_if_env_is_not_a_string_map,
     redact_runtime_fields_in_place,
     refuse_oversized_command,
     refuse_text_strict_utf8_cannot_encode,
@@ -197,253 +196,116 @@ class ClaudeCodeRequest(BaseModel):
 
     # ── session management (order 10–19) ──────────────────────────
     continue_conversation: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--continue", 10, "bool"),
+        default=False, **_cli_field_options("--continue", 10, "bool")
     )
-    resume: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--resume", 11),
-    )
-    session_id: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--session-id", 12),
-    )
-    name: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--name", 13),
-    )
-    fork_session: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--fork-session", 14, "bool"),
-    )
+    resume: str | None = Field(default=None, **_cli_field_options("--resume", 11))
+    session_id: str | None = Field(default=None, **_cli_field_options("--session-id", 12))
+    name: str | None = Field(default=None, **_cli_field_options("--name", 13))
+    fork_session: bool = Field(default=False, **_cli_field_options("--fork-session", 14, "bool"))
 
     # ── model & runtime (order 20–29) ─────────────────────────────
     # Bare "sonnet" is pinned to Sonnet 5.5 — see _pin_sonnet_alias.
     model: Literal["sonnet", "opus", "haiku"] | str | None = Field(
-        default="claude-sonnet-5-5",
-        json_schema_extra=_cli("--model", 20),
+        default="claude-sonnet-5-5", **_cli_field_options("--model", 20)
     )
-    effort: ClaudeEffort | None = Field(
-        default=None,
-        json_schema_extra=_cli("--effort", 21),
-    )
-    fallback_model: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--fallback-model", 22),
-    )
+    effort: ClaudeEffort | None = Field(default=None, **_cli_field_options("--effort", 21))
+    fallback_model: str | None = Field(default=None, **_cli_field_options("--fallback-model", 22))
     # max_turns is special-cased (+1 offset) — no _cli metadata
     max_turns: int | None = None
-    max_budget_usd: float | None = Field(
-        default=None,
-        json_schema_extra=_cli("--max-budget-usd", 24),
-    )
+    max_budget_usd: float | None = Field(default=None, **_cli_field_options("--max-budget-usd", 24))
 
     # ── system prompt (order 30–39) ───────────────────────────────
-    system_prompt: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--system-prompt", 30),
-    )
+    system_prompt: str | None = Field(default=None, **_cli_field_options("--system-prompt", 30))
     system_prompt_file: str | Path | None = Field(
-        default=None,
-        json_schema_extra=_cli("--system-prompt-file", 31),
+        default=None, **_cli_field_options("--system-prompt-file", 31)
     )
     append_system_prompt: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--append-system-prompt", 32),
+        default=None, **_cli_field_options("--append-system-prompt", 32)
     )
     append_system_prompt_file: str | Path | None = Field(
-        default=None,
-        json_schema_extra=_cli("--append-system-prompt-file", 33),
+        default=None, **_cli_field_options("--append-system-prompt-file", 33)
     )
 
     # ── permissions (order 40–49) ─────────────────────────────────
     # permission_mode is special-cased — no _cli metadata
     permission_mode: ClaudePermissionMode | None = None
     allow_dangerously_skip_permissions: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--allow-dangerously-skip-permissions", 40, "bool"),
+        default=False, **_cli_field_options("--allow-dangerously-skip-permissions", 40, "bool")
     )
     allowed_tools: list[str] | None = Field(
-        default=None,
-        json_schema_extra=_cli("--allowedTools", 42, "list_args"),
+        default=None, **_cli_field_options("--allowedTools", 42, "list_args")
     )
     disallowed_tools: list[str] | None = Field(
-        default=None,
-        json_schema_extra=_cli("--disallowedTools", 43, "list_args"),
+        default=None, **_cli_field_options("--disallowedTools", 43, "list_args")
     )
-    tools: str | None = Field(
+    tools: list[str] | str | None = Field(
         default=None,
-        description="Restrict available tools (comma-separated or 'default')",
-        json_schema_extra=_cli("--tools", 44),
+        description="Restrict available tools with a list, a comma-separated string, or 'default'",
+        json_schema_extra={**_cli("--tools", 44), "cli_list_separator": ","},
     )
     permission_prompt_tool_name: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--permission-prompt-tool", 45),
+        default=None, **_cli_field_options("--permission-prompt-tool", 45)
     )
 
     # ── MCP (order 50–59) ─────────────────────────────────────────
-    mcp_config: str | Path | None = Field(
-        default=None,
-        json_schema_extra=_cli("--mcp-config", 50),
-    )
+    mcp_config: str | Path | None = Field(default=None, **_cli_field_options("--mcp-config", 50))
     strict_mcp_config: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--strict-mcp-config", 51, "bool"),
+        default=False, **_cli_field_options("--strict-mcp-config", 51, "bool")
     )
     # Legacy: if set and mcp_config is absent, serialised to --mcp-config JSON.
     # None-vs-{} is a deliberate invariant — see docs/internals/runtime.md.
     mcp_servers: dict[str, Any] | None = Field(default=None, exclude=True)
 
     # ── agents (order 60–69) ──────────────────────────────────────
-    agent: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--agent", 60),
-    )
+    agent: str | None = Field(default=None, **_cli_field_options("--agent", 60))
     agents: dict[str, Any] | None = Field(
-        default=None,
-        json_schema_extra=_cli("--agents", 61, "json_value"),
+        default=None, **_cli_field_options("--agents", 61, "json_value")
     )
 
     # ── workspace (order 70–79) ───────────────────────────────────
     repo: Path = Field(default_factory=Path.cwd, exclude=True)
     ws: str | None = Field(default=None, exclude=True)
     add_dir: list[str] | None = Field(
-        default=None,
-        json_schema_extra=_cli("--add-dir", 70, "list_args"),
+        default=None, **_cli_field_options("--add-dir", 70, "list_args")
     )
     # worktree is special-cased (bool vs str) — no _cli metadata
     worktree: str | bool | None = Field(default=None, exclude=True)
 
     # ── process (runtime-only, never rendered as CLI args) ─────────
-    # Runtime-only, and kept out of the generated JSON schema as well as out
-    # of serialization: this model's schema describes the request payload, and
-    # a callable has no JSON schema at all — asking for one raises.
-    env: SkipJsonSchema[dict[str, str] | None] = Field(
-        default=None,
-        exclude=True,
-        repr=False,
-        description=(
-            "Complete environment for the CLI process. None inherits this "
-            "process's environment; a mapping REPLACES it wholesale, so a "
-            "caller setting one variable supplies the rest itself."
-        ),
-    )
-    on_spawn: SkipJsonSchema[Callable[[SpawnedProcess], None | Awaitable[None]] | None] = Field(
-        default=None,
-        exclude=True,
-        repr=False,
-        description=(
-            "Called once with a SpawnedProcess as soon as the CLI process "
-            "exists, for a caller that must record the identity of a process "
-            "it did not spawn itself. May be a coroutine function."
-        ),
-    )
-    secret_fill_skip: SkipJsonSchema[frozenset[str]] = Field(
-        default=frozenset(),
-        exclude=True,
-        repr=False,
-        description=(
-            "Environment variable names the configured secret lookup must not "
-            "fill into this CLI process, in addition to the routed account key "
-            "names. Names only, never values. Empty leaves the lookup's fill "
-            "exactly as it is."
-        ),
-    )
-
-    @field_validator("env", mode="before")
-    @classmethod
-    def _env_is_a_string_map(cls, value):
-        """Reject a malformed environment without printing anything from it.
-
-        TypeError is the escape from a pydantic ValidationError, which quotes
-        the whole rejected input — and a child environment routinely holds
-        credentials. Unwrapped here (from the ``Redacted`` a model-level
-        validator applied) since this is the code that needs to look at it;
-        see docs/internals/providers.md#cli-subprocess-lifecycle.
-        """
-        if isinstance(value, Redacted):
-            value = value.reveal()
-        if value is None:
-            return value
-        if not isinstance(value, Mapping):
-            # Not "leave it for pydantic": pydantic quotes the rejected value,
-            # and for a wrongly shaped env the value IS the credential.
-            raise TypeError(
-                f"env must be a mapping of strings to strings, got {type(value).__name__}"
-            )
-        # Checked and reduced on the plain copy that is returned: a mapping whose iteration
-        # and storage disagree would otherwise pass the check with one set of keys and hand
-        # pydantic another, and a ``str`` subclass left in place is rejected by pydantic —
-        # which runs strict UTF-8 on a subclass and quotes it, a credential among others, into
-        # the validation error. The copy is read exactly as the spawn encodes it, so the text
-        # returned here is the text the child receives.
-        value = dict(value)
-        raise_if_env_is_not_a_string_map(value)
-        return env_as_the_spawn_encodes_it(value)
-
-    @field_validator("on_spawn", mode="before")
-    @classmethod
-    def _unwrap_on_spawn(cls, value):
-        """Undo the ``Redacted`` wrapping a model-level validator applied.
-
-        A bound callback carries its receiver into its own ``repr``, so a
-        supervisor holding a credential would print it from an unrelated
-        field's error if left wrapped past this point.
-        """
-        if isinstance(value, Redacted):
-            value = value.reveal()
-        if value is None or callable(value):
-            return value
-        # Rejected HERE rather than handed back for pydantic to reject, because
-        # unwrapping is what re-exposes the value: pydantic renders a failing
-        # field's input, and an object with a credential-bearing __repr__ is
-        # exactly the shape this carrier exists to keep out of an error. A
-        # TypeError names the type and never the object.
-        raise TypeError(f"on_spawn must be callable, got {type(value).__name__}")
+    env: ChildEnvironment = None
+    on_spawn: SpawnCallback = None
+    secret_fill_skip: SecretFillSkip = frozenset()
 
     # ── features (order 80–89) ────────────────────────────────────
     chrome: bool | None = Field(
-        default=None,
-        json_schema_extra=_cli("--chrome", 80, "bool_pair", neg_flag="--no-chrome"),
+        default=None, **_cli_field_options("--chrome", 80, "bool_pair", neg_flag="--no-chrome")
     )
     disable_slash_commands: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--disable-slash-commands", 81, "bool"),
+        default=False, **_cli_field_options("--disable-slash-commands", 81, "bool")
     )
     no_session_persistence: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--no-session-persistence", 82, "bool"),
+        default=False, **_cli_field_options("--no-session-persistence", 82, "bool")
     )
 
     # ── output (order 90–99) ──────────────────────────────────────
     output_format: ClaudeOutputFormat = Field(default="stream-json", exclude=True)
     input_format: ClaudeInputFormat | None = Field(
-        default=None,
-        json_schema_extra=_cli("--input-format", 91),
+        default=None, **_cli_field_options("--input-format", 91)
     )
     # Named json_schema_output to avoid shadowing Pydantic's json_schema
     json_schema_output: dict[str, Any] | str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--json-schema", 92, "json_value"),
+        default=None, **_cli_field_options("--json-schema", 92, "json_value")
     )
     include_partial_messages: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--include-partial-messages", 93, "bool"),
+        default=False, **_cli_field_options("--include-partial-messages", 93, "bool")
     )
 
     # ── settings & debug (order 100–109) ──────────────────────────
-    settings: str | Path | None = Field(
-        default=None,
-        json_schema_extra=_cli("--settings", 100),
-    )
+    settings: str | Path | None = Field(default=None, **_cli_field_options("--settings", 100))
     setting_sources: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--setting-sources", 101),
+        default=None, **_cli_field_options("--setting-sources", 101)
     )
-    betas: list[str] | None = Field(
-        default=None,
-        json_schema_extra=_cli("--betas", 102, "list_args"),
-    )
+    betas: list[str] | None = Field(default=None, **_cli_field_options("--betas", 102, "list_args"))
     # debug is special-cased (bool vs str) — no _cli metadata
     debug: str | bool | None = Field(default=None, exclude=True)
 
@@ -451,7 +313,9 @@ class ClaudeCodeRequest(BaseModel):
     auto_finish: bool = Field(
         default=False,
         exclude=True,
-        description="Automatically finish the conversation after the first response",
+        description=(
+            "Resume the same saved session once for a final answer after an empty successful result"
+        ),
     )
     verbose_output: bool = Field(default=False, exclude=True)
     cli_display_theme: Literal["light", "dark"] = Field(default="light", exclude=True)
@@ -566,6 +430,9 @@ class ClaudeCodeRequest(BaseModel):
         # First, before anything here can raise: this validator holds the whole
         # raw input, and pydantic quotes a failing validator's input verbatim.
         redact_runtime_fields_in_place(data)
+        if not isinstance(data, Mapping):
+            # Pydantic reports input that is not a mapping as a model_type error.
+            return data
         if "prompt" in data and data["prompt"]:
             return data
 
@@ -907,6 +774,12 @@ class ClaudeCodeRequest(BaseModel):
 
 
 ClaudeSession = CLISession
+
+
+class _BufferedClaudeSession(CLISession):
+    # Only a text result can opt into another turn. The public session normalizes
+    # missing and non-text values to the same empty string.
+    explicit_empty_result = False
 
 
 # --------------------------------------------------------------------------- NDJSON stream
@@ -1342,6 +1215,17 @@ async def stream_claude_code_cli(  # noqa: C901
                 saw_result = True
                 result = obj.get("result")
                 session.result = result.strip() if isinstance(result, str) else ""
+                if (
+                    isinstance(result_session_id := obj.get("session_id"), str)
+                    and result_session_id
+                ):
+                    session.session_id = result_session_id
+                if isinstance(session, _BufferedClaudeSession):
+                    session.explicit_empty_result = (
+                        isinstance(result, str)
+                        and not session.result
+                        and obj.get("subtype", "success") == "success"
+                    )
                 session.usage = obj.get("usage", {})
                 # modelUsage is whole-agent-tree (includes Task-tool subagent
                 # spawns); the flat `usage` above is top-level-loop-only.
@@ -1485,50 +1369,36 @@ class ClaudeCodeCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
         headers: dict,  # type: ignore[unused-argument]
         **kwargs,
     ):
-        responses = []
         request: ClaudeCodeRequest = payload["request"]
-        session: CLISession = CLISession()
-        system_meta: dict | None = None
-        _cancelled = False
+        session = _BufferedClaudeSession()
         handlers = self._runtime_handlers(kwargs)
 
-        try:
+        for leg in range(2):
             async with contextlib.aclosing(
                 stream_claude_code_cli(request, session, **handlers)
             ) as gen:
-                async for chunk in gen:
-                    if isinstance(chunk, StreamChunk) and chunk.type == "system":
-                        system_meta = chunk.metadata
-                    responses.append(chunk)
-        except BaseException:
-            _cancelled = True
-            raise
-
-        if (
-            not _cancelled
-            and request.auto_finish
-            and responses
-            and not isinstance(responses[-1], CLISession)
-        ):
-            # Deep copy, then put env/on_spawn back BY IDENTITY: a deep-copied
-            # bound method rebinds to a copied receiver, so the continuation's
-            # supervisor callback would otherwise silently stop being the
-            # original one that holds the durable process accounting.
-            req2 = request.model_copy(deep=True)
-            for _runtime_field in ("env", "on_spawn", "secret_fill_skip"):
-                object.__setattr__(req2, _runtime_field, getattr(request, _runtime_field))
-            req2.prompt = "Please provide a the final result message only"
-            req2.max_turns = 1
-            req2.continue_conversation = True
-            if system_meta:
-                req2.resume = system_meta.get("session_id")
-
-            async with contextlib.aclosing(stream_claude_code_cli(req2, session)) as gen2:
-                async for chunk in gen2:
-                    responses.append(chunk)
-                    if isinstance(chunk, CLISession):
-                        break
-        cc_log.info(f"Session {session.session_id} finished with {len(responses)} chunks")
+                async for _ in gen:
+                    pass  # The parser accumulates each leg in the shared session.
+            if (
+                leg
+                or not request.auto_finish
+                or request.no_session_persistence
+                or session.is_error
+                or not session.explicit_empty_result
+                or not session.session_id
+            ):
+                break
+            # Preserve the caller's live runtime state, including the bound supervisor
+            # callback and its receiver, while copying the rest of the request.
+            runtime_state = (getattr(request, name) for name in self._runtime_state_fields)
+            request = deepcopy(request, {id(value): value for value in runtime_state})
+            request.prompt = "Please provide the final result message only"
+            request.max_turns = 1
+            request.resume = session.session_id
+            request.session_id = None
+            request.continue_conversation = False
+            request.fork_session = False
+        cc_log.info(f"Session {session.session_id} finished with {len(session.chunks)} chunks")
         if session.is_error:
             # Classified on the result event's own text: the assistant text joined
             # below can name a different failure than the one that ended the run.

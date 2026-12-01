@@ -1,5 +1,5 @@
 {
-  "count": 152,
+  "count": 158,
   "routes": [
     {
       "ordinal": 0,
@@ -152,16 +152,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -200,16 +191,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -248,16 +230,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -283,26 +256,7 @@
       "response_class": {
         "default_placeholder": "starlette.responses.JSONResponse"
       },
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {}
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
+      "responses": "@fixture/untyped-success-or-validation-error",
       "status_code": null,
       "tags": [
         "sessions"
@@ -338,16 +292,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -386,16 +331,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -434,16 +370,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -520,16 +447,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -568,16 +486,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -616,16 +525,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -702,16 +602,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -750,16 +641,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": 201,
       "tags": [
@@ -798,16 +680,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -846,16 +719,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -894,16 +758,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -942,16 +797,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -990,16 +836,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1038,16 +875,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1086,16 +914,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1135,16 +954,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1186,16 +996,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1234,16 +1035,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": 201,
       "tags": [
@@ -1282,16 +1074,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1330,16 +1113,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1378,16 +1152,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1464,16 +1229,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1512,16 +1268,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1560,16 +1307,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": 202,
       "tags": [
@@ -1608,16 +1346,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": 202,
       "tags": [
@@ -1656,16 +1385,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1704,16 +1424,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": 202,
       "tags": [
@@ -1752,16 +1463,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1800,16 +1502,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1886,16 +1579,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1934,16 +1618,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -1982,16 +1657,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2030,16 +1696,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2078,16 +1735,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2126,16 +1774,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2174,16 +1813,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2222,16 +1852,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2270,16 +1891,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2318,16 +1930,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2366,16 +1969,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2452,16 +2046,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2500,16 +2085,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2548,16 +2124,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2596,16 +2163,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2644,16 +2202,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2692,16 +2241,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2778,16 +2318,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2826,16 +2357,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -2961,7 +2483,6 @@
       },
       "status_code": null,
       "tags": [
-        "shows",
         "shows"
       ],
       "summary": null,
@@ -2997,16 +2518,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3032,26 +2544,7 @@
       "response_class": {
         "default_placeholder": "starlette.responses.JSONResponse"
       },
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {}
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
+      "responses": "@fixture/untyped-success-or-validation-error",
       "status_code": null,
       "tags": [
         "shows"
@@ -3127,16 +2620,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3175,16 +2659,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3261,16 +2736,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3309,16 +2775,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3357,16 +2814,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3443,16 +2891,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3491,16 +2930,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": 201,
       "tags": [
@@ -3539,16 +2969,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3587,16 +3008,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3635,16 +3047,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3683,16 +3086,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3731,16 +3125,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3779,16 +3164,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3827,16 +3203,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3875,16 +3242,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3923,16 +3281,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -3971,16 +3320,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -4019,16 +3359,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -4067,16 +3398,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -4153,16 +3475,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -4201,16 +3514,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": 201,
       "tags": [
@@ -4249,16 +3553,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -4297,16 +3592,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -4345,16 +3631,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -4469,16 +3746,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [],
@@ -4556,16 +3824,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -4604,16 +3863,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": 201,
       "tags": [
@@ -4652,16 +3902,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -4700,23 +3941,14 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
         "workflow-defs"
       ],
       "summary": null,
-      "description": null,
+      "description": "Save a definition and return its head revision.\n\nA changed graph appends a revision that records ``message``. A name or\ndescription edit, or a resent graph with the same content, keeps the current\nrevision and ignores ``message``.",
       "include_in_schema": true,
       "handler_identity": {
         "module": "lionagi_studio.services.workflow_defs",
@@ -4748,16 +3980,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -4796,16 +4019,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": 202,
       "tags": [
@@ -4844,16 +4058,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -4892,16 +4097,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -4940,16 +4136,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -4988,16 +4175,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -5036,16 +4214,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -5084,16 +4253,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": 201,
       "tags": [
@@ -5132,16 +4292,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -5180,16 +4331,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -5228,16 +4370,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": 202,
       "tags": [
@@ -5314,16 +4447,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -5362,16 +4486,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": 202,
       "tags": [
@@ -5397,26 +4512,7 @@
       "response_class": {
         "default_placeholder": "starlette.responses.JSONResponse"
       },
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {}
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
+      "responses": "@fixture/untyped-success-or-validation-error",
       "status_code": null,
       "tags": [
         "operator"
@@ -5454,16 +4550,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -5502,16 +4589,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -5550,16 +4628,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -5636,16 +4705,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -5684,16 +4744,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -5770,16 +4821,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -5818,16 +4860,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -5904,16 +4937,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -5952,16 +4976,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6000,16 +5015,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6048,16 +5054,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6096,16 +5093,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6182,16 +5170,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6230,16 +5209,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6278,16 +5248,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6328,16 +5289,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6376,16 +5328,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6426,16 +5369,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6474,16 +5408,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [],
@@ -6520,16 +5445,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [],
@@ -6566,16 +5482,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [],
@@ -6686,16 +5593,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6734,16 +5632,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6782,16 +5671,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6830,16 +5710,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [],
@@ -6914,16 +5785,7 @@
             }
           }
         },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
+        "422": "@fixture/validation-error-response"
       },
       "status_code": null,
       "tags": [
@@ -6935,6 +5797,212 @@
       "handler_identity": {
         "module": "lionhub.serve.daemon.services.launches",
         "qualname": "launch_result"
+      }
+    },
+    {
+      "ordinal": 152,
+      "path": "/api/dispatch/",
+      "methods": [
+        "GET"
+      ],
+      "name": "list_dispatches",
+      "response_model": "lionhub.serve.daemon.services.dispatch.DispatchList",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": "@fixture/dispatch-list-responses",
+      "status_code": null,
+      "tags": [
+        "dispatch"
+      ],
+      "summary": null,
+      "description": "List durable dispatch rows only. The reason filter matches the newest recorded transition.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionhub.serve.daemon.services.dispatch",
+        "qualname": "list_dispatches"
+      }
+    },
+    {
+      "ordinal": 153,
+      "path": "/api/dispatch/{id}",
+      "methods": [
+        "GET"
+      ],
+      "name": "get_dispatch",
+      "response_model": "lionhub.serve.daemon.services.dispatch.DispatchDetail",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": "@fixture/dispatch-detail-responses",
+      "status_code": null,
+      "tags": [
+        "dispatch"
+      ],
+      "summary": null,
+      "description": "Read one durable dispatch row and its full transition history, newest first.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionhub.serve.daemon.services.dispatch",
+        "qualname": "get_dispatch"
+      }
+    },
+    {
+      "ordinal": 154,
+      "path": "/api/operator/conversations/{conversation_id}/attachments",
+      "methods": [
+        "POST"
+      ],
+      "name": "upload_operator_attachment",
+      "response_model": "lionagi_studio.operator.types.OperatorAttachment",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "201": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorAttachment"
+              }
+            }
+          }
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": 201,
+      "tags": [
+        "operator"
+      ],
+      "summary": null,
+      "description": "Store image bytes uploaded directly as the request body.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionagi_studio.services.operator",
+        "qualname": "upload_operator_attachment"
+      }
+    },
+    {
+      "ordinal": 155,
+      "path": "/api/operator/conversations/{conversation_id}/attachments/{attachment_id}",
+      "methods": [
+        "GET"
+      ],
+      "name": "get_operator_attachment",
+      "response_model": null,
+      "dependencies": [],
+      "response_class": "starlette.responses.Response",
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/gif": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/webp": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": null,
+      "tags": [
+        "operator"
+      ],
+      "summary": null,
+      "description": null,
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionagi_studio.services.operator",
+        "qualname": "get_operator_attachment"
+      }
+    },
+    {
+      "ordinal": 156,
+      "path": "/api/operator/conversations/{conversation_id}/attachments/{attachment_id}",
+      "methods": [
+        "DELETE"
+      ],
+      "name": "delete_operator_attachment",
+      "response_model": null,
+      "dependencies": [],
+      "response_class": "starlette.responses.Response",
+      "responses": {
+        "204": {
+          "description": "Successful Response"
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": 204,
+      "tags": [
+        "operator"
+      ],
+      "summary": null,
+      "description": null,
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionagi_studio.services.operator",
+        "qualname": "delete_operator_attachment"
+      }
+    },
+    {
+      "ordinal": 157,
+      "path": "/api/attention/",
+      "methods": [
+        "GET"
+      ],
+      "name": "read_attention_board",
+      "response_model": "lionagi_studio.services.attention_board.AttentionBoard",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttentionBoard"
+              }
+            }
+          }
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": null,
+      "tags": [
+        "attention"
+      ],
+      "summary": null,
+      "description": "Project the same attention rows for tools and both browser views.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionagi_studio.services.attention_board",
+        "qualname": "read_attention_board"
       }
     }
   ],
@@ -6977,16 +6045,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7055,16 +6114,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7121,16 +6171,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7165,16 +6206,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7210,16 +6242,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7259,16 +6282,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7302,16 +6316,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7344,15 +6349,7 @@
           ],
           "summary": "Delete Agent",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -7367,16 +6364,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "get": {
@@ -7385,15 +6373,7 @@
           ],
           "summary": "Get Agent",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -7408,16 +6388,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "post": {
@@ -7426,15 +6397,7 @@
           ],
           "summary": "Create Agent",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "requestBody": {
             "content": {
@@ -7460,16 +6423,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "put": {
@@ -7478,28 +6432,9 @@
           ],
           "summary": "Update Agent",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
-          "requestBody": {
-            "required": true,
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Body"
-                }
-              }
-            }
-          },
+          "requestBody": "@fixture/open-object-request-body",
           "responses": {
             "200": {
               "description": "Successful Response",
@@ -7513,16 +6448,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7533,28 +6459,9 @@
           ],
           "summary": "Validate Agent",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
-          "requestBody": {
-            "required": true,
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Body"
-                }
-              }
-            }
-          },
+          "requestBody": "@fixture/open-object-request-body",
           "responses": {
             "200": {
               "description": "Successful Response",
@@ -7568,16 +6475,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7610,16 +6508,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7675,16 +6564,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7729,16 +6609,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7790,16 +6661,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7834,16 +6696,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7854,15 +6707,7 @@
           ],
           "summary": "List For Session",
           "parameters": [
-            {
-              "name": "session_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Session Id"
-              }
-            }
+            "@fixture/session-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -7877,16 +6722,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7920,16 +6756,41 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
+            "422": "@fixture/validation-error-response"
+          }
+        }
+      },
+      "/api/attention/": {
+        "get": {
+          "tags": [
+            "attention"
+          ],
+          "summary": "Read Attention Board",
+          "description": "Project the same attention rows for tools and both browser views.",
+          "parameters": [
+            {
+              "name": "include_board",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "boolean",
+                "default": false,
+                "title": "Include Board"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
               "content": {
                 "application/json": {
                   "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
+                    "$ref": "#/components/schemas/AttentionBoard"
                   }
                 }
               }
-            }
+            },
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -7985,16 +6846,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "put": {
@@ -8036,16 +6888,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -8079,16 +6922,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -8153,16 +6987,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -8203,16 +7028,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -8232,15 +7048,7 @@
                 "title": "Kind"
               }
             },
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -8255,16 +7063,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "post": {
@@ -8282,15 +7081,7 @@
                 "title": "Kind"
               }
             },
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -8315,16 +7106,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -8344,15 +7126,7 @@
                 "title": "Kind"
               }
             },
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            },
+            "@fixture/name-path-parameter",
             {
               "name": "version",
               "in": "query",
@@ -8378,16 +7152,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -8407,15 +7172,7 @@
                 "title": "Kind"
               }
             },
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            },
+            "@fixture/name-path-parameter",
             {
               "name": "version",
               "in": "path",
@@ -8439,17 +7196,85 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
+            "422": "@fixture/validation-error-response"
+          }
+        }
+      },
+      "/api/dispatch/": {
+        "get": {
+          "tags": [
+            "dispatch"
+          ],
+          "summary": "List Dispatches",
+          "description": "List durable dispatch rows only. The reason filter matches the newest recorded transition.",
+          "parameters": [
+            {
+              "name": "limit",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "integer",
+                "maximum": 500,
+                "minimum": 1,
+                "default": 50,
+                "title": "Limit"
+              }
+            },
+            {
+              "name": "reason",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
                   }
-                }
+                ],
+                "title": "Reason"
+              }
+            },
+            {
+              "name": "status",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Status"
               }
             }
-          }
+          ],
+          "responses": "@fixture/dispatch-list-responses"
+        }
+      },
+      "/api/dispatch/{id}": {
+        "get": {
+          "tags": [
+            "dispatch"
+          ],
+          "summary": "Get Dispatch",
+          "description": "Read one durable dispatch row and its full transition history, newest first.",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Id"
+              }
+            }
+          ],
+          "responses": "@fixture/dispatch-detail-responses"
         }
       },
       "/api/engine-catalog/blueprints": {
@@ -8505,16 +7330,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -8584,16 +7400,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -8632,17 +7439,7 @@
                 "title": "Limit"
               }
             },
-            {
-              "name": "offset",
-              "in": "query",
-              "required": false,
-              "schema": {
-                "type": "integer",
-                "minimum": 0,
-                "default": 0,
-                "title": "Offset"
-              }
-            }
+            "@fixture/offset-query-parameter"
           ],
           "responses": {
             "200": {
@@ -8660,16 +7457,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "post": {
@@ -8700,16 +7488,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -8720,15 +7499,7 @@
           ],
           "summary": "Delete Engine Def",
           "parameters": [
-            {
-              "name": "def_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Def Id"
-              }
-            }
+            "@fixture/def-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -8743,16 +7514,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "get": {
@@ -8761,15 +7523,7 @@
           ],
           "summary": "Get Engine Def",
           "parameters": [
-            {
-              "name": "def_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Def Id"
-              }
-            }
+            "@fixture/def-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -8784,16 +7538,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "put": {
@@ -8802,15 +7547,7 @@
           ],
           "summary": "Update Engine Def",
           "parameters": [
-            {
-              "name": "def_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Def Id"
-              }
-            }
+            "@fixture/def-id-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -8835,16 +7572,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -8954,16 +7682,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -8987,15 +7706,7 @@
               },
               "description": "Reveal the redacted, byte-capped stored input."
             },
-            {
-              "name": "run_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Run Id"
-              }
-            }
+            "@fixture/run-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -9010,16 +7721,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -9052,15 +7754,7 @@
           ],
           "summary": "Delete Hook Def",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -9075,16 +7769,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "put": {
@@ -9093,15 +7778,7 @@
           ],
           "summary": "Put Hook Def",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -9128,16 +7805,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -9182,17 +7850,7 @@
                 "title": "Limit"
               }
             },
-            {
-              "name": "offset",
-              "in": "query",
-              "required": false,
-              "schema": {
-                "type": "integer",
-                "minimum": 0,
-                "default": 0,
-                "title": "Offset"
-              }
-            },
+            "@fixture/offset-query-parameter",
             {
               "name": "plugin",
               "in": "query",
@@ -9255,16 +7913,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -9298,16 +7947,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -9342,16 +7982,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -9385,16 +8016,65 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
+            "422": "@fixture/validation-error-response"
+          }
+        }
+      },
+      "/api/launches/capabilities": {
+        "get": {
+          "tags": [
+            "launches"
+          ],
+          "summary": "Launch Capabilities",
+          "description": "What this daemon launches: a client of a leg host refuses a daemon that is not one.",
+          "responses": {
+            "200": {
+              "description": "Successful Response",
               "content": {
                 "application/json": {
                   "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
+                    "additionalProperties": true,
+                    "type": "object",
+                    "title": "Response Launch Capabilities Api Launches Capabilities Get"
                   }
                 }
               }
             }
+          }
+        }
+      },
+      "/api/launches/{invocation_id}/result": {
+        "get": {
+          "tags": [
+            "launches"
+          ],
+          "summary": "Launch Result",
+          "description": "A leg-host launch's result: the last part of the leg's standard output, once it exits.\n\n``result`` is null while the leg runs, and stays null for a leg that never started.\nOnly a leg host keeps results; any other daemon answers 404.",
+          "parameters": [
+            {
+              "name": "invocation_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Invocation Id"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "title": "Response Launch Result Api Launches  Invocation Id  Result Get"
+                  }
+                }
+              }
+            },
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -9449,16 +8129,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -9469,15 +8140,7 @@
           ],
           "summary": "Delete Mcp Server",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -9492,16 +8155,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "get": {
@@ -9510,15 +8164,7 @@
           ],
           "summary": "Get Mcp Server",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -9533,16 +8179,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "put": {
@@ -9551,28 +8188,9 @@
           ],
           "summary": "Update Mcp Server",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
-          "requestBody": {
-            "required": true,
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Body"
-                }
-              }
-            }
-          },
+          "requestBody": "@fixture/open-object-request-body",
           "responses": {
             "200": {
               "description": "Successful Response",
@@ -9586,16 +8204,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -9606,15 +8215,7 @@
           ],
           "summary": "Check Mcp Server",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -9629,16 +8230,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -9649,15 +8241,7 @@
           ],
           "summary": "Disable Mcp Server",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -9672,16 +8256,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -9692,15 +8267,7 @@
           ],
           "summary": "Enable Mcp Server",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -9715,16 +8282,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -9735,28 +8293,9 @@
           ],
           "summary": "Validate Mcp Server",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
-          "requestBody": {
-            "required": true,
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Body"
-                }
-              }
-            }
-          },
+          "requestBody": "@fixture/open-object-request-body",
           "responses": {
             "200": {
               "description": "Successful Response",
@@ -9770,16 +8309,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -9831,16 +8361,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "post": {
@@ -9878,16 +8399,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -9898,15 +8410,7 @@
           ],
           "summary": "Delete Operator Conversation",
           "parameters": [
-            {
-              "name": "conversation_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Conversation Id"
-              }
-            }
+            "@fixture/conversation-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -9921,16 +8425,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "get": {
@@ -9950,15 +8445,7 @@
                 "title": "After Sequence"
               }
             },
-            {
-              "name": "conversation_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Conversation Id"
-              }
-            },
+            "@fixture/conversation-id-path-parameter",
             {
               "name": "limit",
               "in": "query",
@@ -9985,16 +8472,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "patch": {
@@ -10003,15 +8481,7 @@
           ],
           "summary": "Update Operator Conversation",
           "parameters": [
-            {
-              "name": "conversation_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Conversation Id"
-              }
-            }
+            "@fixture/conversation-id-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -10036,16 +8506,108 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
+            "422": "@fixture/validation-error-response"
+          }
+        }
+      },
+      "/api/operator/conversations/{conversation_id}/attachments": {
+        "post": {
+          "tags": [
+            "operator"
+          ],
+          "summary": "Upload Operator Attachment",
+          "description": "Store image bytes uploaded directly as the request body.",
+          "parameters": [
+            "@fixture/conversation-id-path-parameter"
+          ],
+          "responses": {
+            "201": {
+              "description": "Successful Response",
               "content": {
                 "application/json": {
                   "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
+                    "$ref": "#/components/schemas/OperatorAttachment"
                   }
                 }
               }
-            }
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        }
+      },
+      "/api/operator/conversations/{conversation_id}/attachments/{attachment_id}": {
+        "delete": {
+          "tags": [
+            "operator"
+          ],
+          "summary": "Delete Operator Attachment",
+          "parameters": [
+            {
+              "name": "attachment_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Attachment Id"
+              }
+            },
+            "@fixture/conversation-id-path-parameter"
+          ],
+          "responses": {
+            "204": {
+              "description": "Successful Response"
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        },
+        "get": {
+          "tags": [
+            "operator"
+          ],
+          "summary": "Get Operator Attachment",
+          "parameters": [
+            {
+              "name": "attachment_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Attachment Id"
+              }
+            },
+            "@fixture/conversation-id-path-parameter"
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "image/png": {
+                  "schema": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "image/jpeg": {
+                  "schema": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "image/gif": {
+                  "schema": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "image/webp": {
+                  "schema": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            },
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -10056,15 +8618,7 @@
           ],
           "summary": "Acknowledge Operator Effect",
           "parameters": [
-            {
-              "name": "conversation_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Conversation Id"
-              }
-            },
+            "@fixture/conversation-id-path-parameter",
             {
               "name": "effect_id",
               "in": "path",
@@ -10098,16 +8652,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -10118,15 +8663,7 @@
           ],
           "summary": "Fork Operator Conversation",
           "parameters": [
-            {
-              "name": "conversation_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Conversation Id"
-              }
-            }
+            "@fixture/conversation-id-path-parameter"
           ],
           "requestBody": {
             "content": {
@@ -10158,16 +8695,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -10179,15 +8707,7 @@
           "summary": "Confirm Operator Proposal",
           "description": "Allow a pending Operator proposal.\n\nWithout ``LIONAGI_STUDIO_AUTH_TOKEN``, any process that can reach the daemon's\nlistener, including programs run by other local accounts, can allow or deny\nOperator proposals. The permission prompt is a workflow safeguard, not\nisolation from local programs; set a token on a shared machine.\n\nA request may carry the decision capability ``li studio`` paired its page\nwith in ``X-Studio-Decision-Token``; the decision then records the principal\nit resolves to. A request without it is recorded unattributed.",
           "parameters": [
-            {
-              "name": "conversation_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Conversation Id"
-              }
-            },
+            "@fixture/conversation-id-path-parameter",
             {
               "name": "proposal_id",
               "in": "path",
@@ -10221,16 +8741,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -10242,15 +8753,7 @@
           "summary": "Decide Operator Proposal",
           "description": "Allow or deny a pending Operator proposal.\n\nWithout ``LIONAGI_STUDIO_AUTH_TOKEN``, any process that can reach the daemon's\nlistener, including programs run by other local accounts, can allow or deny\nOperator proposals. The permission prompt is a workflow safeguard, not\nisolation from local programs; set a token on a shared machine.\n\nA request may carry the decision capability ``li studio`` paired its page\nwith in ``X-Studio-Decision-Token``; the decision then records the principal\nit resolves to. A request without it is recorded unattributed.",
           "parameters": [
-            {
-              "name": "conversation_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Conversation Id"
-              }
-            },
+            "@fixture/conversation-id-path-parameter",
             {
               "name": "proposal_id",
               "in": "path",
@@ -10284,16 +8787,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -10304,15 +8798,7 @@
           ],
           "summary": "Cancel Operator Turn",
           "parameters": [
-            {
-              "name": "conversation_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Conversation Id"
-              }
-            },
+            "@fixture/conversation-id-path-parameter",
             {
               "name": "request_id",
               "in": "path",
@@ -10336,16 +8822,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -10367,36 +8844,9 @@
                 "title": "After Sequence"
               }
             },
-            {
-              "name": "conversation_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Conversation Id"
-              }
-            }
+            "@fixture/conversation-id-path-parameter"
           ],
-          "responses": {
-            "200": {
-              "description": "Successful Response",
-              "content": {
-                "application/json": {
-                  "schema": {}
-                }
-              }
-            },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
-          }
+          "responses": "@fixture/untyped-success-or-validation-error"
         }
       },
       "/api/operator/conversations/{conversation_id}/turns": {
@@ -10406,15 +8856,7 @@
           ],
           "summary": "Submit Operator Turn",
           "parameters": [
-            {
-              "name": "conversation_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Conversation Id"
-              }
-            }
+            "@fixture/conversation-id-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -10439,16 +8881,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -10460,15 +8893,7 @@
           "summary": "Report Operator View",
           "description": "Record where the human is now, so the Operator can read it mid-turn.\n\nA turn's context is frozen at submit. Without this the Operator answers\n\"where am I\" with wherever the human was when they hit send, which is\nwrong precisely when they have moved since.\n\nA report that does not count higher than the one already stored by the same\npage is discarded, since reports race and the loser of that race is the\nstale view.",
           "parameters": [
-            {
-              "name": "conversation_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Conversation Id"
-              }
-            }
+            "@fixture/conversation-id-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -10493,16 +8918,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -10557,16 +8973,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -10622,15 +9029,7 @@
           ],
           "summary": "Get Builtin Playbook",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -10645,16 +9044,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -10665,15 +9055,7 @@
           ],
           "summary": "Install Builtin Playbook",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -10688,16 +9070,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -10730,15 +9103,7 @@
           ],
           "summary": "Delete Playbook",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -10753,16 +9118,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "get": {
@@ -10771,15 +9127,7 @@
           ],
           "summary": "Get Playbook",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -10794,16 +9142,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "post": {
@@ -10812,15 +9151,7 @@
           ],
           "summary": "Create Playbook",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "requestBody": {
             "content": {
@@ -10846,16 +9177,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "put": {
@@ -10864,28 +9186,9 @@
           ],
           "summary": "Update Playbook",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
-          "requestBody": {
-            "required": true,
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Body"
-                }
-              }
-            }
-          },
+          "requestBody": "@fixture/open-object-request-body",
           "responses": {
             "200": {
               "description": "Successful Response",
@@ -10899,16 +9202,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -10919,15 +9213,7 @@
           ],
           "summary": "Run Playbook",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -10942,16 +9228,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -10962,28 +9239,9 @@
           ],
           "summary": "Validate Playbook",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
-          "requestBody": {
-            "required": true,
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Body"
-                }
-              }
-            }
-          },
+          "requestBody": "@fixture/open-object-request-body",
           "responses": {
             "200": {
               "description": "Successful Response",
@@ -10997,16 +9255,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -11039,15 +9288,7 @@
           ],
           "summary": "Get Plugin Endpoint",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -11062,16 +9303,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -11114,16 +9346,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -11166,16 +9389,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -11228,16 +9442,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -11248,15 +9453,7 @@
           ],
           "summary": "Delete Project",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -11271,16 +9468,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "get": {
@@ -11289,15 +9477,7 @@
           ],
           "summary": "Get Project",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -11312,16 +9492,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "put": {
@@ -11330,15 +9501,7 @@
           ],
           "summary": "Update Project",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -11363,16 +9526,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -11384,15 +9538,7 @@
           "summary": "Assign Project",
           "description": "Assign sessions to a project. Use session_ids for specific ones, or all_unassigned=true.",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -11417,16 +9563,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -11619,16 +9756,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -11689,15 +9817,7 @@
                 "title": "Message Limit"
               }
             },
-            {
-              "name": "run_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Run Id"
-              }
-            }
+            "@fixture/run-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -11712,16 +9832,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -11741,15 +9852,7 @@
                 "title": "Path"
               }
             },
-            {
-              "name": "run_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Run Id"
-              }
-            }
+            "@fixture/run-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -11764,16 +9867,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -11785,15 +9879,7 @@
           "summary": "Resume Availability",
           "description": "Read-only precheck: can this run be resumed, and why/why not.\n\nThe UI calls this before rendering the resume action so a run with no\ncheckpoint reads as an explicit, explained state rather than a dead or\nguessed-at control.",
           "parameters": [
-            {
-              "name": "run_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Run Id"
-              }
-            }
+            "@fixture/run-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -11808,16 +9894,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "post": {
@@ -11827,15 +9904,7 @@
           "summary": "Resume Run",
           "description": "Resume any run that has an underlying branch or checkpoint, dispatched by invocation_kind.",
           "parameters": [
-            {
-              "name": "run_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Run Id"
-              }
-            }
+            "@fixture/run-id-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -11860,16 +9929,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -11952,16 +10012,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "post": {
@@ -11992,16 +10043,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -12035,15 +10077,7 @@
           ],
           "summary": "Get Schedule Run",
           "parameters": [
-            {
-              "name": "run_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Run Id"
-              }
-            }
+            "@fixture/run-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -12058,16 +10092,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -12078,15 +10103,7 @@
           ],
           "summary": "Delete Schedule",
           "parameters": [
-            {
-              "name": "schedule_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Schedule Id"
-              }
-            }
+            "@fixture/schedule-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -12101,16 +10118,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "get": {
@@ -12119,15 +10127,7 @@
           ],
           "summary": "Get Schedule",
           "parameters": [
-            {
-              "name": "schedule_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Schedule Id"
-              }
-            }
+            "@fixture/schedule-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -12142,16 +10142,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "patch": {
@@ -12160,15 +10151,7 @@
           ],
           "summary": "Update Schedule",
           "parameters": [
-            {
-              "name": "schedule_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Schedule Id"
-              }
-            }
+            "@fixture/schedule-id-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -12193,16 +10176,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -12213,15 +10187,7 @@
           ],
           "summary": "Disable Schedule",
           "parameters": [
-            {
-              "name": "schedule_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Schedule Id"
-              }
-            }
+            "@fixture/schedule-id-path-parameter"
           ],
           "requestBody": {
             "content": {
@@ -12253,16 +10219,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -12273,15 +10230,7 @@
           ],
           "summary": "Enable Schedule",
           "parameters": [
-            {
-              "name": "schedule_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Schedule Id"
-              }
-            }
+            "@fixture/schedule-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -12296,16 +10245,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -12328,26 +10268,8 @@
                 "title": "Limit"
               }
             },
-            {
-              "name": "offset",
-              "in": "query",
-              "required": false,
-              "schema": {
-                "type": "integer",
-                "minimum": 0,
-                "default": 0,
-                "title": "Offset"
-              }
-            },
-            {
-              "name": "schedule_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Schedule Id"
-              }
-            },
+            "@fixture/offset-query-parameter",
+            "@fixture/schedule-id-path-parameter",
             {
               "name": "status",
               "in": "query",
@@ -12381,16 +10303,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -12401,15 +10314,7 @@
           ],
           "summary": "Get Schedule Status",
           "parameters": [
-            {
-              "name": "schedule_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Schedule Id"
-              }
-            }
+            "@fixture/schedule-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -12424,16 +10329,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -12444,15 +10340,7 @@
           ],
           "summary": "Trigger Schedule",
           "parameters": [
-            {
-              "name": "schedule_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Schedule Id"
-              }
-            }
+            "@fixture/schedule-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -12467,16 +10355,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -12541,16 +10420,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -12607,15 +10477,7 @@
                 "title": "Message Offset"
               }
             },
-            {
-              "name": "session_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Session Id"
-              }
-            }
+            "@fixture/session-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -12630,16 +10492,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "put": {
@@ -12649,15 +10502,7 @@
           "summary": "Label Session",
           "description": "Set or clear the display label without changing the session's activity.",
           "parameters": [
-            {
-              "name": "session_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Session Id"
-              }
-            }
+            "@fixture/session-id-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -12682,16 +10527,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -12728,15 +10564,7 @@
                 "title": "Mode"
               }
             },
-            {
-              "name": "session_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Session Id"
-              }
-            },
+            "@fixture/session-id-path-parameter",
             {
               "name": "snapshot",
               "in": "query",
@@ -12765,16 +10593,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -12809,15 +10628,7 @@
                 "title": "Limit"
               }
             },
-            {
-              "name": "session_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Session Id"
-              }
-            },
+            "@fixture/session-id-path-parameter",
             {
               "name": "through_seq",
               "in": "query",
@@ -12842,16 +10653,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -12896,36 +10698,9 @@
                 "title": "Mode"
               }
             },
-            {
-              "name": "session_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Session Id"
-              }
-            }
+            "@fixture/session-id-path-parameter"
           ],
-          "responses": {
-            "200": {
-              "description": "Successful Response",
-              "content": {
-                "application/json": {
-                  "schema": {}
-                }
-              }
-            },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
-          }
+          "responses": "@fixture/untyped-success-or-validation-error"
         }
       },
       "/api/sessions/{session_id}/tags": {
@@ -12935,15 +10710,7 @@
           ],
           "summary": "Add Run Tag",
           "parameters": [
-            {
-              "name": "session_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Session Id"
-              }
-            }
+            "@fixture/session-id-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -12968,16 +10735,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -12988,15 +10746,7 @@
           ],
           "summary": "Remove Run Tag",
           "parameters": [
-            {
-              "name": "session_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Session Id"
-              }
-            },
+            "@fixture/session-id-path-parameter",
             {
               "name": "tag",
               "in": "path",
@@ -13020,16 +10770,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -13086,7 +10827,6 @@
       "/api/shows/import": {
         "post": {
           "tags": [
-            "shows",
             "shows"
           ],
           "summary": "Import Shows",
@@ -13138,16 +10878,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -13169,26 +10900,7 @@
               }
             }
           ],
-          "responses": {
-            "200": {
-              "description": "Successful Response",
-              "content": {
-                "application/json": {
-                  "schema": {}
-                }
-              }
-            },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
-          }
+          "responses": "@fixture/untyped-success-or-validation-error"
         }
       },
       "/api/skills/": {
@@ -13220,15 +10932,7 @@
           ],
           "summary": "Get Skill",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "responses": {
             "200": {
@@ -13243,16 +10947,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -13263,15 +10958,7 @@
           ],
           "summary": "Validate Skill",
           "parameters": [
-            {
-              "name": "name",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Name"
-              }
-            }
+            "@fixture/name-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -13296,16 +10983,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -13358,16 +11036,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -13401,16 +11070,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -13444,16 +11104,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -13508,16 +11159,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -13560,17 +11202,7 @@
                 "title": "Limit"
               }
             },
-            {
-              "name": "offset",
-              "in": "query",
-              "required": false,
-              "schema": {
-                "type": "integer",
-                "minimum": 0,
-                "default": 0,
-                "title": "Offset"
-              }
-            }
+            "@fixture/offset-query-parameter"
           ],
           "responses": {
             "200": {
@@ -13585,16 +11217,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -13628,16 +11251,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -13660,17 +11274,7 @@
                 "title": "Limit"
               }
             },
-            {
-              "name": "offset",
-              "in": "query",
-              "required": false,
-              "schema": {
-                "type": "integer",
-                "minimum": 0,
-                "default": 0,
-                "title": "Offset"
-              }
-            }
+            "@fixture/offset-query-parameter"
           ],
           "responses": {
             "200": {
@@ -13688,16 +11292,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "post": {
@@ -13728,16 +11323,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -13748,15 +11334,7 @@
           ],
           "summary": "Delete Workflow Def",
           "parameters": [
-            {
-              "name": "def_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Def Id"
-              }
-            }
+            "@fixture/def-id-path-parameter"
           ],
           "responses": {
             "200": {
@@ -13771,16 +11349,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "get": {
@@ -13790,12 +11359,36 @@
           "summary": "Get Workflow Def",
           "parameters": [
             {
-              "name": "def_id",
-              "in": "path",
-              "required": true,
+              "name": "content_hash",
+              "in": "query",
+              "required": false,
               "schema": {
-                "type": "string",
-                "title": "Def Id"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Content Hash"
+              }
+            },
+            "@fixture/def-id-path-parameter",
+            {
+              "name": "revision",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Revision"
               }
             }
           ],
@@ -13812,16 +11405,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         },
         "put": {
@@ -13830,15 +11414,7 @@
           ],
           "summary": "Update Workflow Def",
           "parameters": [
-            {
-              "name": "def_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Def Id"
-              }
-            }
+            "@fixture/def-id-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -13863,17 +11439,9 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
-          }
+            "422": "@fixture/validation-error-response"
+          },
+          "description": "Save a definition and return its head revision.\n\nA changed graph appends a revision that records ``message``. A name or\ndescription edit, or a resent graph with the same content, keeps the current\nrevision and ignores ``message``."
         }
       },
       "/api/workflow-defs/{def_id}/run": {
@@ -13884,15 +11452,7 @@
           "summary": "Run Workflow Def",
           "description": "Compile *def_id* and execute it via Session.flow; returns {run_id, status}.\n\nrun_id is the same id GET /api/sessions/{id} already reads \u2014 no new telemetry surface.",
           "parameters": [
-            {
-              "name": "def_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Def Id"
-              }
-            }
+            "@fixture/def-id-path-parameter"
           ],
           "requestBody": {
             "required": true,
@@ -13917,16 +11477,7 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       },
@@ -13964,88 +11515,12 @@
                 }
               }
             },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "/api/launches/capabilities": {
-        "get": {
-          "tags": [
-            "launches"
-          ],
-          "summary": "Launch Capabilities",
-          "description": "What this daemon launches: a client of a leg host refuses a daemon that is not one.",
-          "responses": {
-            "200": {
-              "description": "Successful Response",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "additionalProperties": true,
-                    "type": "object",
-                    "title": "Response Launch Capabilities Api Launches Capabilities Get"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "/api/launches/{invocation_id}/result": {
-        "get": {
-          "tags": [
-            "launches"
-          ],
-          "summary": "Launch Result",
-          "description": "A leg-host launch's result: the last part of the leg's standard output, once it exits.\n\n``result`` is null while the leg runs, and stays null for a leg that never started.\nOnly a leg host keeps results; any other daemon answers 404.",
-          "parameters": [
-            {
-              "name": "invocation_id",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "title": "Invocation Id"
-              }
-            }
-          ],
-          "responses": {
-            "200": {
-              "description": "Successful Response",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "type": "object",
-                    "additionalProperties": true,
-                    "title": "Response Launch Result Api Launches  Invocation Id  Result Get"
-                  }
-                }
-              }
-            },
-            "422": {
-              "description": "Validation Error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              }
-            }
+            "422": "@fixture/validation-error-response"
           }
         }
       }
     },
-    "path_count": 118,
+    "path_count": 123,
     "schemas": {
       "AcknowledgeEffectRequest": {
         "properties": {
@@ -14118,6 +11593,238 @@
         },
         "type": "object",
         "title": "AssignProjectRequest"
+      },
+      "AttentionBoard": {
+        "properties": {
+          "now": {
+            "type": "number",
+            "title": "Now"
+          },
+          "sources": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AttentionSource"
+            },
+            "type": "object",
+            "title": "Sources"
+          },
+          "active": {
+            "items": {
+              "$ref": "#/components/schemas/AttentionItem"
+            },
+            "type": "array",
+            "title": "Active"
+          },
+          "discharged": {
+            "items": {
+              "$ref": "#/components/schemas/AttentionItem"
+            },
+            "type": "array",
+            "title": "Discharged"
+          },
+          "unacknowledged_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unacknowledged Count"
+          },
+          "system_empty": {
+            "type": "boolean",
+            "title": "System Empty"
+          },
+          "runs": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runs"
+          },
+          "invocations": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invocations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "now",
+          "sources",
+          "active",
+          "discharged",
+          "unacknowledged_count",
+          "system_empty"
+        ],
+        "title": "AttentionBoard"
+      },
+      "AttentionItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "play",
+              "schedule",
+              "run",
+              "invocation"
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "streak",
+              "gated",
+              "stuck",
+              "failed",
+              "stale",
+              "unavailable"
+            ],
+            "title": "Reason"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "href": {
+            "type": "string",
+            "title": "Href"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "streak_count": {
+            "type": "integer",
+            "title": "Streak Count"
+          },
+          "reason_summary": {
+            "type": "string",
+            "title": "Reason Summary"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "disposition": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Disposition"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "reason",
+          "started_at",
+          "href",
+          "status"
+        ],
+        "title": "AttentionItem"
+      },
+      "AttentionSource": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "fresh",
+              "stale",
+              "never_loaded"
+            ],
+            "title": "State"
+          },
+          "sampled_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampled At"
+          },
+          "error_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "timeout",
+                  "unavailable",
+                  "read_failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Class"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "AttentionSource"
       },
       "ConfirmProposalRequest": {
         "properties": {
@@ -14234,17 +11941,7 @@
             ],
             "title": "Options"
           },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          }
+          "description": "@fixture/nullable-description"
         },
         "additionalProperties": false,
         "type": "object",
@@ -14271,17 +11968,7 @@
             ],
             "title": "Github"
           },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
+          "description": "@fixture/nullable-description",
           "path": {
             "anyOf": [
               {
@@ -14306,17 +11993,7 @@
             "type": "string",
             "title": "Name"
           },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
+          "description": "@fixture/nullable-description",
           "trigger_type": {
             "type": "string",
             "title": "Trigger Type"
@@ -14615,17 +12292,7 @@
             "type": "string",
             "title": "Name"
           },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
+          "description": "@fixture/nullable-description",
           "spec_json": {
             "anyOf": [
               {
@@ -14706,6 +12373,302 @@
         "type": "object",
         "title": "DisableScheduleRequest",
         "description": "The reason an operator gives for stopping a schedule from firing, if any."
+      },
+      "DispatchDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "deliver_to": {
+            "type": "string",
+            "title": "Deliver To"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "current_reason": "@fixture/dispatch-field-current-reason",
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt"
+          },
+          "max_attempts": {
+            "type": "integer",
+            "title": "Max Attempts"
+          },
+          "next_attempt_at": {
+            "type": "number",
+            "title": "Next Attempt At"
+          },
+          "ack_required": {
+            "type": "boolean",
+            "title": "Ack Required"
+          },
+          "dedup_key": "@fixture/dispatch-field-dedup-key",
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "schedule_run_id": "@fixture/dispatch-field-schedule-run-id",
+          "last_error": "@fixture/dispatch-field-last-error",
+          "created_at": {
+            "type": "number",
+            "title": "Created At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "updated_at": "@fixture/dispatch-field-updated-at",
+          "transitions": {
+            "items": {
+              "$ref": "#/components/schemas/DispatchTransition"
+            },
+            "type": "array",
+            "title": "Transitions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "deliver_to",
+          "status",
+          "current_reason",
+          "attempt",
+          "max_attempts",
+          "next_attempt_at",
+          "ack_required",
+          "dedup_key",
+          "session_id",
+          "schedule_run_id",
+          "last_error",
+          "created_at",
+          "expires_at",
+          "updated_at",
+          "transitions"
+        ],
+        "title": "DispatchDetail"
+      },
+      "DispatchList": {
+        "properties": {
+          "dispatches": {
+            "items": {
+              "$ref": "#/components/schemas/DispatchSummary"
+            },
+            "type": "array",
+            "title": "Dispatches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dispatches"
+        ],
+        "title": "DispatchList"
+      },
+      "DispatchSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "deliver_to": {
+            "type": "string",
+            "title": "Deliver To"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "current_reason": "@fixture/dispatch-field-current-reason",
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt"
+          },
+          "max_attempts": {
+            "type": "integer",
+            "title": "Max Attempts"
+          },
+          "next_attempt_at": {
+            "type": "number",
+            "title": "Next Attempt At"
+          },
+          "ack_required": {
+            "type": "boolean",
+            "title": "Ack Required"
+          },
+          "dedup_key": "@fixture/dispatch-field-dedup-key",
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "schedule_run_id": "@fixture/dispatch-field-schedule-run-id",
+          "last_error": "@fixture/dispatch-field-last-error",
+          "created_at": {
+            "type": "number",
+            "title": "Created At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "updated_at": "@fixture/dispatch-field-updated-at"
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "deliver_to",
+          "status",
+          "current_reason",
+          "attempt",
+          "max_attempts",
+          "next_attempt_at",
+          "ack_required",
+          "dedup_key",
+          "session_id",
+          "schedule_run_id",
+          "last_error",
+          "created_at",
+          "expires_at",
+          "updated_at"
+        ],
+        "title": "DispatchSummary"
+      },
+      "DispatchTransition": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "entity_type": {
+            "type": "string",
+            "title": "Entity Type"
+          },
+          "entity_id": {
+            "type": "string",
+            "title": "Entity Id"
+          },
+          "previous_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Status"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "reason_code": {
+            "type": "string",
+            "title": "Reason Code"
+          },
+          "reason_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Summary"
+          },
+          "evidence_refs": {
+            "title": "Evidence Refs"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "created_at": {
+            "type": "number",
+            "title": "Created At"
+          },
+          "metadata": {
+            "title": "Metadata"
+          },
+          "delivery_eligible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Eligible"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "entity_type",
+          "entity_id",
+          "previous_status",
+          "status",
+          "reason_code",
+          "reason_summary",
+          "evidence_refs",
+          "source",
+          "actor",
+          "created_at",
+          "metadata"
+        ],
+        "title": "DispatchTransition"
       },
       "ForkConversationRequest": {
         "properties": {
@@ -14956,6 +12919,56 @@
         ],
         "title": "MaintenanceBody",
         "description": "Request body for POST /api/admin/maintenance."
+      },
+      "OperatorAttachment": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "mediaType": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/gif",
+              "image/webp"
+            ],
+            "title": "Mediatype"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "sha256",
+          "bytes",
+          "mediaType",
+          "width",
+          "height",
+          "createdAt"
+        ],
+        "title": "OperatorAttachment"
       },
       "OperatorContextSnapshot": {
         "properties": {
@@ -15487,17 +13500,7 @@
             ],
             "title": "Title"
           },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
+          "description": "@fixture/nullable-description",
           "pinned": {
             "type": "boolean",
             "title": "Pinned",
@@ -15589,17 +13592,7 @@
             ],
             "title": "Options"
           },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          }
+          "description": "@fixture/nullable-description"
         },
         "additionalProperties": false,
         "type": "object",
@@ -15618,17 +13611,7 @@
             ],
             "title": "Github"
           },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
+          "description": "@fixture/nullable-description",
           "path": {
             "anyOf": [
               {
@@ -15657,17 +13640,7 @@
             ],
             "title": "Name"
           },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
+          "description": "@fixture/nullable-description",
           "trigger_type": {
             "anyOf": [
               {
@@ -15994,6 +13967,29 @@
       },
       "UpdateWorkflowDefRequest": {
         "properties": {
+          "expected_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
           "name": {
             "anyOf": [
               {
@@ -16005,17 +14001,7 @@
             ],
             "title": "Name"
           },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
+          "description": "@fixture/nullable-description",
           "spec_json": {
             "anyOf": [
               {
@@ -16232,6 +14218,6 @@
         "title": "_DispositionBody"
       }
     },
-    "schema_count": 37
+    "schema_count": 45
   }
 }

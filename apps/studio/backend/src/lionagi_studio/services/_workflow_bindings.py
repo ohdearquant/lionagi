@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from typing import Any, Literal, TypeVar
@@ -13,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from lionhub.orchestration.flow._templates import _placeholder_names, _render_prompt
 from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
+from lionhub.state.workflow_revisions import canonical_workflow_json
 
 from .workflow_compile import WorkflowCompileError
 
@@ -103,13 +103,7 @@ def _encoded(value: Any, kind: str | None, label: str, max_depth: int = _MAX_DEP
             raise ValueError(f"{label} exceeds {MAX_SPEC_PROMPT_CHARS} characters")
 
     visit(value, 1)
-    text = (
-        value
-        if type(value) is str
-        else json.dumps(
-            value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-        )
-    )
+    text = value if type(value) is str else canonical_workflow_json(value)
     if len(text) > MAX_SPEC_PROMPT_CHARS:
         raise ValueError(f"{label} exceeds {MAX_SPEC_PROMPT_CHARS} characters")
     return text
@@ -133,10 +127,54 @@ def _input_text(name: str, field: _Input, value: Any) -> str:
     return text
 
 
-def _validate_declarations(spec: dict) -> dict[str, _Input]:
+def _validate_declarations(spec: dict):
     inputs = _declarations(spec, "inputs", _Input)
     outputs = _declarations(spec, "outputs", _Output)
     nodes = {n["id"]: n for n in spec.get("nodes", [])}
+    templates = {}
+    owners = {}
+    edges = {(edge["from"], edge["to"]) for edge in spec.get("edges", [])}
+    for node_id, node in nodes.items():
+        key = {"chat": "prompt", "engine": "input"}.get(node["kind"])
+        if key is None:
+            continue
+        config = node.get("config") or {}
+        if not isinstance(config, dict):
+            raise WorkflowCompileError("node config must be an object", node_id=node_id)
+        if node["kind"] == "engine":
+            if ("input" in config) == ("input_from" in config):
+                raise WorkflowCompileError(
+                    "engine requires exactly one of config.input or config.input_from",
+                    node_id=node_id,
+                )
+            if "input_from" in config:
+                source = config["input_from"]
+                if not isinstance(source, str) or (source, node_id) not in edges:
+                    raise WorkflowCompileError(
+                        "config.input_from requires a direct predecessor", node_id=node_id
+                    )
+                if nodes[source]["kind"] not in ("engine", "chat"):
+                    raise WorkflowCompileError(
+                        "config.input_from requires an executable predecessor", node_id=node_id
+                    )
+                continue
+        template = config.get(key)
+        if not isinstance(template, str):
+            raise WorkflowCompileError(f"config.{key} must be a string", node_id=node_id)
+        templates[node_id] = (key, template)
+        for name in sorted(_placeholder_names(template)):
+            field = inputs.get(name)
+            if field is None:
+                raise WorkflowCompileError(f"undeclared placeholder {name}", node_id=node_id)
+            if field.sensitive:
+                raise WorkflowCompileError(
+                    f"sensitive input {name} requires a reference resolver", node_id=node_id
+                )
+            if not field.required and "default" not in field.model_fields_set:
+                raise WorkflowCompileError(
+                    f"placeholder {name} requires a required input or a default", node_id=node_id
+                )
+            owners.setdefault(name, node_id)
     for name, field in inputs.items():
         if field.max_length is not None and field.type != "string":
             raise ValueError(f"{name}.max_length requires a string")
@@ -153,9 +191,11 @@ def _validate_declarations(spec: dict) -> dict[str, _Input]:
                 and field.minimum > field.maximum
             ):
                 raise ValueError(f"{name}.minimum exceeds maximum")
+        if field.sensitive:
+            raise ValueError(f"sensitive input {name} requires a reference resolver")
         if "default" in field.model_fields_set:
-            if field.sensitive:
-                raise ValueError(f"{name} is sensitive and cannot declare a default")
+            if field.required:
+                raise ValueError(f"required input {name} cannot declare a default")
             _input_text(name, field, field.default)
     for name, output in outputs.items():
         if output.from_node not in nodes or nodes[output.from_node]["kind"] not in (
@@ -163,7 +203,7 @@ def _validate_declarations(spec: dict) -> dict[str, _Input]:
             "engine",
         ):
             raise ValueError(f"output {name} requires an executable from_node")
-    return inputs
+    return inputs, templates, owners
 
 
 def _bind_inputs(spec: dict, supplied: dict[str, Any] | None) -> dict:
@@ -172,36 +212,17 @@ def _bind_inputs(spec: dict, supplied: dict[str, Any] | None) -> dict:
 
     try:
         _validate_graph_shape(spec)
-        fields = _validate_declarations(spec)
+        fields, templates, owners = _validate_declarations(spec)
     except ValueError as exc:
         raise WorkflowCompileError(str(exc)) from None
     values = supplied if supplied is not None else {}
     rendered = {}
-    owners: dict[str, str] = {}
-    templates = {}
-    for node in spec.get("nodes", []):
-        config = node.get("config") or {}
-        if not isinstance(config, dict):
-            raise WorkflowCompileError("node config must be an object", node_id=node["id"])
-        key = {"chat": "prompt", "engine": "input"}.get(node["kind"])
-        if key is None or key not in config:
-            continue
-        template = config[key]
-        if not isinstance(template, str):
-            raise WorkflowCompileError(f"config.{key} must be a string", node_id=node["id"])
-        templates[node["id"]] = (key, template)
-        for name in sorted(_placeholder_names(template)):
-            if name not in fields:
-                raise WorkflowCompileError(f"undeclared placeholder {name}", node_id=node["id"])
-            owners.setdefault(name, node["id"])
     unknown = values.keys() - fields.keys()
     if unknown:
         raise WorkflowCompileError(f"undeclared workflow input {min(unknown)!r}")
     for name, field in fields.items():
         try:
             if name in values:
-                if field.sensitive:
-                    raise ValueError(f"sensitive input {name} requires a reference resolver")
                 value = values[name]
             elif "default" in field.model_fields_set:
                 value = field.default
@@ -229,13 +250,13 @@ def _bind_inputs(spec: dict, supplied: dict[str, Any] | None) -> dict:
 
 
 def _select_outputs(declarations: dict, node_ids: dict, results: dict) -> dict:
-    """Select by the same authored declaration validated during compilation."""
+    """Select successful results by the authored declaration validated during compilation."""
     selected = {}
     for name, output in declarations.items():
         source = output["from_node"]
         op_id = node_ids[source]
         value = results.get(op_id)
-        if op_id not in results or isinstance(value, dict) and "error" in value:
+        if value is None:
             if output.get("required"):
                 raise WorkflowCompileError(
                     f"missing required output {name} from node {source}", node_id=source

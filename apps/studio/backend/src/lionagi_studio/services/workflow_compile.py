@@ -21,9 +21,9 @@ from lionagi.protocols.graph.edge import Edge, EdgeCondition
 from lionagi.protocols.graph.graph import Graph
 
 from .engine_defs import (
+    _resolve_engine_export_dir,
     _validate_budget,
-    _validate_kind_options,
-    _validate_options,
+    _validate_preset_options,
     is_registered_engine_kind,
 )
 
@@ -371,7 +371,8 @@ async def compile_workflow_def(
                 raise WorkflowCompileError(
                     f"unknown engine_def_id {engine_def_id!r}", node_id=node_id
                 )
-            if not is_registered_engine_kind(defn.get("kind")):
+            engine_kind = defn.get("kind")
+            if not is_registered_engine_kind(engine_kind):
                 raise WorkflowCompileError("Engine preset kind is not registered", node_id=node_id)
             # Node-level config overrides never went through engine_defs' creation-time
             # checks; re-validate so a saved workflow can't smuggle a hostile test_cmd.
@@ -384,7 +385,12 @@ async def compile_workflow_def(
                     f"{type(node_options).__name__}",
                     node_id=node_id,
                 )
-            engine_options = {**(defn.get("options") or {}), **(node_options or {})}
+            stored_options = defn.get("options")
+            if stored_options is not None and not isinstance(stored_options, dict):
+                raise WorkflowCompileError(
+                    "Engine preset options must be an object", node_id=node_id
+                )
+            engine_options = {**(stored_options or {}), **(node_options or {})}
 
             # None override falls back to the def's value rather than
             # discarding the (stricter) stored budget.
@@ -394,8 +400,7 @@ async def compile_workflow_def(
             engine_max_agents = defn.get("max_agents") if node_agents is None else node_agents
 
             try:
-                _validate_options(engine_options)
-                _validate_kind_options(defn.get("kind"), engine_options)
+                _validate_preset_options(engine_kind, engine_options)
                 _validate_budget("max_depth", engine_max_depth)
                 _validate_budget("max_agents", engine_max_agents)
             except ValueError as exc:
@@ -407,10 +412,10 @@ async def compile_workflow_def(
             node_cwd = config.get("cwd")
             if node_cwd is not None:
                 resolved_cwd = _resolve_node_cwd(node_id, node_cwd, base_dir)
-                if defn.get("kind") != "coding":
+                if engine_kind != "coding":
                     raise WorkflowCompileError(
                         f"node {node_id!r} sets config.cwd but its engine "
-                        f"kind is {defn.get('kind')!r}; cwd is only "
+                        f"kind is {engine_kind!r}; cwd is only "
                         "supported on 'coding' engine nodes in v1.1",
                         node_id=node_id,
                     )
@@ -418,11 +423,6 @@ async def compile_workflow_def(
 
             input_binding = {}
             if typed:
-                if ("input" in config) == ("input_from" in config):
-                    raise WorkflowCompileError(
-                        "engine requires exactly one of config.input or config.input_from",
-                        node_id=node_id,
-                    )
                 if "input" in config:
                     input_binding["engine_input"] = config["input"]
                 else:
@@ -431,7 +431,7 @@ async def compile_workflow_def(
                 "engine",
                 **input_binding,
                 node_id=node_id,
-                engine_kind=defn.get("kind"),
+                engine_kind=engine_kind,
                 engine_model=config.get("model") or defn.get("model"),
                 engine_max_depth=engine_max_depth,
                 engine_max_agents=engine_max_agents,
@@ -456,11 +456,9 @@ async def compile_workflow_def(
             )
         src_op = id_map.get(src_wf)
         if dst_wf in predecessor_inputs and predecessor_inputs[dst_wf] == src_wf:
-            if src_op is None:
-                raise WorkflowCompileError(
-                    "config.input_from requires an executable predecessor", node_id=dst_wf
-                )
-            graph.internal_nodes[dst_op].parameters["engine_input_key"] = f"{src_op}_result"
+            graph.internal_nodes[dst_op].parameters.update(
+                engine_input_key=f"{src_op}_result", engine_input_nodes=(src_wf, dst_wf)
+            )
             del predecessor_inputs[dst_wf]
         if src_op is None:
             # Source is an 'input' node -- no Operation-level edge exists, so a condition
@@ -484,12 +482,6 @@ async def compile_workflow_def(
 
         label = [e["label"]] if e.get("label") else []
         graph.add_edge(Edge(head=src_op, tail=dst_op, condition=condition, label=label))
-
-    if predecessor_inputs:
-        raise WorkflowCompileError(
-            "config.input_from requires a direct predecessor",
-            node_id=next(iter(predecessor_inputs)),
-        )
 
     if not graph.is_acyclic():
         raise WorkflowCompileError(
@@ -560,6 +552,10 @@ def build_early_graph(spec: dict[str, Any]) -> dict[str, Any]:
 # ─── The 'engine' Operation kind ────────────────────────────────────────────
 
 
+class _WorkflowEngineFailure(dict[str, Any]):
+    """An engine result carrying the producer's total-agent-failure diagnosis."""
+
+
 def _derive_engine_input(context: dict[str, Any] | None) -> str:
     """Heuristic mapping from upstream flow context to an engine's main positional input. Prefers a predecessor's ``{pred_id}_result`` text, falling back to flow-level inputs."""
     if not context:
@@ -574,7 +570,12 @@ def _derive_engine_input(context: dict[str, Any] | None) -> str:
 
 
 def make_engine_operation(
-    session: Any, *, on_branch_created: Callable[[Any], None] | None = None
+    session: Any,
+    *,
+    on_branch_created: Callable[[Any], None] | None = None,
+    on_binding_error: Callable[[WorkflowCompileError], None] | None = None,
+    predecessor_result: Callable[[str], Any] | None = None,
+    mark_total_failure: bool = False,
 ) -> Callable[..., Awaitable[Any]]:
     """Build the 'engine' Branch-operation closure for one workflow run. Runs in-process against the SAME session so any sub-agent branches it spawns are wired into this run."""
 
@@ -588,6 +589,7 @@ def make_engine_operation(
         engine_workspace: str | None = None,
         engine_input: str | None = None,
         engine_input_key: str | None = None,
+        engine_input_nodes: tuple[str, str] | None = None,
         **_ignored: Any,
     ) -> Any:
         from lionhub.orchestration.engine_definitions import KIND_META, import_engine_class
@@ -611,16 +613,28 @@ def make_engine_operation(
         if engine_kind == "coding":
             run_kwargs["test_cmd"] = options.get("test_cmd")
         if engine_kind in ("coding", "hypothesis") and options.get("export_dir"):
-            run_kwargs["export_dir"] = options["export_dir"]
+            run_kwargs["export_dir"] = _resolve_engine_export_dir(options["export_dir"])
         if engine_kind == "coding" and engine_workspace:
             run_kwargs["workspace"] = engine_workspace
 
         if engine_input_key is not None:
-            if context is None or engine_input_key not in context:
-                raise ValueError("workflow engine input predecessor has no result")
+            source, consumer = engine_input_nodes or (engine_input_key, engine_kind)
+            value = (context or {}).get(engine_input_key)
+            if value is not None and predecessor_result is not None:
+                # Flow projects compound values to dictionaries for generic context.
+                # A declared predecessor binds its original JSON value, including arrays.
+                value = predecessor_result(source)
+            if value is None:
+                error = WorkflowCompileError(
+                    f"predecessor {source} has no result for engine node {consumer}",
+                    node_id=consumer,
+                )
+                if on_binding_error is not None:
+                    on_binding_error(error)
+                raise error
             from ._workflow_bindings import _encode_result
 
-            spec_input = _encode_result(context[engine_input_key])
+            spec_input = _encode_result(value)
         elif engine_input is not None:
             spec_input = engine_input
         else:
@@ -636,10 +650,11 @@ def make_engine_operation(
 
         if getattr(engine, "_total_agent_failure", False):
             agent_errors = getattr(engine, "_agent_errors", [])
-            return {
+            failure = {
                 "error": f"all {len(agent_errors)} sub-agent(s) failed: {'; '.join(agent_errors)}",
                 "engine_span_id": engine_span_id,
             }
+            return _WorkflowEngineFailure(failure) if mark_total_failure else failure
 
         if hasattr(result, "model_dump"):
             return {**result.model_dump(mode="json"), "engine_span_id": engine_span_id}

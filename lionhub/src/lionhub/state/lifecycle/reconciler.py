@@ -40,7 +40,7 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -123,51 +123,17 @@ async def _await_hook(
     awaitable: Awaitable[Any],
     timeout: float,
     admission: _AttemptAdmission | None = None,
-    *,
-    safe_transition_id: str | None = None,
-    late_ack: Callable[[], Coroutine[Any, Any, None]] | None = None,
 ) -> Any:
     """Treat a hook's own cancellation as failure, but propagate parent cancellation."""
     task = asyncio.ensure_future(awaitable)
 
     def retain_hook() -> None:
-        if admission is not None:
-            if late_ack is not None:
-
-                def acknowledge_late(done: asyncio.Future[Any]) -> None:
-                    try:
-                        outcome = done.result()
-                    except BaseException:
-                        return
-                    if not isinstance(outcome, DeliveryOutcome) or (
-                        outcome not in _STRICT_ACKNOWLEDGE_OUTCOMES
-                    ):
-                        return
-                    coroutine = None
-                    try:
-                        coroutine = late_ack()
-                        acknowledgement = asyncio.create_task(coroutine)
-                    except BaseException as exc:
-                        if coroutine is not None:
-                            coroutine.close()
-                        logger.warning(
-                            "Could not schedule late ACK for %s: %s",
-                            admission.key[2],
-                            type(exc).__name__,
-                        )
-                        return
-                    admission.retain(acknowledgement, label="ACK")
-
-                # This callback must retain the ACK before the hook's retention
-                # callback releases the last admission reference.
-                task.add_done_callback(acknowledge_late)
-            admission.retain(task)
-        elif safe_transition_id is not None:
-            task.add_done_callback(
-                lambda done: _observe_durable_task(done, safe_transition_id, "hook")
-            )
-        else:
+        if admission is None:
             task.add_done_callback(_observe_cancelled_hook)
+        else:
+            # Retain a late ACK before the hook releases its last admission reference.
+            task.add_done_callback(admission.acknowledge_late_outcome)
+            admission.retain(task)
 
     try:
         done, _ = await asyncio.wait({task}, timeout=timeout)
@@ -288,6 +254,30 @@ class _AttemptAdmission:
     timed_out: bool = False
     clock: Callable[[], float] = time.monotonic
 
+    def acknowledge_late_outcome(self, done: asyncio.Future[Any]) -> None:
+        try:
+            outcome = done.result()
+        except BaseException:
+            return
+        if not isinstance(outcome, DeliveryOutcome) or (
+            outcome not in _STRICT_ACKNOWLEDGE_OUTCOMES
+        ):
+            return
+        coroutine = None
+        try:
+            coroutine = _acknowledge_late(self)
+            acknowledgement = asyncio.create_task(coroutine)
+        except BaseException as exc:
+            if coroutine is not None:
+                coroutine.close()
+            logger.warning(
+                "Could not schedule late ACK for %s: %s",
+                self.key[2],
+                type(exc).__name__,
+            )
+            return
+        self.retain(acknowledgement, label="ACK")
+
     def retain(
         self,
         task: asyncio.Future[Any] | concurrent.futures.Future[Any],
@@ -306,26 +296,27 @@ class _AttemptAdmission:
                 elif observe:
                     _observe_cancelled_hook(done)
             finally:
-                keeper = None
                 with _workers_lock:
                     self.pending -= 1
-                    if not self.owner and self.pending == 0 and _attempts.get(self.key) is self:
-                        del _attempts[self.key]
-                        keeper, self.keeper = self.keeper, None
-                        _clear_saturation_if_recovered(self.key[:2])
+                    keeper = self._remove_if_idle()
                 if keeper is not None:
                     keeper.close()
 
         task.add_done_callback(settled)
 
+    def _remove_if_idle(self) -> sqlite3.Connection | None:
+        """Remove the last reservation under the lock; close its keeper outside."""
+        if self.owner or self.pending or _attempts.get(self.key) is not self:
+            return None
+        del _attempts[self.key]
+        keeper, self.keeper = self.keeper, None
+        _clear_saturation_if_recovered(self.key[:2])
+        return keeper
+
     def release(self) -> None:
-        keeper = None
         with _workers_lock:
             self.owner = False
-            if self.pending == 0 and _attempts.get(self.key) is self:
-                del _attempts[self.key]
-                keeper, self.keeper = self.keeper, None
-                _clear_saturation_if_recovered(self.key[:2])
+            keeper = self._remove_if_idle()
         if keeper is not None:
             keeper.close()
 
@@ -343,6 +334,28 @@ def _open_shared_keeper(store: str, db: Any) -> sqlite3.Connection | None:
     return keeper
 
 
+def _reservations(scope: tuple[str, str]) -> Iterator[_Worker | _AttemptAdmission]:
+    """Yield workers then admissions in this scope while the caller holds the lock."""
+    for registry in (_workers, _attempts):
+        for key, reservation in registry.items():
+            if key[:2] == scope:
+                yield reservation
+
+
+def _can_reserve(
+    key: tuple[str, str, str], limit: int, admission: _AttemptAdmission | None = None
+) -> bool:
+    """Decide under the lock; a worker may reuse only its own existing attempt slot."""
+    owner = _attempts.get(key)
+    if key in _workers or (owner is not None and owner is not admission):
+        return False
+    occupied = {key}
+    for reservation in _reservations(key[:2]):
+        occupied.add(reservation.key)
+        limit = min(limit, reservation.limit)
+    return len(occupied) <= limit
+
+
 def _reserve_attempt(
     store: str,
     consumer: str,
@@ -356,13 +369,7 @@ def _reserve_attempt(
 ) -> _AttemptAdmission | None:
     key = (store, consumer, transition_id)
     with _workers_lock:
-        if key in _attempts or key in _workers:
-            return None
-        workers = [worker for k, worker in _workers.items() if k[:2] == key[:2]]
-        attempts = [item for k, item in _attempts.items() if k[:2] == key[:2]]
-        active_keys = {item.key for item in (*workers, *attempts)}
-        capacity = min([limit, *(item.limit for item in (*workers, *attempts))])
-        if len(active_keys) >= capacity:
+        if not _can_reserve(key, limit):
             return None
         keeper = _open_shared_keeper(store, db)
         admission = _AttemptAdmission(
@@ -446,16 +453,7 @@ def _reserve_worker(
     if started_at is None:
         started_at = clock()
     with _workers_lock:
-        active = [worker for k, worker in _workers.items() if k[:2] == key[:2]]
-        attempts = [item for k, item in _attempts.items() if k[:2] == key[:2]]
-        own = _attempts.get(key)
-        if key in _workers or (own is not None and own is not admission):
-            return None
-        active_keys = {item.key for item in (*active, *attempts)}
-        capacity = min([limit, *(item.limit for item in (*active, *attempts))])
-        if len(active_keys) > capacity:
-            return None
-        if key not in active_keys and len(active_keys) >= capacity:
+        if not _can_reserve(key, limit, admission):
             return None
         future: concurrent.futures.Future[Any] = concurrent.futures.Future()
         # A loop closing can cancel its asyncio wrapper, but must never cancel
@@ -489,16 +487,14 @@ def _clear_saturation_if_recovered(scope: tuple[str, str]) -> None:
     """
     warning = _saturation_warnings.get(scope)
     if warning is not None:
-        remaining = {key for key in _workers if key[:2] == scope}
-        remaining.update(key for key in _attempts if key[:2] == scope)
+        remaining = {item.key for item in _reservations(scope)}
         if len(remaining) < warning.threshold:
             del _saturation_warnings[scope]
 
 
 def _capacity_reservations(scope: tuple[str, str]) -> list[tuple[Any, ...]]:
     """Snapshot each shared key once; the caller holds ``_workers_lock``."""
-    keys = {key: None for key in _workers if key[:2] == scope}
-    keys.update({key: None for key in _attempts if key[:2] == scope})
+    keys = dict.fromkeys(item.key for item in _reservations(scope))
     active = []
     for key in keys:
         worker, admission = _workers.get(key), _attempts.get(key)
@@ -1446,6 +1442,31 @@ class AttemptResult:
     attempted: bool = False
 
 
+@dataclass(slots=True)
+class _AttemptState:
+    """Evidence available if the caller leaves before the attempt returns."""
+
+    phase: Literal["preparing", "delivering", "acknowledging"] = "preparing"
+    outcome: DeliveryOutcome | None = None
+
+    def advance(self, outcome: DeliveryOutcome | None = None) -> bool:
+        """Begin delivery, then enter the ACK phase only for an accepted outcome."""
+        if self.phase == "preparing" and outcome is None:
+            self.phase = "delivering"
+        elif self.phase == "delivering":
+            if outcome not in _STRICT_ACKNOWLEDGE_OUTCOMES:
+                return False
+            self.phase, self.outcome = "acknowledging", outcome
+        else:
+            raise RuntimeError("invalid terminal attempt transition")
+        return True
+
+    def failure(self, *, timed_out: bool) -> AttemptResult:
+        if timed_out and self.phase == "acknowledging":
+            return AttemptResult("uncertain", self.outcome, attempted=True)
+        return AttemptResult("failed", attempted=self.phase != "preparing")
+
+
 class TerminalReconciler:
     """A process-local retry cursor; independent processes may deliver the same fact.
 
@@ -1507,10 +1528,7 @@ class TerminalReconciler:
         assert self._store_identity is not None
         _release_closed_loop_workers(self._store_identity, self.consumer)
         with _workers_lock:
-            keys = {key[2] for key in _workers if key[:2] == (self._store_identity, self.consumer)}
-            keys.update(
-                key[2] for key in _attempts if key[:2] == (self._store_identity, self.consumer)
-            )
+            keys = {item.key[2] for item in _reservations((self._store_identity, self.consumer))}
         return keys, len(keys)
 
     def _report_capacity(
@@ -1608,20 +1626,11 @@ class TerminalReconciler:
         transition_id: str,
         db: Any,
         admission: _AttemptAdmission | None = None,
-        *,
-        strict_outcomes: bool = False,
     ) -> tuple[DeliveryOutcome, _Worker | None]:
         call = prepared.call
 
-        async def acknowledge_late() -> None:
-            assert admission is not None
-            await _acknowledge_late(admission)
-
-        late_ack = acknowledge_late if strict_outcomes and admission is not None else None
-        if strict_outcomes and inspect.iscoroutinefunction(call):
-            return await _await_hook(
-                call(), timeout=self.timeout, admission=admission, late_ack=late_ack
-            ), None
+        if admission is not None and inspect.iscoroutinefunction(call):
+            return await _await_hook(call(), timeout=self.timeout, admission=admission), None
         assert self._store_identity is not None
         worker = _reserve_worker(
             self._store_identity,
@@ -1632,7 +1641,7 @@ class TerminalReconciler:
             started_at=self.clock(),
             timeout_seconds=self.timeout,
             clock=self.clock,
-            strict_outcomes=strict_outcomes,
+            strict_outcomes=admission is not None,
             admission=admission,
         )
         if worker is None:
@@ -1666,7 +1675,7 @@ class TerminalReconciler:
         except BaseException:
             _release_worker(worker)
             raise
-        if strict_outcomes and asyncio.isfuture(result):
+        if admission is not None and asyncio.isfuture(result):
             try:
                 foreign = result.get_loop() is not asyncio.get_running_loop()
             except BaseException:
@@ -1683,20 +1692,70 @@ class TerminalReconciler:
             with _workers_lock:
                 worker.deadline = deadline
             try:
-                if strict_outcomes:
-                    result = await _await_hook(
-                        result, timeout=self.timeout, admission=admission, late_ack=late_ack
-                    )
+                if admission is not None:
+                    result = await _await_hook(result, timeout=self.timeout, admission=admission)
                 else:
                     return await _await_reserved_hook(worker, result, timeout=self.timeout)
             except asyncio.CancelledError:
-                if strict_outcomes:
+                if admission is not None:
                     _release_worker(worker)
                 raise
             except BaseException:
                 _release_worker(worker)
                 raise
         return result, worker
+
+    async def _perform_attempt(
+        self, admission: _AttemptAdmission, state: _AttemptState
+    ) -> AttemptResult:
+        db, transition_id = admission.db, admission.key[2]
+        row = await get_owed_transition(db, self.consumer, transition_id)
+        if row is None:
+            return AttemptResult("not_owed")
+        preparation = asyncio.ensure_future(self.prepare(row, db))
+        try:
+            prepared = await asyncio.wait_for(shield_quietly(preparation), timeout=self.timeout)
+        except (TimeoutError, asyncio.CancelledError):
+            admission.retain(preparation)
+            preparation.cancel()
+            raise
+        # Another process may have acknowledged or retired while preparation ran.
+        if await get_owed_transition(db, self.consumer, transition_id) is None:
+            return AttemptResult("not_owed")
+        # This is the final active check; a later retirement permits this
+        # already-admitted effect and its ACK to finish.
+        if not await _consumer_is_active(db, self.consumer):
+            return AttemptResult("not_owed")
+        state.advance()
+        worker = None
+        try:
+            if isinstance(prepared, PreparedDelivery):
+                outcome, worker = await self._invoke(prepared, transition_id, db, admission)
+            else:
+                outcome = prepared
+            if not state.advance(outcome):
+                return AttemptResult("failed", outcome, attempted=True)
+            acknowledgement = asyncio.create_task(ack_delivery(db, transition_id, self.consumer))
+            try:
+                await shield_quietly(acknowledgement)
+            except asyncio.CancelledError:
+                # The transaction might have committed; prevent another
+                # same-process attempt until its actual result is observed.
+                admission.retain(acknowledgement, label="ACK")
+                raise
+            except Exception:
+                # A failed response can follow a successful commit. Resolve
+                # against the durable ledger before reporting a retry debt.
+                try:
+                    acknowledged = await is_acknowledged(db, transition_id, self.consumer)
+                except Exception:
+                    return AttemptResult("uncertain", outcome, attempted=True)
+                if not acknowledged:
+                    return AttemptResult("failed", outcome, attempted=True)
+            return AttemptResult("acknowledged", outcome, attempted=True)
+        finally:
+            if worker is not None:
+                _release_worker(worker)
 
     async def _attempt_one(
         self,
@@ -1730,84 +1789,18 @@ class TerminalReconciler:
             return AttemptResult("failed")
         if admission is None:
             return AttemptResult("busy")
-        started = False
-        ack_uncertain = False
-        observed_outcome: DeliveryOutcome | None = None
-
-        async def perform() -> AttemptResult:
-            nonlocal started, ack_uncertain, observed_outcome
-            row = await get_owed_transition(db, self.consumer, transition_id)
-            if row is None:
-                return AttemptResult("not_owed")
-            preparation = asyncio.ensure_future(self.prepare(row, db))
-            try:
-                prepared = await asyncio.wait_for(shield_quietly(preparation), timeout=self.timeout)
-            except (TimeoutError, asyncio.CancelledError):
-                admission.retain(preparation)
-                preparation.cancel()
-                raise
-            # Another process may have acknowledged or retired while preparation ran.
-            if await get_owed_transition(db, self.consumer, transition_id) is None:
-                return AttemptResult("not_owed")
-            # This is the final active check; a later retirement permits this
-            # already-admitted effect and its ACK to finish.
-            if not await _consumer_is_active(db, self.consumer):
-                return AttemptResult("not_owed")
-            started = True
-            worker = None
-            try:
-                if isinstance(prepared, PreparedDelivery):
-                    outcome, worker = await self._invoke(
-                        prepared, transition_id, db, admission, strict_outcomes=True
-                    )
-                else:
-                    outcome = prepared
-                accepted = outcome in _STRICT_ACKNOWLEDGE_OUTCOMES
-                if not accepted:
-                    return AttemptResult("failed", outcome, attempted=True)
-                observed_outcome = outcome
-                ack_uncertain = True
-                acknowledgement = asyncio.create_task(
-                    ack_delivery(db, transition_id, self.consumer)
-                )
-                try:
-                    await shield_quietly(acknowledgement)
-                except asyncio.CancelledError:
-                    # The transaction might have committed; prevent another
-                    # same-process attempt until its actual result is observed.
-                    admission.retain(acknowledgement, label="ACK")
-                    raise
-                except Exception:
-                    # A failed response can follow a successful commit. Resolve
-                    # against the durable ledger before reporting a retry debt.
-                    try:
-                        acknowledged = await is_acknowledged(db, transition_id, self.consumer)
-                    except Exception:
-                        return AttemptResult("uncertain", outcome, attempted=True)
-                    if not acknowledged:
-                        ack_uncertain = False
-                        return AttemptResult("failed", outcome, attempted=True)
-                ack_uncertain = False
-                return AttemptResult("acknowledged", outcome, attempted=True)
-            finally:
-                if worker is not None:
-                    _release_worker(worker)
-
+        state = _AttemptState()
         try:
-            return await asyncio.wait_for(perform(), timeout=self.timeout)
+            return await asyncio.wait_for(self._perform_attempt(admission, state), self.timeout)
         except _WorkerBusyError:
             return AttemptResult("busy")
         except TimeoutError:
             with _workers_lock:
                 admission.timed_out = True
-            if ack_uncertain:
-                return AttemptResult("uncertain", observed_outcome, attempted=True)
-            return AttemptResult("failed", attempted=started)
-        except asyncio.CancelledError:
-            raise
+            return state.failure(timed_out=True)
         except Exception as exc:
             logger.warning("Terminal delivery failed for %s: %s", transition_id, type(exc).__name__)
-            return AttemptResult("failed", attempted=started)
+            return state.failure(timed_out=False)
         finally:
             admission.release()
 

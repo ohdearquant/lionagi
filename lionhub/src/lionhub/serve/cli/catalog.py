@@ -27,125 +27,51 @@ __all__ = (
     "seed_for",
 )
 
-# Fixed CLI seed tuple: the 23 canonical commands in their existing order.
+
+def _cli_seed(name: str, help_text: str, *, aliases: tuple[str, ...] = ()) -> CliSeed:
+    return CliSeed(name=name, help=help_text, module=f"lionhub.serve.cli.{name}", aliases=aliases)
+
+
+# Canonical order for help and registration. Commands owned by other modules name them here.
 _CLI_SEEDS: tuple[CliSeed, ...] = (
+    _cli_seed("orchestrate", "Multi-agent orchestration patterns.", aliases=("o",)),
+    _cli_seed("agent", "Spawn one-shot subagent (blocking); prints final response."),
+    CliSeed("casts", "inspect built-in roles and modes", module="lionhub.agent.casts.surfaces"),
+    _cli_seed("engine", "Run domain-specific multi-agent engine pipelines."),
+    _cli_seed("team", "Team messaging — send/receive between named agents."),
+    _cli_seed("studio", "Lion Studio server"),
+    _cli_seed("schedule", "Manage lionagi Studio schedules."),
+    _cli_seed("remote", "Run agent legs on a remote leg host."),
+    _cli_seed("state", "Inspect and migrate lionagi state.db."),
+    _cli_seed("invoke", "Track a skill-level orchestration."),
+    _cli_seed("kill", "Terminate a running entity (run/session/play/show)."),
+    _cli_seed("mirror", "Mirror Claude Code sessions into studio (live)."),
+    _cli_seed("monitor", "Observe play/agent/run progress in real-time.", aliases=("mon",)),
+    _cli_seed("dispatch", "Inspect and acknowledge durable dispatch_outbox rows."),
+    _cli_seed("profile", "Inspect agent profiles and their resolved models."),
+    _cli_seed("doctor", "Check the lionagi CLI environment/install for common failure modes."),
+    _cli_seed("stats", "Read-only aggregate reporting over lionagi's StateDB."),
+    _cli_seed("plugin", "Inspect, trust, and enable/disable LionAGI plugin bundles."),
+    _cli_seed("hooks", "Import Claude Code / Codex hook configs; trust imported hook commands."),
     CliSeed(
-        name="orchestrate",
-        help="Multi-agent orchestration patterns.",
-        module="lionhub.serve.cli.orchestrate",
-        aliases=("o",),
-    ),
-    CliSeed(
-        name="agent",
-        help="Spawn one-shot subagent (blocking); prints final response.",
-        module="lionhub.serve.cli.agent",
-    ),
-    CliSeed(
-        name="casts",
-        help="inspect built-in roles and modes",
-        module="lionhub.agent.casts.surfaces",
-    ),
-    CliSeed(
-        name="engine",
-        help="Run domain-specific multi-agent engine pipelines.",
-        module="lionhub.serve.cli.engine",
-    ),
-    CliSeed(
-        name="team",
-        help="Team messaging — send/receive between named agents.",
-        module="lionhub.serve.cli.team",
-    ),
-    CliSeed(
-        name="studio",
-        help="Lion Studio server",
-        module="lionhub.serve.cli.studio",
-    ),
-    CliSeed(
-        name="schedule",
-        help="Manage lionagi Studio schedules.",
-        module="lionhub.serve.cli.schedule",
-    ),
-    CliSeed(
-        name="remote",
-        help="Run agent legs on a remote leg host.",
-        module="lionhub.serve.cli.remote",
-    ),
-    CliSeed(
-        name="state",
-        help="Inspect and migrate lionagi state.db.",
-        module="lionhub.serve.cli.state",
-    ),
-    CliSeed(
-        name="invoke",
-        help="Track a skill-level orchestration.",
-        module="lionhub.serve.cli.invoke",
-    ),
-    CliSeed(
-        name="kill",
-        help="Terminate a running entity (run/session/play/show).",
-        module="lionhub.serve.cli.kill",
-    ),
-    CliSeed(
-        name="mirror",
-        help="Mirror Claude Code sessions into studio (live).",
-        module="lionhub.serve.cli.mirror",
-    ),
-    CliSeed(
-        name="monitor",
-        help="Observe play/agent/run progress in real-time.",
-        module="lionhub.serve.cli.monitor",
-        aliases=("mon",),
-    ),
-    CliSeed(
-        name="dispatch",
-        help="Inspect and acknowledge durable dispatch_outbox rows.",
-        module="lionhub.serve.cli.dispatch",
-    ),
-    CliSeed(
-        name="doctor",
-        help="Check the lionagi CLI environment/install for common failure modes.",
-        module="lionhub.serve.cli.doctor",
-    ),
-    CliSeed(
-        name="stats",
-        help="Read-only aggregate reporting over lionagi's StateDB.",
-        module="lionhub.serve.cli.stats",
-    ),
-    CliSeed(
-        name="plugin",
-        help="Inspect, trust, and enable/disable LionAGI plugin bundles.",
-        module="lionhub.serve.cli.plugin",
-    ),
-    CliSeed(
-        name="hooks",
-        help="Import Claude Code / Codex hook configs; trust imported hook commands.",
-        module="lionhub.serve.cli.hooks",
-    ),
-    CliSeed(
-        name="lionagi-dir",
-        help="Trust a project's .lionagi directory for runs the MCP server starts.",
+        "lionagi-dir",
+        "Trust a project's .lionagi directory for runs the MCP server starts.",
         module="lionhub.serve.cli.lionagi_dir",
     ),
     CliSeed(
-        name="handshake",
-        help="Report the machine-result contract version this build speaks.",
+        "handshake",
+        "Report the machine-result contract version this build speaks.",
         module="lionhub.serve.cli.machine",
     ),
     CliSeed(
-        name="runs",
-        help="List recorded runs and what each one wrote.",
-        module="lionhub.serve.cli.machine",
+        "runs", "List recorded runs and what each one wrote.", module="lionhub.serve.cli.machine"
     ),
     CliSeed(
-        name="lifecycle",
-        help="Report the recorded lifecycle state of a run.",
+        "lifecycle",
+        "Report the recorded lifecycle state of a run.",
         module="lionhub.serve.cli.machine",
     ),
-    CliSeed(
-        name="mcp",
-        help="Serve the lionagi MCP server (background job submit/query) over stdio.",
-        module="lionhub.serve.cli.mcp",
-    ),
+    _cli_seed("mcp", "Serve the lionagi MCP server (background job submit/query) over stdio."),
 )
 
 

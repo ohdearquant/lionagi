@@ -168,7 +168,7 @@ file.
 
 ## The catalog
 
-46 verbs are reachable. Both tables in this section are checked against the
+47 verbs are reachable. Both tables in this section are checked against the
 registry by the test suite, so a verb added or withdrawn without updating them
 fails a test rather than going unnoticed. The registry is the authority; ask it
 directly with:
@@ -221,6 +221,7 @@ python -c "from lionhub.serve.mcp import verbs as v; print(len(v.VERBS)); [print
 | `state.ls` | Sessions in the lifecycle store with their branch and message counts. |
 | `state.stats` | Store and write-ahead-log size, per-table row counts, session status spread. |
 | `state.terminal-consumer.list` | Registered terminal consumers and their outstanding deliveries. |
+| `state.version` | The store's recorded schema version beside the one this build writes. |
 | `stats.runs` | Run counts and first/last timestamps, grouped by project/kind/agent/model/status. |
 | `team.create` | Create a new team with named members. |
 | `team.list` | Teams on disk with their members and message counts. |
@@ -229,6 +230,10 @@ python -c "from lionhub.serve.mcp import verbs as v; print(len(v.VERBS)); [print
 | `team.show` | Show team details and messages. |
 
 <!-- mcp-catalog:available:end -->
+
+For an Antigravity (Gemini CLI) profile, `profile.show` adds `cli_model.name`, the display name
+passed to `agy --model`, and `cli_model.availability` set to `not_checked`. Run `li profile show NAME --check-availability` from the same working directory and login
+to ask the provider CLI about that account.
 
 There is deliberately **no parameter table here**. A verb's parameters are
 projected from the CLI parser at call time, so a table written by hand would

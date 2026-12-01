@@ -4,7 +4,6 @@
 
 import json
 import sqlite3
-from pathlib import Path
 
 import pytest
 from sqlalchemy import event
@@ -12,13 +11,10 @@ from sqlalchemy.engine import Engine
 
 from lionhub.serve.daemon.services import schedules
 from lionhub.state.db import StateDB
+from tests import _state_path_fixtures
+from tests._state_seed import seed_progression_session
 
-
-@pytest.fixture
-def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", path)
-    return path
+isolated_db = _state_path_fixtures.temp_db_path
 
 
 async def create_schedule(db: StateDB, sid: str, **fields) -> None:
@@ -315,15 +311,13 @@ async def test_status_fields_and_reconciled_error_class_match_history(isolated_d
         await db.create_invocation(
             {"id": "inv", "skill": "agent", "status": "failed", "started_at": 100}
         )
-        await db.create_progression("progression")
-        await db.create_session(
-            {
-                "id": "session",
-                "progression_id": "progression",
-                "invocation_id": "inv",
-                "status": "failed",
-                "status_reason_summary": "Connection refused: private host",
-            }
+        await seed_progression_session(
+            db,
+            id="session",
+            progression_id="progression",
+            invocation_id="inv",
+            status="failed",
+            status_reason_summary="Connection refused: private host",
         )
         await db.update_status(
             "session",
@@ -352,14 +346,12 @@ async def test_status_fields_and_reconciled_error_class_match_history(isolated_d
     assert all(row["error_class"] == "network" for row in summary["runs"])
     assert "private" not in str(summary)
     async with StateDB() as db:
-        await db.create_progression("active-progression")
-        await db.create_session(
-            {
-                "id": "active-session",
-                "progression_id": "active-progression",
-                "invocation_id": "inv",
-                "status": "running",
-            }
+        await seed_progression_session(
+            db,
+            id="active-session",
+            progression_id="active-progression",
+            invocation_id="inv",
+            status="running",
         )
     # One active child prevents grading the invocation from its terminal sibling.
     summary = (await list_rows())[0]["recent_runs_summary"]
@@ -585,14 +577,8 @@ async def test_recent_batch_preserves_identifier_values_and_linked_evidence(isol
         await db.create_invocation(
             {"id": iid, "skill": "agent", "status": "completed", "started_at": 100}
         )
-        await db.create_progression("progression")
-        await db.create_session(
-            {
-                "id": "session",
-                "progression_id": "progression",
-                "invocation_id": iid,
-                "status": "completed",
-            }
+        await seed_progression_session(
+            db, id="session", progression_id="progression", invocation_id=iid, status="completed"
         )
         await create_run(db, sid, "run", invocation_id=iid)
         grouped, invocations, sessions = await schedules._read_run_batch(db, [sid, sid])

@@ -58,6 +58,8 @@ def _retained_message_ids_sql(
     *,
     excluded_progressions_sql: str | None = None,
     deferred_direct_sql: str | None = None,
+    excluded_sessions_sql: str | None = None,
+    count_non_arrays: bool = False,
 ) -> str:
     excluded = (
         f" AND NOT EXISTS (SELECT 1 FROM ({excluded_progressions_sql}) AS excluded"  # noqa: S608
@@ -65,16 +67,31 @@ def _retained_message_ids_sql(
         if excluded_progressions_sql is not None
         else ""
     )
+    # The PostgreSQL archive verifier computes survivors before removing its roots.
+    # Both caller-provided id sets have non-null primary keys.
+    keep_session = f" AND id NOT IN ({excluded_sessions_sql})" if excluded_sessions_sql else ""
+    keep_branch = (
+        f" AND session_id NOT IN ({excluded_sessions_sql})" if excluded_sessions_sql else ""
+    )
     deferred = f" UNION ALL {deferred_direct_sql}" if deferred_direct_sql is not None else ""
+    members = _progression_members(dialect)
+    member_filter = "members.value IS NOT NULL"
+    if count_non_arrays:
+        # The PostgreSQL verifier counts one SQL NULL per non-array while reading its
+        # references. Real NULL members never name a message and are filtered first.
+        members = (
+            f"LATERAL (SELECT value FROM {members} WHERE value IS NOT NULL"  # noqa: S608
+            f" UNION ALL SELECT NULL WHERE {_non_array_progression_sql(dialect)}) AS members(value)"
+        )
+        member_filter = "TRUE"
     # The message key is TEXT. SQLite's compound comparisons do not coerce
     # numeric members to text, so both prune paths cast before comparing IDs.
     return (
         f"SELECT CAST(members.value AS TEXT) FROM progressions p"  # noqa: S608
-        f" CROSS JOIN {_progression_members(dialect)}"
-        f" WHERE members.value IS NOT NULL{excluded}"
-        " UNION ALL SELECT first_msg_id FROM sessions WHERE first_msg_id IS NOT NULL"
-        " UNION ALL SELECT last_msg_id FROM sessions WHERE last_msg_id IS NOT NULL"
-        " UNION ALL SELECT system_msg_id FROM branches WHERE system_msg_id IS NOT NULL"
+        f" CROSS JOIN {members} WHERE {member_filter}{excluded}"
+        f" UNION ALL SELECT first_msg_id FROM sessions WHERE first_msg_id IS NOT NULL{keep_session}"
+        f" UNION ALL SELECT last_msg_id FROM sessions WHERE last_msg_id IS NOT NULL{keep_session}"
+        f" UNION ALL SELECT system_msg_id FROM branches WHERE system_msg_id IS NOT NULL{keep_branch}"
         f"{deferred}"
     )
 

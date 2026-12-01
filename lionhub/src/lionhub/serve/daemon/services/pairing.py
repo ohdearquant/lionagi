@@ -13,6 +13,7 @@ to the page's origin, which the two Operator decision routes read.
 from __future__ import annotations
 
 import os
+from functools import partial as _partial
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
@@ -33,14 +34,10 @@ class PairRequest(BaseModel):
     code: str = Field(min_length=1, max_length=256)
 
 
-@studio_route(
-    "/studio/pairing-codes",
-    method="POST",
-    area="pairing",
-    tags=[],
-    name="create_pairing_code",
-    status_code=410,
-)
+_post = _partial(studio_route, method="POST", area="pairing")
+
+
+@_post("/studio/pairing-codes", tags=[], name="create_pairing_code", status_code=410)
 async def create_pairing_code_route(request: Request) -> dict[str, object]:
     """Retired: a code is minted by the daemon, never by an HTTP request.
 
@@ -60,7 +57,7 @@ async def create_pairing_code_route(request: Request) -> dict[str, object]:
     )
 
 
-@studio_route("/studio/pair", method="POST", area="pairing", tags=[], name="redeem_pairing_code")
+@_post("/studio/pair", tags=[], name="redeem_pairing_code")
 async def redeem_pairing_code_route(request: Request, body: PairRequest) -> dict[str, str]:
     """Spend a pairing code for the bearer a page on an allowed origin sends, and a
     decision capability bound to that origin.
@@ -117,13 +114,7 @@ def _is_same_origin_request(origin: str, request: Request) -> bool:
     return _canonical_origin(origin) == _canonical_origin(f"{scheme}://{host}")
 
 
-@studio_route(
-    "/studio/disconnect",
-    method="POST",
-    area="pairing",
-    tags=[],
-    name="disconnect_decision_capability",
-)
+@_post("/studio/disconnect", tags=[], name="disconnect_decision_capability")
 async def disconnect_decision_capability_route(request: Request) -> dict[str, bool]:
     """Revoke the decision capability a page explicitly disconnects with.
 

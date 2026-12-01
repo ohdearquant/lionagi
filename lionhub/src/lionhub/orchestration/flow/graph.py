@@ -18,6 +18,8 @@ import errno
 import hashlib
 import os
 from dataclasses import dataclass, replace
+from graphlib import TopologicalSorter
+from heapq import heappop, heappush
 from pathlib import Path
 from typing import Any
 
@@ -85,18 +87,27 @@ class GraphSource:
     def plan(self) -> tuple[list[dict[str, Any]], list[str], list[list[int]]]:
         """The graph as a flow's plan: assignment fields, agent ids and dependency positions.
 
-        Each node's ``needs`` become the positions of the nodes it names, in the order it
-        names them, with a repeated name kept once.
+        Emit the earliest node in file order whose dependencies have been emitted. Each
+        node's ``needs`` name those plan positions in declaration order, with repeats kept once.
         """
-        position = {node.id: i for i, node in enumerate(self.nodes)}
+        dependencies = TopologicalSorter({node.id: node.needs for node in self.nodes})
+        dependencies.prepare()
+        file_position = {node.id: i for i, node in enumerate(self.nodes)}
+        ready: list[int] = []
+        plan_position: dict[str, int] = {}
         fields: list[dict[str, Any]] = []
         dep_indices: list[list[int]] = []
-        for node in self.nodes:
+        while dependencies.is_active():
+            for node_id in dependencies.get_ready():
+                heappush(ready, file_position[node_id])
+            node = self.nodes[heappop(ready)]
+            plan_position[node.id] = len(fields)
             fields.append(
                 {"task": node.prompt, "assignee": node.agent, "exit_criteria": node.exit_criteria}
             )
-            dep_indices.append(list(dict.fromkeys(position[need] for need in node.needs)))
-        return fields, [node.id for node in self.nodes], dep_indices
+            dep_indices.append(list(dict.fromkeys(plan_position[need] for need in node.needs)))
+            dependencies.done(node.id)
+        return fields, list(plan_position), dep_indices
 
 
 def _label(path: str) -> str:

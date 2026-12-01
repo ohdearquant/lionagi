@@ -52,6 +52,9 @@ class RunReasons:
     FAILED_EXIT_NONZERO = "run.failed.exit_nonzero"
     FAILED_EXCEPTION = "run.failed.exception"
     # split by classify_provider_error's retryable classification -- see docs/internals/runtime.md
+    FAILED_PROVIDER_INVALID_MODEL = "run.failed.provider_invalid_model"
+    FAILED_PROVIDER_QUOTA_EXHAUSTED = "run.failed.provider_quota_exhausted"
+    FAILED_PROVIDER_AUTH = "run.failed.provider_auth"
     FAILED_PROVIDER_RETRYABLE = "run.failed.provider_retryable"
     FAILED_PROVIDER_NONRETRYABLE = "run.failed.provider_nonretryable"
     # the CLI ended the turn cleanly with no assistant text, no tool call and no error event

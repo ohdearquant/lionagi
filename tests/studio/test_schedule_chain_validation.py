@@ -66,6 +66,7 @@ def test_create_refuses_unpersisted_action_kind_before_write(kind):
     db, err = _run_create(_create_data(action_kind=kind, action_agent="research"))
     assert err is not None
     assert f"action_kind {kind!r}" in str(err)
+    assert ("Engines are launch-only" in str(err)) is (kind == "engine")
     db.create_schedule.assert_not_called()
 
 
@@ -118,6 +119,7 @@ def test_action_patch_rejects_effective_unpersisted_kind(stored_kind, fields):
     db, err = _run_update(fields, _existing(action_kind=stored_kind))
     assert err is not None
     assert "action_kind 'engine'" in str(err)
+    assert "Engines are launch-only" in str(err)
     db.update_schedule.assert_not_awaited()
 
 
@@ -505,10 +507,12 @@ def test_changing_parent_kind_revalidates_effective_stored_chain(field):
     assert error is None
     updated.update_schedule.assert_awaited_once_with("sid-chain-1", description="unrelated")
 
-    updated, error = _run_update({"action_kind": "agent", field: None}, existing=stored)
+    updated, error = _run_update(
+        {"action_kind": "agent", "action_prompt": "step", field: None}, existing=stored
+    )
     assert error is None
     updated.update_schedule.assert_awaited_once_with(
-        "sid-chain-1", action_kind="agent", **{field: None}
+        "sid-chain-1", action_kind="agent", action_prompt="step", **{field: None}
     )
 
 

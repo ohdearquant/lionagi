@@ -19,7 +19,6 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from pathlib import Path
 
 import pytest
 
@@ -28,14 +27,8 @@ from lionhub.state.db import SESSION_TERMINAL_STATUSES, StateDB
 from lionhub.state.lifecycle.callbacks import DEFAULT_TERMINAL_CALLBACKS
 from lionhub.state.reasons import RunReasons
 from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli_logging
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
-
+from tests._state_path_fixtures import temp_db_path as temp_db_path
+from tests._state_seed import seed_progression_session
 
 # The teardown's own status-to-reason mapping, so a session closed as timed_out
 # in a test carries the reason a real one would.
@@ -52,16 +45,14 @@ _REASON_FOR = {
 async def _running_session(db: StateDB) -> str:
     sid = uuid.uuid4().hex[:12]
     prog = str(uuid.uuid4())
-    await db.create_progression(prog)
-    await db.create_session(
-        {
-            "id": sid,
-            "name": "agent",
-            "invocation_kind": "agent",
-            "progression_id": prog,
-            "status": "running",
-            "started_at": 1000.0,
-        }
+    await seed_progression_session(
+        db,
+        id=sid,
+        name="agent",
+        invocation_kind="agent",
+        progression_id=prog,
+        status="running",
+        started_at=1000.0,
     )
     return sid
 

@@ -938,3 +938,81 @@ discovery, never under a declared or inherited grant. Every requested
 server name that is unknown or absent must be
 refused. A required control that an adapter cannot enforce remains subject to D8's refusal before
 spawn.
+
+## Proposed amendment — D6 per-leg MCP attribution and preflight
+
+**Status: Proposed.** This amendment applies D6 and D8 to the optional strict preflight requested
+in [#2956](https://github.com/ohdearquant/lionagi/issues/2956). It requires project review and
+signature before implementation. Existing launches continue to use their current admission rules.
+
+**When refusal takes effect.** Strict preflight has two phases.
+
+1. Before paying for a planner call, check the planner and every leg whose role is already known
+   from a static graph or an explicit agent/profile assignment. A declared roster counts only
+   when the orchestration path already enforces it. A suggested roster or a list of available
+   profiles cannot establish which roles will run. If a required observation for a known leg
+   is missing or disagrees with its requirement, record which leg and server failed and refuse
+   before calling the planner. The planner and each known leg start and attest before the
+   planner's first model call, so refusal there costs no model call. A written graph already
+   supplies its assignments and skips paid planning.
+2. For an assignment first selected by the planner or at a later reactive spawn, check that
+   particular leg before its first model call and, in governed execution, before its
+   `OPERATION_STARTED` append. A required failure denies that leg and is visible in parent
+   status even when another leg passes. This guarantee starts when the assignment becomes known.
+   A planner that has already selected it may have incurred cost. Earlier planning spend and
+   independently admitted work remain visible.
+
+**Who can attest.** The D6 spawning adapter produces the D8 `CapabilityReport` from the same
+child leg and receiving server connection that the check covers. The child keeps that report,
+keyed by its minted actor, with the server and leg it describes. The adapter writes the report;
+the leg's model and the tools it runs cannot write or edit it, and a report from any other
+writer reads as unavailable. Parent `job.status` aggregates
+the child reports and retains each denial or degradation reason. It cannot substitute its own
+probe, another child's result, a declared server list, or an actor string written to a launch
+configuration. The same actor can be minted for multiple runs, so the report must stay with the
+particular child that produced it. The child attests after its process starts and before its
+first model call, because the actor, route and counts it reports exist only once its server
+connection is open. D8's refusal before spawn still applies to every control the adapter can
+judge from the compiled plan. For these observations, which cannot be made before spawn, the
+refusal point is instead the child's first model call and, in governed execution, its
+`OPERATION_STARTED` append. A child that has not attested makes neither.
+
+For each server the report distinguishes the requested actor or explicit anonymous intent from
+the actor actually observed. An anonymous fallback cannot supply the caller's intent. The report
+records expected and observed client/daemon configuration fingerprints and their parity, the
+observed daemon or in-process fallback route, and the counts
+visible after that leg's profile filtering. MCP tool count and Khive verb count are separate
+measurements. A server exposing one MCP request tool can expose many verbs. Requested pack names
+alone cannot establish parity. Cumulative bridge counters, even all zero, cannot establish a
+route for one leg.
+
+Apply D8 per requested observation. An adapter unable to observe the actor, route, pack
+configuration or a post-profile count in time for its admission check marks that capability
+unsupported. A required unsupported or mismatched result denies at the applicable phase.
+An optional weaker claim requires D8's
+explicit opt-in and carries its observed scope and reason in the child's report and parent
+status. A measured zero is a value. An absent report or field on a legacy job reads as
+explicitly unknown. Preserve its recorded declarations, including a declared empty set.
+A profile exclusion, an omitted handoff and an observed empty inventory have different meanings.
+
+**Current implementation and scope.** The deployment's optional child mint derives the submitting
+actor plus the configured suffix. Two runs with the same pair receive the same actor name, even
+with separate run directories. The mint fields and the job's declared server list establish
+launch intent. The provider handoff may separately report that it could not apply the set. These
+records supply no per-leg receipt. [Mint derivation](https://github.com/ohdearquant/lionagi/blob/e81f5490e714a449704b165e49adfb0ec4fe4e3b/lionhub/src/lionhub/serve/mcp/_child_actor.py#L66-L92) · [Recorded declarations and mint](https://github.com/ohdearquant/lionagi/blob/e81f5490e714a449704b165e49adfb0ec4fe4e3b/lionhub/src/lionhub/serve/mcp/jobs.py#L1809-L1826) · [Worker handoff](https://github.com/ohdearquant/lionagi/blob/e81f5490e714a449704b165e49adfb0ec4fe4e3b/lionhub/src/lionhub/serve/cli/orchestrate/_orchestration.py#L1026-L1060) · [Written versus paid planning](https://github.com/ohdearquant/lionagi/blob/e81f5490e714a449704b165e49adfb0ec4fe4e3b/lionhub/src/lionhub/serve/cli/orchestrate/flow.py#L3893-L3922).
+
+[#3026](https://github.com/ohdearquant/lionagi/issues/3026) owns worker server-availability
+inventory. [#4499](https://github.com/ohdearquant/lionagi/issues/4499) tracks configuration,
+namespace and nested-orchestrator attribution. Their work and proposed changes to ADR-0041
+retain their own review gates. This amendment sets the evidence needed for a preflight claim.
+It does not decide acceptance item 4 of #2956, which #4499 owns.
+
+**Acceptance cases for a future implementation.**
+
+| Case | Required observation |
+|---|---|
+| Known planner or role requires an attributable actor or matching fingerprint and gets an unattributed actor, mismatch or unavailable report | Parent identifies the failed leg and server. Planner call count is zero. |
+| Paid planner selects a new role whose required daemon route falls back | Its child records denial before its model call or governed start. Parent reports the denial alongside any planner cost. |
+| Two children share a minted actor and only one attests successfully | Each leg retains its own result. Parent aggregation cannot use one result for both. |
+| Bridge counters are zero or a different client reports a matching actor | The required same-leg observation is still unsupported. |
+| Optional post-profile count is unavailable under an explicit degradation opt-in | The report names the weaker claim and its reason. Verified zero, a declared exclusion and a legacy unknown remain distinguishable. |

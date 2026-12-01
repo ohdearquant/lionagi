@@ -23,12 +23,25 @@ connection's settings change the file. Read-only opens apply no migration.
 
 By default, an ordinary native writable open refuses both a recognized
 older store and a current-version store with incomplete historical
-session end-time repair.
+session end-time repair. A SQLite store that predates `schema_meta` can
+initialize on ordinary open when its terminal sessions already have end
+times. If one needs repair, the open refuses before rebuilding tables or
+writing rebuild backups.
 During the offline cutover, close ordinary client admission, stop writers,
 and verify that their open handles have been closed. Run `li state migrate` with
 the upgraded build against the configured store, or call `await StateDB.migrate()`
-on a native SDK handle. The CLI prints the committed version and closes its
+on a native SDK handle. The CLI reports whether it initialized the store, upgraded
+its version, applied a same-version repair, or found it current, and closes its
 handle. The SDK leaves its handle open for inspection and the caller closes it.
+
+`li state version` reads the recorded version and this build's target while
+writers continue running. Add `--machine` for the status, recorded version and
+target version as JSON. A missing SQLite file stays absent. A current version
+with an outstanding historical session end-time repair reports `repair_pending`.
+LionAGI 0.38.0 and 1.0.0 both use schema version 7. A completed 0.38.0 store
+already has the version 1.0.0 requires. Migration can still add indexes
+introduced within that schema version. The version command checks the stamp and
+the required repair marker.
 
 Migration stamps the target version only once the required changes are ready
 to commit. A failed migration leaves the old version usable by the matching
@@ -45,9 +58,81 @@ writers. When the end-time repair is already recorded, upgrading from version
 6 to 7 changes only the stamp. Version 7 keeps older writers from erasing
 recorded schedule chain decisions.
 
+Schema version 8 requires engine preset identifiers and kinds to be stored as
+text. Identifiers may be empty strings. PostgreSQL already enforces the typed
+columns and non-null primary key. SQLite upgrades the old snapshot and
+metadata-created tables in the migration transaction, retaining text IDs,
+preset configuration, links, indexes, and triggers. Before copying a table's
+pre-rebuild backup, SQLite must report a complete WAL checkpoint. If the
+checkpoint is busy, migration rechecks the table during the configured SQLite
+busy timeout. A migration that still needs the backup at the deadline refuses
+the rebuild. A peer that already rebuilt the table supplies its own backup.
+
+A historical SQLite snapshot could hold a NULL preset ID. Both historical
+SQLite layouts also accepted BLOBs in TEXT columns. Read-only catalog scans
+filter on SQLite storage class so historical non-text IDs never enter a page or
+resolve as text IDs. Inspection preserves the original bytes. The migration refuses
+these rows before changing the stamp. With writers stopped, keep a verified
+backup and inspect storage classes and original bytes through a read-only
+SQLite connection:
+
+```sql
+SELECT rowid, typeof(id), hex(id), typeof(kind), hex(kind)
+FROM engine_defs
+WHERE typeof(id) <> 'text' OR typeof(kind) <> 'text';
+```
+
+Use the owning configuration or backup to establish the intended text and
+every dependent reference. Apply the recovered mapping together in an offline
+transaction and rerun `li state migrate`. A NULL ID has no text identity to
+infer. Automatically casting BLOB bytes, assigning an ID, or deleting the row
+would lose information. A compatible older build can still inspect the
+unmodified store.
+
 Setting `LIONAGI_STATE_AUTO_MIGRATE=1` opts native writable opens into the same
 migration path during an upgrade. The setting defaults to off. Use the same
 offline cutover when opting in.
+
+### Workflow definition revisions
+
+Schema version 9 introduces immutable graph revisions. An upgrade from version
+8 backfills workflows. An upgrade from version 7 first applies the preset
+identity checks, then backfills workflows in the same transaction. If either
+step fails, the origin version and its data remain available. Stop older Studio and
+daemon writers and run `li state migrate` before restarting them. Migration
+preserves each definition's public id, name and timestamps and writes revision 1
+from its last saved graph. A draft with no graph becomes revision 1 of the JSON
+value `null`. Its SHA-256 is
+`74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b`.
+Earlier saves that were overwritten before migration cannot be recovered.
+
+The state store hashes the UTF-8 bytes of JSON with recursively sorted object
+keys, compact separators and unescaped Unicode. An integral number is written as an integer. Other finite numbers use their shortest round-trip spelling, with decimal preferred on a tie. Array order is
+significant. All reads of a revision decode these same stored bytes. Live
+definition names are unique within the reserved empty namespace. Deleting a
+definition removes it from list and name lookups, frees its name and rejects
+new runs. A direct read by definition id still returns its head. Reusing the
+name creates a new id.
+
+Studio's `GET /api/workflow-defs/{id}` returns the current definition with
+`revision_id`, `revision` and `content_hash`. A PUT carrying `expected_revision`
+returns HTTP 409 when the head changed. Equivalent graph content keeps the
+current revision, including a metadata-only edit. A changed graph advances
+the head and appends a revision in one transaction. A save's `message` and
+source fields describe that new revision, so a save that keeps the current
+revision ignores them. PostgreSQL serializes
+writers on the definition row and SQLite uses its existing immediate write
+transaction.
+
+Use `GET /api/workflow-defs/{id}?revision=2` to read revision 2, or pass
+`content_hash` to read the newest revision containing those bytes. Both
+return the immutable revision record, including its creation time and source
+identifiers. A fixed run resolves one such snapshot before compilation.
+Its session detail reports the admitted revision id, revision number and hash.
+Studio uses the definition id and revision number to read that graph even
+after rename or deletion. Historical workflow sessions retain their original name
+and id and report `workflow_provenance: "unpinned"`. Model, tool and profile
+resolution have their own provenance.
 
 ### Durable CLI worker records
 

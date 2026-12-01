@@ -145,10 +145,20 @@ spec = AgentSpec.coding(model="openai/gpt-4.1", cwd="/path/to/project")
 
 ```python
 @classmethod
-def from_yaml(cls, path: str | Path) -> AgentSpec
+def from_yaml(cls, path: str | Path, *, trust_origins: bool = False) -> AgentSpec
 ```
 
-Load a spec from a YAML file. Hook callables are code-only and are not serialized.
+A normal load treats both model and effort as profile settings. To reproduce
+the settings precedence of a spec saved by your own application, pass
+`trust_origins=True`. The loader then reads the `model` and `effort` entries
+in `setting_origins`. Each must be `explicit`, `profile`, or `default`. Older
+files without this mapping load with profile precedence. Only the Python caller
+can enable this option. Hook callables and the state of a prepared model live
+in the running process.
+
+Copies preserve the original settings precedence. Changing a setting with
+`dataclasses.replace` makes that setting explicit. Direct assignment also
+marks a setting explicit when you assign its existing value.
 
 ```yaml
 # example .lionagi/agents/coder/coder.yaml
@@ -175,7 +185,7 @@ permissions:
 def to_yaml(self, path: str | Path) -> None
 ```
 
-Save the portable core fields to YAML: role, modes, model, effort, tools, pack,
+Save the portable core fields to YAML: role, modes, model, effort, their setting origins, tools, pack,
 system prompt, cwd, yolo, lion-system selection, and context management. Runtime
 callables, permissions, MCP selection, and emission overrides are not serialized by
 `to_yaml()`; persist those separately or set them after loading.

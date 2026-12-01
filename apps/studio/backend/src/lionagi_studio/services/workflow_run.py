@@ -14,6 +14,8 @@ import time
 import uuid
 from typing import Any
 
+from lionhub.state.workflow_revisions import ResolvedWorkflowRevision
+
 __all__ = ("run_workflow_def", "WorkflowNotFoundError")
 
 
@@ -110,6 +112,27 @@ async def _teardown_run_persist(
         await db.close()
 
 
+async def _compile_revision(
+    revision: ResolvedWorkflowRevision, *, base_dir: str | None, inputs: dict[str, Any] | None
+):
+    from . import engine_defs
+    from .workflow_compile import WorkflowCompileError, build_early_graph, compile_workflow_def
+
+    spec = revision.spec
+    if not spec:
+        raise WorkflowCompileError("workflow definition has no spec_json to run")
+
+    async def resolve_engine(ref: str) -> dict[str, Any] | None:
+        return await engine_defs.get_engine_def(ref) or await engine_defs.get_engine_def_by_name(
+            ref
+        )
+
+    graph, node_ids = await compile_workflow_def(
+        spec, resolve_engine_def=resolve_engine, base_dir=base_dir, inputs=inputs
+    )
+    return graph, node_ids, build_early_graph(spec), spec
+
+
 async def run_workflow_def(
     def_id: str,
     inputs: dict[str, Any] | None = None,
@@ -120,36 +143,29 @@ async def run_workflow_def(
     """Load, compile, and execute a WorkflowDef; return ``{run_id, status}``.
     Raises WorkflowNotFoundError (404) or WorkflowCompileError (422) on
     compile failure -- never a bare 500 for those two cases."""
+    from lionagi.protocols.generic.event import EventStatus
     from lionagi.session.session import Session
+    from lionhub.state.db import StateDB, state_db_known_absent
 
-    from . import engine_defs
-    from .workflow_compile import WorkflowCompileError, compile_workflow_def, make_engine_operation
-    from .workflow_defs import get_workflow_def
+    from .workflow_compile import (
+        WorkflowCompileError,
+        _WorkflowEngineFailure,
+        make_engine_operation,
+    )
 
-    defn = await get_workflow_def(def_id)
-    if defn is None:
+    revision = None
+    if not state_db_known_absent():
+        async with StateDB() as db:
+            revision = await db.resolve_workflow_revision(def_id)
+    if revision is None:
         raise WorkflowNotFoundError(f"Workflow definition {def_id!r} not found")
-
-    spec = defn.get("spec_json")
-    if not spec:
-        raise WorkflowCompileError("workflow definition has no spec_json to run")
-
-    async def _resolve_engine_def(ref: str) -> dict[str, Any] | None:
-        found = await engine_defs.get_engine_def(ref)
-        if found is None:
-            found = await engine_defs.get_engine_def_by_name(ref)
-        return found
 
     from ._workflow_bindings import _select_outputs
 
-    typed = spec.get("version") == 2
-    graph, node_ids = await compile_workflow_def(
-        spec, resolve_engine_def=_resolve_engine_def, base_dir=base_dir, inputs=inputs
+    graph, node_ids, early_graph, spec = await _compile_revision(
+        revision, base_dir=base_dir, inputs=inputs
     )
-
-    from .workflow_compile import build_early_graph
-
-    early_graph = build_early_graph(spec)
+    typed = spec.get("version") == 2
 
     session = _session if _session is not None else Session()
 
@@ -158,8 +174,11 @@ async def run_workflow_def(
         invocation_kind="flow",
         extra_node_metadata={
             "early_graph": early_graph,
-            "workflow_def_id": def_id,
-            "workflow_def_name": defn.get("name"),
+            "workflow_def_id": revision.workflow_def_id,
+            "workflow_def_name": revision.workflow_def_name,
+            "workflow_revision_id": revision.revision_id,
+            "workflow_revision": revision.revision,
+            "workflow_content_hash": revision.content_hash,
         },
     )
 
@@ -168,9 +187,26 @@ async def run_workflow_def(
     # ctx must exist before the "engine" operation is registered: engine
     # sub-agent branches are born mid-run and need the same on_branch_created
     # seam as session.flow(), not the setup-time-only loop in _setup_run_persist.
+    binding_errors: list[WorkflowCompileError] = []
+
+    def predecessor_result(source: str) -> Any:
+        operation = graph.internal_nodes[node_ids[source]]
+        value = operation.response
+        if operation.execution.status != EventStatus.COMPLETED or isinstance(
+            value, _WorkflowEngineFailure
+        ):
+            return None
+        return value
+
     session.register_operation(
         "engine",
-        make_engine_operation(session, on_branch_created=lambda b: register_branch_hook(ctx, b)),
+        make_engine_operation(
+            session,
+            on_branch_created=lambda b: register_branch_hook(ctx, b),
+            on_binding_error=binding_errors.append,
+            predecessor_result=predecessor_result,
+            mark_total_failure=typed,
+        ),
     )
 
     response = {"run_id": str(session.id)}
@@ -192,16 +228,30 @@ async def run_workflow_def(
                 # without this a clone's transcript never persists.
                 on_branch_created=lambda b: register_branch_hook(ctx, b),
             )
-        op_results = result.get("operation_results", {}) if isinstance(result, dict) else {}
-        if any(isinstance(v, dict) and "error" in v for v in op_results.values()):
-            status = "failed"
+        flow_result = result if isinstance(result, dict) else {}
+        op_results = flow_result.get("operation_results", {})
         if typed:
-            try:
-                response["outputs"] = _select_outputs(spec.get("outputs", {}), node_ids, op_results)
-            except WorkflowCompileError as e:
+            failed = set(flow_result.get("failed_operations", ()))
+            failed.update(
+                op_id
+                for op_id, value in op_results.items()
+                if isinstance(value, _WorkflowEngineFailure)
+            )
+            if failed:
                 status = "failed"
-                exc = e
-                response["error"] = e.to_dict()
+                op_results = {
+                    op_id: value for op_id, value in op_results.items() if op_id not in failed
+                }
+        elif any(isinstance(value, dict) and "error" in value for value in op_results.values()):
+            status = "failed"
+        if binding_errors:
+            raise binding_errors[0]
+        if typed:
+            response["outputs"] = _select_outputs(spec.get("outputs", {}), node_ids, op_results)
+    except WorkflowCompileError as e:
+        status = "failed"
+        exc = e
+        response["error"] = e.to_dict()
     except asyncio.CancelledError:
         # CancelledError is a BaseException and bypasses `except Exception`
         # below; record the run as cancelled before re-propagating.

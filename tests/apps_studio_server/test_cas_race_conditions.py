@@ -22,6 +22,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
+from tests._state_seed import seed_progression_session
+
 pytest.importorskip("fastapi", reason="studio extra not installed")
 
 import lionhub.state.db as state_db_mod
@@ -691,16 +693,14 @@ async def _seed_shared_message_scenario(db_path: Path) -> tuple[str, str, str, s
         # ── pruned session ─────────────────────────────────────────────────
         pruned_pid = str(uuid.uuid4())
         pruned_sid = str(uuid.uuid4())
-        await db.create_progression(pruned_pid)
-        await db.create_session(
-            {
-                "id": pruned_sid,
-                "progression_id": pruned_pid,
-                "name": "pruned-session",
-                "status": "completed",
-                "started_at": old_ts,
-                "updated_at": old_ts,
-            }
+        await seed_progression_session(
+            db,
+            id=pruned_sid,
+            progression_id=pruned_pid,
+            name="pruned-session",
+            status="completed",
+            started_at=old_ts,
+            updated_at=old_ts,
         )
         # Both shared and unshared messages in the pruned progression.
         await db.execute(
@@ -711,16 +711,14 @@ async def _seed_shared_message_scenario(db_path: Path) -> tuple[str, str, str, s
         # ── surviving session + branch — system_msg_id = shared_msg ───────
         surviving_pid = str(uuid.uuid4())
         surviving_sid = str(uuid.uuid4())
-        await db.create_progression(surviving_pid)
-        await db.create_session(
-            {
-                "id": surviving_sid,
-                "progression_id": surviving_pid,
-                "name": "surviving-session",
-                "status": "running",
-                "started_at": recent_ts,
-                "updated_at": recent_ts,
-            }
+        await seed_progression_session(
+            db,
+            id=surviving_sid,
+            progression_id=surviving_pid,
+            name="surviving-session",
+            status="running",
+            started_at=recent_ts,
+            updated_at=recent_ts,
         )
         branch_pid = str(uuid.uuid4())
         branch_id = str(uuid.uuid4())

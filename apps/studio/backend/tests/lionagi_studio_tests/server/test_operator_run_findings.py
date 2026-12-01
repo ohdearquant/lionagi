@@ -11,11 +11,10 @@ from typing import Any
 
 import pytest
 
-import lionhub.state.db as state_db_mod
-
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
 
+from lionagi_studio_tests.server._state_fixtures import db_path as db_path
 from lionhub.state.db import StateDB  # noqa: E402
 
 pytestmark = pytest.mark.asyncio
@@ -176,13 +175,6 @@ async def _append_to_progression(db_path: Path, branch_id: str, message_ids: lis
         prog_id = branch["progression_id"]
         existing = await db.get_progression(prog_id)
         await db.set_progression(prog_id, [*existing, *message_ids])
-
-
-@pytest.fixture
-def db_path(tmp_path: Path, monkeypatch: Any) -> Path:
-    path = tmp_path / "state.db"
-    monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", path)
-    return path
 
 
 async def test_run_findings_not_found(db_path):

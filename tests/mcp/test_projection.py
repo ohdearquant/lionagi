@@ -65,6 +65,7 @@ CANDIDATE_VERBS = (
     "schedule validate",
     "state ls",
     "state stats",
+    "state version",
     "stats runs",
     "team create",
     "team list",

@@ -1,5 +1,7 @@
 # Playbook examples
 
+Studio ships these templates in its wheel and serves the same YAML through its built-in playbook endpoints.
+
 Install by copying into `~/.lionagi/playbooks/`:
 
 ```bash

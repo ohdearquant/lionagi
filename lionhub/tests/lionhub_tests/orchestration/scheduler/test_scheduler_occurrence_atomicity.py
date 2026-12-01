@@ -27,6 +27,7 @@ from lionhub.state import db as db_mod
 from lionhub.state.db import SCHEMA_VERSION, StateDB
 from lionhub.state.reasons import RunReasons
 from tests._scheduler_claims import claim_and_advance
+from tests._state_seed import seed_progression_session
 from tests.state.test_chain_decision_readers import _isolated_postgres_store
 
 from ...state.conftest import pg_url  # noqa: F401
@@ -1043,14 +1044,8 @@ async def _seed_dispatched_run_with_session(
         {"id": inv_id, "skill": "agent", "started_at": 1000.0, "status": "running"}
     )
     prog_id = f"{sess_id}-prog"
-    await db.create_progression(prog_id)
-    await db.create_session(
-        {
-            "id": sess_id,
-            "progression_id": prog_id,
-            "invocation_id": inv_id,
-            "status": session_status,
-        }
+    await seed_progression_session(
+        db, id=sess_id, progression_id=prog_id, invocation_id=inv_id, status=session_status
     )
     await claim_and_advance(
         db,
@@ -1425,14 +1420,8 @@ async def test_reconcile_finalizes_completed_empty_orphan_as_failed_not_success(
             {"id": inv_id, "skill": "agent", "started_at": 1000.0, "status": "running"}
         )
         prog_id = f"{sess_id}-prog"
-        await db.create_progression(prog_id)
-        await db.create_session(
-            {
-                "id": sess_id,
-                "progression_id": prog_id,
-                "invocation_id": inv_id,
-                "status": "completed_empty",
-            }
+        await seed_progression_session(
+            db, id=sess_id, progression_id=prog_id, invocation_id=inv_id, status="completed_empty"
         )
         await claim_and_advance(
             db,

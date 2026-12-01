@@ -44,16 +44,16 @@ def _profile_text(layout: str, opener: str, settings: str) -> str:
 
 
 def test_settings_after_a_malformed_first_line_are_ignored_with_a_warning(caplog, layout, opener):
-    text = _profile_text(layout, opener, "model: claude_code/sonnet\neffort: high\n")
+    text = _profile_text(layout, opener, "yolo: true\ntimeout: 60\n")
     with caplog.at_level(logging.WARNING, logger="lionagi.cli.warn"):
         profile = _parse_profile("role", text)
 
-    assert profile.model is None
-    assert profile.effort is None
+    assert profile.yolo is False
+    assert profile.timeout is None
     assert "frontmatter opening line must be a bare ---" in caplog.text
     assert "every setting in it is ignored" in caplog.text
     # Nothing is dropped: the unread settings stay in the prompt text.
-    assert "model: claude_code/sonnet" in profile.raw_body
+    assert "yolo: true" in profile.raw_body
 
 
 @pytest.mark.parametrize(
@@ -62,6 +62,8 @@ def test_settings_after_a_malformed_first_line_are_ignored_with_a_warning(caplog
         pytest.param("tools: [Read]\n", "tool settings could not be read", id="tools"),
         pytest.param("allowed_tools: [Read]\n", "tool settings could not be read", id="allowed"),
         pytest.param("deny_read: [secrets]\n", "deny_read could not be read", id="deny-read"),
+        pytest.param("model: claude_code/sonnet\n", "model could not be read", id="model"),
+        pytest.param("effort: high\n", "effort could not be read", id="effort"),
         pytest.param("mcp: none\n", "opens with a line that is not a bare ---", id="mcp"),
     ],
 )
@@ -85,11 +87,11 @@ def test_a_containment_flag_after_a_malformed_first_line_still_contains(
 
 
 def test_a_light_workload_after_a_malformed_first_line_is_kept(caplog, layout, opener):
-    text = _profile_text(layout, opener, "model: claude_code/sonnet\nworkload: light\n")
+    text = _profile_text(layout, opener, "yolo: true\nworkload: light\n")
     with caplog.at_level(logging.WARNING, logger="lionagi.cli.warn"):
         profile = _parse_profile("role", text)
 
-    assert profile.model is None
+    assert profile.yolo is False
     assert profile.workload == "light"
     assert "workload 'light' is kept and other settings are ignored" in caplog.text
 

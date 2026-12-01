@@ -107,6 +107,7 @@ AGENT_HELP_FLAGS = [
     "--context-from",
     "--continue-last",
     "--cwd",
+    "--debug",
     "--effort",
     "--fast",
     "--form",

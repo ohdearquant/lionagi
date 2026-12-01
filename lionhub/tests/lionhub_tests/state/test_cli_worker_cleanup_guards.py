@@ -23,6 +23,7 @@ from lionhub.state.db import StateDB
 from lionhub.state.lifecycle import LifecycleValidationError, TerminalCallbackRegistry
 from lionhub.state.lifecycle.models import ActorRecord, ReasonRecord, TransitionCommand
 from lionhub.state.reasons import RunReasons
+from tests._state_seed import seed_progression_session
 
 pytestmark = pytest.mark.asyncio(loop_scope="function")
 
@@ -40,17 +41,15 @@ async def store(request, tmp_path):
 async def _seed(db):
     sid, generation, progression = (str(uuid.uuid4()) for _ in range(3))
     markers = {"pid": 32123, "pid_create_time": 123.5, "pid_host": "fixture-host"}
-    await db.create_progression(progression)
-    await db.create_session(
-        {
-            "id": sid,
-            "progression_id": progression,
-            "status": "running",
-            "cli_worker_generation": generation,
-            "node_metadata": markers,
-            "artifacts_path": "/fixture/artifacts",
-            "source_kind": "live",
-        }
+    await seed_progression_session(
+        db,
+        id=sid,
+        progression_id=progression,
+        status="running",
+        cli_worker_generation=generation,
+        node_metadata=markers,
+        artifacts_path="/fixture/artifacts",
+        source_kind="live",
     )
     record = {
         "spawn_id": str(uuid.uuid4()),

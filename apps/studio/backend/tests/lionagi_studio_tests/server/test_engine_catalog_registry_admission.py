@@ -17,10 +17,7 @@ pytest.importorskip("fastapi", reason="studio extra not installed")
 httpx = pytest.importorskip("httpx", reason="httpx not installed")
 
 from lionagi_studio.services import engine_defs, workflow_defs, workflow_run  # noqa: E402
-from lionagi_studio.services.workflow_compile import (  # noqa: E402
-    compile_workflow_def,
-    make_engine_operation,
-)
+from lionagi_studio.services.workflow_compile import make_engine_operation  # noqa: E402
 from lionhub.orchestration import engine_definitions as registry  # noqa: E402
 from lionhub.orchestration.scheduler.subprocess import build_argv  # noqa: E402
 from lionhub.serve.cli import engine as engine_cli  # noqa: E402
@@ -106,21 +103,35 @@ async def test_unregistered_preset_launch_is_refused_before_any_side_effect(monk
     db.assert_not_called()
 
 
-async def test_unregistered_workflow_preset_is_refused_before_session_or_persistence(monkeypatch):
+async def test_unregistered_workflow_preset_is_refused_before_session_or_persistence(
+    monkeypatch, tmp_path
+):
     from lionagi.session import session as session_module
     from lionagi_studio.app import create_app
     from lionagi_studio.services import workflow_compile
+    from lionhub.state import db as state_db
 
+    monkeypatch.setattr(state_db, "DEFAULT_DB_PATH", tmp_path / "state.db")
+    monkeypatch.setattr(
+        state_db, "settings", state_db.settings.model_copy(update={"LIONAGI_STATE_DB_URL": None})
+    )
     spec = {
-        "nodes": [{"id": "node", "kind": "engine", "config": {"engine_def_id": "saved"}}],
+        "version": 1,
+        "nodes": [
+            {
+                "id": "node",
+                "kind": "engine",
+                "pos": {"x": 0, "y": 0},
+                "config": {"engine_def_id": "saved"},
+            }
+        ],
         "edges": [],
     }
-    get_workflow = AsyncMock(return_value={"name": "workflow", "spec_json": spec})
+    created = await workflow_defs.create_workflow_def({"name": "workflow", "spec_json": spec})
     get_preset = AsyncMock(return_value={"kind": "retired", "options": {}})
     create_session = Mock(side_effect=AssertionError("unexpected session"))
     persist = AsyncMock(side_effect=AssertionError("unexpected persistence"))
     make_operation = Mock(side_effect=AssertionError("unexpected engine operation"))
-    monkeypatch.setattr(workflow_defs, "get_workflow_def", get_workflow)
     monkeypatch.setattr(engine_defs, "get_engine_def", get_preset)
     monkeypatch.setattr(session_module, "Session", create_session)
     monkeypatch.setattr(workflow_run, "_setup_run_persist", persist)
@@ -129,17 +140,16 @@ async def test_unregistered_workflow_preset_is_refused_before_session_or_persist
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_app()), base_url="http://127.0.0.1:8765"
     ) as client:
-        response = await client.post("/api/workflow-defs/workflow/run", json={})
+        response = await client.post(f"/api/workflow-defs/{created['id']}/run", json={})
     assert response.status_code == 422
     assert response.json()["detail"]["node_id"] == "node"
-    get_workflow.assert_awaited_once_with("workflow")
     get_preset.assert_awaited_once_with("saved")
     create_session.assert_not_called()
     persist.assert_not_awaited()
     make_operation.assert_not_called()
 
 
-async def test_registered_preset_with_legacy_option_remains_launchable_and_compilable(monkeypatch):
+async def test_registered_preset_with_unused_legacy_option_remains_launchable(monkeypatch):
     preset = {"kind": "research", "options": {"test_cmd": "pytest"}}
     resolve = AsyncMock(return_value=preset)
     detached = AsyncMock(return_value="invocation")
@@ -152,15 +162,6 @@ async def test_registered_preset_with_legacy_option_remains_launchable_and_compi
     )
     assert result["invocation_id"] == "invocation"
     assert "--test-cmd" in detached.await_args.args[0]
-
-    graph, ids = await compile_workflow_def(
-        {
-            "nodes": [{"id": "node", "kind": "engine", "config": {"engine_def_id": "saved"}}],
-            "edges": [],
-        },
-        resolve_engine_def=resolve,
-    )
-    assert graph.internal_nodes[ids["node"]].parameters["engine_options"] == {"test_cmd": "pytest"}
 
 
 @pytest.mark.parametrize("kind", ["research", "review", "coding", "hypothesis", "planning"])

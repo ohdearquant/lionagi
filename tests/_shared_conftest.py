@@ -43,6 +43,21 @@ else:
 for _name in [name for name in os.environ if name.upper() == "LIONAGI_STATE_DB_URL"]:
     del os.environ[_name]
 
+# The settings loader also reads `.env` under LIONAGI_HOME, in this process and in every lionagi
+# child the suite starts. A test home chosen on purpose may hold one; a store URL in it would
+# send the suite to that store, so the session refuses to start rather than read it.
+if os.environ.get("LIONAGI_TEST_HOME"):
+    from dotenv import dotenv_values
+
+    _home_dotenv = os.path.join(os.environ["LIONAGI_TEST_HOME"], ".env")
+    if os.path.isfile(_home_dotenv) and any(
+        str(key).upper() == "LIONAGI_STATE_DB_URL" for key in dotenv_values(_home_dotenv)
+    ):
+        raise RuntimeError(
+            f"{_home_dotenv} sets LIONAGI_STATE_DB_URL, so the tests would open that store; "
+            "remove the line or choose another LIONAGI_TEST_HOME."
+        )
+
 # A machine-wide agent cap exported by the calling shell would make every test that spawns a
 # CLI child wait for, or be refused, a slot held by work outside the suite. Tests that exercise
 # admission set their own caps.
@@ -95,8 +110,22 @@ if "lionagi._paths" in sys.modules:
         "LIONAGI_HOME; the run directory used by this session is not isolated."
     )
 
+# The settings loader also reads `.env`, `.env.local` and `.secrets.env` from the directory the
+# suite runs from. A store URL in one of them would send every test that opens the default store
+# to that store, so the suite's settings drop it here, before any module binds them. Tests that
+# need the setting set their own.
+import lionagi.config as _config  # noqa: E402
+
+if _config.settings.LIONAGI_STATE_DB_URL is not None:
+    _config.settings = _config.settings.model_copy(update={"LIONAGI_STATE_DB_URL": None})
+    _config.AppSettings._instance = _config.settings
+
+import asyncio
 import inspect
 import json
+import signal
+import socket
+import subprocess
 import types
 
 import pytest
@@ -621,3 +650,50 @@ def mock_streaming_response():
                 yield chunk
 
     return MockStreamingResponse()
+
+
+@pytest.fixture
+def offline_cli_teardown(monkeypatch):
+    """Block process creation, signals and network calls in opted-in teardown tests."""
+
+    def forbid(*_args, **_kwargs):
+        raise AssertionError("real subprocess, signal or network operation in an offline CLI test")
+
+    for target, names in (
+        (subprocess, ("Popen", "run", "call", "check_call", "check_output")),
+        (asyncio, ("create_subprocess_exec", "create_subprocess_shell")),
+        (socket.socket, ("connect", "connect_ex", "sendto")),
+        (socket, ("create_connection",)),
+    ):
+        for name in names:
+            monkeypatch.setattr(target, name, forbid)
+    for name in ("kill", "killpg", "getpgid", "system"):
+        monkeypatch.setattr(os, name, forbid, raising=False)
+    for name in ("pthread_kill", "raise_signal"):
+        if hasattr(signal, name):
+            monkeypatch.setattr(signal, name, forbid)
+
+
+@pytest.fixture
+def reject_next_cli_task(request):
+    """Fail one task creation on the running loop and restore its previous task factory."""
+
+    def install(error):
+        loop = asyncio.get_running_loop()
+        previous = loop.get_task_factory()
+        rejected = []
+
+        def reject(_loop, coro, **_kwargs):
+            loop.set_task_factory(previous)
+            rejected.append(coro)
+            raise error
+
+        def restore():
+            if loop.get_task_factory() is reject:
+                loop.set_task_factory(previous)
+
+        loop.set_task_factory(reject)
+        request.addfinalizer(restore)
+        return rejected
+
+    return install

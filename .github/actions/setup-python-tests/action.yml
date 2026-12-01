@@ -24,6 +24,15 @@ runs:
       run: |
         uv venv
         uv sync --all-extras
+    # pytest-xdist resolves `-n auto` to the number of physical cores when psutil
+    # is installed, and psutil is a dependency. A hosted runner reports two
+    # physical cores for its four logical CPUs, so every leg ran the suite on two
+    # workers: gw0 and gw1 were the only worker files a leg uploaded. The variable
+    # below is the first thing xdist reads for `auto`. A step that passes `-n 0`
+    # or a number is not affected.
+    - name: Give pytest one worker per logical CPU
+      shell: bash
+      run: echo "PYTEST_XDIST_AUTO_NUM_WORKERS=$(nproc)" >> "$GITHUB_ENV"
     # A nightly run can test a different revision from the one providing this action.
     - name: Check the test checkout for worker-local PostgreSQL databases
       id: postgres-fixture

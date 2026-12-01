@@ -54,6 +54,7 @@ WORKDIR /app
 
 # Install lionagi
 COPY pyproject.toml README.md LICENSE ./
+COPY examples/playbooks/ ./examples/playbooks/
 COPY lionagi/ ./lionagi/
 COPY lionhub/src/lionhub/ ./lionhub/src/lionhub/
 COPY apps/studio/backend/src/lionagi_studio/ ./apps/studio/backend/src/lionagi_studio/

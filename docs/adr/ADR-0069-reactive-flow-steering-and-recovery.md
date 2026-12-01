@@ -1,7 +1,8 @@
 # ADR-0069: Reactive flow steering and recovery
 
 - **Status**: Accepted, amended 2026-10-16 (see Amendment 1); Amendment 2 (2026-10-26) is Proposed;
-  Amendment 4 (2026-11-23) is Proposed
+  Amendment 3 (2026-10-26, items 7 to 9 added 2026-11-29) is Accepted (2026-11-29); Amendment 4
+  (2026-11-23) is Accepted (2026-11-29)
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
@@ -14,7 +15,7 @@
   `status` alone, and files the settle check that would narrow that as delta rows 2,
   6, 7, 8, and 9; Amendment 2 (Proposed) specifies a version 3 checkpoint, a base
   snapshot plus an ordered journal, in place of D4's full snapshot per outcome, and
-  states which version 2 durability guarantees version 3 keeps; Amendment 4 (Proposed) lets a
+  states which version 2 durability guarantees version 3 keeps; Amendment 4 lets a
   flow run a written graph of agent legs in place of the planner
 
 ## Context
@@ -756,6 +757,8 @@ For a journal acknowledgement, the implementation writes the entire encoded reco
 
 Apply the same ownership rule to the base, each temporary file, each new journal generation, and the containing directory. Publication must install the object validated and synchronized through its creation handle. Use a verified directory handle and a protected staging namespace or equivalent platform mechanism that prevents temporary-source substitution during publication; directory-relative rename alone does not prevent replacement of the source leaf. Directory synchronization must refer to the directory whose entries changed. Cleanup must not unlink a different object merely because it now occupies the temporary name. Path-based metadata may verify a name-to-object binding, but must never reset the expected identity to the current occupant or create a check/use gap before payload writes.
 
+The publication threat model is other UIDs and stale or concurrent writers of this program. A process holding the writer's UID can alter the published files directly, so preventing its substitution is outside this requirement; detecting it is not. A private staging directory created by the run inside the destination directory (same filesystem, mode 0700), with the temporary created exclusively and without following links relative to its handle, renamed relative to the staging directory handle into the verified destination directory handle, satisfies the prevention requirement. The staging directory is created exclusively: an existing entry at its name is refused, and its identity is taken from that creation, never from a later lookup of the name. After the rename the published object's identity is compared with the creation handle's; a mismatch is an uncertain publication error, is never acknowledged, and no later payload is written to the substitute. The writer neither removes nor restores the occupant, and the error names the published name as uncertain. The writer's tests for this requirement: the staging directory is mode 0700 and owned by the run; a pre-existing entry at the staging name is refused; a same-UID swap of the temporary between fsync and rename is detected by the identity comparison and the transition is not acknowledged; a pre-existing link at the temporary name is refused.
+
 Retaining a handle prevents redirection of its writes, but does not by itself preserve a pathname for recovery after unlink or replacement. Before acknowledgement, the owned checkpoint must remain reachable through its published names, or an identity-safe recovery protocol must have restored that reachability. Otherwise fail persistence without sending payload to the substitute. Arbitrary external destruction after acknowledgement cannot be repaired by a handle pin; recovery from such destruction remains outside the guarantee.
 
 For a base publication:
@@ -869,7 +872,7 @@ When integrating this amendment, mark the earlier D4 as the v2 description and u
 
 ## Amendment 3 (2026-10-26) — resumable graceful flow deadlines
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-29).
 
 This amendment addresses #2833 by making explicit flow and playbook deadlines graceful and distinct from task failure, preserving completed work for checkpoint resume, and retaining the already shipped unset `--timeout` default provided by `add_common_cli_args`.
 
@@ -951,6 +954,66 @@ version or implement the journal.
    no new journal record kind is introduced here. The explicit version dispatch, supported-reader
    rollout, acknowledgement, identity and recovery-report requirements remain Amendment 2's.
 
+7. **Required synthesis is the synthesis the run's own gate selects** (added 2026-11-29). Item 1's
+   "requested synthesis" means every synthesis pass an uninterrupted run would make. A planned run
+   makes one when it has at least one worker result and either `--with-synthesis` was given or it
+   spawned any operation, where `n_spawned` counts restored spawns as well as new ones
+   (`lionhub/src/lionhub/serve/cli/orchestrate/flow.py::_run_flow_inner`). A run without the flag
+   that spawned an operation therefore has required synthesis once any worker has a result. A
+   pending spawned entry (item 2) counts toward `n_spawned`, because the uninterrupted run would
+   have run it. A run with no worker result has no required synthesis, whatever it spawned, so no
+   synthesis is withheld from it. Withholding required synthesis interrupts the run, and resume
+   evaluates the same gate over the checkpointed results.
+
+8. **A deadline before the first plan exists** (added 2026-11-29). Planning makes one planner
+   call and, only when that call returns an empty assignment list, one retry
+   (`lionhub/src/lionhub/serve/cli/orchestrate/flow.py::_run_flow_inner`). Under item 1 a planner
+   call not yet invoked at the deadline is not made, and one already in flight finishes, as any
+   invoked assignment does. A call's returned list is the one `plan()`
+   (`lionhub/src/lionhub/orchestration/patterns.py`) gives back after it drops every assignment
+   whose assignee is not a listed role, so a reply naming only unknown roles counts as empty. What
+   the planner calls that ran returned decides the outcome:
+   - One returned a non-empty assignment list whose dependencies normalize without a cycle. The
+     checkpoint records that plan with every assignment withheld (absent from `ops`, item 2), and
+     the run is interrupted and resumable.
+   - The first call returned an empty list and the retry was not made, or no planner call was
+     made. No plan exists. The run ends
+     `timed_out` with exit 124 and reports that it left no resumable checkpoint. It writes no
+     checkpoint that claims a plan, and it does not record the withheld call as pending intent: a
+     planner call is not an assignment, and resume never plans (D5). Running the task again
+     starts a new run.
+   - A call raised a plan-time error, or the retry also returned an empty list, which raises
+     one. A returned list that `plan()` cannot validate never reaches the first case: more
+     assignments than `--max-ops` raises inside `plan()`, and a dependency cycle raises when the
+     returned list is normalized, each as a plan-time error. The run keeps that error's own
+     failure outcome, as it does without a deadline.
+
+   Exit 124 alone does not say whether a run left a resumable checkpoint. A resume of a run from
+   the second case is refused with the existing `no_checkpoint` or `empty_checkpoint` reason,
+   whichever the run left (`lionhub/src/lionhub/serve/daemon/services/run_resume.py`), and starts
+   nothing. Which of the two reasons such a run leaves, and the channel that carries its
+   no-resumable-checkpoint report, are fixed by the change that implements this item.
+
+9. **Written graphs (Amendment 4, checkpoint version 4)** (added 2026-11-29). Item 1 applies: the
+   deadline closes admission to every node not yet invoked, invoked nodes finish, persistence
+   settles, and the run ends `timed_out` with exit 124. Resume runs the nodes with no recorded
+   outcome, after the graph digest check of Amendment 4 G4. Items 2 to 5 and item 8 do not arise,
+   because a written graph has no planner, no spawned operations and no splice: its plan exists
+   before any deadline can fall. A version 4 writer never
+   writes `plan[].node_id`, a pending spawned entry or `escalated_from`, and a version 4 reader
+   refuses a checkpoint that carries any of them. Item 7 does not apply: the synthesis gate in
+   `_run_flow_inner` requires a planned run, so a written graph makes no synthesis call even when
+   `--with-synthesis` is given.
+
+Authority: items 1 to 9 may be implemented now that this amendment is accepted. Item 9 applies to
+Amendment 4's version 4 writer and reader:
+`lionhub/src/lionhub/orchestration/flow/checkpoint.py::CheckpointWriter.to_dict` writes
+version 4 when the run's config carries a `graph` record, and
+`lionhub/src/lionhub/orchestration/flow/checkpoint_version.py::_refuse_graph_version_mismatch`
+refuses a checkpoint whose version and `graph` record disagree. Until item 9 is implemented, a
+written-graph run keeps its current deadline behavior and its reader checks only that pairing;
+item 9's drain rule and its three reader refusals land in the change that implements item 9.
+
 Binaries released before the single-file version guard used plain `json.loads` and ignored
 `version`. A base-only read by those binaries omits pending records stored only in the journal.
 The current single-file reader rejects v3 before graph construction. Amendment 2 requires every
@@ -973,7 +1036,9 @@ artifact/output questions by recorded status alone.
 
 ## Amendment 4 (2026-11-23) — a flow can run a written graph with no planner
 
-**Status**: Proposed.
+**Status**: Accepted (2026-11-29). Implemented by #4773, which added the graph loader,
+`li o flow --graph`, `flow.submit(graph=...)` and the version 4 checkpoint writer and reader.
+The checkpoint codec later moved into `lionhub` in #4785.
 
 Issue #4542 asks for a graph of agent legs, each with a profile, a prompt and `needs`, run with "no planner, no reactive growth, and the same job record". A resume already runs a fixed plan: it rebuilds the assignments, `agent_ids` and `dep_indices` from the checkpoint and goes straight to `_build_dag` (`lionhub/src/lionhub/serve/cli/orchestrate/flow.py`, the resume branch of `_run_flow_inner`; D5). A written graph enters at the same point. Nothing in D1-D5 or Amendments 1-3 changes.
 

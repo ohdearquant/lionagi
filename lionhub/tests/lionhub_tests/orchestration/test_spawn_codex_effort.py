@@ -13,25 +13,13 @@ themselves and emit it clamped to the resolved model.
 import pytest
 
 from lionhub.orchestration.spawn import build_chat_model, build_imodel_from_spec
+from tests import _provider_cli_fixtures
 from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli_logging
+from tests._provider_cli_fixtures import (
+    refuse_codex_compatibility_lookup as refuse_codex_compatibility_lookup,
+)
 
-
-@pytest.fixture
-def codex_home(tmp_path, monkeypatch):
-    home = tmp_path / "codex-home"
-    home.mkdir()
-    monkeypatch.setenv("CODEX_HOME", str(home))
-    return home
-
-
-@pytest.fixture
-def refuse_codex_compatibility_lookup(monkeypatch):
-    from lionhub.providers import model_spec
-
-    def unexpected_lookup(*args, **kwargs):
-        pytest.fail("A selected Codex adapter called the adapter-less default")
-
-    monkeypatch.setattr(model_spec, "codex_unset_effort_default", unexpected_lookup)
+codex_home = _provider_cli_fixtures.hyphenated_codex_home
 
 
 def _write_global(codex_home, body: str) -> None:
@@ -308,3 +296,37 @@ class TestADeeplyNestedGlobalConfigReadsAsNoEffort:
         )
 
         assert "reasoning_effort" not in model.endpoint.config.kwargs
+
+
+@pytest.mark.parametrize(
+    ("environment", "explicit", "expected"),
+    [
+        ("inherit", None, "low"),
+        ("child", None, "medium"),
+        ("empty", None, "high"),
+        ("empty", "medium", "medium"),
+    ],
+)
+def test_chat_model_effort_uses_the_environment_passed_to_the_child(
+    tmp_path, monkeypatch, codex_home, environment, explicit, expected
+):
+    from lionhub.providers.openai import _codex_profile
+
+    child = tmp_path / "child"
+    account = tmp_path / "account"
+    child.mkdir()
+    (account / ".codex").mkdir(parents=True)
+    for home, effort in ((codex_home, "low"), (child, "medium"), (account / ".codex", "high")):
+        _write_global(home, f'model_reasoning_effort = "{effort}"\n')
+    monkeypatch.setattr(_codex_profile, "_account_home", lambda: account)
+    env = {"inherit": None, "child": {"CODEX_HOME": str(child)}, "empty": {}}[environment]
+    model = build_chat_model(
+        provider="codex",
+        model="gpt-5.3-codex-spark",
+        yolo=False,
+        verbose=False,
+        theme=None,
+        env=env,
+        effort=explicit,
+    )
+    assert model.endpoint.config.kwargs["reasoning_effort"] == expected

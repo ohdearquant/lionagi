@@ -33,6 +33,7 @@ OperatorErrorCode = Literal[
     "stale_context",
     "rate_limited",
     "model_failure",
+    "store_refused",
     "provider_unavailable",
     "service_failure",
     "service_restarted",
@@ -59,6 +60,16 @@ class WireModel(BaseModel):
 class CreateConversationRequest(WireModel):
     project: str | None = Field(default=None, max_length=512)
     title: str | None = Field(default=None, max_length=512)
+
+
+class OperatorAttachment(WireModel):
+    id: str
+    sha256: str
+    bytes: int
+    media_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"]
+    width: int
+    height: int
+    created_at: str
 
 
 class UpdateConversationRequest(WireModel):

@@ -6,9 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-import socket
-import subprocess
 import threading
 
 import pytest
@@ -17,6 +14,7 @@ from lionhub.state.db import StateDB
 from lionhub.state.lifecycle import reconciler as reconciliation
 from lionhub.state.lifecycle.deliveries import is_acknowledged, register_consumer
 from lionhub.state.lifecycle.reconciler import DeliveryOutcome, PreparedDelivery, TerminalReconciler
+from tests._offline_effects import forbid_external_effects
 
 from .test_exact_terminal_attempt import _seed, _wait_for_attempt_release
 from .test_late_foreign_awaitables import _ForeignOwner, _wait_thread_event
@@ -48,10 +46,7 @@ class _AttemptDeadline:
         )
 
     async def wait_for(self, awaitable, timeout):
-        if (
-            getattr(awaitable, "__qualname__", "")
-            != "TerminalReconciler._attempt_one.<locals>.perform"
-        ):
+        if getattr(awaitable, "cr_code", None) is not TerminalReconciler._perform_attempt.__code__:
             return await asyncio.wait_for(awaitable, timeout)
         attempt = asyncio.create_task(awaitable)
         started = asyncio.create_task(_wait_thread_event(self.watchdog_started))
@@ -74,15 +69,7 @@ class _AttemptDeadline:
 
 @pytest.fixture(autouse=True)
 def no_external_effects(monkeypatch):
-    for name in ("Popen", "run", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, _forbid)
-    for name in ("create_subprocess_exec", "create_subprocess_shell"):
-        monkeypatch.setattr(asyncio, name, _forbid)
-    for name in ("kill", "killpg", "system"):
-        monkeypatch.setattr(os, name, _forbid, raising=False)
-    for name in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, name, _forbid)
-    monkeypatch.setattr(socket, "create_connection", _forbid)
+    forbid_external_effects(monkeypatch, _forbid)
 
 
 @pytest.mark.asyncio

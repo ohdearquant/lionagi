@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from lionhub.orchestration.scheduler import subprocess as _subprocess
 from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
+from lionhub.serve.daemon import leg_host
 from lionhub.serve.daemon.routes import studio_route
 from lionhub.state.db import StateDB, read_only_open_supported, state_db_known_absent
 
@@ -775,5 +776,5 @@ async def resume_run_route(run_id: str, body: RunResumeRequest) -> dict[str, Any
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except _launches.TooManyLaunchesError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
-    except _launches.LiExecutableUnavailableError as exc:
+    except (_launches.LiExecutableUnavailableError, leg_host._HoldLockError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

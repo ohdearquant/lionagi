@@ -21,10 +21,14 @@ type StreamFn = (
   signal: AbortSignal
 ) => Promise<void>;
 
-// A fetch stub whose response body streams `frames` (each an SSE frame string),
+// A fetch stub whose response body streams frame strings or partial byte chunks,
 // then reports transport EOF (`{done:true}`) — exactly what the Fetch reader does
 // when the connection closes after the last chunk.
-function fetchYielding(frames: string[], ok = true): typeof fetch {
+function fetchYielding(
+  frames: Array<string | Uint8Array>,
+  ok = true,
+  releaseLock = vi.fn()
+): typeof fetch {
   const encoder = new TextEncoder();
   return vi.fn(async () => {
     let i = 0;
@@ -35,11 +39,14 @@ function fetchYielding(frames: string[], ok = true): typeof fetch {
       body: {
         getReader() {
           return {
-            read: async () =>
-              i < frames.length
-                ? { done: false, value: encoder.encode(frames[i++]) }
-                : { done: true, value: undefined },
-            releaseLock() {},
+            read: async () => {
+              const chunk = frames[i++];
+              if (chunk === undefined) {
+                return { done: true, value: undefined };
+              }
+              return { done: false, value: typeof chunk === "string" ? encoder.encode(chunk) : chunk };
+            },
+            releaseLock,
           };
         },
       },
@@ -92,9 +99,60 @@ describe.each(clients)("%s SSE EOF contract", (_name, stream) => {
       stream("http://x", "s1", undefined, () => {}, new AbortController().signal)
     ).rejects.toThrow(/SSE connect failed/);
   });
+  it("keeps fragmented UTF-8 and multi-line data after a malformed frame", async () => {
+    const bytes = new TextEncoder().encode('data: {"label":\ndata: "é"}\n\n');
+    const split = bytes.indexOf(0xc3) + 1;
+    const releaseLock = vi.fn();
+    globalThis.fetch = fetchYielding(
+      ["data: invalid\n\n", bytes.slice(0, split), bytes.slice(split), frame({ type: "done" })],
+      true,
+      releaseLock
+    );
+    const events: unknown[] = [];
+
+    await stream("http://x", "s1", undefined, (e) => events.push(e), new AbortController().signal);
+
+    expect(events).toEqual([{ label: "é" }, { type: "done" }]);
+    expect(releaseLock).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the reader if the event callback throws", async () => {
+    const failure = new Error("callback failed");
+    const releaseLock = vi.fn();
+    globalThis.fetch = fetchYielding([frame({ type: "event" })], true, releaseLock);
+    const consume = () => {
+      throw failure;
+    };
+
+    await expect(
+      stream("http://x", "s1", undefined, consume, new AbortController().signal)
+    ).rejects.toBe(failure);
+    expect(releaseLock).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("streamSession resume cursor", () => {
+  it("records the last ID after the consumer and skips heartbeat and done IDs", async () => {
+    globalThis.fetch = fetchYielding([
+      'id: first\nid: latest\ndata: {"type":"event"}\n\n',
+      'id: heartbeat-id\ndata: {"type":"heartbeat"}\n\n',
+      'id: done-id\ndata: {"type":"done"}\n\n',
+    ]);
+    const steps: string[] = [];
+    await streamSession(
+      "http://x",
+      "s1",
+      undefined,
+      (event) => {
+        steps.push((event as { type: string }).type);
+      },
+      new AbortController().signal,
+      { onCursor: (cursor) => steps.push(cursor) }
+    );
+
+    expect(steps).toEqual(["event", "latest", "heartbeat", "done"]);
+  });
+
   it("reports the server cursor and sends it on the next connection", async () => {
     const urls: string[] = [];
     const requests: RequestInit[] = [];

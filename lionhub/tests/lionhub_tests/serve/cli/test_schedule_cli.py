@@ -150,14 +150,7 @@ def test_schedule_limits_dispatches_to_api_and_prints_values(monkeypatch, capsys
         },
     )
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "limits"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["limits"])
 
     assert result == 0
     out = capsys.readouterr().out
@@ -177,14 +170,7 @@ def test_schedule_limits_unlimited_display(monkeypatch, capsys):
         lambda path, **kw: {"max_scheduled_concurrent": 0, "current_inflight": 2},
     )
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "limits"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["limits"])
 
     assert result == 0
     out = capsys.readouterr().out
@@ -197,14 +183,7 @@ def test_schedule_limits_api_error_returns_1(monkeypatch):
 
     monkeypatch.setattr(sched_mod, "_api", lambda path, **kw: None)
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "limits"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["limits"])
     assert result == 1
 
 
@@ -215,14 +194,7 @@ def test_schedule_runs_limit_out_of_range_rejected(monkeypatch, capsys):
     api_called = []
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: api_called.append(1))
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "runs", "sched-abc", "--limit", "500"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["runs", "sched-abc", "--limit", "500"])
 
     assert result == 1
     assert not api_called
@@ -241,16 +213,7 @@ def test_schedule_runs_dispatches_with_limit_and_status_query(monkeypatch):
 
     monkeypatch.setattr(sched_mod, "_api", _fake_api)
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(
-        ["schedule", "runs", "sched-abc", "--limit", "5", "--status", "failed"]
-    )
-    result = run_schedule(args)
+    result = _run_schedule_args(["runs", "sched-abc", "--limit", "5", "--status", "failed"])
 
     assert result == 0
     assert captured["path"] == "/sched-abc/runs?limit=5&status=failed"
@@ -261,14 +224,7 @@ def test_schedule_runs_empty_prints_no_runs(monkeypatch, capsys):
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: {"runs": []})
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "runs", "sched-abc"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["runs", "sched-abc"])
 
     assert result == 0
     assert "(no runs)" in capsys.readouterr().out
@@ -291,14 +247,7 @@ def test_schedule_runs_human_table_uses_fired_at_not_started_at(monkeypatch, cap
     }
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: {"runs": [fake_run]})
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "runs", "sched-abc"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["runs", "sched-abc"])
 
     out = capsys.readouterr().out
     assert result == 0
@@ -313,14 +262,7 @@ def test_schedule_runs_json_emits_raw_api_response(monkeypatch, capsys):
     api_response = {"runs": [{"id": "run1", "status": "completed"}], "limit": 20, "offset": 0}
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: api_response)
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "runs", "sched-abc", "--json"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["runs", "sched-abc", "--json"])
 
     assert result == 0
     import json as _json
@@ -343,14 +285,7 @@ def test_schedule_run_singular_dispatches_and_prints_table(monkeypatch, capsys):
     }
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: fake_run)
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "run", "run1"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["run", "run1"])
 
     out = capsys.readouterr().out
     assert result == 0
@@ -362,14 +297,7 @@ def test_schedule_run_singular_not_found_returns_1(monkeypatch):
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: None)
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "run", "nonexistent"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["run", "nonexistent"])
 
     assert result == 1
 
@@ -380,14 +308,7 @@ def test_schedule_status_human_output_includes_inspect_line(monkeypatch, capsys)
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: _status_response())
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "status", "sched-abc"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["status", "sched-abc"])
 
     out = capsys.readouterr().out
     assert result == 1  # exit_code from the response, ordinary failure
@@ -405,14 +326,7 @@ def test_schedule_status_json_matches_human_fields(monkeypatch, capsys):
     response = _status_response()
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: response)
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "status", "sched-abc", "--json"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["status", "sched-abc", "--json"])
 
     parsed = _json.loads(capsys.readouterr().out)
     assert result == response["exit_code"]
@@ -426,14 +340,7 @@ def test_schedule_status_no_runs_yet(monkeypatch, capsys):
         sched_mod, "_api", lambda *a, **kw: _status_response(latest_run=None, exit_code=2)
     )
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "status", "sched-abc"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["status", "sched-abc"])
 
     out = capsys.readouterr().out
     assert result == 2
@@ -445,14 +352,7 @@ def test_schedule_status_not_found_returns_1(monkeypatch):
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: None)
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "status", "sched-abc"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["status", "sched-abc"])
 
     assert result == 1
 
@@ -494,14 +394,7 @@ def test_schedule_trigger_without_wait_unchanged(monkeypatch, capsys):
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: {"ok": True, "run_id": "run1"})
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "trigger", "sched-abc"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["trigger", "sched-abc"])
 
     out = capsys.readouterr().out
     assert result == 0
@@ -636,14 +529,7 @@ def test_schedule_trigger_no_run_id_skips_wait(monkeypatch, capsys):
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: {"ok": True})
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "trigger", "sched-abc", "--wait"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["trigger", "sched-abc", "--wait"])
 
     assert result == 0
 
@@ -655,14 +541,7 @@ def test_schedule_list_dispatches_to_api(monkeypatch):
     fake_schedules = [{"id": "s1", "name": "daily", "enabled": True, "trigger_type": "cron"}]
     monkeypatch.setattr(sched_mod, "_api", lambda path, **kw: {"schedules": fake_schedules})
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "list"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["list"])
     assert result == 0
 
 
@@ -672,14 +551,7 @@ def test_schedule_list_api_error_returns_1(monkeypatch):
 
     monkeypatch.setattr(sched_mod, "_api", lambda path, **kw: None)
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "list"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["list"])
     assert result == 1
 
 
@@ -1058,14 +930,7 @@ def _run_create(monkeypatch, extra_args: list[str], api_response: dict | None = 
 
     monkeypatch.setattr(sched_mod, "_api", _fake_api)
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "create", "my-sched", "--cron", "0 * * * *", *extra_args])
-    result = run_schedule(args)
+    result = _run_schedule_args(["create", "my-sched", "--cron", "0 * * * *", *extra_args])
     return {"result": result, "body": captured_body}
 
 
@@ -1313,16 +1178,9 @@ def test_schedule_create_on_success_malformed_json_errors_cleanly(monkeypatch, c
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: api_called.append(1))
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(
-        ["schedule", "create", "my-sched", "--cron", "0 * * * *", "--on-success", "{not json"]
+    result = _run_schedule_args(
+        ["create", "my-sched", "--cron", "0 * * * *", "--on-success", "{not json"]
     )
-    result = run_schedule(args)
 
     assert result == 1
     assert api_called == []
@@ -1338,16 +1196,7 @@ def test_schedule_create_on_fail_malformed_json_errors_cleanly(monkeypatch, caps
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: api_called.append(1))
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(
-        ["schedule", "create", "my-sched", "--cron", "0 * * * *", "--on-fail", "[1, 2"]
-    )
-    result = run_schedule(args)
+    result = _run_schedule_args(["create", "my-sched", "--cron", "0 * * * *", "--on-fail", "[1, 2"])
 
     assert result == 1
     assert api_called == []
@@ -1362,16 +1211,9 @@ def test_schedule_create_on_success_non_object_json_rejected(monkeypatch, capsys
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: (_ for _ in ()).throw(AssertionError))
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(
-        ["schedule", "create", "my-sched", "--cron", "0 * * * *", "--on-success", "[1, 2, 3]"]
+    result = _run_schedule_args(
+        ["create", "my-sched", "--cron", "0 * * * *", "--on-success", "[1, 2, 3]"]
     )
-    result = run_schedule(args)
 
     assert result == 1
     captured = capsys.readouterr()
@@ -1386,15 +1228,8 @@ def test_schedule_create_on_success_unknown_key_rejected(monkeypatch, capsys):
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: (_ for _ in ()).throw(AssertionError))
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(
+    result = _run_schedule_args(
         [
-            "schedule",
             "create",
             "my-sched",
             "--cron",
@@ -1403,7 +1238,6 @@ def test_schedule_create_on_success_unknown_key_rejected(monkeypatch, capsys):
             '{"trigger_type": "interval"}',
         ]
     )
-    result = run_schedule(args)
 
     assert result == 1
     captured = capsys.readouterr()
@@ -1485,15 +1319,8 @@ def test_schedule_create_nested_on_success_unknown_key_rejected(monkeypatch, cap
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: (_ for _ in ()).throw(AssertionError))
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(
+    result = _run_schedule_args(
         [
-            "schedule",
             "create",
             "my-sched",
             "--cron",
@@ -1502,7 +1329,6 @@ def test_schedule_create_nested_on_success_unknown_key_rejected(monkeypatch, cap
             '{"prompt": "step 1", "on_success": {"trigger_type": "interval", "prompt": "step 2"}}',
         ]
     )
-    result = run_schedule(args)
 
     assert result == 1
     captured = capsys.readouterr()
@@ -1520,15 +1346,8 @@ def test_schedule_create_nested_on_success_non_dict_rejected(monkeypatch, capsys
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: (_ for _ in ()).throw(AssertionError))
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(
+    result = _run_schedule_args(
         [
-            "schedule",
             "create",
             "my-sched",
             "--cron",
@@ -1537,7 +1356,6 @@ def test_schedule_create_nested_on_success_non_dict_rejected(monkeypatch, capsys
             '{"prompt": "step 1", "on_success": [1, 2, 3]}',
         ]
     )
-    result = run_schedule(args)
 
     assert result == 1
     captured = capsys.readouterr()
@@ -1623,16 +1441,9 @@ def test_schedule_create_once_and_max_runs_together_rejected(monkeypatch, capsys
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: api_called.append(1))
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(
-        ["schedule", "create", "my-sched", "--cron", "0 * * * *", "--once", "--max-runs", "2"]
+    result = _run_schedule_args(
+        ["create", "my-sched", "--cron", "0 * * * *", "--once", "--max-runs", "2"]
     )
-    result = run_schedule(args)
 
     assert result == 1
     assert not api_called
@@ -1647,16 +1458,9 @@ def test_schedule_create_max_runs_rejects_non_positive(monkeypatch, capsys, bad_
 
     monkeypatch.setattr(sched_mod, "_api", lambda *a, **kw: api_called.append(1))
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(
-        ["schedule", "create", "my-sched", "--cron", "0 * * * *", "--max-runs", str(bad_value)]
+    result = _run_schedule_args(
+        ["create", "my-sched", "--cron", "0 * * * *", "--max-runs", str(bad_value)]
     )
-    result = run_schedule(args)
 
     assert result == 1
     assert not api_called
@@ -1685,14 +1489,7 @@ def test_schedule_list_shows_remaining_runs(monkeypatch, capsys):
     ]
     monkeypatch.setattr(sched_mod, "_api", lambda path, **kw: {"schedules": fake_schedules})
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "list"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["list"])
 
     out = capsys.readouterr().out
     lines = out.splitlines()
@@ -1860,14 +1657,7 @@ def _run_create_argv(monkeypatch, argv_tail: list[str], api_response: dict | Non
 
     monkeypatch.setattr(sched_mod, "_api", _fake_api)
 
-    from lionhub.orchestration.schedule.parsing import add_schedule_subparser
-    from lionhub.serve.cli.schedule import run_schedule
-
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command")
-    add_schedule_subparser(sub)
-    args = parser.parse_args(["schedule", "create", "my-sched", *argv_tail])
-    result = run_schedule(args)
+    result = _run_schedule_args(["create", "my-sched", *argv_tail])
     return {"result": result, "called": captured["called"], "body": captured["body"]}
 
 
@@ -2091,6 +1881,12 @@ def _parse_schedule_args(argv_tail: list[str]):
     return parser.parse_args(["schedule", *argv_tail])
 
 
+def _run_schedule_args(argv_tail: list[str]) -> int:
+    from lionhub.serve.cli.schedule import run_schedule
+
+    return run_schedule(_parse_schedule_args(argv_tail))
+
+
 def test_schedule_validate_and_apply_registered():
     args = _parse_schedule_args(["validate", "schedules.yaml"])
     assert args.schedule_action == "validate"
@@ -2149,11 +1945,8 @@ schedules:
 
 
 def test_schedule_validate_valid_file_exits_zero(agent_profile_cwd, capsys):
-    from lionhub.serve.cli.schedule import run_schedule
-
     manifest = _write_manifest(agent_profile_cwd)
-    args = _parse_schedule_args(["validate", str(manifest)])
-    result = run_schedule(args)
+    result = _run_schedule_args(["validate", str(manifest)])
     assert result == 0
     assert "VALID" in capsys.readouterr().out
 
@@ -2171,10 +1964,7 @@ def test_schedule_validate_invalid_file_exits_nonzero(agent_profile_cwd):
 
 
 def test_schedule_validate_missing_file_exits_nonzero(capsys):
-    from lionhub.serve.cli.schedule import run_schedule
-
-    args = _parse_schedule_args(["validate", "/no/such/schedules.yaml"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["validate", "/no/such/schedules.yaml"])
     assert result == 1
     assert "not found" in capsys.readouterr().err
 
@@ -2182,12 +1972,10 @@ def test_schedule_validate_missing_file_exits_nonzero(capsys):
 def test_schedule_apply_dry_run_never_writes(agent_profile_cwd, temp_state_db, capsys):
     import asyncio
 
-    from lionhub.serve.cli.schedule import run_schedule
     from lionhub.state.db import StateDB
 
     manifest = _write_manifest(agent_profile_cwd)
-    args = _parse_schedule_args(["apply", str(manifest), "--dry-run"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["apply", str(manifest), "--dry-run"])
     out = capsys.readouterr().out
     assert result == 0
     assert "CREATE" in out
@@ -2201,17 +1989,13 @@ def test_schedule_apply_dry_run_never_writes(agent_profile_cwd, temp_state_db, c
 
 
 def test_schedule_apply_then_idempotent_reapply(agent_profile_cwd, temp_state_db, capsys):
-    from lionhub.serve.cli.schedule import run_schedule
-
     manifest = _write_manifest(agent_profile_cwd)
-    args = _parse_schedule_args(["apply", str(manifest)])
-    result = run_schedule(args)
+    result = _run_schedule_args(["apply", str(manifest)])
     out = capsys.readouterr().out
     assert result == 0
     assert "Applied atomically: 1 created" in out
 
-    args2 = _parse_schedule_args(["apply", str(manifest)])
-    result2 = run_schedule(args2)
+    result2 = _run_schedule_args(["apply", str(manifest)])
     out2 = capsys.readouterr().out
     assert result2 == 0
     assert "Applied atomically: 0 created, 0 updated, 1 unchanged" in out2
@@ -2221,21 +2005,19 @@ def test_schedule_apply_then_idempotent_reapply(agent_profile_cwd, temp_state_db
 def test_schedule_apply_reports_a_model_change_and_only_a_model_change(
     agent_profile_cwd, temp_state_db, capsys
 ):
-    from lionhub.serve.cli.schedule import run_schedule
-
     profile = agent_profile_cwd / ".lionagi" / "agents" / "reviewer.md"
     manifest = _write_manifest(agent_profile_cwd)
-    assert run_schedule(_parse_schedule_args(["apply", str(manifest)])) == 0
+    assert _run_schedule_args(["apply", str(manifest)]) == 0
     capsys.readouterr()
 
     # The profile's model moves: the update names the stored and the new model.
     profile.write_text("---\nmodel: anthropic/claude-sonnet-5-5\n---\nBody.\n")
-    assert run_schedule(_parse_schedule_args(["apply", str(manifest), "--dry-run"])) == 0
+    assert _run_schedule_args(["apply", str(manifest), "--dry-run"]) == 0
     assert (
         "UPDATE     demo/nightly-review  "
         "model=anthropic/claude-sonnet-5 -> anthropic/claude-sonnet-5-5\n"
     ) in capsys.readouterr().out
-    assert run_schedule(_parse_schedule_args(["apply", str(manifest), "--dry-run", "--json"])) == 0
+    assert _run_schedule_args(["apply", str(manifest), "--dry-run", "--json"]) == 0
     (entry,) = json.loads(capsys.readouterr().out)["plan"]
     assert entry["action"] == "UPDATE"
     assert entry["model_change"] == {
@@ -2246,11 +2028,11 @@ def test_schedule_apply_reports_a_model_change_and_only_a_model_change(
     # The model stays and the prompt moves: the update says nothing about a model.
     profile.write_text("---\nmodel: anthropic/claude-sonnet-5\n---\nBody.\n")
     manifest.write_text(manifest.read_text().replace("check things", "check more"))
-    assert run_schedule(_parse_schedule_args(["apply", str(manifest), "--dry-run"])) == 0
+    assert _run_schedule_args(["apply", str(manifest), "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "UPDATE     demo/nightly-review\n" in out
     assert "model=" not in out
-    assert run_schedule(_parse_schedule_args(["apply", str(manifest), "--dry-run", "--json"])) == 0
+    assert _run_schedule_args(["apply", str(manifest), "--dry-run", "--json"]) == 0
     (entry,) = json.loads(capsys.readouterr().out)["plan"]
     assert entry["action"] == "UPDATE"
     assert "model_change" not in entry
@@ -2286,23 +2068,19 @@ schedules:
 def test_a_global_set_labels_a_member_error_with_its_own_prefix(
     agent_profile_cwd, temp_state_db, verb
 ):
-    from lionhub.serve.cli.schedule import run_schedule
-
     manifest = _write_global_manifest(agent_profile_cwd, with_cwd=False)
     with _cli_warnings() as warnings:
-        assert run_schedule(_parse_schedule_args([verb, str(manifest)])) == 1
+        assert _run_schedule_args([verb, str(manifest)]) == 1
     assert warnings[0].startswith("INVALID  global/nightly-review  ")
     assert all("demo/" not in message for message in warnings)
 
 
 def test_a_global_set_labels_a_plan_error_with_its_prefix_once(agent_profile_cwd, temp_state_db):
-    from lionhub.serve.cli.schedule import run_schedule
-
     first = _write_global_manifest(agent_profile_cwd, name="first")
-    assert run_schedule(_parse_schedule_args(["apply", str(first)])) == 0
+    assert _run_schedule_args(["apply", str(first)]) == 0
     second = _write_global_manifest(agent_profile_cwd, name="second")
     with _cli_warnings() as warnings:
-        assert run_schedule(_parse_schedule_args(["apply", str(second)])) == 1
+        assert _run_schedule_args(["apply", str(second)]) == 1
     assert warnings[0].startswith("INVALID  global/nightly-review  ")
     assert all(
         "global/global/" not in message and "demo/global/" not in message for message in warnings
@@ -2348,26 +2126,22 @@ def _create_unowned_schedule(cwd, *, name="nightly-review", **overrides):
 def test_schedule_apply_adopt_dry_run_reports_existing_row(
     agent_profile_cwd, temp_state_db, capsys, monkeypatch
 ):
-    from lionhub.serve.cli.schedule import run_schedule
-
     monkeypatch.setattr("lionhub.orchestration.schedule.timing.SCHEDULER_TZ", "America/New_York")
     manifest = _write_manifest(agent_profile_cwd)
     _create_unowned_schedule(agent_profile_cwd)
 
-    plain = run_schedule(_parse_schedule_args(["apply", str(manifest), "--dry-run"]))
+    plain = _run_schedule_args(["apply", str(manifest), "--dry-run"])
     out = capsys.readouterr().out
     assert plain == 0
     assert "CREATE" in out and "ADOPT" not in out
 
-    adopting = run_schedule(_parse_schedule_args(["apply", str(manifest), "--dry-run", "--adopt"]))
+    adopting = _run_schedule_args(["apply", str(manifest), "--dry-run", "--adopt"])
     out = capsys.readouterr().out
     assert adopting == 0
     assert "ADOPT      demo/nightly-review  adopts existing row nightly-review" in out
     assert "Plan: 0 create, 1 adopt, 0 update" in out
 
-    as_json = run_schedule(
-        _parse_schedule_args(["apply", str(manifest), "--dry-run", "--adopt", "--json"])
-    )
+    as_json = _run_schedule_args(["apply", str(manifest), "--dry-run", "--adopt", "--json"])
     payload = json.loads(capsys.readouterr().out)
     assert as_json == 0
     assert payload["plan"] == [
@@ -2381,13 +2155,11 @@ def test_schedule_apply_adopt_dry_run_reports_existing_row(
 
 
 def test_schedule_apply_without_adopt_names_the_required_flag(agent_profile_cwd, temp_state_db):
-    from lionhub.serve.cli.schedule import run_schedule
-
     manifest = _write_manifest(agent_profile_cwd)
     _create_unowned_schedule(agent_profile_cwd, name="demo/nightly-review")
 
     with _cli_warnings() as warnings:
-        result = run_schedule(_parse_schedule_args(["apply", str(manifest)]))
+        result = _run_schedule_args(["apply", str(manifest)])
     assert result == 1
     assert any("--adopt" in message for message in warnings)
 
@@ -2395,14 +2167,12 @@ def test_schedule_apply_without_adopt_names_the_required_flag(agent_profile_cwd,
 def test_schedule_apply_adopt_refusal_reports_the_changed_column(
     agent_profile_cwd, temp_state_db, monkeypatch
 ):
-    from lionhub.serve.cli.schedule import run_schedule
-
     monkeypatch.setattr("lionhub.orchestration.schedule.timing.SCHEDULER_TZ", "America/New_York")
     manifest = _write_manifest(agent_profile_cwd)
     _create_unowned_schedule(agent_profile_cwd, cron_expr="17 4 * * *")
 
     with _cli_warnings() as warnings:
-        result = run_schedule(_parse_schedule_args(["apply", str(manifest), "--adopt"]))
+        result = _run_schedule_args(["apply", str(manifest), "--adopt"])
     assert result == 1
     joined = " ".join(warnings)
     assert "cron_expr" in joined
@@ -2419,12 +2189,10 @@ def test_schedule_validate_json_names_a_resolution_error_qualified_once(
     for one kind and a qualified one for the other. Both forms are the qualified
     name now, so a caller reading `errors[].name` sees one naming scheme.
     """
-    from lionhub.serve.cli.schedule import run_schedule
-
     manifest = _write_manifest(agent_profile_cwd)
     manifest.write_text(manifest.read_text().replace("reviewer", "ghost-profile"))
     with _cli_warnings():
-        result = run_schedule(_parse_schedule_args(["validate", str(manifest), "--json"]))
+        result = _run_schedule_args(["validate", str(manifest), "--json"])
     payload = json.loads(capsys.readouterr().out)
     assert result == 1
     assert [error["name"] for error in payload["errors"]] == ["demo/nightly-review"]
@@ -2436,12 +2204,10 @@ def test_schedule_json_names_a_resolution_error_with_no_project_twice(
     agent_profile_cwd, temp_state_db, capsys, verb
 ):
     """A refusal is labeled with its own prefix once, in both channels."""
-    from lionhub.serve.cli.schedule import run_schedule
-
     manifest = _write_manifest(agent_profile_cwd)
     manifest.write_text(manifest.read_text().replace("reviewer", "ghost-profile"))
     with _cli_warnings() as warnings:
-        result = run_schedule(_parse_schedule_args([verb, str(manifest), "--json"]))
+        result = _run_schedule_args([verb, str(manifest), "--json"])
     payload = json.loads(capsys.readouterr().out)
     assert result == 1
     assert [error["name"] for error in payload["errors"]] == ["demo/nightly-review"]
@@ -2449,11 +2215,8 @@ def test_schedule_json_names_a_resolution_error_with_no_project_twice(
 
 
 def test_schedule_apply_json_output_shape(agent_profile_cwd, temp_state_db, capsys):
-    from lionhub.serve.cli.schedule import run_schedule
-
     manifest = _write_manifest(agent_profile_cwd)
-    args = _parse_schedule_args(["apply", str(manifest), "--dry-run", "--json"])
-    result = run_schedule(args)
+    result = _run_schedule_args(["apply", str(manifest), "--dry-run", "--json"])
     payload = json.loads(capsys.readouterr().out)
     assert result == 0
     assert payload["dry_run"] is True
@@ -2467,8 +2230,6 @@ def test_schedule_apply_json_output_shape(agent_profile_cwd, temp_state_db, caps
 
 
 def test_schedule_apply_refusal_names_each_row_once(agent_profile_cwd, temp_state_db, monkeypatch):
-    from lionhub.serve.cli.schedule import run_schedule
-
     monkeypatch.setattr("lionhub.orchestration.schedule.timing.SCHEDULER_TZ", "America/New_York")
     manifest = _write_manifest(agent_profile_cwd)
     _create_unowned_schedule(
@@ -2477,7 +2238,7 @@ def test_schedule_apply_refusal_names_each_row_once(agent_profile_cwd, temp_stat
     )
 
     with _cli_warnings() as warnings:
-        result = run_schedule(_parse_schedule_args(["apply", str(manifest), "--adopt"]))
+        result = _run_schedule_args(["apply", str(manifest), "--adopt"])
     assert result == 1
     joined = " ".join(warnings)
     assert "INVALID  demo/nightly-review  " in joined
@@ -2489,16 +2250,12 @@ def test_schedule_apply_dry_run_prints_a_refused_row_through_the_warning_channel
 ):
     """A plan's refused rows are emitted like every other refusal this CLI reports,
     through the warning channel, while the rest of the plan stays ordinary output."""
-    from lionhub.serve.cli.schedule import run_schedule
-
     monkeypatch.setattr("lionhub.orchestration.schedule.timing.SCHEDULER_TZ", "America/New_York")
     manifest = _write_manifest(agent_profile_cwd)
     _create_unowned_schedule(agent_profile_cwd, cron_expr="17 4 * * *")
 
     with _cli_warnings() as warnings:
-        result = run_schedule(
-            _parse_schedule_args(["apply", str(manifest), "--dry-run", "--adopt"])
-        )
+        result = _run_schedule_args(["apply", str(manifest), "--dry-run", "--adopt"])
     out = capsys.readouterr().out
     assert result == 1
     assert any(message.startswith("ERROR      demo/nightly-review  ") for message in warnings)

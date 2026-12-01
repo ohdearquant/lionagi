@@ -29,14 +29,29 @@ def spec():
     }
 
 
+@pytest.fixture
+def save_definition(tmp_path, monkeypatch):
+    from lionhub.state import db as store
+
+    monkeypatch.setattr(
+        store,
+        "settings",
+        store.settings.model_copy(update={"LIONAGI_STATE_DB_URL": str(tmp_path / "bindings.db")}),
+    )
+
+    async def save(spec, def_id="example"):
+        async with store.StateDB() as db:
+            await db.create_workflow_def({"id": def_id, "name": def_id, "spec_json": spec})
+
+    return save
+
+
 def test_typed_definition_is_accepted_at_save():
     workflow_defs._validate_spec(spec())
 
 
-async def test_missing_field_is_refused_before_session_creation(monkeypatch):
-    monkeypatch.setattr(
-        workflow_defs, "get_workflow_def", AsyncMock(return_value={"spec_json": spec()})
-    )
+async def test_missing_field_is_refused_before_session_creation(monkeypatch, save_definition):
+    await save_definition(spec())
     setup = AsyncMock(side_effect=AssertionError("session persistence reached before binding"))
     monkeypatch.setattr(workflow_run, "_setup_run_persist", setup)
     with pytest.raises(WorkflowCompileError, match="topic") as error:
@@ -59,12 +74,12 @@ async def test_missing_field_is_refused_before_session_creation(monkeypatch):
         ({"type": "string", "sensitive": True}, "do-not-disclose", "sensitive"),
     ],
 )
-async def test_invalid_field_reports_node_before_admission(monkeypatch, changes, value, message):
+async def test_invalid_field_reports_node_before_admission(
+    monkeypatch, save_definition, changes, value, message
+):
     definition = spec()
-    definition["inputs"]["topic"] = changes
-    monkeypatch.setattr(
-        workflow_defs, "get_workflow_def", AsyncMock(return_value={"spec_json": definition})
-    )
+    definition["inputs"]["topic"] = {"required": True, **changes}
+    await save_definition(definition)
     setup = AsyncMock(side_effect=AssertionError("binding errors cannot create a session"))
     monkeypatch.setattr(workflow_run, "_setup_run_persist", setup)
     with pytest.raises(WorkflowCompileError, match=message) as error:
@@ -80,23 +95,65 @@ def test_binding_is_literal_canonical_and_preserves_falsy_inputs():
 
     definition = spec()
     definition["inputs"] = {
-        "n": {"type": "integer"},
-        "yes": {"type": "boolean"},
-        "empty": {"type": "string"},
-        "obj": {"type": "object"},
-        "arr": {"type": "array"},
+        "n": {"type": "integer", "required": True},
+        "yes": {"type": "boolean", "required": True},
+        "empty": {"type": "string", "required": True},
+        "obj": {"type": "object", "required": True},
+        "arr": {"type": "array", "required": True},
         "fallback": {"type": "string", "default": "{n}"},
     }
     template = "{n}:{yes}:{empty}:{obj}:{arr}:{fallback}:{n.x}:{obj[0]}:{}"
     definition["nodes"][0]["config"]["prompt"] = template
     bound = _bind_inputs(
-        definition, {"n": 0, "yes": False, "empty": "", "obj": {"z": 1, "a": 2}, "arr": [False, 0]}
+        definition,
+        {"n": 0, "yes": False, "empty": "", "obj": {"z": 1.0, "a": 2}, "arr": [False, -0.0]},
     )
     assert (
         bound["nodes"][0]["config"]["prompt"]
         == '0:false::{"a":2,"z":1}:[false,0]:{n}:{n.x}:{obj[0]}:{}'
     )
     assert definition["nodes"][0]["config"]["prompt"] == template
+
+
+@pytest.mark.parametrize("version", [None, 0, 3, 1.0, 2.0, "2", True])
+def test_save_requires_integer_schema_version(version):
+    definition = spec()
+    definition["version"] = version
+    with pytest.raises(ValueError, match="version"):
+        workflow_defs._validate_spec(definition)
+
+
+@pytest.mark.parametrize("required", [True, False])
+async def test_explicit_null_never_takes_a_default_before_session_creation(
+    required, save_definition, monkeypatch
+):
+    definition = spec()
+    declaration = {"type": "string", "required": required}
+    if not required:
+        declaration["default"] = "safe default"
+    definition["inputs"]["topic"] = declaration
+    await save_definition(definition)
+    setup = AsyncMock()
+    monkeypatch.setattr(workflow_run, "_setup_run_persist", setup)
+    with pytest.raises(WorkflowCompileError, match="topic must have type string") as failure:
+        await workflow_run.run_workflow_def("example", {"topic": None})
+    assert failure.value.node_id == "review"
+    setup.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        {"type": "string"},
+        {"type": "string", "required": True, "default": "same"},
+        {"type": "string", "sensitive": True},
+    ],
+)
+def test_save_rejects_unbound_or_invalid_declarations(declaration):
+    definition = spec()
+    definition["inputs"]["topic"] = declaration
+    with pytest.raises(ValueError, match="topic"):
+        workflow_defs._validate_spec(definition)
 
 
 def test_closed_declarations_and_safe_defaults():
@@ -124,7 +181,7 @@ def test_missing_placeholders_unknown_inputs_and_expanded_limit():
         _bind_inputs(definition, {"topic": "hi"})
     assert failure.value.node_id == "review"
     definition["nodes"][0]["config"]["prompt"] = "{topic}{topic}"
-    definition["inputs"]["topic"] = {"type": "string"}
+    definition["inputs"]["topic"] = {"type": "string", "required": True}
     with pytest.raises(WorkflowCompileError, match="assembled prompt") as failure:
         _bind_inputs(definition, {"topic": "x" * (MAX_SPEC_PROMPT_CHARS // 2 + 1)})
     assert failure.value.node_id == "review"
@@ -147,6 +204,13 @@ def test_output_selection_uses_authored_id_and_preserves_missing_optional():
         "report": "ok",
         "extra": False,
     }
+    assert _select_outputs(outputs, ids, {"review-op": "ok", "other-op": None}) == {
+        "report": "ok",
+        "extra": None,
+    }
+    with pytest.raises(WorkflowCompileError, match="missing required output report") as missing:
+        _select_outputs(outputs, ids, {"review-op": None})
+    assert missing.value.node_id == "review"
     for results in ({}, {"review-op": False}):
         with pytest.raises(WorkflowCompileError, match="report") as failure:
             _select_outputs(outputs, ids, results)
@@ -178,6 +242,8 @@ async def test_engine_binding_requires_one_declared_source(binding, error):
         ]
     )
     definition["edges"] = [{"id": "e", "from": "marker", "to": "engine"}]
+    with pytest.raises(ValueError, match=error):
+        workflow_defs._validate_spec(definition)
     with pytest.raises(WorkflowCompileError, match=error) as refusal:
         await compile_workflow_def(
             definition,
@@ -222,7 +288,7 @@ async def test_compiler_receives_templates_with_canonical_data_and_early_graph_r
     ],
 )
 async def test_run_endpoint_reports_binding_evidence_without_opening_session(
-    monkeypatch, case, field, node
+    monkeypatch, save_definition, case, field, node
 ):
     from unittest.mock import Mock
 
@@ -242,7 +308,7 @@ async def test_run_endpoint_reports_binding_evidence_without_opening_session(
         definition["inputs"]["topic"]["required"] = False
         supplied = {}
     elif case == "assembled":
-        definition["inputs"]["topic"] = {"type": "string"}
+        definition["inputs"]["topic"] = {"type": "string", "required": True}
         definition["nodes"][0]["config"]["prompt"] = "{topic}{topic}"
         supplied["topic"] = "x" * (MAX_SPEC_PROMPT_CHARS // 2 + 1)
     else:
@@ -250,9 +316,7 @@ async def test_run_endpoint_reports_binding_evidence_without_opening_session(
 
     session = Mock(side_effect=AssertionError("session constructed before binding"))
     monkeypatch.setattr("lionagi.session.session.Session", session)
-    monkeypatch.setattr(
-        workflow_defs, "get_workflow_def", AsyncMock(return_value={"spec_json": definition})
-    )
+    await save_definition(definition, "existing")
     with pytest.raises(HTTPException) as failure:
         await workflow_defs.run_workflow_def_route(
             "existing", workflow_defs.RunWorkflowDefRequest(inputs=supplied)

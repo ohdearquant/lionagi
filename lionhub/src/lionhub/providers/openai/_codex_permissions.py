@@ -77,8 +77,11 @@ PROBE_COMMAND = "python -m lionhub.providers.openai.codex_sandbox_probe"
 #: no launch. Format 7 tries every denied location present on the host, a directory by listing
 #: it, and the deny arm states how many it opened as ``opened`` of ``of``, which a launch reads
 #: (ADR-0133, "Probe arms and the probe record"): a format 6 record opened at most five files
-#: and states no count, so it admits no launch.
-_RECORD_FORMAT = 7
+#: and states no count, so it admits no launch. Format 8 lists each denied directory as
+#: ``<dir>/.`` and opens one file under each denied directory reached through a link: a format 7
+#: record listed such a directory as the link itself, which exits 0 whatever the sandbox does,
+#: and opened nothing under it, so it admits no launch.
+_RECORD_FORMAT = 8
 
 #: The arm that opens denied locations inside the sandbox, and whose count a launch reads.
 _DENY_ARM = "deny_canary"
@@ -732,7 +735,7 @@ def _failed_arms(
     A conditional arm recorded as skipped counts as satisfied only when ``env`` leaves its
     variable unset or empty; a launch that sets it needs the arm to have passed. The deny arm
     counts as passed only when it also states a count (``_deny_count``) with at least one
-    denied location opened.
+    denied location tried.
     """
     needed = launch_arms(table, scratch=scratch)
     arms = record.get("arms")
@@ -761,8 +764,8 @@ def _failed_arms(
 
 def _deny_count(arm: Mapping[str, Any]) -> tuple[int, int] | None:
     """The deny arm's ``(opened, of)``: how many of the denied locations present on the host
-    the probe opened inside the sandbox, and how many were present. None unless both are whole
-    numbers and ``opened`` is at most ``of``."""
+    the probe had the child open or list inside the sandbox, refused or not, and how many were
+    present. None unless both are whole numbers and ``opened`` is at most ``of``."""
     opened, of = arm.get("opened"), arm.get("of")
     for value in (opened, of):
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
@@ -771,16 +774,26 @@ def _deny_count(arm: Mapping[str, Any]) -> tuple[int, int] | None:
 
 
 def _deny_remedy(arm: object) -> str:
-    """What a refusal adds when the deny arm did not pass: the count the arm states and, when
-    the probe opened nothing, what to add to the settings."""
+    """What a refusal adds when the deny arm did not pass: the count the arm states, the
+    locations it names as not refused and, when the probe tried nothing, what to add to the
+    settings."""
     count = _deny_count(arm) if isinstance(arm, Mapping) else None
     if count is None:
-        return "; its deny arm states no count of the denied locations it opened"
-    opened, of = count
-    if opened:
-        return f"; its deny arm opened {opened} of the {of} denied location(s) on this host"
+        return "; its deny arm states no count of the denied locations it tried"
+    tried, of = count
+    if tried:
+        text = f"; its deny arm tried {tried} of the {of} denied location(s) on this host"
+        rows = arm.get("locations") if isinstance(arm, Mapping) else None
+        named = [
+            f"{row.get('path')} ({row.get('outcome')})"
+            for row in (rows if isinstance(rows, list) else [])
+            if isinstance(row, Mapping) and row.get("outcome") != "refused"
+        ]
+        if named:
+            text += f", and the sandbox did not refuse {len(named)}: {', '.join(named)}"
+        return text
     return (
-        f"; its deny arm opened none of the {of} denied location(s) present on this host, so "
+        f"; its deny arm tried none of the {of} denied location(s) present on this host, so "
         "nothing showed the sandbox refusing a read. Add a file or directory that exists on "
         "this host and that this account can read to `child_sandbox.deny_read` in "
         "~/.lionagi/settings.yaml, then probe again"

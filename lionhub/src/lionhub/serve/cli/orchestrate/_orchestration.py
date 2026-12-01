@@ -13,7 +13,6 @@ import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, field, replace
-from itertools import accumulate
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +33,7 @@ from lionagi.protocols.generic.log import DataLoggerConfig
 from lionhub.agent import AgentSpec, create_agent
 from lionhub.agent.factory import register_profile_injection
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
+from lionhub.orchestration import _profile_mcp
 from lionhub.orchestration.console import hint, warn
 from lionhub.orchestration.job import validate_cwd_exists
 from lionhub.orchestration.runs import (
@@ -815,6 +815,23 @@ def _isolate_worker_cli_config(
 _CONTAINED_CLAUDE_TOOLS = ("Read", "Glob", "Grep", "Edit", "Write", "Bash", "WebFetch", "WebSearch")
 
 
+def _single_tool_rule_name(entry: str) -> str | None:
+    """Return a single rule's tool name when its optional pattern is balanced."""
+    tool, opened, pattern = entry.partition("(")
+    if not tool or any(c.isspace() or c in ",)" for c in tool):
+        return None
+    if not opened:
+        return tool
+    if not pattern.endswith(")") or "," in pattern:
+        return None
+    depth = 1
+    for character in pattern[:-1]:
+        depth += (character == "(") - (character == ")")
+        if depth == 0:
+            return None
+    return tool if depth == 1 else None
+
+
 def _contain_claude_worker(
     kwargs: dict, mcp_server_names: Iterable[str], role: str | None = None
 ) -> None:
@@ -851,11 +868,12 @@ def _contain_claude_worker(
     declared = kwargs.get("tools")
     if declared is None:
         tools = list(_CONTAINED_CLAUDE_TOOLS)
-    elif declared == "":
-        # The narrowest declaration there is; read as unset it would become the widest.
-        tools = []
     else:
-        tools = list(dict.fromkeys(t.strip() for t in declared.split(",")))
+        # Persisted models may still carry the previous comma-separated representation.
+        entries = (
+            (declared.split(",") if declared else ()) if isinstance(declared, str) else declared
+        )
+        tools = list(dict.fromkeys(t.strip() for t in entries))
     outside = [t for t in tools if t not in _CONTAINED_CLAUDE_TOOLS]
     if outside:
         raise ConfigurationError(
@@ -866,21 +884,8 @@ def _contain_claude_worker(
     contained_grants = [*tools, *grants]
     role_grants: list[str] = []
     for entry in kwargs.get("allowed_tools") or []:
-        # The CLI takes each entry as one argument, and nothing here knows how it would
-        # split one that carries two rules. So an entry is one rule: a tool name, then
-        # optionally one parenthesised argument pattern that closes at the entry's end.
-        tool, opened, pattern = entry.partition("(")
-        # The parenthesis depth after each character of the pattern, which starts inside
-        # the first "(".
-        depth = list(accumulate(((c == "(") - (c == ")") for c in pattern), initial=1))
-        one_rule = (
-            bool(tool)
-            and not any(c.isspace() or c in ",)" for c in tool)
-            and (
-                not opened or ("," not in pattern and 0 in depth and depth.index(0) == len(pattern))
-            )
-        )
-        if not one_rule:
+        tool = _single_tool_rule_name(entry)
+        if tool is None:
             raise ConfigurationError(
                 f"{source}: allowed_tools entry {entry!r} is not one rule. An entry is a tool "
                 "name with no whitespace, comma or parenthesis, then optionally one "
@@ -905,7 +910,7 @@ def _contain_claude_worker(
     kwargs["disable_slash_commands"] = True
     # Two vocabularies: --tools takes built-in tool names only, so the MCP grants go
     # to --allowedTools alone.
-    kwargs["tools"] = ",".join(tools)
+    kwargs["tools"] = tools
     kwargs["allowed_tools"] = contained_grants + role_grants
     kwargs["permission_mode"] = "dontAsk"
     kwargs["allow_dangerously_skip_permissions"] = False
@@ -1140,15 +1145,12 @@ async def setup_orchestration(
         if orc_profile.fast_mode and not fast:
             fast = True
 
-    profile_disables_mcp = getattr(orc_profile, "mcp", None) == "none"
+    profile_disables_mcp = getattr(orc_profile, "mcp", None) == _profile_mcp.MCP_NONE
     profile_origin_mcp_disabled = profile_disables_mcp or (
-        no_mcp_config and no_mcp_config_source == "profile"
+        no_mcp_config and no_mcp_config_source == _profile_mcp.PROFILE_SOURCE
     )
-    if profile_disables_mcp and mcp_config is not None:
-        raise ConfigurationError(
-            f"Agent profile {orc_profile.name!r} declares mcp: none and cannot be combined "
-            "with --mcp-config."
-        )
+    if profile_disables_mcp:
+        _profile_mcp.check_config_for(ConfigurationError, mcp_config is not None, orc_profile.name)
     no_mcp_config = no_mcp_config or profile_disables_mcp
     # Resolve from the launching directory, before --cwd applies. A resumed
     # flow supplies the original launch directory.
@@ -1327,12 +1329,7 @@ async def setup_orchestration(
         # and paths only, never a token.
         orc_branch.metadata["subscription_account"] = dict(orc_account.record)
     if profile_origin_mcp_disabled:
-        orc_branch.metadata["mcp_launch"] = {
-            "mcp_config": None,
-            "no_mcp_config": True,
-            "no_mcp_config_source": "profile",
-            "launch_dir": str(Path(launch_dir).resolve()),
-        }
+        _profile_mcp.record_on_branch(orc_branch, launch_dir)
     _session_id_env = os.environ.get("LIONAGI_SESSION_ID")
     session = (
         Session(id=_session_id_env, default_branch=orc_branch)
@@ -1567,17 +1564,21 @@ async def build_worker_branch(
     )
 
     w_model, w_profile, w_cfg = _resolve_worker_model_spec(env, role, model_override)
-    live_profile_disables_mcp = not env.bare and getattr(w_profile, "mcp", None) == "none"
+    live_profile_disables_mcp = (
+        not env.bare and getattr(w_profile, "mcp", None) == _profile_mcp.MCP_NONE
+    )
     profile_disables_mcp = bool(recorded_profile_mcp_source) or live_profile_disables_mcp
-    if profile_disables_mcp and getattr(env, "mcp_config_explicit", False):
-        if not live_profile_disables_mcp:
-            raise ConfigurationError(
-                f"Recorded restriction from profile {recorded_profile_mcp_source!r} declares "
-                "mcp: none and cannot be combined with --mcp-config."
-            )
-        raise ConfigurationError(
-            f"Agent profile {getattr(w_profile, 'name', role)!r} declares mcp: none and cannot be combined "
-            "with --mcp-config."
+    if profile_disables_mcp:
+        name = (
+            getattr(w_profile, "name", role)
+            if live_profile_disables_mcp
+            else recorded_profile_mcp_source
+        )
+        _profile_mcp.check_config_for(
+            ConfigurationError,
+            env.mcp_config_explicit,
+            name,
+            recorded=not live_profile_disables_mcp,
         )
 
     w_effort = env.effort
@@ -1802,13 +1803,8 @@ async def build_worker_branch(
         if w_profile is not None:
             register_profile_injection(wb, role, w_profile)
 
-    if profile_disables_mcp or getattr(env, "mcp_disabled_by_profile", False):
-        wb.metadata["mcp_launch"] = {
-            "mcp_config": None,
-            "no_mcp_config": True,
-            "no_mcp_config_source": "profile",
-            "launch_dir": str(Path(getattr(env, "mcp_launch_dir", None) or os.getcwd()).resolve()),
-        }
+    if profile_disables_mcp or env.mcp_disabled_by_profile:
+        _profile_mcp.record_on_branch(wb, env.mcp_launch_dir)
     if worker_account is not None:
         wb.metadata["subscription_account"] = dict(worker_account.record)
     env.session.include_branches(wb)

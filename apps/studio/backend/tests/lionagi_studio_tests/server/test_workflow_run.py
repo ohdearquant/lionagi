@@ -77,6 +77,7 @@ class _AllAgentsFailedFakeEngine:
     async def run(self, spec_input: str, *, session: Any = None, **kwargs: Any) -> str:
         self._agent_errors = ["worker-1: API key is required", "worker-2: API key is required"]
         self._total_agent_failure = True
+        self._last_run_id = "engine-span-all-failed"
         return ""
 
 
@@ -184,8 +185,9 @@ async def test_workflow_run_end_to_end(patched_env):
     assert edges_by_id["e2"]["mode"] == "code"
 
 
+@pytest.mark.parametrize("version", [1, 2], ids=["legacy", "typed"])
 async def test_workflow_run_all_agents_failed_reports_failed_not_completed(
-    patched_env, monkeypatch
+    patched_env, monkeypatch, version
 ):
     """An engine node whose every sub-agent terminally errored (all-auth-failed)
     must surface as an {"error": ...} operation result and a run status of
@@ -212,18 +214,41 @@ async def test_workflow_run_all_agents_failed_reports_failed_not_completed(
 
     spec = _spec()
     spec["nodes"][2]["config"]["engine_def_id"] = engine_def["id"]
+    if version == 2:
+        spec.update(
+            version=2, inputs={}, outputs={"report": {"from_node": "eng1", "type": "object"}}
+        )
+        spec["nodes"][2]["config"]["input"] = "GQA"
     created = await wf_svc.create_workflow_def({"name": "all-fail-flow", "spec_json": spec})
     def_id = created["id"]
 
     from lionagi.session.session import Session
+    from lionagi_studio.services.workflow_compile import _WorkflowEngineFailure
     from lionagi_studio.services.workflow_run import run_workflow_def
 
-    mock_branch = _mock_chat_branch()
-    session = Session(default_branch=mock_branch)
+    recorded_results = []
 
-    result = await run_workflow_def(def_id, {"topic": "GQA"}, _session=session)
+    class ObservedSession(Session):
+        async def flow(self, graph, **kwargs):
+            result = await super().flow(graph, **kwargs)
+            recorded_results.extend(result["operation_results"].values())
+            return result
+
+    session = ObservedSession(default_branch=_mock_chat_branch())
+    inputs = {"topic": "GQA"} if version == 1 else None
+    result = await run_workflow_def(def_id, inputs, _session=session)
 
     assert result["status"] == "failed"
+    failure = next(
+        value for value in recorded_results if isinstance(value, dict) and "engine_span_id" in value
+    )
+    assert type(failure) is (_WorkflowEngineFailure if version == 2 else dict)
+    assert failure["engine_span_id"] == "engine-span-all-failed"
+    assert failure["error"].startswith("all 2 sub-agent(s) failed:")
+    if version == 2:
+        assert result["outputs"] == {"report": None}
+    else:
+        assert "outputs" not in result
 
     from lionhub.serve.daemon.services.sessions import get_session
 
@@ -632,6 +657,81 @@ async def test_run_route_returns_404_for_missing_def(patched_env):
     assert exc_info.value.status_code == 404
 
 
+async def test_admitted_revision_runs_after_concurrent_edit_and_delete(patched_env, monkeypatch):
+    from lionagi.session.session import Session
+    from lionagi_studio.services import workflow_run
+    from lionhub.serve.daemon.services.sessions import get_session
+
+    svc, _ = patched_env
+    draft = await svc.create_workflow_def({"name": "original"})
+    def_id = draft["id"]
+    spec = _spec()
+    spec["nodes"] = spec["nodes"][:2]
+    spec["edges"] = spec["edges"][:1]
+    assert await svc.update_workflow_def(def_id, {"spec_json": spec})
+    pinned = await svc.get_workflow_def(def_id)
+    compile_revision = workflow_run._compile_revision
+
+    async def edit_before_compile(revision, **kwargs):
+        assert revision.revision == 2
+        # Mutating a decoded graph must never alter the admitted record.
+        revision.spec["nodes"].clear()
+        assert await svc.update_workflow_def(
+            def_id, {"name": "edited", "spec_json": {"version": 1}}
+        )
+        assert (await svc.get_workflow_def(def_id))["revision"] == 3
+        assert await svc.delete_workflow_def(def_id)
+        return await compile_revision(revision, **kwargs)
+
+    monkeypatch.setattr(workflow_run, "_compile_revision", edit_before_compile)
+    session = Session(default_branch=_mock_chat_branch())
+    result = await workflow_run.run_workflow_def(
+        def_id, {"topic": "private-runtime-value"}, _session=session
+    )
+    assert result["status"] == "completed"
+    detail = await get_session(result["run_id"])
+    assert {node["id"] for node in detail["graph"]["nodes"]} == {"in", "chat1"}
+    assert detail["workflow_provenance"] == "pinned"
+    assert detail["workflow_def_id"] == def_id
+    assert detail["workflow_def_name"] == "original"
+    assert detail["workflow_revision"] == 2
+    assert detail["workflow_revision_id"] == pinned["revision_id"]
+    assert detail["workflow_content_hash"] == pinned["content_hash"]
+    historical = await svc.get_workflow_def_route(
+        detail["workflow_def_id"], revision=detail["workflow_revision"]
+    )
+    assert historical["id"] == detail["workflow_revision_id"]
+    assert historical["spec_json"] == spec
+    assert "private-runtime-value" not in repr(historical)
+    assert "private-runtime-value" not in repr(detail["graph"])
+
+
+async def test_legacy_run_reports_unpinned_without_resolving_head(patched_env):
+    from lionhub.serve.daemon.services.sessions import get_session
+    from lionhub.state.db import StateDB
+
+    svc, _ = patched_env
+    workflow = await svc.create_workflow_def({"name": "existing"})
+    async with StateDB() as db:
+        await db.create_progression("legacy-prog")
+        await db.create_session(
+            {
+                "id": "legacy-session",
+                "progression_id": "legacy-prog",
+                "created_at": 1,
+                "node_metadata": {
+                    "workflow_def_id": workflow["id"],
+                    "workflow_def_name": "old-name",
+                },
+            }
+        )
+    detail = await get_session("legacy-session")
+    assert detail["workflow_provenance"] == "unpinned"
+    assert detail["workflow_revision_id"] is None
+    assert detail["workflow_def_name"] == "old-name"
+    assert "workflow_content_hash" not in detail
+
+
 async def test_typed_workflow_renders_only_at_execution_and_selects_authored_output(patched_env):
     from lionagi.session.session import Session
     from lionagi_studio.services.workflow_run import run_workflow_def
@@ -679,7 +779,7 @@ async def test_typed_workflow_renders_only_at_execution_and_selects_authored_out
 
 @pytest.mark.parametrize(
     ("chosen", "expected"),
-    [(False, "false"), (0, "0"), ("", ""), ({"b": 2, "a": 1}, '{"a":1,"b":2}')],
+    [(False, "false"), (0, "0"), (1.0, "1"), ("", ""), ({"b": 2.0, "a": 1}, '{"a":1,"b":2}')],
 )
 async def test_typed_engine_uses_only_selected_predecessor(patched_env, chosen, expected):
     from lionagi_studio.services.workflow_compile import make_engine_operation
@@ -692,6 +792,106 @@ async def test_typed_engine_uses_only_selected_predecessor(patched_env, chosen, 
         engine_input_key="selected_result",
     )
     assert _FakeEngine.calls[0]["spec_input"] == expected
+
+
+@pytest.mark.parametrize("context", [{}, {"selected_result": None}])
+async def test_missing_or_null_predecessor_reports_both_nodes(patched_env, context):
+    from lionagi_studio.services.workflow_compile import WorkflowCompileError, make_engine_operation
+
+    errors = []
+    engine = make_engine_operation(None, on_binding_error=errors.append)
+    with pytest.raises(WorkflowCompileError, match="review.*compose") as failure:
+        await engine(
+            context=context,
+            engine_kind="research",
+            engine_input_key="selected_result",
+            engine_input_nodes=("review", "compose"),
+        )
+    assert errors == [failure.value]
+    assert failure.value.node_id == "compose"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        ([False, 2.0], "[false,2]"),
+        ({"z": 1.0, "a": ["[]"]}, '{"a":["[]"],"z":1}'),
+        ({"error": "ordinary data"}, '{"error":"ordinary data"}'),
+    ],
+)
+async def test_pinned_run_binds_original_predecessor_or_reports_null(
+    patched_env, monkeypatch, value, expected
+):
+    from lionagi.session.branch import Branch
+    from lionagi.session.session import Session
+    from lionagi_studio.services.workflow_run import run_workflow_def
+
+    workflows, engines = patched_env
+    preset = await engines.create_engine_def({"name": "empty-source", "kind": "research"})
+    definition = _spec()
+    definition.update(version=2, inputs={}, outputs={})
+    definition["nodes"][2]["config"].update(engine_def_id=preset["id"], input_from="chat1")
+    del definition["edges"][1]["condition"]
+    created = await workflows.create_workflow_def({"name": "null-result", "spec_json": definition})
+    monkeypatch.setattr(Branch, "chat_and_record", AsyncMock(return_value=value))
+    _FakeEngine.calls = []
+
+    result = await run_workflow_def(
+        created["id"], _session=Session(default_branch=_mock_chat_branch())
+    )
+
+    if expected is None:
+        assert result["status"] == "failed"
+        assert result["error"]["node_id"] == "eng1"
+        assert "chat1" in result["error"]["error"] and "eng1" in result["error"]["error"]
+        assert _FakeEngine.calls == []
+    else:
+        assert result["status"] == "completed"
+        assert _FakeEngine.calls[0]["spec_input"] == expected
+    from lionhub.serve.daemon.services.sessions import get_session
+
+    stored = await get_session(result["run_id"])
+    assert stored["status"] == result["status"]
+    head = await workflows.get_workflow_def(created["id"])
+    assert stored["workflow_revision_id"] == head["revision_id"]
+
+
+@pytest.mark.parametrize(
+    "operation_failed", [False, True], ids=["ordinary-error-field", "operation-failure"]
+)
+async def test_typed_object_output_distinguishes_a_failed_operation(
+    patched_env, monkeypatch, operation_failed
+):
+    from lionagi.session.branch import Branch
+    from lionagi.session.session import Session
+    from lionagi_studio.services.workflow_run import run_workflow_def
+
+    workflows, _ = patched_env
+    spec = _spec()
+    spec.update(version=2, inputs={}, outputs={"report": {"from_node": "chat1", "type": "object"}})
+    spec["nodes"].pop()
+    spec["edges"].pop()
+    created = await workflows.create_workflow_def({"name": "typed-object", "spec_json": spec})
+
+    value = {"error": "ordinary data", "kind": "report"}
+    if operation_failed:
+        chat = AsyncMock(side_effect=ValueError("operation failure"))
+    else:
+        chat = AsyncMock(return_value=value)
+    monkeypatch.setattr(Branch, "chat_and_record", chat)
+    session = Session(default_branch=_mock_chat_branch())
+
+    result = await run_workflow_def(created["id"], _session=session)
+
+    assert result == {
+        "status": "failed" if operation_failed else "completed",
+        "run_id": str(session.id),
+        "outputs": {"report": None if operation_failed else value},
+    }
+    async with state_db_mod.StateDB() as db:
+        stored = await db.get_session(str(session.id))
+    assert stored["status"] == result["status"]
 
 
 async def test_optional_and_required_outputs_on_a_skipped_branch(patched_env):
@@ -732,6 +932,7 @@ async def test_optional_and_required_outputs_on_a_skipped_branch(patched_env):
     [
         ({"type": "string", "sensitive": True, "default": "private-example"}, "sensitive"),
         ({"type": "integer", "default": "private-example"}, "integer"),
+        pytest.param({"type": "integer", "default": None}, "integer", id="null-default"),
         ({"type": "string", "max_length": 2, "default": "private-example"}, "max_length"),
         ({"type": "number", "minimum": 2, "default": 1}, "minimum"),
         ({"type": "array", "max_items": 1, "default": [1, 2]}, "max_items"),
@@ -752,6 +953,7 @@ async def test_definition_endpoints_validate_defaults_on_create_and_update(
         inputs={"token": field},
         outputs={},
     )
+    definition["nodes"][2]["config"]["input"] = "example"
     body = workflow_defs.CreateWorkflowDefRequest(name="sensitive", spec_json=definition)
     with pytest.raises(HTTPException) as failure:
         await workflow_defs.create_workflow_def_route(body)
@@ -762,6 +964,7 @@ async def test_definition_endpoints_validate_defaults_on_create_and_update(
     assert await definitions.list_workflow_defs() == []
 
     created = await definitions.create_workflow_def({"name": "existing", "spec_json": _spec()})
+    head = await definitions.get_workflow_def(created["id"])
     with pytest.raises(HTTPException) as failure:
         await workflow_defs.update_workflow_def_route(
             created["id"], workflow_defs.UpdateWorkflowDefRequest(spec_json=definition)
@@ -769,4 +972,4 @@ async def test_definition_endpoints_validate_defaults_on_create_and_update(
     assert failure.value.status_code == 422
     assert reason in failure.value.detail
     assert "private-example" not in failure.value.detail
-    assert (await definitions.get_workflow_def(created["id"]))["spec_json"] == _spec()
+    assert await definitions.get_workflow_def(created["id"]) == head

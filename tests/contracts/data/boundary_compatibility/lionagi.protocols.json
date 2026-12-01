@@ -4,7 +4,7 @@
       "__all__ = (\n    \"Observer\",\n    \"Manager\",\n    \"Relational\",\n    \"Sendable\",\n    \"Observable\",\n    \"Communicatable\",\n    \"Condition\",\n    \"Collective\",\n    \"Ordering\",\n    \"Composable\",\n    \"Composed\",\n)"
     ],
     "lionagi/protocols/action/gate.py": [
-      "__all__ = (\n    \"ControlUnavailableError\",\n    \"GateDeniedError\",\n    \"GateEvaluator\",\n    \"GateResult\",\n    \"adapt_legacy_hook\",\n    \"adapt_session_gate\",\n    \"run_gate_pass\",\n)"
+      "__all__ = (\n    \"ControlUnavailableError\",\n    \"GateDeniedError\",\n    \"GateEvaluator\",\n    \"GateResult\",\n    \"adapt_legacy_hook\",\n    \"adapt_session_gate\",\n    \"adapt_tool_hook\",\n    \"run_gate_pass\",\n)"
     ],
     "lionagi/protocols/action/lion_tool.py": [
       "__all__ = (\"LionTool\",)"
@@ -137,6 +137,7 @@
       "GateResult",
       "adapt_legacy_hook",
       "adapt_session_gate",
+      "adapt_tool_hook",
       "run_gate_pass"
     ],
     "lionagi/protocols/action/lion_tool.py": [

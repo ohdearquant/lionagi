@@ -4,6 +4,8 @@
 
 This module does not read or write checkpoint files. Its caller owns record
 framing, admission order, durability, and the recovery of a coherent file pair.
+Array splice records remove old indices in descending order, then insert at
+ascending target indices. Replay always follows the recorded order.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ _MASK = _WIDTH - 1
 _MISSING = object()
 _GENERATION = re.compile(r"[0-9a-f]{32}\Z")
 _INDEX = re.compile(r"(?:0|[1-9][0-9]*)\Z")
+_MAX_SPARSE_ARRAY_EDITS = 8
 _MAX_SEQUENCE = 2**63 - 1
 
 
@@ -416,6 +419,52 @@ def _escape(token: str) -> str:
     return token.replace("~", "~0").replace("/", "~1")
 
 
+def _sparse_array_patch(
+    old: FrozenArray, new: FrozenArray, path: str, start: int, suffix: int, baseline_count: int
+) -> list[PatchOp] | None:
+    """Recognize isolated insertions and deletions with one-element lookahead.
+
+    Give up on ambiguous alignments and on more than eight edits. Each middle
+    insertion/removal can rebuild a vector on replay, so the cap also bounds
+    replay work independently of the array length.
+    """
+    old_end, new_end = len(old) - suffix, len(new) - suffix
+    i = j = start
+    removed: list[PatchOp] = []
+    added: list[PatchOp] = []
+    while i < old_end or j < new_end:
+        if i < old_end and j < new_end and _frozen_equal(old[i], new[j]):
+            i += 1
+            j += 1
+            continue
+        if len(removed) + len(added) == _MAX_SPARSE_ARRAY_EDITS:
+            return None
+        remove = j == new_end or (i + 1 < old_end and _frozen_equal(old[i + 1], new[j]))
+        insert = i == old_end or (j + 1 < new_end and _frozen_equal(old[i], new[j + 1]))
+        if remove == insert:
+            return None
+        if remove:
+            removed.append(PatchOp("remove", f"{path}/{i}"))
+            i += 1
+        else:
+            value = new[j]
+            # An added container could be much larger than its recursive edits.
+            # Limit the size probe to small scalars, even for unusual inputs.
+            if (
+                isinstance(value, (FrozenArray, FrozenObject))
+                or (isinstance(value, str) and len(value) > 256)
+                or (type(value) is int and value.bit_length() > 1024)
+            ):
+                return None
+            added.append(PatchOp("add", f"{path}/{j}", value))
+            j += 1
+    result = [*reversed(removed), *added]
+    # Every per-index operation takes at least 24 bytes. Count the separators
+    # in our upper bound too; choose a splice only when its record is smaller.
+    size = sum(len(json.dumps(_wire_op(op), separators=(",", ":"))) + 1 for op in result)
+    return result if size < 24 * baseline_count else None
+
+
 def _diff(old: Any, new: Any, path: str, operations: list[PatchOp]) -> None:
     if old is new:
         return
@@ -459,12 +508,18 @@ def _diff(old: Any, new: Any, path: str, operations: list[PatchOp]) -> None:
             for index in range(prefix + old_middle - 1, prefix - 1, -1):
                 operations.append(PatchOp("remove", f"{path}/{index}"))
             return
-        for index in range(min(len(old), len(new))):
+        first = len(operations)
+        for index in range(common_length):
             _diff(old[index], new[index], f"{path}/{index}", operations)
         for index in range(len(old) - 1, len(new) - 1, -1):
             operations.append(PatchOp("remove", f"{path}/{index}"))
         for index in range(len(old), len(new)):
             operations.append(PatchOp("add", f"{path}/-", new[index]))
+        count = len(operations) - first
+        if count >= 4 and abs(old_middle - new_middle) <= _MAX_SPARSE_ARRAY_EDITS:
+            sparse = _sparse_array_patch(old, new, path, prefix, suffix, count)
+            if sparse is not None:
+                operations[first:] = sparse
         return
     if type(old) in (str, int, float, bool, type(None)) and _same_scalar(old, new):
         return
@@ -535,10 +590,15 @@ def _array_index(token: str, length: int, *, add: bool) -> int:
 
 
 def _array_from_values(values: list[Any]) -> FrozenArray:
-    result = _empty_array()
-    for value in values:
-        result = _array_put(result, len(result), value)
-    return result
+    if not values:
+        return _empty_array()
+    # A middle splice already owns a detached list. Build its vector bottom-up
+    # so each affected node is validated once instead of rebuilding a spine per item.
+    nodes = [_VectorNode(tuple(values[i : i + _WIDTH])) for i in range(0, len(values), _WIDTH)]
+    while len(nodes) > 1:
+        nodes = [_VectorNode(tuple(nodes[i : i + _WIDTH])) for i in range(0, len(nodes), _WIDTH)]
+    root = nodes[0]
+    return FrozenArray(root, root._height, len(values))
 
 
 def _apply(value: Any, tokens: tuple[str, ...], op: PatchOp) -> Any:
@@ -651,6 +711,8 @@ def _apply_member_group(root: Any, parent_path: tuple[str, ...], group: tuple[Pa
 def apply_patch(context: FrozenObject, patch: tuple[PatchOp, ...]) -> FrozenObject:
     """Apply a complete patch privately; on error the input is unchanged.
 
+    Array indices refer to the preceding operation's result. Splice producers
+    remove descending old indices before adding ascending target indices.
     Consecutive operations on members of the same object are applied together
     (see ``_apply_member_group``); the result equals applying them one by one.
     """
@@ -753,6 +815,13 @@ def _validate_record(record: JournalRecord) -> None:
             _validate_op(op)
 
 
+def _wire_op(op: PatchOp) -> dict[str, Any]:
+    value = {"op": op.op, "path": op.path}
+    if op.op != "remove":
+        value["value"] = thaw_json(op.value)
+    return value
+
+
 def encode_record(
     generation: str,
     seq: int,
@@ -771,13 +840,7 @@ def encode_record(
         "entry": thaw_json(entry),
     }
     if patch is not None:
-        operations = []
-        for op in patch:
-            operation = {"op": op.op, "path": op.path}
-            if op.op != "remove":
-                operation["value"] = thaw_json(op.value)
-            operations.append(operation)
-        obj["flow_context"] = {"patch": operations}
+        obj["flow_context"] = {"patch": [_wire_op(op) for op in patch]}
     try:
         return (
             json.dumps(obj, ensure_ascii=True, separators=(",", ":"), allow_nan=False) + "\n"

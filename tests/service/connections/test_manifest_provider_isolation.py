@@ -16,6 +16,7 @@ import importlib
 import pytest
 
 from lionagi._provider_errors import ProviderActivationError
+from lionagi.service.connections.registry import EndpointType
 from lionhub.providers import manifest
 from lionhub.providers.manifest import get_provider_manifest
 
@@ -90,7 +91,36 @@ def test_row_identity_matches_its_config_enum(row):
         member = configs[endpoint.member]
         assert endpoint.key == member.endpoint_path
         assert endpoint.aliases == tuple(member.aliases)
-        assert endpoint.kind == member.endpoint_type.value
+        assert endpoint.kind is member.endpoint_type
+
+
+@pytest.mark.parametrize(
+    ("scope", "field", "value"),
+    [
+        ("provider", "key", "another-provider"),
+        ("provider", "aliases", ("another-alias",)),
+        ("endpoint", "key", "another-endpoint"),
+        ("endpoint", "aliases", ("another-alias",)),
+        ("endpoint", "kind", EndpointType.AGENTIC),
+    ],
+)
+def test_manifest_refuses_drift_from_available_config(monkeypatch, scope, field, value):
+    configs = "CodexConfigs" if scope == "provider" else "GroqConfigs"
+    row = next(row for row in manifest._DECLARATIONS if row.configs == configs)
+    if scope == "provider":
+        row = row._replace(**{field: value})
+    else:
+        first, last = row.endpoints
+        row = row._replace(endpoints=(first, last._replace(**{field: value})))
+
+    get_provider_manifest.cache_clear()
+    try:
+        rows = tuple(row if item.configs == configs else item for item in manifest._DECLARATIONS)
+        monkeypatch.setattr(manifest, "_DECLARATIONS", rows)
+        with pytest.raises(ValueError, match=configs):
+            get_provider_manifest()
+    finally:
+        get_provider_manifest.cache_clear()
 
 
 @pytest.mark.parametrize("error_type", [ImportError, ModuleNotFoundError])

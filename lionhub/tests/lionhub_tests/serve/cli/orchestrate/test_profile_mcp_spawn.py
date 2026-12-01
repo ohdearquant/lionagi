@@ -77,6 +77,8 @@ async def _spawn(
         expect_worker=lambda _id: None,
         mcp_servers={"example": {"command": "example"}},
         mcp_config_explicit=explicit,
+        mcp_disabled_by_profile=False,
+        mcp_launch_dir=str(tmp_path),
     )
     dag = SimpleNamespace(
         reactive=True,
@@ -147,16 +149,27 @@ async def _spawn(
 async def test_spawn_keeps_profile_mcp_disabled(tmp_path, monkeypatch, source):
     handed, child = await _spawn(tmp_path, monkeypatch, source=source)
     assert handed == [({}, True)]
-    assert child.metadata["mcp_launch"]["no_mcp_config_source"] == "profile"
+    assert child.metadata["mcp_launch"] == {
+        "mcp_config": None,
+        "no_mcp_config": True,
+        "no_mcp_config_source": "profile",
+        "launch_dir": str(tmp_path.resolve()),
+    }
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["role", "emitter"])
 async def test_spawn_refuses_explicit_mcp_config_with_profile(tmp_path, monkeypatch, source):
     from lionagi._errors import CLIInputRefusedError
+    from lionhub.orchestration._profile_mcp import ProfileMcpConflictError
 
-    with pytest.raises(CLIInputRefusedError, match="mcp: none.*--mcp-config"):
+    with pytest.raises(CLIInputRefusedError) as refused:
         await _spawn(tmp_path, monkeypatch, source=source, explicit=True)
+    assert type(refused.value.__cause__) is ProfileMcpConflictError
+    assert (
+        str(refused.value)
+        == "spawn refused: The profile mcp: none choice cannot be combined with --mcp-config."
+    )
 
 
 @pytest.mark.asyncio

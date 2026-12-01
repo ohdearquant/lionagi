@@ -25,9 +25,6 @@
     "footer": {
       "healthy": "backend hoạt động bình thường",
       "unhealthy": "không kết nối được backend",
-      "db": "DB",
-      "version": "v",
-      "ecosystemLink": "khive.ai",
       "ecosystemPrefix": "Lion Studio là một phần của",
       "ecosystemSuffix": "hệ sinh thái",
       "ecosystemNewTab": "mở trong thẻ mới"
@@ -39,143 +36,24 @@
       "attention": "Chú ý"
     },
     "topbar": {
-      "khiveLink": "khive.ai",
       "newTab": "mở trong thẻ mới"
     }
   },
   "runResume": {
-    "title": "Continue this run",
-    "description": "Send a follow-up into the saved branch, even after the original run finished.",
-    "branch": "Branch",
-    "chooseBranch": "Choose a branch",
-    "instruction": "Follow-up instruction",
-    "placeholder": "What should this branch do next?",
-    "instructionRequired": "Enter a follow-up instruction.",
-    "noBranches": "This run has no resumable branch.",
-    "failed": "Could not resume this run.",
-    "copyFailed": "Could not copy the command.",
-    "accepted": "Follow-up accepted",
-    "viewActivity": "View activity",
-    "submitting": "Resuming…",
-    "submit": "Resume",
-    "shortcut": "⌘/Ctrl+Enter",
     "checkingAvailability": "Đang kiểm tra xem lượt chạy này có thể tiếp tục hay không…",
     "availabilityFailed": "Không thể xác định liệu lượt chạy này có thể tiếp tục hay không.",
     "notResumable": "Không thể tiếp tục lượt chạy này.",
     "continueDescription": "Phát lại kế hoạch đã lưu từ nơi nó dừng lại — không có hướng dẫn mới, không có nhánh để chọn.",
-    "continueSubmit": "Tiếp tục",
-    "cli": {
-      "title": "CLI escape hatch",
-      "copy": "Copy",
-      "copied": "Copied",
-      "help": "Use this command in a terminal if browser resume is unavailable."
-    }
+    "continueSubmit": "Tiếp tục"
   },
   "operator": {
-    "title": "Operator",
-    "command": "Toggle Operator",
-    "ariaLabel": "Operator conversation",
-    "close": "Close Operator",
-    "resize": "Resize Operator",
-    "loading": "Loading conversation",
-    "stop": "Stop",
-    "stopping": "Stopping…",
-    "retry": "Retry",
-    "newConversation": "Start a new conversation",
-    "jumpToLatest": "Jump to latest",
-    "loadOlder": "Load earlier activity",
-    "connection": {
-      "idle": "Ready",
-      "connecting": "Connecting",
-      "open": "Live",
-      "reconnecting": "Reconnecting",
-      "error": "Connection error"
-    },
-    "empty": {
-      "title": "What should we do?",
-      "body": "Ask Operator to investigate, explain, launch work, or prepare a change. Work it starts remains visible across Studio.",
-      "example": "Try: “Show me what needs attention.”"
-    },
-    "error": {
-      "title": "Conversation unavailable"
-    },
-    "errors": {
-      "load": "Could not load this conversation.",
-      "send": "Could not send this instruction.",
-      "stop": "Could not stop the current turn.",
-      "decision": "Could not record that decision.",
-      "effect": "Could not acknowledge this interface action.",
-      "rename": "Could not rename this conversation.",
-      "pin": "Could not update this conversation.",
-      "archive": "Could not update this conversation.",
-      "fork": "Could not fork this conversation."
-    },
-    "composer": {
-      "label": "Instruction",
-      "placeholder": "Ask Operator to investigate or run something…",
-      "busyPlaceholder": "Operator is working…",
-      "hint": "Enter to send · Shift+Enter for a new line",
-      "send": "Send",
-      "sending": "Sending…",
-      "autoAllow": "Auto-allow proposals"
-    },
-    "message": {
-      "you": "You",
-      "operator": "Operator",
-      "copy": "Copy",
-      "copied": "Copied"
-    },
-    "tool": {
-      "read": "read",
-      "draft": "draft",
-      "done": "Tool completed",
-      "failed": "Tool failed"
-    },
-    "proposal": {
-      "ariaLabel": "Action requiring permission",
-      "title": "Permission required",
-      "noTarget": "No versioned target",
-      "review": "Review exact command",
-      "elided": "Part of this command is hidden. Allow approves all of it.",
-      "elidedCharacters": "{count} characters are hidden. Allow approves all of it.",
-      "risk": {
-        "mutate": "change",
-        "execute": "execute",
-        "admin": "admin"
-      },
-      "allow": "Allow",
-      "deny": "Deny",
-      "deciding": "Saving…",
-      "resolved": "Decision recorded"
-    },
-    "confirmation": {
-      "required": "Waiting for your decision",
-      "confirmed": "Permission granted",
-      "denied": "Permission denied",
-      "cancelled": "Action cancelled",
-      "expired": "Permission expired",
-      "executed": "Approved action completed"
-    },
-    "effect": {
-      "requested": "Requested interface action: {kind}"
-    },
     "truncation": {
       "title": "Một phần lượt này không được lưu giữ",
       "summary": "{frames} khung không được lưu · {size}",
       "limit": " · giới hạn: {limit}"
     },
-    "outcome": {
-      "completed": "Turn completed",
-      "failed": "Turn failed",
-      "cancelled": "Turn stopped"
-    },
-    "run": {
-      "open": "Open run"
-    },
     "model": {
-      "label": "Model",
       "default": "Mặc định",
-      "unavailable": "{model} (unavailable)",
       "recommendedGroup": "{provider} · đề xuất",
       "legacyGroup": "Lựa chọn cũ",
       "efforts": "Nỗ lực: {efforts}",
@@ -185,31 +63,9 @@
     "effort": {
       "label": "Nỗ lực",
       "default": "Mặc định"
-    },
-    "list": {
-      "toggle": "Conversations",
-      "ariaLabel": "Conversations",
-      "ariaLabelSelected": "Conversations: {title}",
-      "filter": {
-        "active": "Active",
-        "archived": "Archived",
-        "all": "All"
-      },
-      "pin": "Pin",
-      "unpin": "Unpin",
-      "archive": "Archive",
-      "unarchive": "Unarchive",
-      "fork": "Fork",
-      "forking": "Forking…",
-      "rename": "Rename",
-      "renameAriaLabel": "Rename {title}",
-      "renamePlaceholder": "Conversation title",
-      "empty": "No conversations yet",
-      "untitled": "Untitled conversation"
     }
   },
   "playfield": {
-    "title": "Playfield",
     "subtitle": "tất cả play và phiên đang chạy hoặc đang trong hàng đợi của các dự án",
     "allProjects": "tất cả dự án",
     "unassigned": "chưa gán",
@@ -238,9 +94,6 @@
     "newWorkflow": "quy trình làm việc mới",
     "newAgent": "tác nhân mới",
     "loading": "đang tải…",
-    "loadError": "Some catalog sources are unavailable.",
-    "detailEmptyTitle": "Choose something to inspect",
-    "detailEmptyBody": "Select an item from the catalog to see its configuration and activity.",
     "empty": {
       "all": "không tìm thấy mục nào.",
       "allHint": "tạo tác nhân hoặc quy trình làm việc đầu tiên để bắt đầu.",
@@ -281,7 +134,6 @@
       "saveDone": "đã lưu",
       "createTitle": "quy trình làm việc mới",
       "createName": "tên quy trình làm việc",
-      "createNamePlaceholder": "my-workflow",
       "createSpec": "đặc tả (YAML)",
       "createSpecPlaceholder": "description: Quy trình làm việc này làm gì\nprompt: |\\n  Nhập chỉ dẫn của bạn ở đây",
       "creating": "đang tạo…",
@@ -299,7 +151,6 @@
       "fieldModel": "mô hình",
       "fieldEffort": "mức nỗ lực",
       "fieldPermission": "quyền",
-      "fieldYolo": "Yolo",
       "modelPlaceholder": "ví dụ claude/claude-sonnet-4-6",
       "systemPromptPlaceholder": "prompt hệ thống…",
       "versionCount": "{count, plural, other {# phiên bản}}",
@@ -320,10 +171,8 @@
       "skillTools": "Công cụ được phép",
       "skillInstructions": "Hướng dẫn",
       "pluginHooks": "Hook",
-      "pluginMcp": "MCP",
       "pluginMcpServers": "Máy chủ MCP",
       "pluginHooksSection": "Cấu hình Hook",
-      "pluginReadmeSection": "README",
       "yes": "Có",
       "no": "Không",
       "usageCoverage": "Chưa biết phạm vi theo dõi của kỹ năng hoặc phần bổ trợ này; chỉ hiển thị các lượt gọi đã ghi nhận. Tỷ lệ thành công tính các lần chạy hoàn tất thành công trong số bản ghi đã kết thúc. Thời gian gần đây tính từ lần cập nhật.",
@@ -355,74 +204,7 @@
     },
     "tabsAria": "thẻ thư viện",
     "masterAria": "catalog thư viện",
-    "detailAria": "chi tiết mục",
-    "filterMcp": "MCP Server",
-    "newMcpServer": "New MCP Server",
-    "mcp": {
-      "transport": "Transport",
-      "transportStdio": "Command (stdio)",
-      "transportHttp": "URL (http)",
-      "command": "Command",
-      "commandPlaceholder": "e.g. npx",
-      "args": "Arguments",
-      "argsPlaceholder": "One argument per line",
-      "env": "Environment",
-      "envPlaceholder": "KEY=value, one per line",
-      "envHint": "Values are never shown once saved. Leave a KEY= line as-is to keep it, or delete the line to remove that key.",
-      "envValuesHidden": "Values are never sent back to the browser once saved.",
-      "noEnv": "No environment variables configured.",
-      "url": "URL",
-      "timeout": "Timeout (seconds)",
-      "enabled": "Enabled",
-      "disabled": "Disabled",
-      "checkConnection": "Check connection",
-      "checking": "Checking…",
-      "lastCheck": "Last connection check",
-      "neverChecked": "Never checked",
-      "connectionOk": "Connected",
-      "connectionFailed": "Failed",
-      "validationOk": "Configuration is valid.",
-      "remove": "Remove",
-      "confirmDelete": "Remove MCP server \"{name}\"? This cannot be undone.",
-      "createTitle": "New MCP Server",
-      "createName": "Server name",
-      "createNamePlaceholder": "my-server",
-      "creating": "Creating…",
-      "create": "Create",
-      "createError": "Could not create this server."
-    },
-    "filterHooks": "Hooks",
-    "hooks": {
-      "title": "Hooks",
-      "description": "Named, reusable hooks defined once here, then assembled per agent: each agent binds hooks from this library to events (before a tool call, on prompt submit, after a response). The same assembly runs on any provider CLI.",
-      "libraryTitle": "Hook library",
-      "newHook": "New hook",
-      "emptyLibrary": "No hooks defined yet. Create one to make it assemblable by every agent.",
-      "emptyLibraryHint": "Define hooks in the library first — attachments bind library hooks to events.",
-      "operatorTitle": "Operator assembly",
-      "operatorDescription": "Hooks the Studio Operator runs. The Operator inherits no user or project settings, so hooks attached here are the only ones its turns load.",
-      "enabled": "Enabled",
-      "save": "Save",
-      "saving": "Saving…",
-      "savedNotice": "Saved — applies from the next turn.",
-      "cancel": "Cancel",
-      "delete": "Delete",
-      "fieldName": "Name",
-      "fieldDescription": "Description",
-      "fieldCommand": "Command",
-      "fieldTimeout": "Timeout (seconds)",
-      "nameRequired": "A hook needs a name.",
-      "timeoutInvalid": "Timeout must be a number.",
-      "noAttachments": "No hooks attached.",
-      "attachmentHook": "Hook",
-      "attachmentOn": "on",
-      "attachmentEvent": "Event",
-      "attachmentMatcher": "Matcher",
-      "matcherPlaceholder": "matcher (optional)",
-      "removeAttachment": "Remove attachment",
-      "addAttachment": "Attach hook",
-      "agentSectionTitle": "Hooks"
-    }
+    "detailAria": "chi tiết mục"
   },
   "history": {
     "title": "lịch sử",
@@ -469,7 +251,6 @@
       "model": "mô hình",
       "effort": "mức nỗ lực",
       "project": "dự án",
-      "id": "ID",
       "started": "bắt đầu",
       "duration": "thời lượng",
       "plays": "Play",
@@ -494,7 +275,6 @@
       "statTokensIn": "Token đầu vào",
       "statTokensOut": "Token đầu ra",
       "statTopic": "chủ đề",
-      "statPlay": "Play",
       "statPlaybook": "quy trình làm việc",
       "waitingMessages": "đang chờ tin nhắn…",
       "noMessages": "chưa ghi nhận tin nhắn",
@@ -543,34 +323,8 @@
       "collapseGraph": "Thu gọn biểu đồ thực thi",
       "closeExpandedGraph": "Đóng",
       "nodeNoBranch": "Không tìm thấy nhánh cho “{node}” — bước này chưa bắt đầu.",
-      "viewGraph": "Graph",
-      "viewList": "List",
-      "viewToggleLabel": "Graph or list view",
-      "selectedNode": "Selected: {node}",
       "controls": {
-        "pause": "Pause",
-        "pausePhasePausing": "Pausing…",
-        "pausePhasePaused": "Paused",
-        "resume": "Resume gate",
-        "steer": "Steer",
-        "steerSend": "Send",
-        "steerPlaceholder": "Message to steer the run…",
-        "confirmYes": "Confirm",
-        "confirmCancel": "Cancel",
-        "proposeFailed": "Could not propose the command.",
-        "confirmFailed": "Could not confirm the command.",
-        "confirm": {
-          "pause": "Confirm pause?",
-          "resume": "Confirm resume?",
-          "message": "Confirm sending this message?"
-        },
         "reason": {
-          "run-terminal": "This run has ended.",
-          "agent-no-pause-seam": "An agent run has no pause seam inside a single turn — steer instead.",
-          "no-live-consumer": "This run is a mirrored or imported session, so no runner would deliver a control.",
-          "already-pause-requested": "A pause has already been requested.",
-          "not-paused": "The run is not paused.",
-          "still-pausing": "Still finishing in-flight operations.",
           "no-executable-path": "Chưa có lệnh nào để thực hiện thao tác này.",
           "no-project-scope": "Lần chạy này không có dự án, nên không thể ủy quyền điều khiển."
         }
@@ -590,10 +344,6 @@
       "data": "Dữ liệu"
     },
     "health": {
-      "stateDb": "State DB",
-      "stateDbSuffix": "state DB",
-      "wal": "WAL",
-      "walSuffix": "WAL",
       "phantoms": "phiên phantom",
       "phantomsNone": "không phát hiện",
       "manageLink": "quản lý trong bảo trì →",
@@ -603,8 +353,6 @@
       "manageBelow": "quản lý bên dưới"
     },
     "maintenance": {
-      "vacuum": "Vacuum",
-      "checkpoint": "Checkpoint",
       "prune": "dọn dẹp phiên phantom",
       "running": "đang chạy…",
       "done": "xong",
@@ -648,7 +396,6 @@
       "backendBase": "URL backend",
       "version": "phiên bản",
       "language": "ngôn ngữ",
-      "apiBase": "API base",
       "studioVersion": "phiên bản Studio",
       "switchToLight": "chuyển sang sáng",
       "switchToDark": "chuyển sang tối",
@@ -720,7 +467,6 @@
     "cal": {
       "today": "hôm nay",
       "next": "tiếp",
-      "runCount": "×{count}",
       "more": "{count, plural, other {+# nữa}}",
       "noItems": "ngày này không có gì.",
       "prevPeriod": "trước",
@@ -744,9 +490,6 @@
       "description": "mô tả",
       "descriptionPlaceholder": "mô tả tùy chọn",
       "triggerType": "loại trigger",
-      "triggerCron": "Cron",
-      "triggerInterval": "Interval",
-      "triggerGithub": "GitHub Poll",
       "cronExpr": "biểu thức cron",
       "cronHint": "cron 5 trường chuẩn (min hr dom mon dow)",
       "intervalSec": "interval (giây)",
@@ -764,7 +507,6 @@
       "kindAgent": "tác nhân",
       "kindFlow": "luồng",
       "kindFanout": "fanout",
-      "kindPlay": "Play",
       "model": "mô hình",
       "modelHint": "hành động đã lên lịch chạy qua CLI — dùng mô hình claude_code/, codex/, gemini-cli/ hoặc pi/. Chuỗi API provider sẽ lỗi lúc kích hoạt.",
       "agentName": "tên tác nhân",
@@ -796,9 +538,6 @@
       "descriptionPlaceholder": "mô tả tùy chọn…",
       "sectionTrigger": "trigger",
       "triggerType": "loại trigger",
-      "triggerCron": "Cron",
-      "triggerInterval": "Interval",
-      "triggerGithub": "GitHub poll",
       "cronExpr": "biểu thức cron",
       "cronHint": "cron 5 trường chuẩn (minute hour day month weekday)",
       "intervalSec": "interval (giây)",
@@ -816,7 +555,6 @@
       "kindAgent": "tác nhân",
       "kindFlow": "luồng",
       "kindFanout": "fanout",
-      "kindPlay": "Play",
       "model": "mô hình",
       "modelHint": "chuỗi mô hình engine CLI, ví dụ claude_code/sonnet",
       "agentName": "tên tác nhân",
@@ -863,7 +601,6 @@
       "colNextFire": "lần chạy tiếp theo",
       "colActions": "hành động",
       "neverRun": "chưa từng chạy",
-      "notScheduled": "—",
       "editAction": "sửa"
     },
     "trigger": {
@@ -935,7 +672,6 @@
       "back": "quay lại",
       "loading": "đang tải phiên…",
       "loadError": "không tải được phiên.",
-      "id": "ID",
       "branches": "nhánh",
       "model": "mô hình",
       "provider": "nhà cung cấp",
@@ -959,22 +695,6 @@
       "empty": "không có phiên cũ nào khớp với bộ lọc này.",
       "loadMore": "tải thêm",
       "loadingMore": "đang tải…"
-    },
-    "filters": {
-      "searchPlaceholder": "Search sessions…",
-      "searchAria": "Search sessions by name or agent",
-      "allProjects": "All projects",
-      "noProject": "No project",
-      "projectAria": "Filter by project",
-      "projectSearchPlaceholder": "Search projects…",
-      "projectSearchAria": "Search projects",
-      "groupRecent": "Recent",
-      "groupAll": "All projects",
-      "noMatches": "No projects match your search",
-      "loadError": "Failed to load projects",
-      "retry": "Retry",
-      "dismiss": "Dismiss",
-      "clear": "Clear filters"
     }
   },
   "mission": {
@@ -982,9 +702,11 @@
       "title": "trung tâm điều khiển",
       "subtitle": "trạng thái hệ thống live — chú ý, lần chạy đang hoạt động, lịch sử gần đây",
       "ariaLabel": "trung tâm điều khiển",
-      "summary": "{running} đang chạy · {attention} cần chú ý"
+      "summary": "{running} đang chạy · {attention} cần chú ý",
+      "summaryRunningOnly": "{running} đang chạy"
     },
     "attention": {
+      "incomplete": "Dữ liệu về các mục cần chú ý chưa đầy đủ.",
       "title": "cần chú ý",
       "viewAll": "xem tất cả →",
       "open": "mở →",
@@ -993,7 +715,8 @@
         "failed": "lỗi hạ tầng",
         "stale": "cũ · không có hoạt động",
         "stuck": "kẹt · không tiến triển",
-        "gated": "đang chờ phê duyệt"
+        "gated": "đang chờ phê duyệt",
+        "unavailable": "Không khả dụng"
       },
       "more": "{count, plural, other {+# nữa — xem tất cả →}}",
       "digestLatest": "mới nhất: {name} · {age} trước",
@@ -1050,8 +773,7 @@
         "colStatus": "Trạng thái",
         "colUptime": "Thời gian hoạt động",
         "colLastActivity": "Hoạt động gần nhất",
-        "colKind": "Loại",
-        "colId": "ID"
+        "colKind": "Loại"
       }
     },
     "recent": {
@@ -1065,10 +787,6 @@
     "pulse": {
       "title": "xung",
       "windowLabel": "cửa sổ hoạt động",
-      "window": {
-        "24h": "24h",
-        "7d": "7d"
-      },
       "loading": "đang tải hoạt động…",
       "error": "không có hoạt động · {message}",
       "unreachable": "không kết nối được API",
@@ -1129,7 +847,6 @@
       "descPipeline": "bước pipeline trực tiếp — chạy ngay khi giai đoạn trước trả về.",
       "descQuiescence": "kích hoạt một lần sau khi mọi operator upstream đã ổn định.",
       "when": "khi",
-      "bound": "bound",
       "judgeDesc": "qua quality judge trước khi kích hoạt (khi có đặt judge model).",
       "trace": "trace tín hiệu này",
       "close": "đóng"
@@ -1187,6 +904,8 @@
     "tabAria": "thẻ {label} {position}/{total}"
   },
   "workflow": {
+    "pinnedRevision": "Quy trình {name} · phiên bản {version}",
+    "unpinnedRevision": "Quy trình {name} · chưa cố định phiên bản",
     "editorTitle": "trình sửa quy trình làm việc",
     "save": "lưu",
     "saving": "đang lưu…",
@@ -1205,7 +924,6 @@
     "paletteLabel": "bảng node",
     "createTitle": "quy trình làm việc mới",
     "createName": "tên",
-    "createNamePlaceholder": "my-workflow",
     "createDescription": "mô tả",
     "createDescriptionPlaceholder": "quy trình làm việc này làm gì?",
     "create": "tạo",
@@ -1217,16 +935,13 @@
     "engineModel": "ghi đè mô hình",
     "engineModelPlaceholder": "để trống để dùng mặc định của engine",
     "gateCondition": "điều kiện",
-    "gateConditionPlaceholder": "verdict == \"APPROVE\"",
     "gateConditionHint": "cạnh ra thứ hai là nhánh else.",
     "chatPrompt": "prompt",
     "chatPromptPlaceholder": "chỉ dẫn cho bước chat này…",
     "outgoingEdges": "cạnh ra",
     "edgeCondition": "điều kiện",
-    "edgeConditionPlaceholder": "output == \"ok\"",
     "edgeConditionHint": "được kiểm tra khi lưu hoặc chạy.",
     "edgeConditionWarning": "có thể không phải là biểu thức hợp lệ — sẽ được kiểm tra lại khi lưu.",
-    "edgeConditionTarget": "→ {target}",
     "edgeConditionInputUnsupported": "không hỗ trợ điều kiện trên cạnh xuất phát từ node đầu vào — hãy định tuyến qua một node trung gian.",
     "noOutgoingEdges": "không có cạnh ra",
     "kinds": {
@@ -1237,7 +952,6 @@
       "engine": "engine",
       "gate": "gate"
     },
-    "yamlPaneTitle": "YAML",
     "yamlApply": "áp dụng",
     "yamlDiscard": "hủy thay đổi",
     "yamlMoreErrors": "{count, plural, other {+# nữa}}",
@@ -1250,26 +964,11 @@
     "rackEmpty": "chưa có quy trình làm việc."
   },
   "daemon": {
-    "unreachable": {
-      "title": "Studio needs a local lionagi daemon",
-      "body": "Studio couldn't reach a daemon at {base}. Default port is 8765; your data stays on your machine.",
-      "install": "pip install \"lionagi[studio]\"",
-      "run": "li studio"
-    },
-    "wrongApp": {
-      "title": "Another program is using this port",
-      "body": "Something answered at {base}, but it isn't a lionagi daemon.",
-      "fix": "Stop that program, or point the daemon at a different port:",
-      "command": "li studio --port 8766"
-    },
     "accessRequired": {
       "title": "Daemon này cần mã truy cập",
       "body": "Một daemon lionagi đã phản hồi tại {base} nhưng từ chối trang này. Daemon chỉ chấp nhận trang từ nguồn gốc khác khi có mã truy cập, và lệnh li studio cấp mã đó cho trang này khi mở nó.",
-      "fix": "Chạy lệnh này ở nơi daemon đang chạy để mở Studio với quyền truy cập:",
-      "command": "li studio"
-    },
-    "retry": "Retry",
-    "dismiss": "Dismiss"
+      "fix": "Chạy lệnh này ở nơi daemon đang chạy để mở Studio với quyền truy cập:"
+    }
   },
   "teams": {
     "title": "Nhóm",

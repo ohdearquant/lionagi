@@ -7,7 +7,226 @@
 - **Date**: 2026-11-04
 - **Relations**: extends ADR-0070; amends ADR-0035 D5, ADR-0057 D4, ADR-0058 D1/D2/D5, and ADR-0070 D4;
   referenced from ADR-0057 D2 and D4, ADR-0064 D5, ADR-0070 D3 and D4, ADR-0071 D3, and ADR-0095
-  (Native upgrade and maintenance)
+  (Native upgrade and maintenance); D1's selection is constrained by the proposed ADR-0095
+  amendment on identity-unverified dispositions
+
+## Amendment 1 (2026-11-29): D3 seeding goes through the existing occurrence writers
+
+D3 first gave the scheduler state service three dedicated methods for seeded
+creation, beside the three ordinary ones: skipped insertion, failed
+create-and-advance and failed tombstone-and-replace. Each pair ran the same
+StateDB transaction and differed only in the seeding flag. D3 now puts that
+flag on the ordinary methods instead: `create_schedule_run`,
+`create_schedule_run_and_advance` and `tombstone_and_replace_schedule_run` take a
+keyword-only `seed_chain_decision`, false by default, and forward it to their
+shared private StateDB transactions.
+
+What stays as D3 had it:
+
+- Only scheduler skip creation and occurrence setup failure request seeding.
+- Only a new `skipped` or `failed` row receives the decision, and only once D5
+  enables recording. A `queued` or `running` row is never seeded, whatever the
+  flag says.
+- Replacement seeds its newly inserted row only.
+- The public StateDB signatures are unchanged, and direct SDK calls keep the
+  original evidence shape.
+- A later same-status update that appends evidence carries the decision forward
+  under D1.
+
+Tests: each of the three service methods, called without the flag, writes no
+decision; called with it, the method seeds a new `skipped` or `failed` row and
+leaves a `running` row unseeded; the skip and setup-failure call sites pass the
+flag, and no other scheduler call site does.
+
+## Amendment 2 (2026-11-30): Scheduled follow-up dispatch receipts
+
+**Status**: Proposed. Tracks [#4207](https://github.com/ohdearquant/lionagi/issues/4207).
+Upon acceptance and rollout, this amendment replaces D4's two-poll grace for
+selected scheduled follow-ups and addresses Consequences 1–3. D1's branch
+selection, the winning terminal compare-and-set, the parent's terminal outcome,
+and the version-1 `chain_decision` evidence in the current row and its history
+remain the authority for selection. Existing readers can continue to read that
+evidence. D2's single winner, the effective child action and the depth cap still
+apply. The base decisions stay in force until a signed rollout.
+
+### Current write and read boundaries
+
+At `fad90cd9f1232ad86e0fba80bcb32d627c7597e2`, normal completion writes the
+parent's terminal decision before signals, invocation finalization and telemetry.
+It allocates the child ID later, immediately before calling the child fire.
+Startup reconciliation follows the same selection boundary for a dispatched
+`running` parent and allocates its child after winning. The child occurrence is
+inserted before the spawn call. A later launch callback writes the child's
+`dispatched_at` once process creation returns.
+(`lionhub/src/lionhub/orchestration/scheduler/engine.py::SchedulerEngine._fire_inner`,
+`lionhub/src/lionhub/orchestration/scheduler/engine.py::SchedulerEngine._reconcile_dispatched_orphans`.)
+
+The monitor currently polls by `chain_parent_id` and resolves on the last stored
+run status when its grace expires. Startup recovery only considers running
+occurrences. For an undispatched chain child it records a tombstone and skips
+another fire. A launch can have happened before its acknowledgement committed,
+so an absent marker or that tombstone establishes only that no launch was
+confirmed.
+(`lionhub/src/lionhub/serve/cli/monitor.py::_CHAIN_GRACE_TICKS`,
+`lionhub/src/lionhub/serve/cli/monitor.py::_find_chain_children`,
+`lionhub/src/lionhub/serve/cli/monitor.py::_advance_chains`,
+`lionhub/src/lionhub/state/db.py::StateDB.list_undispatched_schedule_runs`,
+`lionhub/src/lionhub/state/db.py::StateDB.list_dispatched_running_schedule_runs`,
+`lionhub/src/lionhub/orchestration/scheduler/engine.py::SchedulerEngine._recover_undispatched_fires`.)
+
+### Dispatch fact
+
+One versioned dispatch fact describes the selected child of a parent. Its
+identity is the parent run ID and the single allocated child run ID. It also
+carries the originating scheduler holder ID. Version 1 has these states:
+
+| State | Required durable evidence |
+|---|---|
+| `pending` | The winning parent decision reserved this child for this holder. |
+| `admitted` | A positive dispatch acknowledgement identifies this exact child. The new state and the legacy child `dispatched_at` marker commit together. |
+| `refused` | The guard or dispatcher definitively rejected this child before dispatch took effect. A stable refusal reason accompanies the state. |
+
+The winning parent terminal transaction records `pending` and allocates its
+child ID when the selection is `on_success` or `on_fail`. It keeps the existing
+selection evidence and writes the same terminal outcome. A lost terminal
+compare-and-set or selection `none` leaves no dispatch fact or reservation.
+Both the normal and startup-reconciliation paths use the allocated child ID.
+The real child occurrence, with its parent link and invocation identity, must
+commit before external dispatch begins. Preparation may therefore still be
+pending when the reader sees its allocated ID without an occurrence row.
+
+Only the originating holder can initiate the single dispatch attempt. Immediately
+before the external call, it claims the attempt once by comparing the pending
+fact, child and live lease in one store transaction. The claim grants one call
+and carries no admission outcome. The admission write verifies the same fact
+and child before committing the positive receipt that records admission.
+A definitive refusal can precede the occurrence insert. Final updates compare
+the identified fact with `pending`. Identical repeated acknowledgements are
+idempotent. Conflicting acknowledgements cannot replace the recorded state. An
+interrupted or uncertain dispatch stays `pending`, including when process
+creation happened before the acknowledgement could commit.
+
+### Scheduler lease and monitor result
+
+Use a durable scheduler lease keyed by a scheduler generation, with an opaque
+holder ID and an expiration timestamp. A scheduler obtains its lease before it
+can dispatch from startup reconciliation and renews it on each completed tick.
+Renewal updates the same live holder using store time. The store evaluates
+`expires_at > now` for both dispatch and read decisions. A restarted scheduler has
+a new holder ID. A holder that misses expiry can acquire a new generation for
+future dispatch facts, and existing facts keep their original holder. An expired
+lease permits an operator-visible uncertainty report. It supplies no authority
+to send or resend a child. A late positive receipt for the original attempt may
+still establish admission when its identity and child are verified, without
+starting another attempt.
+
+This lease describes the scheduler's own tick loop. The existing
+`WorkerCaps.lease_ttl` and duration guard are for the separate queued-task
+worker. Its reaper treats expired running-row leases as worker recovery
+candidates, so the scheduler lease uses independent storage and ownership.
+(`lionhub/src/lionhub/orchestration/scheduler/engine.py::SchedulerEngine._tick_loop`,
+`lionhub/src/lionhub/orchestration/scheduler/admit.py::WorkerCaps`,
+`lionhub/src/lionhub/orchestration/scheduler/admit.py::admit`,
+`lionhub/src/lionhub/orchestration/scheduler/worker.py::_REAP_SELECT_SQL`.)
+
+Read the dispatch fact, matching lease and child in one consistent StateDB
+snapshot. The result of a recorded selection is:
+
+| Observation | Monitor behavior |
+|---|---|
+| `pending` with an independently established execution result for the exact allocated child | Follow that child to its result regardless of lease state. Verify the fact identity and child by the same standard as for a late positive receipt. The monitor is read-only and the fact remains `pending` until a verified receipt write changes it. |
+| `pending`, matching holder live by store time | Keep waiting past two polls. The usual caller wait bound still applies and yields `EXIT_RUNNING` while the outcome is pending. |
+| `admitted`, exact linked child present | Follow that child and use its final chain result. Lease expiry is irrelevant to a committed acknowledgement. |
+| `admitted` with child missing or mismatched | Report that the child result is unavailable and use `EXIT_UNKNOWN`. |
+| `refused` | Report the refusal reason with both run IDs and return failure (exit 1). |
+| `pending` with expired, missing, or mismatched lease | Report the dispatch outcome as unknown with both run IDs, using `EXIT_UNKNOWN`. The stored state remains `pending`. |
+| Unsupported or conflicting dispatch evidence | Report unknown with the known IDs. |
+| Recorded `on_success` or `on_fail` without a dispatch fact, on a store at or above the dispatch-fact version | Follow an unambiguous child with durable launch evidence or an independently established execution result. Report unknown when the only evidence is the selection, child allocation, or an unconfirmed-launch tombstone. |
+
+The failed or unknown result belongs to the followed chain even when its parent
+succeeded. A known `none` selection and `--no-chain` still use the parent's
+outcome. Before the dispatch-fact version is reached, the monitor keeps D4's
+grace. On a store at or above D5's `chain_decision` preservation version (7), a
+terminal run with no `chain_decision` ref keeps D4's fallback. This includes a
+reaper's `timed_out` run, a cancelled firing and an undispatched tombstone.
+When D4 opens grace, follow a child that appears within it. If none appears,
+resolve on the run's own stored status. When D4 opens no grace, resolve
+immediately. Once the dispatch-fact version is reached, a historical row
+written below the `chain_decision` preservation version without a recorded
+selection gets an unknown outcome only when a follow-up was plausible and
+reliable child evidence is missing. A current schedule definition can suggest a
+candidate branch under the fallback and supplies no dispatch receipt. The queued-task
+lane and per-root bookkeeping for a directly watched child keep their behavior.
+User interrupt and the wait bound
+retain the existing exit conventions. `li wait` still watches one terminal
+entity. Recovery leaves ambiguous historical and expired pending chains for
+operator inspection. These children are ineligible for automatic dispatch and
+orphan recovery cannot turn their uncertainty into definitive refusal.
+(`lionhub/src/lionhub/state/db.py::StateDB.read_snapshot`,
+`lionhub/src/lionhub/serve/cli/monitor.py::_dispatch_wait`.)
+
+The existing evidence list can encode the typed fact. The implementation
+proposal must establish how writers preserve it across same-status bookkeeping
+and how native storage persists the scheduler lease independently of task lease
+fields. The dispatch-fact stamp is D5's `schema_meta` stamp, read on the write
+transaction's own connection before its first dispatch-fact write. If the stamp
+is absent or below the dispatch-fact version that a later decision assigns, the
+writer emits no dispatch fact and the monitor keeps D4's grace unchanged.
+Every admitted writer must preserve dispatch facts at or above the dispatch-fact
+version. This amendment assigns no schema version. A physical schema change
+requires a separate migration decision with SQLite and PostgreSQL evidence.
+(`lionhub/src/lionhub/state/lifecycle/service.py::SQLAlchemyLifecycleService._preserve_schedule_chain_decisions`,
+`lionhub/src/lionhub/state/schema.sql:633-655@fad90cd9f1232ad86e0fba80bcb32d627c7597e2`.)
+
+### Open question
+
+How does an operator clear a `pending` dispatch fact after its scheduler lease
+expires? Any answer must forbid a second launch.
+
+### Acceptance tests
+
+1. On SQLite and PostgreSQL, verify that the writer reads the `schema_meta`
+   stamp on its own write connection before the first dispatch-fact write.
+   When the stamp is absent or below the dispatch-fact version, verify that the
+   writer emits no dispatch fact and D4's grace stays unchanged. At or above
+   the dispatch-fact version, race the normal and startup parent finalizers.
+   Verify one terminal winner, the original selection markers, one reservation
+   and exactly one child ID. Inject failure between
+   the parent write and the pending write and prove neither is committed. Race
+   two claims by the same holder and verify only one reaches the stub dispatcher,
+   which can already read the real child row and parent link.
+2. Hold a child in preparation past two monitor polls while the same scheduler
+   renews on successive ticks. Verify no parent success leaks out, one launch
+   occurs, the admitted receipt commits with `dispatched_at`, and the eventual
+   child result drives the monitor. With a shorter caller wait bound, verify the
+   pending monitor uses `EXIT_RUNNING`. Repeat with a cancelled parent whose
+   recorded selection is `on_fail`.
+3. Verify a deterministic pre-dispatch rejection records `refused` with a
+   reason, calls no external dispatcher, and yields exit 1 even for a successful
+   parent. Verify identical receipts are idempotent and stale or conflicting
+   child identities cannot overwrite them.
+4. Simulate interruption after pending commits, after the child row commits,
+   and after external process creation but before its acknowledgement commits.
+   Expire the original lease using the store clock while a new scheduler holds a
+   lease of its own. Without a verified child execution result, each pending case
+   yields `EXIT_UNKNOWN`, stays inspectable, and starts no second child. Verify
+   both the exact expiry boundary and a late independently established positive
+   receipt. With a verified final result for the exact allocated child, verify
+   that the monitor follows it with a live lease and with an expired lease.
+   Verify that the stored fact remains `pending` in both observations.
+5. On a store at or above the dispatch-fact version, use historical rows with a
+   selected branch and no child, a pre-acknowledgement tombstone, and a known
+   linked child. Verify two unknown results, no automatic retry and the known
+   child's existing result. Below the dispatch-fact version, verify that these
+   selections keep D4's grace. Cover malformed and conflicting
+   evidence, a receipt with a pruned child, preserved version-1 selection,
+   `--no-chain`, selected `none`, multiple watched roots, and the independent
+   queued-task lease reaper. At or above the `chain_decision` preservation
+   version, a terminal run without a `chain_decision` ref follows D4, including
+   resolution on its own status when grace expires without a child. On a store
+   at or above the dispatch-fact version, verify that a plausible historical
+   follow-up written below the `chain_decision` preservation version without
+   reliable child evidence reports unknown.
 
 ## Context
 
@@ -29,7 +248,7 @@ Decision table:
 
 | Concern | Decision |
 |---------|----------|
-| Which branch a run selected (P1, P2, P4) | D1: the scheduler records the selection as one `chain_decision` ref in its terminal write, computed before the compare-and-set |
+| Which branch a run selected (P1, P2, P4) | D1: the scheduler selects from the resolved invocation status, chain configuration and depth before its terminal compare-and-set. The winning write records one `chain_decision` ref |
 | Whether the follow-up fires (P3) | D2: the follow-up fires only when that compare-and-set won |
 | Runs that are terminal at creation | D3: they record the `none` selection in the write that first carries their refs |
 | What the monitor waits for (P1, P2, P5) | D4: the monitor follows a usable v1 ref; without one it decides from the run's stored status |
@@ -287,26 +506,29 @@ initial history entry in
 The initializer takes a keyword-only `seed_chain_decision` flag, off by
 default. Keep the public StateDB creation signatures. Each public method
 shares its transaction implementation with a private StateDB entry point
-and calls it with seeding disabled. Keep the ordinary scheduler state service
-creation methods unseeded as well. Give the scheduler service dedicated
-internal methods for skipped insertion, failed create-and-advance and failed
-tombstone-and-replace. Only those methods call the private StateDB entry
-points with seeding enabled. The initializer applies the flag to a new
-`schedule_run` only if D5 enables recording and its initial status is
-`skipped` or `failed`. Direct SDK creation and all `queued` or `running`
-rows keep the original evidence shape.
+and calls it with seeding disabled. The scheduler state service's three
+occurrence writers, `create_schedule_run`, `create_schedule_run_and_advance`
+and `tombstone_and_replace_schedule_run`, each take a keyword-only
+`seed_chain_decision` flag, off by default, and forward it to the private
+StateDB entry point of the same transaction (Amendment 1). Only scheduler skip
+creation and occurrence setup failure pass it as true. The initializer applies
+the flag to a new `schedule_run` only if D5 enables recording and its initial
+status is `skipped` or `failed`. Direct SDK creation and all `queued` or
+`running` rows keep the original evidence shape.
 
 - `lionhub/src/lionhub/orchestration/scheduler/scheduler_state.py::create_skipped_run`
-  uses the dedicated skipped-insertion service method, which calls the
-  private counterpart of `lionhub/src/lionhub/state/db.py::StateDB.create_schedule_run`.
+  calls the service's `create_schedule_run` with seeding enabled, which reaches
+  the private counterpart of `lionhub/src/lionhub/state/db.py::StateDB.create_schedule_run`.
 - Setup failure in `lionhub/src/lionhub/orchestration/scheduler/engine.py::SchedulerEngine._fire_inner`
   records a failed row through
   `lionhub/src/lionhub/orchestration/scheduler/engine.py::SchedulerEngine._write_occurrence`.
-  Only that setup-failure call selects the dedicated failed-creation service
-  methods in the occurrence writer. Those methods use the private counterpart of
-  `lionhub/src/lionhub/state/db.py::StateDB.create_schedule_run_and_advance` for a normal
-  occurrence or of `lionhub/src/lionhub/state/db.py::StateDB.tombstone_and_replace_schedule_run`
-  when replacing an undispatched orphan. The latter seeds the new failed row only.
+  Only that setup-failure call asks the occurrence writer for seeding. The
+  writer passes it to `create_schedule_run_and_advance`, which uses the private
+  counterpart of `lionhub/src/lionhub/state/db.py::StateDB.create_schedule_run_and_advance`,
+  for a normal occurrence, or to `tombstone_and_replace_schedule_run`, which uses
+  the private counterpart of `lionhub/src/lionhub/state/db.py::StateDB.tombstone_and_replace_schedule_run`,
+  when replacing an undispatched orphan. Replacement seeds its newly inserted row
+  only; the tombstoned orphan is handled as the terminal-writer table says.
 - The later `update_status` appends its reason and schedule evidence as a
   same-status write and carries forward the seeded decision under the D1 lock.
 

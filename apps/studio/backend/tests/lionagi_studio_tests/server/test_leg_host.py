@@ -5,11 +5,15 @@
 from __future__ import annotations
 
 import asyncio
+import errno
+import json
 import os
 import stat
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -21,6 +25,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 TOKEN = "example-bearer-value"  # noqa: S105 — a test value, never a real credential
 HEAD = "0123456789abcdef0123456789abcdef01234567"
+HOLD_LOCK_ENV = "LIONAGI_STUDIO_LEG_HOST_HOLD_LOCK"
 
 
 @pytest.fixture
@@ -35,8 +40,14 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (home / ".lionagi" / "leg_repos.yaml").write_text(
         f"lionagi:\n  clone: {tmp_path / 'clone'}\n  worktrees: {tmp_path / 'no-such-root'}\n"
     )
+    from lionagi import _paths
+
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
+    monkeypatch.setattr(_paths, "LIONAGI_HOME", home / ".lionagi")
+    monkeypatch.setenv("LIONAGI_LOGINS_DIR", str(home / ".lionagi" / "logins"))
     monkeypatch.setenv(leg_host.LEG_HOST_ENV, "1")
+    monkeypatch.delenv(HOLD_LOCK_ENV, raising=False)
     # The suite turns the child sandbox off for every test; a leg host reads its own settings.
     import yaml
 
@@ -324,6 +335,133 @@ def test_a_safe_host_starts(host: Path, monkeypatch: pytest.MonkeyPatch, bind: s
     assert leg_host.startup_refusals(host=bind) == []
 
 
+def test_startup_checks_the_effective_default_and_each_named_codex_home(
+    host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
+    # A daemon-only Codex home is outside the environment the leg receives.
+    daemon = tmp_path / "daemon-codex"
+    daemon.mkdir()
+    (daemon / "config.toml").write_text("[mcp_servers.daemon_only]\n")
+    monkeypatch.setenv("CODEX_HOME", str(daemon))
+    logins = host / ".lionagi" / "logins"
+    logins.mkdir()
+    default = host / ".codex"
+    named = tmp_path / "named-codex"
+    other = tmp_path / "other-codex"
+    absent = tmp_path / "absent-codex"
+    registry = {"alpha": named, "beta": other, "gamma": absent, "same": default}
+    (logins / "accounts.toml").write_text(
+        "".join(
+            f"[codex.{name}]\nhome = {json.dumps(str(home))}\n" for name, home in registry.items()
+        )
+    )
+    for directory in (default, named, other):
+        directory.mkdir()
+    (other / "config.toml").write_text("[mcp_servers]\n")
+    assert leg_host.startup_refusals(host="127.0.0.1") == []
+    assert not absent.exists()
+
+    (default / "config.toml").write_text('[mcp_servers.default_one]\ncommand = "fixture-value"\n')
+    (named / "config.toml").write_text(
+        '[mcp_servers.zulu]\nenabled = false\n[mcp_servers.alpha]\ncommand = "fixture-value"\n'
+    )
+    (other / "config.toml").write_text("[mcp_servers.third]\n")
+    assert leg_host.startup_refusals(host="127.0.0.1") == [
+        f"{default / 'config.toml'} names MCP servers ('default_one'): a remote leg reaches no MCP server",
+        f"{named / 'config.toml'} names MCP servers ('alpha', 'zulu'): a remote leg reaches no MCP server",
+        f"{other / 'config.toml'} names MCP servers ('third'): a remote leg reaches no MCP server",
+    ]
+
+
+@pytest.mark.parametrize("location", ["default", "named"])
+@pytest.mark.parametrize(
+    "contents", [b"[incomplete", b"\xff", b"mcp_servers = 'fixture-value'", None]
+)
+def test_unreadable_codex_config_refuses_startup_without_echoing_its_contents(
+    host: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    location: str,
+    contents: bytes | None,
+) -> None:
+    monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
+    directory = host / ".codex"
+    if location == "named":
+        directory = tmp_path / "named-codex"
+        logins = host / ".lionagi" / "logins"
+        logins.mkdir()
+        (logins / "accounts.toml").write_text(
+            f"[codex.alpha]\nhome = {json.dumps(str(directory))}\n"
+        )
+    directory.mkdir()
+    path = directory / "config.toml"
+    if contents is None:
+        path.mkdir()
+    else:
+        path.write_bytes(contents)
+    assert leg_host.startup_refusals(host="127.0.0.1") == [
+        f"{path} is unreadable: the leg host cannot check its mcp_servers table"
+    ]
+
+
+def test_inaccessible_codex_config_refuses_startup(
+    host: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
+    path = host / ".codex" / "config.toml"
+    path.parent.mkdir()
+    path.write_text("")
+    real_open = os.open
+
+    def inaccessible(name, *args, **kwargs):
+        if Path(name) == path:
+            raise PermissionError(errno.EACCES, "test-owned read refusal")
+        return real_open(name, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", inaccessible)
+    assert leg_host.startup_refusals(host="127.0.0.1") == [
+        f"{path} is unreadable: the leg host cannot check its mcp_servers table"
+    ]
+
+
+def test_unreadable_codex_account_registry_refuses_startup(
+    host: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
+    path = host / ".lionagi" / "logins" / "accounts.toml"
+    path.mkdir(parents=True)
+    assert f"{path} is unreadable: the leg host cannot check its codex table" in (
+        leg_host.startup_refusals(host="127.0.0.1")
+    )
+
+
+@pytest.mark.parametrize("value", ["relative.lock", "  "])
+def test_hold_lock_requires_an_absolute_path(
+    host: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
+    monkeypatch.setenv(HOLD_LOCK_ENV, value)
+
+    assert leg_host.startup_refusals(host="127.0.0.1") == [
+        f"{HOLD_LOCK_ENV} must name an absolute path"
+    ]
+
+
+def test_configured_hold_lock_requires_flock(
+    host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
+    monkeypatch.setenv(HOLD_LOCK_ENV, str(tmp_path / "admission.lock"))
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+
+    assert leg_host.startup_refusals(host="127.0.0.1") == [
+        f"{HOLD_LOCK_ENV}: POSIX flock is unavailable on this host"
+    ]
+    monkeypatch.delenv(HOLD_LOCK_ENV)
+    assert leg_host.startup_refusals(host="127.0.0.1") == []
+
+
 # Over HTTP.
 
 
@@ -337,6 +475,169 @@ def _client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
     return TestClient(
         app_mod.create_app(), raise_server_exceptions=False, base_url="http://127.0.0.1:8765"
     )
+
+
+@pytest.fixture
+def hold_lock(host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "admission.lock"
+    monkeypatch.setenv(HOLD_LOCK_ENV, f"  {path}  ")
+    return path
+
+
+@pytest.fixture
+def hold_lock_client(hold_lock: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from lionhub.serve.daemon.services import launches, run_resume
+
+    monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
+    monkeypatch.setattr(leg_host, "sweep_worktrees", AsyncMock(return_value=[]))
+    monkeypatch.setattr(launches, "_spawn_detached", AsyncMock())
+    monkeypatch.setattr(launches, "resolve_li_executable", lambda: (["/example/li"], None))
+    monkeypatch.setattr(
+        run_resume._subprocess, "resolve_li_executable", lambda: (["/example/li"], None)
+    )
+
+    client = _client(monkeypatch, tmp_path)
+    try:
+        yield client
+    finally:
+        client.close()
+
+
+def test_exclusive_hold_lock_refuses_launch_before_taking_a_slot(
+    hold_lock: Path, hold_lock_client: TestClient
+) -> None:
+    from lionhub.serve.daemon.services import launches
+
+    fcntl = pytest.importorskip("fcntl")
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with hold_lock.open("wb") as file:
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX)
+        response = hold_lock_client.post("/api/launches/", json=_request(), headers=headers)
+
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"] == f"A bench window is held at {hold_lock}"
+    assert launches._launch_semaphore is None
+    launches._spawn_detached.assert_not_called()
+    caps = hold_lock_client.get("/api/launches/capabilities", headers=headers)
+    assert caps.json()["hold_lock"] is True
+    assert caps.json()["max_concurrent"] == 2
+
+
+def test_shared_hold_lock_admits_a_launch(hold_lock: Path, hold_lock_client: TestClient) -> None:
+    fcntl = pytest.importorskip("fcntl")
+    with hold_lock.open("wb") as file:
+        fcntl.flock(file.fileno(), fcntl.LOCK_SH)
+        response = hold_lock_client.post(
+            "/api/launches/", json=_request(), headers={"Authorization": f"Bearer {TOKEN}"}
+        )
+
+    assert response.status_code == 202, response.text
+
+
+def test_hold_lock_probe_closes_before_admission_takes_a_slot(
+    hold_lock: Path, hold_lock_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lionhub.serve.daemon.services import launches
+
+    fcntl = pytest.importorskip("fcntl")
+    hold_lock.touch()
+    get_semaphore = launches._get_semaphore
+
+    def _probe_then_get_semaphore():
+        with hold_lock.open("rb+") as file:
+            fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return get_semaphore()
+
+    monkeypatch.setattr(launches, "_get_semaphore", _probe_then_get_semaphore)
+    response = hold_lock_client.post(
+        "/api/launches/", json=_request(), headers={"Authorization": f"Bearer {TOKEN}"}
+    )
+
+    assert response.status_code == 202, response.text
+
+
+def test_absent_hold_lock_admits_logs_and_does_not_create_a_file(
+    hold_lock: Path, hold_lock_client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level("INFO", logger=leg_host.__name__):
+        response = hold_lock_client.post(
+            "/api/launches/", json=_request(), headers={"Authorization": f"Bearer {TOKEN}"}
+        )
+
+    assert response.status_code == 202, response.text
+    assert not hold_lock.exists()
+    assert [record.message for record in caplog.records if str(hold_lock) in record.message] == [
+        f"Leg-host hold lock {hold_lock} is missing; admitting the launch."
+    ]
+
+
+def test_directory_hold_lock_refuses_with_errno(
+    hold_lock: Path, hold_lock_client: TestClient
+) -> None:
+    pytest.importorskip("fcntl")
+    hold_lock.mkdir()
+    response = hold_lock_client.post(
+        "/api/launches/", json=_request(), headers={"Authorization": f"Bearer {TOKEN}"}
+    )
+
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"] == (
+        f"Cannot check leg-host hold lock {hold_lock}: errno {errno.EISDIR}"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["agent", "flow"])
+async def test_resume_route_checks_the_same_exclusive_hold_lock(
+    kind: str,
+    hold_lock: Path,
+    hold_lock_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lionhub.serve.daemon.services import launches, run_resume
+    from lionhub.state.db import StateDB
+
+    fcntl = pytest.importorskip("fcntl")
+    run_id = "12345678"
+    progression_id = "87654321"
+    async with StateDB() as db:
+        await db.create_progression(progression_id)
+        await db.create_session(
+            {
+                "id": run_id,
+                "name": "hold-lock-test",
+                "progression_id": progression_id,
+                "status": "completed",
+                "invocation_kind": kind,
+            }
+        )
+
+    if kind == "agent":
+        monkeypatch.setattr(run_resume, "_resolve_branch", AsyncMock(return_value="abcdef12"))
+        monkeypatch.setattr(run_resume, "_active_resume_for_branch", AsyncMock(return_value=None))
+        monkeypatch.setattr(
+            run_resume, "_require_resumable_snapshot", AsyncMock(return_value=False)
+        )
+    else:
+        monkeypatch.setattr(run_resume, "_active_flow_resume", AsyncMock(return_value=None))
+        monkeypatch.setattr(
+            run_resume,
+            "_resolve_flow_checkpoint",
+            AsyncMock(return_value=(SimpleNamespace(run_id=run_id), {})),
+        )
+    body = run_resume.RunResumeRequest(instruction="Continue" if kind == "agent" else None)
+
+    # Leg-host middleware refuses remote resumes. Exercise the route and both real
+    # service paths directly so the admission mapping is checked without widening it.
+    with hold_lock.open("wb") as file:
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX)
+        with pytest.raises(fastapi.HTTPException) as refused:
+            await run_resume.resume_run_route(run_id, body)
+
+    assert refused.value.status_code == 503
+    assert refused.value.detail == f"A bench window is held at {hold_lock}"
+    assert launches._launch_semaphore is None
+    launches._spawn_detached.assert_not_called()
 
 
 def test_a_leg_launch_turns_mcp_off_and_echoes_its_head(
@@ -427,12 +728,19 @@ def test_a_leg_host_refuses_other_writes_but_only_after_the_bearer(
         "/api/schedules/", json=body, headers={"Authorization": f"Bearer {TOKEN}"}
     )
     assert refused.status_code == 403
+    resume = client.post(
+        "/api/runs/12345678/resume",
+        json={"instruction": "Continue"},
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert resume.status_code == 403
     caps = client.get("/api/launches/capabilities", headers={"Authorization": f"Bearer {TOKEN}"})
     assert caps.json() == {
         "leg_host": True,
         "pinned_head": True,
         "named_account": True,
         "max_concurrent": 2,
+        "hold_lock": False,
     }
 
 
@@ -441,6 +749,7 @@ def test_a_plain_daemon_serves_no_pinned_heads_and_keeps_no_results(
 ) -> None:
     monkeypatch.delenv(leg_host.LEG_HOST_ENV, raising=False)
     monkeypatch.delenv("LIONAGI_STUDIO_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv(HOLD_LOCK_ENV, "ignored-outside-leg-host")
     client = _client(monkeypatch, tmp_path)
 
     resp = client.post("/api/launches/", json=_request())
@@ -457,7 +766,9 @@ def test_a_plain_daemon_serves_no_pinned_heads_and_keeps_no_results(
     )
     assert named.status_code == 422 and "action_account" in named.json()["detail"]
     assert client.get("/api/launches/0123abcd4567/result").status_code == 404
-    assert client.get("/api/launches/capabilities").json()["leg_host"] is False
+    caps = client.get("/api/launches/capabilities").json()
+    assert caps["leg_host"] is False
+    assert caps["hold_lock"] is False
 
 
 # The child sandbox is what confines a leg's reads, so a leg host runs nothing without it.

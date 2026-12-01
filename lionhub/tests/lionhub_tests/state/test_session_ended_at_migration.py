@@ -13,6 +13,7 @@ import pytest
 
 import lionhub.state.db as state_db_mod
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 pytestmark = pytest.mark.asyncio
 
@@ -133,17 +134,15 @@ async def test_new_terminal_insert_without_measured_end_is_marked_approximate(
     tmp_path: Path,
 ) -> None:
     async with StateDB(tmp_path / "state.db") as db:
-        await db.create_progression("terminal-progression")
-        await db.create_session(
-            {
-                "id": "terminal-import",
-                "progression_id": "terminal-progression",
-                "status": "completed",
-                "created_at": 10.0,
-                "started_at": 20.0,
-                "updated_at": 30.0,
-                "last_message_at": 40.0,
-            }
+        await seed_progression_session(
+            db,
+            id="terminal-import",
+            progression_id="terminal-progression",
+            status="completed",
+            created_at=10.0,
+            started_at=20.0,
+            updated_at=30.0,
+            last_message_at=40.0,
         )
         row = await db.get_session("terminal-import")
 

@@ -17,7 +17,7 @@ def test_the_two_inventories_cover_one_contiguous_order():
     entries = [*routes.DAEMON_ROUTE_MODULES, *_application_inventory()]
     assert sorted(e.position for e in entries) == list(range(len(entries)))
     assert len({e.module for e in entries}) == len(entries)
-    assert len(routes.DAEMON_ROUTE_MODULES) == 10
+    assert len(routes.DAEMON_ROUTE_MODULES) == 11
 
 
 def test_the_application_registry_reuses_the_daemon_decorator_and_route_list():

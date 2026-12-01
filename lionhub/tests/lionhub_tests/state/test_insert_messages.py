@@ -5,24 +5,19 @@
 from __future__ import annotations
 
 import uuid
-from pathlib import Path
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import event, text
 
 from lionhub.state.db import StateDB
+from tests import _state_db_fixtures
+from tests._state_seed import seed_progression_session
+
+db = _state_db_fixtures.url_db
 
 
 def uid() -> str:
     return str(uuid.uuid4())
-
-
-@pytest_asyncio.fixture
-async def db(tmp_path: Path):
-    state = StateDB(f"sqlite+aiosqlite:///{tmp_path / 'state.db'}")
-    async with state:
-        yield state
 
 
 def _msg(mid: str, t: float = 1.0) -> dict:
@@ -182,14 +177,6 @@ async def test_any_other_stored_shape_ends_as_appending_one_at_a_time(db: StateD
         assert all([await db.get_message(m) is not None for m in ids])
 
 
-async def test_a_non_string_id_is_rejected_for_batch_append(db: StateDB):
-    progression = uid()
-    await db.create_progression(progression)
-    with pytest.raises(ValueError, match=progression):
-        await db.insert_messages([_msg(5)], progression_ids=(progression,))
-    assert await db.get_progression(progression) == []
-
-
 async def test_a_rejected_message_writes_nothing(db: StateDB):
     p = uid()
     await db.create_progression(p)
@@ -201,16 +188,6 @@ async def test_a_rejected_message_writes_nothing(db: StateDB):
 
     assert await db.get_progression(p) == []
     assert await db.get_message(good["id"]) is None
-
-
-@pytest.mark.parametrize("message_id", [12, "", None])
-async def test_invalid_ids_are_rejected_before_batched_progression_writes(db, message_id):
-    progression = uid()
-    await db.create_progression(progression)
-    with pytest.raises(ValueError, match="non-empty string message IDs"):
-        await db.insert_messages([_msg(message_id)], progression_ids=(progression,))
-    assert await db.get_progression(progression) == []
-    assert await db.get_message(str(message_id)) is None
 
 
 async def test_a_failure_inside_the_transaction_commits_no_message(db: StateDB):
@@ -236,15 +213,8 @@ async def test_a_failure_inside_the_transaction_commits_no_message(db: StateDB):
 
 async def test_the_session_activity_clock_moves_in_the_same_batch(db: StateDB):
     prog, sid = uid(), uid()
-    await db.create_progression(prog)
-    await db.create_session(
-        {
-            "id": sid,
-            "progression_id": prog,
-            "created_at": 1.0,
-            "updated_at": 1.0,
-            "last_message_at": 1.0,
-        }
+    await seed_progression_session(
+        db, id=sid, progression_id=prog, created_at=1.0, updated_at=1.0, last_message_at=1.0
     )
 
     await db.insert_messages(

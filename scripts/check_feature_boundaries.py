@@ -14,7 +14,7 @@ import importlib.util
 import json
 import re
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +35,23 @@ LNDL_COMPAT_EXPORTS = frozenset(
         "normalize_lndl_text",
     )
 )
+
+# ADR-0136 Amendment 7 I2 retains these specific Core account reads by Endpoint.
+_ENDPOINT = "lionagi.service.connections.endpoint"
+_ACCOUNT_GUARD = "lionagi.service.accounts._request_guard"
+_ACCOUNT_TYPES = "lionagi.service.accounts._types"
+_ROUTING_ERRORS = ("AccountRoutingError", "RouterErrorCode")
+_A7_IMPORT_COUNTS = {
+    ("create_payload", _ACCOUNT_GUARD, ("header_pairs",)): 1,
+    ("create_payload", _ACCOUNT_GUARD, ("validate_routed_request",)): 1,
+    ("create_payload", _ACCOUNT_TYPES, _ROUTING_ERRORS): 2,
+    ("_account_scope", _ACCOUNT_TYPES, ("Scope",)): 1,
+    ("_public_routed_failure", _ACCOUNT_TYPES, _ROUTING_ERRORS): 1,
+    ("call", _ACCOUNT_GUARD, ("header_pairs",)): 1,
+    ("_call_http", _ACCOUNT_GUARD, ("validate_routed_request",)): 1,
+    ("_call_http", _ACCOUNT_TYPES, ("AccountRoutingError",)): 1,
+    ("_call_http._make_request", _ACCOUNT_TYPES, _ROUTING_ERRORS): 1,
+}
 
 
 class ManifestError(ValueError):
@@ -415,7 +432,7 @@ class Scanner(ast.NodeVisitor):
             head, sep, tail = name.partition(".")
             name = self.aliases.get(head, head) + (sep + tail if sep else "")
         wrapped = name in {"lionagi.ln.import_module", "lionagi.ln._utils.import_module"}
-        if name in {"importlib.import_module", "__import__"} or wrapped:
+        if name in {"importlib.import_module", "__import__", "builtins.__import__"} or wrapped:
             # The module name can also arrive by keyword: ``name`` for importlib and the
             # builtin, ``package_name`` for the lionagi wrapper.
             keyword = "package_name" if wrapped else "name"
@@ -614,6 +631,57 @@ def classify(
     return findings
 
 
+def mark_account_seam(findings: list[dict[str, Any]], files: dict[str, Path]) -> None:
+    rows = {
+        (row["line"], row["target"]): row
+        for row in findings
+        if row["source"] == _ENDPOINT
+        and row["target"] in {_ACCOUNT_TYPES, _ACCOUNT_GUARD}
+        and row["violation"] == "sibling_adapter"
+        and row["kind"] == "import"
+        and "legacy_target" not in row
+    }
+    if not rows:
+        return
+
+    tree = parse_source(_ENDPOINT, files[_ENDPOINT])
+    classes = [
+        node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Endpoint"
+    ]
+    if len(classes) != 1:
+        return
+    # Graph rows collapse imports on the same line. A second statement cannot borrow a mark.
+    imports_per_line = Counter(
+        node.lineno for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))
+    )
+    matches = defaultdict(list)
+
+    def collect(node: ast.AST, method: str = "") -> None:
+        if isinstance(node, ast.ClassDef):
+            return
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            method = f"{method}.{node.name}" if method else node.name
+        if (
+            isinstance(node, ast.ImportFrom)
+            and not node.level
+            and not any(a.asname for a in node.names)
+        ):
+            key = (method, node.module, tuple(a.name for a in node.names))
+            row = rows.get((node.lineno, node.module))
+            if key in _A7_IMPORT_COUNTS and row is not None:
+                matches[key].append(row)
+        for child in ast.iter_child_nodes(node):
+            collect(child, method)
+
+    for member in classes[0].body:
+        collect(member)
+    for key, group in matches.items():
+        if len(group) == _A7_IMPORT_COUNTS[key]:
+            for row in group:
+                if imports_per_line[row["line"]] == 1:
+                    row.update(disposition="accepted_core_seam", basis="ADR-0136 Amendment 7 I2")
+
+
 def validate_exception_edges(findings: list[dict[str, Any]], manifest: dict[str, Any]) -> None:
     pairs = {(edge["source"], edge["target"]) for edge in findings}
     for entry in manifest["exceptions"]:
@@ -646,14 +714,28 @@ def read_moved_aliases(path: Path | None) -> dict[str, str]:
     aliases: dict[str, str] = {}
     for row in table.elts:
         match row:
-            case ast.Call(
-                func=ast.Name(id="Moved"),
-                args=[ast.Constant(value=str(old)), ast.Constant(value=str(new)), _, _],
-                keywords=[],
-            ) if NAME.fullmatch(old) and NAME.fullmatch(new):
-                aliases.setdefault(old, new)
+            case ast.Call(func=ast.Name(id="Moved"), args=[old, new, _, _], keywords=[]):
+                pairs = [(old, new)]
+            case ast.Starred(
+                value=ast.Call(
+                    func=ast.Name(id="_moves"),
+                    args=[ast.Constant(value=str()), ast.Constant(value=str()), *paths],
+                    keywords=[],
+                )
+            ):
+                if not all(isinstance(path, ast.Tuple) and len(path.elts) == 2 for path in paths):
+                    return {}
+                pairs = [path.elts for path in paths]
             case _:
                 return {}
+        for pair in pairs:
+            match pair:
+                case [ast.Constant(value=str(old)), ast.Constant(value=str(new))] if NAME.fullmatch(
+                    old
+                ) and NAME.fullmatch(new):
+                    aliases.setdefault(old, new)
+                case _:
+                    return {}
     return aliases
 
 
@@ -761,6 +843,7 @@ def main(argv: list[str] | None = None) -> int:
         edges = scan(files, targets)
         unresolved, resolved = report_internal_targets(edges, files, targets, manifest)
         findings = classify([*edges, *resolved], manifest, targets)
+        mark_account_seam(findings, files)
         validate_exception_edges(findings, manifest)
     except (ManifestError, OSError) as exc:
         print(f"feature boundary error: {exc}", file=sys.stderr)
@@ -801,11 +884,14 @@ def main(argv: list[str] | None = None) -> int:
                 f"kind={finding['kind']}{disposition})"
             )
         counts = Counter(finding["violation"] for finding in findings)
+        dispositions = Counter(f["disposition"] for f in findings if "disposition" in f)
+        unmarked = sum("disposition" not in f and f["exception"] is None for f in findings)
         print(
             f"modules={len(files)} requirements={len(declared)} edges={len(edges)} "
             f"unresolved={len(unresolved)} findings={len(findings)} "
             f"classes={dict(sorted(counts.items()))} exceptions={len(manifest['exceptions'])} "
-            f"resolved_aliases={len(resolved)}"
+            f"resolved_aliases={len(resolved)} dispositions={dict(sorted(dispositions.items()))} "
+            f"unmarked={unmarked}"
         )
     return 0
 

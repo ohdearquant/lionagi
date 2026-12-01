@@ -142,15 +142,32 @@ verification shell with mock HTTP responses. These checks do not publish images.
 
 ## Test lanes
 
-Pull requests into `dev/lionagi` run Python 3.11 and 3.14, with only 3.11 for
-documentation-only changes. The required full Python 3.11–3.14 set runs on
-promotion pull requests and protected-branch pushes. A separate workflow
+Pull requests into `main` run the full Python 3.11–3.14 set. Other pull
+requests run Python 3.11 and 3.14, with only 3.11 for documentation-only
+changes into `dev/lionagi`. The full set also runs on pushes to `main` and
+`develop`, so a failure exclusive to 3.12 or 3.13 in a pull request into
+`dev/lionagi` shows on the pull request that takes `dev/lionagi` into `main`. A separate workflow
 runs the full set against the current `dev/lionagi` commit daily at 07:23 UTC and
 on manual dispatch. The scheduled run skips a commit already verified by the
 previous successful scheduled run and reports failures through a single labeled
 issue. The schedule starts once the workflow reaches the default branch.
 Manual runs of the required workflow can request 3.11 and 3.14 only.
 Python 3.11 carries coverage on pushes and manual runs, never on pull requests.
+
+Each Python version runs as three jobs, one per shard of the suite, because a
+hosted runner has two physical cores and the whole suite in one job took 26 to
+39 minutes. `scripts/test_shards.py` defines the shards: `tests` runs `tests/`,
+`lionhub` runs the lionhub `serve` and `orchestration` test trees, and `rest`
+runs every other configured test root with those directories ignored, so a test
+directory added later runs in `rest` without an edit. Each shard checks its own
+JUnit report against its own collection, and `ci-gate` requires the `test` job,
+which succeeds only when every shard does. `tests/scripts/test_test_shards.py`
+fails when a test file lands in no shard or in two, or when the matrix in
+`ci.yml` stops naming every shard. On a 3.11 push each shard uploads its own
+coverage report and Codecov merges them for the commit. A pull request runs six
+test jobs, three for a documentation-only change into `dev/lionagi`, and a push
+runs twelve. `scripts/ci.sh test-python --shard <name>` runs one shard locally.
+
 The required marker expression is:
 
 ```text
@@ -321,7 +338,12 @@ afterwards, and skips rather than replace one a `LIONAGI_TEST_HOME` already hold
 checks the removal from outside, opening the default store in a child process
 for each spelling, and
 `test_a_suite_whose_settings_were_read_before_the_removal_refuses_to_run`
-checks the refusal.
+checks the refusal. A store URL that one of those files names is dropped from the
+suite's settings before any module binds them, so a test that opens the default
+store opens the test home's. A `.env` under a `LIONAGI_TEST_HOME` that names a store
+stops the session instead, because every lionagi child the suite starts reads that
+file too. `test_a_store_url_in_the_working_directory_dotenv_reaches_no_test` and
+`test_a_test_home_whose_dotenv_names_a_store_refuses_to_run` check both.
 
 Cleanup runs after pytest has already reported the session's result, so a
 failure there has nowhere left to be an assertion. `_remove_test_home`

@@ -13,7 +13,7 @@ const SRC = fs.readFileSync(path.resolve(__dirname, "ScheduleCards.tsx"), "utf-8
 describe("ScheduleCards — health badge wiring", () => {
   it("renders HealthBadge on every card, ahead of the raw last-run pill", () => {
     const healthIdx = SRC.indexOf("<HealthBadge");
-    const lastRunIdx = SRC.indexOf("<LastRun ");
+    const lastRunIdx = SRC.indexOf("<ScheduleLastRun");
     expect(healthIdx).toBeGreaterThan(-1);
     expect(lastRunIdx).toBeGreaterThan(-1);
     expect(healthIdx).toBeLessThan(lastRunIdx);

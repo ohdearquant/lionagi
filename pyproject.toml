@@ -1,6 +1,6 @@
 [project]
 name = "lionagi"
-version = "1.0.0"
+version = "1.1.0"
 description = "An Intelligence Operating System."
 authors = [
     { name = "HaiyangLi", email = "quantocean.li@gmail.com" },
@@ -286,11 +286,14 @@ packages = ["lionagi", "lionhub/src/lionhub", "apps/studio/backend/src/lionagi_s
 artifacts = [
     "lionagi/py.typed",
     "lionhub/src/lionhub/py.typed",
+    "lionhub/src/lionhub/state/schema.sql",
     "lionhub/src/lionhub/agent/casts/packs/*.yaml",
     "apps/studio/backend/src/lionagi_studio/py.typed",
-    "apps/studio/backend/src/lionagi_studio/builtin_playbooks/*.playbook.yaml",
     "apps/studio/backend/src/lionagi_studio/compatibility.json",
 ]
+
+[tool.hatch.build.targets.wheel.force-include]
+"examples/playbooks" = "lionagi_studio/builtin_playbooks"
 
 [tool.hatch.build]
 exclude = [

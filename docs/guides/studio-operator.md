@@ -15,6 +15,9 @@ Type an instruction and press <kbd>Enter</kbd> to send it.
 <kbd>Shift</kbd>+<kbd>Enter</kbd> inserts a new line. Operator streams its
 reply and tool activity into the same conversation.
 
+If a turn stops because the state store requires migration, close Studio and other
+writers, run `li state migrate`, then restart Studio and submit the turn again.
+
 ### Durable history
 
 The daemon, not the browser transcript, owns the conversation history. The
@@ -54,6 +57,10 @@ it never approves the request. A separate **Auto-allow proposals** checkbox in
 the composer, shown on wider screens, is off by default and saved per browser;
 when you turn it on, Operator allows each pending proposal as it arrives
 instead of waiting for a click. Leave it off to decide each request yourself.
+
+A proposal must fit in a single 64 KiB frame and within the turn’s remaining
+retention budget. If the full proposal cannot be saved for review, the tool
+returns an error immediately and there is no pending decision.
 
 ### Follow work into Fleet and Runs
 
