@@ -8452,7 +8452,10 @@ class StateDB:
             raise ValueError("choose either revision or content_hash")
         head = revision is None and content_hash is None
         if head:
-            query = workflow_row_query().where(_workflow_defs.c.id == def_id)
+            # Deleting hides the head. Recorded revisions stay readable by number or hash.
+            query = workflow_row_query().where(
+                _workflow_defs.c.id == def_id, _workflow_defs.c.deleted_at.is_(None)
+            )
         else:
             query = select(_workflow_revisions).where(
                 _workflow_revisions.c.workflow_def_id == def_id
@@ -8523,6 +8526,14 @@ class StateDB:
     async def update_workflow_def(
         self, def_id: str, *, expected_revision: int | None = None, **fields: Any
     ) -> int | None:
+        """Save *fields* to a live definition and return its head revision number.
+
+        ``message`` and the ``source_*`` fields describe a new revision, so they are
+        stored only when ``spec_json`` changes the graph's content hash. An update that
+        changes only the name or description, or resends the current graph, keeps the
+        current revision and ignores them. Returns None for an absent or deleted
+        definition.
+        """
         bad = set(fields) - {
             "name",
             "description",

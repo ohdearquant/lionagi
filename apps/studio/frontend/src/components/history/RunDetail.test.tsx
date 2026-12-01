@@ -2660,6 +2660,7 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
       workflow_content_hash: "stored-hash",
     };
     const { container, unmount, rerenderWithRun } = await mountRunDetail(session);
+    const consoleError = vi.spyOn(console, "error");
     try {
       const summary = [...container.querySelectorAll("summary")].find((item) =>
         item.textContent?.includes("Original"),
@@ -2683,7 +2684,10 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
       });
       expect(container.textContent).toContain("Old workflow · revision unpinned");
       expect(container.textContent).not.toContain("stored-hash");
+      const renderErrors = consoleError.mock.calls.map(([message]) => String(message));
+      expect(renderErrors.join("\n")).not.toContain("Encountered two children with the same key");
     } finally {
+      consoleError.mockRestore();
       unmount();
     }
   });

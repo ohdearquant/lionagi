@@ -280,6 +280,12 @@ async def get_workflow_def_route(
     "/workflow-defs/{def_id}", method="PUT", area="workflow-defs", name="update_workflow_def"
 )
 async def update_workflow_def_route(def_id: str, body: UpdateWorkflowDefRequest) -> dict[str, Any]:
+    """Save a definition and return its head revision.
+
+    A changed graph appends a revision that records ``message``. A name or
+    description edit, or a resent graph with the same content, keeps the current
+    revision and ignores ``message``.
+    """
     fields = body.model_dump(exclude_none=True)
     try:
         revision = await _save_workflow_def(def_id, fields)

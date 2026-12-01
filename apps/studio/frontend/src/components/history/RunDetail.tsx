@@ -3110,7 +3110,11 @@ export default function RunDetail({ id }: RunDetailProps) {
       <OverviewSection data={overviewData} />
       {session.workflow_provenance && (
         <WorkflowRevisionDetail
-          key={session.workflow_revision_id ?? session.id}
+          key={
+            session.workflow_revision_id
+              ? `workflow-revision:${session.workflow_revision_id}`
+              : `workflow-unpinned:${session.id}`
+          }
           session={session}
         />
       )}

@@ -170,12 +170,18 @@ async def test_update_invalid_spec_raises(patched_svc):
 
 
 async def test_delete(patched_svc):
+    from fastapi import HTTPException
+
     svc, _ = patched_svc
     result = await svc.create_workflow_def({"name": "del-flow"})
     assert await svc.delete_workflow_def(result["id"]) is True
-    head = await svc.get_workflow_def(result["id"])
-    assert head["id"] == result["id"]
-    assert head["revision"] == 1
+    assert await svc.get_workflow_def(result["id"]) is None
+    with pytest.raises(HTTPException) as exc_info:
+        await svc.get_workflow_def_route(result["id"])
+    assert exc_info.value.status_code == 404
+    pinned = await svc.get_workflow_def_route(result["id"], revision=1)
+    assert pinned["workflow_def_id"] == result["id"]
+    assert pinned["revision"] == 1
     assert await svc.list_workflow_defs() == []
     assert await svc.update_workflow_def(result["id"], {"description": "hidden"}) is False
     assert await svc.delete_workflow_def(result["id"]) is False
@@ -353,8 +359,8 @@ async def test_revisions_remain_readable_after_delete_and_recreate(patched_svc):
         assert await db.get_workflow_def_by_name("history") is None
         replacement = await svc.create_workflow_def({"name": "history", "spec_json": changed})
         assert replacement["id"] != def_id
-        deleted_head = await db.get_workflow_def(def_id)
-        assert deleted_head["revision"] == 3
+        assert await db.get_workflow_def(def_id) is None
+        deleted_head = await db.get_workflow_def(def_id, revision=3)
         assert deleted_head["spec_json"] == original
         assert deleted_head["content_hash"] == first["content_hash"]
         assert await db.resolve_workflow_revision(def_id) is None
@@ -369,6 +375,35 @@ async def test_revisions_remain_readable_after_delete_and_recreate(patched_svc):
         historical = await db.get_workflow_revision(second["id"])
         assert historical["spec_json"] == changed
         assert historical["workflow_def_id"] == def_id
+
+
+async def test_revision_metadata_is_kept_only_with_a_new_revision(patched_svc):
+    from lionhub.state.db import StateDB
+
+    svc, _ = patched_svc
+    created = await svc.create_workflow_def({"name": "metadata", "spec_json": _spec()})
+    def_id = created["id"]
+    changed = _spec(outputs=["second"])
+    async with StateDB() as db:
+        assert await db.update_workflow_def(def_id, spec_json=changed, message="first") == 2
+        # A name edit and a resent graph keep revision 2, so their metadata is ignored.
+        assert await db.update_workflow_def(def_id, name="renamed", message="ignored") == 2
+        assert (
+            await db.update_workflow_def(
+                def_id, spec_json=changed, message="ignored", source_kind="playbook"
+            )
+            == 2
+        )
+    saved = await svc.update_workflow_def_route(
+        def_id, svc.UpdateWorkflowDefRequest(description="edited", message="ignored")
+    )
+    assert saved == {"ok": True, "revision": 2}
+    head = await svc.get_workflow_def(def_id)
+    assert (head["name"], head["description"], head["revision"]) == ("renamed", "edited", 2)
+    async with StateDB() as db:
+        revision = await db.get_workflow_revision(head["revision_id"])
+    assert revision["message"] == "first"
+    assert revision["source_kind"] is None
 
 
 async def test_two_http_editors_share_one_successor(patched_svc):
@@ -430,10 +465,7 @@ async def test_two_http_editors_share_one_successor(patched_svc):
         ).json() == by_revision
         assert (await client.get(path, params={"revision": 3})).status_code == 404
         assert (await client.delete(path)).status_code == 200
-        deleted = await client.get(path)
-        assert deleted.status_code == 200
-        deleted_head = deleted.json()
-        assert deleted_head == {**head, "updated_at": deleted_head["updated_at"]}
+        assert (await client.get(path)).status_code == 404
         assert (await client.post(f"{path}/run", json={})).status_code == 404
         historical = await client.get(path, params={"revision": 1})
         assert historical.status_code == 200

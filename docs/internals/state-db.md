@@ -111,14 +111,17 @@ keys, compact separators and unescaped Unicode. An integral number is written as
 significant. All reads of a revision decode these same stored bytes. Live
 definition names are unique within the reserved empty namespace. Deleting a
 definition removes it from list and name lookups, frees its name and rejects
-new runs. A direct read by definition id still returns its head. Reusing the
-name creates a new id.
+new runs. A read of the head by definition id then answers not found, and each
+recorded revision stays readable by number or content hash. Reusing the name
+creates a new id.
 
 Studio's `GET /api/workflow-defs/{id}` returns the current definition with
 `revision_id`, `revision` and `content_hash`. A PUT carrying `expected_revision`
 returns HTTP 409 when the head changed. Equivalent graph content keeps the
 current revision, including a metadata-only edit. A changed graph advances
-the head and appends a revision in one transaction. PostgreSQL serializes
+the head and appends a revision in one transaction. A save's `message` and
+source fields describe that new revision, so a save that keeps the current
+revision ignores them. PostgreSQL serializes
 writers on the definition row and SQLite uses its existing immediate write
 transaction.
 

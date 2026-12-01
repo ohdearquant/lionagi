@@ -3948,7 +3948,7 @@
         "workflow-defs"
       ],
       "summary": null,
-      "description": null,
+      "description": "Save a definition and return its head revision.\n\nA changed graph appends a revision that records ``message``. A name or\ndescription edit, or a resent graph with the same content, keeps the current\nrevision and ignores ``message``.",
       "include_in_schema": true,
       "handler_identity": {
         "module": "lionagi_studio.services.workflow_defs",
@@ -11440,7 +11440,8 @@
               }
             },
             "422": "@fixture/validation-error-response"
-          }
+          },
+          "description": "Save a definition and return its head revision.\n\nA changed graph appends a revision that records ``message``. A name or\ndescription edit, or a resent graph with the same content, keeps the current\nrevision and ignores ``message``."
         }
       },
       "/api/workflow-defs/{def_id}/run": {
