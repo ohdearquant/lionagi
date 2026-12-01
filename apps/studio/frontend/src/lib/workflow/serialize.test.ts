@@ -99,7 +99,7 @@ describe("workflow serialize", () => {
     expect(result.errors.some((e) => e.includes("kind"))).toBe(true);
   });
 
-  it("rejects 'gate' node kind (removed; the server no longer supports it)", () => {
+  it("rejects the legacy gate node kind in a version 1 spec", () => {
     const result = coerceSpec({
       version: 1,
       nodes: [{ id: "g", kind: "gate", label: "Gate", pos: { x: 0, y: 0 } }],
@@ -160,4 +160,17 @@ describe("workflow serialize", () => {
     const tomlResult = tomlToSpec(toml);
     expect(tomlResult.spec?.edges.every((e) => e.condition === undefined)).toBe(true);
   });
+});
+
+it("admits profile agent and gate kinds only on a version 2 definition", () => {
+  const nodes = ["agent", "gate"].map((kind) => ({
+    id: kind,
+    kind,
+    pos: { x: 0, y: 0 },
+    config: { role: "reviewer", prompt: "Review {topic}." },
+  }));
+  const typed = coerceSpec({ version: 2, nodes, edges: [], inputs: {}, outputs: {} });
+  expect(typed.errors).toEqual([]);
+  expect(typed.spec?.nodes.map((node) => node.kind)).toEqual(["agent", "gate"]);
+  expect(coerceSpec({ version: 1, nodes, edges: [] }).errors).toHaveLength(2);
 });

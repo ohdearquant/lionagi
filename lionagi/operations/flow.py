@@ -199,7 +199,7 @@ class DependencyAwareExecutor:
         # open dependency paths or contribute their restored error payloads.
         self._preterminal_failed_operations = set()
         # Gate-reject bookkeeping (see the module-level contract comment).
-        # ``_gate_rejections``: op_id of a completed ``is_gate`` node -> the
+        # ``_gate_rejections``: op_id of a rejecting or failed gate -> the
         # reason payload to attribute to anything downstream of it.
         # ``_skip_reasons``: op_id of any node this executor decided to skip
         # because of a (possibly transitive) upstream gate reject -> the same
@@ -302,8 +302,8 @@ class DependencyAwareExecutor:
         return [op_id for op_id in self.results if op_id not in excluded]
 
     def _gate_result_fields(self) -> dict[str, Any]:
-        """``gate_rejected_operations``: ``is_gate`` nodes whose result carried
-        a REJECT verdict. ``gate_short_circuited_operations``: nodes skipped
+        """``gate_rejected_operations``: gates that rejected, failed or were cancelled.
+        ``gate_short_circuited_operations``: nodes skipped
         (directly or transitively) as a consequence -- a subset of
         ``skipped_operations``. Both empty when no gate ever rejected, so a
         caller checking ``bool(result["gate_rejected_operations"])`` sees no
@@ -605,7 +605,7 @@ class DependencyAwareExecutor:
                     operation, branch_name, announce_status, 0.0, name_is_fallback
                 )
 
-            self.completion_events[operation.id].set()
+            self._finish_operation(operation)
             return
 
         try:
@@ -641,7 +641,6 @@ class DependencyAwareExecutor:
                 branch_name, name_is_fallback = self._branch_display_name(operation, branch)
                 self._emit_terminal_once(operation, branch_name, "skipped", 0.0, name_is_fallback)
 
-                self.completion_events[operation.id].set()
                 return
 
             await self._wait_for_dependencies(operation)
@@ -746,7 +745,6 @@ class DependencyAwareExecutor:
                     )
 
         except (get_cancelled_exc_class(), KeyboardInterrupt, SystemExit):
-            self.completion_events[operation.id].set()
             # Cancellation (task-group teardown, timeout, abandonment) skips
             # the normal completed/failed paths above; emit the terminal
             # this started operation is still owed so it never renders as
@@ -773,7 +771,16 @@ class DependencyAwareExecutor:
             self._emit_abandoned_terminal(operation)
 
         finally:
-            self.completion_events[operation.id].set()
+            self._finish_operation(operation)
+
+    def _finish_operation(self, operation: Operation) -> None:
+        # Publish the veto before waking dependents on another incoming path.
+        if operation.metadata.get("is_gate") and (
+            operation.execution.status in (EventStatus.FAILED, EventStatus.CANCELLED)
+            or operation.id in self.failed_operations
+        ):
+            self._record_gate_rejection(operation)
+        self.completion_events[operation.id].set()
 
     def _record_gate_verdict(self, operation: Operation) -> None:
         """Called on a completed ``is_gate`` operation; records a REJECT
@@ -789,6 +796,9 @@ class DependencyAwareExecutor:
         if not isinstance(verdict, str) or verdict.strip().lower() != GATE_VERDICT_REJECT:
             return
 
+        self._record_gate_rejection(operation)
+
+    def _record_gate_rejection(self, operation: Operation) -> None:
         display_name, _ = self._display_name(operation)
         self._gate_rejections[operation.id] = {
             "reason_code": SKIP_REASON_UPSTREAM_GATE_REJECT,

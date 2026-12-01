@@ -7,6 +7,8 @@ const KIND_GLYPH: Record<WorkflowNodeKind, string> = {
   parse: "⊞",
   fanout: "⋔",
   engine: "⊶",
+  agent: "●",
+  gate: "◇",
 };
 
 const KIND_COLOR: Record<WorkflowNodeKind, string> = {
@@ -15,6 +17,8 @@ const KIND_COLOR: Record<WorkflowNodeKind, string> = {
   parse: "var(--status-pending)",
   fanout: "var(--content-muted)",
   engine: "#a78bfa",
+  agent: "var(--accent)",
+  gate: "var(--status-pending)",
 };
 
 interface WorkflowNodeCardProps {

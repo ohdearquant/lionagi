@@ -41,6 +41,7 @@ __all__ = (
 
 EXECUTABLE_NODE_KINDS: frozenset[str] = frozenset({"input", "chat", "engine"})
 DROPPED_NODE_KINDS: frozenset[str] = frozenset({"parse", "fanout", "gate"})
+_PROFILE_NODE_KINDS = frozenset({"agent", "gate"})
 
 _MAX_EXPR_LEN = 1000
 _MAX_AST_DEPTH = 20
@@ -285,8 +286,15 @@ async def compile_workflow_def(
     resolve_engine_def: Callable[[str], Awaitable[dict[str, Any] | None]],
     base_dir: str | None = None,
     inputs: dict[str, Any] | None = None,
+    get_agent_session: Callable[[], Any] | None = None,
+    check_only: bool = False,
 ) -> tuple[Graph, dict[str, str]]:
-    """Compile a validated WorkflowDef spec into an executable Graph. Returns ``(graph, id_map)``; raises WorkflowCompileError (node_id/edge_id set) on any problem, never letting a bad expr or unknown engine_def_id reach the executor."""
+    """Compile a saved spec to its graph and authored-id map.
+
+    Profile nodes resolve and validate their named profiles in both modes. A check
+    returns the prepared graph without binding worker branches. For execution,
+    ``get_agent_session`` supplies the Session after graph, input and profile validation.
+    """
     if "base_dir" in spec:
         raise WorkflowCompileError(
             "spec_json must not carry a top-level 'base_dir' field — "
@@ -296,27 +304,37 @@ async def compile_workflow_def(
         )
 
     typed = spec.get("version") == 2
+    nodes = spec.get("nodes", [])
+    edges = spec.get("edges", [])
+    if not isinstance(nodes, list):
+        raise WorkflowCompileError("spec_json.nodes must be an array")
+    executable = EXECUTABLE_NODE_KINDS | _PROFILE_NODE_KINDS if typed else EXECUTABLE_NODE_KINDS
+    for node in nodes:
+        if not isinstance(node, dict):
+            raise WorkflowCompileError("each node must be an object")
+        kind = node.get("kind")
+        if isinstance(kind, str) and kind in executable:
+            continue
+        if isinstance(kind, str) and kind in DROPPED_NODE_KINDS:
+            message = (
+                f"node kind {kind!r} is not executable in v2"
+                if typed
+                else f"node kind {kind!r} is not executable in v1 "
+                "(parse/fanout/gate were dropped — see the workflow-exec spec)"
+            )
+        else:
+            message = f"unknown node kind {kind!r}"
+        raise WorkflowCompileError(message, node_id=node.get("id"))
+
     if typed:
         from ._workflow_bindings import _bind_inputs
 
-        spec = _bind_inputs(spec, inputs)
-    nodes: list[dict[str, Any]] = spec.get("nodes", [])
-    edges: list[dict[str, Any]] = spec.get("edges", [])
-
-    for n in nodes:
-        kind = n.get("kind")
-        if kind in DROPPED_NODE_KINDS:
-            raise WorkflowCompileError(
-                f"node kind {kind!r} is not executable in v1 "
-                "(parse/fanout/gate were dropped — see the workflow-exec spec)",
-                node_id=n.get("id"),
-            )
-        if kind not in EXECUTABLE_NODE_KINDS:
-            raise WorkflowCompileError(f"unknown node kind {kind!r}", node_id=n.get("id"))
+        nodes = _bind_inputs(spec, inputs)["nodes"]
 
     builder = OperationGraphBuilder("studio-workflow")
     id_map: dict[str, str] = {}
     predecessor_inputs: dict[str, str] = {}
+    agents: dict[str, str] = {}
 
     for n in nodes:
         kind = n["kind"]
@@ -360,6 +378,15 @@ async def compile_workflow_def(
             op_id = builder.add_operation(
                 "chat_and_record", node_id=node_id, instruction=prompt, **chat_kwargs
             )
+        elif kind in _PROFILE_NODE_KINDS:
+            op_id = builder.add_operation(
+                "workflow_gate" if kind == "gate" else "chat_and_record",
+                node_id=node_id,
+                depends_on=[],
+                is_gate=kind == "gate",
+                instruction=config["prompt"],
+            )
+            agents[node_id] = config["role"]
         elif kind == "engine":
             engine_def_id = config.get("engine_def_id")
             if not engine_def_id or not isinstance(engine_def_id, str):
@@ -485,24 +512,43 @@ async def compile_workflow_def(
 
     if not graph.is_acyclic():
         raise WorkflowCompileError(
-            "workflow contains a cycle; loops are not supported in v1 "
+            f"workflow contains a cycle; loops are not supported in v{2 if typed else 1} "
             "(iteration lives inside a node, not as a graph cycle)"
         )
 
+    if agents:
+        from ._workflow_agents import _bind_agent_branches, _prepare_agent_profiles
+
+        profiles = _prepare_agent_profiles(agents)
+        if not check_only:
+            if get_agent_session is None:
+                raise WorkflowCompileError(
+                    "agent and gate nodes require their execution Session",
+                    node_id=next(iter(agents)),
+                )
+            await _bind_agent_branches(builder, id_map, agents, profiles, get_agent_session())
     return graph, id_map
 
 
 def build_early_graph(spec: dict[str, Any]) -> dict[str, Any]:
     """Build the authored-graph shape stored at session.node_metadata.early_graph, matching the frontend's WorkerGraph shape so the existing renderer can draw it."""
     nodes: list[dict[str, Any]] = []
+    executable = (
+        EXECUTABLE_NODE_KINDS | _PROFILE_NODE_KINDS
+        if spec.get("version") == 2
+        else EXECUTABLE_NODE_KINDS
+    )
     for n in spec.get("nodes", []):
-        if n.get("kind") not in EXECUTABLE_NODE_KINDS:
+        if n.get("kind") not in executable:
             continue
         config = n.get("config") or {}
         kind = n["kind"]
         if kind == "chat":
             assignment = config.get("model") or ""
             prompt = config.get("prompt") or ""
+        elif kind in _PROFILE_NODE_KINDS:
+            assignment = config["role"]
+            prompt = config["prompt"]
         elif kind == "engine":
             assignment = config.get("engine_def_id") or ""
             prompt = config.get("input", "") if spec.get("version") == 2 else ""

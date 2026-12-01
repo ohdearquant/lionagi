@@ -3047,7 +3047,7 @@ export async function deleteEngineDef(defId: string): Promise<{ ok: boolean }> {
 
 // ─── Workflow definitions ─────────────────────────────────────────────────────
 
-export type WorkflowNodeKind = "input" | "chat" | "parse" | "fanout" | "engine";
+export type WorkflowNodeKind = "input" | "chat" | "parse" | "fanout" | "engine" | "agent" | "gate";
 
 export interface WorkflowNodePos {
   x: number;

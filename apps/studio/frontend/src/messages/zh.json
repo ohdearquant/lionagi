@@ -1137,6 +1137,7 @@
     "edgeConditionInputUnsupported": "来自输入节点的边不支持条件——请通过中间节点进行分支控制。",
     "noOutgoingEdges": "无出边",
     "kinds": {
+      "agent": "智能体",
       "input": "输入",
       "chat": "聊天",
       "parse": "解析",

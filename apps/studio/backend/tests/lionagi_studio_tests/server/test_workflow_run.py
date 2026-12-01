@@ -1274,3 +1274,468 @@ async def test_library_check_leaves_a_missing_default_store_absent(
     constructor, persist = unstarted_workflow
     constructor.assert_not_called()
     persist.assert_not_awaited()
+
+
+def _profile_node(node_id, kind="agent", *, prompt="Read {topic}"):
+    return {
+        "id": node_id,
+        "kind": kind,
+        "pos": {"x": 0, "y": 0},
+        "config": {"role": "fixed-reviewer", "prompt": prompt},
+    }
+
+
+def _profile_definition():
+    return {
+        "version": 2,
+        "inputs": {"topic": {"type": "string", "required": True}},
+        "outputs": {"judgement": {"type": "object", "from_node": "gate", "required": True}},
+        "nodes": [
+            _profile_node("start"),
+            _profile_node("gate", "gate"),
+            _profile_node("join"),
+            _profile_node("end"),
+        ],
+        "edges": [
+            {"id": "start-join", "from": "start", "to": "join"},
+            {"id": "gate-join", "from": "gate", "to": "join"},
+            {"id": "join-end", "from": "join", "to": "end"},
+        ],
+    }
+
+
+@pytest.fixture
+def fixed_profile(tmp_path, monkeypatch):
+    from lionhub.orchestration import runs, spawn
+
+    monkeypatch.chdir(tmp_path)
+    directory = tmp_path / ".lionagi"
+    monkeypatch.setattr(spawn, "is_user_lionagi_dir", lambda candidate: candidate == directory)
+    agents = directory / "agents"
+    agents.mkdir(parents=True)
+    profile = agents / "fixed-reviewer.md"
+    profile.write_text("---\nmodel: openai/gpt-4.1-mini\neffort: low\n---\nReview carefully.")
+    monkeypatch.setattr(spawn, "_find_lionagi_dirs", lambda *_: [directory])
+    monkeypatch.setattr(spawn, "_plugin_agent_profiles", lambda: {})
+    monkeypatch.setattr(runs, "RUNS_ROOT", tmp_path / "runs")
+    return profile
+
+
+@pytest.mark.parametrize(
+    ("wire", "verdict", "problem", "veto", "required"),
+    [
+        ('{"verdict":"reject","findings":"change it"}', "reject", None, True, False),
+        (
+            '{"verdict":"approve_with_fixes","findings":"minor"}',
+            "approve_with_fixes",
+            None,
+            False,
+            False,
+        ),
+        ('{"verdict":"approve","findings":"ready"}', "approve", None, False, False),
+        ('{"findings":"absent"}', "reject", "Missing", True, False),
+        ('{"verdict":"maybe","findings":"unsure"}', "reject", "Invalid", True, False),
+        pytest.param(
+            '{"verdict":"reject","findings":"blocked"}',
+            "reject",
+            None,
+            True,
+            True,
+            id="required-skipped-output",
+        ),
+    ],
+)
+async def test_pinned_profile_turns_and_transitive_gate(
+    patched_env, fixed_profile, monkeypatch, wire, verdict, problem, veto, required
+):
+    from lionagi.session.session import Session
+    from lionagi.testing import LionAGIMockFactory
+    from lionagi_studio.services.workflow_run import run_workflow_def
+    from lionhub.serve.cli.orchestrate import _orchestration as workers
+    from lionhub.serve.cli.orchestrate import flow as planned
+    from lionhub.state.db import StateDB
+
+    svc, _ = patched_env
+    spec = _profile_definition()
+    spec["outputs"]["downstream"] = {
+        "from_node": "end",
+        "type": "object" if veto else "string",
+        "required": required,
+    }
+    created = await svc.create_workflow_def({"name": "authored profile turns", "spec_json": spec})
+    saved = await svc.get_workflow_def_route(created["id"])
+    assert saved["spec_json"] == spec
+    planner = AsyncMock(side_effect=AssertionError("a fixed workflow called the planner"))
+    monkeypatch.setattr(planned, "plan", planner)
+    replies = iter(('{"gate_verdict":"reject"}', wire, "joined", "end"))
+    models = []
+
+    def inert_model(model_spec, **settings):
+        assert model_spec == "openai/gpt-4.1-mini"
+        assert settings["effort_override"] == "low"
+        assert settings["bypass"] is False and settings["yolo"] is False
+        model = LionAGIMockFactory.create_mocked_imodel(response=next(replies))
+        models.append(model)
+        return model
+
+    monkeypatch.setattr(workers, "build_imodel_from_spec", inert_model)
+    original = Session.flow
+    observed = {}
+
+    async def capture(session, graph, **kwargs):
+        assert not kwargs.get("reactive") and not kwargs.get("spawn_type")
+        observed["graph"] = graph
+        observed["result"] = await original(session, graph, **kwargs)
+        return observed["result"]
+
+    monkeypatch.setattr(Session, "flow", capture)
+    session = Session(default_branch=_mock_chat_branch())
+    result = await run_workflow_def(created["id"], {"topic": "bound value"}, _session=session)
+    graph = observed["graph"]
+    nodes = {op.metadata["reference_id"]: op for op in graph.internal_nodes}
+    judgement = observed["result"]["operation_results"][nodes["gate"].id]
+    if required:
+        assert result["status"] == "failed"
+        assert result["error"]["node_id"] == "end"
+        assert "missing required output downstream" in result["error"]["error"]
+    else:
+        assert result["status"] == "completed"
+        assert result["outputs"] == {"judgement": judgement, "downstream": None if veto else "end"}
+    assert judgement["verdict"] == verdict
+    assert (judgement.get("gate_verdict") == "reject") is veto
+    if not veto:
+        assert "gate_verdict" not in judgement
+    if problem:
+        assert problem in judgement["findings"]
+    planner.assert_not_awaited()
+
+    assert set(nodes) == {"start", "gate", "join", "end"}
+    names = {op.id: key for key, op in nodes.items()}
+    assert {(names[e.head], names[e.tail]) for e in graph.internal_edges} == {
+        (e["from"], e["to"]) for e in spec["edges"]
+    }
+    assert len({op.branch_id for op in nodes.values()}) == 4
+    assert all(session.branches[op.branch_id].name == key for key, op in nodes.items())
+    assert all(op.parameters["instruction"] == "Read bound value" for op in nodes.values())
+    assert [m.invoke.await_count for m in models] == [1, 1, int(not veto), int(not veto)]
+    if veto:
+        for key in ("join", "end"):
+            assert (
+                observed["result"]["operation_results"][nodes[key].id]["reason_code"]
+                == "upstream_gate_reject"
+            )
+    else:
+        assert (
+            nodes["join"].parameters["context"][f"{nodes['start'].id}_result"]
+            == '{"gate_verdict":"reject"}'
+        )
+    async with StateDB() as db:
+        row = await db.get_session(result["run_id"])
+    early = row["node_metadata"]["early_graph"]
+    assert row["node_metadata"]["workflow_content_hash"] == saved["content_hash"]
+    assert [edge["id"] for edge in early["edges"]] == [edge["id"] for edge in spec["edges"]]
+    assert all(
+        n["assignment"] == "fixed-reviewer" and n["prompt"] == "Read {topic}"
+        for n in early["nodes"]
+    )
+
+
+@pytest.mark.parametrize("kind", ["agent", "gate"])
+@pytest.mark.parametrize(
+    "field", ["no-role", "no-prompt", "blank", "model", "effort", "modes", "spawn"]
+)
+def test_saved_profile_nodes_have_closed_version_two_config(kind, field):
+    from lionagi_studio.services.workflow_defs import _validate_spec
+
+    node = _profile_node("leg", kind)
+    config = node["config"]
+    if field.startswith("no-"):
+        del config[field.removeprefix("no-")]
+    elif field == "blank":
+        config["role"] = "  "
+    else:
+        config[field] = "explicit"
+    with pytest.raises(ValueError, match="leg"):
+        _validate_spec({"version": 2, "nodes": [node]})
+    with pytest.raises(ValueError, match="invalid kind"):
+        _validate_spec({"version": 1, "nodes": [_profile_node("leg", kind)]})
+
+
+@pytest.mark.parametrize("mode", ["missing", "unreadable", "cycle"])
+async def test_profile_refusal_precedes_session(patched_env, fixed_profile, monkeypatch, mode):
+    from lionagi_studio.services import workflow_run
+    from lionagi_studio.services.workflow_compile import WorkflowCompileError
+
+    svc, _ = patched_env
+    spec = _profile_definition()
+    if mode == "cycle":
+        spec["edges"].append({"id": "cycle", "from": "end", "to": "gate"})
+    elif mode == "missing":
+        fixed_profile.unlink()
+    else:
+        fixed_profile.write_bytes(b"\xff")
+    created = await svc.create_workflow_def({"name": "refused profile", "spec_json": spec})
+    persist = AsyncMock(side_effect=AssertionError("refusal persisted a session"))
+    monkeypatch.setattr(workflow_run, "_setup_run_persist", persist)
+    with pytest.raises(WorkflowCompileError) as problem:
+        await workflow_run.run_workflow_def(created["id"], {"topic": "unused"})
+    if mode == "cycle":
+        assert "cycle" in str(problem.value)
+    else:
+        assert problem.value.node_id == "start"
+        assert ("could not be found" if mode == "missing" else "could not be read") in str(
+            problem.value
+        )
+    persist.assert_not_awaited()
+
+
+async def test_library_check_and_launch_profile_workflow(patched_env, fixed_profile, monkeypatch):
+    from unittest.mock import Mock
+
+    import httpx
+
+    from lionagi.session.session import Session
+    from lionagi.testing import LionAGIMockFactory
+    from lionagi_studio.app import app
+    from lionagi_studio.services import workflow_run
+    from lionhub.orchestration import runs, spawn
+    from lionhub.serve.cli.orchestrate import _orchestration as workers
+
+    svc, _ = patched_env
+    spec = _profile_definition()
+    spec["outputs"]["final"] = {"type": "string", "from_node": "end", "required": True}
+    saved = await svc.create_workflow_def({"name": "checked profile", "spec_json": spec})
+    url = f"/api/workflow-defs/{saved['id']}"
+    request = {"inputs": {"topic": "bound value"}, "expected_spec": spec}
+
+    lookup = Mock(wraps=spawn.load_agent_profile)
+    worker = AsyncMock(wraps=workers.build_worker_branch)
+    persist = AsyncMock(wraps=workflow_run._setup_run_persist)
+    monkeypatch.setattr(spawn, "load_agent_profile", lookup)
+    monkeypatch.setattr(workers, "build_worker_branch", worker)
+    monkeypatch.setattr(workflow_run, "_setup_run_persist", persist)
+
+    replies = iter(("first", '{"verdict":"approve","findings":"ready"}', "joined", "finished"))
+    models = []
+
+    def inert_model(model_spec, **settings):
+        assert model_spec == "openai/gpt-4.1-mini"
+        parsed, effort = settings["_prepared_spec"]
+        assert parsed.model == model_spec
+        assert effort == "low"
+        model = LionAGIMockFactory.create_mocked_imodel(response=next(replies))
+        models.append(model)
+        return model
+
+    model_builder = Mock(side_effect=inert_model)
+    monkeypatch.setattr(workers, "build_imodel_from_spec", model_builder)
+    original_init, original_flow = Session.__init__, Session.flow
+    constructor = Mock()
+    observed = {}
+
+    def init(session, **kwargs):
+        constructor()
+        kwargs.setdefault("default_branch", _mock_chat_branch())
+        original_init(session, **kwargs)
+
+    async def capture(session, graph, **kwargs):
+        observed.update(session=session, graph=graph)
+        return await original_flow(session, graph, **kwargs)
+
+    monkeypatch.setattr(Session, "__init__", init)
+    monkeypatch.setattr(Session, "flow", capture)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765"
+    ) as client:
+        revision_response = await client.get(url, params={"validate_shape": "true"})
+        assert revision_response.status_code == 200, revision_response.text
+        revision = revision_response.json()
+        missing = await client.post(url + "/check-run", json={"expected_spec": spec})
+        assert missing.status_code == 422, missing.text
+        assert missing.json()["detail"] == {
+            "error": "missing workflow input topic",
+            "node_id": "start",
+            "edge_id": None,
+        }
+        lookup.assert_not_called()
+
+        ready = await client.post(url + "/check-run", json=request)
+        assert ready.status_code == 200, ready.text
+        assert ready.json() == {"ready": True}
+        lookup.assert_called_once()
+        assert lookup.call_args.args[0] == "fixed-reviewer"
+        constructor.assert_not_called()
+        worker.assert_not_awaited()
+        model_builder.assert_not_called()
+        persist.assert_not_awaited()
+        assert not runs.RUNS_ROOT.exists()
+        async with state_db_mod.StateDB() as db:
+            assert await db.list_sessions() == []
+
+        launched = await client.post(url + "/run", json=request)
+        assert launched.status_code == 202, launched.text
+        result = launched.json()
+        assert result["status"] == "completed"
+        assert result["outputs"] == {
+            "judgement": {"verdict": "approve", "findings": "ready"},
+            "final": "finished",
+        }
+        assert [args.args[0] for args in lookup.call_args_list] == ["fixed-reviewer"] * 2
+        constructor.assert_called_once()
+        persist.assert_awaited_once()
+        assert worker.await_count == model_builder.call_count == len(spec["nodes"])
+        assert [model.invoke.await_count for model in models] == [1] * len(spec["nodes"])
+
+        session = observed["session"]
+        nodes = {op.metadata["reference_id"]: op for op in observed["graph"].internal_nodes}
+        assert set(nodes) == {node["id"] for node in spec["nodes"]}
+        assert len({op.branch_id for op in nodes.values()}) == len(nodes)
+        assert all(session.branches[op.branch_id].name == key for key, op in nodes.items())
+
+        session_response = await client.get("/api/sessions/" + result["run_id"])
+        assert session_response.status_code == 200, session_response.text
+        detail = session_response.json()
+        assert detail["workflow_revision_id"] == revision["revision_id"]
+        assert detail["workflow_content_hash"] == revision["content_hash"]
+        assert [(e["id"], e["source"], e["target"]) for e in detail["graph"]["edges"]] == [
+            (e["id"], e["from"], e["to"]) for e in spec["edges"]
+        ]
+
+
+@pytest.mark.parametrize(
+    ("profile_text", "reason"),
+    [
+        pytest.param(None, "could not be found", id="missing-profile"),
+        pytest.param(b"\xff", "could not be read", id="unreadable-profile"),
+        pytest.param(
+            b"---\nmodel: null\n---\nReview.",
+            "profile 'fixed-reviewer' declares no model",
+            id="absent-model",
+        ),
+        pytest.param(
+            b"---\nmodel: '  '\n---\nReview.",
+            "profile 'fixed-reviewer' declares no model",
+            id="blank-model",
+        ),
+        pytest.param(
+            b"---\nmodel: [openai/gpt-4.1-mini]\n---\nReview.",
+            "model must be a non-empty string",
+            id="sequence-model",
+        ),
+        pytest.param(
+            b"---\nmodel: {name: openai/gpt-4.1-mini}\n---\nReview.",
+            "model must be a non-empty string",
+            id="mapping-model",
+        ),
+        pytest.param(
+            b"---\nmodel: claude_code/claude-sonnet-4-6\nscratch: keep\n---\nReview.",
+            "declares scratch",
+            id="scratch-worker",
+        ),
+        pytest.param(
+            b"---\nmodel: gemini-api/gemini-3.1-pro-high\n---\nReview.",
+            "does not support effort",
+            id="unsupported-effort",
+        ),
+        pytest.param(
+            b"---\nmodel: claude_code/claude-sonnet-4-6\ntools: []\n---\nReview.",
+            "sets tools to an empty list",
+            id="malformed-profile-tools",
+        ),
+    ],
+)
+async def test_library_and_launch_refuse_the_same_profile_before_binding(
+    patched_env, fixed_profile, monkeypatch, unstarted_workflow, profile_text, reason
+):
+    from unittest.mock import Mock
+
+    import httpx
+
+    from lionagi_studio.app import app
+    from lionhub.orchestration import runs
+    from lionhub.serve.cli.orchestrate import _orchestration as workers
+
+    if profile_text is None:
+        fixed_profile.unlink()
+    else:
+        fixed_profile.write_bytes(profile_text)
+    worker = AsyncMock(side_effect=AssertionError("a refused profile reached worker binding"))
+    model_builder = Mock(side_effect=AssertionError("a refused profile reached model construction"))
+    monkeypatch.setattr(workers, "build_worker_branch", worker)
+    monkeypatch.setattr(workers, "build_imodel_from_spec", model_builder)
+
+    svc, _ = patched_env
+    spec = _profile_definition()
+    saved = await svc.create_workflow_def({"name": "refused profile", "spec_json": spec})
+    url = f"/api/workflow-defs/{saved['id']}"
+    request = {"inputs": {"topic": "bound value"}, "expected_spec": spec}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765"
+    ) as client:
+        checked = await client.post(url + "/check-run", json=request)
+        launched = await client.post(url + "/run", json=request)
+        assert checked.status_code == 422, checked.text
+        assert launched.status_code == 422, launched.text
+        detail = checked.json()["detail"]
+        assert detail == launched.json()["detail"]
+        assert detail["node_id"] == "start" and detail["edge_id"] is None
+        assert reason in detail["error"]
+
+    constructor, persist = unstarted_workflow
+    constructor.assert_not_called()
+    persist.assert_not_awaited()
+    worker.assert_not_awaited()
+    model_builder.assert_not_called()
+    assert not runs.RUNS_ROOT.exists()
+    async with state_db_mod.StateDB() as db:
+        assert await db.list_sessions() == []
+
+
+@pytest.mark.parametrize(
+    ("change", "reason", "node_id"),
+    [
+        ("revision", "The saved workflow has changed", None),
+        ("profile", "could not be found", "start"),
+    ],
+)
+async def test_library_profile_launch_rechecks_revision_and_role(
+    patched_env, fixed_profile, unstarted_workflow, change, reason, node_id
+):
+    from copy import deepcopy
+
+    import httpx
+
+    from lionagi_studio.app import app
+    from lionhub.orchestration import runs
+
+    svc, _ = patched_env
+    spec = _profile_definition()
+    saved = await svc.create_workflow_def({"name": "fresh profile check", "spec_json": spec})
+    url = f"/api/workflow-defs/{saved['id']}"
+    request = {"inputs": {"topic": "bound value"}, "expected_spec": spec}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765"
+    ) as client:
+        checked = await client.post(url + "/check-run", json=request)
+        assert checked.status_code == 200, checked.text
+        assert checked.json() == {"ready": True}
+        if change == "revision":
+            newer = deepcopy(spec)
+            newer["nodes"][0]["config"]["prompt"] = "Reconsider {topic}"
+            await svc.update_workflow_def(saved["id"], {"spec_json": newer})
+        else:
+            fixed_profile.unlink()
+
+        launched = await client.post(url + "/run", json=request)
+        assert launched.status_code == 422, launched.text
+        detail = launched.json()["detail"]
+        assert detail["node_id"] == node_id and detail["edge_id"] is None
+        assert reason in detail["error"]
+
+    constructor, persist = unstarted_workflow
+    constructor.assert_not_called()
+    persist.assert_not_awaited()
+    assert not runs.RUNS_ROOT.exists()
+    async with state_db_mod.StateDB() as db:
+        assert await db.list_sessions() == []

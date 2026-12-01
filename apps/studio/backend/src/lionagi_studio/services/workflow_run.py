@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from lionhub.state.workflow_revisions import ResolvedWorkflowRevision, canonical_workflow_json
@@ -119,6 +120,7 @@ async def _compile_revision(
     inputs: dict[str, Any] | None,
     check_only: bool = False,
     expected_spec: dict[str, Any] | None = None,
+    get_agent_session: Callable[[], Any] | None = None,
 ):
     from . import engine_defs
     from .workflow_compile import WorkflowCompileError, build_early_graph, compile_workflow_def
@@ -149,7 +151,12 @@ async def _compile_revision(
         )
 
     graph, node_ids = await compile_workflow_def(
-        spec, resolve_engine_def=resolve_engine, base_dir=base_dir, inputs=inputs
+        spec,
+        resolve_engine_def=resolve_engine,
+        base_dir=base_dir,
+        inputs=inputs,
+        get_agent_session=get_agent_session,
+        check_only=check_only,
     )
     if validate_for_launch and not graph.internal_nodes:
         raise WorkflowCompileError("The workflow has no executable nodes.")
@@ -185,12 +192,21 @@ async def run_workflow_def(
     if revision is None:
         raise WorkflowNotFoundError(f"Workflow definition {def_id!r} not found")
 
+    session = _session
+
+    def get_session():
+        nonlocal session
+        if session is None:
+            session = Session()
+        return session
+
     graph, node_ids, early_graph, spec = await _compile_revision(
         revision,
         base_dir=base_dir,
         inputs=inputs,
         check_only=_check_only,
         expected_spec=_expected_spec,
+        get_agent_session=None if _check_only else get_session,
     )
     if _check_only:
         return {"ready": True}
@@ -199,7 +215,7 @@ async def run_workflow_def(
 
     typed = spec.get("version") == 2
 
-    session = _session if _session is not None else Session()
+    session = get_session()
 
     ctx = await _setup_run_persist(
         session,
@@ -271,8 +287,11 @@ async def run_workflow_def(
             )
             if failed:
                 status = "failed"
+            # A vetoed node has a diagnostic in the raw flow results, but produced no output.
+            unavailable = failed.union(flow_result.get("skipped_operations", ()))
+            if unavailable:
                 op_results = {
-                    op_id: value for op_id, value in op_results.items() if op_id not in failed
+                    op_id: value for op_id, value in op_results.items() if op_id not in unavailable
                 }
         elif any(isinstance(value, dict) and "error" in value for value in op_results.values()):
             status = "failed"

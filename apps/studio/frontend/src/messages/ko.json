@@ -1018,6 +1018,7 @@
     "edgeConditionInputUnsupported": "입력 노드에서 나가는 엣지에는 조건을 설정할 수 없습니다. 중간 노드를 통해 분기하세요.",
     "noOutgoingEdges": "나가는 연결선이 없습니다",
     "kinds": {
+      "agent": "에이전트",
       "input": "입력",
       "chat": "채팅",
       "parse": "파싱",

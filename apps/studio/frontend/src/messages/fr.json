@@ -988,6 +988,7 @@
     "edgeConditionInputUnsupported": "Les conditions ne sont pas prises en charge sur les arcs partant d'un nœud d'entrée — passez par un nœud intermédiaire.",
     "noOutgoingEdges": "Aucun arc sortant",
     "kinds": {
+      "agent": "Agent IA",
       "input": "Entrée",
       "parse": "Analyser",
       "engine": "Moteur",

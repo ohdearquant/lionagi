@@ -1029,6 +1029,7 @@
     "edgeConditionInputUnsupported": "入力ノードから出るエッジには条件を設定できません。中間ノードを介して分岐してください。",
     "noOutgoingEdges": "出力エッジがありません",
     "kinds": {
+      "agent": "エージェント",
       "input": "入力",
       "chat": "チャット",
       "parse": "解析",

@@ -975,6 +975,7 @@
     "edgeConditionInputUnsupported": "Bedingungen werden auf Kanten von einem Input-Knoten aus nicht unterstützt – leiten Sie über einen Zwischenknoten.",
     "noOutgoingEdges": "Keine ausgehenden Kanten",
     "kinds": {
+      "agent": "KI-Agent",
       "input": "Eingabe",
       "parse": "Parsen"
     },

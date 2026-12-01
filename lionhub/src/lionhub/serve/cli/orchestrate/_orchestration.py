@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
     from lionagi.session.exchange import Exchange
     from lionhub.agent.casts.pack import Pack
+    from lionhub.orchestration.spawn import _PreparedFixedWorkflowProfile
     from lionhub.tools.communication.messenger import LionMessenger
 
 from lionagi import Branch, Session
@@ -54,6 +55,7 @@ from lionhub.orchestration.spawn import (
     AgentProfileNotFoundError,
     _is_light_codex,
     _profile_tool_settings,
+    _refuse_orchestrated_scratch,
     build_imodel_from_spec,
     list_agents,
     load_agent_profile,
@@ -468,21 +470,6 @@ def team_history_context(
             ],
         }
     }
-
-
-def _refuse_orchestrated_scratch(profile: AgentProfile | None) -> None:
-    """Refuse a profile that declares ``scratch`` as an orchestrator or worker.
-
-    Only a direct ``li agent`` run on a claude_code model makes a scratch directory (ADR-0041
-    Amendment 6); a flow, fan-out or play running such a role would leave it without the
-    directory it was declared to have.
-    """
-    if profile is not None and getattr(profile, "scratch", None) is not None:
-        raise ConfigurationError(
-            f"agent profile {profile.name!r} declares scratch, which a flow, fan-out or play "
-            "does not give its orchestrator or workers yet; only a direct `li agent` run on a "
-            "claude_code model has one. Remove scratch from the profile to use it here."
-        )
 
 
 def resolve_worker_spec(
@@ -1553,6 +1540,7 @@ async def build_worker_branch(
     spawn_assignees: list[str] | tuple[str, ...] | set[str] | None = None,
     modes: list[str] | None = None,
     recorded_profile_mcp_source: str | None = None,
+    _fixed_profile: _PreparedFixedWorkflowProfile | None = None,
 ) -> tuple[Branch, str, AgentProfile | None, bool]:
     """Resolve model/profile/system and build a worker Branch. The fourth
     return value, ``messenger_bound``, is True when this worker got the
@@ -1563,7 +1551,11 @@ async def build_worker_branch(
         worker_artifact_section,
     )
 
-    w_model, w_profile, w_cfg = _resolve_worker_model_spec(env, role, model_override)
+    if _fixed_profile is None:
+        w_model, w_profile, w_cfg = _resolve_worker_model_spec(env, role, model_override)
+    else:
+        # A saved workflow names the already resolved profile as the whole route.
+        w_model, w_profile, w_cfg = _fixed_profile.raw_model, _fixed_profile.profile, None
     live_profile_disables_mcp = (
         not env.bare and getattr(w_profile, "mcp", None) == _profile_mcp.MCP_NONE
     )
@@ -1615,11 +1607,24 @@ async def build_worker_branch(
         if worker_account_name is not None or worker_codex_home is not None:
             from lionhub.agent.subscription_accounts import resolve_leg_account
 
+            parsed = (
+                _fixed_profile.selection[0]
+                if _fixed_profile is not None
+                else parse_model_spec(w_model)
+            )
             worker_account = resolve_leg_account(
-                parse_model_spec(w_model).model.partition("/")[0],
+                parsed.model.partition("/")[0],
                 account=worker_account_name,
                 codex_home=worker_codex_home,
             )
+    if _fixed_profile is not None:
+        tool_settings = {
+            name: list(values) for name, values in _fixed_profile.tool_settings.items()
+        }
+        prepared_model = {"_prepared_spec": _fixed_profile.selection}
+    else:
+        tool_settings = None if env.bare else _profile_tool_settings(w_profile)
+        prepared_model = {}
     w_imodel = build_imodel_from_spec(
         w_model,
         yolo=w_yolo,
@@ -1638,12 +1643,13 @@ async def build_worker_branch(
         ),
         # Isolated below, so no effort is derived from the user config either.
         ignore_user_config=True,
-        tool_settings=None if env.bare else _profile_tool_settings(w_profile),
+        tool_settings=tool_settings,
         env=worker_account.env if worker_account is not None else None,
         secret_fill_skip=worker_account.secret_fill_skip if worker_account is not None else None,
         # A codex worker refuses at launch when a hook declared for it will not run
         # (ADR-0048 Amendment 2); a bare worker has no role to ask for that.
         require_hooks=bool(not env.bare and getattr(w_profile, "require_hooks", False)),
+        **prepared_model,
     )
     if not env.bare:
         refuse_require_hooks(role, w_profile, w_imodel)

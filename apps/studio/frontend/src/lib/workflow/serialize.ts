@@ -9,7 +9,7 @@ import type {
   WorkflowOutput,
 } from "@/lib/api";
 
-const NODE_KINDS: readonly WorkflowNodeKind[] = ["input", "chat", "parse", "fanout", "engine"];
+const V1_NODE_KINDS: readonly WorkflowNodeKind[] = ["input", "chat", "parse", "fanout", "engine"];
 
 export interface ParseResult {
   spec: WorkflowSpec | null;
@@ -70,6 +70,7 @@ export function coerceSpec(data: unknown): ParseResult {
     if (!known.has(key)) errors.push(`unknown top-level key "${key}"`);
   }
 
+  const nodeKinds = doc.version === 2 ? [...V1_NODE_KINDS, "agent", "gate"] : V1_NODE_KINDS;
   const nodesRaw = Array.isArray(doc.nodes) ? doc.nodes : null;
   if (!nodesRaw) errors.push('"nodes" must be a list');
 
@@ -87,8 +88,8 @@ export function coerceSpec(data: unknown): ParseResult {
     seenNodeIds.add(id);
 
     const kind = typeof n.kind === "string" ? n.kind : "";
-    if (!NODE_KINDS.includes(kind as WorkflowNodeKind)) {
-      errors.push(`node "${id || i}": kind must be one of ${NODE_KINDS.join(", ")}`);
+    if (!nodeKinds.includes(kind as WorkflowNodeKind)) {
+      errors.push(`node "${id || i}": kind must be one of ${nodeKinds.join(", ")}`);
     }
     const pos = asRecord(n.pos);
     const x = typeof pos?.x === "number" ? pos.x : 0;
@@ -97,7 +98,7 @@ export function coerceSpec(data: unknown): ParseResult {
 
     nodes.push({
       id: id || `n${i + 1}`,
-      kind: (NODE_KINDS.includes(kind as WorkflowNodeKind) ? kind : "chat") as WorkflowNodeKind,
+      kind: (nodeKinds.includes(kind as WorkflowNodeKind) ? kind : "chat") as WorkflowNodeKind,
       label: typeof n.label === "string" ? n.label : id || `n${i + 1}`,
       pos: { x, y },
       ...(config ? { config } : {}),

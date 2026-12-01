@@ -986,6 +986,7 @@
     "edgeConditionInputUnsupported": "Condições não são suportadas em arestas que partem de um nó de entrada — direcione por um nó intermediário.",
     "noOutgoingEdges": "Nenhuma aresta de saída",
     "kinds": {
+      "agent": "Agente",
       "input": "Entrada"
     },
     "yamlApply": "Aplicar",
