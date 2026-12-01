@@ -14,7 +14,14 @@ import re
 import shutil
 import signal
 import socket
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Mapping,
+    MutableMapping,
+)
 from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -2161,16 +2168,22 @@ def validate_message_prompt(data: dict) -> dict:
     if not isinstance(data, Mapping):
         # Pydantic reports input that is not a mapping as a model_type error.
         return data
+    if not isinstance(data, MutableMapping):
+        # A read-only mapping cannot take the derived fields, so they go on a copy.
+        # Redaction above has already refused one that carries env or on_spawn.
+        data = dict(data)
     from lionagi import ln
 
     if data.get("prompt"):
         return data
 
-    if not (msg := data.get("messages")):
+    # An empty one-shot iterable is truthy until it is read, so emptiness is
+    # checked again on the entries.
+    if not (msg := data.get("messages")) or not (entries := message_entries(msg)):
         raise ValueError("messages or prompt required")
 
     prompts = []
-    for message in message_entries(msg):
+    for message in entries:
         if message["role"] != "system":
             content = message["content"]
             if isinstance(content, dict | list):
