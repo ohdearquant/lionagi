@@ -21,9 +21,9 @@ from lionagi.protocols.graph.edge import Edge, EdgeCondition
 from lionagi.protocols.graph.graph import Graph
 
 from .engine_defs import (
+    _resolve_engine_export_dir,
     _validate_budget,
-    _validate_kind_options,
-    _validate_options,
+    _validate_preset_options,
     is_registered_engine_kind,
 )
 
@@ -364,7 +364,8 @@ async def compile_workflow_def(
                 raise WorkflowCompileError(
                     f"unknown engine_def_id {engine_def_id!r}", node_id=node_id
                 )
-            if not is_registered_engine_kind(defn.get("kind")):
+            engine_kind = defn.get("kind")
+            if not is_registered_engine_kind(engine_kind):
                 raise WorkflowCompileError("Engine preset kind is not registered", node_id=node_id)
             # Node-level config overrides never went through engine_defs' creation-time
             # checks; re-validate so a saved workflow can't smuggle a hostile test_cmd.
@@ -377,7 +378,12 @@ async def compile_workflow_def(
                     f"{type(node_options).__name__}",
                     node_id=node_id,
                 )
-            engine_options = {**(defn.get("options") or {}), **(node_options or {})}
+            stored_options = defn.get("options")
+            if stored_options is not None and not isinstance(stored_options, dict):
+                raise WorkflowCompileError(
+                    "Engine preset options must be an object", node_id=node_id
+                )
+            engine_options = {**(stored_options or {}), **(node_options or {})}
 
             # None override falls back to the def's value rather than
             # discarding the (stricter) stored budget.
@@ -387,8 +393,7 @@ async def compile_workflow_def(
             engine_max_agents = defn.get("max_agents") if node_agents is None else node_agents
 
             try:
-                _validate_options(engine_options)
-                _validate_kind_options(defn.get("kind"), engine_options)
+                _validate_preset_options(engine_kind, engine_options)
                 _validate_budget("max_depth", engine_max_depth)
                 _validate_budget("max_agents", engine_max_agents)
             except ValueError as exc:
@@ -400,10 +405,10 @@ async def compile_workflow_def(
             node_cwd = config.get("cwd")
             if node_cwd is not None:
                 resolved_cwd = _resolve_node_cwd(node_id, node_cwd, base_dir)
-                if defn.get("kind") != "coding":
+                if engine_kind != "coding":
                     raise WorkflowCompileError(
                         f"node {node_id!r} sets config.cwd but its engine "
-                        f"kind is {defn.get('kind')!r}; cwd is only "
+                        f"kind is {engine_kind!r}; cwd is only "
                         "supported on 'coding' engine nodes in v1.1",
                         node_id=node_id,
                     )
@@ -412,7 +417,7 @@ async def compile_workflow_def(
             op_id = builder.add_operation(
                 "engine",
                 node_id=node_id,
-                engine_kind=defn.get("kind"),
+                engine_kind=engine_kind,
                 engine_model=config.get("model") or defn.get("model"),
                 engine_max_depth=engine_max_depth,
                 engine_max_agents=engine_max_agents,
@@ -575,7 +580,7 @@ def make_engine_operation(
         if engine_kind == "coding":
             run_kwargs["test_cmd"] = options.get("test_cmd")
         if engine_kind in ("coding", "hypothesis") and options.get("export_dir"):
-            run_kwargs["export_dir"] = options["export_dir"]
+            run_kwargs["export_dir"] = _resolve_engine_export_dir(options["export_dir"])
         if engine_kind == "coding" and engine_workspace:
             run_kwargs["workspace"] = engine_workspace
 

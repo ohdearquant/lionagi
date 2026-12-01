@@ -566,6 +566,7 @@ _REGISTERED: tuple[Verb, ...] = (
         ),
         executor="roster",
         own_schema=_PROFILE_SHOW_SCHEMA,
+        cli_path="profile show",
     ),
     Verb(
         name="account.list",
@@ -833,6 +834,13 @@ _REGISTERED: tuple[Verb, ...] = (
         summary="Store and write-ahead-log size, per-table row counts, session status spread.",
         executor="machine",
         cli_path="state stats",
+        admits=(),
+    ),
+    Verb(
+        name="state.version",
+        summary="The store's recorded schema version beside the one this build writes.",
+        executor="machine",
+        cli_path="state version",
         admits=(),
     ),
     Verb(

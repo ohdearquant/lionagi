@@ -1470,20 +1470,9 @@ compat even though the underlying binary is `agy`.
   `model` (a concrete agy display name) wins over `effort` by default. `reapply_effort=True`
   exists specifically to let a new `effort` replace the suffix baked into a *persisted* prior
   resolution (e.g. `li agent -r ... --effort ...`), while a `model` the caller explicitly typed
-  in the current turn still wins regardless. A free-form name that is neither a listed alias nor
-  an exact display name, and contains `pro`, `flash`, `gemini` or a Gemini 4 family word, picks
-  its family in this order: Pro (3.1 Pro); a dotted version it spells out, with a one- or
-  two-digit major and any number of dotted parts (3.8 or 3.6 Flash, any other 3.5 Flash; a date
-  such as `2026.10` or a three-digit number is not a version); exactly one Gemini 4 family word
-  (that family); a major version 4 that is not part of a longer number and is followed by neither
-  a letter nor a numeral of any script, nor by a dot and one of those, with no other word than
-  a tier or one of `gemini`, `google`, `v`, `preview`, `latest`, `exp`, `experimental`
-  (4 Argon); otherwise 3.5 Flash. A name with two
-  family words, or a major version 4 beside another word (`gemini-4-flash`, `gemini-4-xenon`),
-  could name a family the table does not list, so it passes through unchanged for agy to accept
-  or reject rather than being served as Argon. Its tier comes from a `low` / `high` / `xhigh` /
-  `max` word in the name (`xhigh` / `max` are XHigh on Neon and Hydrogen), else Medium (Low for
-  Pro). Any other name passes through unchanged for agy to reject. `li agent` records the
+  in the current turn still wins regardless. Known aliases also accept release qualifiers such as `preview` and
+  supported tier words. A new version, unknown family, custom model or unfamiliar display name
+  passes verbatim to agy, even when its name contains `pro`, `flash` or an effort suffix. `li agent` records the
   resolved name in run.json as `resolved_model`, beside `model`.
 - **No per-tool stdout events.** `stream_gemini_cli`'s `on_tool_use`/`on_tool_result`
   callbacks are accepted for interface parity with other CLI providers but never fire in this
@@ -1673,6 +1662,16 @@ Low/Medium/High suffix baked into the resolved `--model` name, plus XHigh on the
 and Hydrogen families, and Gemini 3.1 Pro has no Medium tier, so lionagi's 8-level
 `none|minimal|low|medium|high|xhigh|max|ultra` vocabulary collapses onto this scale via
 `_GEMINI_EFFORT_CLAMP`, with `xhigh`, `max` and `ultra` taking XHigh where it exists.
+
+An agy invalid-model refusal records `run.failed.provider_invalid_model`. A failed sign-in
+records `run.failed.provider_auth`. An exhausted individual quota records
+`run.failed.provider_quota_exhausted`. Each is terminal for the current request. If agy gives
+a reset duration, the run manifest and MCP failure cause include `retry_after_seconds`.
+Other rate limits and temporary capacity failures retain their retry classification.
+
+`li agent` prints the classified provider's first diagnostic line and run reason code once.
+Use `li agent --debug` to include the traceback. A turn that delivered partial text keeps its
+partial-output exit code.
 
 ### `rate_limited_processor.py`
 

@@ -13,6 +13,7 @@ import pytest
 # Imported at module level; the import triggers no registration by itself
 # (Node.__pydantic_init_subclass__ fires only for *subclasses* of Node).
 from lionagi.protocols.graph.node import Node
+from tests._environment_fixtures import _registry_snapshot as _registry_snapshot
 
 
 class _RegistryTestNode(Node):
@@ -101,24 +102,6 @@ def _purge_module_test_classes():
         ]
         for k in stale:
             del LION_CLASS_REGISTRY[k]
-
-
-@pytest.fixture(autouse=True)
-def _registry_snapshot():
-    """Snapshot the registry before each test; restore on teardown.
-
-    Uses an explicit try/finally so that restoration is guaranteed even if
-    the test body raises.  This prevents registry pollution across tests on
-    the same xdist worker.
-    """
-    from lionagi._class_registry import LION_CLASS_REGISTRY
-
-    registry_snapshot = LION_CLASS_REGISTRY.copy()
-    try:
-        yield
-    finally:
-        LION_CLASS_REGISTRY.clear()
-        LION_CLASS_REGISTRY.update(registry_snapshot)
 
 
 # 1. LION_CLASS_REGISTRY population via Node.__pydantic_init_subclass__

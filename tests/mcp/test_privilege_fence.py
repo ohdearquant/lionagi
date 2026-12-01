@@ -51,6 +51,7 @@ REVIEWED_PATHS = frozenset(
     {
         "agent",
         "doctor",
+        "profile show",
         "handshake",
         "orchestrate fanout",
         "orchestrate flow",
@@ -85,6 +86,9 @@ REVIEWED_PATHS = frozenset(
         "schedule validate",
         "state ls",
         "state stats",
+        # Read-only: reads the recorded schema version over a read-only
+        # connection, and never creates, migrates or repairs the store.
+        "state version",
         # Read-only open; unsupported backends refused: no writes, creation, or migration.
         "state terminal-consumer list",
         "stats runs",
@@ -138,6 +142,12 @@ def test_the_reachable_command_paths_are_the_reviewed_ones():
     reachable = {verb.cli_path for verb in verbs.VERBS.values() if verb.cli_path is not None}
     assert reachable - REVIEWED_PATHS == set(), "a command path became reachable unreviewed"
     assert REVIEWED_PATHS - reachable == set(), "a reviewed path is gone; update the list"
+
+
+def test_profile_show_mcp_reads_only_local_profile_data():
+    schema = dispatch.verb_schema(verbs.VERBS["profile.show"])
+    assert set(schema["properties"]) == {"name", "cwd"}
+    assert verbs.VERBS["profile.show"].executor == "roster"
 
 
 def test_no_catalog_entry_names_a_fenced_operation():

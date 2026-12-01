@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Durable discharge lifecycle for Studio's needs-attention queue.
 
-The attention queue itself stays client-derived (boardReducer.buildAttentionItems):
-this module only persists what an operator decided about seeing one derived
-item — acknowledged / resolved / expected / snoozed — keyed by the item id the
-reducer already builds (``run:<id>`` | ``inv:<id>`` | ``sched:<id>``). It never
+The read projection joins the decisions stored by this module to its items.
+An operator can acknowledge, resolve, expect or snooze an item by its stable
+identifier. This module never
 writes to a run, invocation, or schedule's own status; that stays the honest
 record of what actually happened. Every write also appends to an append-only
 history ledger so a discharged item can explain who discharged it, when, and
@@ -16,6 +15,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from functools import partial as _partial
 from typing import Any, Literal
 
 from fastapi import HTTPException, Request
@@ -23,49 +23,14 @@ from pydantic import BaseModel, Field, field_validator
 
 from lionhub.orchestration.state_store import open_db as _open_db
 from lionhub.orchestration.state_store import require_file_store, store_exists, store_path
+from lionhub.state._service_schema import _service_ddl
 from lionhub.state.db import StateDB
 
 from ..registry import studio_route
 
 _VALID_STATES = frozenset({"acknowledged", "resolved", "expected", "snoozed"})
 
-# Mirrors attention_dispositions / attention_disposition_history in
-# schema_meta.py -- a defensive fallback so a direct caller of this module
-# (outside the studio app's lifespan, which applies the full StateDB schema
-# on startup) never hits "no such table".
-_ENSURE_TABLES_SQL = """
-CREATE TABLE IF NOT EXISTS attention_dispositions (
-  item_id        TEXT    PRIMARY KEY,
-  state          TEXT    NOT NULL
-                 CHECK(state IN ('acknowledged', 'resolved', 'expected', 'snoozed')),
-  note           TEXT,
-  created_at     REAL    NOT NULL,
-  updated_at     REAL    NOT NULL,
-  expires_at     REAL,
-  actor          TEXT    NOT NULL,
-  source_status  TEXT    NOT NULL,
-  revision       INTEGER NOT NULL DEFAULT 1
-);
-CREATE TABLE IF NOT EXISTS attention_disposition_revisions (
-  item_id        TEXT    PRIMARY KEY,
-  revision       INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS attention_disposition_history (
-  id             TEXT    PRIMARY KEY,
-  item_id        TEXT    NOT NULL,
-  sequence       INTEGER NOT NULL,
-  prior_state    TEXT,
-  new_state      TEXT    NOT NULL,
-  note           TEXT,
-  actor          TEXT    NOT NULL,
-  source_status  TEXT,
-  created_at     REAL    NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_attention_disposition_history_item
-  ON attention_disposition_history(item_id, created_at);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_attention_disposition_history_sequence
-  ON attention_disposition_history(sequence);
-"""
+_ENSURE_TABLES_SQL = _service_ddl("attention_dispositions")
 
 
 async def _ensure_tables(db: Any) -> None:
@@ -294,7 +259,9 @@ async def delete_disposition(item_id: str, *, actor: str = "operator") -> dict[s
     return {"item_id": item_id, "deleted": True}
 
 
-async def list_dispositions() -> dict[str, dict[str, Any]]:
+async def list_dispositions(
+    *, now: float | None = None, limit: int | None = None
+) -> dict[str, dict[str, Any]]:
     """Current, non-lapsed dispositions keyed by item_id -- a 'snoozed' or
     'expected' row past its expires_at lapses back to open here (no state
     mutation needed: the row simply stops being returned)."""
@@ -302,15 +269,18 @@ async def list_dispositions() -> dict[str, dict[str, Any]]:
     if not store_exists():
         return {}
 
-    now = time.time()
+    query = (
+        "SELECT item_id, state, note, created_at, updated_at, expires_at, actor, source_status, revision "
+        "FROM attention_dispositions "
+        "WHERE expires_at IS NULL OR expires_at > ?"
+    )
+    params = (time.time() if now is None else now,)
+    if limit is not None:
+        query += " ORDER BY item_id LIMIT ?"
+        params += (limit,)
     async with _open_db(store_path()) as db:
         await _ensure_tables(db)
-        cur = await db.execute(
-            "SELECT item_id, state, note, created_at, updated_at, expires_at, actor, source_status, revision "
-            "FROM attention_dispositions "
-            "WHERE expires_at IS NULL OR expires_at > ?",
-            (now,),
-        )
+        cur = await db.execute(query, params)
         rows = await cur.fetchall()
     return {row["item_id"]: _row_to_dict(row) for row in rows}
 
@@ -368,12 +338,10 @@ class _DispositionBody(BaseModel):
         return v
 
 
-@studio_route(
-    "/attention/dispositions/",
-    method="GET",
-    area="attention",
-    name="list_attention_dispositions",
-)
+_get = _partial(studio_route, method="GET", area="attention")
+
+
+@_get("/attention/dispositions/", name="list_attention_dispositions")
 async def list_attention_dispositions_route() -> dict[str, Any]:
     return {"dispositions": await list_dispositions()}
 
@@ -408,11 +376,6 @@ async def delete_attention_disposition_route(item_id: str, request: Request) -> 
     return await delete_disposition(item_id, actor=actor)
 
 
-@studio_route(
-    "/attention/dispositions/{item_id}/history",
-    method="GET",
-    area="attention",
-    name="get_attention_disposition_history",
-)
+@_get("/attention/dispositions/{item_id}/history", name="get_attention_disposition_history")
 async def get_attention_disposition_history_route(item_id: str) -> dict[str, Any]:
     return {"item_id": item_id, "history": await disposition_history(item_id)}

@@ -24,20 +24,9 @@ from lionagi.service.connections.registry import (
     ProviderNotFoundError,
     _import_provider_module,
 )
-
-
-@pytest.fixture(autouse=True)
-def _isolate_endpoint_registry():
-    """Snapshot/restore registry state so test-only registrations never leak
-    into other test files (mirrors the fixture in test_plugin_provider_consumer.py)."""
-    EndpointRegistry._ensure_loaded()
-    saved_entries = list(EndpointRegistry._entries)
-    saved_loaded = EndpointRegistry._loaded
-    saved_alias_owners = dict(EndpointRegistry._alias_owners)
-    yield
-    EndpointRegistry._entries = saved_entries
-    EndpointRegistry._loaded = saved_loaded
-    EndpointRegistry._alias_owners = saved_alias_owners
+from tests.service.connections._registry_fixtures import (
+    _isolate_endpoint_registry as _isolate_endpoint_registry,
+)
 
 
 class TestProviderAliasCanonicalization:
@@ -252,11 +241,11 @@ class TestConcurrentRegistrationAndRemoval:
         """A plugin entry whose canonical provider collides with a built-in
         (openai) is dropped by ``_reject_builtin_collisions``; its otherwise
         unique alias must not stay claimed in ``_alias_owners`` afterward.
-        ``register`` refuses a name the bundled catalog declares, so the entry
-        is registered while the catalog cannot be read."""
+        ``register`` refuses a name the bundled catalog declares, so the test catalog
+        deliberately declares none of these names."""
 
         with monkeypatch.context() as patch:
-            _install_catalog(patch, _missing_hub())
+            _install_catalog(patch, SimpleNamespace(fragment=lambda name: None))
 
             @EndpointRegistry.register(
                 provider="openai",
@@ -296,14 +285,14 @@ class TestConcurrentRegistrationAndRemoval:
         generated module supplies. The entry carries the activation's
         provenance but a different ``__module__``, and the built-in must
         still win. ``register`` refuses a name the bundled catalog declares,
-        so the entry is registered while the catalog cannot be read."""
+        so the test catalog declares none of these names."""
 
         class _HelperSuppliedEndpoint(Endpoint):
             pass
 
         _HelperSuppliedEndpoint.__module__ = "helper_plugin._generated_endpoints"
         with monkeypatch.context() as patch:
-            _install_catalog(patch, _missing_hub())
+            _install_catalog(patch, SimpleNamespace(fragment=lambda name: None))
             EndpointRegistry.register(
                 provider="openai",
                 endpoint="chat",

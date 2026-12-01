@@ -27,16 +27,12 @@ import pytest
 from lionagi._errors import ConfigurationError
 from lionhub.providers.openai import _codex_project_layers
 from lionhub.providers.openai.codex import CodexCodeRequest
+from tests import _provider_cli_fixtures
+
+codex_home = _provider_cli_fixtures.hyphenated_codex_home
+
 
 GRANT = ["-c", "sandbox_workspace_write.network_access=true"]
-
-
-@pytest.fixture
-def codex_home(tmp_path, monkeypatch):
-    home = tmp_path / "codex-home"
-    home.mkdir()
-    monkeypatch.setenv("CODEX_HOME", str(home))
-    return home
 
 
 def _has_pair(args: list[str], pair: list[str]) -> bool:

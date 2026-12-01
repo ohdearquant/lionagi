@@ -23,12 +23,15 @@ from functools import partial
 from pathlib import Path
 from threading import Thread
 from typing import Any
+from typing import NotRequired as _NotRequired
+from typing import TypedDict as _TypedDict
 from urllib.parse import unquote
 
 from lionagi._errors import (
     CLIInputRefusedError,
     ConfigurationError,
     ContainmentRefusedError,
+    _EmptyMcpArgvError,
     _ExclusiveMcpSelectionError,
 )
 from lionagi._provider_errors import ProviderTeardownError, _WorkerSpawnAdmissionError
@@ -43,6 +46,7 @@ from lionagi.ln._proc import (
     _PROCESS_GROUP_MARKER,
     SignalGate,
     _group_has_members,
+    _pop_state_store_settings,
     aterminate_process_group,
     capture_group_witnesses,
     observe_process_group_leader,
@@ -1475,6 +1479,7 @@ async def ndjson_from_cli(
     secret_values: Iterable[str] = (),
     on_clean_exit: Callable[[str, str | None], None] | None = None,
     _prepare_argv: Callable[[dict[str, str]], list[str]] | None = None,
+    _stdout_chunk: Callable[[bytes], None] | None = None,
 ) -> AsyncIterator[dict]:
     """Yield dicts from an NDJSON-emitting CLI subprocess; tail_repair handles
     malformed final chunks. ``stdin_data`` overrides ``stdin`` and is written
@@ -1498,7 +1503,8 @@ async def ndjson_from_cli(
     exited with status 0 and its output is read, with the child's stderr, credentials removed as
     for any message here, and a note saying why that stderr may be incomplete (``None`` when it was
     read to its end); waiting for the stderr reader takes at most two seconds. See
-    docs/internals/providers.md#cli-subprocess-lifecycle.
+    docs/internals/providers.md#cli-subprocess-lifecycle. An internal plain-text consumer can
+    accept stdout chunks directly and requires EOF, including after the child exits.
     """
     # An agent lionagi started cannot start another through lionagi, by its shell or by an
     # MCP server it was given; refused here, before any slot is waited for.
@@ -1534,7 +1540,8 @@ async def ndjson_from_cli(
     # One mapping for both the child and the redactor: with env=None the child
     # reads os.environ at exec, later than any snapshot taken here.
     spawn_env, spawn_marker = prepare_process_group_env(child_env)
-    withheld = _withhold_studio_credentials(spawn_env)
+    withheld = _pop_state_store_settings(spawn_env)
+    withheld.update(_withhold_studio_credentials(spawn_env))
     # A child keeps its own provider's login and no other credential the launcher holds: the
     # commands it runs inherit what it holds. A name the secret lookup declares reaches the child
     # only when it is one of those login names, whatever it is called and whether it was filled
@@ -1611,6 +1618,7 @@ async def ndjson_from_cli(
                         ConfigurationError,
                         ContainmentRefusedError,
                         _ExclusiveMcpSelectionError,
+                        _EmptyMcpArgvError,
                         TypeError,
                         ValueError,
                     )
@@ -1916,6 +1924,8 @@ async def ndjson_from_cli(
             try:
                 return await asyncio.wait_for(read_task, _POST_EXIT_DRAIN_GRACE)
             except TimeoutError:
+                if _stdout_chunk is not None:
+                    raise RuntimeError("CLI stdout did not reach EOF") from None
                 log.warning(
                     "CLI child (pid %s) exited but stdout stayed open — orphaned "
                     "descendants hold the pipe; ending the stream after %.0fs grace",
@@ -1937,6 +1947,11 @@ async def ndjson_from_cli(
             chunk = await _read_next()
             if not chunk:
                 break
+
+            if _stdout_chunk is not None:
+                produced_output = True
+                _stdout_chunk(chunk)
+                continue
 
             buffer += decoder.decode(chunk)
 
@@ -2118,6 +2133,9 @@ def resolve_cli_workspace(repo: Path | None, workspace: str | None) -> Path:
 def validate_message_prompt(data: dict) -> dict:
     """Derive prompt/system_prompt from messages when prompt is unset (shared by Gemini, Pi, Codex request models)."""
     redact_runtime_fields_in_place(data)
+    if not isinstance(data, Mapping):
+        # Pydantic reports input that is not a mapping as a model_type error.
+        return data
     from lionagi import ln
 
     if data.get("prompt"):
@@ -2150,8 +2168,12 @@ def build_declarative_cli_args(model_instance: Any) -> list[str]:
         val = getattr(model_instance, field_name)
         if val is None:
             continue
-        if isinstance(val, list) and not val:
-            continue
+        if isinstance(val, list):
+            separator = extra.get("cli_list_separator")
+            if separator is not None:
+                val = separator.join(val)
+            elif not val:
+                continue
         if val is False and extra.get("cli_kind") != "bool_pair":
             continue
         flagged.append((extra["cli_order"], extra, val))
@@ -2228,6 +2250,27 @@ def make_cli_flag(
     if neg_flag:
         d["cli_neg_flag"] = neg_flag
     return d
+
+
+class _CliFieldOptions(_TypedDict):
+    json_schema_extra: dict[str, Any]
+    description: _NotRequired[str]
+
+
+def _cli_field_options(
+    flag: str,
+    order: int,
+    kind: str = "value",
+    *,
+    description: str | None = None,
+    neg_flag: str | None = None,
+) -> _CliFieldOptions:
+    options: _CliFieldOptions = {
+        "json_schema_extra": make_cli_flag(flag, order, kind, neg_flag=neg_flag)
+    }
+    if description is not None:
+        options["description"] = description
+    return options
 
 
 def declarative_cli_flags(model: type) -> frozenset[str]:

@@ -6,8 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import socket
-import subprocess
 import threading
 import uuid
 
@@ -17,6 +15,7 @@ from lionhub.state.db import StateDB
 from lionhub.state.lifecycle import reconciler as reconciliation
 from lionhub.state.lifecycle.deliveries import is_acknowledged, register_consumer, retire_consumer
 from lionhub.state.lifecycle.reconciler import DeliveryOutcome, PreparedDelivery, TerminalReconciler
+from tests._offline_effects import forbid_external_effects
 
 
 def _forbid(*_args, **_kwargs):
@@ -25,15 +24,7 @@ def _forbid(*_args, **_kwargs):
 
 @pytest.fixture(autouse=True)
 def no_external_effects(monkeypatch):
-    for name in ("Popen", "run", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, _forbid)
-    for name in ("create_subprocess_exec", "create_subprocess_shell"):
-        monkeypatch.setattr(asyncio, name, _forbid)
-    for name in ("kill", "killpg", "system"):
-        monkeypatch.setattr(os, name, _forbid, raising=False)
-    for name in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, name, _forbid)
-    monkeypatch.setattr(socket, "create_connection", _forbid)
+    forbid_external_effects(monkeypatch, _forbid)
 
 
 async def _seed(db):
@@ -85,7 +76,11 @@ async def test_exact_attempt_never_registers_or_drains_another_event(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_exact_and_replay_share_admission_before_async_effect(tmp_path):
+@pytest.mark.parametrize(
+    ("leader", "contender"),
+    [("attempt_exact", "attempt_replay"), ("attempt_replay", "attempt_exact")],
+)
+async def test_exact_and_replay_share_admission_before_async_effect(tmp_path, leader, contender):
     entered, release = asyncio.Event(), asyncio.Event()
     calls = []
 
@@ -99,20 +94,23 @@ async def test_exact_and_replay_share_admission_before_async_effect(tmp_path):
         return PreparedDelivery(deliver)
 
     async with StateDB(tmp_path / "state.db") as db:
-        event_id = await _seed(db)
+        event_id, other = await _seed(db), await _seed(db)
         await register_consumer(db, "shared", start="all")
-        immediate = TerminalReconciler("shared", prepare, batch_size=1)
-        replay = TerminalReconciler("shared", prepare, batch_size=1)
-        task = asyncio.create_task(immediate.attempt_exact(db, event_id))
+        first = getattr(TerminalReconciler("shared", prepare, batch_size=1), leader)
+        second = getattr(TerminalReconciler("shared", prepare, batch_size=2), contender)
+        task = asyncio.create_task(first(db, event_id))
         try:
             await asyncio.wait_for(entered.wait(), 1)
-            result = await replay.attempt_replay(db, event_id)
-            assert result.status == "busy" and calls == [event_id]
+            result = await second(db, event_id)
+            assert result == reconciliation.AttemptResult("busy")
+            assert await second(db, other) == reconciliation.AttemptResult("busy")
+            assert calls == [event_id]
             release.set()
             assert (await task).status == "acknowledged"
             assert await is_acknowledged(db, event_id, "shared")
-            assert (await replay.attempt_replay(db, event_id)).status == "not_owed"
-            assert calls == [event_id]
+            assert (await second(db, event_id)).status == "not_owed"
+            assert (await second(db, other)).status == "acknowledged"
+            assert calls == [event_id, other]
         finally:
             release.set()
             await asyncio.gather(task, return_exceptions=True)
@@ -166,23 +164,27 @@ async def test_cancel_during_ack_keeps_admission_until_transaction_finishes(tmp_
 
 
 @pytest.mark.asyncio
-async def test_ack_response_error_is_resolved_from_ledger(tmp_path, monkeypatch):
+@pytest.mark.parametrize("committed", [True, False])
+async def test_ack_response_error_is_resolved_from_ledger(tmp_path, monkeypatch, committed):
     original_ack = reconciliation.ack_delivery
 
-    async def committed_then_error(db, transition_id, consumer):
-        await original_ack(db, transition_id, consumer)
+    async def ambiguous_ack(db, transition_id, consumer):
+        if committed:
+            await original_ack(db, transition_id, consumer)
         raise RuntimeError("ambiguous response")
 
     async def prepare(_row, _db):
         return DeliveryOutcome.SUCCESS
 
-    monkeypatch.setattr(reconciliation, "ack_delivery", committed_then_error)
+    monkeypatch.setattr(reconciliation, "ack_delivery", ambiguous_ack)
     async with StateDB(tmp_path / "state.db") as db:
         event_id = await _seed(db)
         await register_consumer(db, "ambiguous", start="all")
         result = await TerminalReconciler("ambiguous", prepare).attempt_exact(db, event_id)
-        assert result.status == "acknowledged"
-        assert await is_acknowledged(db, event_id, "ambiguous")
+        assert result == reconciliation.AttemptResult(
+            "acknowledged" if committed else "failed", DeliveryOutcome.SUCCESS, True
+        )
+        assert await is_acknowledged(db, event_id, "ambiguous") is committed
 
 
 @pytest.mark.asyncio
@@ -658,8 +660,8 @@ async def test_late_async_shared_memory_keeper_survives_closed_handle(
         async def wait_for(self, awaitable, timeout):
             nonlocal expired
             if (
-                getattr(awaitable, "__qualname__", "")
-                != "TerminalReconciler._attempt_one.<locals>.perform"
+                getattr(awaitable, "cr_code", None)
+                is not TerminalReconciler._perform_attempt.__code__
             ):
                 return await asyncio.wait_for(awaitable, timeout)
             attempt = asyncio.create_task(awaitable)

@@ -81,6 +81,7 @@ DAEMON_ROUTE_MODULES: tuple[RouteModule, ...] = (
     RouteModule(19, "lionhub.serve.daemon.services.sessions"),
     RouteModule(25, "lionhub.serve.daemon.services.admin"),
     RouteModule(26, "lionhub.serve.daemon.services.schedules"),
+    RouteModule(29, "lionhub.serve.daemon.services.dispatch"),
 )
 
 

@@ -26,6 +26,13 @@ pub enum PolicyDecision {
     Indeterminate,
 }
 
+wire_enum! {
+    PolicyDecision, ParsePolicyDecisionError, "policy decision", "Get the name of this decision.", [trim];
+    Permit => "permit",
+    Deny => "deny",
+    Indeterminate => "indeterminate",
+}
+
 impl PolicyDecision {
     /// Deny-absorbing composition
     ///
@@ -116,66 +123,6 @@ impl PolicyDecision {
     #[inline]
     pub const fn is_deny(self) -> bool {
         matches!(self, PolicyDecision::Deny)
-    }
-
-    /// Get the name of this decision.
-    #[inline]
-    pub const fn name(self) -> &'static str {
-        match self {
-            PolicyDecision::Permit => "permit",
-            PolicyDecision::Deny => "deny",
-            PolicyDecision::Indeterminate => "indeterminate",
-        }
-    }
-}
-
-impl std::fmt::Display for PolicyDecision {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-#[cfg(feature = "serde")]
-impl serde::Serialize for PolicyDecision {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.name())
-    }
-}
-
-/// Error parsing a PolicyDecision from string.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsePolicyDecisionError {
-    input: String,
-}
-
-impl std::fmt::Display for ParsePolicyDecisionError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "invalid policy decision: '{}'", self.input)
-    }
-}
-
-impl std::error::Error for ParsePolicyDecisionError {}
-
-impl std::str::FromStr for PolicyDecision {
-    type Err = ParsePolicyDecisionError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim().to_lowercase().as_str() {
-            "permit" => Ok(PolicyDecision::Permit),
-            "deny" => Ok(PolicyDecision::Deny),
-            "indeterminate" => Ok(PolicyDecision::Indeterminate),
-            _ => Err(ParsePolicyDecisionError {
-                input: s.to_string(),
-            }),
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for PolicyDecision {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        s.parse().map_err(serde::de::Error::custom)
     }
 }
 

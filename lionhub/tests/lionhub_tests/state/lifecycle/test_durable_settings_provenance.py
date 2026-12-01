@@ -4,11 +4,7 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
-import os
-import socket
-import subprocess
 from dataclasses import FrozenInstanceError, replace
 
 import pytest
@@ -22,6 +18,7 @@ from lionhub.state.lifecycle.notify_settings import (
     resolve_notify_config,
 )
 from lionhub.state.lifecycle.reconciler import DeliveryOutcome
+from tests._offline_effects import forbid_external_effects
 
 
 def _forbid(*_args, **_kwargs):
@@ -30,15 +27,7 @@ def _forbid(*_args, **_kwargs):
 
 @pytest.fixture(autouse=True)
 def _offline(monkeypatch):
-    for name in ("Popen", "run", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, _forbid)
-    for name in ("create_subprocess_exec", "create_subprocess_shell"):
-        monkeypatch.setattr(asyncio, name, _forbid)
-    for name in ("kill", "killpg", "system"):
-        monkeypatch.setattr(os, name, _forbid, raising=False)
-    for name in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, name, _forbid)
-    monkeypatch.setattr(socket, "create_connection", _forbid)
+    forbid_external_effects(monkeypatch, _forbid)
 
 
 def _layer(value):

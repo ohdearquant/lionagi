@@ -15,7 +15,6 @@ import uuid
 from unittest.mock import patch
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 
 from lionhub.state.db import (
@@ -29,16 +28,9 @@ from lionhub.state.db import (
 )
 from lionhub.state.lifecycle.policy import DEFAULT_REGISTRY
 from lionhub.state.reasons import RunReasons, SessionReasons
+from tests._state_db_fixtures import db as db
 
 # Fixtures
-
-
-@pytest_asyncio.fixture
-async def db():
-    state = StateDB(":memory:")
-    await state.open()
-    yield state
-    await state.close()
 
 
 def _uid() -> str:

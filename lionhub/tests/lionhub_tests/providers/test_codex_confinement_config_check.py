@@ -19,14 +19,7 @@ import pytest
 from lionagi._errors import CLIInputRefusedError
 from lionhub.providers.openai import codex as codex_module
 from lionhub.providers.openai.codex import CodexCodeRequest
-
-
-@pytest.fixture
-def sandbox_on(monkeypatch):
-    """The child sandbox on with the default policy (the suite switches it off by default)."""
-    import lionhub.agent.child_sandbox as child_sandbox
-
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
+from tests._provider_cli_fixtures import sandbox_on as sandbox_on
 
 
 def _home_with(tmp_path: Path, config: str) -> dict[str, str]:

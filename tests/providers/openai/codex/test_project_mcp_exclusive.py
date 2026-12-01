@@ -909,6 +909,7 @@ async def test_endpoint_empty_mcp_override_uses_empty_selection_guard(fixture):
     assert call.exclusive_mcp_names == []
     await _run(call)
     assert "--ignore-user-config" in calls[-1][0]
+    assert "mcp_servers={}" in _config_args(calls[-1])
 
 
 @pytest.mark.asyncio
@@ -985,6 +986,154 @@ async def test_factory_ambient_mcp_set_stays_non_exclusive(fixture):
     args = _config_args(calls[-1])
     assert "mcp_servers.ambient.enabled=false" not in args
     assert 'mcp_servers.selected.command="selected-mcp"' in args
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("named", [False, True], ids=["default", "named"])
+@pytest.mark.parametrize(
+    "form",
+    [
+        "native",
+        "by-name",
+        "complete-alternative",
+        "missing-native",
+        "incomplete-by-name",
+        "malformed-by-name",
+    ],
+)
+async def test_final_codex_command_enforces_the_effective_empty_grant(
+    fixture, monkeypatch, named, form
+):
+    project, env, calls = fixture
+    env = dict(env)
+    named_home = Path(env["CODEX_HOME"])
+    default_home = Path(env["HOME"]) / ".codex"
+    default_home.mkdir()
+    for directory, label in ((named_home, "named"), (default_home, "default")):
+        (directory / "config.toml").write_text(
+            "".join(f'[mcp_servers.{label}_{n}]\ncommand = "fixture"\n' for n in (1, 2))
+        )
+    if not named:
+        del env["CODEX_HOME"]
+    label = "named" if named else "default"
+    request = _request(project, env, servers={})
+    assert request.exclusive_mcp_names == [] and request.ignore_user_config
+    if form.endswith("by-name"):
+        request = request.model_copy(update={"ignore_user_config": False})
+    render = CodexCodeRequest._cmd_args
+
+    def adjust_render(self, *args):
+        result = render(self, *args)
+        if form in ("missing-native", "complete-alternative"):
+            result.remove("--ignore-user-config")
+            if form == "complete-alternative":
+                result[-2:-2] = [
+                    "-c",
+                    f"mcp_servers.{label}_1.enabled=false",
+                    "-c",
+                    f"mcp_servers.{label}_2.enabled=false",
+                ]
+        else:
+            index = result.index(f"mcp_servers.{label}_2.enabled=false")
+            assert result[index - 1] == "-c"
+            if form == "incomplete-by-name":
+                del result[index - 1 : index + 1]
+            else:
+                result[index] = f"mcp_servers.{label}_2.enabled=0"
+        return result
+
+    if form in (
+        "missing-native",
+        "incomplete-by-name",
+        "malformed-by-name",
+        "complete-alternative",
+    ):
+        monkeypatch.setattr(CodexCodeRequest, "_cmd_args", adjust_render)
+    if form in ("missing-native", "incomplete-by-name", "malformed-by-name"):
+        with pytest.raises(_ExclusiveMcpSelectionError, match="final Codex command"):
+            await _run(request)
+        assert calls == []
+        return
+    await _run(request)
+    [call] = calls
+    if form == "native":
+        assert "--ignore-user-config" in call[0]
+    else:
+        assert "--ignore-user-config" not in call[0]
+        assert set(_config_args(call)) >= {
+            f"mcp_servers.{label}_1.enabled=false",
+            f"mcp_servers.{label}_2.enabled=false",
+        }
+
+
+@pytest.mark.parametrize(
+    ("override", "expected"),
+    [
+        pytest.param("mcp_servers.fixture={}", False, id="server-definition"),
+        pytest.param("mcp_servers.fixture.enabled=true", False, id="enable"),
+        pytest.param("mcp_servers={}", True, id="whole-table"),
+        pytest.param("mcp_servers={ fixture = {} }", False, id="nonempty-table"),
+        pytest.param("mcp_servers={ }", False, id="noncanonical-empty-table"),
+        pytest.param('"mcp_servers".fixture.enabled=true', False, id="quoted-root"),
+        pytest.param("mcp_servers.fixture.enabled=false", True, id="canonical-disable"),
+        pytest.param("mcp_servers_note.fixture.enabled=true", True, id="unrelated-root"),
+        pytest.param("fixture.mcp_servers.enabled=true", True, id="nested-unrelated-root"),
+        pytest.param("projects./fixture.trust_level=0", True, id="native-dotted-path"),
+    ],
+)
+def test_ignore_user_config_checks_rendered_mcp_overrides(
+    tmp_path, monkeypatch, override, expected
+):
+    monkeypatch.setattr(codex_mod, "_read_codex_config", _forbid)
+    cmd = ["codex", "exec", "--ignore-user-config", "-c", override, "--", "-"]
+    assert codex_mod._final_argv_keeps_mcp_empty(cmd, {}, tmp_path, None) is expected
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param(["-c", "mcp_servers={}"], id="no-native-switch"),
+        pytest.param(
+            ["--ignore-user-config", "-c", "mcp_servers={}", "-c", "mcp_servers.fixture={}"],
+            id="later-server-definition",
+        ),
+    ],
+)
+def test_empty_table_preserves_other_final_command_checks(tmp_path, monkeypatch, options):
+    monkeypatch.setattr(codex_mod, "_read_codex_config", _forbid)
+    assert not codex_mod._final_argv_keeps_mcp_empty(
+        ["codex", "exec", *options, "--", "-"], {}, tmp_path, None
+    )
+
+
+@pytest.mark.asyncio
+async def test_missing_factory_ignore_switch_requires_positive_final_evidence(fixture, monkeypatch):
+    from lionhub.agent import factory
+
+    project, env, calls = fixture
+    (Path(env["CODEX_HOME"]) / "config.toml").unlink()
+    # Model the missing native-switch assignment while preserving the exclusive grant.
+    monkeypatch.setattr(factory, "forwarded_set_ignores_user_config", lambda *a, **kw: False)
+    request = _request(project, env, servers={})
+    assert request.exclusive_mcp_names == [] and not request.ignore_user_config
+    with pytest.raises(_ExclusiveMcpSelectionError, match="final Codex command"):
+        await _run(request)
+    assert calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selected", [None, ["keep"]], ids=["ordinary", "nonempty-exclusive"])
+async def test_other_codex_grants_keep_their_own_final_render(fixture, monkeypatch, selected):
+    project, env, calls = fixture
+    monkeypatch.setattr(codex_mod, "_final_argv_keeps_mcp_empty", _forbid)
+    request = CodexCodeRequest(
+        prompt="synthetic", repo=project, env=env, exclusive_mcp_names=selected
+    )
+    await _run(request)
+    [call] = calls
+    assert "--ignore-user-config" not in call[0]
+    assert ("mcp_servers.ambient.enabled=false" in _config_args(call)) == (selected is not None)
+    assert "mcp_servers.keep.enabled=false" not in _config_args(call)
 
 
 @pytest.mark.asyncio

@@ -175,6 +175,15 @@
     ]
   },
   "public_definitions": {
+    "lionhub/src/lionhub/orchestration/_profile_mcp.py": [
+      "ProfileMcpConflictError",
+      "branch_disables_mcp",
+      "check_config_for",
+      "check_explicit_config",
+      "launch_record",
+      "record_on_branch",
+      "recorded_choice"
+    ],
     "lionhub/src/lionhub/orchestration/arguments.py": [
       "BoundedInt",
       "JsonArgument"
@@ -504,6 +513,7 @@
       "compute_files_overlap"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/db_maintenance.py": [
+      "PruneArchiveRetryExhaustedError",
       "PruneRaceError",
       "checkpoint_state_db",
       "get_db_size_alert",

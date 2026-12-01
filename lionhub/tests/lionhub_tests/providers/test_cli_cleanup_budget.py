@@ -3,9 +3,6 @@
 """Bounded teardown with fake tasks, witnesses and signal actions only."""
 
 import asyncio
-import os
-import socket
-import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -16,30 +13,20 @@ import pytest
 from lionhub.providers import _cli_subprocess as cli
 
 
-def _forbid(*_args, **_kwargs):
-    raise AssertionError("real subprocess, signal or network forbidden")
-
-
 @pytest.fixture(autouse=True)
-def no_external_effects(monkeypatch):
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", _forbid)
-    monkeypatch.setattr(asyncio, "create_subprocess_shell", _forbid)
-    monkeypatch.setattr(subprocess, "Popen", _forbid)
-    monkeypatch.setattr(os, "kill", _forbid)
-    monkeypatch.setattr(os, "killpg", _forbid, raising=False)
-    monkeypatch.setattr(socket.socket, "connect", _forbid)
+def fake_witnesses(offline_cli_teardown, monkeypatch):
     monkeypatch.setattr(cli, "_witnesses_for_spawn", lambda *_: ((4242, 1.0),))
 
 
 @pytest.mark.asyncio
 async def test_cutoff_fences_late_group_signal_and_retains_worker(monkeypatch):
     started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    actions, owned, gates = [], [], []
+    actions, workers, gates = [], [], []
     proc = SimpleNamespace(pid=4242)
     spawned = cli.SpawnedProcess(4242, 4242, 1.0)
-    retain = cli._retain_cli_task
 
     async def group(_proc, *, spawned, witnesses, signal_gate, **_kwargs):
+        workers.append(asyncio.current_task())
         assert spawned.pid == 4242
         assert witnesses == ((4242, 1.0),)
         gate = signal_gate
@@ -58,27 +45,22 @@ async def test_cutoff_fences_late_group_signal_and_retains_worker(monkeypatch):
         assert gates == [signal_gate]
         signal_gate.run(lambda: actions.append("backstop"), skipped=None)
 
-    def record(task, *args, **kwargs):
-        owned.append(task)
-        retain(task, *args, **kwargs)
-
     monkeypatch.setattr(cli, "end_child_group", group)
     monkeypatch.setattr(cli, "_end_group_with_evidence", backstop)
-    monkeypatch.setattr(cli, "_retain_cli_task", record)
     try:
         result = await cli._bounded_cli_cleanup(proc, spawned, grace=0.02)
         assert started.is_set()
         assert result.outcome is cli._ChildGroupCleanup.UNCONFIRMED
         await asyncio.wait_for(cancelled.wait(), 1)
-        assert len(owned) == 1 and owned[0] in cli._RETAINED_CLI_TASKS
+        assert len(workers) == 1 and workers[0] in cli._RETAINED_CLI_TASKS
         release.set()
-        await asyncio.wait_for(owned[0], 1)
+        await asyncio.wait_for(workers[0], 1)
         await asyncio.sleep(0)
         assert actions == ["backstop"]
-        assert owned[0] not in cli._RETAINED_CLI_TASKS
+        assert workers[0] not in cli._RETAINED_CLI_TASKS
     finally:
         release.set()
-        await asyncio.gather(*owned, return_exceptions=True)
+        await asyncio.gather(*workers, return_exceptions=True)
 
 
 @pytest.mark.asyncio
@@ -173,13 +155,15 @@ async def test_helpers_cancel_together_and_stuck_helpers_are_owned_once(monkeypa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure_type", [RuntimeError, asyncio.CancelledError])
-async def test_task_factory_failure_uses_backstop_and_owns_helpers(monkeypatch, failure_type):
+async def test_task_factory_failure_uses_backstop_and_owns_helpers(
+    monkeypatch, failure_type, reject_next_cli_task
+):
     import inspect
 
     proc = SimpleNamespace(pid=4242)
     spawned = cli.SpawnedProcess(4242, 4242, 1.0)
     started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    actions, gates, created, retained, observed = [], [], [], [], []
+    actions, gates, retained, observed = [], [], [], []
     failure = failure_type("factory failure")
     retain, forget = cli._retain_cli_task, cli._forget_cli_task
 
@@ -194,10 +178,6 @@ async def test_task_factory_failure_uses_backstop_and_owns_helpers(monkeypatch, 
             cancelled.set()
             await release.wait()
         raise RuntimeError("controlled late helper failure")
-
-    def reject_task(coro):
-        created.append(coro)
-        raise failure
 
     def backstop(_proc, witnesses, *, signal_gate):
         assert witnesses == ((4242, 1.0),)
@@ -218,7 +198,7 @@ async def test_task_factory_failure_uses_backstop_and_owns_helpers(monkeypatch, 
     monkeypatch.setattr(cli, "_end_group_with_evidence", backstop)
     monkeypatch.setattr(cli, "_retain_cli_task", record)
     monkeypatch.setattr(cli, "_forget_cli_task", consume)
-    monkeypatch.setattr(asyncio, "create_task", reject_task)
+    created = reject_next_cli_task(failure)
     try:
         result = await cli._bounded_cli_cleanup(proc, spawned, helpers=(("stdout", task),))
         assert result.outcome is cli._ChildGroupCleanup.UNCONFIRMED
@@ -239,7 +219,9 @@ async def test_task_factory_failure_uses_backstop_and_owns_helpers(monkeypatch, 
 
 
 @pytest.mark.asyncio
-async def test_direct_cancellation_after_task_factory_failure_wins(monkeypatch):
+async def test_direct_cancellation_after_task_factory_failure_wins(
+    monkeypatch, reject_next_cli_task
+):
     proc = SimpleNamespace(pid=4242)
     spawned = cli.SpawnedProcess(4242, 4242, 1.0)
     helper_started, helper_cancelled, release, begin = (asyncio.Event() for _ in range(4))
@@ -259,18 +241,15 @@ async def test_direct_cancellation_after_task_factory_failure_wins(monkeypatch):
 
     async def supervise(task):
         await begin.wait()
+        reject_next_cli_task(failure)
         return await cli._bounded_cli_cleanup(proc, spawned, helpers=(("stdout", task),))
 
     task = asyncio.create_task(helper())
     supervisor = asyncio.create_task(supervise(task))
     await helper_started.wait()
 
-    def reject_task(_coro):
-        raise failure
-
     monkeypatch.setattr(cli, "end_child_group", group)
     monkeypatch.setattr(cli, "_end_group_with_evidence", lambda *a, **k: signals.append("backstop"))
-    monkeypatch.setattr(asyncio, "create_task", reject_task)
     try:
         begin.set()
         await asyncio.wait_for(helper_cancelled.wait(), 1)
@@ -429,7 +408,10 @@ async def test_witness_capture_is_independent_of_the_default_executor(monkeypatc
 @pytest.mark.asyncio
 async def test_missing_witness_deadline_keeps_lease_and_reserves_group_cleanup(monkeypatch, caplog):
     loop = asyncio.get_running_loop()
-    clock = loop.time()
+    # The cleanup budget adds grace to the start time and subtracts it again. A
+    # whole-second start keeps that arithmetic exact, so the waits it computes
+    # compare equal to multiples of grace.
+    clock = float(int(loop.time()))
     grace = 1.0
     proc = SimpleNamespace(pid=4242)
     spawned = cli.SpawnedProcess(4242, 4242, 1.0)

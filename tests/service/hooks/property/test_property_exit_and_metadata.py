@@ -10,18 +10,12 @@ from hypothesis import strategies as st
 from lionagi.protocols.types import EventStatus
 from lionagi.service.hooks._types import HookEventTypes
 from lionagi.service.hooks.hook_registry import HookRegistry
+from tests.service.hooks._cancel_fixtures import patch_cancel as patch_cancel
 from tests.service.hooks.conftest import MyCancelled
 
 # The hypothesis tests here run on asyncio only. anyio's pytest plugin wraps a hypothesis
 # test's inner function once, with the runner of the first backend it meets, and later
 # cases reuse that wrapper, so a [trio] case would run on asyncio.
-
-
-@pytest.fixture(autouse=True)
-def patch_cancel(monkeypatch):
-    from lionagi.service.hooks import hook_registry
-
-    monkeypatch.setattr(hook_registry, "get_cancelled_exc_class", lambda: MyCancelled)
 
 
 class FakeEventProperty:

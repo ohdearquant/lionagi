@@ -8,7 +8,6 @@ import inspect
 import os
 import socket
 import stat
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,6 +17,7 @@ from lionagi import _settings
 from lionhub.orchestration.scheduler.terminal_reconciliation import prepare_global_settings_delivery
 from lionhub.state.lifecycle import notify_settings, settings_delivery
 from lionhub.state.lifecycle.reconciler import DeliveryOutcome
+from tests._offline_effects import forbid_external_effects
 
 
 def _forbid(*_args, **_kwargs):
@@ -26,15 +26,7 @@ def _forbid(*_args, **_kwargs):
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    for name in ("Popen", "run", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, _forbid)
-    for name in ("create_subprocess_exec", "create_subprocess_shell"):
-        monkeypatch.setattr(asyncio, name, _forbid)
-    for name in ("kill", "killpg", "system"):
-        monkeypatch.setattr(os, name, _forbid, raising=False)
-    for name in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, name, _forbid)
-    monkeypatch.setattr(socket, "create_connection", _forbid)
+    forbid_external_effects(monkeypatch, _forbid)
 
 
 def row():

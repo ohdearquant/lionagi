@@ -275,20 +275,32 @@ export function transitiveReduceDisplay<E extends { source: string; target: stri
 
 // ── Graph builder ─────────────────────────────────────────────────────────────
 
-export function buildOperationGraph(events: SignalEvent[]): OperationGraphState {
-  const order: string[] = [];
-  const kindsByOp = new Map<string, LaneSignal[]>();
-  const nameByOp = new Map<string, string>();
-  const elapsedByOp = new Map<string, number>();
-  const firstTsByOp = new Map<string, number>();
-  const lastTsByOp = new Map<string, number>();
-  const causeOpIdByOp = new Map<string, string | null>();
-  const edgeSet = new Set<string>();
-  const independentSpawnOrigins = new Map<string, { source: string; target: string }>();
-  const higherTierEscalations = new Set<string>();
+interface OperationAggregate {
+  name: string;
+  status: OperationStatus;
+  causeOpId: string | null;
+  elapsed: number;
+  firstTs: number;
+  lastTs: number;
+  eventCount: number;
+}
 
-  for (const ev of events) {
-    if (!ev.op_id) continue;
+/** The one fold of signal rows into the operation graph.  The batch builder
+ * (buildOperationGraph) and the live signal projection both feed it, so node
+ * order, lifecycle state, timestamps, names, causal edges and escalation
+ * continuations follow one set of rules.  It folds every row it is given, in
+ * the order given; a caller that must drop replayed or out-of-order rows does
+ * so before calling add().  Its state follows the operation graph, not the
+ * number of rows, so a caller may discard rows once they are folded. */
+export class OperationGraphReducer {
+  private readonly order: string[] = [];
+  private readonly operations = new Map<string, OperationAggregate>();
+  private readonly plainEdges = new Set<string>();
+  private readonly independentSpawnOrigins = new Map<string, { source: string; target: string }>();
+  private readonly higherTierEscalations = new Set<string>();
+
+  add(ev: SignalEvent): void {
+    if (!ev.op_id) return;
 
     if (ev.kind === "NodeSpawned") {
       const parentId = ev.payload?.parent_id;
@@ -299,117 +311,138 @@ export function buildOperationGraph(events: SignalEvent[]): OperationGraphState 
         parentId !== ev.op_id
       ) {
         const key = `${parentId}→${ev.op_id}`;
-        independentSpawnOrigins.set(key, { source: parentId, target: ev.op_id });
+        this.independentSpawnOrigins.set(key, { source: parentId, target: ev.op_id });
       }
-      continue;
+      return;
     }
 
-    if (!KIND_TO_STATE[ev.kind]) continue;
+    if (!KIND_TO_STATE[ev.kind]) return;
 
     if (ev.kind === "NodeEscalated" && ev.payload?.route === "higher_tier") {
-      higherTierEscalations.add(ev.op_id);
+      this.higherTierEscalations.add(ev.op_id);
     }
-
-    if (!kindsByOp.has(ev.op_id)) {
-      kindsByOp.set(ev.op_id, []);
-      order.push(ev.op_id);
-      causeOpIdByOp.set(ev.op_id, null);
-    }
-
-    kindsByOp.get(ev.op_id)!.push(toLaneSignal(ev));
 
     const ts = ev.ts;
-    if (!firstTsByOp.has(ev.op_id) || ts < firstTsByOp.get(ev.op_id)!) {
-      firstTsByOp.set(ev.op_id, ts);
-    }
-    if (!lastTsByOp.has(ev.op_id) || ts > lastTsByOp.get(ev.op_id)!) {
-      lastTsByOp.set(ev.op_id, ts);
+    let aggregate = this.operations.get(ev.op_id);
+    if (!aggregate) {
+      aggregate = {
+        name: "",
+        status: "queued",
+        causeOpId: null,
+        elapsed: 0,
+        firstTs: ts,
+        lastTs: ts,
+        eventCount: 0,
+      };
+      this.operations.set(ev.op_id, aggregate);
+      this.order.push(ev.op_id);
     }
 
+    aggregate.status = advanceLane(aggregate.status, toLaneSignal(ev));
+    aggregate.eventCount += 1;
+    if (ts < aggregate.firstTs) aggregate.firstTs = ts;
+    if (ts > aggregate.lastTs) aggregate.lastTs = ts;
+
     const payload = ev.payload;
-    if (payload) {
-      const name = payload.name;
-      if (typeof name === "string" && name && !nameByOp.has(ev.op_id)) {
-        nameByOp.set(ev.op_id, name);
-      }
-      const elapsed = payload.elapsed;
-      if (typeof elapsed === "number") {
-        const prev = elapsedByOp.get(ev.op_id) ?? 0;
-        if (elapsed > prev) elapsedByOp.set(ev.op_id, elapsed);
-      }
-      // The engine emits `depends_on` (all graph predecessors) and `parent_id`
-      // (the sole predecessor, when there is exactly one) on every Node* signal;
-      // some emitters instead set the singular `cause_op_id`. Read all three so
-      // the run DAG renders edges regardless of which the emitter populated.
-      const causeOpId = payload.cause_op_id;
-      const parentId = payload.parent_id;
-      const primaryCause =
-        (typeof causeOpId === "string" && causeOpId) ||
-        (typeof parentId === "string" && parentId) ||
-        null;
-      if (primaryCause) {
-        if (!causeOpIdByOp.get(ev.op_id)) causeOpIdByOp.set(ev.op_id, primaryCause);
-        if (primaryCause !== ev.op_id) edgeSet.add(`${primaryCause}→${ev.op_id}`);
-      }
-      const dependsOn = payload.depends_on;
-      if (Array.isArray(dependsOn)) {
-        for (const dep of dependsOn) {
-          if (typeof dep === "string" && dep && dep !== ev.op_id) {
-            edgeSet.add(`${dep}→${ev.op_id}`);
-          }
+    if (!payload) return;
+    const name = payload.name;
+    if (typeof name === "string" && name && !aggregate.name) aggregate.name = name;
+    const elapsed = payload.elapsed;
+    if (typeof elapsed === "number" && elapsed > aggregate.elapsed) aggregate.elapsed = elapsed;
+    // The engine emits `depends_on` (all graph predecessors) and `parent_id`
+    // (the sole predecessor, when there is exactly one) on every Node* signal;
+    // some emitters instead set the singular `cause_op_id`. Read all three so
+    // the run DAG renders edges regardless of which the emitter populated.
+    const causeOpId = payload.cause_op_id;
+    const parentId = payload.parent_id;
+    const primaryCause =
+      (typeof causeOpId === "string" && causeOpId) ||
+      (typeof parentId === "string" && parentId) ||
+      null;
+    if (primaryCause) {
+      if (!aggregate.causeOpId) aggregate.causeOpId = primaryCause;
+      if (primaryCause !== ev.op_id) this.plainEdges.add(`${primaryCause}→${ev.op_id}`);
+    }
+    const dependsOn = payload.depends_on;
+    if (Array.isArray(dependsOn)) {
+      for (const dep of dependsOn) {
+        if (typeof dep === "string" && dep && dep !== ev.op_id) {
+          this.plainEdges.add(`${dep}→${ev.op_id}`);
         }
       }
     }
   }
 
-  const continuationEdges: OperationEdge[] = [];
-  for (const [key, origin] of independentSpawnOrigins) {
-    // Only an escalation retry gets its parent link reclassified. Everything
-    // else that spawns independently keeps whatever the lifecycle signals
-    // said about it, including a plain dependency edge repeating the parent.
-    if (!higherTierEscalations.has(origin.source)) continue;
+  /** The graph as of the rows folded so far.  Every call returns new node and
+   * edge objects, so a later add() or a caller's edit to one result cannot
+   * change another. */
+  snapshot(): OperationGraphState {
+    const edgeSet = new Set(this.plainEdges);
+    const causeByOp = new Map(
+      Array.from(this.operations, ([opId, aggregate]) => [opId, aggregate.causeOpId] as const),
+    );
+    const nameByOp = new Map(
+      Array.from(this.operations, ([opId, aggregate]) => [opId, aggregate.name] as const),
+    );
 
-    // For a retry, the parent link is causal provenance rather than a
-    // scheduling dependency, so the repeated plain edge is removed and the
-    // cause cleared before the continuation replaces them.
-    edgeSet.delete(key);
-    causeOpIdByOp.set(origin.target, null);
+    const continuationEdges: OperationEdge[] = [];
+    for (const [key, origin] of this.independentSpawnOrigins) {
+      // Only an escalation retry gets its parent link reclassified. Everything
+      // else that spawns independently keeps whatever the lifecycle signals
+      // said about it, including a plain dependency edge repeating the parent.
+      if (!this.higherTierEscalations.has(origin.source)) continue;
 
-    continuationEdges.push({ ...origin, continuation: true });
+      // For a retry, the parent link is causal provenance rather than a
+      // scheduling dependency, so the repeated plain edge is removed and the
+      // cause cleared before the continuation replaces them.
+      edgeSet.delete(key);
+      causeByOp.set(origin.target, null);
 
-    const originName = nameByOp.get(origin.source);
-    const childName = nameByOp.get(origin.target);
-    const originHasReadableName = Boolean(originName) && originName !== origin.source.slice(0, 8);
-    const childHasFallbackName = !childName || childName === origin.target.slice(0, 8);
-    if (originHasReadableName && childHasFallbackName) {
-      nameByOp.set(origin.target, `${originName} escalation retry`);
+      continuationEdges.push({ ...origin, continuation: true });
+
+      const originName = nameByOp.get(origin.source);
+      const childName = nameByOp.get(origin.target);
+      const originHasReadableName = Boolean(originName) && originName !== origin.source.slice(0, 8);
+      const childHasFallbackName = !childName || childName === origin.target.slice(0, 8);
+      if (originHasReadableName && childHasFallbackName) {
+        nameByOp.set(origin.target, `${originName} escalation retry`);
+      }
     }
+
+    const nodes: OperationNode[] = this.order.map((opId) => {
+      const aggregate = this.operations.get(opId)!;
+      return {
+        opId,
+        name: nameByOp.get(opId) ?? "",
+        status: aggregate.status,
+        causeOpId: causeByOp.get(opId) ?? null,
+        elapsed: aggregate.elapsed,
+        firstTs: aggregate.firstTs,
+        lastTs: aggregate.lastTs,
+        eventCount: aggregate.eventCount,
+      };
+    });
+
+    // Continuations are annotative provenance, so they neither participate in
+    // dependency reachability nor get removed as transitively redundant.
+    const edges: OperationEdge[] = [
+      ...transitiveReduce(
+        Array.from(edgeSet, (key) => {
+          const [source, target] = key.split("→");
+          return { source: source!, target: target! };
+        }),
+      ),
+      ...continuationEdges,
+    ];
+
+    return { nodes, edges };
   }
+}
 
-  const nodes: OperationNode[] = order.map((opId) => ({
-    opId,
-    name: nameByOp.get(opId) ?? "",
-    status: laneFor(kindsByOp.get(opId) ?? []),
-    causeOpId: causeOpIdByOp.get(opId) ?? null,
-    elapsed: elapsedByOp.get(opId) ?? 0,
-    firstTs: firstTsByOp.get(opId) ?? 0,
-    lastTs: lastTsByOp.get(opId) ?? 0,
-    eventCount: (kindsByOp.get(opId) ?? []).length,
-  }));
-
-  // Continuations are annotative provenance, so they neither participate in
-  // dependency reachability nor get removed as transitively redundant.
-  const edges: OperationEdge[] = [
-    ...transitiveReduce(
-      Array.from(edgeSet).map((key) => {
-        const [source, target] = key.split("→");
-        return { source: source!, target: target! };
-      }),
-    ),
-    ...continuationEdges,
-  ];
-
-  return { nodes, edges };
+export function buildOperationGraph(events: SignalEvent[]): OperationGraphState {
+  const reducer = new OperationGraphReducer();
+  for (const ev of events) reducer.add(ev);
+  return reducer.snapshot();
 }
 
 // ── Correlation against a planned (authored) graph ────────────────────────────
@@ -425,32 +458,38 @@ export interface NodeSignalStatus {
   eventCount: number;
 }
 
-export function buildNodeStatusesByName(events: SignalEvent[]): Map<string, NodeSignalStatus> {
-  const kindsByName = new Map<string, LaneSignal[]>();
-  const elapsedByName = new Map<string, number>();
+/** The one fold of lifecycle signals into per-name status, shared by the
+ * batch builder (buildNodeStatusesByName) and the live signal projection.
+ * It uses the same lifecycle update as OperationGraphReducer and builds no
+ * graph. */
+export class NodeStatusReducer {
+  private readonly byName = new Map<string, NodeSignalStatus>();
 
-  for (const ev of events) {
-    if (!KIND_TO_STATE[ev.kind]) continue;
+  add(ev: SignalEvent): void {
+    if (!KIND_TO_STATE[ev.kind]) return;
     const payload = ev.payload;
     const name = payload && typeof payload.name === "string" ? payload.name : "";
-    if (!name) continue;
+    if (!name) return;
 
-    (kindsByName.get(name) ?? kindsByName.set(name, []).get(name)!).push(toLaneSignal(ev));
-
-    const elapsed = payload?.elapsed;
-    if (typeof elapsed === "number") {
-      const prev = elapsedByName.get(name) ?? 0;
-      if (elapsed > prev) elapsedByName.set(name, elapsed);
-    }
-  }
-
-  const result = new Map<string, NodeSignalStatus>();
-  for (const [name, kinds] of kindsByName) {
-    result.set(name, {
-      status: laneFor(kinds),
-      elapsed: elapsedByName.get(name) ?? 0,
-      eventCount: kinds.length,
+    const previous = this.byName.get(name);
+    const elapsed = payload.elapsed;
+    const priorElapsed = previous?.elapsed ?? 0;
+    this.byName.set(name, {
+      status: advanceLane(previous?.status ?? "queued", toLaneSignal(ev)),
+      elapsed: typeof elapsed === "number" && elapsed > priorElapsed ? elapsed : priorElapsed,
+      eventCount: (previous?.eventCount ?? 0) + 1,
     });
   }
-  return result;
+
+  /** Statuses by name as of the rows folded so far, as a new map of new
+   * values on every call. */
+  snapshot(): Map<string, NodeSignalStatus> {
+    return new Map(Array.from(this.byName, ([name, value]) => [name, { ...value }] as const));
+  }
+}
+
+export function buildNodeStatusesByName(events: SignalEvent[]): Map<string, NodeSignalStatus> {
+  const reducer = new NodeStatusReducer();
+  for (const ev of events) reducer.add(ev);
+  return reducer.snapshot();
 }

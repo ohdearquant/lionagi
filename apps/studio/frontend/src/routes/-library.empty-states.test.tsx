@@ -20,7 +20,8 @@ const api = vi.hoisted(() => ({
   listWorkflowDefs: vi.fn(),
   listSkills: vi.fn(),
   listPlugins: vi.fn(),
-  listEngineDefs: vi.fn(),
+  listEnginePresets: vi.fn(),
+  listEngineBlueprints: vi.fn(),
   listBuiltinPlaybooks: vi.fn(),
   listPlaybooks: vi.fn(),
   listMcpServers: vi.fn(),
@@ -117,7 +118,8 @@ describe("Library empty states", () => {
     api.listWorkflowDefs.mockResolvedValue([]);
     api.listSkills.mockResolvedValue({ skills: [] });
     api.listPlugins.mockResolvedValue({ plugins: [] });
-    api.listEngineDefs.mockResolvedValue([]);
+    api.listEnginePresets.mockResolvedValue({ items: [] });
+    api.listEngineBlueprints.mockResolvedValue({ items: [] });
     api.listMcpServers.mockResolvedValue({ servers: [] });
 
     container = document.createElement("div");

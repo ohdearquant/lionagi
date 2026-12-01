@@ -134,6 +134,7 @@ def _make_resume_env(tmp_path: Path) -> SimpleNamespace:
             synthesis_path=tmp_path / "synthesis.md",
             agent_artifact_dir=lambda a: tmp_path / a,
         ),
+        mcp_disabled_by_profile=False,
         orc_branch=_FakeOrcBranch(),
         session=_FakeSession(),
         builder=_FakeBuilder(),

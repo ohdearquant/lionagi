@@ -9,6 +9,7 @@ import pytest
 
 from lionhub.serve.cli import kill as kill_cli
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 
 async def _seed_quarantine(kind):
@@ -16,15 +17,13 @@ async def _seed_quarantine(kind):
     async with StateDB() as db:
         if kind == "session":
             progression_id = str(uuid.uuid4())
-            await db.create_progression(progression_id)
-            await db.create_session(
-                {
-                    "id": entity_id,
-                    "progression_id": progression_id,
-                    "status": "running",
-                    "started_at": 1.0,
-                    "node_metadata": {"pid": 54321, "pid_create_time": 100.0},
-                }
+            await seed_progression_session(
+                db,
+                id=entity_id,
+                progression_id=progression_id,
+                status="running",
+                started_at=1.0,
+                node_metadata={"pid": 54321, "pid_create_time": 100.0},
             )
             get = db.get_session
         else:

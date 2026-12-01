@@ -646,11 +646,16 @@ def test_li_studio_exits_non_zero_when_the_application_fails_to_import(
     assert "Uvicorn running" not in output, output
 
 
+_STUDIO_MARKER_TIME = 1_700_000_000
+
+
 def _write_marker(frontend_dir):
-    """Create dist/index.html — the Vite build marker."""
+    """Create dist/index.html with a fixed mtime."""
     dist = frontend_dir / "dist"
     dist.mkdir(exist_ok=True)
-    (dist / "index.html").write_text("<!doctype html>")
+    marker = dist / "index.html"
+    marker.write_text("<!doctype html>")
+    os.utime(marker, (_STUDIO_MARKER_TIME, _STUDIO_MARKER_TIME))
 
 
 def test_is_build_stale_returns_true_when_dist_absent(tmp_path):
@@ -661,140 +666,79 @@ def test_is_build_stale_returns_true_when_dist_absent(tmp_path):
 
 
 def test_is_build_stale_returns_false_when_no_source_newer_than_marker(tmp_path):
-    """All source files older than dist/index.html → not stale."""
-    import time
-
     from lionhub.serve.cli.studio import _is_build_stale
 
-    # Create source files first (older).
-    (tmp_path / "package.json").write_text("{}")
-    (tmp_path / "index.html").write_text("<html/>")
-
-    # Give a small real gap so mtime ordering is reliable.
-    time.sleep(0.02)
-
     _write_marker(tmp_path)
+    older = _STUDIO_MARKER_TIME - 2
+    for relative, contents in (("package.json", "{}"), ("index.html", "<html/>")):
+        source = tmp_path / relative
+        source.write_text(contents)
+        os.utime(source, (older, older))
 
     assert _is_build_stale(tmp_path) is False
 
 
-def test_is_build_stale_returns_true_when_source_file_newer_than_marker(tmp_path):
-    """A source file newer than dist/index.html → stale."""
-    import time
-
+@pytest.mark.parametrize(
+    ("relative", "contents", "stale"),
+    [
+        pytest.param(
+            "package.json",
+            "{}",
+            True,
+            id="test_is_build_stale_returns_true_when_source_file_newer_than_marker",
+        ),
+        pytest.param(
+            "src/routes/index.tsx",
+            "export const Route = null",
+            True,
+            id="test_is_build_stale_detects_nested_source_change",
+        ),
+        pytest.param(
+            "public/logo.svg",
+            "<svg/>",
+            False,
+            id="test_is_build_stale_ignores_unrelated_directories",
+        ),
+        pytest.param(
+            "vite.config.mts",
+            "export default {}",
+            True,
+            id="test_is_build_stale_vite_config_change_triggers_rebuild",
+        ),
+        pytest.param(
+            "package-lock.json",
+            "{}",
+            True,
+            id="test_is_build_stale_package_lock_change_triggers_rebuild",
+        ),
+        pytest.param(
+            "tsconfig.json", "{}", True, id="test_is_build_stale_tsconfig_change_triggers_rebuild"
+        ),
+        pytest.param(
+            "tailwind.config.ts",
+            "export default {}",
+            True,
+            id="test_is_build_stale_tailwind_config_triggers_rebuild",
+        ),
+        pytest.param(
+            "postcss.config.cjs",
+            "module.exports = {}",
+            True,
+            id="test_is_build_stale_postcss_config_triggers_rebuild",
+        ),
+    ],
+)
+def test_is_build_stale_after_frontend_file_changes(tmp_path, relative, contents, stale):
     from lionhub.serve.cli.studio import _is_build_stale
 
     _write_marker(tmp_path)
+    source = tmp_path / relative
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(contents)
+    newer = _STUDIO_MARKER_TIME + 2
+    os.utime(source, (newer, newer))
 
-    time.sleep(0.02)
-
-    # Source file written after (newer).
-    (tmp_path / "package.json").write_text("{}")
-
-    assert _is_build_stale(tmp_path) is True
-
-
-def test_is_build_stale_detects_nested_source_change(tmp_path):
-    """A file nested under src/ that is newer than dist/index.html → stale."""
-    import time
-
-    from lionhub.serve.cli.studio import _is_build_stale
-
-    _write_marker(tmp_path)
-
-    time.sleep(0.02)
-
-    # Nested source file created after.
-    routes_dir = tmp_path / "src" / "routes"
-    routes_dir.mkdir(parents=True)
-    (routes_dir / "index.tsx").write_text("export const Route = null")
-
-    assert _is_build_stale(tmp_path) is True
-
-
-def test_is_build_stale_ignores_unrelated_directories(tmp_path):
-    """Files outside tracked source trees don't trigger a rebuild."""
-    import time
-
-    from lionhub.serve.cli.studio import _is_build_stale
-
-    _write_marker(tmp_path)
-
-    time.sleep(0.02)
-
-    # File in an untracked directory written after.
-    other_dir = tmp_path / "public"
-    other_dir.mkdir()
-    (other_dir / "logo.svg").write_text("<svg/>")
-
-    assert _is_build_stale(tmp_path) is False
-
-
-def test_is_build_stale_vite_config_change_triggers_rebuild(tmp_path):
-    """vite.config.mts newer than the marker → stale."""
-    import time
-
-    from lionhub.serve.cli.studio import _is_build_stale
-
-    _write_marker(tmp_path)
-
-    time.sleep(0.02)
-
-    (tmp_path / "vite.config.mts").write_text("export default {}")
-
-    assert _is_build_stale(tmp_path) is True
-
-
-def test_is_build_stale_package_lock_change_triggers_rebuild(tmp_path):
-    """package-lock.json newer than the marker → stale."""
-    import time
-
-    from lionhub.serve.cli.studio import _is_build_stale
-
-    _write_marker(tmp_path)
-    time.sleep(0.02)
-    (tmp_path / "package-lock.json").write_text("{}")
-
-    assert _is_build_stale(tmp_path) is True
-
-
-def test_is_build_stale_tsconfig_change_triggers_rebuild(tmp_path):
-    """tsconfig.json newer than the marker → stale."""
-    import time
-
-    from lionhub.serve.cli.studio import _is_build_stale
-
-    _write_marker(tmp_path)
-    time.sleep(0.02)
-    (tmp_path / "tsconfig.json").write_text("{}")
-
-    assert _is_build_stale(tmp_path) is True
-
-
-def test_is_build_stale_tailwind_config_triggers_rebuild(tmp_path):
-    """tailwind.config.ts newer than the marker → stale."""
-    import time
-
-    from lionhub.serve.cli.studio import _is_build_stale
-
-    _write_marker(tmp_path)
-    time.sleep(0.02)
-    (tmp_path / "tailwind.config.ts").write_text("export default {}")
-
-    assert _is_build_stale(tmp_path) is True
-
-
-def test_is_build_stale_postcss_config_triggers_rebuild(tmp_path):
-    """postcss.config.cjs newer than the marker → stale."""
-    import time
-
-    from lionhub.serve.cli.studio import _is_build_stale
-
-    _write_marker(tmp_path)
-    time.sleep(0.02)
-    (tmp_path / "postcss.config.cjs").write_text("module.exports = {}")
-
-    assert _is_build_stale(tmp_path) is True
+    assert _is_build_stale(tmp_path) is stale
 
 
 # _needs_npm_install tests
@@ -818,67 +762,33 @@ def test_needs_npm_install_when_vite_bin_absent(tmp_path):
     assert _needs_npm_install(tmp_path) is True
 
 
-def test_needs_npm_install_false_when_up_to_date(tmp_path):
-    """node_modules/ with vite + package.json older than install marker → no install."""
-    import time
-
+@pytest.mark.parametrize(
+    ("relative", "offset", "install"),
+    [
+        pytest.param("package.json", -2, False, id="test_needs_npm_install_false_when_up_to_date"),
+        pytest.param("package.json", 2, True, id="test_needs_npm_install_when_package_json_newer"),
+        pytest.param(
+            "package-lock.json", 2, True, id="test_needs_npm_install_when_package_lock_newer"
+        ),
+    ],
+)
+def test_needs_npm_install_by_manifest_age(tmp_path, relative, offset, install):
     from lionhub.serve.cli.studio import _needs_npm_install
 
-    # Create package.json first (older)
-    (tmp_path / "package.json").write_text("{}")
-    time.sleep(0.02)
-
-    # Create node_modules with vite and install marker (newer)
-    nm = tmp_path / "node_modules"
-    nm.mkdir()
-    bin_dir = nm / ".bin"
-    bin_dir.mkdir()
+    node_modules = tmp_path / "node_modules"
+    bin_dir = node_modules / ".bin"
+    bin_dir.mkdir(parents=True)
     (bin_dir / "vite").write_text("#!/bin/sh")
-    (nm / ".package-lock.json").write_text("{}")
+    install_marker = node_modules / ".package-lock.json"
+    install_marker.write_text("{}")
+    os.utime(install_marker, (_STUDIO_MARKER_TIME, _STUDIO_MARKER_TIME))
 
-    assert _needs_npm_install(tmp_path) is False
+    manifest = tmp_path / relative
+    manifest.write_text("{}")
+    modified = _STUDIO_MARKER_TIME + offset
+    os.utime(manifest, (modified, modified))
 
-
-def test_needs_npm_install_when_package_json_newer(tmp_path):
-    """package.json newer than install marker → install required."""
-    import time
-
-    from lionhub.serve.cli.studio import _needs_npm_install
-
-    # Create install marker first (older)
-    nm = tmp_path / "node_modules"
-    nm.mkdir()
-    bin_dir = nm / ".bin"
-    bin_dir.mkdir()
-    (bin_dir / "vite").write_text("#!/bin/sh")
-    (nm / ".package-lock.json").write_text("{}")
-
-    time.sleep(0.02)
-
-    # package.json written after (newer)
-    (tmp_path / "package.json").write_text("{}")
-
-    assert _needs_npm_install(tmp_path) is True
-
-
-def test_needs_npm_install_when_package_lock_newer(tmp_path):
-    """package-lock.json newer than install marker → install required."""
-    import time
-
-    from lionhub.serve.cli.studio import _needs_npm_install
-
-    nm = tmp_path / "node_modules"
-    nm.mkdir()
-    bin_dir = nm / ".bin"
-    bin_dir.mkdir()
-    (bin_dir / "vite").write_text("#!/bin/sh")
-    (nm / ".package-lock.json").write_text("{}")
-
-    time.sleep(0.02)
-
-    (tmp_path / "package-lock.json").write_text("{}")
-
-    assert _needs_npm_install(tmp_path) is True
+    assert _needs_npm_install(tmp_path) is install
 
 
 def test_ensure_frontend_built_installs_when_vite_missing(tmp_path, monkeypatch):

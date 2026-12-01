@@ -14,13 +14,13 @@ import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
 from lionagi._errors import ConfigurationError
 from lionhub.orchestration.console import _HINT_LOGGER_NAME, _WARN_LOGGER_NAME
 
+from . import _agent_run_stubs as run_stubs
 from ._worker_fixtures import WorkerSetup
 
 
@@ -78,22 +78,12 @@ def _wire_agent_stubs(monkeypatch, tmp_path: Path):
         return "done"
 
     monkeypatch.setattr(Branch, "operate", fake_operate)
-    monkeypatch.setattr(iModelManager, "shutdown", AsyncMock())
-    monkeypatch.setattr(agent_mod, "resolve_persisted_effort", lambda *a, **kw: None)
+    run_stubs.patch_model_defaults(monkeypatch, agent_mod, iModelManager)
 
     persistence = WorkerSetup()
     monkeypatch.setattr(agent_mod, "setup_agent_persist", persistence.setup)
     monkeypatch.setattr(agent_mod, "teardown_agent_persist", persistence.teardown)
-    monkeypatch.setattr(agent_mod, "save_last_branch_pointer", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        agent_mod,
-        "_provenance",
-        SimpleNamespace(
-            resolve_model_spec=lambda p, m: f"{p}/{m}",
-            agent_definition_hash=lambda n: "abc",
-        ),
-    )
-    monkeypatch.setattr(agent_mod, "resolve_artifact_contract", lambda **_: None)
+    run_stubs.patch_run_metadata(monkeypatch, agent_mod)
     monkeypatch.setattr(agent_mod, "allocate_run", _stub_run_allocator(tmp_path))
     return branches_created
 
@@ -162,7 +152,7 @@ def _forwarded_servers(branch) -> dict:
     return kwargs.get("mcp_servers") or {}
 
 
-def _write_cli_branch(directory: Path, provider: str) -> tuple[str, Path]:
+def _write_cli_branch(directory: Path, provider: str, **model_options) -> tuple[str, Path]:
     """Persist a CLI-backed branch for a resume-path test."""
     from lionagi import Branch, iModel
 
@@ -174,6 +164,7 @@ def _write_cli_branch(directory: Path, provider: str) -> tuple[str, Path]:
             api_key="dummy",
         )
     )
+    branch.chat_model.endpoint.config.kwargs.update(model_options)
     branch_id = str(branch.id)
     path = directory / f"{branch_id}.json"
     path.write_text(json.dumps(branch.to_dict()))
@@ -620,6 +611,110 @@ async def test_no_mcp_config_leaves_the_leg_no_servers_of_its_own_either(
     else:
         assert kwargs["mcp_servers"] == {}
         assert kwargs["strict_mcp_config"] is True
+
+
+def test_leg_host_command_keeps_the_role_coding_grant_empty(spawn, monkeypatch):
+    """Feed the daemon's actual argv into li; stub the turn and detached process only."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from lionagi import _paths
+    from lionhub.agent import child_sandbox, factory
+    from lionhub.serve.cli.main import main
+    from lionhub.serve.daemon import leg_host
+    from lionhub.serve.daemon.services import launches
+
+    home = spawn.home / ".lionagi"
+    (home / ".mcp.json").write_text('{"mcpServers": {}}')
+    monkeypatch.setenv("LIONAGI_HOME", str(home))
+    monkeypatch.setattr(_paths, "LIONAGI_HOME", home)
+    agents = home / "agents"
+    agents.mkdir(exist_ok=True)
+    (agents / "reviewer.md").write_text(
+        "---\nrole: reviewer\nmodel: codex/gpt-5.5\nmcp_servers: [fixture]\n---\nReview."
+    )
+    (home / "leg_repos.yaml").write_text(
+        f"example:\n  clone: {spawn.target_dir}\n  worktrees: {spawn.home / 'trees'}\n"
+    )
+    monkeypatch.setenv("LIONAGI_LOGINS_DIR", str(home / "logins"))
+    monkeypatch.setenv("CODEX_HOME", str(spawn.home / ".codex"))
+    captured = AsyncMock(return_value="0123abcd4567")
+    monkeypatch.setattr(launches, "launch_detached_argv", captured)
+    monkeypatch.setattr(launches, "resolve_li_executable", lambda: (["li"], None))
+    # The checked-in admission set stays Claude-only pending native host qualification.
+    with monkeypatch.context() as host:
+        host.setenv(leg_host.LEG_HOST_ENV, "1")
+        host.setattr(leg_host, "_CONTAINED_PROVIDERS", frozenset({"codex"}))
+        host.setattr(child_sandbox, "_global_settings", lambda: {})
+        asyncio.run(
+            launches.launch(
+                dict(
+                    action_kind="agent",
+                    action_agent="reviewer",
+                    action_repo="example",
+                    action_head="a" * 40,
+                    action_prompt="review",
+                )
+            )
+        )
+    [argv] = captured.await_args.args
+    assert argv == ["li", "agent", "--agent", "reviewer", "--no-mcp-config", "--", "review"]
+    monkeypatch.delenv("CODEX_HOME")
+    allowances = []
+    forward = factory.apply_forwarded_mcp_servers
+
+    def observe(*args, **kwargs):
+        allowances.append(kwargs.get("allowed_names"))
+        return forward(*args, **kwargs)
+
+    monkeypatch.setattr(factory, "apply_forwarded_mcp_servers", observe)
+    assert main(argv[1:]) == 0
+    assert allowances and all(names is None for names in allowances)
+    options = spawn.branches[-1].chat_model.endpoint.config.kwargs
+    assert options["exclusive_mcp_names"] == []
+    assert options["ignore_user_config"] is True
+
+
+@pytest.mark.asyncio
+async def test_resumed_codex_agent_replaces_a_previous_selection_with_an_empty_grant(
+    spawn, codex_home, monkeypatch, tmp_path
+):
+    import lionhub.serve.cli.agent as agent_mod
+
+    bid, path = _write_cli_branch(
+        tmp_path, "codex", exclusive_mcp_names=["fixture"], ignore_user_config=False
+    )
+    saved = json.loads(path.read_text())["chat_model"]["endpoint"]["config"]["kwargs"]
+    assert saved["exclusive_mcp_names"] == ["fixture"]
+    monkeypatch.setattr(agent_mod, "find_branch", lambda _bid: ("run-x", path))
+    await agent_mod._run_agent(None, "resume", resume=bid, no_mcp_config=True)
+    options = spawn.branches[-1].chat_model.endpoint.config.kwargs
+    assert options["exclusive_mcp_names"] == []
+    assert options["ignore_user_config"] is True
+
+
+@pytest.mark.asyncio
+async def test_final_command_refusal_names_the_lionagi_agent_profile(
+    spawn, codex_home, monkeypatch
+):
+    from lionagi import Branch
+    from lionagi._errors import _EmptyMcpArgvError
+    from lionhub.orchestration.spawn import _parse_profile
+    from lionhub.serve.cli import agent as agent_mod
+
+    profile = _parse_profile("reviewer", "---\nmodel: codex/gpt-5.5\n---\nReview.")
+    monkeypatch.setattr(agent_mod, "load_agent_profile", lambda name: profile)
+
+    async def refused(*args, **kwargs):
+        raise _EmptyMcpArgvError(
+            "The final Codex command cannot establish the empty MCP server set."
+        )
+
+    monkeypatch.setattr(Branch, "operate", refused)
+    with pytest.raises(
+        _EmptyMcpArgvError, match="agent profile 'reviewer': The final Codex command"
+    ):
+        await agent_mod._run_agent(None, "review", agent_name="reviewer", no_mcp_config=True)
 
 
 @pytest.mark.asyncio

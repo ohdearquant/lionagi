@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 
 -- Must match SCHEMA_VERSION in db.py, which re-stamps this row on every open
 -- so a migrated database reports the shape it now has.
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '8');
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '10');
 INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('created_at', strftime('%s', 'now'));
 
 -- ── Message types (int enum for lion_class) ───────────────────────────────
@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS progressions (
 -- Auto-registered from session detection; also created explicitly via Studio.
 -- Uses name as primary key (project names are unique + used as FK in sessions.project).
 
+-- service-bootstrap begin projects
 CREATE TABLE IF NOT EXISTS projects (
     name         TEXT PRIMARY KEY,
     source       TEXT NOT NULL,
@@ -91,9 +92,11 @@ CREATE TABLE IF NOT EXISTS projects (
 
 CREATE INDEX IF NOT EXISTS idx_projects_source ON projects(source);
 CREATE INDEX IF NOT EXISTS idx_projects_updated ON projects(updated_at DESC);
+-- service-bootstrap end projects
 
 -- ── Run tags ──────────────────────────────────────────────────────────────
 -- User-defined m2m labels over runs (a run == a session). Free-form strings.
+-- service-bootstrap begin run_tags
 CREATE TABLE IF NOT EXISTS run_tags (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     tag        TEXT NOT NULL,
@@ -101,6 +104,7 @@ CREATE TABLE IF NOT EXISTS run_tags (
     PRIMARY KEY (session_id, tag)
 );
 CREATE INDEX IF NOT EXISTS idx_run_tags_tag ON run_tags(tag);
+-- service-bootstrap end run_tags
 
 -- ── Sessions ──────────────────────────────────────────────────────────────
 -- Scope boundary.  Owns a progression (the session-level message pool)
@@ -910,16 +914,17 @@ CREATE INDEX IF NOT EXISTS idx_engine_runs_parent_session
 -- a specific pipeline on demand without repeating its configuration.
 
 CREATE TABLE IF NOT EXISTS engine_defs (
-  id          TEXT    PRIMARY KEY,
+  id          TEXT    NOT NULL PRIMARY KEY,
   name        TEXT    NOT NULL UNIQUE,
-  kind        TEXT    NOT NULL,    -- one of the five engine kinds
+  kind        TEXT    NOT NULL,    -- engine registry key
   model       TEXT,               -- optional model override
   max_depth   INTEGER,            -- max pipeline depth [1, 100]
   max_agents  INTEGER,            -- max concurrent agents [1, 100]
   options     JSON,               -- {test_cmd?, export_dir?} only
   description TEXT,
   created_at  REAL    NOT NULL,
-  updated_at  REAL    NOT NULL
+  updated_at  REAL    NOT NULL,
+  CONSTRAINT ck_engine_defs_text_identity CHECK (typeof(id) = 'text' AND typeof(kind) = 'text')
 );
 
 CREATE INDEX IF NOT EXISTS idx_engine_defs_name
@@ -930,23 +935,26 @@ CREATE INDEX IF NOT EXISTS idx_engine_defs_updated
   ON engine_defs(updated_at DESC);
 
 -- ── Workflow definitions ──────────────────────────────────────────────────────
--- Named, persisted workflow graphs authored in the Studio Designer.  The
--- spec_json holds the canvas graph (nodes, edges, inputs, outputs) that the
--- frontend renders and serializes to YAML.
-
+-- Each graph is stored as its canonical JSON text (ADR-0073 A1).
 CREATE TABLE IF NOT EXISTS workflow_defs (
-  id          TEXT    PRIMARY KEY,
-  name        TEXT    NOT NULL UNIQUE,
-  description TEXT,
-  spec_json   JSON,
-  created_at  REAL    NOT NULL,
-  updated_at  REAL    NOT NULL
+  id TEXT PRIMARY KEY, namespace TEXT NOT NULL DEFAULT '', name TEXT NOT NULL,
+  description TEXT, head_revision_id TEXT NOT NULL, created_at REAL NOT NULL,
+  updated_at REAL NOT NULL, deleted_at REAL
 );
 
-CREATE INDEX IF NOT EXISTS idx_workflow_defs_name
-  ON workflow_defs(name);
-CREATE INDEX IF NOT EXISTS idx_workflow_defs_updated
-  ON workflow_defs(updated_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_defs_live_name
+  ON workflow_defs(namespace, name) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_workflow_defs_updated ON workflow_defs(updated_at);
+
+CREATE TABLE IF NOT EXISTS workflow_revisions (
+  id TEXT PRIMARY KEY, workflow_def_id TEXT NOT NULL REFERENCES workflow_defs(id),
+  revision INTEGER NOT NULL, spec_json TEXT NOT NULL, content_hash TEXT NOT NULL,
+  source_kind TEXT, source_session_id TEXT, source_playbook_name TEXT,
+  source_plan_hash TEXT, message TEXT, created_at REAL NOT NULL,
+  UNIQUE(workflow_def_id, revision)
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_revisions_hash
+  ON workflow_revisions(workflow_def_id, content_hash, revision);
 
 -- ── Session controls (ADR-0069 D1–D3: live-control transport) ───────────
 -- One row per operator control verb queued against a live session, polled by
@@ -1009,6 +1017,10 @@ CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_schedule_run
 -- Pruning a session clears session_id on its dispatches the same way.
 CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_session
   ON dispatch_outbox(session_id) WHERE session_id IS NOT NULL;
+-- The dispatch list reads the newest rows first; this index hands a bounded list
+-- its rows in that order, so the list does not sort the whole outbox.
+CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_created
+  ON dispatch_outbox(created_at DESC, id);
 
 -- ── Approvals (studio operator permission ledger) ──────────────────────────
 -- Server-side confirm-flow: a mutating action is proposed, a human grants or
@@ -1017,6 +1029,7 @@ CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_session
 -- action's parameters, checked at consume time so a granted approval can
 -- only execute the exact action it was granted for.
 
+-- service-bootstrap begin approvals
 CREATE TABLE IF NOT EXISTS approvals (
   id            TEXT    PRIMARY KEY,
   action_kind   TEXT    NOT NULL,
@@ -1043,6 +1056,7 @@ CREATE INDEX IF NOT EXISTS idx_approvals_status
   ON approvals(status) WHERE status IN ('pending', 'granted');
 CREATE INDEX IF NOT EXISTS idx_approvals_session
   ON approvals(session_id) WHERE session_id IS NOT NULL;
+-- service-bootstrap end approvals
 
 -- ── Approval evidence (hash-chained audit trail) ────────────────────────────
 -- Append-only: every approval lifecycle event (proposed/granted/denied/
@@ -1056,6 +1070,7 @@ CREATE INDEX IF NOT EXISTS idx_approvals_session
 -- hashed payload carries them only when one is set, so an unattributed row
 -- hashes as rows written before these columns existed.
 
+-- service-bootstrap begin approval_evidence
 CREATE TABLE IF NOT EXISTS approval_evidence (
   id                    TEXT    PRIMARY KEY,
   sequence              INTEGER NOT NULL,
@@ -1084,6 +1099,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_approval_evidence_sequence
   ON approval_evidence(sequence);
 CREATE INDEX IF NOT EXISTS idx_approval_evidence_approval
   ON approval_evidence(approval_id);
+-- service-bootstrap end approval_evidence
 
 -- ── Attention dispositions (Studio needs-attention discharge lifecycle) ────
 -- One row per derived attention item (item_id == "run:<id>" | "inv:<id>" |
@@ -1091,6 +1107,7 @@ CREATE INDEX IF NOT EXISTS idx_approval_evidence_approval
 -- Records what an operator decided about seeing a condition; the source
 -- run/invocation/schedule status is never written here. See attention.py.
 
+-- service-bootstrap begin attention_dispositions
 CREATE TABLE IF NOT EXISTS attention_dispositions (
   item_id        TEXT    PRIMARY KEY,
   state          TEXT    NOT NULL
@@ -1131,3 +1148,4 @@ CREATE INDEX IF NOT EXISTS idx_attention_disposition_history_item
   ON attention_disposition_history(item_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_attention_disposition_history_sequence
   ON attention_disposition_history(sequence);
+-- service-bootstrap end attention_dispositions

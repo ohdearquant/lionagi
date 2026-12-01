@@ -3,6 +3,8 @@
 > **Proposed amendment:** The immediate named-consumer delivery changes in this document remain subject to sign-off and are not implemented by this decision. The pre-existing ADR and its separately proposed Linux correction retain their own statuses.
 >
 > **Proposed partial amendment:** [Commit-ordered consumer enrollment](#proposed-partial-amendment-commit-ordered-consumer-enrollment) changes baseline storage and retention coordination for standalone v1. It is pending sign-off.
+>
+> **Amendment (accepted 2026-11-29):** [Identity-unverified dispositions launch no scheduler follow-up](#amendment-identity-unverified-dispositions-launch-no-scheduler-follow-up) keeps scheduler follow-ups from launching on an operator's disposition of an unverifiable run; reporting consumers still receive it.
 
 - **Status**: Accepted
 - **Kind**: Aspirational
@@ -1404,3 +1406,110 @@ and worker-protection outcomes retain their own handling.
     Restart counts zero in the first case and reads the same receipt once in
     the second. The candidate archive stays immutable. Measure both lock
     windows separately.
+
+## Amendment: identity-unverified dispositions launch no scheduler follow-up
+
+- **Status**: Accepted
+- **Date**: 2026-11-29
+
+### Context
+
+A run whose operating-system process identity cannot be verified is resolved by an
+operator disposition: `failed`, `aborted` or `cancelled`, with reason code
+`run.failed.identity_unverified`, `run.aborted.identity_unverified` or
+`run.cancelled.identity_unverified` (`lionhub/src/lionhub/state/reasons.py`, written by
+`lionhub/src/lionhub/state/lifecycle/service.py::SQLAlchemyLifecycleService.guarded_quarantine_disposition`
+on a session or an invocation). The disposition records the operator's decision. It says
+nothing about how the process ended, and the process may still be running.
+
+Today that terminal write is treated like any other. Every consumer receives it. The
+scheduler does not see that it was a disposition: it resolves an invocation's outcome from
+its child sessions' statuses and assigns its own reason codes
+(`lionhub/src/lionhub/orchestration/scheduler/scheduler_state.py::resolve_invocation_terminal`),
+so a disposed child session resolves as an ordinary failed, aborted or cancelled
+invocation, and the schedule's `on_fail` action launches.
+
+### Decisions
+
+1. **Reporting consumers still receive it.** The built-in consumers below report a
+   terminal event and receive a disposition exactly as they receive any other terminal
+   event. The envelope's `reason_code`, defined by this record's D2, is how a reader tells
+   a disposition from an observed end.
+   - two consumers that share the name `notify.settings.on_terminal` in two separate
+     registries, so neither replaces the other: Studio's durable settings consumer, a
+     `TerminalReconciler` consumer
+     (`lionhub/src/lionhub/orchestration/scheduler/terminal_reconciliation.py::run_terminal_reconciliation`,
+     `lionhub/src/lionhub/state/lifecycle/settings_delivery.py`), and the in-process handler
+     that the CLI and Studio startup register from the same settings in the process-local
+     `TerminalCallbackRegistry`, which replaces a same-name registration in place
+     (`lionhub/src/lionhub/state/lifecycle/notify_settings.py::register_settings_terminal_callback`);
+   - the scoped handler `notify.settings.on_terminal.<kind>.<id>`
+     (`lionhub/src/lionhub/state/lifecycle/notify_settings.py`);
+   - `notify.schedule.invocation.<id>` (`lionhub/src/lionhub/orchestration/scheduler/engine.py`);
+   - `notify.flow.<kind>.<id>` (`lionhub/src/lionhub/serve/cli/orchestrate/_notify.py`).
+
+   A notifier command or Python callable the operator configured for these runs as
+   configured. What it does is the operator's choice, as it is for every other terminal
+   event.
+2. **The scheduler's resolved outcome carries the disposition.** When the invocation row
+   or any of its child sessions carries one of the three codes, `resolve_invocation_terminal`
+   returns that disposition's status and reason code ahead of its existing precedence: any
+   disposition outranks every ordinary child outcome. When several do, the existing order
+   picks among the dispositions: `failed`, then `aborted`, then `cancelled`. So an
+   invocation with one child disposed as `cancelled` and another child that failed
+   ordinarily resolves as `cancelled` with `run.cancelled.identity_unverified`. The evidence
+   references are collected as today.
+3. **Scheduler chaining never launches from it.** The check lives in `_chain_selection`
+   (`lionhub/src/lionhub/orchestration/scheduler/engine.py`), the one function that both
+   selection sites call: `SchedulerEngine._fire_inner` and
+   `SchedulerEngine._reconcile_dispatched_orphans`. A caller added later inherits it.
+   `_chain_selection` takes only the schedule, the success flag and the chain depth today,
+   so the implementing change adds the resolved reason code to its arguments.
+   When the resolved reason code is one of the three codes, the selection is `none` and no
+   follow-up launches. The schedule run records
+   `{"kind": "chain_decision", "v": 1, "ref": "none"}` under ADR-0141 D1. That ADR's
+   three-value set is kept, and no new value is added. The schedule run's terminal status,
+   its reason code, which is the disposition's, and its signal are written as today, so the
+   row itself says why nothing followed.
+
+   The scheduler reads the child rows once per path. On the fire path it reads them when
+   the leader process exits, which
+   `lionhub/src/lionhub/orchestration/scheduler/subprocess.py::spawn_and_wait` reports by
+   returning the exit code. On startup recovery it reads them once every child session is
+   terminal. Selection, the schedule run's terminal write and the follow-up launch then
+   happen in one call with no second read of the child rows: `_fire_inner` resolves,
+   selects, writes and calls `_fire`, in that order, and `_reconcile_dispatched_orphans`
+   resolves, selects, writes and calls `_tracked_fire`, in that order. A disposition written
+   before that read selects `none`. A disposition written after it, including one that lands
+   between selection and launch, does not revoke the follow-up selected from the outcome the
+   scheduler observed; it still reaches the reporting consumers in Decision 1.
+4. **Programmatic registrations are not classified.**
+   `TerminalCallbackRegistry.register` (`lionhub/src/lionhub/state/lifecycle/callbacks.py`)
+   takes a name, a handler and optional kind and id filters. It records no effect class,
+   so the registry cannot tell a reporting handler from one that launches work. The
+   registry keeps delivering every terminal event, dispositions included. A registered
+   handler that launches work filters on `reason_code` itself. The public runtime
+   reference states this in the change that implements this amendment. This amendment adds no classification
+   field. Withholding dispositions from every programmatic handler was rejected: it would
+   silence reporting handlers, and it would leave their durable obligations unsettled.
+5. **What it does not change.** The terminal write and its audit history, the
+   reconciliation obligations, the epoch fence on quarantine state, and the actor
+   recorded on a disposition stay as they are.
+
+### Verify by
+
+1. For each of the three dispositions, written on a child session and separately on the
+   invocation row, on a schedule with an `on_fail` action, on the normal fire path and on
+   the startup reconciliation path, no follow-up run is created. The schedule run's
+   `chain_decision` is `none`, and its reason code is the disposition's.
+2. Control: the same schedule with an ordinary failure reason launches its `on_fail`
+   follow-up on both paths.
+3. A disposition written after the scheduler's read leaves the follow-up it selected in
+   place, and the disposition event still reaches the consumers in Decision 1.
+4. Each built-in consumer in Decision 1, counting the two named
+   `notify.settings.on_terminal` separately, receives the disposition event once on its
+   own delivery path, carrying the disposition's reason code.
+5. A handler registered through `TerminalCallbackRegistry.register` receives the
+   disposition event with its reason code.
+6. `li monitor run` resolves a disposed schedule run without waiting for a follow-up, as
+   it does for any `none` decision.

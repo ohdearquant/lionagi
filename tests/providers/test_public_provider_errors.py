@@ -12,10 +12,12 @@ from lionhub.providers import errors as public
 EXPECTED = {
     "ProviderError",
     "ProviderQuotaError",
+    "ProviderQuotaExhaustedError",
     "ProviderAuthError",
     "ProviderContextError",
     "ProviderCapacityError",
     "ProviderUnsupportedModelError",
+    "ProviderInvalidModelError",
     "ProviderSafetyError",
     "ProviderStreamDisconnectError",
     "ProviderTeardownError",
@@ -29,7 +31,7 @@ EXPECTED = {
 
 
 def test_public_error_exports_are_exact_and_exclude_other_private_module_names():
-    assert len(public.__all__) == 15
+    assert len(public.__all__) == 17
     assert set(public.__all__) == EXPECTED
     for name in ("classify_provider_error", "EmissionError", "_WorkerSpawnAdmissionError"):
         assert name not in public.__all__

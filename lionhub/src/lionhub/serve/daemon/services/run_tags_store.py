@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 from lionhub.orchestration.state_store import open_db as _open_db
 from lionhub.orchestration.state_store import require_file_store, store_exists, store_path
+from lionhub.state._service_schema import _service_ddl
 from lionhub.state.db import StateDB
 
 __all__ = ("add_tag", "remove_tag", "session_ids_with_tags", "tags_for_sessions")
@@ -18,15 +19,7 @@ __all__ = ("add_tag", "remove_tag", "session_ids_with_tags", "tags_for_sessions"
 # (999 on builds older than 3.32) so tag hydration cannot overflow it.
 _MAX_SQL_VARS = 900
 
-_ENSURE_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS run_tags (
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    tag        TEXT NOT NULL,
-    created_at REAL NOT NULL,
-    PRIMARY KEY (session_id, tag)
-);
-CREATE INDEX IF NOT EXISTS idx_run_tags_tag ON run_tags(tag);
-"""
+_ENSURE_TABLE_SQL = _service_ddl("run_tags")
 
 
 async def _ensure_table(db) -> None:

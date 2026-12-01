@@ -147,6 +147,11 @@ stays the last pre-stage validator: tool-pre hooks run entirely outside the
 spec-level chain, so any rewrite they make is visible to `security_pre`,
 never the other way around.
 
+A spec-level `security_pre` hook returns `None` to keep the arguments, a dict
+to replace them, or a `GateResult` to supply its verdict. An empty dict calls
+the tool with no arguments. Both `True` and `False` are invalid verdicts
+and stop the call as a control fault.
+
 Whichever layer rewrites the arguments — tool-pre hooks or the spec-level
 chain — the final dict is revalidated against the tool's `request_options`
 (when declared) immediately before the callable executes; a validation

@@ -309,7 +309,7 @@ async def test_a_new_run_hands_the_roles_tool_set_to_a_claude_agent(monkeypatch,
 
     await _run_agent("claude_code/sonnet", "do the thing", agent_name="role")
 
-    assert captured[-1]["tools"] == "Read,Grep,Glob"
+    assert captured[-1]["tools"] == ["Read", "Grep", "Glob"]
     assert captured[-1]["allowed_tools"] == ["Read", "Grep"]
     assert captured[-1]["disallowed_tools"] == ["WebFetch"]
 
@@ -370,7 +370,7 @@ async def test_a_resume_takes_the_tool_fields_its_role_declares_and_keeps_the_re
 
     await _run_agent(None, "continue", resume=branch_id, agent_name="role")
 
-    assert captured[-1]["tools"] == "Read"
+    assert captured[-1]["tools"] == ["Read"]
     assert captured[-1]["allowed_tools"] == ["Bash"]
     assert captured[-1]["disallowed_tools"] == ["Write"]
 

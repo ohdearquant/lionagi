@@ -25,9 +25,6 @@
     "footer": {
       "healthy": "بیک اینڈ آن لائن ہے",
       "unhealthy": "بیک اینڈ تک رسائی نہیں",
-      "db": "DB",
-      "version": "v",
-      "ecosystemLink": "khive.ai",
       "ecosystemPrefix": "Lion Studio،",
       "ecosystemSuffix": "ایکوسسٹم کا حصہ ہے",
       "ecosystemNewTab": "نئے ٹیب میں کھلتا ہے"
@@ -39,143 +36,24 @@
       "attention": "توجہ"
     },
     "topbar": {
-      "khiveLink": "khive.ai",
       "newTab": "نئے ٹیب میں کھلتا ہے"
     }
   },
   "runResume": {
-    "title": "Continue this run",
-    "description": "Send a follow-up into the saved branch, even after the original run finished.",
-    "branch": "Branch",
-    "chooseBranch": "Choose a branch",
-    "instruction": "Follow-up instruction",
-    "placeholder": "What should this branch do next?",
-    "instructionRequired": "Enter a follow-up instruction.",
-    "noBranches": "This run has no resumable branch.",
-    "failed": "Could not resume this run.",
-    "copyFailed": "Could not copy the command.",
-    "accepted": "Follow-up accepted",
-    "viewActivity": "View activity",
-    "submitting": "Resuming…",
-    "submit": "Resume",
-    "shortcut": "⌘/Ctrl+Enter",
     "checkingAvailability": "یہ جانچا جا رہا ہے کہ آیا یہ رن دوبارہ شروع کیا جا سکتا ہے…",
     "availabilityFailed": "یہ طے نہیں کیا جا سکا کہ آیا یہ رن دوبارہ شروع کیا جا سکتا ہے۔",
     "notResumable": "یہ رن دوبارہ شروع نہیں کیا جا سکتا۔",
     "continueDescription": "محفوظ شدہ منصوبے کو وہیں سے دوبارہ چلاتا ہے جہاں یہ رکا تھا — کوئی نئی ہدایت نہیں، منتخب کرنے کے لیے کوئی برانچ نہیں۔",
-    "continueSubmit": "جاری رکھیں",
-    "cli": {
-      "title": "CLI escape hatch",
-      "copy": "Copy",
-      "copied": "Copied",
-      "help": "Use this command in a terminal if browser resume is unavailable."
-    }
+    "continueSubmit": "جاری رکھیں"
   },
   "operator": {
-    "title": "Operator",
-    "command": "Toggle Operator",
-    "ariaLabel": "Operator conversation",
-    "close": "Close Operator",
-    "resize": "Resize Operator",
-    "loading": "Loading conversation",
-    "stop": "Stop",
-    "stopping": "Stopping…",
-    "retry": "Retry",
-    "newConversation": "Start a new conversation",
-    "jumpToLatest": "Jump to latest",
-    "loadOlder": "Load earlier activity",
-    "connection": {
-      "idle": "Ready",
-      "connecting": "Connecting",
-      "open": "Live",
-      "reconnecting": "Reconnecting",
-      "error": "Connection error"
-    },
-    "empty": {
-      "title": "What should we do?",
-      "body": "Ask Operator to investigate, explain, launch work, or prepare a change. Work it starts remains visible across Studio.",
-      "example": "Try: “Show me what needs attention.”"
-    },
-    "error": {
-      "title": "Conversation unavailable"
-    },
-    "errors": {
-      "load": "Could not load this conversation.",
-      "send": "Could not send this instruction.",
-      "stop": "Could not stop the current turn.",
-      "decision": "Could not record that decision.",
-      "effect": "Could not acknowledge this interface action.",
-      "rename": "Could not rename this conversation.",
-      "pin": "Could not update this conversation.",
-      "archive": "Could not update this conversation.",
-      "fork": "Could not fork this conversation."
-    },
-    "composer": {
-      "label": "Instruction",
-      "placeholder": "Ask Operator to investigate or run something…",
-      "busyPlaceholder": "Operator is working…",
-      "hint": "Enter to send · Shift+Enter for a new line",
-      "send": "Send",
-      "sending": "Sending…",
-      "autoAllow": "Auto-allow proposals"
-    },
-    "message": {
-      "you": "You",
-      "operator": "Operator",
-      "copy": "Copy",
-      "copied": "Copied"
-    },
-    "tool": {
-      "read": "read",
-      "draft": "draft",
-      "done": "Tool completed",
-      "failed": "Tool failed"
-    },
-    "proposal": {
-      "ariaLabel": "Action requiring permission",
-      "title": "Permission required",
-      "noTarget": "No versioned target",
-      "review": "Review exact command",
-      "elided": "Part of this command is hidden. Allow approves all of it.",
-      "elidedCharacters": "{count} characters are hidden. Allow approves all of it.",
-      "risk": {
-        "mutate": "change",
-        "execute": "execute",
-        "admin": "admin"
-      },
-      "allow": "Allow",
-      "deny": "Deny",
-      "deciding": "Saving…",
-      "resolved": "Decision recorded"
-    },
-    "confirmation": {
-      "required": "Waiting for your decision",
-      "confirmed": "Permission granted",
-      "denied": "Permission denied",
-      "cancelled": "Action cancelled",
-      "expired": "Permission expired",
-      "executed": "Approved action completed"
-    },
-    "effect": {
-      "requested": "Requested interface action: {kind}"
-    },
     "truncation": {
       "title": "اس ٹرن کا کچھ حصہ محفوظ نہیں رہا",
       "summary": "{frames} فریم محفوظ نہیں · {size}",
       "limit": " · حد: {limit}"
     },
-    "outcome": {
-      "completed": "Turn completed",
-      "failed": "Turn failed",
-      "cancelled": "Turn stopped"
-    },
-    "run": {
-      "open": "Open run"
-    },
     "model": {
-      "label": "Model",
       "default": "پہلے سے طے شدہ",
-      "unavailable": "{model} (unavailable)",
       "recommendedGroup": "{provider} · تجویز کردہ",
       "legacyGroup": "پرانا انتخاب",
       "efforts": "کوشش: {efforts}",
@@ -185,31 +63,9 @@
     "effort": {
       "label": "کوشش",
       "default": "پہلے سے طے شدہ"
-    },
-    "list": {
-      "toggle": "Conversations",
-      "ariaLabel": "Conversations",
-      "ariaLabelSelected": "Conversations: {title}",
-      "filter": {
-        "active": "Active",
-        "archived": "Archived",
-        "all": "All"
-      },
-      "pin": "Pin",
-      "unpin": "Unpin",
-      "archive": "Archive",
-      "unarchive": "Unarchive",
-      "fork": "Fork",
-      "forking": "Forking…",
-      "rename": "Rename",
-      "renameAriaLabel": "Rename {title}",
-      "renamePlaceholder": "Conversation title",
-      "empty": "No conversations yet",
-      "untitled": "Untitled conversation"
     }
   },
   "playfield": {
-    "title": "Playfield",
     "subtitle": "تمام پروجیکٹس کے چل رہے اور کیو شدہ Plays اور سیشنز",
     "allProjects": "تمام پروجیکٹس",
     "unassigned": "غیر تفویض شدہ",
@@ -265,9 +121,6 @@
     "newWorkflow": "نیا ورک فلو",
     "newAgent": "نیا ایجنٹ",
     "loading": "لوڈ ہو رہا ہے…",
-    "loadError": "Some catalog sources are unavailable.",
-    "detailEmptyTitle": "Choose something to inspect",
-    "detailEmptyBody": "Select an item from the catalog to see its configuration and activity.",
     "empty": {
       "all": "کوئی آئٹم نہیں ملا۔",
       "allHint": "شروع کرنے کے لیے اپنا پہلا ایجنٹ یا ورک فلو بنائیں۔",
@@ -308,7 +161,6 @@
       "saveDone": "محفوظ ہوگیا",
       "createTitle": "نیا ورک فلو",
       "createName": "ورک فلو کا نام",
-      "createNamePlaceholder": "my-workflow",
       "createSpec": "اسپیک (YAML)",
       "createSpecPlaceholder": "description: یہ ورک فلو کیا کرتا ہے\nprompt: |\\n  یہاں اپنی ہدایت لکھیں",
       "creating": "بنایا جا رہا ہے…",
@@ -326,7 +178,6 @@
       "fieldModel": "ماڈل",
       "fieldEffort": "ایفرٹ",
       "fieldPermission": "اجازت",
-      "fieldYolo": "Yolo",
       "modelPlaceholder": "مثلاً claude/claude-sonnet-4-6",
       "systemPromptPlaceholder": "سسٹم پرامپٹ…",
       "versionCount": "{count, plural, one {# ورژن} other {# ورژنز}}",
@@ -347,10 +198,8 @@
       "skillTools": "اجازت یافتہ ٹولز",
       "skillInstructions": "ہدایات",
       "pluginHooks": "ہکس",
-      "pluginMcp": "MCP",
       "pluginMcpServers": "MCP سرورز",
       "pluginHooksSection": "ہک کنفیگریشن",
-      "pluginReadmeSection": "README",
       "yes": "ہاں",
       "no": "نہیں",
       "usageCoverage": "اس مہارت یا پلگ ان کی نگرانی کا دائرہ نامعلوم ہے؛ صرف درج شدہ کالز دکھائی جاتی ہیں۔ کامیابی کی شرح ختم شدہ ریکارڈز میں کامیابی سے مکمل ہونے والے رنز شمار کرتی ہے۔ حالیہ اوقات اپ ڈیٹ کے بعد سے شمار ہوتے ہیں۔",
@@ -382,74 +231,7 @@
     },
     "tabsAria": "لائبریری ٹیبز",
     "masterAria": "لائبریری کیٹلاگ",
-    "detailAria": "آئٹم تفصیل",
-    "filterMcp": "MCP Server",
-    "newMcpServer": "New MCP Server",
-    "mcp": {
-      "transport": "Transport",
-      "transportStdio": "Command (stdio)",
-      "transportHttp": "URL (http)",
-      "command": "Command",
-      "commandPlaceholder": "e.g. npx",
-      "args": "Arguments",
-      "argsPlaceholder": "One argument per line",
-      "env": "Environment",
-      "envPlaceholder": "KEY=value, one per line",
-      "envHint": "Values are never shown once saved. Leave a KEY= line as-is to keep it, or delete the line to remove that key.",
-      "envValuesHidden": "Values are never sent back to the browser once saved.",
-      "noEnv": "No environment variables configured.",
-      "url": "URL",
-      "timeout": "Timeout (seconds)",
-      "enabled": "Enabled",
-      "disabled": "Disabled",
-      "checkConnection": "Check connection",
-      "checking": "Checking…",
-      "lastCheck": "Last connection check",
-      "neverChecked": "Never checked",
-      "connectionOk": "Connected",
-      "connectionFailed": "Failed",
-      "validationOk": "Configuration is valid.",
-      "remove": "Remove",
-      "confirmDelete": "Remove MCP server \"{name}\"? This cannot be undone.",
-      "createTitle": "New MCP Server",
-      "createName": "Server name",
-      "createNamePlaceholder": "my-server",
-      "creating": "Creating…",
-      "create": "Create",
-      "createError": "Could not create this server."
-    },
-    "filterHooks": "Hooks",
-    "hooks": {
-      "title": "Hooks",
-      "description": "Named, reusable hooks defined once here, then assembled per agent: each agent binds hooks from this library to events (before a tool call, on prompt submit, after a response). The same assembly runs on any provider CLI.",
-      "libraryTitle": "Hook library",
-      "newHook": "New hook",
-      "emptyLibrary": "No hooks defined yet. Create one to make it assemblable by every agent.",
-      "emptyLibraryHint": "Define hooks in the library first — attachments bind library hooks to events.",
-      "operatorTitle": "Operator assembly",
-      "operatorDescription": "Hooks the Studio Operator runs. The Operator inherits no user or project settings, so hooks attached here are the only ones its turns load.",
-      "enabled": "Enabled",
-      "save": "Save",
-      "saving": "Saving…",
-      "savedNotice": "Saved — applies from the next turn.",
-      "cancel": "Cancel",
-      "delete": "Delete",
-      "fieldName": "Name",
-      "fieldDescription": "Description",
-      "fieldCommand": "Command",
-      "fieldTimeout": "Timeout (seconds)",
-      "nameRequired": "A hook needs a name.",
-      "timeoutInvalid": "Timeout must be a number.",
-      "noAttachments": "No hooks attached.",
-      "attachmentHook": "Hook",
-      "attachmentOn": "on",
-      "attachmentEvent": "Event",
-      "attachmentMatcher": "Matcher",
-      "matcherPlaceholder": "matcher (optional)",
-      "removeAttachment": "Remove attachment",
-      "addAttachment": "Attach hook",
-      "agentSectionTitle": "Hooks"
-    }
+    "detailAria": "آئٹم تفصیل"
   },
   "history": {
     "title": "ہسٹری",
@@ -496,7 +278,6 @@
       "model": "ماڈل",
       "effort": "ایفرٹ",
       "project": "پروجیکٹ",
-      "id": "ID",
       "started": "شروع ہوا",
       "duration": "دورانیہ",
       "plays": "Play",
@@ -521,7 +302,6 @@
       "statTokensIn": "اِن پٹ ٹوکن",
       "statTokensOut": "آؤٹ پٹ ٹوکن",
       "statTopic": "موضوع",
-      "statPlay": "Play",
       "statPlaybook": "ورک فلو",
       "waitingMessages": "پیغامات کا انتظار…",
       "noMessages": "کوئی پیغام ریکارڈ نہیں ہوا",
@@ -570,34 +350,8 @@
       "collapseGraph": "ایگزیکیوشن گراف سمیٹیں",
       "closeExpandedGraph": "بند کریں",
       "nodeNoBranch": "“{node}” کے لیے کوئی برانچ نہیں ملی — یہ مرحلہ ابھی شروع نہیں ہوا۔",
-      "viewGraph": "Graph",
-      "viewList": "List",
-      "viewToggleLabel": "Graph or list view",
-      "selectedNode": "Selected: {node}",
       "controls": {
-        "pause": "Pause",
-        "pausePhasePausing": "Pausing…",
-        "pausePhasePaused": "Paused",
-        "resume": "Resume gate",
-        "steer": "Steer",
-        "steerSend": "Send",
-        "steerPlaceholder": "Message to steer the run…",
-        "confirmYes": "Confirm",
-        "confirmCancel": "Cancel",
-        "proposeFailed": "Could not propose the command.",
-        "confirmFailed": "Could not confirm the command.",
-        "confirm": {
-          "pause": "Confirm pause?",
-          "resume": "Confirm resume?",
-          "message": "Confirm sending this message?"
-        },
         "reason": {
-          "run-terminal": "This run has ended.",
-          "agent-no-pause-seam": "An agent run has no pause seam inside a single turn — steer instead.",
-          "no-live-consumer": "This run is a mirrored or imported session, so no runner would deliver a control.",
-          "already-pause-requested": "A pause has already been requested.",
-          "not-paused": "The run is not paused.",
-          "still-pausing": "Still finishing in-flight operations.",
           "no-executable-path": "اسے انجام دینے کے لیے ابھی کوئی کمانڈ موجود نہیں ہے۔",
           "no-project-scope": "اس رن کا کوئی پروجیکٹ نہیں ہے، اس لیے کنٹرول کی اجازت نہیں دی جا سکتی۔"
         }
@@ -617,10 +371,6 @@
       "data": "ڈیٹا"
     },
     "health": {
-      "stateDb": "State DB",
-      "stateDbSuffix": "state DB",
-      "wal": "WAL",
-      "walSuffix": "WAL",
       "phantoms": "فینٹم سیشنز",
       "phantomsNone": "کوئی نہیں ملا",
       "manageLink": "مینٹیننس میں مینیج کریں →",
@@ -630,8 +380,6 @@
       "manageBelow": "نیچے مینیج کریں"
     },
     "maintenance": {
-      "vacuum": "Vacuum",
-      "checkpoint": "Checkpoint",
       "prune": "فینٹمز حذف کریں",
       "running": "چل رہا ہے…",
       "done": "مکمل",
@@ -680,7 +428,6 @@
       "switchToLight": "لائٹ پر سوئچ کریں",
       "switchToDark": "ڈارک پر سوئچ کریں",
       "switchToEn": "انگریزی پر سوئچ کریں",
-      "switchToZh": "切换为中文",
       "english": "انگریزی",
       "chinese": "چینی"
     },
@@ -771,13 +518,9 @@
       "description": "تفصیل",
       "descriptionPlaceholder": "اختیاری تفصیل",
       "triggerType": "ٹرگر کی قسم",
-      "triggerCron": "Cron",
-      "triggerInterval": "Interval",
-      "triggerGithub": "GitHub Poll",
       "cronExpr": "Cron expression",
       "cronHint": "معیاری 5-field cron (min hr dom mon dow)",
       "intervalSec": "Interval (سیکنڈز)",
-      "githubRepo": "GitHub repo",
       "githubEvent": "ایونٹ فلٹر",
       "githubEventPrMerged": "PR merged",
       "githubEventPrOpened": "PR opened",
@@ -791,7 +534,6 @@
       "kindAgent": "ایجنٹ",
       "kindFlow": "فلو",
       "kindFanout": "فین آؤٹ",
-      "kindPlay": "Play",
       "model": "ماڈل",
       "modelHint": "شیڈولڈ کارروائیاں CLI کے ذریعے چلتی ہیں — claude_code/، codex/، gemini-cli/، یا pi/ ماڈل استعمال کریں۔ API پرووائیڈر strings فائر ٹائم پر ناکام ہوتی ہیں۔",
       "agentName": "ایجنٹ کا نام",
@@ -823,13 +565,9 @@
       "descriptionPlaceholder": "اختیاری تفصیل…",
       "sectionTrigger": "ٹرگر",
       "triggerType": "ٹرگر کی قسم",
-      "triggerCron": "Cron",
-      "triggerInterval": "Interval",
-      "triggerGithub": "GitHub poll",
       "cronExpr": "Cron expression",
       "cronHint": "معیاری 5-field cron (minute hour day month weekday)",
       "intervalSec": "Interval (سیکنڈز)",
-      "githubRepo": "Repository",
       "githubEvent": "ایونٹ فلٹر",
       "githubEventPrMerged": "PR merged",
       "githubEventPrOpened": "PR opened",
@@ -843,7 +581,6 @@
       "kindAgent": "ایجنٹ",
       "kindFlow": "فلو",
       "kindFanout": "فین آؤٹ",
-      "kindPlay": "Play",
       "model": "ماڈل",
       "modelHint": "CLI انجن ماڈل string، مثلاً claude_code/sonnet",
       "agentName": "ایجنٹ کا نام",
@@ -890,7 +627,6 @@
       "colNextFire": "اگلا اجراء",
       "colActions": "اعمال",
       "neverRun": "کبھی نہیں",
-      "notScheduled": "—",
       "editAction": "ترمیم کریں"
     },
     "trigger": {
@@ -962,7 +698,6 @@
       "back": "واپس",
       "loading": "سیشن لوڈ ہو رہا ہے…",
       "loadError": "سیشن لوڈ نہیں ہو سکا۔",
-      "id": "ID",
       "branches": "برانچز",
       "model": "ماڈل",
       "provider": "پرووائیڈر",
@@ -986,22 +721,6 @@
       "empty": "کوئی پچھلا سیشن اس فلٹر سے میل نہیں کھاتا۔",
       "loadMore": "مزید لوڈ کریں",
       "loadingMore": "لوڈ ہو رہا ہے…"
-    },
-    "filters": {
-      "searchPlaceholder": "Search sessions…",
-      "searchAria": "Search sessions by name or agent",
-      "allProjects": "All projects",
-      "noProject": "No project",
-      "projectAria": "Filter by project",
-      "projectSearchPlaceholder": "Search projects…",
-      "projectSearchAria": "Search projects",
-      "groupRecent": "Recent",
-      "groupAll": "All projects",
-      "noMatches": "No projects match your search",
-      "loadError": "Failed to load projects",
-      "retry": "Retry",
-      "dismiss": "Dismiss",
-      "clear": "Clear filters"
     }
   },
   "mission": {
@@ -1009,9 +728,11 @@
       "title": "مشن کنٹرول",
       "subtitle": "لائیو سسٹم اسٹیٹ — توجہ، فعال رنز، حالیہ ہسٹری",
       "ariaLabel": "مشن کنٹرول",
-      "summary": "⁨{running}⁩ چل رہے · ⁨{attention}⁩ توجہ طلب"
+      "summary": "⁨{running}⁩ چل رہے · ⁨{attention}⁩ توجہ طلب",
+      "summaryRunningOnly": "⁨{running}⁩ چل رہے"
     },
     "attention": {
+      "incomplete": "توجہ طلب اشیا کا ڈیٹا نامکمل ہے۔",
       "title": "توجہ درکار ہے",
       "viewAll": "سب دیکھیں →",
       "open": "کھولیں →",
@@ -1020,7 +741,8 @@
         "failed": "انفرا ناکامی",
         "stale": "سٹیل · کوئی سرگرمی نہیں",
         "stuck": "اٹکا ہوا · کوئی پیش رفت نہیں",
-        "gated": "منظوری کا منتظر"
+        "gated": "منظوری کا منتظر",
+        "unavailable": "دستیاب نہیں"
       },
       "more": "{count, plural, one {+# مزید — سب دیکھیں →} other {+# مزید — سب دیکھیں →}}",
       "digestLatest": "تازہ ترین: ⁨{name}⁩ · ⁨{age}⁩ پہلے",
@@ -1092,10 +814,6 @@
     "pulse": {
       "title": "پلس",
       "windowLabel": "سرگرمی ونڈو",
-      "window": {
-        "24h": "24h",
-        "7d": "7d"
-      },
       "loading": "سرگرمی لوڈ ہو رہی ہے…",
       "error": "سرگرمی دستیاب نہیں · ⁨{message}⁩",
       "unreachable": "API تک رسائی نہیں",
@@ -1148,7 +866,6 @@
     },
     "edge": {
       "kindReaction": "reaction",
-      "kindLoop": "loop",
       "kindPipeline": "hand-off",
       "kindQuiescence": "سب settle ہونے کے بعد",
       "descReaction": "ہر بار یہ سگنل پوسٹ ہو تو نیا یونٹ spawn ہوتا ہے۔",
@@ -1156,7 +873,6 @@
       "descPipeline": "براہ راست pipeline step — پچھلا اسٹیج return ہوتے ہی چلتا ہے۔",
       "descQuiescence": "upstream کے ہر آپریٹر کے settle ہونے کے بعد ایک بار فائر ہوتا ہے۔",
       "when": "جب",
-      "bound": "bound",
       "judgeDesc": "فائر ہونے سے پہلے quality judge پاس کرتا ہے (جب judge model سیٹ ہو)۔",
       "trace": "اس سگنل کو trace کریں",
       "close": "بند کریں"
@@ -1186,8 +902,6 @@
     "noFileActivity": "کوئی فائل سرگرمی ریکارڈ نہیں ہوئی۔",
     "noCommands": "کوئی کمانڈ ریکارڈ نہیں ہوئی۔",
     "noErrors": "کوئی خرابی نہیں۔ تمام ٹول کالز کامیاب رہیں۔",
-    "argsChip": "arguments",
-    "outputChip": "output",
     "countTools": "{count, plural, one {# ٹول} other {# ٹولز}}",
     "countFailed": "{count, plural, one {# ناکام} other {# ناکام}}",
     "countFiles": "{count, plural, one {# فائل} other {# فائلیں}}",
@@ -1214,6 +928,8 @@
     "tabAria": "⁨{label}⁩ ٹیب ⁨{position}⁩ از ⁨{total}⁩"
   },
   "workflow": {
+    "pinnedRevision": "ورک فلو {name} · نظر ثانی {version}",
+    "unpinnedRevision": "ورک فلو {name} · نظر ثانی درج نہیں ہے",
     "editorTitle": "ورک فلو ایڈیٹر",
     "save": "محفوظ کریں",
     "saving": "محفوظ ہو رہا ہے…",
@@ -1232,7 +948,6 @@
     "paletteLabel": "نوڈ پیلیٹ",
     "createTitle": "نیا ورک فلو",
     "createName": "نام",
-    "createNamePlaceholder": "my-workflow",
     "createDescription": "تفصیل",
     "createDescriptionPlaceholder": "یہ ورک فلو کیا کرتا ہے؟",
     "create": "بنائیں",
@@ -1244,16 +959,13 @@
     "engineModel": "ماڈل override",
     "engineModelPlaceholder": "انجن ڈیفالٹ استعمال کرنے کے لیے خالی چھوڑیں",
     "gateCondition": "شرط",
-    "gateConditionPlaceholder": "verdict == \"APPROVE\"",
     "gateConditionHint": "دوسرا outgoing edge، else branch ہے۔",
     "chatPrompt": "پرامپٹ",
     "chatPromptPlaceholder": "اس چیٹ step کے لیے ہدایت…",
     "outgoingEdges": "آؤٹ گوئنگ ایجز",
     "edgeCondition": "شرط",
-    "edgeConditionPlaceholder": "output == \"ok\"",
     "edgeConditionHint": "محفوظ کرنے یا چلانے پر اس کی تصدیق کی جاتی ہے۔",
     "edgeConditionWarning": "ہو سکتا ہے یہ درست ایکسپریشن نہ ہو — محفوظ کرنے پر دوبارہ جانچا جائے گا۔",
-    "edgeConditionTarget": "→ {target}",
     "edgeConditionInputUnsupported": "ان پُٹ نوڈ سے نکلنے والے ایج پر شرط سپورٹ نہیں ہے — درمیانی نوڈ کے ذریعے گیٹ کریں۔",
     "noOutgoingEdges": "کوئی آؤٹ گوئنگ ایج نہیں",
     "kinds": {
@@ -1264,7 +976,6 @@
       "engine": "انجن",
       "gate": "گیٹ"
     },
-    "yamlPaneTitle": "YAML",
     "yamlApply": "لاگو کریں",
     "yamlDiscard": "رد کریں",
     "yamlMoreErrors": "{count, plural, one {+# مزید} other {+# مزید}}",
@@ -1277,26 +988,11 @@
     "rackEmpty": "ابھی کوئی ورک فلو نہیں۔"
   },
   "daemon": {
-    "unreachable": {
-      "title": "Studio needs a local lionagi daemon",
-      "body": "Studio couldn't reach a daemon at {base}. Default port is 8765; your data stays on your machine.",
-      "install": "pip install \"lionagi[studio]\"",
-      "run": "li studio"
-    },
-    "wrongApp": {
-      "title": "Another program is using this port",
-      "body": "Something answered at {base}, but it isn't a lionagi daemon.",
-      "fix": "Stop that program, or point the daemon at a different port:",
-      "command": "li studio --port 8766"
-    },
     "accessRequired": {
       "title": "اس ڈیمن کو رسائی ٹوکن درکار ہے",
       "body": "{base} پر ایک lionagi ڈیمن نے جواب دیا، لیکن اس صفحے کو مسترد کر دیا۔ ڈیمن کسی دوسرے اوریجن کے صفحے کو صرف رسائی ٹوکن کے ساتھ قبول کرتا ہے، اور li studio کمانڈ اس صفحے کو کھولتے وقت اسے ٹوکن دیتی ہے۔",
-      "fix": "رسائی کے ساتھ Studio کھولنے کے لیے اسے وہاں چلائیں جہاں ڈیمن چل رہا ہے:",
-      "command": "li studio"
-    },
-    "retry": "Retry",
-    "dismiss": "Dismiss"
+      "fix": "رسائی کے ساتھ Studio کھولنے کے لیے اسے وہاں چلائیں جہاں ڈیمن چل رہا ہے:"
+    }
   },
   "teams": {
     "title": "ٹیمیں",

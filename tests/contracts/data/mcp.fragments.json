@@ -1,0 +1,56 @@
+{
+  "run-verbose": {
+    "type": "boolean",
+    "description": "Stream the agent's output as it is produced instead of printing only the final result, and silence the progress lines that would interleave with it.",
+    "default": false,
+    "x-flag": "--verbose",
+    "x-aliases": [
+      "-v"
+    ]
+  },
+  "run-theme": {
+    "type": "string",
+    "enum": [
+      "light",
+      "dark"
+    ],
+    "description": "Pick the colour scheme printed output is tuned for: 'light' or 'dark' terminal.",
+    "x-flag": "--theme"
+  },
+  "run-effort": {
+    "type": "string",
+    "description": "Override effort (overrides spec suffix). claude: low|medium|high|xhigh|max. codex: none|minimal|low|medium|high|xhigh|max|ultra (max/ultra clamp per model support). gemini-code/gemini-cli: folded into --model as Low|Medium|High (Gemini 3.1 Pro has no Medium).",
+    "x-flag": "--effort"
+  },
+  "run-timeout": {
+    "type": "integer",
+    "description": "Hard wall-clock timeout in seconds. When set, a [DEADLINE] preamble is injected into the agent's prompt so the agent knows its time budget and can pace reasoning accordingly.",
+    "x-flag": "--timeout"
+  },
+  "run-invocation": {
+    "type": "string",
+    "description": "Parent invocation id (from `li invoke start`). Groups this session under a skill orchestration record. Optional.",
+    "x-flag": "--invocation"
+  },
+  "run-project": {
+    "type": "string",
+    "description": "Explicit project name for this session. Overrides auto-detection from .lionagi/config.toml or git remote.",
+    "x-flag": "--project"
+  },
+  "schedule-id": {
+    "type": "string",
+    "description": "Id of the schedule, as returned by `li schedule list` in its `id` field.",
+    "x-positional": true
+  },
+  "schedule-json": {
+    "type": "boolean",
+    "description": "Emit JSON.",
+    "default": false,
+    "x-flag": "--json"
+  },
+  "schedule-set-file": {
+    "type": "string",
+    "description": "Path to a ScheduleSet YAML file.",
+    "x-positional": true
+  }
+}

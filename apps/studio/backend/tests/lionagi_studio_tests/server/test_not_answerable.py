@@ -266,16 +266,34 @@ def test_operator_startup_still_recovers_against_a_file_store(
     The fixture matters here for a second reason: `_started` is what this
     asserts, and inheriting a coordinator some earlier test already started
     would satisfy it without this call doing anything.
+
+    Startup and shutdown run in the one event loop `_run` creates, as the
+    lifespan runs them: startup leaves a background attachment sweep running,
+    and a sweep left behind in a closed loop fails whichever later test next
+    shuts the Operator down.
     """
     default = tmp_path / "state.db"
     _run(StateDB(default).open())
     _configure(monkeypatch, default=default, url=None)
 
     from lionagi_studio.operator.coordinator import get_operator_coordinator
-    from lionagi_studio.services.operator import operator_startup
+    from lionagi_studio.services.operator import operator_shutdown, operator_startup
 
     assert not get_operator_coordinator()._started, "the premise: nothing has started it yet"
-    assert _run(operator_startup()) == []
-    assert get_operator_coordinator()._started, (
+
+    async def start_then_stop() -> tuple[list[str], bool, list[asyncio.Task]]:
+        try:
+            recovered = await operator_startup()
+            started = get_operator_coordinator()._started
+        finally:
+            await operator_shutdown()
+        current = asyncio.current_task()
+        pending = [task for task in asyncio.all_tasks() if task is not current]
+        return recovered, started, pending
+
+    recovered, started, pending = _run(start_then_stop())
+    assert recovered == []
+    assert started, (
         "the coordinator never started, so recovery was skipped on a store that has a file"
     )
+    assert pending == [], "shutdown left a task running in the loop startup used"

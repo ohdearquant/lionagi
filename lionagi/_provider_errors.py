@@ -49,10 +49,28 @@ class _WorkerSpawnAdmissionError(ProviderError):
     retryable: ClassVar[bool] = False
 
 
+class _RunningSessionAdmissionError(_WorkerSpawnAdmissionError):
+    """The stored branch belongs to a running session that this setup cannot join."""
+
+    def __init__(self, session_id: str) -> None:
+        self.session_id = session_id
+        super().__init__(
+            f"Session {session_id} is still running in the state store. "
+            "Resuming it requires its execution continuation."
+        )
+
+
 class ProviderQuotaError(ProviderError):
     """The provider CLI rejected the request due to usage/rate limits."""
 
     retryable: ClassVar[bool] = True
+
+
+class ProviderQuotaExhaustedError(ProviderQuotaError):
+    """The account's individual allocation is exhausted until its reset or an upgrade."""
+
+    retryable: ClassVar[bool] = False
+    retry_after_seconds: int | None = None
 
 
 class ProviderAuthError(ProviderError):
@@ -73,6 +91,10 @@ class ProviderUnsupportedModelError(ProviderError):
     """The provider CLI rejected the request because the model or tool is not
     supported for the current account/configuration (e.g. a model name the
     signed-in account tier cannot use, or a tool the model doesn't support)."""
+
+
+class ProviderInvalidModelError(ProviderUnsupportedModelError):
+    """The requested model name is unknown to the provider."""
 
 
 class ProviderSafetyError(ProviderError):
@@ -210,10 +232,22 @@ _QUOTA_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"purchase\s+more\s+credits", re.IGNORECASE),
 ]
 
+_INDIVIDUAL_QUOTA = re.compile(
+    r"(?:^|agy returned status=ERROR:\s*)individual quota reached\b", re.IGNORECASE | re.MULTILINE
+)
+_RESET_DURATION = re.compile(
+    r"\bresets\s+in\s+(?=[0-9])(?:([0-9]{1,6})d)?(?:([0-9]{1,6})h)?"
+    r"(?:([0-9]{1,6})m)?(?:([0-9]{1,6})s)?(?=[.,\s]|$)",
+    re.IGNORECASE,
+)
+_INVALID_MODEL_PATTERNS = [re.compile(r"\binvalid model selection\s*\(", re.IGNORECASE)]
+
 _AUTH_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"invalid[\s._-]?api[\s._-]?key", re.IGNORECASE),
     re.compile(r"not\s+logged\s+in", re.IGNORECASE),
     re.compile(r"401.*unauthorized", re.IGNORECASE),
+    # The Antigravity CLI's report that it could not sign in.
+    re.compile(r"authentication\s+failed\s+or\s+timed\s+out", re.IGNORECASE),
 ]
 
 _CONTEXT_PATTERNS: list[re.Pattern[str]] = [
@@ -284,56 +318,36 @@ def classify_provider_error(
     """
     combined = f"{content}\n{stderr_tail}" if stderr_tail else content
 
-    if status == 429:
-        return ProviderQuotaError(content, stderr_tail=stderr_tail, raw=content)
-    if status is None:
-        for pat in _QUOTA_PATTERNS:
-            if pat.search(combined):
-                return ProviderQuotaError(content, stderr_tail=stderr_tail, raw=content)
+    # agy's ERROR is an adapter status, not an HTTP response. A different explicit
+    # HTTP status keeps precedence over quota language quoted in the message.
+    if status in (None, "ERROR", 429) and _INDIVIDUAL_QUOTA.search(combined):
+        exhausted = ProviderQuotaExhaustedError(content, stderr_tail=stderr_tail)
+        reset = _RESET_DURATION.search(combined)
+        if reset:
+            exhausted.retry_after_seconds = sum(
+                int(value or 0) * unit
+                for value, unit in zip(reset.groups(), (86400, 3600, 60, 1), strict=True)
+            )
+        return exhausted
+    if status == 429 or (status is None and any(p.search(combined) for p in _QUOTA_PATTERNS)):
+        return ProviderQuotaError(content, stderr_tail=stderr_tail)
 
-    for pat in _AUTH_PATTERNS:
-        if pat.search(combined):
-            return ProviderAuthError(content, stderr_tail=stderr_tail, raw=content)
-
-    for pat in _CONTEXT_PATTERNS:
-        if pat.search(combined):
-            return ProviderContextError(content, stderr_tail=stderr_tail, raw=content)
-
-    for pat in _CAPACITY_PATTERNS:
-        if pat.search(combined):
-            return ProviderCapacityError(content, stderr_tail=stderr_tail, raw=content)
-
-    for pat in _UNSUPPORTED_MODEL_PATTERNS:
-        if pat.search(combined):
-            return ProviderUnsupportedModelError(content, stderr_tail=stderr_tail, raw=content)
-
-    for pat in _SAFETY_PATTERNS:
-        if pat.search(combined):
-            return ProviderSafetyError(content, stderr_tail=stderr_tail, raw=content)
-
-    for pat in _STREAM_DISCONNECT_PATTERNS:
-        if pat.search(combined):
-            return ProviderStreamDisconnectError(content, stderr_tail=stderr_tail, raw=content)
-
-    for pat in _TEARDOWN_PATTERNS:
-        if pat.search(combined):
-            return ProviderTeardownError(content, stderr_tail=stderr_tail, raw=content)
-
-    # Ahead of the adapter catch-all deliberately, and the order is the whole
-    # change rather than a tidiness preference. A permission failure is reported
-    # BY an adapter, so its text can satisfy both patterns; whichever branch runs
-    # first wins, and the catch-all would swallow the specific cause while every
-    # pattern-level test still passed. The arm that pins this feeds a string
-    # matching both.
-    for pat in _PERMISSION_PATTERNS:
-        if pat.search(combined):
-            return ProviderPermissionError(content, stderr_tail=stderr_tail, raw=content)
-
-    for pat in _ADAPTER_PATTERNS:
-        if pat.search(combined):
-            return ProviderAdapterError(content, stderr_tail=stderr_tail, raw=content)
-
-    return ProviderError(content, stderr_tail=stderr_tail, raw=content)
+    # Check specific causes before the adapter status that surrounds their text.
+    for patterns, error_type in (
+        (_AUTH_PATTERNS, ProviderAuthError),
+        (_CONTEXT_PATTERNS, ProviderContextError),
+        (_CAPACITY_PATTERNS, ProviderCapacityError),
+        (_INVALID_MODEL_PATTERNS, ProviderInvalidModelError),
+        (_UNSUPPORTED_MODEL_PATTERNS, ProviderUnsupportedModelError),
+        (_SAFETY_PATTERNS, ProviderSafetyError),
+        (_STREAM_DISCONNECT_PATTERNS, ProviderStreamDisconnectError),
+        (_TEARDOWN_PATTERNS, ProviderTeardownError),
+        (_PERMISSION_PATTERNS, ProviderPermissionError),
+        (_ADAPTER_PATTERNS, ProviderAdapterError),
+    ):
+        if any(pattern.search(combined) for pattern in patterns):
+            return error_type(content, stderr_tail=stderr_tail)
+    return ProviderError(content, stderr_tail=stderr_tail)
 
 
 # --- Provider contract errors (deliberately not ProviderError subclasses) ---

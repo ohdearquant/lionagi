@@ -475,7 +475,7 @@ def _compiled_view_payload(branch):
         for uid in reversed(list(branch.progression))
         if isinstance(branch.msgs.messages[uid], Instruction)
     )
-    _instruction, request = _prepare_run_kwargs(
+    _instruction, request, _ = _prepare_run_kwargs(
         branch, None, ChatParam.from_branch(branch), ins=latest, imodel=branch.chat_model
     )
     payload, _headers = branch.chat_model.endpoint.create_payload(request=request)
@@ -825,7 +825,7 @@ async def test_a_fold_that_cuts_between_a_call_and_its_result_keeps_the_call_in_
 
     active = list(branch.progression)
     assert request.id not in active and result.id in active
-    _ins, kw = _prepare_run_kwargs(
+    _ins, kw, _ = _prepare_run_kwargs(
         branch, None, ChatParam.from_branch(branch), ins=added[-1], imodel=branch.chat_model
     )
     payload, _headers = branch.chat_model.endpoint.create_payload(request=kw)

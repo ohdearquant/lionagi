@@ -27,7 +27,8 @@ The **Attention** tab expands the overview's compact queue. Filter active,
 discharged, or all items. You can acknowledge an item as seen, or resolve,
 snooze, or mark an eligible item as expected. Acknowledgement keeps the item
 visible. Pending gates only allow acknowledgement here: follow the item to
-make the actual approval decision.
+make the actual approval decision. If Studio cannot read a play’s current metadata,
+its row shows **Unavailable**. You can still follow the play name to Fleet.
 
 Backend areas: runs, invocations, schedules, stats, and attention provide the
 execution summaries, activity, spend, and persistent attention dispositions.
@@ -84,6 +85,14 @@ Create a schedule, enable or disable it, open its definition, edit it, request
 a fire, and inspect recent fire history. A fire with a linked invocation can
 open the corresponding execution view.
 
+Schedules support the action kinds `agent`, `command`, `fanout`, `flow`,
+`flow_yaml`, and `play`. Engines are launch-only. Start an engine on demand
+with `li engine run <kind> <input>`.
+
+A legacy engine schedule can still be renamed. If its engine kind becomes
+unavailable, a manual trigger returns HTTP 400 and an automatic fire records
+a failed occurrence. Restoring the kind permits subsequent fires.
+
 Backend area: schedules owns definitions, fire requests, history, and limits.
 See [Automate work with schedules](../guides/studio-schedules.md).
 
@@ -118,7 +127,7 @@ Choose **New engine preset** to select a blueprint and configure its supported o
 Launch a saved preset with its required input, then open the engine session in Fleet.
 The detail lists up to five recent sessions by creation time. The launch records the
 resolved preset ID and its canonical engine session retains that ID. Historical sessions
-without this association have no preset history entry. State schema 8 adds the nullable
+without this association have no preset history entry. State schema 10 adds the nullable
 column and lookup index. Upgrade an existing writable store with `li state migrate`.
 
 Workflow remains hidden from the Library catalog. This boundary comes from
@@ -144,8 +153,9 @@ When all IDs on a page exceed that bound, the page has no next cursor and includ
 request-line limits on encoded IDs and cursors.
 Unregistered kinds and unreadable options remain listed as unavailable; their stored data is not
 rewritten. The descriptor's model and budget constraints describe preset/Studio admission only.
-Workflow engine-node overrides follow their existing validation path and are not governed by this
-descriptor.
+Workflow compilation checks each engine node's effective options against its registered kind.
+Node options override the stored preset before the compiler checks allowed keys, required keys
+and option values. A refusal identifies the workflow node.
 
 Preset creation and updates accept only registered kinds and options consumed by the selected
 kind. `PUT /api/engine-defs/{id}` uses field presence: omitted fields stay unchanged; null clears
@@ -156,7 +166,9 @@ unless the same request supplies a replacement.
 Unrelated edits with an unchanged kind preserve legacy options exactly, including unreadable
 or unused values. Presets with an unavailable kind remain read-only. Concurrent updates validate
 and write the same current row atomically; direct StateDB writers are internal and unvalidated.
-These write rules do not tighten legacy CLI or workflow execution.
+Legacy CLI launches continue to accept their existing options. The catalog can list a recognized
+option under `unused_option_keys` when it belongs to another kind. A workflow referencing that
+preset needs options supported by its selected kind.
 
 ## Teams
 

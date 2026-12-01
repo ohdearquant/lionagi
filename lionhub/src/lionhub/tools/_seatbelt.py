@@ -6,7 +6,7 @@ and 4).
 
 The policy takes the shape of the Codex CLI's macOS sandbox: deny by default, reads unrestricted
 except for the paths a caller names as unreadable, writes only under the writable roots, network
-only when asked for and never the keychain service. A policy given read roots instead allows reads
+only when asked for, and the keychain service only for a policy built with ``keychain``. A policy given read roots instead allows reads
 only under the writable roots, the read roots and a fixed system set; whether that holds is
 measured by `lionhub.tools.seatbelt_read_probe`, and no launch builds such a policy yet. Seatbelt judges the resolved path, so the roots
 and the unreadable paths are resolved before they are passed, and a read or write through a
@@ -60,6 +60,7 @@ _BASE_POLICY = """(version 1)
 # The network rules leave out the keychain service (com.apple.SecurityServer): with it, a confined
 # command can ask the security tool for any item whose access list admits that tool, and making
 # the keychain files unreadable does not stop it, since the service reads them, not the command.
+# A policy that must reach it asks for `_KEYCHAIN_POLICY` with `keychain`.
 _NETWORK_POLICY = """(allow network-outbound)
 (allow network-inbound)
 (allow system-socket (socket-domain AF_UNIX))
@@ -73,6 +74,13 @@ _NETWORK_POLICY = """(allow network-outbound)
   (global-name "com.apple.SystemConfiguration.configd")
   (global-name "com.apple.TrustEvaluationAgent"))
 (allow sysctl-read (sysctl-name-regex #"^net.routetable"))
+"""
+
+# The keychain service lookup the network rules carried until they left it out. Only the
+# Antigravity CLI's policy is built with it, and only when the global settings set
+# `child_sandbox.agy_keychain` (`lionhub.agent.child_sandbox.agy_keychain_allowed`).
+_KEYCHAIN_POLICY = """(allow mach-lookup
+  (global-name "com.apple.SecurityServer"))
 """
 
 # Runs as `python -I -S -c`: the confined editor checks the descriptor it will write.
@@ -264,7 +272,8 @@ class SeatbeltPolicy:
     reads only under the writable roots and these roots, beside the links and devices of
     ``_SYSTEM_READ_LITERALS``. ``for_workspace`` adds the system directories to the read roots.
     ``read_metadata`` names paths whose metadata alone is readable under read roots:
-    ``for_workspace`` puts there every path looked up on the way to the running interpreter."""
+    ``for_workspace`` puts there every path looked up on the way to the running interpreter.
+    ``keychain`` allows the lookup of the keychain service, ``_KEYCHAIN_POLICY``."""
 
     writable_roots: tuple[str, ...]
     read_only: tuple[str, ...] = ()
@@ -274,6 +283,7 @@ class SeatbeltPolicy:
     child_env: tuple[tuple[str, str], ...] = ()
     read_roots: tuple[str, ...] | None = None
     read_metadata: tuple[str, ...] = ()
+    keychain: bool = False
 
     @classmethod
     def for_workspace(
@@ -286,6 +296,7 @@ class SeatbeltPolicy:
         deny_read: Sequence[str | Path] = (),
         per_leg_uv_cache: bool = False,
         read_roots: Sequence[str | Path] | None = None,
+        keychain: bool = False,
         _command_env_names: frozenset[str] | None = None,
     ) -> SeatbeltPolicy:
         """Writes to the workspace, the uv cache, the temporary directory and ``extra_roots``; the
@@ -314,7 +325,9 @@ class SeatbeltPolicy:
         directories above them so their paths resolve, and of every directory and link on the
         way to the running interpreter, so it starts when it is reached through links outside
         the roots. A read root that is the home directory or holds it is refused, since every
-        read would then pass."""
+        read would then pass. ``keychain`` allows the lookup of the keychain service, so a
+        command can read any keychain item whose access list admits the program asking; the
+        caller decides it, and only the Antigravity CLI's policy passes it."""
         from lionhub.agent.child_sandbox import _refuse_a_home_workspace, _written_and_resolved
 
         _refuse_a_home_workspace(workspace_root)
@@ -393,6 +406,7 @@ class SeatbeltPolicy:
             child_env,
             readable,
             metadata,
+            keychain,
         )
 
     def _read_parents(self) -> tuple[str, ...]:
@@ -459,6 +473,8 @@ class SeatbeltPolicy:
                 f'(deny network-outbound (subpath (param "DENY_READ_{i}")))\n'
                 for i in range(len(self.deny_read))
             ]
+        if self.keychain:
+            parts.append(_KEYCHAIN_POLICY)
         if self.pty:
             parts.append(_PTY_POLICY)
         # A hard link gives a file outside the roots, or in a read-only or unreadable path, a

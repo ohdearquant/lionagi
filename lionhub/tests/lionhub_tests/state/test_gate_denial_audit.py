@@ -18,6 +18,7 @@ from lionagi.session.control import ToolInvocation
 from lionagi.session.observer import SessionObserver
 from lionagi.session.signal import GateDenied, Signal
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 
 @pytest_asyncio.fixture
@@ -25,16 +26,14 @@ async def audit_store(tmp_path):
     path = tmp_path / "state.db"
     db = StateDB(path)
     await db.open()
-    await db.create_progression("audit-progression")
-    await db.create_session(
-        {
-            "id": "audit-session",
-            "created_at": 100.0,
-            "progression_id": "audit-progression",
-            "name": "audit",
-            "status": "running",
-            "invocation_kind": "agent",
-        }
+    await seed_progression_session(
+        db,
+        id="audit-session",
+        created_at=100.0,
+        progression_id="audit-progression",
+        name="audit",
+        status="running",
+        invocation_kind="agent",
     )
     try:
         yield path, db

@@ -40,7 +40,7 @@ async def _payloads(model, caching, filtered):
     payloads = []
     for index, prompt in enumerate(("Find order A1", "Check the result", "Summarize it")):
         param = ChatParam(tool_schemas=branch.acts.schema_list) if index == 0 else ChatParam()
-        ins, request = _prepare_run_kwargs(branch, prompt, param, imodel=imodel)
+        ins, request, _ = _prepare_run_kwargs(branch, prompt, param, imodel=imodel)
         payload, _ = imodel.endpoint.create_payload(request)
         payloads.append(payload)
         branch.msgs.add_message(instruction=ins)

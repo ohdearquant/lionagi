@@ -185,6 +185,7 @@
       "communicate_in_process_group",
       "current_pid_markers",
       "env_without_state_db_url",
+      "env_without_state_store_settings",
       "group_member_pids",
       "kill_group_now",
       "live_group_members",

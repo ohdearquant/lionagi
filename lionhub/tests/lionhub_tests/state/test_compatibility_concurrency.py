@@ -19,13 +19,13 @@ import threading
 import time
 from pathlib import Path
 
-import pytest_asyncio
 from sqlalchemy import event
 
 from lionhub.state import db as db_mod
 from lionhub.state.db import StateDB
 
-from .test_compatibility_owner_ops import OWNER, _managed_store, _profile, _rows
+from ._managed_store import OWNER, _profile, _rows
+from ._managed_store import store as store
 from .test_compatibility_recovery import (
     _assert_the_store_is_sound,
     _framework_view,
@@ -212,11 +212,6 @@ class _ManagingWriter:
             busy, _log, _checkpointed = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
             self.checkpoints_blocked += busy
             self.probe.sample_wal()
-
-
-@pytest_asyncio.fixture
-async def store(tmp_path: Path) -> Path:
-    return await _managed_store(tmp_path / "managed.db")
 
 
 async def test_the_framework_and_the_managing_application_write_within_the_declared_limits(store):

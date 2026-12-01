@@ -257,6 +257,15 @@ See [Studio surfaces](../reference/studio-surfaces.md) for the current actions
 on each page and [the Studio model](../concepts/studio-model.md) for how the
 objects relate.
 
+## Engine export directory
+
+Studio workflow engines write exports under `engine-exports` in the LionAGI data directory.
+Set `LIONAGI_STUDIO_ENGINE_EXPORT_ROOT` to an absolute directory in the Studio daemon's
+environment before startup to use another root. In coding and hypothesis presets or workflow
+options, `export_dir` is a directory relative to that root. Studio validates the selected option
+when saving a preset and when compiling a run. Older preset options remain visible so you can edit
+them. The `li engine --export-dir` option keeps using the path supplied on the command line.
+
 ## Send your first Operator instruction
 
 1. Open Operator with the speech-bubble button, or press

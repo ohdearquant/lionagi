@@ -770,6 +770,7 @@ export function runMessageMemoKey(message: RunMessage): string {
   return [
     message.role ?? "",
     message.content ?? "",
+    message.servedModel ?? "",
     message.timestamp ?? "",
     message.function ?? "",
     message.summary ?? "",
@@ -1220,7 +1221,7 @@ function MessageFeed({
         if ((m.role === "tool_call" || m.role === "action") && !filters.tools) return null;
 
         if (m.withheld) {
-          return <WithheldBlock key={i} role={m.role} />;
+          return <WithheldBlock key={i} role={m.role} servedModel={m.servedModel} />;
         }
         if (m.role === "system") {
           return <SystemBlock key={i} content={m.content || ""} />;
@@ -1235,6 +1236,7 @@ function MessageFeed({
               key={i}
               anchorId={`step-${stepKey}-r${ordinal - 1}`}
               content={m.content || ""}
+              servedModel={m.servedModel}
               timestamp={m.timestamp}
               ordinal={ordinal}
               fileContext={fileContext}
@@ -1262,7 +1264,7 @@ function MessageFeed({
  * either dropped or drawn from an empty payload, and a reader has no way to
  * tell a turn that was refused from one that never happened.
  */
-function WithheldBlock({ role }: { role: string }) {
+function WithheldBlock({ role, servedModel }: { role: string; servedModel?: string }) {
   const t = useTranslations("runCard");
   return (
     <div className="flex items-center gap-2 border-b border-edge px-4 py-1.5">
@@ -1272,6 +1274,11 @@ function WithheldBlock({ role }: { role: string }) {
       <span className="rounded border border-edge bg-surface-overlay px-1.5 py-0.5 text-[length:var(--t-xs)] font-medium text-content-muted">
         {t("outputWithheld")}
       </span>
+      {servedModel && (
+        <span className="truncate font-mono text-[length:var(--t-xs)] text-content-muted">
+          {servedModel}
+        </span>
+      )}
     </div>
   );
 }
@@ -1421,12 +1428,14 @@ function PlanAssignmentsView({ assignments }: { assignments: PlanAssignment[] })
 function AssistantBlock({
   anchorId,
   content,
+  servedModel,
   timestamp,
   ordinal,
   fileContext,
 }: {
   anchorId: string;
   content: string;
+  servedModel?: string;
   timestamp?: number | null;
   ordinal: number;
   fileContext?: FileResolutionContext;
@@ -1460,6 +1469,11 @@ function AssistantBlock({
         >
           {isThinking ? t("roleThinking") : t("roleResponse")}
         </span>
+        {servedModel && (
+          <span className="truncate font-mono text-[length:var(--t-xs)] text-content-muted">
+            {servedModel}
+          </span>
+        )}
         {timestamp && (
           <span className="ml-auto text-[length:var(--t-xs)] text-content-muted">
             {formatTime(timestamp)}

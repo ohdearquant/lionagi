@@ -445,6 +445,10 @@ def _resolve_agent_target(target: AgentTarget, cwd: Path) -> dict[str, Any]:
         _validate_prompt,
     )
 
+    if not target.prompt.strip():
+        raise ValueError(
+            "target.prompt must not be empty: an agent schedule passes it to the agent as its task"
+        )
     source = "target.model" if target.model else f"profile {target.profile!r}"
     if not isinstance(resolved_model, str):
         raise ValueError(

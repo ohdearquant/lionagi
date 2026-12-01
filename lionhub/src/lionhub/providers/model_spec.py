@@ -491,6 +491,13 @@ def parse_model_spec(spec: str) -> ModelSpec:
         # Folded as the endpoint match folds it, so an alias such as "gemini-api" is refused
         # as the provider it names.
         provider = EndpointRegistry.canonical_provider(provider_raw) if has_provider else None
+        if provider in PROVIDERS_EFFORT_VIA_MODEL_NAME:
+            from lionhub.providers.google._agy_models import _agy_alias_target
+
+            # The suffix is part of a custom model's literal name. Only a
+            # recognized family gives it a meaning as a separate effort.
+            if _agy_alias_target(name) is None:
+                return ModelSpec(model=spec, effort=None)
         if provider in PROVIDERS_NO_EFFORT:
             raise ValueError(
                 f"Provider '{provider_raw}' does not support effort levels. "

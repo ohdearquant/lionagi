@@ -240,6 +240,10 @@ function formatValidationErrors(detail: unknown[]): string | undefined {
   return hidden > 0 ? `${shown.join("; ")} (+${hidden} more)` : shown.join("; ");
 }
 
+function writeJson<T>(path: string, method: "POST" | "PUT" | "PATCH", body: unknown): Promise<T> {
+  return fetchJson<T>(path, { method, body: JSON.stringify(body) });
+}
+
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${API_BASE}${path}`;
 
@@ -556,11 +560,7 @@ export async function createOperatorConversation(input?: {
   project?: string | null;
   title?: string | null;
 }): Promise<OperatorConversation> {
-  const response = await fetchJson<unknown>("/api/operator/conversations", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input ?? {}),
-  });
+  const response = await writeJson<unknown>("/api/operator/conversations", "POST", input ?? {});
   const raw = asRecord(response);
   return normalizeOperatorConversation(raw.conversation ?? raw);
 }
@@ -591,13 +591,10 @@ export async function updateOperatorConversation(
   if ("title" in patch) body.title = patch.title;
   if ("pinned" in patch) body.pinned = patch.pinned;
   if ("status" in patch) body.status = patch.status;
-  const response = await fetchJson<unknown>(
+  const response = await writeJson<unknown>(
     `/api/operator/conversations/${encodeURIComponent(conversationId)}`,
-    {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    },
+    "PATCH",
+    body,
   );
   const raw = asRecord(response);
   return normalizeOperatorConversation(raw.conversation ?? raw);
@@ -610,13 +607,10 @@ export async function forkOperatorConversation(
   const body: Record<string, unknown> = {};
   if (options?.upToSequence != null) body.upToSequence = options.upToSequence;
   if (options?.title != null) body.title = options.title;
-  const response = await fetchJson<unknown>(
+  const response = await writeJson<unknown>(
     `/api/operator/conversations/${encodeURIComponent(conversationId)}/fork`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    },
+    "POST",
+    body,
   );
   const raw = asRecord(response);
   const conversation = normalizeOperatorConversation(raw.conversation ?? raw);
@@ -675,20 +669,17 @@ export async function submitOperatorTurn(
   conversationId: string,
   request: OperatorTurnRequest,
 ): Promise<OperatorTurnAccepted> {
-  return fetchJson<OperatorTurnAccepted>(
+  return writeJson<OperatorTurnAccepted>(
     `/api/operator/conversations/${encodeURIComponent(conversationId)}/turns`,
+    "POST",
     {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        instruction: request.instruction,
-        context: request.context,
-        expected_last_sequence: request.expectedLastSequence,
-        ...(request.model ? { model: request.model } : {}),
-        ...(request.provider ? { provider: request.provider } : {}),
-        ...(request.effort ? { effort: request.effort } : {}),
-        ...(request.clearSelection ? { clear_selection: true } : {}),
-      }),
+      instruction: request.instruction,
+      context: request.context,
+      expected_last_sequence: request.expectedLastSequence,
+      ...(request.model ? { model: request.model } : {}),
+      ...(request.provider ? { provider: request.provider } : {}),
+      ...(request.effort ? { effort: request.effort } : {}),
+      ...(request.clearSelection ? { clear_selection: true } : {}),
     },
   );
 }
@@ -705,13 +696,10 @@ export async function reportOperatorView(
   conversationId: string,
   context: OperatorContextSnapshot & { observationSeq: number; observerId: string },
 ): Promise<void> {
-  await fetchJson<unknown>(
+  await writeJson<unknown>(
     `/api/operator/conversations/${encodeURIComponent(conversationId)}/view`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(context),
-    },
+    "POST",
+    context,
   );
 }
 
@@ -747,13 +735,10 @@ export async function acknowledgeOperatorEffect(
         rejectionCode: OperatorEffectRejectionCode;
       },
 ): Promise<{ effectId: string; status: "applied" | "rejected" }> {
-  return fetchJson(
+  return writeJson(
     `/api/operator/conversations/${encodeURIComponent(conversationId)}/effects/${encodeURIComponent(effectId)}/ack`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(acknowledgement),
-    },
+    "POST",
+    acknowledgement,
   );
 }
 
@@ -1068,11 +1053,11 @@ export async function resumeRun(
   runId: string,
   request: RunResumeRequest,
 ): Promise<RunResumeResponse> {
-  return fetchJson<RunResumeResponse>(`/api/runs/${encodeURIComponent(runId)}/resume`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
-  });
+  return writeJson<RunResumeResponse>(
+    `/api/runs/${encodeURIComponent(runId)}/resume`,
+    "POST",
+    request,
+  );
 }
 
 // Read-only precheck (services/run_resume.py resume_availability) so the UI
@@ -1189,32 +1174,21 @@ export async function getWorkerRaw(name: string): Promise<WorkerRaw> {
 }
 
 export async function createWorker(name: string, data: WorkerFormData): Promise<unknown> {
-  return fetchJson<unknown>(`/api/playbooks/${encodeURIComponent(name)}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  return writeJson<unknown>(`/api/playbooks/${encodeURIComponent(name)}`, "POST", data);
 }
 
 export async function updateWorker(name: string, data: WorkerFormData): Promise<unknown> {
-  return fetchJson<unknown>(`/api/playbooks/${encodeURIComponent(name)}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  return writeJson<unknown>(`/api/playbooks/${encodeURIComponent(name)}`, "PUT", data);
 }
 
 export async function validateWorker(
   name: string,
   data: WorkerFormData,
 ): Promise<{ ok: boolean; errors?: string[] }> {
-  return fetchJson<{ ok: boolean; errors?: string[] }>(
+  return writeJson<{ ok: boolean; errors?: string[] }>(
     `/api/playbooks/${encodeURIComponent(name)}/validate`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    },
+    "POST",
+    data,
   );
 }
 
@@ -1303,11 +1277,7 @@ export async function updatePlaybook(
   name: string,
   payload: Record<string, unknown>,
 ): Promise<unknown> {
-  return fetchJson<unknown>(`/api/playbooks/${encodeURIComponent(name)}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+  return writeJson<unknown>(`/api/playbooks/${encodeURIComponent(name)}`, "PUT", payload);
 }
 
 // ADR-0014: Run button is defaults-only. No task/cwd payload — the backend
@@ -1376,10 +1346,9 @@ export async function installBuiltinPlaybook(name: string): Promise<InstallBuilt
 // /api/playbooks/{name}/run) is a 501 stub (# TODO(lift-backend-writes) in
 // services/playbooks.py) — this goes through /api/launches instead.
 export async function launchPlaybook(name: string): Promise<LaunchResult> {
-  return fetchJson<LaunchResult>(`/api/launches/`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action_kind: "play", action_playbook: name }),
+  return writeJson<LaunchResult>(`/api/launches/`, "POST", {
+    action_kind: "play",
+    action_playbook: name,
   });
 }
 
@@ -1394,19 +1363,11 @@ export async function getAgent(name: string): Promise<AgentProfile> {
 }
 
 export async function createAgent(name: string, data: AgentProfile): Promise<unknown> {
-  return fetchJson<unknown>(`/api/agents/${encodeURIComponent(name)}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  return writeJson<unknown>(`/api/agents/${encodeURIComponent(name)}`, "POST", data);
 }
 
 export async function updateAgent(name: string, data: Partial<AgentProfile>): Promise<unknown> {
-  return fetchJson<unknown>(`/api/agents/${encodeURIComponent(name)}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  return writeJson<unknown>(`/api/agents/${encodeURIComponent(name)}`, "PUT", data);
 }
 
 export async function deleteAgent(name: string): Promise<{ deleted: boolean; name: string }> {
@@ -1454,6 +1415,11 @@ export interface SessionSummary {
 export interface SessionMessage {
   id: string;
   role: string;
+  model_attribution?: {
+    version: 1;
+    source: "claude_jsonl";
+    served_model: string;
+  };
   /**
    * Null when the server refused to decode this payload, which it does above a
    * size ceiling. Nullable rather than optional on purpose: the withholding is
@@ -1509,6 +1475,12 @@ export interface SessionStreamSnapshot {
 }
 
 export interface SessionDetail {
+  workflow_def_id?: string;
+  workflow_def_name?: string | null;
+  workflow_provenance?: "pinned" | "unpinned";
+  workflow_revision_id?: string | null;
+  workflow_revision?: number;
+  workflow_content_hash?: string;
   id: string;
   name: string;
   invocation_kind?: string | null;
@@ -2124,16 +2096,15 @@ export async function saveDefinition(
   saved_at: number;
   message: string | null;
 }> {
-  return fetchJson<{
+  return writeJson<{
     kind: string;
     name: string;
     version: number;
     saved_at: number;
     message: string | null;
-  }>(`/api/definitions/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content, message }),
+  }>(`/api/definitions/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`, "POST", {
+    content,
+    message,
   });
 }
 
@@ -2194,11 +2165,11 @@ export interface SkillValidationResult {
 }
 
 export async function validateSkill(name: string, content: string): Promise<SkillValidationResult> {
-  return fetchJson<SkillValidationResult>(`/api/skills/${encodeURIComponent(name)}/validate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content }),
-  });
+  return writeJson<SkillValidationResult>(
+    `/api/skills/${encodeURIComponent(name)}/validate`,
+    "POST",
+    { content },
+  );
 }
 
 // ─── Plugins ──────────────────────────────────────────────────────────────────
@@ -2319,22 +2290,14 @@ export async function registerMcpServer(
   name: string,
   data: McpServerConfigInput,
 ): Promise<McpServerSummary> {
-  return fetchJson<McpServerSummary>("/api/mcp/servers/", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, ...data }),
-  });
+  return writeJson<McpServerSummary>("/api/mcp/servers/", "POST", { name, ...data });
 }
 
 export async function updateMcpServer(
   name: string,
   data: McpServerConfigInput,
 ): Promise<McpServerSummary> {
-  return fetchJson<McpServerSummary>(`/api/mcp/servers/${encodeURIComponent(name)}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  return writeJson<McpServerSummary>(`/api/mcp/servers/${encodeURIComponent(name)}`, "PUT", data);
 }
 
 export async function setMcpServerEnabled(
@@ -2369,13 +2332,10 @@ export async function validateMcpServer(
   name: string,
   data: McpServerConfigInput & { check_connection?: boolean },
 ): Promise<McpServerValidationResult> {
-  return fetchJson<McpServerValidationResult>(
+  return writeJson<McpServerValidationResult>(
     `/api/mcp/servers/${encodeURIComponent(name || "new")}/validate`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, ...data }),
-    },
+    "POST",
+    { name, ...data },
   );
 }
 
@@ -2436,11 +2396,7 @@ export async function getAdminDoctor(): Promise<AdminDoctorResponse> {
 }
 
 export async function pruneAdmin(body: AdminPruneRequest): Promise<{ pruned: number }> {
-  return fetchJson<{ pruned: number }>("/api/admin/prune", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return writeJson<{ pruned: number }>("/api/admin/prune", "POST", body);
 }
 
 export interface AdminEvent {
@@ -2492,11 +2448,7 @@ export interface MaintenanceResult {
 }
 
 export async function runMaintenance(action: MaintenanceAction): Promise<MaintenanceResult> {
-  return fetchJson<MaintenanceResult>("/api/admin/maintenance", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action }),
-  });
+  return writeJson<MaintenanceResult>("/api/admin/maintenance", "POST", { action });
 }
 
 // ─── Teams (`li team` crews with a shared inbox) ──────────────────────────────
@@ -2572,22 +2524,14 @@ export async function createProject(data: {
   description?: string;
   path?: string;
 }): Promise<unknown> {
-  return fetchJson<unknown>("/api/projects/", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  return writeJson<unknown>("/api/projects/", "POST", data);
 }
 
 export async function updateProject(
   name: string,
   data: { github?: string; description?: string; path?: string },
 ): Promise<unknown> {
-  return fetchJson<unknown>(`/api/projects/${encodeURIComponent(name)}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  return writeJson<unknown>(`/api/projects/${encodeURIComponent(name)}`, "PUT", data);
 }
 
 export async function deleteProject(name: string): Promise<unknown> {
@@ -2720,19 +2664,11 @@ export async function getSchedule(id: string): Promise<ScheduleDetail> {
 export async function createSchedule(
   data: Record<string, unknown>,
 ): Promise<{ id: string; name: string }> {
-  return fetchJson<{ id: string; name: string }>("/api/schedules/", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  return writeJson<{ id: string; name: string }>("/api/schedules/", "POST", data);
 }
 
 export async function updateSchedule(id: string, data: Record<string, unknown>): Promise<unknown> {
-  return fetchJson<unknown>(`/api/schedules/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  return writeJson<unknown>(`/api/schedules/${encodeURIComponent(id)}`, "PATCH", data);
 }
 
 export async function deleteSchedule(id: string): Promise<unknown> {
@@ -2748,11 +2684,7 @@ export async function enableSchedule(id: string): Promise<unknown> {
 }
 
 export async function disableSchedule(id: string, data: { reason: string }): Promise<unknown> {
-  return fetchJson<unknown>(`/api/schedules/${encodeURIComponent(id)}/disable`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  return writeJson<unknown>(`/api/schedules/${encodeURIComponent(id)}/disable`, "POST", data);
 }
 
 export async function triggerSchedule(id: string): Promise<{ run_id: string }> {
@@ -2807,6 +2739,44 @@ export interface AttentionDispositionHistoryEntry {
   created_at: number;
 }
 
+export interface AttentionReadItem {
+  id: string;
+  kind: "run" | "invocation" | "schedule" | "play";
+  name: string;
+  reason: "streak" | "failed" | "stale" | "stuck" | "gated" | "unavailable";
+  started_at: number | string | null;
+  href: string;
+  status: string | null;
+  streak_count?: number;
+  reason_summary?: string;
+  disposition?: AttentionDisposition;
+  session_id?: string | null;
+}
+
+export interface AttentionBoardSample {
+  now: number;
+  sources: Record<
+    "runs" | "invocations" | "schedules" | "gated_plays" | "dispositions",
+    {
+      state: "fresh" | "stale" | "never_loaded";
+      sampled_at: number | null;
+      error_class: "timeout" | "unavailable" | "read_failed" | null;
+      truncated: boolean;
+    }
+  >;
+  active: AttentionReadItem[];
+  discharged: AttentionReadItem[];
+  unacknowledged_count: number | null;
+  system_empty: boolean;
+  runs: RunSummary[];
+  invocations: InvocationSummary[];
+}
+
+/** Read both Mission Control and Attention from the same server-owned projection. */
+export function readAttentionBoard(): Promise<AttentionBoardSample> {
+  return fetchJson<AttentionBoardSample>("/api/attention/?include_board=true");
+}
+
 /** Batch-read current, non-lapsed dispositions keyed by item_id. */
 export async function listAttentionDispositions(): Promise<Record<string, AttentionDisposition>> {
   const res = await fetchJson<{ dispositions: Record<string, AttentionDisposition> }>(
@@ -2833,19 +2803,16 @@ export async function putAttentionDisposition(
     revision?: number;
   },
 ): Promise<AttentionDisposition> {
-  return fetchJson<AttentionDisposition>(
+  return writeJson<AttentionDisposition>(
     `/api/attention/dispositions/${encodeURIComponent(itemId)}`,
+    "PUT",
     {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        state: body.state,
-        source_status: body.sourceStatus,
-        note: body.note,
-        expires_at: body.expiresAt,
-        actor: body.actor,
-        revision: body.revision,
-      }),
+      state: body.state,
+      source_status: body.sourceStatus,
+      note: body.note,
+      expires_at: body.expiresAt,
+      actor: body.actor,
+      revision: body.revision,
     },
   );
 }
@@ -2938,6 +2905,7 @@ export interface GatedPlaySummary {
   play_name: string;
   /** Play lifecycle status; null when the live state is unavailable. */
   status?: string | null;
+  live_state?: "ok" | "unavailable";
   started_at: number | null;
   updated_at: number | null;
   feedback: string | null;
@@ -3058,22 +3026,14 @@ export async function getEngineDef(defId: string): Promise<EngineDef> {
 export async function createEngineDef(
   body: CreateEngineDefRequest,
 ): Promise<{ id: string; name: string; created_at: number }> {
-  return fetchJson(`/api/engine-defs/`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return writeJson(`/api/engine-defs/`, "POST", body);
 }
 
 export async function updateEngineDef(
   defId: string,
   body: UpdateEngineDefRequest,
 ): Promise<{ ok: boolean }> {
-  return fetchJson(`/api/engine-defs/${encodeURIComponent(defId)}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return writeJson(`/api/engine-defs/${encodeURIComponent(defId)}`, "PUT", body);
 }
 
 export async function deleteEngineDef(defId: string): Promise<{ ok: boolean }> {
@@ -3122,6 +3082,9 @@ export interface WorkflowSpec {
 }
 
 export interface WorkflowDef {
+  revision_id: string;
+  revision: number;
+  content_hash: string;
   id: string;
   name: string;
   description: string | null;
@@ -3143,6 +3106,7 @@ export interface CreatedWorkflowDef {
 }
 
 export interface UpdateWorkflowDefRequest {
+  expected_revision?: number;
   name?: string;
   description?: string;
   spec_json?: WorkflowSpec;
@@ -3156,25 +3120,29 @@ export async function getWorkflowDef(defId: string): Promise<WorkflowDef> {
   return fetchJson<WorkflowDef>(`/api/workflow-defs/${encodeURIComponent(defId)}`);
 }
 
+export interface WorkflowRevision {
+  id: string;
+  workflow_def_id: string;
+  revision: number;
+  content_hash: string;
+  spec_json: WorkflowSpec | null;
+}
+
+export function getWorkflowRevision(defId: string, revision: number): Promise<WorkflowRevision> {
+  return fetchJson(`/api/workflow-defs/${encodeURIComponent(defId)}?revision=${revision}`);
+}
+
 export async function createWorkflowDef(
   body: CreateWorkflowDefRequest,
 ): Promise<CreatedWorkflowDef> {
-  return fetchJson(`/api/workflow-defs/`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return writeJson(`/api/workflow-defs/`, "POST", body);
 }
 
 export async function updateWorkflowDef(
   defId: string,
   body: UpdateWorkflowDefRequest,
-): Promise<{ ok: boolean }> {
-  return fetchJson(`/api/workflow-defs/${encodeURIComponent(defId)}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+): Promise<{ ok: boolean; revision: number }> {
+  return writeJson(`/api/workflow-defs/${encodeURIComponent(defId)}`, "PUT", body);
 }
 
 export async function deleteWorkflowDef(defId: string): Promise<{ ok: boolean }> {
@@ -3229,11 +3197,7 @@ export async function launchEngine(body: {
   action_engine_def: string;
   action_prompt: string;
 }): Promise<LaunchResult> {
-  return fetchJson(`/api/launches/`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return writeJson(`/api/launches/`, "POST", body);
 }
 
 /** One named, reusable hook definition from the shared hook library. */
@@ -3271,11 +3235,11 @@ export async function getHookLibrary(): Promise<HookLibrary> {
 }
 
 export async function putHookDef(name: string, spec: HookDef): Promise<HookDef & { name: string }> {
-  return fetchJson<HookDef & { name: string }>(`/api/hooks/library/${encodeURIComponent(name)}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(spec),
-  });
+  return writeJson<HookDef & { name: string }>(
+    `/api/hooks/library/${encodeURIComponent(name)}`,
+    "PUT",
+    spec,
+  );
 }
 
 export async function deleteHookDef(name: string): Promise<{ ok: boolean }> {
@@ -3301,9 +3265,5 @@ export async function putOperatorHooks(config: {
   enabled: boolean;
   attachments: HookAttachment[];
 }): Promise<OperatorHooksConfig> {
-  return fetchJson<OperatorHooksConfig>("/api/operator/hooks", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(config),
-  });
+  return writeJson<OperatorHooksConfig>("/api/operator/hooks", "PUT", config);
 }

@@ -141,12 +141,46 @@ def _merge_effort_kwargs(config: dict, update: dict) -> None:
     config.update(update)
 
 
-def _set_api_effort(
-    config: dict, provider: str, model: str, effort: str, *, origin: str = "explicit"
-) -> bool:
-    update = _api_effort_kwargs(provider, model, effort, origin=origin)
-    _merge_effort_kwargs(config, update)
-    return bool(update)
+def _select_agent_effort(
+    provider: str, model: str, requested: str | None, origin: str, stored: str | None
+) -> tuple[str | None, str]:
+    """A new request wins. An inherited level follows the resumed model's policy."""
+    if requested is not None or stored is None:
+        return requested, origin
+    if provider == "anthropic":
+        from lionhub.providers.model_spec import _clamp_claude_effort
+
+        return _clamp_claude_effort(stored, model), "explicit"
+    return stored, "stored" if provider == "openai" else "explicit"
+
+
+def _apply_agent_api_effort(
+    config: dict,
+    provider: str,
+    model: str,
+    requested: str | None,
+    *,
+    origin: str,
+    resume: bool = False,
+) -> str | None:
+    """Validate before editing live kwargs. Only a requested level belongs in run provenance."""
+    stored = None
+    if resume:
+        stored = (
+            (config.get("output_config") or {}).get("effort")
+            if provider == "anthropic"
+            else config.get("reasoning_effort")
+        )
+    selected, origin = _select_agent_effort(provider, model, requested, origin, stored)
+    if selected is None:
+        return None
+    update = _api_effort_kwargs(provider, model, selected, origin=origin)
+    if update:
+        _merge_effort_kwargs(config, update)
+        return requested
+    if resume and provider == "openai":
+        config.pop("reasoning_effort", None)
+    return None
 
 
 def _apply_resolved_model_effort(
@@ -449,8 +483,8 @@ async def create_agent(
             PROVIDER_YOLO_KWARGS,
         )
 
-        spec_origin = getattr(spec, "_effort_origin", "explicit")
-        model_origin = getattr(spec, "_model_origin", "explicit")
+        spec_origin = spec._effort_origin
+        model_origin = spec._model_origin
         ms = _parse_agent_model_spec(spec.model, origin=model_origin)
         if "/" in ms.model:
             provider, model_name = ms.model.split("/", 1)
@@ -618,7 +652,7 @@ async def create_agent(
         and not (supplied_model and spec._effort_in_supplied_model)
     ):
         original = branch.chat_model
-        origin = getattr(spec, "_effort_origin", "explicit")
+        origin = spec._effort_origin
         resolved = _apply_resolved_model_effort(
             original,
             spec.effort,
@@ -845,14 +879,14 @@ def _chain_pre_hooks(
     after) so a user hook cannot rewrite args past an already-approved
     control. See docs/internals/runtime.md.
     """
-    from .gate import GateDeniedError, adapt_legacy_hook, run_gate_pass
+    from .gate import GateDeniedError, adapt_tool_hook, run_gate_pass
 
     user_hooks = user_hooks or []
     if not security_hooks and not user_hooks:
         return None
 
     evaluators = [
-        adapt_legacy_hook(getattr(hook, "__name__", "security_control"), hook)
+        adapt_tool_hook(getattr(hook, "__name__", "security_control"), hook)
         for hook in security_hooks
     ]
 

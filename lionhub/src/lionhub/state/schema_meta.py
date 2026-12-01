@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
@@ -19,10 +20,17 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    event,
     text,
 )
 
 metadata = MetaData()
+
+# Token counts and token budgets can pass 2**31 - 1. SQLite's INTEGER already holds
+# 64 bits; PostgreSQL's integer does not, so these columns are bigint there only and
+# the SQLite DDL is unchanged. StateDB widens the same columns on an existing
+# PostgreSQL store (schema_migrations.MIGRATION_COLUMN_TYPES).
+_TOKEN_COUNT = Integer().with_variant(BigInteger(), "postgresql")
 
 # schema_meta
 
@@ -225,8 +233,8 @@ sessions = Table(
     Column("artifact_contract_json", JSON),
     Column("artifact_verification_json", JSON),
     # Run usage.
-    Column("input_tokens", Integer),
-    Column("output_tokens", Integer),
+    Column("input_tokens", _TOKEN_COUNT),
+    Column("output_tokens", _TOKEN_COUNT),
     Column("total_cost_usd", Float),
     Column("num_turns", Integer),
     Column("duration_ms", Float),
@@ -627,7 +635,7 @@ schedules = Table(
     Column("max_runs", Integer),
     # Cumulative spend budget: NULL means unlimited (see schema.sql).
     Column("budget_usd", Float),
-    Column("budget_tokens", Integer),
+    Column("budget_tokens", _TOKEN_COUNT),
     # Rolling-window fire cap: NULL means unlimited (see schema.sql).
     Column("rate_limit", JSON),
     Column("project", Text),
@@ -1071,10 +1079,23 @@ Index(
 
 # engine_defs
 
+_ENGINE_DEF_IDENTITY_EXPRESSION = "typeof(id) = 'text' AND typeof(kind) = 'text'"
+_ENGINE_DEF_IDENTITY_CHECK = "ck_engine_defs_text_identity"
+_engine_def_identity_check = CheckConstraint(
+    _ENGINE_DEF_IDENTITY_EXPRESSION, name=_ENGINE_DEF_IDENTITY_CHECK
+)
+
+
+@event.listens_for(_engine_def_identity_check, "after_parent_attach", propagate=True)
+def _restrict_engine_identity_check_to_sqlite(constraint: CheckConstraint, _table: Table) -> None:
+    # Table.to_metadata() copies constraint listeners but drops a directly attached ddl_if.
+    constraint.ddl_if(dialect="sqlite")
+
+
 engine_defs = Table(
     "engine_defs",
     metadata,
-    Column("id", Text, primary_key=True),
+    Column("id", Text, primary_key=True, nullable=False),
     Column("name", Text, nullable=False, unique=True),
     Column("kind", Text, nullable=False),
     Column("model", Text),
@@ -1084,29 +1105,58 @@ engine_defs = Table(
     Column("description", Text),
     Column("created_at", Float, nullable=False),
     Column("updated_at", Float, nullable=False),
+    _engine_def_identity_check,
 )
 
 Index("idx_engine_defs_name", engine_defs.c.name)
 Index("idx_engine_defs_kind", engine_defs.c.kind)
 Index("idx_engine_defs_updated", engine_defs.c.updated_at)
 
-# workflow_defs
-# Named workflow definitions from the Studio Designer; spec_json is the
-# versioned node/edge graph, validated in the studio service layer.
-
+# Logical workflow identities and their immutable, canonical graph revisions.
 workflow_defs = Table(
     "workflow_defs",
     metadata,
     Column("id", Text, primary_key=True),
-    Column("name", Text, nullable=False, unique=True),
+    Column("namespace", Text, nullable=False, server_default=""),
+    Column("name", Text, nullable=False),
     Column("description", Text),
-    Column("spec_json", JSON),
+    Column("head_revision_id", Text, nullable=False),
     Column("created_at", Float, nullable=False),
     Column("updated_at", Float, nullable=False),
+    Column("deleted_at", Float),
 )
-
-Index("idx_workflow_defs_name", workflow_defs.c.name)
+Index(
+    "idx_workflow_defs_live_name",
+    workflow_defs.c.namespace,
+    workflow_defs.c.name,
+    unique=True,
+    sqlite_where=text("deleted_at IS NULL"),
+    postgresql_where=text("deleted_at IS NULL"),
+)
 Index("idx_workflow_defs_updated", workflow_defs.c.updated_at)
+
+workflow_revisions = Table(
+    "workflow_revisions",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("workflow_def_id", Text, ForeignKey("workflow_defs.id"), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("spec_json", Text, nullable=False),
+    Column("content_hash", Text, nullable=False),
+    Column("source_kind", Text),
+    Column("source_session_id", Text),
+    Column("source_playbook_name", Text),
+    Column("source_plan_hash", Text),
+    Column("message", Text),
+    Column("created_at", Float, nullable=False),
+    UniqueConstraint("workflow_def_id", "revision"),
+)
+Index(
+    "idx_workflow_revisions_hash",
+    workflow_revisions.c.workflow_def_id,
+    workflow_revisions.c.content_hash,
+    workflow_revisions.c.revision,
+)
 
 # session_controls -- live-control transport
 # One row per operator control verb queued against a live session, polled by
@@ -1215,6 +1265,13 @@ Index(
     dispatch_outbox.c.session_id,
     sqlite_where=text("session_id IS NOT NULL"),
     postgresql_where=text("session_id IS NOT NULL"),
+)
+# The dispatch list reads the newest rows first; this index hands a bounded list
+# its rows in that order, so the list does not sort the whole outbox.
+Index(
+    "idx_dispatch_outbox_created",
+    dispatch_outbox.c.created_at.desc(),
+    dispatch_outbox.c.id,
 )
 
 # run_tags

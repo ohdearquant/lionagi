@@ -6,6 +6,170 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-29
+
+lionagi 1.1.0 moves the async PostgreSQL Node adapter into `lionhub` and changes four behaviors to check when upgrading from 1.0.0:
+
+- Probe the Codex sandbox again after upgrading: `python -m lionhub.providers.openai.codex_sandbox_probe`. Probe records written before 1.1.0 (format 6 or earlier) no longer let a Codex child launch under lionagi's permission profile. The probe now opens every denied location in `child_sandbox.deny_read` that exists on the host, and a launch refuses a record whose deny check opened none.
+- A profile or Studio library file whose first line starts with `---` but is not a bare `---` (such as `--- # agent` or `---settings`) has no frontmatter. Settings below such a line are no longer read: loading the profile warns that they are ignored, or refuses it when they set `tools`, `deny_read` or `mcp`, and the strict save-time check refuses the file. Make the first line a bare `---` to keep those settings.
+- Requesting the `lionagi_async_pg` adapter from `Node.adapt_to_async` or `Node.adapt_from_async` raises the `ImportError` that names the `postgres` extra when the extra or lionhub is missing. Before, nothing was registered and the request failed later, at the adapter lookup. The adapter's import path is now `lionhub.integrations.postgres_adapter`; `lionagi.adapters.async_postgres_adapter` still works with a deprecation warning until 2.0.0.
+- `CredentialLedger.adjust()` raises `AccountRoutingError(budget_exhausted)`, the same refusal every other ledger write gives, where it raised `ValueError` for an adjustment that would take an account's month past the signed 64-bit range. Code that caught `ValueError` for that case should catch `AccountRoutingError`. An adjustment that would make settled spend negative still raises `ValueError`.
+
+### Added
+
+- `global/NAME` runs `~/.lionagi/playbooks/NAME.playbook.yaml` even when a project-local playbook of the same name would hide it, from `li play` and `play.submit` alike. An active plugin named `global` that declares `NAME` keeps that token.
+
+- A play's session record keeps the playbook file that ran (`playbook_path`) and, when a project-local file hid the global one, the global file (`playbook_shadowed`) in its node metadata. The shadow warning now names the `global/NAME` spelling.
+
+- `python -m lionhub.providers.anthropic.claude_tools_probe` records whether a `claude` binary,
+  given `--tools ""`, `--strict-mcp-config` and one server in `--mcp-config`, offers its model no
+  tool but that server's, read from the tool list of every model request it sends to a loopback
+  stand-in. The record is written to `LIONAGI_HOME/claude-tools-probes`, keyed by the binary's
+  path, version and bytes. No launch reads it yet.
+
+- `python -m lionhub.providers.openai.codex_tools_probe --candidate '<codex args>' ...` measures
+  which sets of codex arguments leave the model no tool but those of the one MCP server named on
+  the command line, read from the `tools` array of every Responses request codex sends to a
+  loopback stand-in. Each candidate is one run and one row beside a native and an ambient
+  control. The table is written to `LIONAGI_HOME/codex-tools-probes`, keyed by the binary's path,
+  version and bytes. No launch reads it.
+
+- `child_sandbox.agy_keychain` in `~/.lionagi/settings.yaml`, off by default, gives the macOS
+  sandbox gemini-cli runs in the lookup of the keychain service again and leaves
+  `~/Library/Keychains` readable to it, even where `child_sandbox.deny_read` names that folder, so
+  an Antigravity CLI that keeps its sign-in in the login keychain can read it, as it could in
+  0.38.0. Any command agy runs can then read that folder and ask `/usr/bin/security` for any
+  keychain item whose access list admits that tool. Only the global settings block takes the key;
+  every other sandbox policy stays without the service.
+
+### Changed
+
+- CI no longer starts the path-filtered jobs (studio-docker, minimal-import, no-eager-heavies,
+  compat-deps, lionrs, lion1 and core-without-hub) after a run is cancelled. The aggregate
+  `ci-gate` job still fails when one of them did not succeed while its inputs changed.
+
+- Ruff and the pyupgrade pre-commit hook now target Python 3.11, the version the package has
+  required since 1.0.0. Code and tests use `datetime.UTC` and the builtin `TimeoutError`, and
+  tests no longer branch on Python 3.10.
+
+- `lionagi.adapters.async_postgres_adapter` moves to `lionhub.integrations.postgres_adapter`. With lionhub installed, the old import path still works with a deprecation warning and returns the same module; it is removed in 2.0.0. Without lionhub, importing the old path raises `ModuleNotFoundError` for `lionhub`.
+
+- Requesting the `lionagi_async_pg` adapter from `Node.adapt_to_async` or `Node.adapt_from_async` now raises when the adapter cannot be registered, where it used to register nothing and fail at the lookup. A missing `postgres` extra, or a missing lionhub, raises the `ImportError` that names the extra; any other failure propagates. A request after a failure tries the registration again.
+
+- lionhub reads TOML with the standard library's `tomllib` alone; the Python 3.10 fallbacks to `tomli` and `toml` are removed, including the one in project detection from `.lionagi/config.toml`.
+
+- The machine-mode dispatcher reports an internal failure from one handler, and the CLI reference and CLI internals pages now link to ADR-0106 D8 for what stdout holds on exit 78 instead of restating it.
+
+- `CredentialLedger.adjust()` refuses an adjustment that would take the account's month past the signed 64-bit range with `AccountRoutingError(budget_exhausted)`, the same refusal every other ledger write gives, instead of `ValueError`. An adjustment that would make settled spend negative still raises `ValueError`.
+
+- A profile or Studio library file whose first line starts with `---` but is not a bare `---` (such as `--- # agent` or `---settings`) has no frontmatter, and settings that sat after such a line are no longer read. The frontmatter reader returns the whole file as the body, the strict save-time check refuses the file with "frontmatter opening line must be a bare ---", and loading the profile warns that its settings are ignored, or refuses when they set tools, `deny_read` or `mcp`. Before, the block between the next two bare `---` lines was read as the file's settings and the lines above it were dropped.
+
+- The frontmatter readers always drop a leading byte-order mark from the body they return, including when no frontmatter follows it.
+
+- The strict and tolerant frontmatter readers find their delimiters through one shared step,
+  and the delimiter pattern is built from the opener. What either reader accepts, returns or
+  raises is unchanged.
+
+- The codex sandbox probe tries every denied location in `child_sandbox.deny_read` that exists
+  on the host, with no cap: a file is opened for zero bytes and a directory is listed. The probe
+  record states how many it opened of how many are present, and a launch refuses a record whose
+  deny arm opened none; that refusal says to add a file or directory this account can read.
+
+- Probe records written before this release (format 6 or earlier) no longer let a codex child
+  launch under lionagi's permission profile. Probe again after upgrading:
+  `python -m lionhub.providers.openai.codex_sandbox_probe`.
+
+- The claude tools probe's control run passes when `claude` offers `Bash`, and says whether the
+  server's tool was offered beside it. Each record keeps, per offered tool, its name, the keys of
+  its definition, its scalar values and the byte lengths of its description and schema, never
+  their text. `--extra-flag '<flag> [value]'`, repeatable, adds a flag to all three runs; the
+  flags are written into the record and give it a file of its own. Records are format 2.
+
+- The codex tools probe's control run passes on any tool of codex's own, and its ambient arm
+  counts a user server as loaded when the server answered `tools/list` even if its tool was not
+  offered.
+
+- The claude tools probe's launch flags begin with
+  `--settings '{"env":{"ENABLE_TOOL_SEARCH":"false"}}'`, so `claude` offers no placeholder for
+  tools it would load on demand; `--extra-flag` refuses a second `--settings`.
+
+- The codex tools probe's MCP flags approve the one server's tools with
+  `mcp_servers.<server>.default_tools_approval_mode="approve"`, so its calls run under an
+  approval policy of `never`.
+
+- `li state migrate` reports when it creates a store, upgrades the schema version,
+  repairs a current-version store, or finds nothing to migrate. A completed
+  LionAGI 0.38.0 store already uses the schema version required by 1.0.0.
+
+- `li state version` shows the recorded and target schema versions while writers
+  continue running. Use `--machine` to read the result as JSON, or the
+  read-only `state.version` verb on the MCP server.
+
+### Fixed
+
+- The release workflow's image job no longer fails when PyPI has not yet served the version
+  it just uploaded. It reads the version up to 10 times, 30 seconds apart, before it refuses.
+
+- The feature-boundary checker records a dynamic import that names its module by keyword (`importlib.import_module(name=...)`, `__import__(name=...)`, `lionagi.ln.import_module(package_name=...)`); it used to read only the first positional argument and missed those imports.
+
+- The response cache keys a call by the text of every `SecretStr` inside a keyword argument's dict, list, tuple, set or frozenset. A nested secret used to be keyed by its masked form, so two calls that differed only in it shared one cache entry and the second got the first call's response.
+
+- An MCP machine verb whose `li` child fails masks credentials in the stderr it returns on every failure, not only on the startup refusal, and masks the keys of the startup refusal's error detail as well as its values.
+
+- ADR-0133 and the `workload` field description of the Antigravity CLI request no longer say a `light` request always gets the CLI's `--sandbox`: on a host with the macOS sandbox it runs under lionagi's own sandbox policy without that flag, and only elsewhere gets `--sandbox`.
+
+- ADR-0141's links to ADR-0035 D5, ADR-0057 D4 and ADR-0058 D1, D2 and D5 now reach those decisions on the docs site; they used GitHub's double-hyphen anchor form, which the site does not generate.
+
+- A failing machine command run through the MCP server no longer masks the child's whole stderr: the dispatcher masks only the last 2,000 characters plus a 4,096-character margin, then returns the last 2,000, the same way for the environment exit (78) and every other failure. A credential that the cut splits is still masked when it starts inside the margin.
+
+- A streamed settlement in the credential ledger could, after a credit, leave an account's settled spend above the signed 64-bit maximum; the account then read as `ledger_unavailable` for the rest of the month. That settlement is now refused with `budget_exhausted` and the attempt stays open.
+
+- A profile whose frontmatter cannot be read is now refused when it spells a protected key with YAML escapes, such as `"\x74ools"` for `tools` or `"deny\x5fread"` for `deny_read`, the same way as when the key is written plainly. This covers a block after the prompt text, a block behind text ahead of `---` on the first line, and `deny_read` in a body block. Studio treats an escaped `lion_system` key in an unreadable agent file as a mention and protects the file.
+
+- `li skill` finds a skill's frontmatter block by the same rules as the frontmatter readers.
+  A leading byte-order mark is dropped, so a block after one is no longer printed as part of
+  the body, and only a bare `---` first line opens a block, so a first line such as
+  `--- # skill` no longer cuts text from the body.
+
+- A malformed `child_sandbox` block, an unreadable `extends` file or accounts file, or an `allow_read` entry the settings refuse no longer ends its refusal by telling you to set `child_sandbox: {enabled: false}`. These checks run whether the sandbox is on or off, so that setting never lifted them; the refusal now says to correct the value or file it names.
+
+- The codex sandbox probe opens each denied file outside the sandbox before asking the child to
+  open it. A file that does not open there is recorded as untested in the deny arm, instead of
+  counting as a sandbox refusal.
+
+- Under the codex permission profile, a write root that begins with `~` (a child sandbox
+  `allow_write` entry or a caller's `writable_roots`) now expands against the child's `HOME`,
+  else the account's home directory, as a denied location does. It no longer expands against
+  the launching process's `HOME`.
+
+- A codex launch under the permission profile no longer holds the event loop while it renders
+  its command line: the render, which reads the binary's version and digest, runs on a worker
+  thread. The binary's digest is read once per launch and kept for the life of the process
+  while the file's size, modification time, inode and status-change time stay the same.
+
+- A resumed `li o flow` run started with `--mcp-config` now starts with the MCP servers its
+  first run read from that file, not what the file holds at resume time. The run copies the set
+  into its run directory (`mcp-config.json`, readable by its owner alone), its checkpoint points
+  at the copy and keeps the named path as `mcp_config_named`, and each resume copies it again into
+  its own run directory. A resume whose copy is gone is refused, naming the file. Checkpoints
+  written before this change read the named file again.
+
+- The codex tools probe calls a tool that codex nests under a namespace tool by the tool's own
+  name and the namespace, as the Responses API names such a call, so `server_connected` reads the
+  binary rather than failing on the probe's own call. Both tools probes list every offered tool
+  whole in their evidence and printed table instead of cutting the list at 240 characters.
+
+- A gemini-cli sign-in that fails under the macOS sandbox is reported in one line that names
+  `child_sandbox.agy_keychain` and what it exposes, and is not retried.
+
+- gemini-cli on a host without the macOS sandbox is refused while the child sandbox is enabled,
+  since agy's headless print mode creates new files and reads outside the working directory
+  without asking; `child_sandbox: {enabled: false}` runs it with agy's own flags.
+
+- Gemini CLI requests preserve unrecognized model names. Model-selection and sign-in failures are terminal: a failed sign-in now records `run.failed.provider_auth`, where it recorded `run.failed.provider_nonretryable` before, and an invalid model records `run.failed.provider_invalid_model`; in addition, individual quota exhaustion reports the provider's reset interval when available.
+
+- `li agent` reports a classified provider failure once with its run reason. Use `--debug` to see the traceback.
+
 ## [1.0.0] - 2026-11-26
 
 The first stable release. lionagi now requires Python 3.11 or later. A `Session` used through the

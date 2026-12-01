@@ -27,9 +27,16 @@ from lionagi._errors import (
     FailedRoundError,
     InputTokenCapError,
     RequireHooksRefusedError,
+    _EmptyMcpArgvError,
+    _find_cause,
 )
 from lionagi._errors import TimeoutError as LionTimeoutError
-from lionagi._provider_errors import ProviderError, ProviderSafetyError, _WorkerSpawnAdmissionError
+from lionagi._provider_errors import (
+    ProviderError,
+    ProviderQuotaExhaustedError,
+    ProviderSafetyError,
+    _WorkerSpawnAdmissionError,
+)
 from lionagi.ln.concurrency import (
     CancelScope,
     SigtermInterrupt,
@@ -45,6 +52,7 @@ from lionagi.protocols.messages import ActionRequest, AssistantResponse
 from lionagi.service._api_telemetry import collect_api_turn
 from lionagi.service.imodel import _endpoint_routing_enabled
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
+from lionhub.orchestration import _profile_mcp
 from lionhub.orchestration.arguments import BoundedInt
 from lionhub.orchestration.console import hint, log_error
 from lionhub.orchestration.job import (
@@ -62,6 +70,8 @@ from lionhub.orchestration.mcp_config import (
     McpConfigError,
     McpResolution,
     _format_recorded_mcp_path,
+    _valid_recorded_mcp_origin,
+    _valid_recorded_mcp_path,
     explicit_mcp_config_path,
     resolve_spawn_mcp_servers,
 )
@@ -248,8 +258,7 @@ def _subscription_read_rules(
 # The handoff an automatic resume carries when the timed-out leg's setup returned no session:
 # no running row exists for the resumed leg to adopt, so its setup starts as a fresh launch.
 _NO_PERSISTED_EXECUTION = object()
-# The MCP choice a branch was launched with, replayed by a resume that names none.
-_MCP_LAUNCH_KEY = "mcp_launch"
+_MCP_LAUNCH_KEY = _profile_mcp.MCP_LAUNCH_KEY
 # Branch metadata naming the hooks file copy a leg started with, so a resume checks it again.
 _HOOKS_FROM_KEY = "hooks_from"
 _HOOKS_FROM_SPEC_FIELDS = ("copy", "sha256", "format", "carry", "source")
@@ -1746,14 +1755,7 @@ async def _tombstone_pending_steers(
 def _admission_refusal(exc: BaseException) -> SubagentAdmissionRefusedError | None:
     """The admission refusal *exc* is or wraps: iModel re-raises a stream failure as a
     ``ValueError`` caused by the provider's own error."""
-    cause: BaseException | None = exc
-    seen: set[int] = set()
-    while cause is not None and id(cause) not in seen:
-        if isinstance(cause, SubagentAdmissionRefusedError):
-            return cause
-        seen.add(id(cause))
-        cause = cause.__cause__
-    return None
+    return _find_cause(exc, SubagentAdmissionRefusedError)
 
 
 def _first_request_route_refusal(exc: BaseException, branch, usage) -> Exception | None:
@@ -1773,15 +1775,7 @@ def _first_request_route_refusal(exc: BaseException, branch, usage) -> Exception
     """
     from lionagi.service.accounts._types import AccountRoutingError, RouterErrorCode
 
-    refusal: AccountRoutingError | None = None
-    cause: BaseException | None = exc
-    seen: set[int] = set()
-    while cause is not None and id(cause) not in seen:
-        if isinstance(cause, AccountRoutingError):
-            refusal = cause
-            break
-        seen.add(id(cause))
-        cause = cause.__cause__
+    refusal = _find_cause(exc, AccountRoutingError)
     if refusal is None or refusal.code not in (
         RouterErrorCode.BUDGET_EXHAUSTED,
         RouterErrorCode.ACCOUNT_BLOCKED,
@@ -2252,15 +2246,11 @@ async def _run_agent(
         account_switches: list[dict[str, Any]] = []
         account_switched_from: dict[str, Any] | None = None
 
-        profile_disables_mcp = getattr(profile, "mcp", None) == "none"
+        profile_disables_mcp = getattr(profile, "mcp", None) == _profile_mcp.MCP_NONE
         if mcp_config is not None and mcp_submit_snapshot is not None:
             raise McpConfigError("--mcp-config cannot be combined with --mcp-submit-snapshot")
-        if profile_disables_mcp and mcp_config is not None:
-            raise McpConfigError(
-                f"agent profile {agent_name!r} declares mcp: none; "
-                "it cannot be combined with --mcp-config"
-            )
         if profile_disables_mcp:
+            _profile_mcp.check_config_for(McpConfigError, mcp_config is not None, agent_name)
             no_mcp_config = True
 
         account_connectors, contain_account_integrations = resolve_account_integrations(profile)
@@ -2346,17 +2336,8 @@ async def _run_agent(
         ):
             raise ConfigurationError(reason)
 
-        if is_resumed_branch and mcp_config is not None:
-            launched = branch.metadata.get(_MCP_LAUNCH_KEY)
-            if (
-                isinstance(launched, dict)
-                and launched.get("no_mcp_config") is True
-                and launched.get("no_mcp_config_source") == "profile"
-            ):
-                raise McpConfigError(
-                    "this branch was launched with profile mcp: none; "
-                    "it cannot be resumed with --mcp-config"
-                )
+        if is_resumed_branch and _profile_mcp.branch_disables_mcp(branch):
+            _profile_mcp.check_config_for(McpConfigError, mcp_config is not None, action="resume")
 
         replay_recorded_choice = is_resumed_branch and mcp_config is None and not no_mcp_config
         recorded_launch = branch.metadata.get(_MCP_LAUNCH_KEY) if replay_recorded_choice else None
@@ -2364,19 +2345,20 @@ async def _run_agent(
             if isinstance(recorded_launch, dict):
                 origin = recorded_launch.get("mcp_config_origin")
                 if origin is not None and (
-                    origin not in ("submit_snapshot", "explicit")
-                    or not isinstance(recorded_launch.get("mcp_config"), str)
-                    or not recorded_launch["mcp_config"].strip()
-                    or not os.path.isabs(recorded_launch["mcp_config"])
+                    not _valid_recorded_mcp_origin(
+                        origin,
+                        recorded_launch.get("mcp_config"),
+                        recorded_launch.get("no_mcp_config"),
+                    )
                     or not isinstance(recorded_launch.get("launch_dir"), str)
                     or not recorded_launch["launch_dir"].strip()
-                    or recorded_launch.get("no_mcp_config") is not False
                 ):
                     raise McpConfigError("this branch has an invalid recorded MCP snapshot origin")
                 if _MCP_CONFIG_NAMED_KEY in recorded_launch and (
                     origin != "explicit"
-                    or not isinstance(recorded_launch[_MCP_CONFIG_NAMED_KEY], str)
-                    or not os.path.isabs(recorded_launch[_MCP_CONFIG_NAMED_KEY])
+                    or not _valid_recorded_mcp_path(
+                        recorded_launch[_MCP_CONFIG_NAMED_KEY], os.path.isabs
+                    )
                 ):
                     raise McpConfigError(
                         "this branch has an invalid record of the MCP config it was named; "
@@ -2619,28 +2601,16 @@ async def _run_agent(
                 refuse_require_hooks(agent_name, profile, chat_model)
             except RequireHooksRefusedError as exc:
                 _require_hooks_refusal = exc
-            if not chat_model.is_cli and effort is not None:
-                from lionhub.agent.factory import _set_api_effort
+            if not chat_model.is_cli:
+                from lionhub.agent.factory import _apply_agent_api_effort
 
-                if not _set_api_effort(
+                effort = _apply_agent_api_effort(
                     chat_model.endpoint.config.kwargs,
                     canonical,
                     model,
-                    effort,
+                    effort if effort is not None else requested_effort,
                     origin=effort_origin,
-                ):
-                    effort = None
-            elif not chat_model.is_cli and requested_effort is not None:
-                from lionhub.agent.factory import _set_api_effort
-
-                if _set_api_effort(
-                    chat_model.endpoint.config.kwargs,
-                    canonical,
-                    model,
-                    requested_effort,
-                    origin=effort_origin,
-                ):
-                    effort = requested_effort
+                )
             # An API model runs lionagi's own tool loop, only for a profile that declares it.
             api_launch = None if chat_model.is_cli else _profile_api_launch(profile)
             if api_launch is not None and preset == "coding":
@@ -2714,8 +2684,7 @@ async def _run_agent(
                         role=profile_role if has_role_key else "implementer",
                     )
                 # The CLI already prepared the request with the resolved effort.
-                spec._effort_origin = effort_origin
-                spec._effort_in_supplied_model = True
+                spec._set_origins(effort=effort_origin, supplied_model=True)
                 if profile is not None:
                     spec.khive_injection = getattr(profile, "khive_injection", None)
                     if api_launch is not None:
@@ -2923,9 +2892,9 @@ async def _run_agent(
                 not getattr(branch.chat_model, "is_cli", False)
                 and _API_LAUNCH_KEY in branch.metadata
             )
-            candidate = None
+            old_model = cfg.get("model")
             if on_tool_loop:
-                from lionhub.agent.factory import _set_api_effort
+                from lionhub.agent.factory import _apply_agent_api_effort
 
                 actual_provider = _canonical_provider(branch.chat_model.endpoint.config.provider)
                 if model_str is not None and canonical != actual_provider:
@@ -2933,41 +2902,14 @@ async def _run_agent(
                         f"cannot resume {actual_provider!r} API endpoint as {canonical!r}; "
                         "start a new branch to change providers."
                     )
-                candidate = dict(cfg)
-                candidate_model = model if model_str is not None else cfg.get("model")
-                stored_effort = (
-                    (cfg.get("output_config") or {}).get("effort")
-                    if actual_provider == "anthropic"
-                    else cfg.get("reasoning_effort")
+                effort = _apply_agent_api_effort(
+                    cfg,
+                    actual_provider,
+                    model if model_str is not None else old_model,
+                    effort,
+                    origin=effort_origin,
+                    resume=True,
                 )
-                if effort is not None or stored_effort is not None:
-                    selected_effort = effort or stored_effort
-                    selected_origin = (
-                        effort_origin
-                        if effort is not None
-                        else "stored"
-                        if actual_provider == "openai"
-                        else "explicit"
-                    )
-                    if effort is None and actual_provider == "anthropic":
-                        selected_effort = _clamp_claude_effort(stored_effort, candidate_model)
-                    applied = _set_api_effort(
-                        candidate,
-                        actual_provider,
-                        candidate_model,
-                        selected_effort,
-                        origin=selected_origin,
-                    )
-                    if not applied:
-                        effort = None
-                        if actual_provider == "openai":
-                            candidate.pop("reasoning_effort", None)
-                if model_str is not None:
-                    candidate["model"] = model
-            old_model = cfg.get("model")
-            if candidate is not None:
-                cfg.clear()
-                cfg.update(candidate)
             if model_str is not None:
                 if model != old_model:
                     from lionhub.orchestration.console import warn
@@ -2991,11 +2933,9 @@ async def _run_agent(
                 cfg["verbose_output"] = True
             if theme is not None and not on_tool_loop:
                 cfg["cli_display_theme"] = theme
-            if effort is not None:
+            if effort is not None and not on_tool_loop:
                 kwarg = PROVIDER_EFFORT_KWARG.get(canonical)
-                if on_tool_loop:
-                    pass  # The candidate above has already validated and applied it.
-                elif kwarg:
+                if kwarg:
                     if canonical == "codex":
                         effort = _clamp_codex_effort(effort, cfg.get("model"))
                     elif canonical in _CLAUDE_PROVIDER_NAMES:
@@ -3277,7 +3217,10 @@ async def _run_agent(
         # Whether this run's record now points at a copy it wrote; an automatic resume then
         # replays that copy rather than reading the named file again.
         mcp_copy_written = False
-        if not is_resumed_branch:
+        if profile_disables_mcp:
+            # A later resume keeps the profile's choice even if it names no profile itself.
+            branch.metadata[_MCP_LAUNCH_KEY] = _profile_mcp.launch_record(launch_dir)
+        elif not is_resumed_branch:
             # The file on the line is what a resume reads again, named or not: a
             # leg submitted through the MCP server is pointed at a snapshot of the
             # config its submission found, and that snapshot is its set.
@@ -3296,9 +3239,7 @@ async def _run_agent(
                 "no_mcp_config": no_mcp_config,
                 "launch_dir": str(launch_dir),
             }
-            if profile_disables_mcp:
-                branch.metadata[_MCP_LAUNCH_KEY]["no_mcp_config_source"] = "profile"
-            elif mcp_submit_snapshot is not None and not no_mcp_config:
+            if mcp_submit_snapshot is not None and not no_mcp_config:
                 branch.metadata[_MCP_LAUNCH_KEY]["mcp_config_origin"] = "submit_snapshot"
             elif mcp_config is not None and not no_mcp_config:
                 # A named file can change, or sit where the leg can write: the record points
@@ -3311,15 +3252,6 @@ async def _run_agent(
                     }
                 )
                 mcp_copy_written = True
-        elif profile_disables_mcp:
-            # Once a resumed leg is contained by its profile, later resumes
-            # without that profile must not restore the earlier server set.
-            branch.metadata[_MCP_LAUNCH_KEY] = {
-                "mcp_config": None,
-                "no_mcp_config": True,
-                "no_mcp_config_source": "profile",
-                "launch_dir": str(launch_dir),
-            }
         elif (
             replay_recorded_choice
             and isinstance(recorded_launch, dict)
@@ -3967,21 +3899,27 @@ async def _run_agent(
         except BaseException as exc:
             _terminal_status = classify_exception(exc)
             _terminal_exc = exc
+            if agent_name and (empty_refusal := _find_cause(exc, _EmptyMcpArgvError)) is not None:
+                _terminal_exc = _EmptyMcpArgvError(f"agent profile {agent_name!r}: {empty_refusal}")
             from lionhub.serve.mcp._terminal_cause import write_terminal_cause
 
             # Before the re-raise: this is the last point that still holds the
             # exception object, and the hook that records the run's end runs in a
             # different process where only its own class name would survive.
-            write_terminal_cause(exc)
+            write_terminal_cause(_terminal_exc)
             # Nothing after this try block runs, so the teardown below is this
             # run's last chance to notify. Every other path falls through to the
             # tail, where the status is still being decided.
             _propagating = True
             if _terminal_status == "failed":
-                # Default traceback printing is unreliable under SIGTERM/process
-                # death — leave a one-line diagnostic before it propagates.
-                shown = _admission_refusal(exc) or exc
-                log_error(f"{type(shown).__name__}: {shown}")
+                # Admission has a distinct exit. Other classified provider failures are
+                # rendered once by run_agent, after the run has recorded their cause.
+                refusal = _admission_refusal(exc)
+                if refusal is not None or _find_cause(exc, ProviderError) is None:
+                    shown = refusal or _terminal_exc
+                    log_error(f"{type(shown).__name__}: {shown}")
+            if _terminal_exc is not exc:
+                raise _terminal_exc from exc
             raise
         finally:
             # See docs/internals/cli.md for why an about-to-auto-resume leg must
@@ -4158,7 +4096,13 @@ async def _run_agent(
                     run_manifest["error"] = (
                         _error or "The run failed; no reason was recorded for it."
                     )
-                    if isinstance(_terminal_exc, ProviderError) and _terminal_exc.partial_text:
+                    provider_error = _find_cause(_terminal_exc, ProviderError)
+                    if (
+                        isinstance(provider_error, ProviderQuotaExhaustedError)
+                        and provider_error.retry_after_seconds is not None
+                    ):
+                        run_manifest["retry_after_seconds"] = provider_error.retry_after_seconds
+                    if provider_error is not None and provider_error.partial_text:
                         # The turn delivered text before the provider error ended it. The text
                         # is in the saved branch and the command writes it out; the status
                         # stays failed.
@@ -4328,6 +4272,9 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argu
             "Use --context-from to hand a new agent distilled context from a "
             "prior session/branch/run/file."
         ),
+    )
+    agent.add_argument(
+        "--debug", action="store_true", help="Show tracebacks for classified provider failures."
     )
     agent.add_argument(
         "query",
@@ -4704,13 +4651,29 @@ def run_agent(args: argparse.Namespace) -> int:
         if _admission_refusal(exc) is not None:
             # The run already printed the one refusal line and recorded the cause on its row.
             return EXIT_CODE_SUBAGENT_REFUSED
-        if isinstance(exc, ProviderError) and exc.partial_text:
-            # The run recorded it as failed with partial=true. Write out what the turn
-            # delivered (a verbose run already streamed it), then one line naming the error.
-            if not args.verbose:
-                print(f"\n{exc.partial_text}", flush=True)
-            log_error(f"output is partial: the turn ended on {type(exc).__name__}: {exc}")
-            return EXIT_CODE_PARTIAL_OUTPUT
+        provider_error = _find_cause(exc, ProviderError)
+        if provider_error is not None:
+            partial = provider_error.partial_text
+            if partial and not args.verbose:
+                print(f"\n{partial}", flush=True)
+            code, _, _ = resolve_run_reason(status="failed", exception=provider_error)
+            # CLIs can append model inventories or detailed transcripts to the refusal.
+            message = next(
+                (line.strip() for line in str(provider_error).splitlines() if line.strip()), ""
+            )
+            prefix = "output is partial: " if partial else ""
+            log_error(f"{prefix}{type(provider_error).__name__}: {message} [{code}]")
+            if getattr(args, "debug", False):
+                import traceback
+
+                from lionhub.state.engine import mask_credentials
+
+                print(
+                    mask_credentials("".join(traceback.format_exception(exc))),
+                    file=sys.stderr,
+                    end="",
+                )
+            return EXIT_CODE_PARTIAL_OUTPUT if partial else EXIT_CODE_BY_STATUS["failed"]
         log_error(f"{type(exc).__name__}: {exc}")
         raise
 

@@ -18,6 +18,7 @@ import pytest_asyncio
 from lionhub.orchestration.runs import _teardown_common, find_incomplete_session_for_run
 from lionhub.state.db import StateDB
 from tests._runs_teardown_duration_test_support import db as db
+from tests._state_seed import seed_progression_session
 
 
 async def test_engine_maybe_update_db_populates_session_duration_ms(db):
@@ -35,16 +36,14 @@ async def test_engine_maybe_update_db_populates_session_duration_ms(db):
         started_at=started_at,
     )
     prog_id = "prog-engine-1"
-    await db.create_progression(prog_id)
-    await db.create_session(
-        {
-            "id": "engine-session-1",
-            "created_at": started_at,
-            "started_at": started_at,
-            "progression_id": prog_id,
-            "name": "engine:research",
-            "status": "running",
-        }
+    await seed_progression_session(
+        db,
+        id="engine-session-1",
+        created_at=started_at,
+        started_at=started_at,
+        progression_id=prog_id,
+        name="engine:research",
+        status="running",
     )
 
     await _maybe_update_db(

@@ -31,6 +31,29 @@ file still gets a session row carrying zero counts, because completeness
 checking works by subtraction (see below) and a row is what there is to
 subtract against.
 
+## Claude assistant message attribution
+
+Mirroring a Claude assistant text fragment with a usable provider-reported
+`message.model` stores `node_metadata.mirror_attribution` with `version: 1`,
+`source: "claude_jsonl"` and the verbatim `served_model`. Each fragment reads
+the model from its own source event. Older rows, synthetic responses, provider
+error messages and events without a usable model can lack attribution. The
+session's model remains a separate field.
+
+Usable source `uuid` and `message.id` values are retained as `source_event_id`
+and `provider_message_id`. When both exist, the first emitted text fragment of
+that event can also carry a `usage` object. Its optional fields are
+`input_tokens`, `output_tokens`, `cache_read_input_tokens` and
+`cache_creation_input_tokens`. An omitted or invalid count stays absent. An
+explicit zero is retained. Counts are nonnegative integers within the signed
+64-bit range. Additional fragments from that event carry its identifiers and model.
+
+These are transcript observations. Separate events can repeat or revise usage
+for the same provider message, and tool-only events have no assistant text row.
+A sum of row counts therefore does not establish a session or attempt total.
+Replaying a source segment writes the same deterministic row IDs. Existing rows
+outside that segment keep their previous metadata.
+
 ## Completeness is a subtraction, not a self-report
 
 Both mirrors track, per record/event type, how many records they *saw* in

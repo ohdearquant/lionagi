@@ -11,6 +11,7 @@ import pytest
 from lionagi.config import settings
 from lionhub.serve.cli import kill as kill_cli
 from lionhub.state.db import StateDB
+from tests._state_seed import seed_progression_session
 
 
 @pytest.mark.parametrize("kind", ["session", "invocation"])
@@ -29,15 +30,13 @@ async def test_hostname_failure_is_reported_without_state_change(
     async with StateDB(path) as db:
         if kind == "session":
             progression_id = str(uuid.uuid4())
-            await db.create_progression(progression_id)
-            await db.create_session(
-                {
-                    "id": entity_id,
-                    "progression_id": progression_id,
-                    "status": "running",
-                    "started_at": 1.0,
-                    "node_metadata": {"pid": 123, "pid_create_time": 42.0, "pid_host": "local"},
-                }
+            await seed_progression_session(
+                db,
+                id=entity_id,
+                progression_id=progression_id,
+                status="running",
+                started_at=1.0,
+                node_metadata={"pid": 123, "pid_create_time": 42.0, "pid_host": "local"},
             )
             get = db.get_session
         else:

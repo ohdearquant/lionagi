@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, TypeVar
 
 __all__ = (
     "LionError",
@@ -29,6 +29,22 @@ __all__ = (
     "ItemNotFoundError",
     "ItemExistsError",
 )
+
+
+_Cause = TypeVar("_Cause", bound=BaseException)
+
+
+def _find_cause(
+    exc: BaseException | None, kinds: type[_Cause] | tuple[type[_Cause], ...]
+) -> _Cause | None:
+    """Return the first matching explicit cause, including the exception itself."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, kinds):
+            return exc
+        seen.add(id(exc))
+        exc = exc.__cause__
+    return None
 
 
 class LionError(Exception):
@@ -167,6 +183,12 @@ class ConfigurationError(LionError, ValueError):
 
 class _ExclusiveMcpSelectionError(ConfigurationError):
     """A Codex launch cannot enforce its explicit exclusive MCP selection."""
+
+    __slots__ = ()
+
+
+class _EmptyMcpArgvError(_ExclusiveMcpSelectionError):
+    """The finalized Codex command cannot enforce the empty server grant."""
 
     __slots__ = ()
 

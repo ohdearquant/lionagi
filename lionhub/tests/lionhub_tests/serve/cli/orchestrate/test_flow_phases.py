@@ -66,6 +66,7 @@ def _make_env(
             synthesis_path=tmp_path / "synthesis.md",
             agent_artifact_dir=lambda a: tmp_path / a,
         ),
+        mcp_disabled_by_profile=False,
         orc_branch=_FakeOrcBranch(),
         session=session,
         builder=builder,
@@ -484,17 +485,27 @@ async def test_build_dag_deps_follow_the_built_graph_not_the_declared_plan(tmp_p
 
 def test_deps_from_built_graph_names_a_head_that_has_no_plan_ordinal():
     """A node injected after planning is named by its stamped spawn id."""
-    builder = _FakeBuilder()
-    planned = builder.add_operation("operate", branch=None, depends_on=[])
-    injected = builder.add_operation("operate", branch=None, depends_on=[planned])
-    child = builder.add_operation("operate", branch=None, depends_on=[injected])
-    builder._graph_nodes[injected].metadata["spawn_id"] = "spawn-1"
+    from lionagi.operations.builder import OperationGraphBuilder
+    from lionagi.protocols.flow_requests import SpawnRequest
+    from lionagi.protocols.graph.edge import Edge
+    from lionhub.orchestration.patterns import role_node_builder
 
-    deps = _deps_from_built_graph(builder, {planned: "1"})
+    builder = OperationGraphBuilder()
+    planned = builder.add_operation("operate", node_id="review", depends_on=[])
+    graph = builder.get_graph()
+    spawn = role_node_builder({})
+    injected = spawn(SpawnRequest(instruction="Check the outline"), graph.internal_nodes[planned])
+    child = spawn(SpawnRequest(instruction="Summarize the check"), injected)
+    graph.add_node(injected)
+    graph.add_node(child)
+    graph.add_edge(Edge(head=planned, tail=injected.id))
+    graph.add_edge(Edge(head=injected.id, tail=child.id))
 
-    assert deps[planned] == []
-    assert deps[injected] == ["1"]
-    assert deps[child] == ["spawn-1"]
+    deps = _deps_from_built_graph(builder, {str(planned): "1"})
+
+    assert deps[str(planned)] == []
+    assert deps[str(injected.id)] == ["1"]
+    assert deps[str(child.id)] == ["spawn-1"]
 
 
 def test_deps_from_built_graph_keeps_an_unnamed_head_rather_than_dropping_it():

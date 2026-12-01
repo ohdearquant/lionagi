@@ -258,6 +258,7 @@ async def launch_detached_argv(
     if not argv or any(not isinstance(token, str) or "\x00" in token for token in argv):
         raise ValueError("argv must be a non-empty list of NUL-free string tokens")
 
+    leg_host._check_hold_lock()
     sem = _get_semaphore()
     if sem.locked():
         raise TooManyLaunchesError(
@@ -515,7 +516,7 @@ async def launch_run(body: LaunchRequest) -> dict[str, Any]:
         return await launch(body.model_dump(exclude_none=True))
     except TooManyLaunchesError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
-    except LiExecutableUnavailableError as exc:
+    except (LiExecutableUnavailableError, leg_host._HoldLockError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

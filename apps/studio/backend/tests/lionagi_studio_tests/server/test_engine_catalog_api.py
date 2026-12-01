@@ -9,6 +9,7 @@ import base64
 import json
 import sqlite3
 import threading
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -136,11 +137,6 @@ def test_required_option_detection_uses_registry_metadata(monkeypatch):
         "test_cmd": {"type": "string", "required": False},
     }
     monkeypatch.setitem(engine_defs.KIND_META, "research", meta)
-    monkeypatch.setattr(
-        engine_defs,
-        "_ALLOWED_OPTIONS_KEYS",
-        engine_defs._ALLOWED_OPTIONS_KEYS | {"future_input", "another_input"},
-    )
     empty = engine_defs._catalog_annotate_row({"kind": "research", "options": "{}"})
     assert empty["reasons"] == ["required_option_missing"]
     assert empty["missing_option_keys"] == ["another_input", "future_input"]
@@ -589,15 +585,12 @@ async def test_existing_http_create_with_omitted_options_is_available(catalog_ap
     assert next(item for item in listing.json()["items"] if item["id"] == def_id) == row
 
 
-async def test_catalog_excludes_legacy_null_ids_but_keeps_empty_id(catalog_app):
+async def test_catalog_excludes_legacy_null_ids_but_keeps_empty_id(
+    catalog_app, seed_v7_engine_presets
+):
     """Legacy SQLite permits NULL primary keys, which the catalog excludes."""
-    from lionhub.state.db import StateDB
-
     db_path, client = catalog_app
-    schema = Path(__file__).resolve().parents[6] / "lionhub/src/lionhub/state/schema.sql"
-    with sqlite3.connect(db_path) as conn:
-        conn.executescript(schema.read_text())
-    _insert(
+    seed_v7_engine_presets(
         db_path,
         [
             (None, "legacy-null-one", "research", "{}"),
@@ -605,11 +598,6 @@ async def test_catalog_excludes_legacy_null_ids_but_keeps_empty_id(catalog_app):
             ("", "supported-empty-id", "research", "{}"),
         ],
     )
-    db = StateDB(db_path)
-    try:
-        await db.migrate()
-    finally:
-        await db.close()
     async with client as ac:
         page = await ac.get("/api/engine-catalog/presets")
         detail = await ac.get("/api/engine-catalog/preset", params={"id": ""})
@@ -617,13 +605,15 @@ async def test_catalog_excludes_legacy_null_ids_but_keeps_empty_id(catalog_app):
     assert [row["id"] for row in page.json()["items"]] == [""]
     assert detail.status_code == 200
     assert detail.json()["id"] == ""
+    assert detail.json()["recent_session_ids"] == []
 
 
-async def test_legacy_blob_kind_is_redacted_and_does_not_break_valid_neighbor(catalog_app):
+async def test_legacy_blob_kind_is_redacted_and_does_not_break_valid_neighbor(
+    catalog_app, seed_v7_engine_presets
+):
     db_path, client = catalog_app
-    await _initialize(db_path)
     raw_kind = b"never-echo-kind-\xff"
-    _insert(
+    seed_v7_engine_presets(
         db_path,
         [("a", "valid", "research", "{}"), ("b", "blob-kind", raw_kind, "{}")],
     )
@@ -650,6 +640,49 @@ async def test_legacy_blob_kind_is_redacted_and_does_not_break_valid_neighbor(ca
             raw_kind,
             "blob",
         )
+
+
+@pytest.mark.parametrize("version", ["9", "10"], ids=["pre-history", "current-missing-column"])
+async def test_readonly_preset_history_uses_the_recorded_schema(catalog_app, monkeypatch, version):
+    from sqlalchemy.exc import OperationalError
+
+    from lionagi_studio.services import engine_defs
+    from lionhub.state.db import StateDB
+
+    db_path, client = catalog_app
+    await _initialize(db_path)
+    _insert(db_path, [("preset", "stored preset", "research", "{}")])
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute("DROP INDEX idx_sessions_engine_preset_recent")
+        conn.execute("ALTER TABLE sessions DROP COLUMN engine_preset_id")
+        conn.execute("UPDATE schema_meta SET value = ? WHERE key = 'version'", (version,))
+        conn.execute(
+            "INSERT INTO progressions (id, created_at, collection) VALUES ('prior', 1, '[]')"
+        )
+        conn.execute(
+            "INSERT INTO sessions (id, progression_id, created_at, updated_at) "
+            "VALUES ('historical', 'prior', 1, 1)"
+        )
+    monkeypatch.setattr(engine_defs, "StateDB", lambda: StateDB(db_path, readonly=True))
+    async with client as ac:
+        if version == "9":
+            detail = await ac.get("/api/engine-catalog/preset", params={"id": "preset"})
+            assert detail.status_code == 200, detail.text
+            assert detail.json()["id"] == "preset"
+            assert detail.json()["recent_session_ids"] == []
+        else:
+            with pytest.raises(OperationalError, match="no such column: engine_preset_id"):
+                await ac.get("/api/engine-catalog/preset", params={"id": "preset"})
+    with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as conn:
+        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'version'").fetchone() == (
+            version,
+        )
+        assert conn.execute("SELECT id, progression_id FROM sessions").fetchall() == [
+            ("historical", "prior")
+        ]
+        assert "engine_preset_id" not in {
+            row[1] for row in conn.execute("PRAGMA table_info(sessions)")
+        }
 
 
 async def test_cursor_id_bound_counts_decoded_utf8_bytes_not_encoded_length(catalog_app):
@@ -920,6 +953,53 @@ async def test_oversized_utf8_options_are_isolated_in_http(catalog_app):
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200
             assert detail.json() == {**rows[row_id], "recent_session_ids": []}
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [
+        ("bad " + "[" * 33, "options_undecodable"),
+        ("]" * 33 + "[" * 64, "options_malformed"),
+        ('"unterminated' + "[" * 64, "options_malformed"),
+        ('"invalid\\z" ' + "[" * 33, "options_undecodable"),
+        ('"invalid\\\n' + "[" * 64, "options_malformed"),
+    ],
+)
+def test_malformed_options_keep_the_depth_error_precedence(raw, reason):
+    from lionagi_studio.services.engine_defs import _catalog_options
+
+    assert _catalog_options(raw) == (None, reason)
+
+
+async def test_utf16_catalog_keeps_utf8_byte_reasons_for_malformed_and_binary_options(catalog_app):
+    db_path, client = catalog_app
+    with sqlite3.connect(db_path) as db:
+        db.executescript("PRAGMA encoding='UTF-16be'; CREATE TABLE seed(x); DROP TABLE seed;")
+    await _initialize(db_path)
+    # Unescaped NUL is malformed JSON within the byte limit. Outside it the
+    # size refusal takes precedence, including when JSON quoting expands a NUL.
+    prefix = '{"x":"é\x00\\"'
+    exact = prefix + "x" * (65536 - len(prefix.encode()))
+    _insert(
+        db_path,
+        [
+            ("a", "within", "research", exact),
+            ("b", "above", "research", exact + "x"),
+            ("c", "binary", "research", b"x" * 65537),
+            ("d", "null", "research", None),
+        ],
+    )
+    async with client as ac:
+        listing = await ac.get("/api/engine-catalog/presets")
+        assert listing.status_code == 200
+        rows = listing.json()["items"]
+        assert [row["reasons"] for row in rows] == [
+            ["options_malformed"],
+            ["options_undecodable"],
+            ["options_undecodable"],
+            [],
+        ]
+        assert all("had_options" not in row for row in rows)
 
 
 async def test_recent_sessions_follow_preset_identity_across_rename(catalog_app):

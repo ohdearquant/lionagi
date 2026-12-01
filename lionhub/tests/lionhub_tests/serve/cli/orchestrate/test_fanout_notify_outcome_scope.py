@@ -18,15 +18,9 @@ from lionhub.serve.cli.orchestrate import fanout as fanout_module
 from lionhub.state.lifecycle.callbacks import DEFAULT_TERMINAL_CALLBACKS
 from lionhub.state.lifecycle.notify_settings import register_settings_terminal_callback
 from lionhub.state.reasons import RunReasons
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 from .test_fanout_artifacts import _fanout_env
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
 
 
 def _capture_command(out_file: Path) -> list[str]:
