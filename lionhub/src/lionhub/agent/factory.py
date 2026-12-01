@@ -16,7 +16,7 @@ from lionagi.ln import Unset
 from lionagi.ln.concurrency import is_coro_func
 from lionagi.ln.types import UnsetType
 from lionagi.session.branch import Branch
-from lionhub._judge_refusals import _AgentSettingError
+from lionhub._request_refusals import _AgentSettingError
 
 from .khive_actor import KHIVE_ACTOR_ENV, is_khive_server
 from .spec import AgentSpec

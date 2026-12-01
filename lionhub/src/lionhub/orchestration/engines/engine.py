@@ -33,7 +33,7 @@ from lionagi.protocols._concepts import Observable
 from lionagi.session.observer import SessionObserver
 from lionagi.session.session import Session
 from lionagi.session.signal import Signal
-from lionhub._judge_refusals import _GATED_REFUSALS, _JUDGE_REFUSALS, _AgentSettingError
+from lionhub._request_refusals import _GATED_REFUSALS, _JUDGE_REFUSALS, _AgentSettingError
 from lionhub.agent import AgentSpec, create_agent
 
 if TYPE_CHECKING:

@@ -1359,7 +1359,7 @@ CI_CHANGES_FILTERS = {
         "uv.lock",
         # LionHub imports and their load-time dependencies are checked below.
         "lionhub/src/lionhub/__init__.py",
-        "lionhub/src/lionhub/_judge_refusals.py",
+        "lionhub/src/lionhub/_request_refusals.py",
         "lionhub/src/lionhub/agent/__init__.py",
         "lionhub/src/lionhub/agent/casts/__init__.py",
         "lionhub/src/lionhub/agent/casts/emission.py",

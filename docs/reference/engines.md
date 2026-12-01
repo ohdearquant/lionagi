@@ -22,18 +22,19 @@ Stateless event-driven engine base.
 | `judge_role` | `"critic"` | Casts role for the judge agent. |
 | `cancel_timeout_s` | `30.0` | Seconds to wait for spawned tasks to settle after cancellation. Tasks still pending at the deadline are warned about and abandoned after one final cancellation request. CLI process-group cleanup starts immediately after task cancellation and has its own bounded TERM-to-KILL grace. |
 
+<a id="request-refusals"></a>
+
 An uncontained judge reports ordinary configuration and infrastructure failures through
-`judge_error` and allows the expansion. Input, token-cap, nested-agent, agent-setting,
-containment and exclusive MCP selection refusals stop the judge. During CLI argument
-preparation, these refusals carry their registered base class and redacted diagnostic.
-The final Codex command's empty MCP selection refusal keeps its specific class and
-redacted diagnostic. The CLI boundary discards the callback's exception chain and
-subclass-specific data.
+`judge_error` and allows the expansion. It stops on refusals from the registered
+bases in `lionhub._request_refusals`. That registry also defines the exact types
+and fallback for CLI argument preparation. The final Codex command's empty
+MCP selection refusal keeps its exact type. The CLI keeps the redacted diagnostic
+and discards the callback's exception chain and subclass-specific data.
 
 When a judge denies an expansion, it logs an ordinary `gated` notification failure by
-type with its message redacted and returns the denial. The callback's own containment,
-input, token-cap, nested-agent or agent-setting refusal, including a subclass, propagates
-with its original cause. An unreadable chain or one exceeding 100 distinct nodes or
+type with its message redacted and returns the denial. A refusal in the registry's
+`_GATED_REFUSALS`, including a subclass, propagates with its original cause.
+An unreadable chain or one exceeding 100 distinct nodes or
 100 exception-group members propagates the original callback failure. Interrupts and
 cancellations propagate.
 
