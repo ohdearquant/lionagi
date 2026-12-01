@@ -74,200 +74,112 @@ impl KernelOp {
     /// Returns `StepError::KernelOpFailed` if the actor has no pending messages or its mailbox is full (RouteOne).
     /// Returns `StepError::KernelOpFailed` if the workflow is not found or is not running (WorkflowTick).
     pub fn execute(&self, state: &State) -> Result<State, StepError> {
-        match self {
-            KernelOp::RouteOne { dst } => execute_route_one(state, *dst),
-            KernelOp::WorkflowTick { wid } => execute_workflow_tick(state, *wid),
-            KernelOp::TimeTick => execute_time_tick(state),
-            KernelOp::UnblockSend { dst } => execute_unblock_send(state, *dst),
-            KernelOp::ThreadSwitch { from, to } => execute_thread_switch(state, *from, *to),
-        }
+        let operation = self.prepare(state)?;
+        let mut next = state.clone();
+        operation.apply(&mut next)?;
+        Ok(next)
     }
 
     /// Execute the kernel operation (mutating version).
     ///
     /// Same validation as `execute` but modifies `&mut State` in place.
     pub fn execute_mut(&self, state: &mut State) -> Result<(), StepError> {
-        match self {
-            KernelOp::RouteOne { dst } => execute_route_one_mut(state, *dst),
-            KernelOp::WorkflowTick { wid } => execute_workflow_tick_mut(state, *wid),
-            KernelOp::TimeTick => execute_time_tick_mut(state),
-            KernelOp::UnblockSend { dst } => execute_unblock_send_mut(state, *dst),
-            KernelOp::ThreadSwitch { from, to } => execute_thread_switch_mut(state, *from, *to),
+        self.prepare(state)?.apply(state)
+    }
+
+    fn prepare(&self, state: &State) -> Result<PreparedKernelOp, StepError> {
+        match *self {
+            KernelOp::RouteOne { dst } => {
+                let actor = state.get_actor(dst).ok_or(StepError::ActorNotFound(dst))?;
+
+                // Check pending queue has messages before checking mailbox capacity.
+                if actor.pending_len() == 0 {
+                    return Err(StepError::KernelOpFailed(
+                        KernelOpError::NoPendingMessages { dst },
+                    ));
+                }
+                if actor.mailbox_len() >= actor.capacity() {
+                    return Err(StepError::KernelOpFailed(
+                        KernelOpError::MailboxAtCapacity { dst },
+                    ));
+                }
+                Ok(PreparedKernelOp::RouteOne(dst))
+            }
+            KernelOp::WorkflowTick { wid } => {
+                let workflow = state.get_workflow(wid).ok_or(StepError::KernelOpFailed(
+                    KernelOpError::WorkflowNotFound { wid },
+                ))?;
+
+                if !workflow.is_running() {
+                    return Err(StepError::KernelOpFailed(
+                        KernelOpError::WorkflowNotRunning { wid },
+                    ));
+                }
+                Ok(PreparedKernelOp::WorkflowTick)
+            }
+            KernelOp::TimeTick => Ok(PreparedKernelOp::TimeTick),
+            KernelOp::UnblockSend { dst } => {
+                state.get_actor(dst).ok_or(StepError::ActorNotFound(dst))?;
+                Ok(PreparedKernelOp::UnblockSend(dst))
+            }
+            KernelOp::ThreadSwitch { .. } => {
+                // Save the outgoing registers, then restore the incoming registers and make
+                // that thread running. State does not yet include threads/scheduler (Phase 3).
+                // Corresponds to Lean: `KernelExecInternal (.thread_switch from_ to_)`.
+                Err(StepError::KernelOpFailed(KernelOpError::NotImplemented {
+                    operation: "thread_switch",
+                }))
+            }
         }
     }
 }
 
-/// Execute route_one
-///
-/// Move first message from pending to mailbox (if pending non-empty).
-/// Scheduler ensures mailbox doesn't exceed capacity.
-///
-/// Corresponds to Lean: `KernelExecInternal .route_one`
-fn execute_route_one(state: &State, dst: ActorId) -> Result<State, StepError> {
-    let actor = state.get_actor(dst).ok_or(StepError::ActorNotFound(dst))?;
+enum PreparedKernelOp {
+    /// Move the first pending message to the mailbox without exceeding capacity.
+    ///
+    /// Corresponds to Lean: `KernelExecInternal .route_one`.
+    RouteOne(ActorId),
 
-    // Check pending queue has messages
-    if actor.pending_len() == 0 {
-        return Err(StepError::KernelOpFailed(
-            KernelOpError::NoPendingMessages { dst },
-        ));
-    }
+    /// Advance workflow state, preserving the has-work invariant.
+    ///
+    /// Corresponds to Lean: `KernelExecInternal .workflow_tick`.
+    ///
+    /// The formal model abstracts workflow advancement. This validates preconditions and leaves
+    /// state unchanged. A concrete implementation would advance node states based on
+    /// dependencies. The copied path retains the identity clone for API uniformity.
+    WorkflowTick,
 
-    // Check mailbox has space
-    if actor.mailbox_len() >= actor.capacity() {
-        return Err(StepError::KernelOpFailed(
-            KernelOpError::MailboxAtCapacity { dst },
-        ));
-    }
+    /// Increment time and kernel time.
+    ///
+    /// Corresponds to Lean: `KernelExecInternal .time_tick`.
+    TimeTick,
 
-    // Deliver message
-    let mut new_state = state.clone();
-    if let Some(actor) = new_state.get_actor_mut(dst) {
-        let _ = actor.deliver_mut();
-    }
-
-    Ok(new_state)
+    /// Clear blockedOn for the destination actor.
+    ///
+    /// Corresponds to Lean: `KernelExecInternal .unblock_send`.
+    UnblockSend(ActorId),
 }
 
-/// Execute workflow_tick
-///
-/// Advance workflow state (must preserve has-work invariant).
-///
-/// Corresponds to Lean: `KernelExecInternal .workflow_tick`
-///
-/// PERF NOTE: Currently a no-op that validates preconditions and clones state.
-/// The actual workflow advancement is abstracted in the formal model. A concrete
-/// implementation would advance node states based on dependencies and avoid the
-/// identity clone. The clone is retained for API uniformity with other kernel ops.
-fn execute_workflow_tick(state: &State, wid: WorkflowId) -> Result<State, StepError> {
-    let workflow = state.get_workflow(wid).ok_or(StepError::KernelOpFailed(
-        KernelOpError::WorkflowNotFound { wid },
-    ))?;
-
-    // Check workflow is running
-    if !workflow.is_running() {
-        return Err(StepError::KernelOpFailed(
-            KernelOpError::WorkflowNotRunning { wid },
-        ));
+impl PreparedKernelOp {
+    fn apply(self, state: &mut State) -> Result<(), StepError> {
+        match self {
+            Self::RouteOne(dst) => {
+                if let Some(actor) = state.get_actor_mut(dst) {
+                    let _ = actor.deliver_mut();
+                }
+            }
+            Self::WorkflowTick => {}
+            Self::TimeTick => state.tick().map_err(|error| {
+                StepError::KernelOpFailed(KernelOpError::CounterOverflow(error.to_string()))
+            })?,
+            Self::UnblockSend(dst) => {
+                if let Some(actor) = state.get_actor_mut(dst) {
+                    actor.unblock_mut();
+                }
+            }
+        }
+        Ok(())
     }
-
-    // Abstract tick: validates preconditions, returns state unchanged.
-    // A concrete implementation would advance node states based on dependencies.
-    Ok(state.clone())
-}
-
-/// Execute time_tick
-///
-/// Increment time and kernel time.
-///
-/// Corresponds to Lean: `KernelExecInternal .time_tick`
-fn execute_time_tick(state: &State) -> Result<State, StepError> {
-    let mut new_state = state.clone();
-    new_state
-        .tick()
-        .map_err(|e| StepError::KernelOpFailed(KernelOpError::CounterOverflow(e.to_string())))?;
-    Ok(new_state)
-}
-
-/// Execute unblock_send
-///
-/// Clear blockedOn for the destination actor.
-///
-/// Corresponds to Lean: `KernelExecInternal .unblock_send`
-fn execute_unblock_send(state: &State, dst: ActorId) -> Result<State, StepError> {
-    let _actor = state.get_actor(dst).ok_or(StepError::ActorNotFound(dst))?;
-
-    let mut new_state = state.clone();
-    if let Some(actor) = new_state.get_actor_mut(dst) {
-        actor.unblock_mut();
-    }
-
-    Ok(new_state)
-}
-
-/// Execute thread_switch
-///
-/// Context switch between threads: save `from` registers, restore `to` and
-/// make it running. Requires threads/scheduler in State (Phase 3).
-///
-/// Corresponds to Lean: `KernelExecInternal (.thread_switch from_ to_)`
-///
-/// NOTE: State does not yet include threads/scheduler fields (Phase 3 extension).
-/// This stub returns an error until the State type is extended.
-fn execute_thread_switch(
-    _state: &State,
-    _from: ThreadId,
-    _to: ThreadId,
-) -> Result<State, StepError> {
-    Err(StepError::KernelOpFailed(KernelOpError::NotImplemented {
-        operation: "thread_switch",
-    }))
-}
-
-// ============== MUTATING VARIANTS ==============
-
-fn execute_route_one_mut(state: &mut State, dst: ActorId) -> Result<(), StepError> {
-    let actor = state.get_actor(dst).ok_or(StepError::ActorNotFound(dst))?;
-
-    if actor.pending_len() == 0 {
-        return Err(StepError::KernelOpFailed(
-            KernelOpError::NoPendingMessages { dst },
-        ));
-    }
-
-    if actor.mailbox_len() >= actor.capacity() {
-        return Err(StepError::KernelOpFailed(
-            KernelOpError::MailboxAtCapacity { dst },
-        ));
-    }
-
-    if let Some(actor) = state.get_actor_mut(dst) {
-        let _ = actor.deliver_mut();
-    }
-
-    Ok(())
-}
-
-fn execute_workflow_tick_mut(state: &mut State, wid: WorkflowId) -> Result<(), StepError> {
-    let workflow = state.get_workflow(wid).ok_or(StepError::KernelOpFailed(
-        KernelOpError::WorkflowNotFound { wid },
-    ))?;
-
-    if !workflow.is_running() {
-        return Err(StepError::KernelOpFailed(
-            KernelOpError::WorkflowNotRunning { wid },
-        ));
-    }
-
-    // Abstract tick: validates preconditions, state unchanged.
-    Ok(())
-}
-
-fn execute_time_tick_mut(state: &mut State) -> Result<(), StepError> {
-    state
-        .tick()
-        .map_err(|e| StepError::KernelOpFailed(KernelOpError::CounterOverflow(e.to_string())))?;
-    Ok(())
-}
-
-fn execute_unblock_send_mut(state: &mut State, dst: ActorId) -> Result<(), StepError> {
-    let _actor = state.get_actor(dst).ok_or(StepError::ActorNotFound(dst))?;
-
-    if let Some(actor) = state.get_actor_mut(dst) {
-        actor.unblock_mut();
-    }
-
-    Ok(())
-}
-
-fn execute_thread_switch_mut(
-    _state: &mut State,
-    _from: ThreadId,
-    _to: ThreadId,
-) -> Result<(), StepError> {
-    Err(StepError::KernelOpFailed(KernelOpError::NotImplemented {
-        operation: "thread_switch",
-    }))
 }
 
 // ============== FRAME THEOREMS ==============
@@ -277,12 +189,27 @@ fn execute_thread_switch_mut(
 
 #[cfg(test)]
 mod tests {
+    use super::KernelOpError::{
+        CounterOverflow, MailboxAtCapacity, NoPendingMessages, NotImplemented, WorkflowNotFound,
+        WorkflowNotRunning,
+    };
+    use super::StepError::{ActorNotFound, KernelOpFailed};
     use super::*;
-    use crate::state::{ActorRuntime, Message, PluginState, WorkflowInstance};
+    use crate::state::{ActorRuntime, Message, PluginState, WorkflowInstance, WorkflowStatus};
     use crate::types::SecurityLevel;
 
     fn make_test_message(id: u128) -> Message {
         Message::new(id, 1, 2, SecurityLevel::Public, vec![1, 2, 3])
+    }
+
+    fn assert_refused_in_both_paths(
+        op: &KernelOp,
+        state: &mut State,
+        expected: impl Fn(StepError) -> bool,
+    ) {
+        for result in [op.execute(state).map(drop), op.execute_mut(state)] {
+            assert!(expected(result.expect_err("kernel operation should fail")));
+        }
     }
 
     #[test]
@@ -294,6 +221,30 @@ mod tests {
         let new_state = op.execute(&state).expect("time_tick should succeed");
 
         assert_eq!(new_state.time(), 1);
+    }
+
+    #[test]
+    fn test_time_tick_overflow_preserves_clock_and_mailbox() {
+        let mut state = State::empty();
+        let mut actor = ActorRuntime::empty(1);
+        actor.enqueue_pending_mut(make_test_message(42));
+        let _ = actor.deliver_mut();
+        state.insert_actor(1, actor).unwrap();
+        state.kernel_mut().now = u64::MAX - 1;
+
+        let op = KernelOp::TimeTick;
+        assert_eq!(op.execute(&state).unwrap().time(), u64::MAX);
+        assert_eq!(state.time(), u64::MAX - 1);
+        op.execute_mut(&mut state).unwrap();
+        assert_eq!(state.time(), u64::MAX);
+        assert_refused_in_both_paths(&op, &mut state, |error| {
+            matches!(error, KernelOpFailed(CounterOverflow(message))
+                if message == "time counter overflow")
+        });
+        assert_eq!(state.time(), u64::MAX);
+        let message = state.get_actor(1).unwrap().mailbox.front().unwrap();
+        assert_eq!(message.id(), 42);
+        assert_eq!(message.body().as_slice(), &[1, 2, 3]);
     }
 
     #[test]
@@ -340,8 +291,15 @@ mod tests {
         let op = KernelOp::RouteOne { dst: 1 };
         let new_state = op.execute(&state).expect("route_one should succeed");
 
-        assert_eq!(new_state.get_actor(1).map(|a| a.pending_len()), Some(0));
-        assert_eq!(new_state.get_actor(1).map(|a| a.mailbox_len()), Some(1));
+        let actor = new_state.get_actor(1).unwrap();
+        assert_eq!(actor.pending_len(), 0);
+        assert_eq!(actor.mailbox.front().unwrap().id(), 42);
+        assert_eq!(state.get_actor(1).unwrap().pending_len(), 1);
+
+        op.execute_mut(&mut state).unwrap();
+        let actor = state.get_actor(1).unwrap();
+        assert_eq!(actor.pending_len(), 0);
+        assert_eq!(actor.mailbox.front().unwrap().id(), 42);
     }
 
     #[test]
@@ -385,12 +343,12 @@ mod tests {
     #[test]
     fn test_route_one_no_pending_fails() {
         let mut state = State::empty();
-        let _ = state.insert_actor(1, ActorRuntime::empty(10));
-
         let op = KernelOp::RouteOne { dst: 1 };
-        let result = op.execute(&state);
-
-        assert!(matches!(result, Err(StepError::KernelOpFailed(_))));
+        assert_refused_in_both_paths(&op, &mut state, |error| matches!(error, ActorNotFound(1)));
+        state.insert_actor(1, ActorRuntime::empty(0)).unwrap();
+        assert_refused_in_both_paths(&op, &mut state, |error| {
+            matches!(error, KernelOpFailed(NoPendingMessages { dst: 1 }))
+        });
     }
 
     #[test]
@@ -405,9 +363,12 @@ mod tests {
         state.insert_actor(1, actor).unwrap();
 
         let op = KernelOp::RouteOne { dst: 1 };
-        let result = op.execute(&state);
-
-        assert!(matches!(result, Err(StepError::KernelOpFailed(_))));
+        assert_refused_in_both_paths(&op, &mut state, |error| {
+            matches!(error, KernelOpFailed(MailboxAtCapacity { dst: 1 }))
+        });
+        let actor = state.get_actor(1).unwrap();
+        assert_eq!(actor.mailbox.front().unwrap().id(), 1);
+        assert_eq!(actor.pending.front().unwrap().id(), 2);
     }
 
     #[test]
@@ -449,12 +410,32 @@ mod tests {
 
     #[test]
     fn test_workflow_tick_not_found() {
-        let state = State::empty();
-
+        let mut state = State::empty();
         let op = KernelOp::WorkflowTick { wid: 999 };
-        let result = op.execute(&state);
+        assert_refused_in_both_paths(&op, &mut state, |error| {
+            matches!(error, KernelOpFailed(WorkflowNotFound { wid: 999 }))
+        });
 
-        assert!(matches!(result, Err(StepError::KernelOpFailed(_))));
+        let mut workflow = WorkflowInstance::running(100);
+        workflow.status = WorkflowStatus::Success;
+        state.insert_workflow(999, workflow).unwrap();
+        assert_refused_in_both_paths(&op, &mut state, |error| {
+            matches!(error, KernelOpFailed(WorkflowNotRunning { wid: 999 }))
+        });
+    }
+
+    #[test]
+    fn test_thread_switch_remains_unsupported() {
+        let mut state = State::empty();
+        let op = KernelOp::ThreadSwitch { from: 1, to: 2 };
+        assert_refused_in_both_paths(&op, &mut state, |error| {
+            matches!(
+                error,
+                KernelOpFailed(NotImplemented {
+                    operation: "thread_switch"
+                })
+            )
+        });
     }
 
     #[test]
