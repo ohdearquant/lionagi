@@ -430,6 +430,9 @@ class ClaudeCodeRequest(BaseModel):
         # First, before anything here can raise: this validator holds the whole
         # raw input, and pydantic quotes a failing validator's input verbatim.
         redact_runtime_fields_in_place(data)
+        if not isinstance(data, Mapping):
+            # Pydantic reports input that is not a mapping as a model_type error.
+            return data
         if "prompt" in data and data["prompt"]:
             return data
 
