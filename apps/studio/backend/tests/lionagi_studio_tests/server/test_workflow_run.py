@@ -1739,3 +1739,97 @@ async def test_library_profile_launch_rechecks_revision_and_role(
     assert not runs.RUNS_ROOT.exists()
     async with state_db_mod.StateDB() as db:
         assert await db.list_sessions() == []
+
+
+@pytest.mark.parametrize("version", [1, "1", None, 3], ids=["v1", "text", "missing", "other"])
+@pytest.mark.parametrize("operation", ["check-run", "run"])
+async def test_legacy_sensitive_input_refuses_before_session(
+    patched_env, unstarted_workflow, operation, version
+):
+    import httpx
+
+    from lionagi_studio.app import app
+
+    definition_id = "historical-sensitive-map"
+    spec = _spec()
+    if version is None:
+        del spec["version"]
+    else:
+        spec["version"] = version
+    spec["inputs"] = {"token": {"sensitive": True}}
+    async with state_db_mod.StateDB() as db:
+        await db.create_workflow_def(
+            {"id": definition_id, "name": "historical sensitive map", "spec_json": spec}
+        )
+
+    url = f"/api/workflow-defs/{definition_id}"
+    marker = "synthetic-workflow-input-value"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765"
+    ) as client:
+        refused = await client.post(f"{url}/{operation}", json={"inputs": {"token": marker}})
+        assert refused.status_code == 422, refused.text
+        assert refused.json() == {
+            "detail": {
+                "error": "sensitive input 'token' requires a reference resolver",
+                "node_id": None,
+                "edge_id": None,
+            }
+        }
+        assert marker not in refused.text
+
+        historical = await client.get(url, params={"revision": 1, "validate_shape": "true"})
+        assert historical.status_code == 200, historical.text
+        assert historical.json()["spec_json"] == spec
+
+    constructor, persist = unstarted_workflow
+    constructor.assert_not_called()
+    persist.assert_not_awaited()
+    async with state_db_mod.StateDB() as db:
+        assert await db.list_sessions() == []
+        assert await db.list_invocations() == []
+
+
+async def test_valid_legacy_workflow_passes_its_inputs_to_the_run(patched_env, monkeypatch):
+    import httpx
+
+    from lionagi.session.session import Session
+    from lionagi_studio.app import app
+
+    _, engines = patched_env
+    preset = await engines.create_engine_def({"name": "legacy-engine", "kind": "research"})
+    spec = _spec()
+    spec["nodes"].pop(1)
+    node = spec["nodes"][1]
+    node["config"] = {"engine_def_id": preset["id"]}
+    spec["edges"] = [{"id": "e1", "from": "in", "to": node["id"]}]
+    contexts = []
+    original_flow = Session.flow
+
+    async def record_context(session, graph, **kwargs):
+        contexts.append(dict(kwargs["context"]))
+        return await original_flow(session, graph, **kwargs)
+
+    monkeypatch.setattr(Session, "flow", record_context)
+    _FakeEngine.calls = []
+    body = {"inputs": {"topic": "ordinary legacy context"}}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765"
+    ) as client:
+        created = await client.post(
+            "/api/workflow-defs/", json={"name": "valid legacy workflow", "spec_json": spec}
+        )
+        assert created.status_code == 201, created.text
+        url = "/api/workflow-defs/" + created.json()["id"]
+
+        checked = await client.post(url + "/check-run", json=body)
+        assert checked.status_code == 200, checked.text
+        assert checked.json() == {"ready": True}
+        assert contexts == []
+        assert _FakeEngine.calls == []
+
+        started = await client.post(url + "/run", json=body)
+        assert started.status_code == 202, started.text
+        assert started.json()["status"] == "completed"
+    assert contexts == [body["inputs"]]
+    assert len(_FakeEngine.calls) == 1
