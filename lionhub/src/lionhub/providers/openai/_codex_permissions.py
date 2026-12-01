@@ -77,8 +77,11 @@ PROBE_COMMAND = "python -m lionhub.providers.openai.codex_sandbox_probe"
 #: no launch. Format 7 tries every denied location present on the host, a directory by listing
 #: it, and the deny arm states how many it opened as ``opened`` of ``of``, which a launch reads
 #: (ADR-0133, "Probe arms and the probe record"): a format 6 record opened at most five files
-#: and states no count, so it admits no launch.
-_RECORD_FORMAT = 7
+#: and states no count, so it admits no launch. Format 8 lists each denied directory as
+#: ``<dir>/.`` and opens one file under each denied directory reached through a link: a format 7
+#: record listed such a directory as the link itself, which exits 0 whatever the sandbox does,
+#: and opened nothing under it, so it admits no launch.
+_RECORD_FORMAT = 8
 
 #: The arm that opens denied locations inside the sandbox, and whose count a launch reads.
 _DENY_ARM = "deny_canary"
