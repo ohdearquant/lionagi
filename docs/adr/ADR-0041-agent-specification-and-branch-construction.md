@@ -3,7 +3,7 @@
 - **Status**: Accepted, amended 2026-10-17, 2026-10-25, 2026-10-27, 2026-11-20 and 2026-11-21 (see
   Amendments 1 to 5); Amendment 6 (2026-11-22) accepted 2026-11-23; Amendment 7 (2026-11-23)
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
-  Amendment 10 (2026-11-29) Proposed
+  Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Proposed
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
@@ -1141,8 +1141,14 @@ Settings trust is two-dimensional:
 - Project settings are included only when `trust_project_settings=True`.
 - Python hook imports are restricted to `trusted_hook_modules`; the default set contains only
   `lionagi.agent.hooks`.
-- An untrusted configured module raises `PermissionError`. An absent or unresolvable trusted
-  function is skipped by the settings resolver.
+- An untrusted configured module raises `PermissionError` in every phase.
+
+**Amendment 11 (2026-12-01), configured Python tool hooks. Status: Proposed.**
+If a configured `pre` hook's target module or callable is missing, agent construction
+raises a configuration error naming the configured hook and tool. A non-callable
+attribute is an unresolved target. For `post` and `on_error`, an unresolved target
+produces a warning and only that observer is skipped. In every phase, an exception
+raised while a real hook module initializes, including a missing dependency, propagates.
 
 Settings hook input has this shipped shape (`lionagi/agent/settings.py`):
 
