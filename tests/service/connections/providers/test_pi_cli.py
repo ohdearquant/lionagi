@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from lionhub.providers.pi import cli as pi_models
 from lionhub.providers.pi.cli import PiChunk, PiCLIEndpoint, PiCodeRequest, PiSession
@@ -69,6 +70,13 @@ class TestPiCodeRequest:
 
         assert req.provider == "google"
         assert req.model == "deepseek-chat"
+
+    @pytest.mark.parametrize("model", [42, 1.5, ["deepseek-chat"], {"id": "gpt-5"}])
+    def test_non_string_model_is_a_validation_error(self, model):
+        with pytest.raises(ValidationError) as excinfo:
+            PiCodeRequest(prompt="hello", model=model)
+
+        assert [error["loc"] for error in excinfo.value.errors()] == [("model",)]
 
     @pytest.mark.parametrize(
         ("provider", "expected_key"),
