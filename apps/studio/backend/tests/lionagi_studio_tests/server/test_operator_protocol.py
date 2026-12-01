@@ -439,6 +439,29 @@ async def test_application_mcp_read_query_is_bounded_and_redacted(monkeypatch):
     }
 
 
+async def _start_mcp_turn(
+    store: OperatorStore,
+    monkeypatch: pytest.MonkeyPatch,
+    path: Path,
+    conversation_id: str,
+    *,
+    instruction: str,
+    **context_fields: Any,
+) -> dict[str, Any]:
+    accepted = await store.submit_turn(
+        conversation_id,
+        instruction=instruction,
+        context={"space": "mission", "route": "/", "filters": {}, **context_fields},
+        expected_last_sequence=0,
+    )
+    request_id = accepted["requestId"]
+    assert await store.mark_running(request_id)
+    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
+    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", conversation_id)
+    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", request_id)
+    return accepted
+
+
 @pytest.mark.asyncio
 async def test_application_mcp_effects_are_typed_durable_and_client_acknowledged(
     tmp_path, monkeypatch
@@ -452,16 +475,7 @@ async def test_application_mcp_effects_are_typed_durable_and_client_acknowledged
     path = tmp_path / "state.db"
     store = OperatorStore(path)
     cid = (await store.create_conversation())["id"]
-    accepted = await store.submit_turn(
-        cid,
-        instruction="drive the UI",
-        context={"space": "mission", "route": "/", "filters": {}},
-        expected_last_sequence=0,
-    )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
+    accepted = await _start_mcp_turn(store, monkeypatch, path, cid, instruction="drive the UI")
 
     navigation = await navigate({"space": "history", "status": "failed"})
     prefill = await prefill_schedule(
@@ -530,16 +544,7 @@ async def test_navigate_targets_a_specific_run_and_library_entry(tmp_path, monke
     path = tmp_path / "state.db"
     store = OperatorStore(path)
     cid = (await store.create_conversation())["id"]
-    accepted = await store.submit_turn(
-        cid,
-        instruction="show me the run",
-        context={"space": "mission", "route": "/", "filters": {}},
-        expected_last_sequence=0,
-    )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
+    accepted = await _start_mcp_turn(store, monkeypatch, path, cid, instruction="show me the run")
 
     run = await navigate({"space": "history", "run_id": "fb0a809a-28a8-4778-a49d-495b0cf14bec"})
     entry = await navigate({"space": "library", "sel": "playbook:builtin:audit"})
@@ -631,16 +636,9 @@ async def test_application_mcp_launch_blocks_on_real_durable_human_proposal(tmp_
     )
     await coordinator.startup()
     cid = (await coordinator.create_conversation())["conversation"]["id"]
-    accepted = await store.submit_turn(
-        cid,
-        instruction="launch the safe playbook",
-        context={"space": "mission", "route": "/", "filters": {}},
-        expected_last_sequence=0,
+    accepted = await _start_mcp_turn(
+        store, monkeypatch, path, cid, instruction="launch the safe playbook"
     )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
 
     task = asyncio.create_task(
         launch_playbook({"playbook": "daily-triage", "note": "review first"})
@@ -731,16 +729,9 @@ async def test_application_mcp_playbook_mutation_after_proposal_conflicts_before
     )
     await coordinator.startup()
     cid = (await coordinator.create_conversation())["conversation"]["id"]
-    accepted = await store.submit_turn(
-        cid,
-        instruction="launch exactly the version I approve",
-        context={"space": "mission", "route": "/", "filters": {}},
-        expected_last_sequence=0,
+    accepted = await _start_mcp_turn(
+        store, monkeypatch, path, cid, instruction="launch exactly the version I approve"
     )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
 
     task = asyncio.create_task(launch_playbook({"playbook": "daily-triage"}))
     proposal = await _wait_proposal(store, accepted["requestId"])
@@ -818,21 +809,14 @@ async def test_application_mcp_cancel_run_allow_executes_via_the_real_default_co
     coordinator = OperatorCoordinator(store=store, engine_factory=ScriptedEngine)
     await coordinator.startup()
     cid = (await coordinator.create_conversation())["conversation"]["id"]
-    accepted = await store.submit_turn(
+    accepted = await _start_mcp_turn(
+        store,
+        monkeypatch,
+        path,
         cid,
         instruction="stop that run",
-        context={
-            "space": "mission",
-            "route": "/",
-            "filters": {},
-            "project": "/Users/admin/test-project",
-        },
-        expected_last_sequence=0,
+        project="/Users/admin/test-project",
     )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
 
     task = asyncio.create_task(cancel_run({"run": run_id, "reason": "hung"}))
     proposal = await _wait_proposal(store, accepted["requestId"])
@@ -897,21 +881,14 @@ async def test_application_mcp_cancel_run_deny_leaves_run_untouched_via_real_coo
     coordinator = OperatorCoordinator(store=store, engine_factory=ScriptedEngine)
     await coordinator.startup()
     cid = (await coordinator.create_conversation())["conversation"]["id"]
-    accepted = await store.submit_turn(
+    accepted = await _start_mcp_turn(
+        store,
+        monkeypatch,
+        path,
         cid,
         instruction="stop that run",
-        context={
-            "space": "mission",
-            "route": "/",
-            "filters": {},
-            "project": "/Users/admin/test-project",
-        },
-        expected_last_sequence=0,
+        project="/Users/admin/test-project",
     )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
 
     task = asyncio.create_task(cancel_run({"run": run_id}))
     proposal = await _wait_proposal(store, accepted["requestId"])
@@ -1005,21 +982,14 @@ async def test_application_mcp_resume_run_is_reachable_end_to_end(tmp_path, monk
     coordinator = OperatorCoordinator(store=store, engine_factory=ScriptedEngine)
     await coordinator.startup()
     cid = (await coordinator.create_conversation())["conversation"]["id"]
-    accepted = await store.submit_turn(
+    accepted = await _start_mcp_turn(
+        store,
+        monkeypatch,
+        path,
         cid,
         instruction="continue that run",
-        context={
-            "space": "mission",
-            "route": "/",
-            "filters": {},
-            "project": "/Users/admin/test-project",
-        },
-        expected_last_sequence=0,
+        project="/Users/admin/test-project",
     )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
 
     task = asyncio.create_task(
         resume_run({"run": run_id, "instruction": "keep going with step two"})
@@ -1148,21 +1118,14 @@ async def test_application_mcp_resume_run_delegates_flow_kind_to_checkpoint_repl
     coordinator = OperatorCoordinator(store=store, engine_factory=ScriptedEngine)
     await coordinator.startup()
     cid = (await coordinator.create_conversation())["conversation"]["id"]
-    accepted = await store.submit_turn(
+    accepted = await _start_mcp_turn(
+        store,
+        monkeypatch,
+        path,
         cid,
         instruction="continue that run",
-        context={
-            "space": "mission",
-            "route": "/",
-            "filters": {},
-            "project": "/Users/admin/test-project",
-        },
-        expected_last_sequence=0,
+        project="/Users/admin/test-project",
     )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
 
     # No instruction: the checkpoint owns the plan for a flow-kind resume.
     task = asyncio.create_task(resume_run({"run": run_id}))
@@ -1248,21 +1211,14 @@ async def test_application_mcp_resume_run_rejects_instruction_for_flow_kind_befo
     coordinator = OperatorCoordinator(store=store, engine_factory=ScriptedEngine)
     await coordinator.startup()
     cid = (await coordinator.create_conversation())["conversation"]["id"]
-    accepted = await store.submit_turn(
+    accepted = await _start_mcp_turn(
+        store,
+        monkeypatch,
+        path,
         cid,
         instruction="continue that run",
-        context={
-            "space": "mission",
-            "route": "/",
-            "filters": {},
-            "project": "studio-test-project",
-        },
-        expected_last_sequence=0,
+        project="studio-test-project",
     )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
 
     result = await asyncio.wait_for(
         resume_run({"run": run_id, "instruction": "keep going with step two"}), timeout=2
@@ -3227,22 +3183,15 @@ async def test_current_view_prefers_a_navigation_reported_after_the_instruction(
     path = tmp_path / "state.db"
     store = OperatorStore(path)
     cid = (await store.create_conversation())["id"]
-    accepted = await store.submit_turn(
+    accepted = await _start_mcp_turn(
+        store,
+        monkeypatch,
+        path,
         cid,
         instruction="where am I?",
-        context={
-            "space": "mission",
-            "route": "/",
-            "filters": {},
-            "observationSeq": 1,
-            "observerId": "page-a",
-        },
-        expected_last_sequence=0,
+        observationSeq=1,
+        observerId="page-a",
     )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
 
     # Nothing reported yet: the turn's own snapshot is the freshest thing there
     # is, and the answer says so rather than implying it is live.
@@ -3316,22 +3265,15 @@ async def test_a_late_arriving_older_navigation_does_not_overwrite_the_current_v
     path = tmp_path / "state.db"
     store = OperatorStore(path)
     cid = (await store.create_conversation())["id"]
-    accepted = await store.submit_turn(
+    accepted = await _start_mcp_turn(
+        store,
+        monkeypatch,
+        path,
         cid,
         instruction="where am I?",
-        context={
-            "space": "mission",
-            "route": "/",
-            "filters": {},
-            "observationSeq": 2,
-            "observerId": "page-a",
-        },
-        expected_last_sequence=0,
+        observationSeq=2,
+        observerId="page-a",
     )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
 
     # The browser saw /library first and /schedules second, but the reports
     # reach the server in the opposite order.
@@ -3552,22 +3494,15 @@ async def test_another_pages_report_does_not_readmit_a_stale_one_from_the_asking
     path = tmp_path / "state.db"
     store = OperatorStore(path)
     cid = (await store.create_conversation())["id"]
-    accepted = await store.submit_turn(
+    accepted = await _start_mcp_turn(
+        store,
+        monkeypatch,
+        path,
         cid,
         instruction="where am I?",
-        context={
-            "space": "mission",
-            "route": "/",
-            "filters": {},
-            "observationSeq": 1,
-            "observerId": "page-a",
-        },
-        expected_last_sequence=0,
+        observationSeq=1,
+        observerId="page-a",
     )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
 
     # The asking page moves twice, and its reports leave in order.
     assert await store.record_view(
@@ -3778,21 +3713,14 @@ async def test_application_mcp_rename_session_allow_executes_via_the_real_defaul
     coordinator = OperatorCoordinator(store=store, engine_factory=ScriptedEngine)
     await coordinator.startup()
     cid = (await coordinator.create_conversation())["conversation"]["id"]
-    accepted = await store.submit_turn(
+    accepted = await _start_mcp_turn(
+        store,
+        monkeypatch,
+        path,
         cid,
         instruction="call that run 'nightly backfill'",
-        context={
-            "space": "mission",
-            "route": "/",
-            "filters": {},
-            "project": _RENAME_TEST_PROJECT,
-        },
-        expected_last_sequence=0,
+        project=_RENAME_TEST_PROJECT,
     )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
 
     task = asyncio.create_task(rename_session({"run": run_id, "name": "nightly backfill"}))
     proposal = await _wait_proposal(store, accepted["requestId"])
@@ -3853,21 +3781,9 @@ async def test_application_mcp_rename_session_deny_leaves_run_untouched_via_real
     coordinator = OperatorCoordinator(store=store, engine_factory=ScriptedEngine)
     await coordinator.startup()
     cid = (await coordinator.create_conversation())["conversation"]["id"]
-    accepted = await store.submit_turn(
-        cid,
-        instruction="rename that run",
-        context={
-            "space": "mission",
-            "route": "/",
-            "filters": {},
-            "project": _RENAME_TEST_PROJECT,
-        },
-        expected_last_sequence=0,
+    accepted = await _start_mcp_turn(
+        store, monkeypatch, path, cid, instruction="rename that run", project=_RENAME_TEST_PROJECT
     )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
 
     task = asyncio.create_task(rename_session({"run": run_id, "name": "should not land"}))
     proposal = await _wait_proposal(store, accepted["requestId"])
@@ -3911,21 +3827,14 @@ async def test_rename_session_not_found_reports_reason_without_creating_a_propos
     coordinator = OperatorCoordinator(store=store, engine_factory=ScriptedEngine)
     await coordinator.startup()
     cid = (await coordinator.create_conversation())["conversation"]["id"]
-    accepted = await store.submit_turn(
+    accepted = await _start_mcp_turn(
+        store,
+        monkeypatch,
+        path,
         cid,
         instruction="rename a run that doesn't exist",
-        context={
-            "space": "mission",
-            "route": "/",
-            "filters": {},
-            "project": _RENAME_TEST_PROJECT,
-        },
-        expected_last_sequence=0,
+        project=_RENAME_TEST_PROJECT,
     )
-    assert await store.mark_running(accepted["requestId"])
-    monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(path))
-    monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
-    monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", accepted["requestId"])
 
     result = await rename_session({"run": "not-a-real-run-id", "name": "ghost"})
     assert result["renamed"] is False

@@ -44,6 +44,7 @@ from lionhub.providers._cli_subprocess import (
     claude_code_auth_env,
     declarative_cli_flags,
     discover_cli,
+    message_entries,
     ndjson_from_cli,
     print_readable,
     redact_runtime_fields_in_place,
@@ -436,7 +437,9 @@ class ClaudeCodeRequest(BaseModel):
         if "prompt" in data and data["prompt"]:
             return data
 
-        if not (msg := data.get("messages")):
+        # An empty one-shot iterable is truthy until it is read, so emptiness is
+        # checked again on the entries.
+        if not (msg := data.get("messages")) or not (msg := message_entries(msg)):
             raise ValueError("messages may not be empty")
         resume = data.get("resume")
         continue_conversation = data.get("continue_conversation")
