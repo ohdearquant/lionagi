@@ -1676,7 +1676,22 @@ async def get_session(
         artifacts_path=session_row["artifacts_path"],
     )
 
+    metadata = _parse_metadata(session_row["node_metadata"]) or {}
+    workflow = {}
+    if metadata.get("workflow_def_id"):
+        keys = ("workflow_revision_id", "workflow_revision", "workflow_content_hash")
+        pinned = all(metadata.get(key) for key in keys)
+        workflow = {
+            "workflow_provenance": "pinned" if pinned else "unpinned",
+            "workflow_revision_id": metadata["workflow_revision_id"] if pinned else None,
+            "workflow_def_id": metadata["workflow_def_id"],
+            "workflow_def_name": metadata.get("workflow_def_name"),
+        }
+        if pinned:
+            workflow.update({key: metadata[key] for key in keys})
+
     return {
+        **workflow,
         **({"stream_snapshot": stream_snapshot} if live_snapshot else {}),
         "id": session_row["id"],
         # Nullable CLI-run provenance; consumers must use ``id`` for this
@@ -1734,7 +1749,7 @@ async def get_session(
         "input_tokens": session_row["input_tokens"],
         "output_tokens": session_row["output_tokens"],
         "graph": _graph_from_metadata(session_row["node_metadata"]),
-        "segments": (_parse_metadata(session_row["node_metadata"]) or {}).get("segments"),
+        "segments": metadata.get("segments"),
         # Raw node_metadata (carries pid/pid_create_time) so callers like
         # get_run()'s liveness check can find the recorded pid.
         "node_metadata": session_row["node_metadata"],

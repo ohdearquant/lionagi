@@ -913,6 +913,8 @@
     "tabAria": "aba {label} {position} de {total}"
   },
   "workflow": {
+    "pinnedRevision": "Fluxo {name} · revisão {version}",
+    "unpinnedRevision": "Fluxo {name} · revisão não fixada",
     "editorTitle": "Editor de fluxo de trabalho",
     "save": "Salvar",
     "saving": "Salvando…",

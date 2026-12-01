@@ -38,6 +38,7 @@ from lionhub.providers._cli_subprocess import (
     GEMINI_AUTH_ENV,
     _resolve_cli_path,
     discover_cli,
+    message_entries,
     ndjson_from_cli,
     print_readable,
     resolve_cli_workspace,
@@ -414,7 +415,7 @@ class GeminiCodeRequest(BaseModel):
             return data
         if (data.get("resume") or data.get("continue_recent")) and data.get("messages"):
             data = dict(data)
-            content = data["messages"][-1]["content"]
+            content = message_entries(data["messages"])[-1]["content"]
             data["prompt"] = ln.json_dumps(content) if isinstance(content, dict | list) else content
             return data
         return validate_message_prompt(data)

@@ -28,7 +28,8 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 from urllib.parse import parse_qsl, urlencode
 
-from sqlalchemy import JSON, MetaData, bindparam, event, inspect, text
+from sqlalchemy import JSON, MetaData, bindparam, event, inspect, select, text
+from sqlalchemy import column as sql_column
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -129,11 +130,22 @@ from lionhub.state.schema_meta import (
 )
 from lionhub.state.schema_meta import definitions as _definitions_table
 from lionhub.state.schema_meta import schedules as _schedules_table
+from lionhub.state.schema_meta import workflow_defs as _workflow_defs
+from lionhub.state.schema_meta import workflow_revisions as _workflow_revisions
 from lionhub.state.schema_migrations import MIGRATION_COLUMN_TYPES as _MIGRATION_COLUMN_TYPES
 from lionhub.state.schema_migrations import MIGRATION_COLUMNS as _MIGRATION_COLUMNS
 from lionhub.state.schema_migrations import MIGRATION_CONSTRAINTS as _MIGRATION_CONSTRAINTS
 from lionhub.state.schema_migrations import MIGRATION_INDEXES as _MIGRATION_INDEXES
 from lionhub.state.schema_migrations import RECENT_VISIBLE_INDEXES as _RECENT_VISIBLE_INDEXES
+from lionhub.state.workflow_revisions import (
+    ResolvedWorkflowRevision,
+    WorkflowRevisionConflictError,
+    canonical_workflow_json,
+    decode_workflow_row,
+    new_workflow_revision,
+    workflow_content_hash,
+    workflow_row_query,
+)
 
 _RUN_DEFAULTS: dict[str, str] = {
     "running": _RunReasons.STARTED_OK,
@@ -234,7 +246,7 @@ def _github_poll_target(schedule: Mapping[str, Any]) -> dict[str, Any]:
 
 # Shape and write guarantees of the schema. Creation and migration stamp the version only
 # after the required changes are ready.
-SCHEMA_VERSION = "8"
+SCHEMA_VERSION = "9"
 _CHAIN_DECISION_SCHEMA_VERSION = 7
 _ENGINE_DEF_IDENTITY_SCHEMA_VERSION = 8
 _ENGINE_DEF_IDENTITY_GUARD = (
@@ -246,6 +258,7 @@ _ENGINE_DEF_REBUILD_REFUSAL = (
     "Cannot safely rebuild this engine_defs table declaration. Back up the store "
     "and inspect its schema read-only before migration."
 )
+_WORKFLOW_REVISION_SCHEMA_VERSION = 9
 _SCHEMA_MIGRATION_LOCK_KEY = "lionhub.state.schema.migration"
 _DISPATCHED_AT_BACKFILL_KEY = "migration.dispatched_at_backfill"
 _ATTENTION_DISPOSITIONS_BACKFILL_KEY = "migration.attention_dispositions_backfill"
@@ -2140,6 +2153,10 @@ class StateDB:
                 )
                 if rebuild is not None:
                     await self._migrate_engine_def_identity(conn, *rebuild)
+            if int(SCHEMA_VERSION) >= _WORKFLOW_REVISION_SCHEMA_VERSION and (
+                version is None or version < _WORKFLOW_REVISION_SCHEMA_VERSION
+            ):
+                await self._migrate_workflow_revisions(conn)
             if not stamp_only:
                 await self._apply_schema_changes(conn)
             if self._migration_allowed:
@@ -2923,7 +2940,8 @@ class StateDB:
         create_sql = dict(
             await driver.execute_fetchall(
                 "SELECT name, sql FROM sqlite_master WHERE type='table' "
-                "AND name IN ('schedule_runs', 'definitions', 'engine_defs', 'schema_meta')"
+                "AND name IN ('schedule_runs', 'definitions', 'engine_defs', 'schema_meta', "
+                "'workflow_defs')"
             )
         )
 
@@ -2940,6 +2958,12 @@ class StateDB:
                 )
             if await self._engine_def_identity_rebuild_plan(driver, version) is not None:
                 labels.append("engine_defs")
+        if (
+            self._migration_allowed
+            and int(SCHEMA_VERSION) >= _WORKFLOW_REVISION_SCHEMA_VERSION
+            and "spec_json" in (create_sql.get("workflow_defs") or "")
+        ):
+            labels.append("workflow_defs")
         return tuple(labels)
 
     @staticmethod
@@ -3049,6 +3073,84 @@ class StateDB:
         table = _definitions_table.to_metadata(MetaData(), name="definitions_new")
         ddl = str(CreateTable(table).compile(dialect=conn.dialect))
         await self._sqlite_rebuild_table(conn, "definitions", ddl)
+
+    async def _migrate_workflow_revisions(self, conn: AsyncConnection) -> None:
+        """Backfill version-one snapshots under the schema transaction's writer lock."""
+
+        def legacy(inspector_conn):
+            inspector = inspect(inspector_conn)
+            return inspector.has_table("workflow_defs") and any(
+                col["name"] == "spec_json" for col in inspector.get_columns("workflow_defs")
+            )
+
+        if not await conn.run_sync(legacy):
+            return
+        if not self._migration_allowed:
+            raise SchemaMigrationRequiredError(
+                "This unversioned workflow_defs table needs immutable revisions. "
+                "Run `li state migrate` before opening the store for writing."
+            )
+        await conn.exec_driver_sql(
+            "ALTER TABLE workflow_defs ADD COLUMN namespace TEXT NOT NULL DEFAULT ''"
+        )
+        await conn.exec_driver_sql("ALTER TABLE workflow_defs ADD COLUMN head_revision_id TEXT")
+        await conn.exec_driver_sql("ALTER TABLE workflow_defs ADD COLUMN deleted_at FLOAT")
+        await conn.run_sync(_workflow_revisions.create)
+        # Page by the preserved primary key. Reading a page to completion before updating
+        # avoids mutating a live SQLite cursor and bounds memory on large registries.
+        page = (
+            select(_workflow_defs.c.id, sql_column("spec_json"), _workflow_defs.c.updated_at)
+            .order_by(_workflow_defs.c.id)
+            .limit(200)
+        )
+        after = None
+        while True:
+            query = page if after is None else page.where(_workflow_defs.c.id > after)
+            rows = (await conn.execute(query)).mappings().all()
+            if not rows:
+                break
+            batch = []
+            for row in rows:
+                try:
+                    spec = (
+                        json.loads(row["spec_json"])
+                        if isinstance(row["spec_json"], str)
+                        else row["spec_json"]
+                    )
+                    encoded = canonical_workflow_json(spec)
+                    digest = workflow_content_hash(encoded)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Cannot migrate workflow {row['id']!r}: invalid JSON graph"
+                    ) from exc
+                batch.append(
+                    new_workflow_revision(row["id"], 1, encoded, digest, row["updated_at"], {})
+                )
+            await conn.execute(_workflow_revisions.insert(), batch)
+            await conn.execute(
+                text("UPDATE workflow_defs SET head_revision_id = :id WHERE id = :workflow_def_id"),
+                batch,
+            )
+            after = rows[-1]["id"]
+        await conn.exec_driver_sql("ALTER TABLE workflow_defs DROP COLUMN spec_json")
+        await conn.exec_driver_sql("DROP INDEX IF EXISTS idx_workflow_defs_name")
+        if self.dialect == "sqlite":
+            replacement = _workflow_defs.to_metadata(MetaData(), name="workflow_defs_new")
+            ddl = str(CreateTable(replacement).compile(dialect=conn.dialect))
+            await self._sqlite_rebuild_table(conn, "workflow_defs", ddl, preserve_triggers=True)
+        else:
+            await conn.exec_driver_sql(
+                "ALTER TABLE workflow_defs ALTER COLUMN head_revision_id SET NOT NULL"
+            )
+            constraints = await conn.run_sync(
+                lambda c: inspect(c).get_unique_constraints("workflow_defs")
+            )
+            for constraint in constraints:
+                if constraint["column_names"] == ["name"]:
+                    name = conn.dialect.identifier_preparer.quote(constraint["name"])
+                    await conn.exec_driver_sql(f"ALTER TABLE workflow_defs DROP CONSTRAINT {name}")
+        for index in _workflow_defs.indexes:
+            await conn.run_sync(lambda c, idx=index: idx.create(c, checkfirst=True))
 
     # Schema version
 
@@ -8317,111 +8419,175 @@ class StateDB:
 
     # Workflow definitions
 
-    @staticmethod
-    def _decode_workflow_def(row: Any) -> dict[str, Any]:
-        d = dict(row)
-        if isinstance(d.get("spec_json"), str):
-            try:
-                d["spec_json"] = json.loads(d["spec_json"])
-            except (json.JSONDecodeError, TypeError):
-                pass
-        return d
-
     async def create_workflow_def(self, defn: dict[str, Any]) -> None:
+        if "namespace" in defn:
+            raise ValueError("workflow namespace is reserved")
         now = time.time()
+        encoded = canonical_workflow_json(defn.get("spec_json"))
+        created_at = defn.get("created_at", now)
+        revision = new_workflow_revision(
+            defn["id"], 1, encoded, workflow_content_hash(encoded), created_at, defn
+        )
         async with self._tx() as conn:
             await conn.execute(
-                text(
-                    "INSERT INTO workflow_defs "
-                    "(id, name, description, spec_json, created_at, updated_at) "
-                    "VALUES (:id, :name, :description, :spec_json, :created_at, :updated_at)"
-                ).bindparams(bindparam("spec_json", type_=JSON)),
-                {
-                    "id": defn["id"],
-                    "name": defn["name"],
-                    "description": defn.get("description"),
-                    "spec_json": defn.get("spec_json"),
-                    "created_at": defn.get("created_at", now),
-                    "updated_at": defn.get("updated_at", now),
-                },
+                _workflow_defs.insert().values(
+                    id=defn["id"],
+                    name=defn["name"],
+                    description=defn.get("description"),
+                    created_at=created_at,
+                    updated_at=defn.get("updated_at", now),
+                    head_revision_id=revision["id"],
+                )
             )
+            await conn.execute(_workflow_revisions.insert(), revision)
 
-    async def get_workflow_def(self, def_id: str) -> dict[str, Any] | None:
+    async def get_workflow_def(
+        self,
+        def_id: str,
+        *,
+        revision: int | None = None,
+        content_hash: str | None = None,
+    ) -> dict[str, Any] | None:
+        if revision is not None and content_hash is not None:
+            raise ValueError("choose either revision or content_hash")
+        head = revision is None and content_hash is None
+        if head:
+            query = workflow_row_query().where(_workflow_defs.c.id == def_id)
+        else:
+            query = select(_workflow_revisions).where(
+                _workflow_revisions.c.workflow_def_id == def_id
+            )
+            if revision is not None:
+                query = query.where(_workflow_revisions.c.revision == revision)
+            else:
+                # Content may recur after a revert. Return its newest matching revision.
+                query = query.where(_workflow_revisions.c.content_hash == content_hash).order_by(
+                    _workflow_revisions.c.revision.desc()
+                )
+        async with self._read() as conn:
+            return decode_workflow_row((await conn.execute(query.limit(1))).mappings().first())
+
+    async def get_workflow_revision(self, revision_id: str) -> dict[str, Any] | None:
         async with self._read() as conn:
             row = (
                 (
                     await conn.execute(
-                        text("SELECT * FROM workflow_defs WHERE id = :id"),
-                        {"id": def_id},
+                        select(_workflow_revisions).where(_workflow_revisions.c.id == revision_id)
                     )
                 )
                 .mappings()
                 .first()
             )
-        return None if row is None else self._decode_workflow_def(row)
+            return decode_workflow_row(row)
+
+    async def resolve_workflow_revision(self, def_id: str) -> ResolvedWorkflowRevision | None:
+        query = workflow_row_query().where(
+            _workflow_defs.c.id == def_id, _workflow_defs.c.deleted_at.is_(None)
+        )
+        async with self._read() as conn:
+            row = (await conn.execute(query)).mappings().first()
+        if row is None:
+            return None
+        return ResolvedWorkflowRevision(
+            row["id"],
+            row["name"],
+            row["revision_id"],
+            row["revision"],
+            row["content_hash"],
+            row["spec_json"],
+        )
 
     async def get_workflow_def_by_name(self, name: str) -> dict[str, Any] | None:
+        query = workflow_row_query().where(
+            _workflow_defs.c.namespace == "",
+            _workflow_defs.c.name == name,
+            _workflow_defs.c.deleted_at.is_(None),
+        )
         async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM workflow_defs WHERE name = :name"),
-                        {"name": name},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return None if row is None else self._decode_workflow_def(row)
+            return decode_workflow_row((await conn.execute(query)).mappings().first())
 
     async def list_workflow_defs(
-        self,
-        *,
-        limit: int = 100,
-        offset: int = 0,
+        self, *, limit: int = 100, offset: int = 0
     ) -> list[dict[str, Any]]:
+        query = (
+            workflow_row_query()
+            .where(_workflow_defs.c.deleted_at.is_(None))
+            .order_by(_workflow_defs.c.updated_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
         async with self._read() as conn:
-            rows = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT * FROM workflow_defs "
-                            "ORDER BY updated_at DESC LIMIT :limit OFFSET :offset"
-                        ),
-                        {"limit": limit, "offset": offset},
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [self._decode_workflow_def(r) for r in rows]
+            rows = (await conn.execute(query)).mappings()
+            return [{**row, "spec_json": json.loads(row["spec_json"])} for row in rows]
 
-    async def update_workflow_def(self, def_id: str, **fields: Any) -> None:
-        allowed = {"name", "description", "spec_json"}
-        bad = set(fields) - allowed
+    async def update_workflow_def(
+        self, def_id: str, *, expected_revision: int | None = None, **fields: Any
+    ) -> int | None:
+        """Save *fields* to a live definition and return its head revision number.
+
+        ``message`` and the ``source_*`` fields describe a new revision, so they are
+        stored only when ``spec_json`` changes the graph's content hash. An update that
+        changes only the name or description, or resends the current graph, keeps the
+        current revision and ignores them. Returns None for an absent or deleted
+        definition.
+        """
+        bad = set(fields) - {
+            "name",
+            "description",
+            "spec_json",
+            "message",
+            "source_kind",
+            "source_session_id",
+            "source_playbook_name",
+            "source_plan_hash",
+        }
         if bad:
             raise ValueError(f"Invalid workflow_def field(s): {bad}")
-        json_fields = {"spec_json"}
-        fields["updated_at"] = time.time()
-        sets_parts = []
-        bind_params = []
-        for k in fields:
-            sets_parts.append(f'"{k}" = :{k}')
-            if k in json_fields:
-                bind_params.append(bindparam(k, type_=JSON))
-        params = dict(fields)
-        params["_id"] = def_id
-        stmt = text(f"UPDATE workflow_defs SET {', '.join(sets_parts)} WHERE id = :_id")  # noqa: S608
-        if bind_params:
-            stmt = stmt.bindparams(*bind_params)
+        live = (_workflow_defs.c.id == def_id) & _workflow_defs.c.deleted_at.is_(None)
         async with self._tx() as conn:
-            await conn.execute(stmt, params)
+            # SQLite already owns BEGIN IMMEDIATE. PostgreSQL locks the identity first,
+            # then reads the locked head in a fresh READ COMMITTED statement snapshot.
+            head_id = await conn.scalar(
+                select(_workflow_defs.c.head_revision_id).where(live).with_for_update()
+            )
+            if head_id is None:
+                return None
+            revision, old_hash = (
+                await conn.execute(
+                    select(
+                        _workflow_revisions.c.revision, _workflow_revisions.c.content_hash
+                    ).where(_workflow_revisions.c.id == head_id)
+                )
+            ).one()
+            if expected_revision is not None and revision != expected_revision:
+                raise WorkflowRevisionConflictError(
+                    f"Workflow revision changed from {expected_revision} to {revision}; reload before saving"
+                )
+            changes = {k: fields[k] for k in ("name", "description") if k in fields}
+            now = time.time()
+            if "spec_json" in fields:
+                encoded = canonical_workflow_json(fields["spec_json"])
+                digest = workflow_content_hash(encoded)
+                if digest != old_hash:
+                    revision += 1
+                    successor = new_workflow_revision(
+                        def_id, revision, encoded, digest, now, fields
+                    )
+                    await conn.execute(_workflow_revisions.insert(), successor)
+                    changes["head_revision_id"] = successor["id"]
+            if changes:
+                await conn.execute(
+                    _workflow_defs.update().where(live).values(**changes, updated_at=now)
+                )
+            return revision
 
     async def delete_workflow_def(self, def_id: str) -> bool:
         async with self._tx() as conn:
+            now = time.time()
             result = await conn.execute(
-                text("DELETE FROM workflow_defs WHERE id = :id"),
-                {"id": def_id},
+                _workflow_defs.update()
+                .where(_workflow_defs.c.id == def_id, _workflow_defs.c.deleted_at.is_(None))
+                .values(deleted_at=now, updated_at=now)
             )
         return result.rowcount > 0
 

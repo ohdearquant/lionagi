@@ -339,6 +339,15 @@
       "TransitionRequest",
       "TransitionResult",
       "transition"
+    ],
+    "lionhub/src/lionhub/state/workflow_revisions.py": [
+      "ResolvedWorkflowRevision",
+      "WorkflowRevisionConflictError",
+      "canonical_workflow_json",
+      "decode_workflow_row",
+      "new_workflow_revision",
+      "workflow_content_hash",
+      "workflow_row_query"
     ]
   }
 }

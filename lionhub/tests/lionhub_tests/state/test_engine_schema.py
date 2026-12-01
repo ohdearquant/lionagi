@@ -303,6 +303,7 @@ ALL_TABLES = {
     "engine_runs",
     "engine_defs",
     "workflow_defs",
+    "workflow_revisions",
     "session_controls",
     "dispatch_outbox",
     "run_tags",

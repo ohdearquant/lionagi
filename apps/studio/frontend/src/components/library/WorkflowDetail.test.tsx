@@ -280,6 +280,7 @@ describe("WorkflowDetail — engine catalog", () => {
   it("does not write a save that resolved after the detail changed workflows", async () => {
     const workflowA = {
       id: "wf-a",
+      revision: 3,
       name: "alpha-workflow",
       description: null,
       spec_json: null,
@@ -301,15 +302,18 @@ describe("WorkflowDetail — engine catalog", () => {
     await renderDetailWith("wf-a");
     expect(container.textContent).toContain("alpha-workflow");
 
-    const update = deferred<void>();
+    const update = deferred<{ ok: boolean; revision: number }>();
     api.updateWorkflowDef.mockReturnValue(update.promise);
     await act(async () => saveButton().click());
-    expect(api.updateWorkflowDef).toHaveBeenCalledOnce();
+    expect(api.updateWorkflowDef).toHaveBeenCalledWith(
+      "wf-a",
+      expect.objectContaining({ expected_revision: 3 }),
+    );
 
     await renderDetailWith("wf-b");
     expect(container.textContent).toContain("beta-workflow");
 
-    update.resolve();
+    update.resolve({ ok: true, revision: 4 });
     await flush();
     expect(container.textContent).toContain("beta-workflow");
     expect(container.textContent).not.toContain("alpha-workflow");
