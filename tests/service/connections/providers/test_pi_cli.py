@@ -71,7 +71,9 @@ class TestPiCodeRequest:
         assert req.provider == "google"
         assert req.model == "deepseek-chat"
 
-    @pytest.mark.parametrize("model", [42, 1.5, ["deepseek-chat"], {"id": "gpt-5"}])
+    @pytest.mark.parametrize(
+        "model", [42, 1.5, ["deepseek-chat"], {"id": "gpt-5"}, 0, False, [], {}]
+    )
     def test_non_string_model_is_a_validation_error(self, model):
         with pytest.raises(ValidationError) as excinfo:
             PiCodeRequest(prompt="hello", model=model)
