@@ -404,6 +404,12 @@ def _is_light_codex(imodel: iModel) -> bool:
     )
 
 
+def _prepare_imodel_spec(spec: str, effort_override: str | None) -> tuple[ModelSpec, str | None]:
+    model = parse_model_spec(spec)
+    effort = normalize_effort(effort_override) if effort_override is not None else model.effort
+    return model, effort
+
+
 def build_imodel_from_spec(
     spec: str,
     *,
@@ -421,6 +427,7 @@ def build_imodel_from_spec(
     env: Mapping[str, str] | None = None,
     secret_fill_skip: frozenset[str] | None = None,
     require_hooks: bool = False,
+    _prepared_spec: tuple[ModelSpec, str | None] | None = None,
 ) -> iModel:
     """Parse spec, build iModel. Effort in spec unless overridden.
 
@@ -436,8 +443,7 @@ def build_imodel_from_spec(
     the codex home it names; ``secret_fill_skip`` names variables the secret lookup must not
     fill into that child.
     """
-    ms = parse_model_spec(spec)
-    effort = normalize_effort(effort_override) if effort_override is not None else ms.effort
+    ms, effort = _prepared_spec or _prepare_imodel_spec(spec, effort_override)
 
     from lionagi.service.connections.registry import EndpointRegistry
 
@@ -949,6 +955,42 @@ class AgentProfile:
     Amendment 2)."""
 
 
+def _refuse_orchestrated_scratch(profile: AgentProfile | None) -> None:
+    """Refuse a profile that declares ``scratch`` as an orchestrator or worker.
+
+    Only a direct ``li agent`` run on a claude_code model makes a scratch directory (ADR-0041
+    Amendment 6); a flow, fan-out or play running such a role would leave it without the
+    directory it was declared to have.
+    """
+    if profile is not None and getattr(profile, "scratch", None) is not None:
+        raise ConfigurationError(
+            f"agent profile {profile.name!r} declares scratch, which a flow, fan-out or play "
+            "does not give its orchestrator or workers yet; only a direct `li agent` run on a "
+            "claude_code model has one. Remove scratch from the profile to use it here."
+        )
+
+
+@dataclass(frozen=True)
+class _PreparedFixedWorkflowProfile:
+    profile: AgentProfile
+    raw_model: str
+    selection: tuple[ModelSpec, str | None]
+    tool_settings: dict[str, Any]
+
+
+def _prepare_fixed_workflow_profile(profile: AgentProfile) -> _PreparedFixedWorkflowProfile:
+    _refuse_orchestrated_scratch(profile)
+    model = profile.model
+    if not isinstance(model, str) or not model.strip():
+        raise ConfigurationError("model must be a non-empty string")
+    return _PreparedFixedWorkflowProfile(
+        profile=profile,
+        raw_model=model,
+        selection=_prepare_imodel_spec(model, profile.effort or None),
+        tool_settings=_profile_tool_settings(profile),
+    )
+
+
 class AgentProfileNotFoundError(FileNotFoundError):
     """No profile of that name exists on the search path.
 
@@ -957,6 +999,10 @@ class AgentProfileNotFoundError(FileNotFoundError):
     The two are the same exception type otherwise, and a caller acting on the
     first would silently swallow the second.
     """
+
+
+class _UnreadableAgentProfileError(AgentProfileNotFoundError):
+    """The matching profile path exists but its target is unreadable."""
 
 
 def _profile_path_candidates(agents_dir: Path, name: str) -> tuple[Path, ...]:
@@ -1155,6 +1201,8 @@ def load_agent_profile(name: str, *, cwd: Path | None = None) -> AgentProfile:
         msg += f"\n{path} exists but its symlink target is unreadable: {target}"
     if available:
         msg += f"\nAvailable: {', '.join(available)}"
+    if unreadable_symlinks:
+        raise _UnreadableAgentProfileError(msg)
     raise AgentProfileNotFoundError(msg)
 
 

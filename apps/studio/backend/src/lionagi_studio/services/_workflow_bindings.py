@@ -164,12 +164,18 @@ def _validate_declarations(spec: dict):
     owners = {}
     edges = {(edge["from"], edge["to"]) for edge in spec.get("edges", [])}
     for node_id, node in nodes.items():
-        key = {"chat": "prompt", "engine": "input"}.get(node["kind"])
+        key = {"chat": "prompt", "engine": "input", "agent": "prompt", "gate": "prompt"}.get(
+            node["kind"]
+        )
         if key is None:
             continue
         config = node.get("config") or {}
         if not isinstance(config, dict):
             raise WorkflowCompileError("node config must be an object", node_id=node_id)
+        if node["kind"] in ("agent", "gate"):
+            from ._workflow_agents import _validate_agent_config
+
+            _validate_agent_config(node_id, config)
         if node["kind"] == "engine":
             if ("input" in config) == ("input_from" in config):
                 raise WorkflowCompileError(
@@ -182,7 +188,7 @@ def _validate_declarations(spec: dict):
                     raise WorkflowCompileError(
                         "config.input_from requires a direct predecessor", node_id=node_id
                     )
-                if nodes[source]["kind"] not in ("engine", "chat"):
+                if nodes[source]["kind"] not in ("engine", "chat", "agent", "gate"):
                     raise WorkflowCompileError(
                         "config.input_from requires an executable predecessor", node_id=node_id
                     )
@@ -230,6 +236,8 @@ def _validate_declarations(spec: dict):
         if output.from_node not in nodes or nodes[output.from_node]["kind"] not in (
             "chat",
             "engine",
+            "agent",
+            "gate",
         ):
             raise ValueError(f"output {name} requires an executable from_node")
     return inputs, templates, owners

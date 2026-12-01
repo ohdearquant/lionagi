@@ -231,8 +231,9 @@ describe("messages — leaf-key parity across all 16 locales", () => {
   // The Engine Library adds 25 labels for blueprint, preset and launch details.
   // 1149 adds the notice that an option edit needs the replace tick.
   // Saved-workflow launch adds five labels.
-  it("en.json has 1154 leaves", () => {
-    expect(EN_LEAVES.size).toBe(1154);
+  // The Studio workflow agent node kind adds one label.
+  it("en.json has 1155 leaves", () => {
+    expect(EN_LEAVES.size).toBe(1155);
   });
 
   it.each(LOCALES.map((l) => l.code))(

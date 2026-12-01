@@ -978,6 +978,7 @@
     "edgeConditionInputUnsupported": "không hỗ trợ điều kiện trên cạnh xuất phát từ node đầu vào — hãy định tuyến qua một node trung gian.",
     "noOutgoingEdges": "không có cạnh ra",
     "kinds": {
+      "agent": "tác tử",
       "input": "đầu vào",
       "chat": "chat",
       "parse": "parse",

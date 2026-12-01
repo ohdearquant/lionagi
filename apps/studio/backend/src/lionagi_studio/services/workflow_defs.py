@@ -24,9 +24,8 @@ class NameConflictError(Exception):
     """Workflow definition name is already taken."""
 
 
-# Closed set of node kinds — must match the Designer frontend's WorkflowNodeKind.
-# 'gate' was removed (conditions now live on edges, not gate nodes); a saved def
-# still carrying one fails validation/load with an actionable error.
+# The original canvas vocabulary. Version 2 additionally admits profile agents and
+# verdict gates. A stored version 1 gate keeps its historical load refusal.
 _VALID_NODE_KINDS: frozenset[str] = frozenset({"input", "chat", "parse", "fanout", "engine"})
 
 _MAX_NODES = 200
@@ -75,6 +74,7 @@ def _validate_graph_shape(spec: dict[str, Any]) -> None:
     if len(edges) > _MAX_EDGES:
         raise ValueError(f"spec_json.edges exceeds the {_MAX_EDGES}-edge limit")
 
+    valid_kinds = _VALID_NODE_KINDS | {"agent", "gate"} if version == 2 else _VALID_NODE_KINDS
     node_ids: set[str] = set()
     for node in nodes:
         if not isinstance(node, dict):
@@ -86,10 +86,9 @@ def _validate_graph_shape(spec: dict[str, Any]) -> None:
             raise ValueError(f"duplicate node id {node_id!r}")
         node_ids.add(node_id)
         kind = node.get("kind")
-        if kind not in _VALID_NODE_KINDS:
+        if not isinstance(kind, str) or kind not in valid_kinds:
             raise ValueError(
-                f"node {node_id!r} has invalid kind {kind!r}. "
-                f"Valid kinds: {sorted(_VALID_NODE_KINDS)}"
+                f"node {node_id!r} has invalid kind {kind!r}. Valid kinds: {sorted(valid_kinds)}"
             )
         if kind == "chat":
             _validate_chat_config(node_id, node.get("config"))
@@ -138,8 +137,11 @@ def _validate_chat_config(node_id: str, config: Any) -> None:
 
 
 def _find_gate_node_ids(spec: dict[str, Any] | None) -> list[str]:
-    """Ids of any 'gate' nodes in *spec* — the kind was removed; see _VALID_NODE_KINDS."""
+    """Find removed gates in stored definitions that predate version 2 verdict gates."""
     if not isinstance(spec, dict):
+        return []
+    version = spec.get("version")
+    if type(version) is int and version == 2:
         return []
     return [
         node.get("id")

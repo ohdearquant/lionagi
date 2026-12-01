@@ -979,6 +979,7 @@
     "edgeConditionInputUnsupported": "bir giriş (input) düğümünden çıkan kenarlarda koşul desteklenmez — ara bir düğüm üzerinden yönlendirin.",
     "noOutgoingEdges": "giden bağlantı yok",
     "kinds": {
+      "agent": "ajan",
       "input": "girdi",
       "chat": "sohbet",
       "parse": "ayrıştır",

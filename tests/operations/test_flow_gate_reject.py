@@ -463,3 +463,74 @@ async def test_multiple_gates_long_chain_and_gate_depending_on_gate():
     skipped = {str(node_id) for node_id in result["skipped_operations"]}
     assert all(node_id in skipped for node_id in result["gate_short_circuited_operations"])
     assert tail in result["skipped_operations"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_type", [RuntimeError, TimeoutError])
+async def test_failed_gate_vetoes_another_incoming_path_and_keeps_error(error_type):
+    from lionagi.protocols.generic.event import EventStatus
+
+    error = error_type("gate turn failed")
+    executed = []
+
+    async def gate(**_):
+        raise error
+
+    async def work(**_):
+        executed.append("work")
+        return "ok"
+
+    session = _session_with_ops(gate=gate, work=work)
+    builder = OperationGraphBuilder()
+    other = builder.add_operation("work", depends_on=[])
+    gate_id = builder.add_operation("gate", depends_on=[], is_gate=True)
+    child = builder.add_operation("work", depends_on=[other, gate_id])
+    grandchild = builder.add_operation("work", depends_on=[child])
+    result = await session.flow(builder.graph)
+    node = builder.graph.internal_nodes[gate_id]
+    assert node.execution.status == EventStatus.FAILED
+    assert node.execution.error is error
+    assert result["operation_results"][gate_id] == {"error": str(error)}
+    assert executed == ["work"]
+    for skipped in (child, grandchild):
+        assert result["operation_results"][skipped]["reason_code"] == "upstream_gate_reject"
+
+
+@pytest.mark.asyncio
+async def test_cancelled_gate_propagates_and_vetoes_another_incoming_path():
+    import asyncio
+
+    from lionagi.ln.concurrency import CapacityLimiter
+    from lionagi.operations.flow import DependencyAwareExecutor
+    from lionagi.protocols.generic.event import EventStatus
+
+    started = asyncio.Event()
+    executed = []
+
+    async def gate(**_):
+        started.set()
+        await asyncio.Event().wait()
+
+    async def work(**_):
+        executed.append("work")
+        return "ok"
+
+    session = _session_with_ops(gate=gate, work=work)
+    builder = OperationGraphBuilder()
+    other = builder.add_operation("work", depends_on=[])
+    gate_id = builder.add_operation("gate", depends_on=[], is_gate=True)
+    child = builder.add_operation("work", depends_on=[other, gate_id])
+    executor = DependencyAwareExecutor(session, builder.graph)
+    limiter = CapacityLimiter(2)
+    lookup = builder.graph.internal_nodes
+    await executor._execute_operation(lookup[other], limiter)
+    task = asyncio.create_task(executor._execute_operation(lookup[gate_id], limiter))
+    await asyncio.wait_for(started.wait(), 3)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError) as cancelled:
+        await task
+    assert lookup[gate_id].execution.status == EventStatus.CANCELLED
+    assert lookup[gate_id].execution.error is cancelled.value
+    await executor._execute_operation(lookup[child], limiter)
+    assert executed == ["work"]
+    assert executor.results[lookup[child].id]["reason_code"] == "upstream_gate_reject"

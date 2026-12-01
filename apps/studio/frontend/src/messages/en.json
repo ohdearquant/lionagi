@@ -1268,6 +1268,7 @@
     "edgeConditionInputUnsupported": "Conditions aren't supported on edges from an input node — gate through an intermediate node.",
     "noOutgoingEdges": "No outgoing edges",
     "kinds": {
+      "agent": "Agent",
       "input": "Input",
       "chat": "Chat",
       "parse": "Parse",

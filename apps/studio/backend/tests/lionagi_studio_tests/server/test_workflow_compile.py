@@ -682,3 +682,12 @@ async def test_workflow_export_refusal_names_the_node(monkeypatch, tmp_path, sou
         await compile_workflow_def(spec, resolve_engine_def=resolve)
     assert caught.value.node_id == "producer"
     assert list(out.iterdir()) == []
+
+
+@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("kind", ["parse", "fanout"])
+async def test_unimplemented_kinds_refused_for_both_versions(version, kind):
+    spec = {"version": version, "nodes": [{"id": "leg", "kind": kind, "pos": {"x": 0, "y": 0}}]}
+    with pytest.raises(WorkflowCompileError, match="not executable") as failure:
+        await compile_workflow_def(spec, resolve_engine_def=_resolve_ok)
+    assert failure.value.node_id == "leg"

@@ -1003,6 +1003,7 @@
     "edgeConditionInputUnsupported": "Las condiciones no son compatibles en aristas que parten de un nodo de entrada — enruta a través de un nodo intermedio.",
     "noOutgoingEdges": "Sin aristas salientes",
     "kinds": {
+      "agent": "Agente",
       "input": "Entrada",
       "parse": "Analizar",
       "engine": "Motor",

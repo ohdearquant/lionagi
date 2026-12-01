@@ -252,6 +252,24 @@ async def test_gate_node_load_guard_names_the_node(patched_svc):
         assert "n1" in str(exc_info.value.detail)
 
 
+async def test_version_two_gate_is_readable_at_head_and_by_historical_pin(patched_svc):
+    svc, _ = patched_svc
+    spec = _spec(version=2, inputs={}, outputs={})
+    spec["nodes"][1].update(kind="gate", config={"role": "reviewer", "prompt": "Review"})
+    created = await svc.create_workflow_def({"name": "gate-history", "spec_json": spec})
+    def_id = created["id"]
+    head = await svc.get_workflow_def_route(def_id)
+    assert head["spec_json"] == spec
+
+    assert await svc.update_workflow_def(def_id, {"spec_json": _spec()})
+    assert (await svc.get_workflow_def_route(def_id))["spec_json"] == _spec()
+    assert await svc.delete_workflow_def(def_id)
+    for pin in ({"revision": head["revision"]}, {"content_hash": head["content_hash"]}):
+        historical = await svc.get_workflow_def_route(def_id, **pin)
+        assert historical["id"] == head["revision_id"]
+        assert historical["spec_json"] == spec
+
+
 # chat node config (WorkflowChatConfig)
 
 

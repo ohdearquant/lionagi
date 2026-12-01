@@ -956,6 +956,7 @@
     "edgeConditionInputUnsupported": "Kondisi tidak didukung pada edge yang keluar dari node input — arahkan melalui node perantara.",
     "noOutgoingEdges": "Tidak ada edge keluar",
     "kinds": {
+      "agent": "Agen",
       "input": "Input",
       "engine": "Mesin"
     },
