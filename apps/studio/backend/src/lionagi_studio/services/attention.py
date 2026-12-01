@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from functools import partial as _partial
 from typing import Any, Literal
 
 from fastapi import HTTPException, Request
@@ -337,12 +338,10 @@ class _DispositionBody(BaseModel):
         return v
 
 
-@studio_route(
-    "/attention/dispositions/",
-    method="GET",
-    area="attention",
-    name="list_attention_dispositions",
-)
+_get = _partial(studio_route, method="GET", area="attention")
+
+
+@_get("/attention/dispositions/", name="list_attention_dispositions")
 async def list_attention_dispositions_route() -> dict[str, Any]:
     return {"dispositions": await list_dispositions()}
 
@@ -377,11 +376,6 @@ async def delete_attention_disposition_route(item_id: str, request: Request) -> 
     return await delete_disposition(item_id, actor=actor)
 
 
-@studio_route(
-    "/attention/dispositions/{item_id}/history",
-    method="GET",
-    area="attention",
-    name="get_attention_disposition_history",
-)
+@_get("/attention/dispositions/{item_id}/history", name="get_attention_disposition_history")
 async def get_attention_disposition_history_route(item_id: str) -> dict[str, Any]:
     return {"item_id": item_id, "history": await disposition_history(item_id)}

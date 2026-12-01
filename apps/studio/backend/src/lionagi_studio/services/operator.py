@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 from contextlib import suppress
+from functools import partial as _partial
 from typing import Any, Literal
 
 from fastapi import HTTPException, Query, Request, Response
@@ -124,7 +125,12 @@ async def operator_shutdown() -> None:
     await get_operator_coordinator().shutdown()
 
 
-@studio_route("/operator/conversations", method="GET", area="operator")
+_delete = _partial(studio_route, method="DELETE", area="operator")
+_get = _partial(studio_route, method="GET", area="operator")
+_post = _partial(studio_route, method="POST", area="operator")
+
+
+@_get("/operator/conversations")
 async def list_operator_conversations(
     limit: int = Query(default=100, ge=1, le=500),
     status: Literal["active", "archived", "all"] = Query(default="active"),
@@ -138,7 +144,7 @@ async def list_operator_conversations(
         raise _http_error(exc) from exc
 
 
-@studio_route("/operator/conversations", method="POST", area="operator")
+@_post("/operator/conversations")
 async def create_operator_conversation(
     body: CreateConversationRequest | None = None,
 ) -> dict[str, Any]:
@@ -174,12 +180,7 @@ async def update_operator_conversation(
         raise _http_error(exc) from exc
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/fork",
-    method="POST",
-    area="operator",
-    status_code=201,
-)
+@_post("/operator/conversations/{conversation_id}/fork", status_code=201)
 async def fork_operator_conversation(
     conversation_id: str, body: ForkConversationRequest | None = None
 ) -> dict[str, Any]:
@@ -200,7 +201,7 @@ async def fork_operator_conversation(
         raise _http_error(exc) from exc
 
 
-@studio_route("/operator/conversations/{conversation_id}", method="GET", area="operator")
+@_get("/operator/conversations/{conversation_id}")
 async def get_operator_conversation(
     conversation_id: str,
     after_sequence: int = Query(default=0, ge=0),
@@ -214,7 +215,7 @@ async def get_operator_conversation(
         raise _http_error(exc) from exc
 
 
-@studio_route("/operator/conversations/{conversation_id}", method="DELETE", area="operator")
+@_delete("/operator/conversations/{conversation_id}")
 async def delete_operator_conversation(conversation_id: str) -> dict[str, Any]:
     coordinator = get_operator_coordinator()
     try:
@@ -225,12 +226,7 @@ async def delete_operator_conversation(conversation_id: str) -> dict[str, Any]:
         raise _http_error(exc) from exc
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/turns",
-    method="POST",
-    area="operator",
-    status_code=202,
-)
+@_post("/operator/conversations/{conversation_id}/turns", status_code=202)
 async def submit_operator_turn(conversation_id: str, body: OperatorTurnRequest) -> dict[str, Any]:
     try:
         return await get_operator_coordinator().submit(
@@ -247,7 +243,7 @@ async def submit_operator_turn(conversation_id: str, body: OperatorTurnRequest) 
         raise _http_error(exc) from exc
 
 
-@studio_route("/operator/models", method="GET", area="operator")
+@_get("/operator/models")
 async def list_operator_models() -> dict[str, Any]:
     """The Operator's model catalog: every model the daemon can actually drive,
     grouped by provider, with the reasoning-effort levels each accepts."""
@@ -256,11 +252,7 @@ async def list_operator_models() -> dict[str, Any]:
     return {"models": catalog_entries()}
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/view",
-    method="POST",
-    area="operator",
-)
+@_post("/operator/conversations/{conversation_id}/view")
 async def report_operator_view(conversation_id: str, body: OperatorViewReport) -> dict[str, Any]:
     """Record where the human is now, so the Operator can read it mid-turn.
 
@@ -284,12 +276,7 @@ async def report_operator_view(conversation_id: str, body: OperatorViewReport) -
         raise _http_error(exc) from exc
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/requests/{request_id}/cancel",
-    method="POST",
-    area="operator",
-    status_code=202,
-)
+@_post("/operator/conversations/{conversation_id}/requests/{request_id}/cancel", status_code=202)
 async def cancel_operator_turn(conversation_id: str, request_id: str) -> dict[str, Any]:
     try:
         return await get_operator_coordinator().cancel(conversation_id, request_id)
@@ -297,12 +284,7 @@ async def cancel_operator_turn(conversation_id: str, request_id: str) -> dict[st
         raise _http_error(exc) from exc
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/stream",
-    method="GET",
-    area="operator",
-    include_in_schema=True,
-)
+@_get("/operator/conversations/{conversation_id}/stream", include_in_schema=True)
 async def stream_operator_conversation(
     conversation_id: str,
     request: Request,
@@ -361,11 +343,7 @@ def _decision_principal(request: Request) -> DecisionPrincipal | None:
     return resolve_decision_capability(presented, origin=origins[0])
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/proposals/{proposal_id}/confirm",
-    method="POST",
-    area="operator",
-)
+@_post("/operator/conversations/{conversation_id}/proposals/{proposal_id}/confirm")
 async def confirm_operator_proposal(
     conversation_id: str,
     proposal_id: str,
@@ -396,11 +374,7 @@ async def confirm_operator_proposal(
         raise _http_error(exc) from exc
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/proposals/{proposal_id}/decision",
-    method="POST",
-    area="operator",
-)
+@_post("/operator/conversations/{conversation_id}/proposals/{proposal_id}/decision")
 async def decide_operator_proposal(
     conversation_id: str,
     proposal_id: str,
@@ -431,11 +405,7 @@ async def decide_operator_proposal(
         raise _http_error(exc) from exc
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/effects/{effect_id}/ack",
-    method="POST",
-    area="operator",
-)
+@_post("/operator/conversations/{conversation_id}/effects/{effect_id}/ack")
 async def acknowledge_operator_effect(
     conversation_id: str,
     effect_id: str,
@@ -454,10 +424,8 @@ async def acknowledge_operator_effect(
         raise _http_error(exc) from exc
 
 
-@studio_route(
+@_post(
     "/operator/conversations/{conversation_id}/attachments",
-    method="POST",
-    area="operator",
     status_code=201,
     response_model=OperatorAttachment,
 )
@@ -469,10 +437,8 @@ async def upload_operator_attachment(conversation_id: str, request: Request) -> 
         raise _http_error(exc) from exc
 
 
-@studio_route(
+@_get(
     "/operator/conversations/{conversation_id}/attachments/{attachment_id}",
-    method="GET",
-    area="operator",
     response_class=Response,
     responses={
         200: {
@@ -497,10 +463,8 @@ async def get_operator_attachment(conversation_id: str, attachment_id: str) -> R
     )
 
 
-@studio_route(
+@_delete(
     "/operator/conversations/{conversation_id}/attachments/{attachment_id}",
-    method="DELETE",
-    area="operator",
     status_code=204,
     response_class=Response,
 )

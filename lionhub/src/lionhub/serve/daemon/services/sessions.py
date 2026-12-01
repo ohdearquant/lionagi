@@ -9,6 +9,7 @@ import json
 import math
 import re
 import time
+from functools import partial as _partial
 from typing import Any
 
 import aiosqlite
@@ -1887,7 +1888,10 @@ def is_session_stream_done(state: dict[str, Any] | None, *, now: float) -> bool:
 # ---------------------------------------------------------------------------
 
 
-@studio_route("/sessions/", method="GET", area="sessions", name="list_sessions")
+_get = _partial(studio_route, method="GET", area="sessions")
+
+
+@_get("/sessions/", name="list_sessions")
 async def list_sessions_route(
     limit: int = Query(
         default=MAX_SESSION_PAGE,
@@ -1916,7 +1920,7 @@ async def list_sessions_route(
     }
 
 
-@studio_route("/sessions/{session_id}", method="GET", area="sessions", name="get_session")
+@_get("/sessions/{session_id}", name="get_session")
 async def get_session_route(
     session_id: str,
     message_limit: int = DEFAULT_MESSAGE_LIMIT,
@@ -1960,13 +1964,7 @@ async def label_session_route(session_id: str, body: SessionLabelBody) -> dict[s
     return await get_session_route(session_id)
 
 
-@studio_route(
-    "/sessions/{session_id}/stream",
-    method="GET",
-    area="sessions",
-    name="stream_session",
-    response_class=None,
-)
+@_get("/sessions/{session_id}/stream", name="stream_session", response_class=None)
 async def stream_session_route(
     session_id: str,
     cursor: str | None = Query(
@@ -2071,13 +2069,7 @@ async def stream_session_route(
 # ---------------------------------------------------------------------------
 
 
-@studio_route(
-    "/sessions/{session_id}/signals",
-    method="GET",
-    area="sessions",
-    name="stream_signals",
-    response_class=None,
-)
+@_get("/sessions/{session_id}/signals", name="stream_signals", response_class=None)
 async def stream_signals(
     session_id: str,
     after_seq: int = 0,
@@ -2146,12 +2138,7 @@ async def stream_signals(
     return sse_response(generate())
 
 
-@studio_route(
-    "/sessions/{session_id}/signals/page",
-    method="GET",
-    area="sessions",
-    name="session_signals_page",
-)
+@_get("/sessions/{session_id}/signals/page", name="session_signals_page")
 async def session_signals_page(
     session_id: str,
     through_seq: int = Query(..., ge=0),

@@ -15,6 +15,7 @@ import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, field
+from functools import partial as _partial
 from typing import Any, Literal
 
 from fastapi import HTTPException, Request
@@ -764,7 +765,11 @@ class _DenyBody(BaseModel):
         return v
 
 
-@studio_route("/approvals/", method="POST", area="approvals", name="create_approval")
+_get = _partial(studio_route, method="GET", area="approvals")
+_post = _partial(studio_route, method="POST", area="approvals")
+
+
+@_post("/approvals/", name="create_approval")
 async def create_approval_route(body: _CreateApprovalBody) -> dict[str, Any]:
     return await create_approval(
         action_kind=body.action_kind,
@@ -774,17 +779,12 @@ async def create_approval_route(body: _CreateApprovalBody) -> dict[str, Any]:
     )
 
 
-@studio_route(
-    "/approvals/evidence/verify",
-    method="GET",
-    area="approvals",
-    name="verify_approval_evidence",
-)
+@_get("/approvals/evidence/verify", name="verify_approval_evidence")
 async def verify_approval_evidence_route() -> dict[str, Any]:
     return await verify_evidence_chain()
 
 
-@studio_route("/approvals/{approval_id}", method="GET", area="approvals", name="get_approval")
+@_get("/approvals/{approval_id}", name="get_approval")
 async def get_approval_route(approval_id: str) -> dict[str, Any]:
     row = await get_approval(approval_id)
     if row is None:
@@ -792,9 +792,7 @@ async def get_approval_route(approval_id: str) -> dict[str, Any]:
     return row
 
 
-@studio_route(
-    "/approvals/{approval_id}/grant", method="POST", area="approvals", name="grant_approval"
-)
+@_post("/approvals/{approval_id}/grant", name="grant_approval")
 async def grant_approval_route(approval_id: str, request: Request) -> dict[str, Any]:
     """Grant a pending approval and record who did: a verified ``X-Studio-Decision-Token``'s
     principal, else the configured credential."""
@@ -802,9 +800,7 @@ async def grant_approval_route(approval_id: str, request: Request) -> dict[str, 
     return await grant_approval(approval_id, principal=_route_principal(request))
 
 
-@studio_route(
-    "/approvals/{approval_id}/consume", method="POST", area="approvals", name="consume_approval"
-)
+@_post("/approvals/{approval_id}/consume", name="consume_approval")
 async def consume_approval_route(
     approval_id: str, body: _ConsumeBody, request: Request
 ) -> dict[str, Any]:
@@ -819,9 +815,7 @@ async def consume_approval_route(
     return await require_approval(approval_id, action_kind=body.action_kind, params=body.params)
 
 
-@studio_route(
-    "/approvals/{approval_id}/deny", method="POST", area="approvals", name="deny_approval"
-)
+@_post("/approvals/{approval_id}/deny", name="deny_approval")
 async def deny_approval_route(
     approval_id: str, request: Request, body: _DenyBody | None = None
 ) -> dict[str, Any]:

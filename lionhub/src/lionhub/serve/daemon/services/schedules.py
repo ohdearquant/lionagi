@@ -11,6 +11,7 @@ import re
 import sqlite3
 import time
 from datetime import datetime
+from functools import partial as _partial
 from pathlib import Path
 from typing import Any
 
@@ -1694,7 +1695,11 @@ class UpdateScheduleRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-@studio_route("/schedules/", method="GET", area="schedules", name="list_schedules")
+_get = _partial(studio_route, method="GET", area="schedules")
+_post = _partial(studio_route, method="POST", area="schedules")
+
+
+@_get("/schedules/", name="list_schedules")
 async def list_schedules_route(
     enabled: bool | None = Query(default=None),
     trigger_type: str | None = Query(default=None),
@@ -1710,7 +1715,7 @@ async def list_schedules_route(
     return {"schedules": [_schedule_summary(row) for row in rows]}
 
 
-@studio_route("/schedules/limits", method="GET", area="schedules", name="schedule_limits")
+@_get("/schedules/limits", name="schedule_limits")
 async def schedule_limits_route() -> dict[str, Any]:
     # Registered before /{schedule_id} so "limits" resolves here, not as an id.
     from lionhub.orchestration.scheduler import settings as scheduler_settings
@@ -1730,7 +1735,7 @@ async def schedule_limits_route() -> dict[str, Any]:
     }
 
 
-@studio_route("/schedules/{schedule_id}", method="GET", area="schedules", name="get_schedule")
+@_get("/schedules/{schedule_id}", name="get_schedule")
 async def get_schedule_route(schedule_id: str) -> dict[str, Any]:
     data = await get_schedule(schedule_id)
     if data is None:
@@ -1742,13 +1747,7 @@ async def get_schedule_route(schedule_id: str) -> dict[str, Any]:
     return detail
 
 
-@studio_route(
-    "/schedules/",
-    method="POST",
-    area="schedules",
-    status_code=201,
-    name="create_schedule",
-)
+@_post("/schedules/", status_code=201, name="create_schedule")
 async def create_schedule_route(body: CreateScheduleRequest) -> dict[str, Any]:
     try:
         return _schedule_summary(await create_schedule(body.model_dump(exclude_none=True)))
@@ -1793,12 +1792,7 @@ async def delete_schedule_route(schedule_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
-@studio_route(
-    "/schedules/{schedule_id}/enable",
-    method="POST",
-    area="schedules",
-    name="enable_schedule",
-)
+@_post("/schedules/{schedule_id}/enable", name="enable_schedule")
 async def enable_schedule_route(schedule_id: str) -> dict[str, Any]:
     try:
         ok = await enable_schedule(schedule_id)
@@ -1809,12 +1803,7 @@ async def enable_schedule_route(schedule_id: str) -> dict[str, Any]:
     return {"ok": True, "enabled": True}
 
 
-@studio_route(
-    "/schedules/{schedule_id}/disable",
-    method="POST",
-    area="schedules",
-    name="disable_schedule",
-)
+@_post("/schedules/{schedule_id}/disable", name="disable_schedule")
 async def disable_schedule_route(
     schedule_id: str,
     body: DisableScheduleRequest | None = None,
@@ -1828,12 +1817,7 @@ async def disable_schedule_route(
     return {"ok": True, "enabled": False}
 
 
-@studio_route(
-    "/schedules/{schedule_id}/trigger",
-    method="POST",
-    area="schedules",
-    name="trigger_schedule",
-)
+@_post("/schedules/{schedule_id}/trigger", name="trigger_schedule")
 async def trigger_schedule_route(schedule_id: str) -> dict[str, Any]:
     from lionhub.orchestration.scheduler.engine import scheduler
 
@@ -1846,12 +1830,7 @@ async def trigger_schedule_route(schedule_id: str) -> dict[str, Any]:
     return {"ok": True, "run_id": run_id}
 
 
-@studio_route(
-    "/schedules/{schedule_id}/runs",
-    method="GET",
-    area="schedules",
-    name="list_schedule_runs",
-)
+@_get("/schedules/{schedule_id}/runs", name="list_schedule_runs")
 async def list_schedule_runs_route(
     schedule_id: str,
     status: list[str] | None = Query(default=None),  # noqa: B008
@@ -1870,13 +1849,7 @@ async def list_schedule_runs_route(
 
 
 # Top-level schedule-runs endpoint for looking up a single run by ID
-@studio_route(
-    "/schedules/runs/{run_id}",
-    method="GET",
-    area="schedules",
-    tags=["schedules", "schedule-runs"],
-    name="get_schedule_run",
-)
+@_get("/schedules/runs/{run_id}", tags=["schedules", "schedule-runs"], name="get_schedule_run")
 async def get_schedule_run_route(run_id: str) -> dict[str, Any]:
     data = await get_schedule_run(run_id)
     if data is None:
@@ -1886,12 +1859,7 @@ async def get_schedule_run_route(run_id: str) -> dict[str, Any]:
     return _run_record(data)
 
 
-@studio_route(
-    "/schedules/{schedule_id}/status",
-    method="GET",
-    area="schedules",
-    name="get_schedule_status",
-)
+@_get("/schedules/{schedule_id}/status", name="get_schedule_status")
 async def get_schedule_status_route(schedule_id: str) -> dict[str, Any]:
     data = await get_schedule_status(schedule_id)
     if data is None:
