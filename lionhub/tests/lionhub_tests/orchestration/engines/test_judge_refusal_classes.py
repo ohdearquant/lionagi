@@ -17,6 +17,7 @@ from lionagi._errors import (
     ConfigurationError,
     ContainmentRefusedError,
     InputTokenCapError,
+    _ExclusiveMcpSelectionError,
 )
 from lionagi._provider_errors import NestedAgentRefusedError
 from lionagi.ln.concurrency._compat import ExceptionGroup
@@ -455,9 +456,14 @@ async def test_oversized_copied_codex_request_is_refused_before_spawn(monkeypatc
     assert spawned == []
 
 
-@pytest.mark.parametrize("refusal_type", _REFUSALS, ids=lambda cls: cls.__name__)
-async def test_synthetic_pre_spawn_argv_refusal_redacts_chain_and_only_preserves_cli_type(
-    monkeypatch, refusal_type
+@pytest.mark.parametrize(
+    "refusal_type",
+    [*_REFUSALS, ContainmentRefusedError, _ExclusiveMcpSelectionError],
+    ids=lambda cls: cls.__name__,
+)
+@pytest.mark.parametrize("subclass", [False, True], ids=["registered", "subclass"])
+async def test_pre_spawn_argv_refusal_reaches_judge_as_safe_registered_type(
+    monkeypatch, refusal_type, subclass
 ):
     from lionhub.providers import _cli_subprocess as cli
 
@@ -481,8 +487,15 @@ async def test_synthetic_pre_spawn_argv_refusal_redacts_chain_and_only_preserves
         spawned.append(True)
         raise AssertionError("a refused request started a subprocess")
 
+    class CallbackRefusal(refusal_type):
+        def __init__(self, message, *, private_input):
+            super().__init__(message)
+            self.private_input = private_input
+
     def refuse(_env):
-        raise refusal_type(f"refused: {secret}") from RuntimeError(f"cause: {secret}")
+        cls = CallbackRefusal if subclass else refusal_type
+        kwargs = {"private_input": secret} if subclass else {}
+        raise cls(f"API_KEY was refused: {secret}", **kwargs) from RuntimeError(f"cause: {secret}")
 
     monkeypatch.setattr(cli, "admit_subagent", admit)
     monkeypatch.setattr(cli, "fill_declared_secrets_and_names", fill)
@@ -505,24 +518,21 @@ async def test_synthetic_pre_spawn_argv_refusal_redacts_chain_and_only_preserves
         return Agent()
 
     run.make_agent = make_agent
-    expected = CLIInputRefusedError if refusal_type is CLIInputRefusedError else RuntimeError
-    with pytest.raises(expected) as direct:
-        await Agent().operate(instruction="subject")
-    assert type(direct.value) is expected
-    assert secret not in str(direct.value)
-    assert direct.value.__cause__ is None
-    assert direct.value.__context__ is None
+    events = []
+    run.notify = lambda kind, **kwargs: events.append(kind)
 
-    if refusal_type is CLIInputRefusedError:
-        with pytest.raises(CLIInputRefusedError) as caught:
-            await engine.judge(run, "item", "subject")
+    async def assert_safe_refusal(call):
+        with pytest.raises(refusal_type) as caught:
+            await call
+        assert type(caught.value) is refusal_type
+        assert "API_KEY" in str(caught.value)
         assert secret not in str(caught.value)
         assert caught.value.__cause__ is None
         assert caught.value.__context__ is None
-    else:
-        events = []
-        run.notify = lambda kind, **kwargs: events.append((kind, kwargs))
-        assert await engine.judge(run, "item", "subject") is True
-        assert [event for event, _ in events] == ["judge_error"]
+        assert not hasattr(caught.value, "private_input")
+
+    await assert_safe_refusal(Agent().operate(instruction="subject"))
+    await assert_safe_refusal(engine.judge(run, "item", "subject"))
+    assert events == []
     assert spawned == []
     assert released == [True, True]

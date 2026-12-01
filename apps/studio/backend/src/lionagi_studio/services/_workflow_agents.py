@@ -11,7 +11,11 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from .workflow_compile import WorkflowCompileError
 
 if TYPE_CHECKING:
-    from lionhub.orchestration.spawn import AgentProfile, _PreparedFixedWorkflowProfile
+    from lionhub.orchestration.spawn import (
+        AgentProfile,
+        _AgentProfileSource,
+        _PreparedFixedWorkflowProfile,
+    )
 
 
 def _validate_agent_config(node_id: str, config: dict) -> None:
@@ -59,15 +63,17 @@ def _gate_result(raw: Any) -> dict:
     return result
 
 
-def _prepare_agent_profiles(roles: dict[str, str]) -> dict[str, _PreparedFixedWorkflowProfile]:
+def _prepare_agent_profiles(
+    roles: dict[str, str],
+) -> tuple[dict[str, _PreparedFixedWorkflowProfile], dict[str, dict[str, Any]]]:
     from lionhub.orchestration import spawn
 
-    profiles: dict[str, tuple[str, AgentProfile]] = {}
+    profiles: dict[str, tuple[str, AgentProfile, _AgentProfileSource]] = {}
     for node_id, role in roles.items():
         if role in profiles:
             continue
         try:
-            profile = spawn.load_agent_profile(role)
+            profile, source = spawn._load_agent_profile_with_source(role)
         except spawn._UnreadableAgentProfileError as exc:
             raise WorkflowCompileError(
                 f"profile {role!r} could not be read", node_id=node_id
@@ -82,17 +88,27 @@ def _prepare_agent_profiles(roles: dict[str, str]) -> dict[str, _PreparedFixedWo
             ) from exc
         if profile.model is None or isinstance(profile.model, str) and not profile.model.strip():
             raise WorkflowCompileError(f"profile {role!r} declares no model", node_id=node_id)
-        profiles[role] = node_id, profile
+        profiles[role] = node_id, profile, source
 
     prepared = {}
-    for role, (node_id, profile) in profiles.items():
+    identities = {}
+    for role, (node_id, profile, source) in profiles.items():
         try:
-            prepared[role] = spawn._prepare_fixed_workflow_profile(profile)
+            worker = spawn._prepare_fixed_workflow_profile(profile)
         except ValueError as exc:
             raise WorkflowCompileError(
                 f"cannot build profile {role!r}: {exc}", node_id=node_id
             ) from exc
-    return prepared
+        prepared[role] = worker
+        model, effort = worker.selection
+        identities[role] = {
+            "source_path": source.path,
+            "content_hash": source.content_hash,
+            "model": model.model,
+            "effort": effort,
+            "tool_settings": worker.tool_settings,
+        }
+    return prepared, {node_id: identities[role] for node_id, role in roles.items()}
 
 
 async def _bind_agent_branches(

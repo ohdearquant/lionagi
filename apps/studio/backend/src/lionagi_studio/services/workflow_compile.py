@@ -288,6 +288,7 @@ async def compile_workflow_def(
     inputs: dict[str, Any] | None = None,
     get_agent_session: Callable[[], Any] | None = None,
     check_only: bool = False,
+    record_profiles: Callable[[dict[str, dict[str, Any]]], None] | None = None,
 ) -> tuple[Graph, dict[str, str]]:
     """Compile a saved spec to its graph and authored-id map.
 
@@ -519,7 +520,9 @@ async def compile_workflow_def(
     if agents:
         from ._workflow_agents import _bind_agent_branches, _prepare_agent_profiles
 
-        profiles = _prepare_agent_profiles(agents)
+        profiles, identities = _prepare_agent_profiles(agents)
+        if record_profiles is not None:
+            record_profiles(identities)
         if not check_only:
             if get_agent_session is None:
                 raise WorkflowCompileError(
@@ -527,6 +530,8 @@ async def compile_workflow_def(
                     node_id=next(iter(agents)),
                 )
             await _bind_agent_branches(builder, id_map, agents, profiles, get_agent_session())
+    elif record_profiles is not None:
+        record_profiles({})
     return graph, id_map
 
 

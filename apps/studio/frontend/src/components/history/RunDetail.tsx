@@ -24,7 +24,10 @@ import OperationGraphSection from "@/components/history/OperationGraphSection";
 import StatusVerdictChips from "@/components/ui/StatusVerdictChips";
 import { useOverlayFocus } from "@/lib/useOverlayFocus";
 import ExpectedArtifacts from "@/components/runs/ExpectedArtifacts";
-import { WorkflowRevisionDetail } from "@/components/history/WorkflowRevisionDetail";
+import {
+  WorkflowProfileDetails,
+  WorkflowRevisionDetail,
+} from "@/components/history/WorkflowRevisionDetail";
 import ResumeRun from "@/components/history/ResumeRun";
 import { useReportOperatorProject } from "@/components/operator/OperatorProjectContext";
 import RunStepCard, { extractFilePaths } from "@/components/RunStepCard";
@@ -3118,6 +3121,7 @@ export default function RunDetail({ id }: RunDetailProps) {
           session={session}
         />
       )}
+      <WorkflowProfileDetails profiles={session.workflow_profiles} />
       {controlKind && hasAnyExecutablePath() && (
         <RunControls
           runId={session.id}

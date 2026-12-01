@@ -935,6 +935,10 @@
   "workflow": {
     "pinnedRevision": "{name} iş akışı · sürüm {version}",
     "unpinnedRevision": "{name} iş akışı · sürüm sabitlenmemiş",
+    "recordedProfiles": "Kaydedilen iş akışı profilleri",
+    "profileSourcePath": "Profil kaynak yolu",
+    "profileContentHash": "İçerik özeti",
+    "profileToolSettings": "Araç ayarları",
     "editorTitle": "iş akışı düzenleyici",
     "save": "kaydet",
     "saving": "kaydediliyor…",

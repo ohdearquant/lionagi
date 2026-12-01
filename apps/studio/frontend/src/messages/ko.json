@@ -974,6 +974,10 @@
   "workflow": {
     "pinnedRevision": "워크플로 {name} · 리비전 {version}",
     "unpinnedRevision": "워크플로 {name} · 리비전 미고정",
+    "recordedProfiles": "기록된 워크플로 프로필",
+    "profileSourcePath": "프로필 원본 경로",
+    "profileContentHash": "콘텐츠 해시",
+    "profileToolSettings": "도구 설정",
     "editorTitle": "워크플로 편집기",
     "save": "저장",
     "saving": "저장 중…",
