@@ -643,6 +643,7 @@ jobs:
             # used by the compatibility tests, including package initializers.
             # Test support files can add roots through literal import calls.
             - 'lionhub/src/lionhub/__init__.py'
+            - 'lionhub/src/lionhub/_judge_refusals.py'
             - 'lionhub/src/lionhub/agent/__init__.py'
             - 'lionhub/src/lionhub/agent/casts/__init__.py'
             - 'lionhub/src/lionhub/agent/casts/emission.py'
@@ -697,6 +698,7 @@ jobs:
             - 'apps/studio/backend/src/lionagi_studio/**'
             - 'lionhub/tests/conftest.py'
             - 'tests/_shared_conftest.py'
+            - 'tests/_shared_hooks.py'
             - 'lionhub/tests/lionhub_tests/state/conftest.py'
             - 'lionhub/tests/lionhub_tests/state/test_compatibility_*.py'
             - '.github/workflows/ci.yml'

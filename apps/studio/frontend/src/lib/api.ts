@@ -1486,6 +1486,7 @@ export interface SessionDetail {
   workflow_revision_id?: string | null;
   workflow_revision?: number;
   workflow_content_hash?: string;
+  workflow_profiles?: WorkflowProfileMap;
   id: string;
   name: string;
   invocation_kind?: string | null;
@@ -3149,21 +3150,37 @@ export async function listWorkflowDefs(): Promise<WorkflowDef[]> {
   }
 }
 
-interface WorkflowRunRequest {
+export interface WorkflowProfileIdentity {
+  source_path: string;
+  content_hash: string;
+  model: string;
+  effort: string | null;
+  tool_settings: Record<string, string[]>;
+}
+
+export type WorkflowProfileMap = Record<string, WorkflowProfileIdentity>;
+
+export interface WorkflowRunRequest {
   inputs: Record<string, unknown>;
   base_dir?: string;
   expected_spec: WorkflowSpec | null;
 }
 
 export function checkWorkflowRun(id: string, request: WorkflowRunRequest, signal: AbortSignal) {
-  return fetchJson<{ ready: true }>(`/api/workflow-defs/${encodeURIComponent(id)}/check-run`, {
-    method: "POST",
-    body: JSON.stringify(request),
-    signal,
-  });
+  return fetchJson<{ ready: true; profiles?: WorkflowProfileMap }>(
+    `/api/workflow-defs/${encodeURIComponent(id)}/check-run`,
+    {
+      method: "POST",
+      body: JSON.stringify(request),
+      signal,
+    },
+  );
 }
 
-export function runWorkflowDef(id: string, request: WorkflowRunRequest) {
+export function runWorkflowDef(
+  id: string,
+  request: WorkflowRunRequest & { expected_profiles?: WorkflowProfileMap },
+) {
   return fetchJson<{ run_id: string; status: string }>(
     `/api/workflow-defs/${encodeURIComponent(id)}/run`,
     {

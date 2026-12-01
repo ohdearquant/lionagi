@@ -22,12 +22,20 @@ Stateless event-driven engine base.
 | `judge_role` | `"critic"` | Casts role for the judge agent. |
 | `cancel_timeout_s` | `30.0` | Seconds to wait for spawned tasks to settle after cancellation. Tasks still pending at the deadline are warned about and abandoned after one final cancellation request. CLI process-group cleanup starts immediately after task cancellation and has its own bounded TERM-to-KILL grace. |
 
-When a judge denies an expansion, an ordinary failure of the `gated` event callback
-is logged by type with its message redacted, and the denial still stands. A
-containment refusal or an agent-configuration error in the callback's exception
-chain is raised. If the chain is unreadable or exceeds 100 distinct nodes or
-100 exception-group members, the original callback exception is raised.
-Interrupts and cancellations are not suppressed.
+An uncontained judge reports ordinary configuration and infrastructure failures through
+`judge_error` and allows the expansion. Input, token-cap, nested-agent, agent-setting,
+containment and exclusive MCP selection refusals stop the judge. During CLI argument
+preparation, these refusals carry their registered base class and redacted diagnostic.
+The final Codex command's empty MCP selection refusal keeps its specific class and
+redacted diagnostic. The CLI boundary discards the callback's exception chain and
+subclass-specific data.
+
+When a judge denies an expansion, it logs an ordinary `gated` notification failure by
+type with its message redacted and returns the denial. The callback's own containment,
+input, token-cap, nested-agent or agent-setting refusal, including a subclass, propagates
+with its original cause. An unreadable chain or one exceeding 100 distinct nodes or
+100 exception-group members propagates the original callback failure. Interrupts and
+cancellations propagate.
 
 Emission events carry these fields. `emission_repair` has `repair_index`, the number of repair prompts sent to the leg so far (its operate call number is `repair_index + 1`), and `emission_recovered` has `operate_call`, the operate call number within the fallback leg that produced the emission. `emission_missing` has `attempts`, the operate calls made across both legs, a call cut short by `fallback_deadline_s` included. `emission_fallback_timeout` has `limit_s`, the deadline that ended the fallback leg. If the emission had already arrived when that deadline fired, `emission_recovered` follows the timeout event. `emission_repair` and `emission_recovered` also keep `attempt`, with the same value as `repair_index` and `operate_call`.
 

@@ -946,6 +946,10 @@
   "workflow": {
     "pinnedRevision": "कार्यप्रवाह {name} · संशोधन {version}",
     "unpinnedRevision": "कार्यप्रवाह {name} · संशोधन दर्ज नहीं है",
+    "recordedProfiles": "दर्ज कार्यप्रवाह प्रोफ़ाइल",
+    "profileSourcePath": "प्रोफ़ाइल का स्रोत पथ",
+    "profileContentHash": "सामग्री का हैश",
+    "profileToolSettings": "टूल सेटिंग",
     "editorTitle": "वर्कफ़्लो एडिटर",
     "save": "सेव करें",
     "saving": "सेव हो रहा है…",
