@@ -12,6 +12,7 @@ the authored node ids and edges (the data get_session()["graph"] reads).
 from __future__ import annotations
 
 import asyncio
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -1489,7 +1490,10 @@ async def test_profile_refusal_precedes_session(patched_env, fixed_profile, monk
     persist.assert_not_awaited()
 
 
-async def test_library_check_and_launch_profile_workflow(patched_env, fixed_profile, monkeypatch):
+@pytest.mark.parametrize("pin_profiles", [True, False], ids=["checked-profiles", "fresh-profiles"])
+async def test_library_check_and_launch_profile_workflow(
+    patched_env, fixed_profile, monkeypatch, pin_profiles
+):
     from unittest.mock import Mock
 
     import httpx
@@ -1508,10 +1512,12 @@ async def test_library_check_and_launch_profile_workflow(patched_env, fixed_prof
     url = f"/api/workflow-defs/{saved['id']}"
     request = {"inputs": {"topic": "bound value"}, "expected_spec": spec}
 
-    lookup = Mock(wraps=spawn.load_agent_profile)
+    raw_profile = fixed_profile.read_bytes().replace(b"\n", b"\r\n")
+    fixed_profile.write_bytes(raw_profile)
+    lookup = Mock(wraps=spawn._load_agent_profile_with_source)
     worker = AsyncMock(wraps=workers.build_worker_branch)
     persist = AsyncMock(wraps=workflow_run._setup_run_persist)
-    monkeypatch.setattr(spawn, "load_agent_profile", lookup)
+    monkeypatch.setattr(spawn, "_load_agent_profile_with_source", lookup)
     monkeypatch.setattr(workers, "build_worker_branch", worker)
     monkeypatch.setattr(workflow_run, "_setup_run_persist", persist)
 
@@ -1562,7 +1568,15 @@ async def test_library_check_and_launch_profile_workflow(patched_env, fixed_prof
 
         ready = await client.post(url + "/check-run", json=request)
         assert ready.status_code == 200, ready.text
-        assert ready.json() == {"ready": True}
+        expected_identity = {
+            "source_path": str(fixed_profile),
+            "content_hash": sha256(raw_profile).hexdigest(),
+            "model": "openai/gpt-4.1-mini",
+            "effort": "low",
+            "tool_settings": {},
+        }
+        profiles = {node["id"]: expected_identity for node in spec["nodes"]}
+        assert ready.json() == {"ready": True, "profiles": profiles}
         lookup.assert_called_once()
         assert lookup.call_args.args[0] == "fixed-reviewer"
         constructor.assert_not_called()
@@ -1573,6 +1587,11 @@ async def test_library_check_and_launch_profile_workflow(patched_env, fixed_prof
         async with state_db_mod.StateDB() as db:
             assert await db.list_sessions() == []
 
+        if pin_profiles:
+            request["expected_profiles"] = ready.json()["profiles"]
+        else:
+            fixed_profile.write_bytes(raw_profile + b"\r\nAdd one more review note.")
+            expected_identity["content_hash"] = sha256(fixed_profile.read_bytes()).hexdigest()
         launched = await client.post(url + "/run", json=request)
         assert launched.status_code == 202, launched.text
         result = launched.json()
@@ -1598,6 +1617,7 @@ async def test_library_check_and_launch_profile_workflow(patched_env, fixed_prof
         detail = session_response.json()
         assert detail["workflow_revision_id"] == revision["revision_id"]
         assert detail["workflow_content_hash"] == revision["content_hash"]
+        assert detail["workflow_profiles"] == profiles
         assert [(e["id"], e["source"], e["target"]) for e in detail["graph"]["edges"]] == [
             (e["id"], e["from"], e["to"]) for e in spec["edges"]
         ]
@@ -1719,7 +1739,8 @@ async def test_library_profile_launch_rechecks_revision_and_role(
     ) as client:
         checked = await client.post(url + "/check-run", json=request)
         assert checked.status_code == 200, checked.text
-        assert checked.json() == {"ready": True}
+        assert checked.json()["ready"] is True
+        assert set(checked.json()["profiles"]) == {node["id"] for node in spec["nodes"]}
         if change == "revision":
             newer = deepcopy(spec)
             newer["nodes"][0]["config"]["prompt"] = "Reconsider {topic}"
@@ -1739,6 +1760,53 @@ async def test_library_profile_launch_rechecks_revision_and_role(
     assert not runs.RUNS_ROOT.exists()
     async with state_db_mod.StateDB() as db:
         assert await db.list_sessions() == []
+
+
+@pytest.mark.parametrize("change", ["edited-profile", "extra-null-node"])
+async def test_changed_profile_pin_refuses_before_session(
+    patched_env, fixed_profile, unstarted_workflow, change
+):
+    import httpx
+
+    from lionagi_studio.app import app
+
+    raw = b"---\nmodel: claude_code/claude-sonnet-4-6\neffort: low\ntools: [Read]\n---\nReview."
+    fixed_profile.write_bytes(raw)
+    svc, _ = patched_env
+    spec = _profile_definition()
+    saved = await svc.create_workflow_def({"name": "checked agent roles", "spec_json": spec})
+    url = f"/api/workflow-defs/{saved['id']}"
+    body = {"inputs": {"topic": "bound value"}, "expected_spec": spec}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765"
+    ) as client:
+        checked = await client.post(url + "/check-run", json=body)
+        assert checked.status_code == 200, checked.text
+        profiles = checked.json()["profiles"]
+        assert set(profiles) == {node["id"] for node in spec["nodes"]}
+        assert profiles["gate"]["tool_settings"] == {"tools": ["Read"]}
+        assert profiles["gate"]["content_hash"] == sha256(raw).hexdigest()
+        if change == "edited-profile":
+            fixed_profile.write_bytes(raw + b"\nA new instruction.")
+            mismatched_node = min(profiles)
+        else:
+            mismatched_node = "unexpected-node"
+            profiles[mismatched_node] = None
+
+        launched = await client.post(url + "/run", json={**body, "expected_profiles": profiles})
+        assert launched.status_code == 422, launched.text
+        assert launched.json()["detail"] == {
+            "error": "The saved workflow profile has changed. Check it again before running.",
+            "node_id": mismatched_node,
+            "edge_id": None,
+        }
+
+    constructor, persist = unstarted_workflow
+    constructor.assert_not_called()
+    persist.assert_not_awaited()
+    async with state_db_mod.StateDB() as db:
+        assert await db.list_sessions() == []
+        assert await db.list_invocations() == []
 
 
 @pytest.mark.parametrize("version", [1, "1", None, 3], ids=["v1", "text", "missing", "other"])

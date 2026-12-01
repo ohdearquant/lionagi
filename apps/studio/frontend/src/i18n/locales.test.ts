@@ -232,8 +232,9 @@ describe("messages — leaf-key parity across all 16 locales", () => {
   // 1149 adds the notice that an option edit needs the replace tick.
   // Saved-workflow launch adds five labels.
   // The Studio workflow agent node kind adds one label.
-  it("en.json has 1155 leaves", () => {
-    expect(EN_LEAVES.size).toBe(1155);
+  // Recorded workflow profiles add four labels.
+  it("en.json has 1159 leaves", () => {
+    expect(EN_LEAVES.size).toBe(1159);
   });
 
   it.each(LOCALES.map((l) => l.code))(

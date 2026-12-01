@@ -931,6 +931,10 @@
   "workflow": {
     "pinnedRevision": "ورک فلو {name} · نظر ثانی {version}",
     "unpinnedRevision": "ورک فلو {name} · نظر ثانی درج نہیں ہے",
+    "recordedProfiles": "درج شدہ ورک فلو پروفائلز",
+    "profileSourcePath": "پروفائل کے ماخذ کا راستہ",
+    "profileContentHash": "مواد کا ہیش",
+    "profileToolSettings": "ٹولز کی ترتیبات",
     "editorTitle": "ورک فلو ایڈیٹر",
     "save": "محفوظ کریں",
     "saving": "محفوظ ہو رہا ہے…",

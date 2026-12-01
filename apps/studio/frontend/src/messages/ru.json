@@ -981,6 +981,10 @@
   "workflow": {
     "pinnedRevision": "Процесс {name} · версия {version}",
     "unpinnedRevision": "Процесс {name} · версия не зафиксирована",
+    "recordedProfiles": "Записанные профили рабочих процессов",
+    "profileSourcePath": "Путь к исходному профилю",
+    "profileContentHash": "Хеш содержимого",
+    "profileToolSettings": "Настройки инструментов",
     "editorTitle": "Редактор рабочего процесса",
     "save": "Сохранить",
     "saving": "Сохранение…",

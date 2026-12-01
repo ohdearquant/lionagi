@@ -960,6 +960,10 @@
   "workflow": {
     "pinnedRevision": "Flujo {name} · revisión {version}",
     "unpinnedRevision": "Flujo {name} · revisión sin fijar",
+    "recordedProfiles": "Perfiles de flujo de trabajo registrados",
+    "profileSourcePath": "Ruta de origen del perfil",
+    "profileContentHash": "Hash del contenido",
+    "profileToolSettings": "Configuración de herramientas",
     "editorTitle": "Editor de flujos de trabajo",
     "save": "Guardar",
     "saving": "Guardando…",
