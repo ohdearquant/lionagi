@@ -99,6 +99,7 @@
       "default": "Engine-Standard",
       "saveError": "Voreinstellung konnte nicht gespeichert werden.",
       "replaceOptions": "Alle gespeicherten Optionen durch die angezeigten Werte ersetzen.",
+      "replaceOptionsRequired": "Das Ändern einer Option ersetzt alle gespeicherten Optionen. Setzen Sie zur Bestätigung das Häkchen zum Ersetzen.",
       "launch": "Starten",
       "retry": "Erneut versuchen",
       "waitingSession": "Gestartet. Warten auf die Engine-Sitzung…",

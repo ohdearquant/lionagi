@@ -102,6 +102,7 @@
       "default": "엔진 기본값",
       "saveError": "프리셋을 저장하지 못했습니다.",
       "replaceOptions": "저장된 모든 옵션을 표시된 값으로 바꿉니다.",
+      "replaceOptionsRequired": "옵션을 변경하면 저장된 모든 옵션이 바뀝니다. 확인하려면 바꾸기 확인란을 선택하세요.",
       "launch": "실행",
       "retry": "다시 시도",
       "waitingSession": "실행했습니다. 엔진 세션을 기다리는 중…",

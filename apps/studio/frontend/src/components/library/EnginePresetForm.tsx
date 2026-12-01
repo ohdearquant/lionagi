@@ -34,6 +34,11 @@ export default function EnginePresetForm({
   const budgetFields = (["max_agents", "max_depth"] as const).filter(
     (field) => field !== "max_depth" || blueprint?.topology?.maxDepth.applies !== false,
   );
+  // Stored options this form does not show are replaced only on the operator's tick.
+  const offersReplace =
+    !!preset &&
+    (!!preset.unused_option_keys?.length ||
+      (preset.options === null && preset.reasons.some((r) => r.startsWith("options_"))));
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -64,6 +69,10 @@ export default function EnginePresetForm({
       if (changed) replaceOptions = true;
       const next = changed ? raw.trim() : raw;
       if (next) options[option.name] = next;
+    }
+    if (sameKind && replaceOptions && offersReplace && !form.has("replace-options")) {
+      setError(t("replaceOptionsRequired"));
+      return;
     }
     if (replaceOptions && (preset || Object.keys(options).length)) body.options = options;
     busy.current = true;
@@ -151,9 +160,7 @@ export default function EnginePresetForm({
           </label>
         ))}
       </div>
-      {preset &&
-      (preset.unused_option_keys?.length ||
-        (preset.options === null && preset.reasons.some((r) => r.startsWith("options_")))) ? (
+      {offersReplace ? (
         <label className="flex items-baseline gap-2 text-content-muted">
           <input type="checkbox" name="replace-options" />
           {t("replaceOptions")}

@@ -102,6 +102,7 @@
       "default": "Valor predeterminado del motor",
       "saveError": "No se pudo guardar el ajuste.",
       "replaceOptions": "Reemplazar todas las opciones guardadas con los valores mostrados.",
+      "replaceOptionsRequired": "Cambiar una opción reemplaza todas las opciones guardadas. Marque la casilla de reemplazo para confirmar.",
       "launch": "Ejecutar",
       "retry": "Reintentar",
       "waitingSession": "Ejecución iniciada. Esperando la sesión del motor…",

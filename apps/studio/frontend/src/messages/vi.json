@@ -98,6 +98,7 @@
       "default": "Mặc định của bộ máy",
       "saveError": "Không thể lưu cấu hình.",
       "replaceOptions": "Thay tất cả tùy chọn đã lưu bằng các giá trị đang hiển thị.",
+      "replaceOptionsRequired": "Thay đổi một tùy chọn sẽ thay thế tất cả tùy chọn đã lưu. Đánh dấu ô thay thế để xác nhận.",
       "launch": "Khởi chạy",
       "retry": "Thử lại",
       "waitingSession": "Đã khởi chạy. Đang chờ phiên của bộ máy…",

@@ -96,6 +96,7 @@
       "default": "Bawaan mesin",
       "saveError": "Preset gagal disimpan.",
       "replaceOptions": "Ganti semua opsi tersimpan dengan nilai yang ditampilkan.",
+      "replaceOptionsRequired": "Mengubah opsi akan mengganti semua opsi tersimpan. Centang kotak penggantian untuk mengonfirmasi.",
       "launch": "Luncurkan",
       "retry": "Coba lagi",
       "waitingSession": "Diluncurkan. Menunggu sesi mesin…",

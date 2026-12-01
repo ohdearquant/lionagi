@@ -102,6 +102,7 @@
       "default": "Valeur par défaut du moteur",
       "saveError": "Impossible d’enregistrer le préréglage.",
       "replaceOptions": "Remplacer toutes les options enregistrées par les valeurs affichées.",
+      "replaceOptionsRequired": "Modifier une option remplace toutes les options enregistrées. Cochez la case de remplacement pour confirmer.",
       "launch": "Lancer",
       "retry": "Réessayer",
       "waitingSession": "Lancement effectué. En attente de la session du moteur…",

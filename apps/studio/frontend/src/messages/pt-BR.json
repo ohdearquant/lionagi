@@ -100,6 +100,7 @@
       "default": "Padrão do motor",
       "saveError": "Não foi possível salvar a predefinição.",
       "replaceOptions": "Substituir todas as opções salvas pelos valores exibidos.",
+      "replaceOptionsRequired": "Alterar uma opção substitui todas as opções salvas. Marque a caixa de substituição para confirmar.",
       "launch": "Iniciar",
       "retry": "Tentar novamente",
       "waitingSession": "Iniciado. Aguardando a sessão do motor…",

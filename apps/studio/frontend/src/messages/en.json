@@ -242,6 +242,7 @@
       "default": "Engine default",
       "saveError": "Could not save preset.",
       "replaceOptions": "Replace all stored options with the values shown.",
+      "replaceOptionsRequired": "Changing an option replaces all stored options. Tick the replace box to confirm.",
       "launch": "Launch",
       "retry": "Retry",
       "waitingSession": "Launched. Waiting for the engine session…",

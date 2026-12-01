@@ -212,6 +212,7 @@
       "default": "引擎默认值",
       "saveError": "无法保存预设。",
       "replaceOptions": "用显示的值替换所有已保存的选项。",
+      "replaceOptionsRequired": "更改任一选项会替换所有已保存的选项。请勾选替换复选框以确认。",
       "launch": "启动",
       "retry": "重试",
       "waitingSession": "已启动，正在等待引擎会话…",

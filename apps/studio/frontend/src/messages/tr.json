@@ -98,6 +98,7 @@
       "default": "Motor varsayılanı",
       "saveError": "Ön ayar kaydedilemedi.",
       "replaceOptions": "Kayıtlı tüm seçenekleri gösterilen değerlerle değiştir.",
+      "replaceOptionsRequired": "Bir seçeneği değiştirmek tüm kayıtlı seçenekleri değiştirir. Onaylamak için değiştirme kutusunu işaretleyin.",
       "launch": "Başlat",
       "retry": "Yeniden dene",
       "waitingSession": "Başlatıldı. Motor oturumu bekleniyor…",

@@ -122,6 +122,36 @@ it("saves only changed fields, retains legacy options and omits the inapplicable
   expect(saved).toHaveBeenCalledWith("immutable");
 });
 
+it("stops an option edit that would drop unused stored options until the replace box is ticked", async () => {
+  api.updateEngineDef.mockResolvedValue({ ok: true });
+  const saved = vi.fn();
+  await act(async () =>
+    root.render(
+      <EnginePresetForm
+        blueprints={[blueprint]}
+        preset={preset}
+        onCancel={vi.fn()}
+        onSaved={saved}
+      />,
+    ),
+  );
+  await act(async () => {
+    setInput(host.querySelector('[name="option.test_cmd"]')!, "pytest -q");
+    host.querySelector("form")!.requestSubmit();
+  });
+  expect(api.updateEngineDef).not.toHaveBeenCalled();
+  expect(saved).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("replaceOptionsRequired");
+  await act(async () => {
+    host.querySelector<HTMLInputElement>('[name="replace-options"]')!.click();
+    host.querySelector("form")!.requestSubmit();
+  });
+  expect(api.updateEngineDef).toHaveBeenCalledWith("immutable", {
+    options: { test_cmd: "pytest -q" },
+  });
+  expect(saved).toHaveBeenCalledWith("immutable");
+});
+
 it("creates a preset with required kind options and persisted budgets", async () => {
   const saved = vi.fn();
   api.createEngineDef.mockResolvedValue({ id: "stable" });
