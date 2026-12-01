@@ -25,7 +25,10 @@ interface WorkflowDetailProps {
 
 export function WorkflowDetail({ id, onBack, onDeleted }: WorkflowDetailProps) {
   const t = useTranslations("workflow");
-  const [def, setDef] = useState<WorkflowDef | null>(null);
+  const [def, setDef] = useState<Pick<
+    WorkflowDef,
+    "id" | "name" | "revision" | "spec_json"
+  > | null>(null);
   const [engineDefs, setEngineDefs] = useState<EngineDef[]>([]);
   // The editor's engine picker reads its own catalog, which is a separate
   // source from the workflow: a failure or a pending response there must leave
@@ -91,9 +94,12 @@ export function WorkflowDetail({ id, onBack, onDeleted }: WorkflowDetailProps) {
       const savedId = def.id;
       setSaving(true);
       try {
-        await updateWorkflowDef(def.id, { spec_json: spec });
-        const updated = await getWorkflowDef(def.id);
-        if (currentId.current === savedId) setDef(updated);
+        const updated = await updateWorkflowDef(savedId, {
+          spec_json: spec,
+          expected_revision: def.revision,
+        });
+        if (currentId.current === savedId)
+          setDef({ ...def, revision: updated.revision, spec_json: spec });
       } finally {
         setSaving(false);
       }

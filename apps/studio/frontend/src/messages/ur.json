@@ -901,6 +901,8 @@
     "tabAria": "⁨{label}⁩ ٹیب ⁨{position}⁩ از ⁨{total}⁩"
   },
   "workflow": {
+    "pinnedRevision": "ورک فلو {name} · نظر ثانی {version}",
+    "unpinnedRevision": "ورک فلو {name} · نظر ثانی درج نہیں ہے",
     "editorTitle": "ورک فلو ایڈیٹر",
     "save": "محفوظ کریں",
     "saving": "محفوظ ہو رہا ہے…",

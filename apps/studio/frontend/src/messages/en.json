@@ -1190,6 +1190,8 @@
     "tabAria": "{label} tab {position} of {total}"
   },
   "workflow": {
+    "pinnedRevision": "Workflow {name} · revision {version}",
+    "unpinnedRevision": "Workflow {name} · revision unpinned",
     "editorTitle": "Workflow Editor",
     "save": "Save",
     "saving": "Saving…",

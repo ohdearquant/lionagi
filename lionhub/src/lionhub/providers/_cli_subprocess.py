@@ -2133,6 +2133,9 @@ def resolve_cli_workspace(repo: Path | None, workspace: str | None) -> Path:
 def validate_message_prompt(data: dict) -> dict:
     """Derive prompt/system_prompt from messages when prompt is unset (shared by Gemini, Pi, Codex request models)."""
     redact_runtime_fields_in_place(data)
+    if not isinstance(data, Mapping):
+        # Pydantic reports input that is not a mapping as a model_type error.
+        return data
     from lionagi import ln
 
     if data.get("prompt"):

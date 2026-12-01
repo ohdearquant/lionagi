@@ -944,6 +944,8 @@
     "tabAria": "{label} 탭 {position}/{total}"
   },
   "workflow": {
+    "pinnedRevision": "워크플로 {name} · 리비전 {version}",
+    "unpinnedRevision": "워크플로 {name} · 리비전 미고정",
     "editorTitle": "워크플로 편집기",
     "save": "저장",
     "saving": "저장 중…",

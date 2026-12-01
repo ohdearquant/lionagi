@@ -236,5 +236,177 @@
       "@fixture/help-option"
     ],
     "subparsers": {}
+  },
+  "monitor-parser-detail": {
+    "prog": "li monitor",
+    "actions": [
+      "@fixture/help-option",
+      {
+        "option_strings": [],
+        "dest": "id",
+        "required": false,
+        "nargs": "?",
+        "default": null,
+        "choices": null,
+        "help": "Run, session, play or show to open in the detail view \u2014 full id, or an unambiguous prefix. Omit it for the table of everything in flight."
+      },
+      {
+        "option_strings": [
+          "--watch",
+          "-w"
+        ],
+        "dest": "watch",
+        "required": false,
+        "nargs": 0,
+        "default": false,
+        "choices": null,
+        "help": "Redraw the view every --refresh seconds until interrupted, instead of printing one snapshot and exiting."
+      },
+      {
+        "option_strings": [
+          "--refresh"
+        ],
+        "dest": "refresh",
+        "required": false,
+        "nargs": null,
+        "default": 2,
+        "choices": null,
+        "help": "Seconds between redraws under --watch (default 2). Ignored without it."
+      },
+      {
+        "option_strings": [
+          "--since"
+        ],
+        "dest": "since",
+        "required": false,
+        "nargs": null,
+        "default": null,
+        "choices": null,
+        "help": "Only show entities updated within this time window. Format: 30m, 1h, 2d (minutes/hours/days). Default: all running."
+      },
+      {
+        "option_strings": [
+          "--type",
+          "-t"
+        ],
+        "dest": "entity_type",
+        "required": false,
+        "nargs": null,
+        "default": null,
+        "choices": [
+          "command",
+          "invocation",
+          "play",
+          "session",
+          "show"
+        ],
+        "help": "Narrow the table to one kind of entity: session, invocation, show or play. `command` narrows to invocations launched as a command action. Use `session` for flow runs, or `invocation` for registered invocation records."
+      },
+      {
+        "option_strings": [
+          "--project",
+          "-p"
+        ],
+        "dest": "project",
+        "required": false,
+        "nargs": null,
+        "default": null,
+        "choices": null,
+        "help": "Filter sessions and plays to one project name, matched exactly \u2014 the same name the table's project column shows."
+      },
+      {
+        "option_strings": [
+          "--run"
+        ],
+        "dest": "run_ids",
+        "required": false,
+        "nargs": null,
+        "default": null,
+        "choices": null,
+        "help": "Wait for one or more schedule_run IDs to reach a terminal state, then exit (scripting primitive; see `li monitor run --help` for the positional form). Follows scheduler on_success/on_fail chain children by default (see --no-chain). Ignores id/--watch/--since/--type/--project."
+      },
+      {
+        "option_strings": [
+          "--interval"
+        ],
+        "dest": "interval",
+        "required": false,
+        "nargs": null,
+        "default": 3.0,
+        "choices": null,
+        "help": "Seconds between state.db polls in --run mode (default 3). Independent of --refresh, which paces the table redraw."
+      },
+      {
+        "option_strings": [
+          "--follow"
+        ],
+        "dest": "follow",
+        "required": false,
+        "nargs": 0,
+        "default": false,
+        "choices": null,
+        "help": "With --run: keep discovering schedule_runs created after the initial set drains, instead of exiting once it is empty. Never ends on its own \u2014 pair with --max-wait."
+      },
+      {
+        "option_strings": [
+          "--no-chain"
+        ],
+        "dest": "chain",
+        "required": false,
+        "nargs": 0,
+        "default": true,
+        "choices": null,
+        "help": "With --run: watch only the literal id(s) given, instead of following scheduler on_success/on_fail chain children by default."
+      },
+      {
+        "option_strings": [
+          "--max-wait"
+        ],
+        "dest": "max_wait",
+        "required": false,
+        "nargs": null,
+        "default": null,
+        "choices": null,
+        "help": "With --run: give up waiting after this many seconds and exit EXIT_RUNNING for whatever is still pending, instead of blocking forever on a stuck session or run. Default: 900s. Pass 0 for unlimited."
+      }
+    ],
+    "subparsers": {}
+  },
+  "team-receive-parser-detail": {
+    "prog": "li team receive",
+    "actions": [
+      "@fixture/help-option",
+      {
+        "option_strings": [
+          "--team",
+          "-t"
+        ],
+        "dest": "team",
+        "required": true,
+        "nargs": null,
+        "default": null,
+        "choices": null,
+        "help": "Team to read from \u2014 its id, its name, or an unambiguous id prefix."
+      },
+      {
+        "option_strings": [
+          "--as"
+        ],
+        "dest": "member",
+        "required": false,
+        "nargs": null,
+        "default": null,
+        "choices": null,
+        "help": "Read as this member: returns only their unread mail and marks it read. Omit it to dump every message and mark nothing read."
+      }
+    ],
+    "subparsers": {}
+  },
+  "team-list-parser-detail": {
+    "prog": "li team list",
+    "actions": [
+      "@fixture/help-option"
+    ],
+    "subparsers": {}
   }
 }
