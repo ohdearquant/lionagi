@@ -319,7 +319,6 @@ _NON_DEFAULT_TAGS = {
     ("GET", "/stats/activity"): (),
     ("GET", "/stats/spend"): (),
     ("GET", "/stats/spend/rollup"): (),
-    ("POST", "/shows/import"): ("shows", "shows"),
     ("POST", "/studio/disconnect"): (),
     ("POST", "/studio/pair"): (),
     ("POST", "/studio/pairing-codes"): (),

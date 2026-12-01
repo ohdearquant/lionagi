@@ -800,9 +800,7 @@ async def list_gated_plays_route() -> list[dict[str, Any]]:
 
 # ADR-0077: state-mutating (INSERT OR IGNORE), so POST not GET. The CLI command
 # (`li state import-shows`) is canonical; this route is a convenience trigger.
-@studio_route(
-    "/shows/import", method="POST", area="shows", tags=["shows", "shows"], name="import_shows"
-)
+@studio_route("/shows/import", method="POST", area="shows", name="import_shows")
 async def import_shows_route() -> dict[str, int]:
     return await import_shows()
 
