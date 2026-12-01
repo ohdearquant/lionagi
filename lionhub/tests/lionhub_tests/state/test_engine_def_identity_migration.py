@@ -9,12 +9,18 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from sqlalchemy import CheckConstraint, MetaData
+from sqlalchemy import CheckConstraint, MetaData, create_engine
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.schema import CreateTable
 
-from lionhub.state.db import _SCHEMA_PATH, SchemaMigrationRequiredError, StateDB
-from lionhub.state.schema_meta import engine_defs
+from lionhub.state.db import (
+    _ENGINE_DEF_IDENTITY_GUARD,
+    _SCHEMA_PATH,
+    SCHEMA_VERSION,
+    SchemaMigrationRequiredError,
+    StateDB,
+)
+from lionhub.state.schema_meta import engine_defs, metadata
 
 _INSERT = "INSERT INTO engine_defs (id,name,kind,created_at,updated_at) VALUES (?,?,?,0,0)"
 _STAMP = "SELECT value FROM schema_meta WHERE key='version'"
@@ -79,7 +85,7 @@ def test_fresh_sqlite_preset_identity(source):
         _assert_enforced(conn)
 
 
-async def _legacy_store(path, source):
+async def _legacy_store(path, source, *, ddl=None):
     async with StateDB(path):
         pass
     with closing(sqlite3.connect(path)) as conn, conn:
@@ -89,9 +95,9 @@ async def _legacy_store(path, source):
             )
         )
         conn.execute("DROP TABLE engine_defs")
-        conn.execute(_declaration(source, legacy=True))
-        for (ddl,) in indexes:
-            conn.execute(ddl)
+        conn.execute(_declaration(source, legacy=True) if ddl is None else ddl)
+        for (index_ddl,) in indexes:
+            conn.execute(index_ddl)
         conn.execute("ALTER TABLE engine_defs ADD COLUMN extra TEXT DEFAULT 'kept'")
         conn.execute(
             "CREATE TABLE saved_links(preset TEXT REFERENCES engine_defs(id) ON DELETE CASCADE)"
@@ -119,6 +125,141 @@ def _state(path):
                 "SELECT type, name, sql FROM sqlite_master WHERE tbl_name='engine_defs' ORDER BY name"
             ).fetchall(),
         )
+
+
+def _stored_preset_ddl(path):
+    with closing(sqlite3.connect(path)) as conn:
+        return conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='engine_defs'"
+        ).fetchone()[0]
+
+
+async def _migrate_and_close(path):
+    db = StateDB(path)
+    try:
+        await db.migrate()
+    finally:
+        await db.close()
+
+
+@pytest.mark.parametrize("source", ["statedb", "snapshot", "metadata", "migrated-v7"])
+async def test_stored_preset_guard_matches_migration_on_every_sqlite_path(tmp_path, source):
+    path = tmp_path / "state.db"
+    if source == "statedb":
+        async with StateDB(path):
+            pass
+    elif source == "snapshot":
+        with closing(sqlite3.connect(path)) as conn:
+            conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    elif source == "metadata":
+        engine = create_engine(f"sqlite:///{path}")
+        try:
+            with engine.begin() as conn:
+                metadata.create_all(conn)
+                # Bare metadata creates the version table but only StateDB stamps it.
+                conn.exec_driver_sql(
+                    "INSERT INTO schema_meta (key,value) VALUES ('version',?)", (SCHEMA_VERSION,)
+                )
+        finally:
+            engine.dispose()
+    else:
+        await _legacy_store(path, "snapshot")
+        await _migrate_and_close(path)
+
+    ddl = _stored_preset_ddl(path)
+    assert ddl.count(_ENGINE_DEF_IDENTITY_GUARD) == 1
+    backups = {p: p.read_bytes() for p in tmp_path.glob("state.db.pre-engine_defs.*.bak")}
+    assert len(backups) == (1 if source == "migrated-v7" else 0)
+    await _migrate_and_close(path)
+    assert _stored_preset_ddl(path) == ddl
+    assert {p: p.read_bytes() for p in tmp_path.glob("state.db.pre-engine_defs.*.bak")} == backups
+
+
+async def test_v7_named_guard_with_nullable_id_backs_up_and_rebuilds_once(tmp_path):
+    path = tmp_path / "state.db"
+    ddl = re.sub(
+        r"(\bid\s+TEXT\s+)NOT NULL (PRIMARY KEY)", r"\1\2", _declaration("snapshot", legacy=False)
+    )
+    await _legacy_store(path, "snapshot", ddl=ddl)
+    before = _state(path)
+    assert _ENGINE_DEF_IDENTITY_GUARD in _stored_preset_ddl(path)
+    with closing(sqlite3.connect(path)) as conn:
+        assert {r[1]: r[3] for r in conn.execute("PRAGMA table_info(engine_defs)")}["id"] == 0
+
+    await _migrate_and_close(path)
+    [backup] = tmp_path.glob("state.db.pre-engine_defs.*.bak")
+    assert _state(backup) == before
+    assert _state(path)[:3] == (SCHEMA_VERSION, *before[1:3])
+    restored_ddl = _stored_preset_ddl(path)
+    assert restored_ddl.count(_ENGINE_DEF_IDENTITY_GUARD) == 1
+    with closing(sqlite3.connect(path)) as conn:
+        _assert_enforced(conn)
+
+
+async def test_guard_text_in_a_comment_does_not_satisfy_v7_identity(tmp_path):
+    path = tmp_path / "state.db"
+    ddl = _declaration("metadata", legacy=True).replace(
+        "PRIMARY KEY", f"/* {_ENGINE_DEF_IDENTITY_GUARD} */ PRIMARY KEY", 1
+    )
+    await _legacy_store(path, "metadata", ddl=ddl)
+    assert _ENGINE_DEF_IDENTITY_GUARD in _stored_preset_ddl(path)
+    await _migrate_and_close(path)
+    with closing(sqlite3.connect(path)) as conn:
+        _assert_enforced(conn)
+
+
+async def test_v8_stamp_skips_incomplete_preset_shape_without_a_backup(tmp_path):
+    path = tmp_path / "state.db"
+    await _legacy_store(path, "snapshot")
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("UPDATE schema_meta SET value='8' WHERE key='version'")
+    before = _state(path)
+    assert _ENGINE_DEF_IDENTITY_GUARD not in _stored_preset_ddl(path)
+    await _migrate_and_close(path)
+    assert _state(path) == before
+    assert not list(tmp_path.glob("state.db.pre-engine_defs.*.bak"))
+
+
+@pytest.mark.parametrize(
+    "first_column",
+    ["historical_note TEXT, id TEXT", "id TEXT(32)"],
+    ids=["different-column", "sized-text"],
+)
+async def test_unexpected_first_preset_column_refuses_without_changing_v7(tmp_path, first_column):
+    path = tmp_path / "state.db"
+    ddl = re.sub(
+        r"(engine_defs\s*\(\s*)id\s+TEXT\b",
+        lambda match: match[1] + first_column,
+        _declaration("snapshot", legacy=True),
+        count=1,
+    )
+    await _legacy_store(path, "snapshot", ddl=ddl)
+    before = _state(path)
+    with pytest.raises(
+        SchemaMigrationRequiredError, match="Cannot safely rebuild this engine_defs"
+    ):
+        await _migrate_and_close(path)
+    assert _state(path) == before
+
+
+async def test_missing_preset_kind_refuses_without_changing_v7(tmp_path):
+    path = tmp_path / "state.db"
+    async with StateDB(path):
+        pass
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("DROP TABLE engine_defs")
+        conn.execute("CREATE TABLE engine_defs (id TEXT NOT NULL PRIMARY KEY)")
+        conn.execute("INSERT INTO engine_defs VALUES ('saved')")
+        conn.execute("UPDATE schema_meta SET value='7' WHERE key='version'")
+    ddl = _stored_preset_ddl(path)
+    with pytest.raises(
+        SchemaMigrationRequiredError, match="Cannot safely rebuild this engine_defs"
+    ):
+        await _migrate_and_close(path)
+    assert _stored_preset_ddl(path) == ddl
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute(_STAMP).fetchone() == ("7",)
+        assert conn.execute("SELECT id FROM engine_defs").fetchall() == [("saved",)]
 
 
 @pytest.mark.parametrize("source", ["snapshot", "metadata"])
