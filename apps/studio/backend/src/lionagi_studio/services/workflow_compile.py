@@ -552,7 +552,7 @@ def build_early_graph(spec: dict[str, Any]) -> dict[str, Any]:
 # ─── The 'engine' Operation kind ────────────────────────────────────────────
 
 
-class _WorkflowEngineFailure(dict[str, Any]):
+class _WorkflowEngineFailure(dict):
     """An engine result carrying the producer's total-agent-failure diagnosis."""
 
 
@@ -634,7 +634,15 @@ def make_engine_operation(
                 raise error
             from ._workflow_bindings import _encode_result
 
-            spec_input = _encode_result(value)
+            try:
+                spec_input = _encode_result(
+                    value, f"result of node {source} for engine node {consumer}"
+                )
+            except ValueError as exc:
+                error = WorkflowCompileError(str(exc), node_id=consumer)
+                if on_binding_error is not None:
+                    on_binding_error(error)
+                raise error from None
         elif engine_input is not None:
             spec_input = engine_input
         else:

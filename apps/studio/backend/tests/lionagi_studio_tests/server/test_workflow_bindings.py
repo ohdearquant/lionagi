@@ -217,6 +217,31 @@ def test_output_selection_uses_authored_id_and_preserves_missing_optional():
         assert failure.value.node_id == "review"
 
 
+def test_output_selection_bounds_nesting_but_not_size_or_value_count():
+    import json
+
+    from lionagi_studio.services._workflow_bindings import _MAX_ITEMS, _select_outputs
+    from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
+
+    outputs = {"report": {"from_node": "review", "type": "array"}}
+    ids = {"review": "review-op"}
+    for value in (
+        list(range(_MAX_ITEMS + 1)),
+        ["x" * (MAX_SPEC_PROMPT_CHARS + 1)],
+        json.loads("[" * 32 + "]" * 32),
+    ):
+        assert _select_outputs(outputs, ids, {"review-op": value}) == {"report": value}
+    with pytest.raises(
+        WorkflowCompileError, match="output report from node review exceeds depth 32"
+    ) as failure:
+        _select_outputs(outputs, ids, {"review-op": json.loads("[" * 33 + "]" * 33)})
+    assert failure.value.node_id == "review"
+    with pytest.raises(WorkflowCompileError, match="must have type array"):
+        _select_outputs(outputs, ids, {"review-op": {"items": []}})
+    with pytest.raises(WorkflowCompileError, match="finite JSON values"):
+        _select_outputs(outputs, ids, {"review-op": [float("nan")]})
+
+
 @pytest.mark.parametrize(
     ("binding", "error"),
     [

@@ -812,6 +812,61 @@ async def test_missing_or_null_predecessor_reports_both_nodes(patched_env, conte
 
 
 @pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        pytest.param("x" * (256 * 1024 + 1), "262144 characters", id="over-length"),
+        pytest.param([["x" * (128 * 1024)], "y" * (128 * 1024 + 1)], "characters", id="strings"),
+        pytest.param([0] * (128 * 1024 + 1), "262144 characters", id="encoded-length"),
+        pytest.param("33 levels", "depth 32", id="over-depth"),
+    ],
+)
+async def test_an_over_limit_predecessor_result_fails_naming_both_nodes(patched_env, value, reason):
+    import json
+
+    from lionagi_studio.services.workflow_compile import WorkflowCompileError, make_engine_operation
+
+    if value == "33 levels":
+        value = json.loads("[" * 33 + "]" * 33)
+    errors = []
+    engine = make_engine_operation(None, on_binding_error=errors.append)
+    _FakeEngine.calls = []
+    with pytest.raises(
+        WorkflowCompileError, match=f"review for engine node compose exceeds .*{reason}"
+    ) as failure:
+        await engine(
+            context={"selected_result": value},
+            engine_kind="research",
+            engine_input_key="selected_result",
+            engine_input_nodes=("review", "compose"),
+        )
+    assert errors == [failure.value]
+    assert failure.value.node_id == "compose"
+    assert "xxx" not in str(failure.value)
+    assert _FakeEngine.calls == []
+
+
+async def test_a_predecessor_result_has_no_value_count_limit(patched_env):
+    import json
+
+    from lionagi_studio.services.workflow_compile import make_engine_operation
+
+    value = list(range(5000))
+    deepest = json.loads("[" * 32 + "]" * 32)
+    engine = make_engine_operation(None)
+    _FakeEngine.calls = []
+    for chosen in (value, deepest):
+        await engine(
+            engine_kind="research",
+            context={"selected_result": chosen},
+            engine_input_key="selected_result",
+        )
+    assert [call["spec_input"] for call in _FakeEngine.calls] == [
+        json.dumps(value, separators=(",", ":")),
+        "[" * 32 + "]" * 32,
+    ]
+
+
+@pytest.mark.parametrize(
     ("value", "expected"),
     [
         (None, None),
@@ -855,6 +910,34 @@ async def test_pinned_run_binds_original_predecessor_or_reports_null(
     assert stored["status"] == result["status"]
     head = await workflows.get_workflow_def(created["id"])
     assert stored["workflow_revision_id"] == head["revision_id"]
+
+
+async def test_pinned_run_reports_an_over_length_predecessor_result(patched_env, monkeypatch):
+    from lionagi.session.branch import Branch
+    from lionagi.session.session import Session
+    from lionagi_studio.services.workflow_run import run_workflow_def
+    from lionhub.serve.daemon.services.sessions import get_session
+
+    workflows, engines = patched_env
+    preset = await engines.create_engine_def({"name": "long-source", "kind": "research"})
+    definition = _spec()
+    definition.update(version=2, inputs={}, outputs={})
+    definition["nodes"][2]["config"].update(engine_def_id=preset["id"], input_from="chat1")
+    del definition["edges"][1]["condition"]
+    created = await workflows.create_workflow_def({"name": "long-result", "spec_json": definition})
+    monkeypatch.setattr(Branch, "chat_and_record", AsyncMock(return_value="z" * (256 * 1024 + 1)))
+    _FakeEngine.calls = []
+
+    result = await run_workflow_def(
+        created["id"], _session=Session(default_branch=_mock_chat_branch())
+    )
+
+    assert result["status"] == "failed"
+    assert result["error"]["node_id"] == "eng1"
+    assert "chat1" in result["error"]["error"] and "eng1" in result["error"]["error"]
+    assert "zzz" not in str(result["error"])
+    assert _FakeEngine.calls == []
+    assert (await get_session(result["run_id"]))["status"] == "failed"
 
 
 @pytest.mark.parametrize(

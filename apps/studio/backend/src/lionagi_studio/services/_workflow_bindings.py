@@ -71,26 +71,40 @@ def _declarations(spec: dict, field: str, model: type[_Declaration]) -> dict[str
     return parsed
 
 
-def _encoded(value: Any, kind: str | None, label: str, max_depth: int = _MAX_DEPTH) -> str:
+def _check_json(
+    value: Any,
+    kind: str | None,
+    label: str,
+    *,
+    max_depth: int = _MAX_DEPTH,
+    max_items: int | None = None,
+    max_chars: int | None = None,
+) -> None:
+    """Check that ``value`` is finite JSON of ``kind``, within the bounds that are given.
+
+    Nesting is always bounded: the canonical encoder and the run route's response encoder
+    recurse once per level, and a deeper value fails inside them instead of here.
+    """
     if kind is not None and type(value) not in _TYPES[kind]:
         raise ValueError(f"{label} must have type {kind}")
     size = 0
     items = 0
-
-    def visit(item: Any, depth: int) -> None:
-        nonlocal size, items
+    pending = [(value, 1)]
+    while pending:
+        item, depth = pending.pop()
         items += 1
-        if items > _MAX_ITEMS or depth > max_depth:
-            raise ValueError(f"{label} exceeds {_MAX_ITEMS} JSON values or depth {max_depth}")
+        if max_items is not None and (items > max_items or depth > max_depth):
+            raise ValueError(f"{label} exceeds {max_items} JSON values or depth {max_depth}")
+        if depth > max_depth:
+            raise ValueError(f"{label} exceeds depth {max_depth}")
         if type(item) is dict:
-            for key, child in item.items():
+            for key in item:
                 if not isinstance(key, str):
                     raise ValueError(f"{label} must have string object keys")
                 size += len(key)
-                visit(child, depth + 1)
+            pending.extend((child, depth + 1) for child in reversed(item.values()))
         elif type(item) is list:
-            for child in item:
-                visit(child, depth + 1)
+            pending.extend((child, depth + 1) for child in reversed(item))
         elif isinstance(item, str):
             size += len(item)
         elif type(item) is int and item.bit_length() > 4096:
@@ -99,19 +113,34 @@ def _encoded(value: Any, kind: str | None, label: str, max_depth: int = _MAX_DEP
             item is None or type(item) in (bool, int) or type(item) is float and math.isfinite(item)
         ):
             raise ValueError(f"{label} must contain finite JSON values")
-        if size > MAX_SPEC_PROMPT_CHARS:
-            raise ValueError(f"{label} exceeds {MAX_SPEC_PROMPT_CHARS} characters")
+        if max_chars is not None and size > max_chars:
+            raise ValueError(f"{label} exceeds {max_chars} characters")
 
-    visit(value, 1)
+
+def _encoded(
+    value: Any,
+    kind: str | None,
+    label: str,
+    max_depth: int = _MAX_DEPTH,
+    max_items: int | None = _MAX_ITEMS,
+) -> str:
+    _check_json(
+        value,
+        kind,
+        label,
+        max_depth=max_depth,
+        max_items=max_items,
+        max_chars=MAX_SPEC_PROMPT_CHARS,
+    )
     text = value if type(value) is str else canonical_workflow_json(value)
     if len(text) > MAX_SPEC_PROMPT_CHARS:
         raise ValueError(f"{label} exceeds {MAX_SPEC_PROMPT_CHARS} characters")
     return text
 
 
-def _encode_result(value: Any) -> str:
-    """Encode an explicit predecessor result with the same JSON bounds as inputs."""
-    return _encoded(value, None, "engine input_from")
+def _encode_result(value: Any, label: str = "engine input_from") -> str:
+    """Encode an explicit predecessor result under the prompt length and nesting limits."""
+    return _encoded(value, None, label, max_items=None)
 
 
 def _input_text(name: str, field: _Input, value: Any) -> str:
@@ -264,7 +293,7 @@ def _select_outputs(declarations: dict, node_ids: dict, results: dict) -> dict:
             selected[name] = None
             continue
         try:
-            _encoded(value, output["type"], f"output {name} from node {source}")
+            _check_json(value, output["type"], f"output {name} from node {source}")
         except ValueError as exc:
             raise WorkflowCompileError(str(exc), node_id=source) from None
         selected[name] = value
