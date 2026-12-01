@@ -13,7 +13,6 @@ readme = "../../README.md"
 hmac = { workspace = true }
 sha2 = { workspace = true }
 subtle = { workspace = true }
-thiserror = { workspace = true }
 serde = { workspace = true, optional = true }
 
 [dev-dependencies]
