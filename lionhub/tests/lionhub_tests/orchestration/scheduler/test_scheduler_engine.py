@@ -2406,6 +2406,39 @@ async def test_recompute_armed_cron_schedules_leaves_past_due_untouched(monkeypa
 
 
 @pytest.mark.asyncio
+async def test_recompute_armed_cron_schedules_leaves_exactly_due_untouched(monkeypatch, caplog):
+    """A stored next_fire_at equal to the startup clock is due, not future:
+    recomputing it would move the fire to the next cron slot and skip the
+    one that is due now."""
+    pytest.importorskip("croniter", reason="studio extra not installed")
+    import lionhub.orchestration.schedule.timing as timing
+    import lionhub.orchestration.scheduler.engine as engine_mod
+    from lionhub.orchestration.scheduler.engine import SchedulerEngine
+
+    monkeypatch.setattr(timing, "SCHEDULER_TZ", "America/New_York")
+
+    fixed_now = datetime(2026, 7, 2, 10, 0, 0, tzinfo=NY).timestamp()
+    monkeypatch.setattr(engine_mod.time, "time", lambda: fixed_now)
+
+    due_schedule = _minimal_schedule(
+        id="sched-exactly-due",
+        cron_expr="0 18 * * *",
+        next_fire_at=fixed_now,
+        missed_fire_policy="run_once",
+    )
+    svc = _make_svc()
+    svc.list_schedules = AsyncMock(return_value=[due_schedule])
+    engine = SchedulerEngine(svc=svc)
+
+    with caplog.at_level(logging.INFO):
+        await engine._recompute_armed_cron_schedules()
+
+    svc.update_schedule.assert_not_awaited()
+    assert not any("next_fire_at shifted" in r.message for r in caplog.records)
+    assert due_schedule["next_fire_at"] == fixed_now
+
+
+@pytest.mark.asyncio
 async def test_startup_missed_fire_run_once_recovers_and_advances(monkeypatch):
     """End-to-end startup ordering: a past-due cron schedule with
     missed_fire_policy="run_once" gets exactly one recovery fire through
