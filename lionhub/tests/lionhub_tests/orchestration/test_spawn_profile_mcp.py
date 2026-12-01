@@ -109,6 +109,119 @@ def test_readable_profile_reuses_its_loaded_mapping_and_composed_keys(monkeypatc
     assert load.call_count == compose.call_count == 1
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "---\n{block}---\nReview.",
+        "---\n{block}",
+        "Review.\n---\n{block}---",
+    ],
+    ids=["closed", "missing-delimiter", "after-prompt"],
+)
+def test_profile_merge_budget_refuses_before_data_construction(monkeypatch, text):
+    import yaml
+
+    from lionhub.orchestration import spawn
+
+    # One harmless source with two fields costs three units. Only the test budget is small.
+    monkeypatch.setattr(spawn, "_MAX_PROFILE_MERGE_WORK", 2)
+    monkeypatch.setattr(
+        yaml.SafeLoader,
+        "construct_document",
+        lambda *args: pytest.fail("data construction ran before the merge budget check"),
+    )
+    block = "defaults: &defaults {description: example, label: sample}\n<<: *defaults\n"
+    with pytest.raises(ConfigurationError, match="reviewer.*YAML merge expansion.*2-unit"):
+        _parse_profile("reviewer", text.format(block=block))
+
+
+@pytest.mark.parametrize(("budget", "accepted"), [(4, False), (5, True)])
+def test_single_source_profile_merges_use_the_same_budget_at_either_recursion_limit(
+    monkeypatch, recursion_limit, budget, accepted
+):
+    from lionhub.orchestration import spawn
+
+    monkeypatch.setattr(spawn, "_MAX_PROFILE_MERGE_WORK", budget)
+    text = (
+        "---\ndefaults: &defaults {mcp: none}\n"
+        "chosen: &chosen {<<: *defaults}\n<<: *chosen\n---\nReview."
+    )
+    if accepted:
+        assert _parse_profile("reviewer", text).mcp == "none"
+    else:
+        with pytest.raises(ConfigurationError, match="reviewer.*YAML merge expansion.*4-unit"):
+            _parse_profile("reviewer", text)
+
+
+@pytest.mark.parametrize(
+    "uses",
+    ["left: {<<: *defaults}\nright: {<<: *defaults}", "<<: [*defaults, *defaults]"],
+    ids=["separate-destinations", "two-uses-in-one-destination"],
+)
+def test_each_profile_merge_use_shares_one_document_budget(monkeypatch, uses):
+    import yaml
+
+    from lionhub.orchestration import spawn
+
+    monkeypatch.setattr(spawn, "_MAX_PROFILE_MERGE_WORK", 3)
+    monkeypatch.setattr(
+        yaml.SafeLoader, "construct_document", lambda *args: pytest.fail("construction ran")
+    )
+    with pytest.raises(ConfigurationError, match="reviewer.*YAML merge expansion.*3-unit"):
+        _parse_profile("reviewer", f"---\ndefaults: &defaults {{label: sample}}\n{uses}\n---")
+
+
+def test_ordinary_profile_aliases_have_no_merge_cost(monkeypatch):
+    from lionhub.orchestration import spawn
+
+    monkeypatch.setattr(spawn, "_MAX_PROFILE_MERGE_WORK", 0)
+    profile = _parse_profile(
+        "reviewer", "---\nlabels: &labels {owner: sample}\ncopy: *labels\nmcp: none\n---\nReview."
+    )
+    assert profile.mcp == "none"
+    assert profile.extra["labels"] == profile.extra["copy"] == {"owner": "sample"}
+
+
+@pytest.mark.parametrize(("leaf_width", "accepted"), [(10_921, True), (10_922, False)])
+def test_shared_source_accounting_brackets_the_default_profile_merge_budget(leaf_width, accepted):
+    import yaml
+
+    from lionhub.orchestration.spawn import _MAX_PROFILE_MERGE_WORK, _check_profile_merge_work
+
+    # Model a wide source without allocating entries or supplying any constructible YAML.
+    # Its two consumers at each of two levels cost 6 * leaf_width + 8, including visits.
+    class ReportedWidth(list):
+        def __len__(self):
+            return leaf_width
+
+    source = yaml.MappingNode(None, ReportedWidth())
+    merge = yaml.ScalarNode("tag:yaml.org,2002:merge", "<<")
+    for _ in range(2):
+        source = yaml.MappingNode(None, [(merge, yaml.SequenceNode(None, [source, source]))])
+
+    assert _MAX_PROFILE_MERGE_WORK == 65_536
+    if accepted:
+        _check_profile_merge_work("reviewer", source)
+    else:
+        with pytest.raises(ConfigurationError, match="reviewer.*YAML merge expansion.*65536-unit"):
+            _check_profile_merge_work("reviewer", source)
+
+
+def test_profile_merge_budget_distinguishes_merge_cycles_from_value_cycles():
+    import yaml
+
+    from lionhub.orchestration.spawn import _check_profile_merge_work
+
+    # Exercise the guard on composed objects only. No YAML constructor receives this graph.
+    root = yaml.MappingNode("tag:yaml.org,2002:map", [])
+    key = yaml.ScalarNode("tag:yaml.org,2002:str", "note")
+    root.value.append((key, root))
+    _check_profile_merge_work("reviewer", root)
+    root.value.append((yaml.ScalarNode("tag:yaml.org,2002:merge", "<<"), root))
+    with pytest.raises(ConfigurationError, match="reviewer.*YAML merge expansion"):
+        _check_profile_merge_work("reviewer", root)
+
+
 def test_profile_without_mcp_keeps_legacy_defaults():
     profile = _parse_profile("reviewer", "---\nmodel: codex/gpt-5.5\n---\nReview.")
 

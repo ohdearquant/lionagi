@@ -1534,6 +1534,101 @@ def _parse_profile_scratch(name: str, frontmatter: dict) -> str | None:
 _MAX_FRONTMATTER_DEPTH = 64
 
 
+# Includes transitive merge-source visits and entries copied into each destination mapping.
+# A reference used twice is charged twice. Ordinary document entries have no merge cost.
+_MAX_PROFILE_MERGE_WORK = 65_536
+
+
+def _profile_collections(root: Any) -> Iterator[Any]:
+    """Visit each written collection once, including collections reached through aliases."""
+    import yaml
+
+    pending = [root]
+    seen: set[int] = set()
+    while pending:
+        node = pending.pop()
+        if not isinstance(node, yaml.CollectionNode) or id(node) in seen:
+            continue
+        seen.add(id(node))
+        yield node
+        if isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                pending.extend((key, value))
+        else:
+            pending.extend(node.value)
+
+
+def _check_profile_merge_work(name: str, root: Any) -> None:
+    """Bound flattening before construction, counting even merges whose sources are empty."""
+    import yaml
+
+    refusal = (
+        f"agent profile {name!r}: frontmatter YAML merge expansion exceeds "
+        f"the {_MAX_PROFILE_MERGE_WORK}-unit limit; simplify its merged settings"
+    )
+    # Each edge is a use, including repeat mentions of the same source. Only mappings
+    # participating in merges need counters; unrelated keys/values are traversed once.
+    users: dict[Any, list[Any]] = {}
+    remaining: dict[Any, int] = {}
+    widths: dict[Any, int] = {}
+    visits: dict[Any, int] = {}
+    work = 0
+    for node in _profile_collections(root):
+        if not isinstance(node, yaml.MappingNode):
+            continue
+        for key, value in node.value:
+            if key.tag != "tag:yaml.org,2002:merge":
+                continue
+            widths[node] = widths.get(node, len(node.value)) - 1
+            sources = value.value if isinstance(value, yaml.SequenceNode) else (value,)
+            work += len(sources)
+            if work > _MAX_PROFILE_MERGE_WORK:
+                raise ConfigurationError(refusal)
+            for source in sources:
+                if isinstance(source, yaml.MappingNode):
+                    users.setdefault(source, []).append(node)
+                    remaining[node] = remaining.get(node, 0) + 1
+    # Resolve source mappings before parents. Every destination pays its inherited entry
+    # count and the visits inherited from each source. Large totals stop at the first
+    # over-budget contribution, before allocating or enumerating the expanded entries.
+    visits.update(remaining)
+    ready = [node for node in users if node not in remaining]
+    while ready:
+        source = ready.pop()
+        width = widths.get(source, len(source.value))
+        inherited_visits = visits.get(source, 0)
+        for parent in users.get(source, ()):
+            work += width + inherited_visits
+            if work > _MAX_PROFILE_MERGE_WORK:
+                raise ConfigurationError(refusal)
+            widths[parent] += width
+            visits[parent] += inherited_visits
+            remaining[parent] -= 1
+            if not remaining[parent]:
+                del remaining[parent]
+                ready.append(parent)
+    if remaining:
+        # Cycles through merge edges have no finite transitive cost. A regular value
+        # alias (including a recursive value) adds no such edge.
+        raise ConfigurationError(refusal)
+
+
+def _load_profile_yaml(name: str, block: str) -> tuple[Any, Any]:
+    """Keep the original keys for policy checks: SafeLoader flattens its input in place."""
+    import yaml
+
+    from lionhub.orchestration.frontmatter import _load_frontmatter_yaml
+
+    try:
+        root = yaml.compose(block, Loader=yaml.SafeLoader)
+    except ValueError as exc:
+        # Scanner errors such as an out-of-range Unicode escape used to reach the
+        # same normalization in _load_frontmatter_yaml before this separate compose.
+        raise yaml.YAMLError(f"frontmatter contains an invalid YAML scalar: {exc}") from exc
+    _check_profile_merge_work(name, root)
+    return _load_frontmatter_yaml(block), root
+
+
 def _frontmatter_structure(root: Any) -> tuple[int, bool]:
     """The written collection depth and whether any mapping has an MCP key.
 
@@ -1546,21 +1641,10 @@ def _frontmatter_structure(root: Any) -> tuple[int, bool]:
 
     spans: list[tuple[int, int]] = []
     has_mcp_key = False
-    pending = [root]
-    seen: set[int] = set()
-    while pending:
-        node = pending.pop()
-        if id(node) in seen or not isinstance(node, yaml.CollectionNode):
-            continue
-        seen.add(id(node))
+    for node in _profile_collections(root):
         spans.append((node.start_mark.index, node.end_mark.index))
         if isinstance(node, yaml.MappingNode):
-            for key, value in node.value:
-                if _is_mcp_node_key(key):
-                    has_mcp_key = True
-                pending.extend((key, value))
-        else:
-            pending.extend(node.value)
+            has_mcp_key |= any(_is_mcp_node_key(key) for key, _ in node.value)
     # Enclosing spans come first: by start, and the longer of two that start together.
     spans.sort(key=lambda span: (span[0], -span[1]))
     deepest = 0
@@ -1744,13 +1828,13 @@ def _check_profile_mcp_frontmatter(name: str, text: str) -> tuple[dict, str, Any
 
     import yaml
 
-    from lionhub.orchestration.frontmatter import _FM_SPLIT, _load_frontmatter_yaml
+    from lionhub.orchestration.frontmatter import _FM_SPLIT
 
     malformed = _malformed_opener_span(text)
     parts = _FM_SPLIT.split(text.strip(), maxsplit=2)
     if malformed is not None or len(parts) < 3:
         block = text[3:] if malformed is None else malformed
-        reads, _ = _read_profile_settings(block)
+        reads, _ = _read_profile_settings(name, block)
         sensitive = (
             _profile_tokens_have_key(block, _MCP_KEY)
             if reads
@@ -1771,8 +1855,7 @@ def _check_profile_mcp_frontmatter(name: str, text: str) -> tuple[dict, str, Any
     try:
         # Check construction as well as syntax: an unsupported YAML tag can
         # otherwise make the ordinary frontmatter reader discard the block.
-        document = _load_frontmatter_yaml(block)
-        root = yaml.compose(block, Loader=yaml.SafeLoader)
+        document, root = _load_profile_yaml(name, block)
         depth, has_mcp_key = _frontmatter_structure(root)
         too_deep = depth > _MAX_FRONTMATTER_DEPTH
     except RecursionError:
@@ -1988,13 +2071,12 @@ def _profile_body_blocks(
         _warn_unclosed_fence_tool_settings(name, lines, unmatched, line_offset=line_offset)
 
 
-def _read_profile_settings(block: str) -> tuple[bool, Any]:
+def _read_profile_settings(name: str, block: str) -> tuple[bool, Any]:
     import yaml
 
-    from lionhub.orchestration.frontmatter import _load_frontmatter_yaml
-
     try:
-        return True, _load_frontmatter_yaml(block)
+        document, _ = _load_profile_yaml(name, block)
+        return True, document
     except (yaml.YAMLError, RecursionError):
         return False, None
 
@@ -2065,7 +2147,7 @@ def _warn_unclosed_fence_tool_settings(
     rules = [i for i in range(fence_start + 1, len(lines)) if lines[i].rstrip() == "---"]
     for opening, end in pairwise(rules):
         block = "\n".join(lines[opening + 1 : end])
-        reads, document = _read_profile_settings(block)
+        reads, document = _read_profile_settings(name, block)
         if reads and (
             location := _tool_setting_location(
                 block, document, _PROFILE_TOOL_FIELDS, require_list=True
@@ -2131,7 +2213,7 @@ def _check_readable_profile_settings(
                 f"{body_line_offset + opening_line + 1} sets deny_read outside the leading "
                 "frontmatter, where it would be ignored; move it to the top of the file"
             )
-        reads, document = _read_profile_settings(block)
+        reads, document = _read_profile_settings(name, block)
         if reads:
             _refuse_readable_tool_settings(
                 name,
@@ -2248,7 +2330,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             )
 
     def refuse_misplaced_settings(block: str, opening: int) -> None:
-        reads, document = _read_profile_settings(block)
+        reads, document = _read_profile_settings(name, block)
         refuse_misplaced_mcp(block, reads, document, opening + 1)
         unescaped = _with_unescaped_scalars(block)
         declared = (
@@ -2280,7 +2362,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             parts = _FM_SPLIT.split(text, maxsplit=2)
             # An unclosed block runs to the end, since where it was meant to end is not known.
             block = parts[1] if len(parts) == 3 else text[3:]
-        reads, document = _read_profile_settings(block)
+        reads, document = _read_profile_settings(name, block)
         # A block with no settings in it, empty or comments only, has none to lose.
         if reads and document is None:
             return {}
@@ -2310,7 +2392,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         closing = next((i for i in delimiters if lines[i].rstrip() == "---"), None)
         end = len(lines) if closing is None else closing
         block = "\n".join("" if i in fenced else lines[i] for i in range(1, end))
-        reads, document = _read_profile_settings(block)
+        reads, document = _read_profile_settings(name, block)
         refuse_misplaced_mcp(block, reads, document, 1)
         refuse_misplaced_tools(block, reads, document, 0)
         refuse_unread_deny_read(block, key_lines_only=True)
