@@ -37,10 +37,28 @@ def _validate_spec(spec: dict[str, Any] | None) -> None:
     """Validate a workflow spec's graph shape; raises ValueError on problems."""
     if spec is None:
         return
+    _validate_graph_shape(spec)
+    if spec["version"] == 2:
+        from ._workflow_bindings import _validate_declarations
+        from .workflow_compile import WorkflowCompileError
+
+        try:
+            _validate_declarations(spec)
+        except WorkflowCompileError as exc:
+            raise ValueError(f"node {exc.node_id}: {exc.message}") from exc
+        return
+    for field in ("inputs", "outputs"):
+        vals = spec.get(field, [])
+        if not isinstance(vals, list) or not all(isinstance(v, str) for v in vals):
+            raise ValueError(f"spec_json.{field} must be an array of strings")
+
+
+def _validate_graph_shape(spec: dict[str, Any]) -> None:
     if not isinstance(spec, dict):
         raise ValueError("spec_json must be an object")
-    if spec.get("version") != 1:
-        raise ValueError(f"spec_json.version must be 1, got {spec.get('version')!r}")
+    version = spec.get("version")
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError(f"spec_json.version must be 1 or 2, got {spec.get('version')!r}")
     if "base_dir" in spec:
         raise ValueError(
             "spec_json must not carry a top-level 'base_dir' field — base_dir "
@@ -99,11 +117,6 @@ def _validate_spec(spec: dict[str, Any] | None) -> None:
         condition = edge.get("condition")
         if condition is not None and (not isinstance(condition, str) or not condition.strip()):
             raise ValueError(f"edge {edge_id!r} condition must be a non-empty string")
-
-    for field in ("inputs", "outputs"):
-        vals = spec.get(field, [])
-        if not isinstance(vals, list) or not all(isinstance(v, str) for v in vals):
-            raise ValueError(f"spec_json.{field} must be an array of strings")
 
 
 def _validate_chat_config(node_id: str, config: Any) -> None:

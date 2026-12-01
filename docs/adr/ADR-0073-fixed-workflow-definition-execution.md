@@ -126,6 +126,12 @@ binding. The key must be the integer 1 or 2: a spec without it, or with any othe
   expression.
 - An output failure happens after the run, names the output and its node, and for a wrong type
   its declared type, and never carries the produced value.
+- An engine's `config.input_from` value is held, after encoding, to the length limit of an
+  assembled prompt. It and every declared output are held to 32 levels of nesting, because the
+  canonical encoder and the run route's response encoder recurse once per level. Neither is limited
+  in how many values it holds, and an output is not limited in length. An `input_from` value over
+  a limit fails the run naming both nodes before the engine starts; an output over it fails as an
+  output failure. Neither failure carries the value.
 - The compiled graph receives the rendered prompts. The persisted early graph keeps the templates
   and redacted binding metadata, never the values, and no revision holds a runtime value.
 - Playbook arguments come onto the same binder in steps. The playbook scan in
@@ -174,6 +180,10 @@ Acceptance, in the implementing changes' tests:
   in a small template fails the assembled-prompt limit;
 - only declared outputs are returned, and a required output of the wrong type fails naming the
   output, its node and its declared type, never the produced value;
+- an `input_from` value longer than the assembled-prompt limit once encoded, or nested deeper than
+  32 levels, fails the run naming both nodes and the engine never runs; an output nested deeper
+  than 32 levels fails naming the output and its node; an output of more than 4096 values or longer
+  than the prompt limit is returned;
 - no runtime value appears in a revision or in the early graph;
 - version 1 specs and existing playbooks behave as today, with playbook warnings.
 

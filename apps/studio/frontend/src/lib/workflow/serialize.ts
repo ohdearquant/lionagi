@@ -1,6 +1,13 @@
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import type { WorkflowSpec, WorkflowNode, WorkflowEdge, WorkflowNodeKind } from "@/lib/api";
+import type {
+  WorkflowSpec,
+  WorkflowNode,
+  WorkflowEdge,
+  WorkflowNodeKind,
+  WorkflowInput,
+  WorkflowOutput,
+} from "@/lib/api";
 
 const NODE_KINDS: readonly WorkflowNodeKind[] = ["input", "chat", "parse", "fanout", "engine"];
 
@@ -120,6 +127,25 @@ export function coerceSpec(data: unknown): ParseResult {
       ...(typeof e.condition === "string" && e.condition.trim() ? { condition: e.condition } : {}),
     });
   }
+
+  if (doc.version === 2) {
+    const inputs = asRecord(doc.inputs === undefined ? {} : doc.inputs);
+    const outputs = asRecord(doc.outputs === undefined ? {} : doc.outputs);
+    if (!inputs || !outputs) errors.push('Version 2 "inputs" and "outputs" must be mappings');
+    if (errors.length > 0) return { spec: null, errors };
+    // Keep the full authored declarations. The backend validates fields and bounds on save.
+    return {
+      spec: {
+        version: 2,
+        nodes,
+        edges,
+        inputs: inputs as Record<string, WorkflowInput>,
+        outputs: outputs as Record<string, WorkflowOutput>,
+      },
+      errors: [],
+    };
+  }
+  if (doc.version !== undefined && doc.version !== 1) errors.push("Unsupported workflow version");
 
   const strList = (v: unknown): string[] =>
     Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];

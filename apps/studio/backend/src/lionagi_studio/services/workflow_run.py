@@ -112,7 +112,9 @@ async def _teardown_run_persist(
         await db.close()
 
 
-async def _compile_revision(revision: ResolvedWorkflowRevision, *, base_dir: str | None):
+async def _compile_revision(
+    revision: ResolvedWorkflowRevision, *, base_dir: str | None, inputs: dict[str, Any] | None
+):
     from . import engine_defs
     from .workflow_compile import WorkflowCompileError, build_early_graph, compile_workflow_def
 
@@ -125,10 +127,10 @@ async def _compile_revision(revision: ResolvedWorkflowRevision, *, base_dir: str
             ref
         )
 
-    graph, _ = await compile_workflow_def(
-        spec, resolve_engine_def=resolve_engine, base_dir=base_dir
+    graph, node_ids = await compile_workflow_def(
+        spec, resolve_engine_def=resolve_engine, base_dir=base_dir, inputs=inputs
     )
-    return graph, build_early_graph(spec)
+    return graph, node_ids, build_early_graph(spec), spec
 
 
 async def run_workflow_def(
@@ -141,10 +143,15 @@ async def run_workflow_def(
     """Load, compile, and execute a WorkflowDef; return ``{run_id, status}``.
     Raises WorkflowNotFoundError (404) or WorkflowCompileError (422) on
     compile failure -- never a bare 500 for those two cases."""
+    from lionagi.protocols.generic.event import EventStatus
     from lionagi.session.session import Session
     from lionhub.state.db import StateDB, state_db_known_absent
 
-    from .workflow_compile import make_engine_operation
+    from .workflow_compile import (
+        WorkflowCompileError,
+        _WorkflowEngineFailure,
+        make_engine_operation,
+    )
 
     revision = None
     if not state_db_known_absent():
@@ -153,7 +160,12 @@ async def run_workflow_def(
     if revision is None:
         raise WorkflowNotFoundError(f"Workflow definition {def_id!r} not found")
 
-    graph, early_graph = await _compile_revision(revision, base_dir=base_dir)
+    from ._workflow_bindings import _select_outputs
+
+    graph, node_ids, early_graph, spec = await _compile_revision(
+        revision, base_dir=base_dir, inputs=inputs
+    )
+    typed = spec.get("version") == 2
 
     session = _session if _session is not None else Session()
 
@@ -175,11 +187,29 @@ async def run_workflow_def(
     # ctx must exist before the "engine" operation is registered: engine
     # sub-agent branches are born mid-run and need the same on_branch_created
     # seam as session.flow(), not the setup-time-only loop in _setup_run_persist.
+    binding_errors: list[WorkflowCompileError] = []
+
+    def predecessor_result(source: str) -> Any:
+        operation = graph.internal_nodes[node_ids[source]]
+        value = operation.response
+        if operation.execution.status != EventStatus.COMPLETED or isinstance(
+            value, _WorkflowEngineFailure
+        ):
+            return None
+        return value
+
     session.register_operation(
         "engine",
-        make_engine_operation(session, on_branch_created=lambda b: register_branch_hook(ctx, b)),
+        make_engine_operation(
+            session,
+            on_branch_created=lambda b: register_branch_hook(ctx, b),
+            on_binding_error=binding_errors.append,
+            predecessor_result=predecessor_result,
+            mark_total_failure=typed,
+        ),
     )
 
+    response = {"run_id": str(session.id)}
     status = "completed"
     exc: BaseException | None = None
     try:
@@ -191,16 +221,37 @@ async def run_workflow_def(
         async with flow_progress_signals(session, graph) as on_progress:
             result = await session.flow(
                 graph,
-                context=inputs or {},
+                context={} if typed else inputs or {},
                 on_progress=on_progress,
                 # Flow-created clone branches are born after _setup_run_persist
                 # already registered persistence for setup-time branches;
                 # without this a clone's transcript never persists.
                 on_branch_created=lambda b: register_branch_hook(ctx, b),
             )
-        op_results = result.get("operation_results", {}) if isinstance(result, dict) else {}
-        if any(isinstance(v, dict) and "error" in v for v in op_results.values()):
+        flow_result = result if isinstance(result, dict) else {}
+        op_results = flow_result.get("operation_results", {})
+        if typed:
+            failed = set(flow_result.get("failed_operations", ()))
+            failed.update(
+                op_id
+                for op_id, value in op_results.items()
+                if isinstance(value, _WorkflowEngineFailure)
+            )
+            if failed:
+                status = "failed"
+                op_results = {
+                    op_id: value for op_id, value in op_results.items() if op_id not in failed
+                }
+        elif any(isinstance(value, dict) and "error" in value for value in op_results.values()):
             status = "failed"
+        if binding_errors:
+            raise binding_errors[0]
+        if typed:
+            response["outputs"] = _select_outputs(spec.get("outputs", {}), node_ids, op_results)
+    except WorkflowCompileError as e:
+        status = "failed"
+        exc = e
+        response["error"] = e.to_dict()
     except asyncio.CancelledError:
         # CancelledError is a BaseException and bypasses `except Exception`
         # below; record the run as cancelled before re-propagating.
@@ -212,4 +263,4 @@ async def run_workflow_def(
     finally:
         await _teardown_run_persist(ctx, status=status, exception=exc)
 
-    return {"run_id": str(session.id), "status": status}
+    return {**response, "status": status}

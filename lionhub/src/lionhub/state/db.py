@@ -2963,10 +2963,25 @@ class StateDB:
         if (
             self._migration_allowed
             and int(SCHEMA_VERSION) >= _WORKFLOW_REVISION_SCHEMA_VERSION
-            and "spec_json" in (create_sql.get("workflow_defs") or "")
+            and "workflow_defs" in create_sql
+            and self._workflow_defs_unversioned(
+                row[0]
+                for row in await driver.execute_fetchall(
+                    "SELECT name FROM pragma_table_info('workflow_defs')"
+                )
+            )
         ):
             labels.append("workflow_defs")
         return tuple(labels)
+
+    @staticmethod
+    def _workflow_defs_unversioned(column_names) -> bool:
+        """Whether workflow_defs still stores its graph inline, before immutable revisions.
+
+        The backup decision and the migration both ask this, so a table is backed up
+        exactly when the revision migration will rebuild it.
+        """
+        return "spec_json" in set(column_names)
 
     @staticmethod
     async def _engine_def_identity_rebuild_plan(
@@ -3081,8 +3096,8 @@ class StateDB:
 
         def legacy(inspector_conn):
             inspector = inspect(inspector_conn)
-            return inspector.has_table("workflow_defs") and any(
-                col["name"] == "spec_json" for col in inspector.get_columns("workflow_defs")
+            return inspector.has_table("workflow_defs") and self._workflow_defs_unversioned(
+                col["name"] for col in inspector.get_columns("workflow_defs")
             )
 
         if not await conn.run_sync(legacy):

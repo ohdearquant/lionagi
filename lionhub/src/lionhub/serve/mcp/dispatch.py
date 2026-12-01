@@ -72,6 +72,7 @@ _STARTED_MONOTONIC = time.time()
 _PRELOAD_MODULES = (
     "lionhub.tools.command_env",
     "lionhub.tools.command_env_metadata",
+    "lionhub.orchestration.flow._templates",
     "lionhub.orchestration.flow.spec",
     "lionagi._paths",
     "lionagi._provider_errors",

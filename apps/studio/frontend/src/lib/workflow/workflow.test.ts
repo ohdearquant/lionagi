@@ -10,7 +10,7 @@ function edge(id: string, from: string, to: string, label?: string): WorkflowEdg
   return { id, from, to, label };
 }
 
-function makeSpec(overrides: Partial<WorkflowSpec> = {}): WorkflowSpec {
+function makeSpec(overrides: Partial<Extract<WorkflowSpec, { version: 1 }>> = {}): WorkflowSpec {
   return {
     version: 1,
     nodes: [
@@ -100,6 +100,25 @@ describe("validateSpec — rule: no-input", () => {
   it("passes when there is an input node", () => {
     const errors = validateSpec(makeSpec());
     expect(errors.find((e) => e.rule === "no-input")).toBeUndefined();
+  });
+
+  it("allows a typed workflow to bind declarations directly to a chat", () => {
+    const typed: WorkflowSpec = {
+      version: 2,
+      inputs: { topic: { type: "string", required: true } },
+      outputs: {},
+      nodes: [
+        {
+          id: "review",
+          label: "Review",
+          kind: "chat",
+          pos: { x: 0, y: 0 },
+          config: { prompt: "Review {topic}" },
+        },
+      ],
+      edges: [],
+    };
+    expect(validateSpec(typed)).toEqual([]);
   });
 
   it("fails when no input nodes", () => {
