@@ -3,11 +3,12 @@
 import pytest
 from pydantic import ValidationError
 
+from lionhub.providers.anthropic.claude_code import ClaudeCodeRequest
 from lionhub.providers.google.gemini_code import GeminiCodeRequest
 from lionhub.providers.openai.codex import CodexCodeRequest
 from lionhub.providers.pi.cli import PiCodeRequest
 
-MODELS = [GeminiCodeRequest, PiCodeRequest, CodexCodeRequest]
+MODELS = [ClaudeCodeRequest, GeminiCodeRequest, PiCodeRequest, CodexCodeRequest]
 
 
 @pytest.mark.parametrize("model", MODELS, ids=lambda model: model.__name__)
