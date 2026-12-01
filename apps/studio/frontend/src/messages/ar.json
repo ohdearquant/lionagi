@@ -916,6 +916,8 @@
     "tabAria": "تبويب {label}، {position} من {total}"
   },
   "workflow": {
+    "pinnedRevision": "سير العمل {name} · المراجعة {version}",
+    "unpinnedRevision": "سير العمل {name} · المراجعة غير مثبتة",
     "editorTitle": "محرّر سير العمل",
     "save": "حفظ",
     "saving": "جارٍ الحفظ…",

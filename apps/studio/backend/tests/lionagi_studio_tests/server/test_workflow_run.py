@@ -630,3 +630,78 @@ async def test_run_route_returns_404_for_missing_def(patched_env):
     with pytest.raises(HTTPException) as exc_info:
         await run_workflow_def_route("nonexistent", RunWorkflowDefRequest(inputs=None))
     assert exc_info.value.status_code == 404
+
+
+async def test_admitted_revision_runs_after_concurrent_edit_and_delete(patched_env, monkeypatch):
+    from lionagi.session.session import Session
+    from lionagi_studio.services import workflow_run
+    from lionhub.serve.daemon.services.sessions import get_session
+
+    svc, _ = patched_env
+    draft = await svc.create_workflow_def({"name": "original"})
+    def_id = draft["id"]
+    spec = _spec()
+    spec["nodes"] = spec["nodes"][:2]
+    spec["edges"] = spec["edges"][:1]
+    assert await svc.update_workflow_def(def_id, {"spec_json": spec})
+    pinned = await svc.get_workflow_def(def_id)
+    compile_revision = workflow_run._compile_revision
+
+    async def edit_before_compile(revision, **kwargs):
+        assert revision.revision == 2
+        # Mutating a decoded graph must never alter the admitted record.
+        revision.spec["nodes"].clear()
+        assert await svc.update_workflow_def(
+            def_id, {"name": "edited", "spec_json": {"version": 1}}
+        )
+        assert (await svc.get_workflow_def(def_id))["revision"] == 3
+        assert await svc.delete_workflow_def(def_id)
+        return await compile_revision(revision, **kwargs)
+
+    monkeypatch.setattr(workflow_run, "_compile_revision", edit_before_compile)
+    session = Session(default_branch=_mock_chat_branch())
+    result = await workflow_run.run_workflow_def(
+        def_id, {"topic": "private-runtime-value"}, _session=session
+    )
+    assert result["status"] == "completed"
+    detail = await get_session(result["run_id"])
+    assert {node["id"] for node in detail["graph"]["nodes"]} == {"in", "chat1"}
+    assert detail["workflow_provenance"] == "pinned"
+    assert detail["workflow_def_id"] == def_id
+    assert detail["workflow_def_name"] == "original"
+    assert detail["workflow_revision"] == 2
+    assert detail["workflow_revision_id"] == pinned["revision_id"]
+    assert detail["workflow_content_hash"] == pinned["content_hash"]
+    historical = await svc.get_workflow_def_route(
+        detail["workflow_def_id"], revision=detail["workflow_revision"]
+    )
+    assert historical["id"] == detail["workflow_revision_id"]
+    assert historical["spec_json"] == spec
+    assert "private-runtime-value" not in repr(historical)
+    assert "private-runtime-value" not in repr(detail["graph"])
+
+
+async def test_legacy_run_reports_unpinned_without_resolving_head(patched_env):
+    from lionhub.serve.daemon.services.sessions import get_session
+    from lionhub.state.db import StateDB
+
+    svc, _ = patched_env
+    workflow = await svc.create_workflow_def({"name": "existing"})
+    async with StateDB() as db:
+        await db.create_progression("legacy-prog")
+        await db.create_session(
+            {
+                "id": "legacy-session",
+                "progression_id": "legacy-prog",
+                "created_at": 1,
+                "node_metadata": {
+                    "workflow_def_id": workflow["id"],
+                    "workflow_def_name": "old-name",
+                },
+            }
+        )
+    detail = await get_session("legacy-session")
+    assert detail["workflow_provenance"] == "unpinned"
+    assert detail["workflow_revision_id"] is None
+    assert detail["workflow_def_name"] == "old-name"
+    assert "workflow_content_hash" not in detail

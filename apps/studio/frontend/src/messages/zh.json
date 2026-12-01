@@ -1063,6 +1063,8 @@
     "tabAria": "{label} 标签页,第 {position} 个,共 {total} 个"
   },
   "workflow": {
+    "pinnedRevision": "工作流 {name} · 修订版 {version}",
+    "unpinnedRevision": "工作流 {name} · 未固定修订版",
     "editorTitle": "工作流编辑器",
     "save": "保存",
     "saving": "保存中…",
