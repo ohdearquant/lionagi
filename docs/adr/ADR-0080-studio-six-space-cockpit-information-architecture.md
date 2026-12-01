@@ -1,10 +1,70 @@
 # ADR-0080: Studio six-space cockpit information architecture
 
-- **Status**: Accepted
+- **Status**: Accepted; Amendment 1 (2026-12-01) Accepted
 - **Kind**: Retrospective
 - **Area**: studio
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0015, v0-0031, v0-0032, v0-0093
+
+## Amendment 1 (2026-12-01) — engine blueprints, presets and preset history
+
+**Status: Accepted (2026-12-01).** Origin: #3115. This amendment decides how the engine kind
+in Library (D3) is split, what history a preset shows, and where that history is recorded. D1
+to D6 are otherwise unchanged.
+
+### E1 — a blueprint and a preset are different objects
+
+- A blueprint is a registered engine kind as the code defines it: its input, the options a
+  preset may set with their bounds, and its reviewed topology. The topology and its SHA-256
+  version come from one packaged resource,
+  `apps/studio/backend/src/lionagi_studio/engine_topologies.json`, which the backend serves
+  (`apps/studio/backend/src/lionagi_studio/services/engine_defs.py::engine_catalog_blueprints`)
+  and the frontend build embeds. Studio cannot change a blueprint; a change to one is a code
+  change.
+- A preset is a saved, editable launch form: a row in the engine definition store (ADR-0073,
+  "Engine definitions are a separate store") that names a blueprint by its kind and holds the
+  model, budgets and option values for a launch. A preset holds no topology of its own.
+- D3 reads "browse and inspect" for Library. For the engine kind, Library also creates, edits
+  and deletes presets: a preset is a form with no canvas, and D3 keeps canvas authoring in
+  Designer. Both objects stay under the one engine kind, so no space is added.
+
+What would falsify E1: a preset that stores or overrides a topology, or a Studio path that
+changes a blueprint's options or topology without a code change.
+
+### E2 — a preset shows its five newest sessions
+
+The preset detail reads the five newest sessions launched from that preset, ordered by
+`created_at` and then `id`, both descending, in one bounded index seek
+(`lionhub/src/lionhub/state/db.py::_recent_engine_preset_sessions`). A store whose recorded
+schema version is below 10 never recorded the association, so the read returns an empty list
+rather than a guess. Sessions created before a store reached version 10 are not backfilled and
+have no preset history entry.
+
+What would falsify E2: a preset detail that lists a session its preset did not launch, lists
+more than five, or shows any history from a store recorded below version 10.
+
+### E3 — the association is a column on sessions
+
+`sessions.engine_preset_id` is a nullable text column with the partial index
+`idx_sessions_engine_preset_recent` on (`engine_preset_id`, `created_at` DESC, `id` DESC) where
+the column is not null (`lionhub/src/lionhub/state/schema.sql`). It is written once, in the
+transaction that creates the session, and only for an engine session whose invocation is a
+Studio engine launch (`launch:engine` from `studio_launch`). The value is the preset id that
+launch resolved before it spawned
+(`lionhub/src/lionhub/state/db.py::StateDB._create_session_in_tx`). Child sessions and every
+other launch leave it null. Because the value is the immutable id, renaming a preset keeps its
+history.
+
+A join through launch invocations was not chosen. The preset id is inside the invocation's
+`node_metadata` JSON, so reading the five newest through it needs either a scan of engine
+invocations or an expression index on a JSON path. A plain column takes one index that both
+backends declare from the same schema definition
+(`lionhub/src/lionhub/state/schema_meta.py`). The cost is one column on `sessions` and the
+schema version step from 9 to 10, applied to an existing store with `li state migrate`.
+
+What would falsify E3: a query plan for the E2 read that does not use the index, a session
+whose `engine_preset_id` changes after it is created, or a session other than a Studio engine
+launch's engine session with the column set.
 
 ## Context
 

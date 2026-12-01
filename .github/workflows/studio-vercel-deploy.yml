@@ -42,7 +42,8 @@ jobs:
           if [ -z "$previous" ]; then
             echo "No previous release tag — deploying Lion Studio (first release-time deploy)."
             echo "deploy=true" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet "$previous" "$current" -- apps/studio/frontend; then
+          elif git diff --quiet "$previous" "$current" -- apps/studio/frontend \
+              apps/studio/backend/src/lionagi_studio/engine_topologies.json; then
             echo "Lion Studio unchanged between $previous and $current — nothing to deploy."
             echo "deploy=false" >> "$GITHUB_OUTPUT"
           else
