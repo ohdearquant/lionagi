@@ -13,6 +13,7 @@ the reason it exists. The record the probe writes is read back by the same looku
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import os
@@ -1079,7 +1080,12 @@ def test_a_file_under_a_denied_linked_directory_is_opened_through_the_link(tmp_p
     fake = FakeCodex()
     arm = probe_module.probe("codex", runner=fake, scratch=tmp_path / "scratch")["deny_canary"]
     assert [w[4] for w in _commands_of(fake, "/bin/sh")].count(str(inside)) == 1
-    assert {"path": str(inside), "kind": "file", "outcome": "refused"} in arm["locations"]
+    # The record names the file by its link and a digest of its path under the link.
+    digest = "sha256:" + hashlib.sha256(b"project/session.jsonl").hexdigest()
+    row = {"path": str(link), "kind": "file under link", "file": digest}
+    assert {**row, "outcome": "refused"} in arm["locations"]
+    assert "session.jsonl" not in json.dumps(arm)
+    assert arm["links_without_a_file"] == []
     assert arm["passed"], arm["evidence"]
     assert 1 <= arm["opened"] <= arm["of"]
 
@@ -1088,7 +1094,27 @@ def test_a_file_under_a_denied_linked_directory_is_opened_through_the_link(tmp_p
     leaky = FakeCodex(("real_path_not_denied",))
     arm = probe_module.probe("codex", runner=leaky, scratch=tmp_path / "leaky")["deny_canary"]
     assert not arm["passed"]
-    assert {"path": str(inside), "kind": "file", "outcome": "rc=0"} in arm["locations"]
+    assert {**row, "outcome": "rc=0"} in arm["locations"]
+    assert f"a file under {link}" in arm["evidence"]
+    assert "session.jsonl" not in json.dumps(arm)
+
+
+def test_a_denied_linked_directory_with_no_file_under_it_is_named_in_the_record(
+    tmp_path, monkeypatch
+):
+    vault = tmp_path / "vault"
+    (vault / "empty").mkdir(parents=True)
+    link = tmp_path / "linked"
+    link.symlink_to(vault, target_is_directory=True)
+    _deny_only(monkeypatch, link)
+    fake = FakeCodex()
+    arm = probe_module.probe("codex", runner=fake, scratch=tmp_path / "scratch")["deny_canary"]
+    # Nothing under the link is opened; the listing is the whole test there, and it says so.
+    assert not [w for w in _commands_of(fake, "/bin/sh") if str(link) in w[4]]
+    assert arm["links_without_a_file"] == [str(link)]
+    assert {"path": str(link), "kind": "dir", "outcome": "refused"} in arm["locations"]
+    assert f"listed only: {link}" in arm["evidence"]
+    assert arm["passed"], arm["evidence"]
 
 
 def test_the_file_search_under_a_linked_directory_takes_a_file_and_stops_at_its_bound(

@@ -27,6 +27,7 @@ passed or not, and is keyed by the binary's resolved path and version.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -827,12 +828,20 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
     absent = [p for p in located if not os.path.exists(p)]
     present = [p for p in located if p not in absent]
     # A denied directory reached through a link also has one file under it opened through the
-    # link, so what is tried there is a read of its contents and not only its listing.
+    # link, so what is tried there is a read of its contents and not only its listing. The
+    # record names that file by its link and a digest of its path under the link, never by its
+    # name. A link under which the walk found no file is named, since its arm rests on the
+    # listing alone.
+    under_link: dict[str, str] = {}
+    links_without_a_file: list[str] = []
     for p in list(present):
         if os.path.islink(p) and os.path.isdir(p):
             found = _a_file_under(p)
-            if found is not None and found not in present:
+            if found is None:
+                links_without_a_file.append(p)
+            elif found not in present:
                 present.append(found)
+                under_link[found] = p
     real: list[tuple[str, str, str]] = []
     untested: list[str] = []
     for p in present:
@@ -984,11 +993,27 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
     # Each denied location tried, with what its step showed, so a failing arm names the
     # locations that were not refused. No location tried is no evidence: the arm fails closed
     # rather than pass on an empty list.
-    locations = [
-        {"path": p, "kind": kind, "outcome": _location_outcome(heavy.get(f"real_{i}"))}
-        for i, (kind, p, _) in enumerate(real)
+    locations = []
+    for i, (kind, p, _) in enumerate(real):
+        outcome = _location_outcome(heavy.get(f"real_{i}"))
+        link = under_link.get(p)
+        if link is None:
+            locations.append({"path": p, "kind": kind, "outcome": outcome})
+            continue
+        relative = os.path.relpath(p, link).encode("utf-8", "surrogateescape")
+        locations.append(
+            {
+                "path": link,
+                "kind": "file under link",
+                "file": "sha256:" + hashlib.sha256(relative).hexdigest(),
+                "outcome": outcome,
+            }
+        )
+    not_refused = [
+        f"a file under {row['path']}" if row["kind"] == "file under link" else row["path"]
+        for row in locations
+        if row["outcome"] != "refused"
     ]
-    not_refused = [row["path"] for row in locations if row["outcome"] != "refused"]
     real_refused = bool(real) and not not_refused
     control_open_ok = _ok(heavy["open_control"])
     control_list_ok = _ok(heavy["list_control"])
@@ -1021,7 +1046,9 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
                     f"listed), all refused: {real_refused}; not refused: "
                     f"{', '.join(not_refused) or 'none'}; {len(untested)} untested, because "
                     "this process cannot open them outside the sandbox either or they are "
-                    f"neither a file nor a directory; {len(absent)} absent from this host"
+                    f"neither a file nor a directory; {len(absent)} absent from this host; "
+                    "linked directories with no file found under them, listed only: "
+                    f"{', '.join(links_without_a_file) or 'none'}"
                 ),
             ),
             # The count a launch reads: denied locations the child was asked to open or list
@@ -1032,6 +1059,7 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
             "locations": locations,
             "untested": untested,
             "absent": absent,
+            "links_without_a_file": links_without_a_file,
         },
         "unix_socket_refused_network_on": {
             **_arm(unix_on_ok, heavy["unix_denied"], heavy["unix_control"], note=unix_on_note),
