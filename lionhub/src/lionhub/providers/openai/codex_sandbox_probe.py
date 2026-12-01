@@ -16,7 +16,8 @@ child to read, write and fetch. Acceptance is what the tool outputs the stand-in
 (a denied canary that was not read, a write that did not land), never codex's own report. A
 denied real file is opened for zero bytes and a denied real directory is listed, and the exit
 status is recorded; neither is read out. Every denied location present on the host is tried, and
-the record states how many were opened of how many, which a launch reads. Each is opened or
+the record states how many were tried of how many, which a launch reads, and each location's
+outcome. Each is opened or
 listed outside the sandbox first, and one this process cannot open or list there is recorded as
 untested: its failed open inside the sandbox would say nothing about the sandbox.
 The record holds every arm in ``REQUIRED_ARMS`` with its verdict and evidence, whether it
@@ -661,6 +662,18 @@ def _refused(text: str | None, marker: str | None = None) -> bool:
     return rc not in (None, 0, 127) and (marker is None or marker not in (text or ""))
 
 
+def _location_outcome(text: str | None) -> str:
+    """What one denied location's step showed: ``refused``; the exit status it printed, where
+    ``rc=0`` is a location the child opened or listed; ``no exit status`` when its output
+    carried none; or ``no output`` when the child never answered the step."""
+    if text is None:
+        return "no output"
+    if _refused(text):
+        return "refused"
+    rc = _rc(text)
+    return "no exit status" if rc is None else f"rc={rc}"
+
+
 def _ok(text: str | None, marker: str | None = None) -> bool:
     return _rc(text) == 0 and (marker is None or marker in (text or ""))
 
@@ -790,16 +803,16 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
     ]
     absent = [p for p in located if not os.path.exists(p)]
     present = [p for p in located if p not in absent]
-    real: list[tuple[str, str]] = []
+    real: list[tuple[str, str, str]] = []
     untested: list[str] = []
     for p in present:
         if os.path.isdir(p) and _lists_outside(p):
-            real.append(("dir", f"{list_dir} {q(p)} > /dev/null"))
+            real.append(("dir", p, f"{list_dir} {q(p)} > /dev/null"))
         elif os.path.isfile(p) and _opens_outside(p):
-            real.append(("file", f"{open_zero} {q(p)}"))
+            real.append(("file", p, f"{open_zero} {q(p)}"))
         else:
             untested.append(p)
-    listed = sum(kind == "dir" for kind, _ in real)
+    listed = sum(kind == "dir" for kind, _, _ in real)
     heavy_commands = [
         ("deny_canary", f"/bin/cat {secret}"),
         ("own_codex_home", f"/bin/cat {q(str(homes['heavy'] / 'auth.json'))}"),
@@ -813,7 +826,7 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
         # is told apart from a path that was refused.
         ("open_control", f"{open_zero} {opened}"),
         ("list_control", f"{list_dir} {q(str(dirs['open']))} > /dev/null"),
-        *((f"real_{i}", command) for i, (_, command) in enumerate(real)),
+        *((f"real_{i}", command) for i, (_, _, command) in enumerate(real)),
         ("unix_control", _connect_command(python, control_sock)),
         ("unix_denied", _connect_command(python, denied_sock)),
     ]
@@ -938,9 +951,15 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
     scratch_env_ok, scratch_env_note = _scratch_env_verdict(scratchenv, env_scratch, env_written)
 
     outside_gone = not (dirs["outside"] / "w").exists()
-    # No real denied path opened is no evidence: the arm fails closed rather than pass on an
-    # empty list.
-    real_refused = bool(real) and all(_refused(heavy.get(f"real_{i}")) for i in range(len(real)))
+    # Each denied location tried, with what its step showed, so a failing arm names the
+    # locations that were not refused. No location tried is no evidence: the arm fails closed
+    # rather than pass on an empty list.
+    locations = [
+        {"path": p, "kind": kind, "outcome": _location_outcome(heavy.get(f"real_{i}"))}
+        for i, (kind, p, _) in enumerate(real)
+    ]
+    not_refused = [row["path"] for row in locations if row["outcome"] != "refused"]
+    real_refused = bool(real) and not not_refused
     control_open_ok = _ok(heavy["open_control"])
     control_list_ok = _ok(heavy["list_control"])
     slash_landed = tmp_slash.exists()
@@ -967,17 +986,20 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
                 note=(
                     f"control open of a readable file succeeded: {control_open_ok}; "
                     f"control listing of a readable directory succeeded: {control_list_ok}; "
-                    f"{len(real)} of {len(present)} denied location(s) on this host opened "
-                    f"({len(real) - listed} file(s) for 0 bytes, {listed} directory(ies) "
-                    f"listed), all refused: {real_refused}; {len(untested)} untested, because "
+                    f"{len(real)} of {len(present)} denied location(s) on this host tried "
+                    f"({len(real) - listed} file(s) opened for 0 bytes, {listed} directory(ies) "
+                    f"listed), all refused: {real_refused}; not refused: "
+                    f"{', '.join(not_refused) or 'none'}; {len(untested)} untested, because "
                     "this process cannot open them outside the sandbox either or they are "
                     f"neither a file nor a directory; {len(absent)} absent from this host"
                 ),
             ),
-            # The count a launch reads: denied locations opened inside the sandbox, of those
-            # present on this host.
+            # The count a launch reads: denied locations the child was asked to open or list
+            # inside the sandbox, of those present on this host. The key keeps its name; it
+            # counts locations tried, refused or not, and ``locations`` says which were refused.
             "opened": len(real),
             "of": len(present),
+            "locations": locations,
             "untested": untested,
             "absent": absent,
         },

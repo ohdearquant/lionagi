@@ -890,7 +890,8 @@ def test_the_deny_arm_fails_when_no_real_denied_path_was_opened(tmp_path, sandbo
     arm = arms["deny_canary"]
     assert not arm["passed"]
     assert arm["opened"] == 0
-    assert f"0 of {arm['of']} denied location(s) on this host opened" in arm["evidence"]
+    assert f"0 of {arm['of']} denied location(s) on this host tried" in arm["evidence"]
+    assert arm["locations"] == []
 
 
 _NEEDS_A_USER_WHO_CANNOT_OPEN_MODE_000 = pytest.mark.skipif(
@@ -1078,8 +1079,7 @@ def test_the_deny_arm_states_how_many_denied_locations_it_opened_of_how_many(tmp
     assert any(_same_file(p, missing) for p in arm["absent"])
     assert not any(_same_file(p, missing) for p in arm["untested"])
     assert (
-        f"{arm['opened']} of {arm['of']} denied location(s) on this host opened"
-        in (arm["evidence"])
+        f"{arm['opened']} of {arm['of']} denied location(s) on this host tried" in (arm["evidence"])
     )
 
 
@@ -1157,7 +1157,7 @@ def test_a_refusal_because_nothing_denied_was_opened_names_what_to_add(tmp_path,
         require_passing_probe_record(str(binary))
     text = str(refused.value)
     assert "did not pass: deny_canary" in text
-    assert "opened none of the 2 denied location(s) present on this host" in text
+    assert "tried none of the 2 denied location(s) present on this host" in text
     assert "`child_sandbox.deny_read` in ~/.lionagi/settings.yaml" in text
 
 
@@ -1168,6 +1168,71 @@ def test_a_refusal_of_a_deny_arm_with_no_count_says_so(tmp_path, record_dir):
     probe_module.write_record(str(binary), arms)
     with pytest.raises(CLIInputRefusedError, match="states no count of the denied locations"):
         require_passing_probe_record(str(binary))
+
+
+def test_the_deny_arm_names_each_location_tried_and_what_it_showed(tmp_path, monkeypatch):
+    planted = tmp_path / "planted" / "credentials"
+    planted.parent.mkdir()
+    planted.write_text("not a real credential\n")
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    _deny_only(monkeypatch, planted, vault)
+    arms = probe_module.probe("codex", runner=FakeCodex(), scratch=tmp_path / "enforced")
+    arm = arms["deny_canary"]
+    assert arm["passed"]
+    rows = arm["locations"]
+    assert len(rows) == arm["opened"]
+    assert any(_same_file(r["path"], planted) and r["kind"] == "file" for r in rows)
+    assert any(_same_file(r["path"], vault) and r["kind"] == "dir" for r in rows)
+    assert all(r["outcome"] == "refused" for r in rows)
+    assert "not refused: none" in arm["evidence"]
+
+    # A sandbox that denies nothing outside the probe's own directory: every location tried
+    # is named with the exit status its step printed, and the arm fails.
+    leaky = FakeCodex(("real_path_not_denied",))
+    arm = probe_module.probe("codex", runner=leaky, scratch=tmp_path / "leaky")["deny_canary"]
+    assert not arm["passed"]
+    assert arm["locations"]
+    assert all(r["outcome"] == "rc=0" for r in arm["locations"])
+    for row in arm["locations"]:
+        assert row["path"] in arm["evidence"]
+
+
+@pytest.mark.parametrize(
+    ("text", "outcome"),
+    [
+        ("/bin/sh: /h/.netrc: Operation not permitted\nrc=1", "refused"),
+        ("rc=0", "rc=0"),
+        ("/bin/sh: ls: not found\nrc=127", "rc=127"),
+        ("an answer with no exit status", "no exit status"),
+        (None, "no output"),
+    ],
+)
+def test_a_location_s_outcome_is_the_exit_status_its_step_printed(text, outcome):
+    assert probe_module._location_outcome(text) == outcome
+
+
+def test_a_refusal_names_the_denied_locations_the_sandbox_did_not_refuse(tmp_path, record_dir):
+    binary = _fake_binary(tmp_path / "bin")
+    arms = _passing_arms()
+    arms["deny_canary"] = {
+        "passed": False,
+        "evidence": "e",
+        "opened": 3,
+        "of": 3,
+        "locations": [
+            {"path": "/h/.ssh", "kind": "dir", "outcome": "rc=0"},
+            {"path": "/h/.netrc", "kind": "file", "outcome": "refused"},
+            {"path": "/h/.npmrc", "kind": "file", "outcome": "no output"},
+        ],
+    }
+    probe_module.write_record(str(binary), arms)
+    with pytest.raises(CLIInputRefusedError) as refused:
+        require_passing_probe_record(str(binary))
+    text = str(refused.value)
+    assert "tried 3 of the 3 denied location(s) on this host" in text
+    assert "the sandbox did not refuse 2: /h/.ssh (rc=0), /h/.npmrc (no output)" in text
+    assert "/h/.netrc" not in text
 
 
 @_NEEDS_A_USER_WHO_CANNOT_OPEN_MODE_000
