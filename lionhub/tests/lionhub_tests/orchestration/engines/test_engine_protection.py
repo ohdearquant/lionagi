@@ -10,11 +10,17 @@ import asyncio
 import pytest
 
 from lionagi import Branch
-from lionagi._errors import ConfigurationError, ContainmentRefusedError
+from lionagi._errors import (
+    CLIInputRefusedError,
+    ConfigurationError,
+    ContainmentRefusedError,
+    InputTokenCapError,
+)
+from lionagi._provider_errors import NestedAgentRefusedError
 from lionagi.ln.concurrency._compat import ExceptionGroup
 from lionagi.session.signal import StructuredOutput
-from lionhub._judge_refusals import _JUDGE_REFUSALS
 from lionhub.agent.casts.emission import build_emission_operable
+from lionhub.agent.factory import _AgentSettingError
 from lionhub.orchestration.engines.engine import Engine, EngineBudgetError, JudgeVerdict
 from lionhub.orchestration.engines.hypothesis import (
     ApplicationMapped,
@@ -203,7 +209,16 @@ async def test_judge_notice_failure_does_not_reverse_a_deny(typed, contained, er
 
 
 @pytest.mark.parametrize("typed", [True, False], ids=["typed-deny", "text-deny"])
-@pytest.mark.parametrize("error_type", [ContainmentRefusedError, *_JUDGE_REFUSALS])
+@pytest.mark.parametrize(
+    "error_type",
+    [
+        ContainmentRefusedError,
+        CLIInputRefusedError,
+        InputTokenCapError,
+        NestedAgentRefusedError,
+        _AgentSettingError,
+    ],
+)
 @pytest.mark.parametrize("subclass", [False, True], ids=["registered", "subclass"])
 @pytest.mark.parametrize("wrapping", ["direct", "cause", "context", "hidden", "group"])
 async def test_judge_notice_propagates_strong_refusals(typed, error_type, subclass, wrapping):

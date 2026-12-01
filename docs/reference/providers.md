@@ -94,6 +94,7 @@ model = li.iModel(provider="lattice", model="qwen3.5-0.8b")
 CLI endpoints spawn subprocess tools instead of calling REST APIs.
 Pass `provider=` to select one; `is_cli` is set `True` automatically.
 Use with `Branch.run()` or `Branch.operate()`.
+See the [request refusal registry](engines.md#request-refusals) for CLI argument preparation errors.
 
 | Provider | `provider=` string | Aliases | CLI tool | Auth |
 |----------|--------------------|---------|----------|------|
