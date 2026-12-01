@@ -15,6 +15,7 @@ from sqlalchemy.engine import make_url
 
 from lionhub.state.db import StateDB
 from lionhub.state.schema_meta import metadata
+from lionhub.state.schema_migrations import BIGINT_COLUMNS
 
 from .conftest import _manage_runner_database
 
@@ -44,6 +45,21 @@ def test_token_columns_are_bigint_on_postgresql_and_integer_on_sqlite():
     for key in _NARROW_COLUMNS:
         assert pg[key] == "INTEGER", key
         assert lite[key] == "INTEGER", key
+
+
+def test_every_column_wider_on_postgresql_is_widened_on_an_existing_store():
+    """The open widens only the columns named in BIGINT_COLUMNS, so a column declared
+    BIGINT on PostgreSQL but left out would stay 32-bit on a store that predates it."""
+    pg, lite = postgresql.dialect(), sqlite.dialect()
+    declared = {
+        (table.name, column.name)
+        for table in metadata.sorted_tables
+        for column in table.columns
+        if column.type.compile(dialect=pg) == "BIGINT"
+        and column.type.compile(dialect=lite) == "INTEGER"
+    }
+    widened = {(table, column) for table, columns in BIGINT_COLUMNS.items() for column in columns}
+    assert declared == widened
 
 
 async def _postgres_column_types(db: StateDB) -> dict[tuple[str, str], str]:

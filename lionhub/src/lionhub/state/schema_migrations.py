@@ -493,11 +493,18 @@ END $$;
 """  # noqa: S608
 
 
+# Columns declared INTEGER on SQLite and BIGINT on PostgreSQL, by table. Every such
+# column in schema_meta must be listed here, or a store created before it was widened
+# keeps a 32-bit column on PostgreSQL.
+BIGINT_COLUMNS: dict[str, tuple[str, ...]] = {
+    "sessions": ("input_tokens", "output_tokens"),
+    "schedules": ("budget_tokens",),
+}
+
 # Statements that widen an existing table's column types to the declared schema.
 # SQLite is absent on purpose: its INTEGER already holds 64-bit values.
 MIGRATION_COLUMN_TYPES: dict[str, tuple[str, ...]] = {
-    "postgresql": (
-        _widen_to_bigint("sessions", ("input_tokens", "output_tokens")),
-        _widen_to_bigint("schedules", ("budget_tokens",)),
+    "postgresql": tuple(
+        _widen_to_bigint(table, columns) for table, columns in BIGINT_COLUMNS.items()
     ),
 }
