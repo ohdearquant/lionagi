@@ -102,13 +102,17 @@ service `schedules.py`.
 ## Library
 
 **Library** groups reusable definitions. Browse all visible kinds together or
-choose a kind tab, search by name, and select an item for its detail.
+choose a kind tab, search by name, and select an item for its detail. The
+[Studio information architecture decision](../adr/ADR-0080-studio-six-space-cockpit-information-architecture.md)
+describes the navigation and its implementation boundaries.
 
-The kind tabs read **Agent**, **Playbook**, **Skill**, **Plugin**,
+The kind tabs read **Agent**, **Workflow**, **Playbook**, **Skill**, **Plugin**,
 **Engine**, **MCP Server**, and **Hooks**.
 
 - **Agent**: named profiles. Inspect their configuration and use the creation
   and editing controls for profiles that are not protected.
+- **Workflow**: saved graph definitions. Select a workflow to inspect its graph,
+  check its inputs, and launch the checked revision. Open the resulting session in Fleet.
 - **Playbook**: bundled templates and your installed playbooks. Inspect their
   agent, inputs, and prompt; clone a bundled template to customize it, or use
   **Run** to launch it. Bundled templates remain read-only.
@@ -129,13 +133,6 @@ The detail lists up to five recent sessions by creation time. The launch records
 resolved preset ID and its canonical engine session retains that ID. Historical sessions
 without this association have no preset history entry. State schema 10 adds the nullable
 column and lookup index. Upgrade an existing writable store with `li state migrate`.
-
-Workflow remains hidden from the Library catalog. This boundary comes from
-`UNFINISHED_KINDS` in `apps/studio/frontend/src/routes/library.tsx`, currently
-containing `workflow`. Update this sentence when entries are removed, and remove
-it when the set is empty. The
-[Studio information architecture decision](../adr/ADR-0080-studio-six-space-cockpit-information-architecture.md)
-describes the navigation and its implementation boundaries.
 
 The engine catalog provides the following reads.
 

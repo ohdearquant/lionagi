@@ -5,6 +5,7 @@ than prose formatting. They should fail when a shipped product surface can no
 longer be found or when MkDocs references a file that the site cannot serve.
 """
 
+import json
 import re
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -293,8 +294,6 @@ def test_studio_docs_state_the_fetch_site_rule_the_daemon_applies(page: Path) ->
 
 def test_operator_guide_names_the_shipped_auto_allow_control() -> None:
     """The composer checkbox ships under one label; the guide must use it."""
-    import json
-
     messages = json.loads((ROOT / "apps/studio/frontend/src/messages/en.json").read_text())
     label = messages["operator"]["composer"]["autoAllow"]
     assert label in (DOCS / "guides/studio-operator.md").read_text()
@@ -317,16 +316,24 @@ def test_getting_started_names_the_bind_host_flag() -> None:
 
 
 def test_surfaces_availability_note_matches_the_frontend_kind_set() -> None:
-    """The availability callout is the single owner of the Workflow/Engine
-    availability fact, so it must list exactly the kinds the frontend hides.
+    """The reference lists the kind tabs rendered by Library in their display order."""
+    frontend = ROOT / "apps/studio/frontend"
+    source = (frontend / "src/routes/library.tsx").read_text()
+    tabs = re.search(r"const KIND_TABS:[^=]+?=\s*\[([^\]]+)\];", source)
+    assert tabs and "tabs={KIND_TABS.map(" in source, "Check the rendered Library tabs"
+    messages = json.loads((frontend / "src/messages/en.json").read_text())["library"]
+    row = re.compile(r'\s*\{\s*value: "([^"]+)",\s*label: t\("([^"]+)"\)\s*\},?')
+    assert not row.sub("", tabs[1]).strip(), "Unrecognized Library tab declaration"
+    visible = [messages[label] for kind, label in row.findall(tabs[1]) if kind != "all"]
+    reference = (DOCS / "reference/studio-surfaces.md").read_text()
+    (tab_summary,) = (p for p in reference.split("\n\n") if p.startswith("The kind tabs read "))
+    assert visible and re.findall(r"\*\*(.+?)\*\*", tab_summary) == visible
 
-    A change to `UNFINISHED_KINDS` that leaves the callout stale has to fail
-    here, the way the Auto-allow label is pinned against `en.json`."""
-    source = (ROOT / "apps/studio/frontend/src/routes/library.tsx").read_text()
-    match = re.search(r"UNFINISHED_KINDS\s*=\s*new Set<[^>]*>\(\[([^\]]*)\]\)", source)
-    assert match, "UNFINISHED_KINDS not found in library.tsx"
-    kinds = set(re.findall(r"\"([^\"]+)\"", match.group(1)))
-    assert kinds, "UNFINISHED_KINDS is empty; remove the availability callout"
-    callout = (DOCS / "reference/studio-surfaces.md").read_text()
-    for kind in sorted(kinds):
-        assert f"`{kind}`" in callout, f"availability callout does not name `{kind}`"
+    # Older references named a set of hidden kinds and linked to its availability note.
+    for page in (
+        reference,
+        (DOCS / "concepts/studio-model.md").read_text(),
+        (frontend / "README.md").read_text(),
+    ):
+        assert "UNFINISHED_KINDS" not in page
+        assert "currently-unavailable-library-kinds" not in page
