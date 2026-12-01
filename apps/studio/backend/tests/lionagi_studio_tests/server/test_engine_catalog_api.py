@@ -583,15 +583,12 @@ async def test_existing_http_create_with_omitted_options_is_available(catalog_ap
     assert next(item for item in listing.json()["items"] if item["id"] == def_id) == row
 
 
-async def test_catalog_excludes_legacy_null_ids_but_keeps_empty_id(catalog_app):
+async def test_catalog_excludes_legacy_null_ids_but_keeps_empty_id(
+    catalog_app, seed_v7_engine_presets
+):
     """Legacy SQLite permits NULL primary keys, which the catalog excludes."""
-    from lionhub.state.db import StateDB
-
     db_path, client = catalog_app
-    schema = Path(__file__).resolve().parents[6] / "lionhub/src/lionhub/state/schema.sql"
-    with sqlite3.connect(db_path) as conn:
-        conn.executescript(schema.read_text())
-    _insert(
+    seed_v7_engine_presets(
         db_path,
         [
             (None, "legacy-null-one", "research", "{}"),
@@ -599,11 +596,6 @@ async def test_catalog_excludes_legacy_null_ids_but_keeps_empty_id(catalog_app):
             ("", "supported-empty-id", "research", "{}"),
         ],
     )
-    db = StateDB(db_path)
-    try:
-        await db.migrate()
-    finally:
-        await db.close()
     async with client as ac:
         page = await ac.get("/api/engine-catalog/presets")
         detail = await ac.get("/api/engine-catalog/preset", params={"id": ""})
@@ -613,11 +605,12 @@ async def test_catalog_excludes_legacy_null_ids_but_keeps_empty_id(catalog_app):
     assert detail.json()["id"] == ""
 
 
-async def test_legacy_blob_kind_is_redacted_and_does_not_break_valid_neighbor(catalog_app):
+async def test_legacy_blob_kind_is_redacted_and_does_not_break_valid_neighbor(
+    catalog_app, seed_v7_engine_presets
+):
     db_path, client = catalog_app
-    await _initialize(db_path)
     raw_kind = b"never-echo-kind-\xff"
-    _insert(
+    seed_v7_engine_presets(
         db_path,
         [("a", "valid", "research", "{}"), ("b", "blob-kind", raw_kind, "{}")],
     )

@@ -592,7 +592,7 @@ async def test_create_refuses_option_unused_by_kind(patched_app):
 async def _raw_engine_row(db_path: Path, def_id: str) -> dict[str, Any]:
     from lionhub.state.db import StateDB
 
-    async with StateDB(db_path) as db:
+    async with StateDB(db_path, readonly=True) as db:
         async with db._read() as conn:
             row = (
                 (
@@ -929,14 +929,21 @@ async def test_explicit_options_replace_corrupt_legacy_value_without_decoding_it
 
 
 @pytest.mark.parametrize("kind", ["uninstalled-kind", b"\xff"])
-async def test_unknown_or_unreadable_legacy_kind_is_read_only(patched_app, kind):
+async def test_unknown_or_unreadable_legacy_kind_is_read_only(
+    patched_app, kind, seed_v7_engine_presets
+):
     _, db_path, client = patched_app
-    def_id = await _seed_engine_def(db_path, name="unavailable", kind=kind)
+    if isinstance(kind, bytes):
+        def_id = "binary-legacy"
+        seed_v7_engine_presets(db_path, [(def_id, "unavailable", kind, "null")])
+    else:
+        def_id = await _seed_engine_def(db_path, name="unavailable", kind=kind)
     before = await _raw_engine_row(db_path, def_id)
     async with client as ac:
         for patch in ({"description": "not admitted"}, {"kind": "research", "options": {}}):
             response = await ac.put(f"/api/engine-defs/{def_id}", json=patch)
             assert response.status_code == 422, response.text
+            assert response.json()["detail"] == "Stored engine kind is unavailable"
             assert await _raw_engine_row(db_path, def_id) == before
         noop = await ac.put(f"/api/engine-defs/{def_id}", json={})
     assert noop.status_code == 200, noop.text
