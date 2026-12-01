@@ -34,13 +34,7 @@ from typing import NotRequired as _NotRequired
 from typing import TypedDict as _TypedDict
 from urllib.parse import unquote
 
-from lionagi._errors import (
-    CLIInputRefusedError,
-    ConfigurationError,
-    ContainmentRefusedError,
-    _EmptyMcpArgvError,
-    _ExclusiveMcpSelectionError,
-)
+from lionagi._errors import ConfigurationError, _EmptyMcpArgvError, _ExclusiveMcpSelectionError
 from lionagi._provider_errors import ProviderTeardownError, _WorkerSpawnAdmissionError
 from lionagi.libs.path_safety import (
     _path_error_category,
@@ -71,6 +65,7 @@ from lionagi.service.accounts._secret_resolution import (
     _routed_account_key_names,
     fill_declared_secrets_and_names,
 )
+from lionhub._judge_refusals import _GATED_REFUSALS
 from lionhub.providers._subagent_admission import (
     ACCOUNT_CAP_ENV,
     ACCOUNT_ENV,
@@ -1620,19 +1615,25 @@ async def ndjson_from_cli(
                     # and the event loop goes on running every other task meanwhile.
                     cmd[:] = await asyncio.to_thread(_prepare_argv, spawn_env)
                 except Exception as exc:
-                    safe_types = (
-                        CLIInputRefusedError,
-                        ConfigurationError,
-                        ContainmentRefusedError,
-                        _ExclusiveMcpSelectionError,
-                        _EmptyMcpArgvError,
-                        TypeError,
-                        ValueError,
+                    error_type = type(exc)
+                    message = _redact_secrets_for_log(
+                        str(exc), redaction_env, opaque_env, bounded_env
                     )
-                    error_type = type(exc) if type(exc) in safe_types else RuntimeError
-                    refusal = error_type(
-                        _redact_secrets_for_log(str(exc), redaction_env, opaque_env, bounded_env)
+                    # The final-argv guard keeps its existing exact-type, redacted diagnostic.
+                    registered_types = (
+                        ()
+                        if issubclass(error_type, _EmptyMcpArgvError)
+                        else (_ExclusiveMcpSelectionError, *_GATED_REFUSALS)
                     )
+                    for kind in registered_types:
+                        if issubclass(error_type, kind):
+                            # Reconstruct the registered base with only the redacted message.
+                            refusal = kind(message)
+                            break
+                    else:
+                        safe_types = (ConfigurationError, _EmptyMcpArgvError, TypeError, ValueError)
+                        sanitized_type = error_type if error_type in safe_types else RuntimeError
+                        refusal = sanitized_type(message)
                 if refusal is not None:
                     # Raise outside the handler so the original exception and any
                     # secret-bearing context do not escape on the exception chain.
