@@ -290,6 +290,33 @@ def test_closed_frontmatter_at_the_depth_bound_is_read(recursion_limit):
 
 
 @pytest.mark.parametrize(
+    ("depth", "closed", "note", "error"),
+    [
+        (63, True, "mcp", None),
+        (63, False, "mcp", None),
+        (64, True, "mcp", None),
+        (64, False, "mcp", None),
+        (65, True, "mcp", "deeper than 64 levels"),
+        (65, False, "mcp", "no closing ---"),
+        (65, False, "ordinary", None),
+    ],
+)
+def test_indentless_sequences_count_toward_written_profile_depth(depth, closed, note, error):
+    # A root mapping, 30 sequence/mapping pairs and the last sequence give depth 62.
+    # The separate sibling sequence has already ended when the nested entries begin.
+    block = "sibling:\n- first\n- second\nroot:\n"
+    block += "".join("  " * level + "- item:\n" for level in range(30))
+    block += "  " * 30 + "- " + "[" * (depth - 62) + note + "]" * (depth - 62) + "\n"
+    text = "---\n" + block + ("---\nReview." if closed else "")
+    if error is not None:
+        with pytest.raises(ConfigurationError, match=error):
+            _parse_profile("reviewer", text)
+    else:
+        # The word in a readable scalar is an ordinary note.
+        assert _parse_profile("reviewer", text).mcp is None
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "# Reviewer\n```yaml\n---\nmcp: none\n---\n```",

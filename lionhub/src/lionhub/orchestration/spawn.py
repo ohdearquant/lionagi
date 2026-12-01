@@ -1585,12 +1585,34 @@ def _token_depth(tokens: list[Any]) -> int:
     )
     closing = (yaml.BlockEndToken, yaml.FlowMappingEndToken, yaml.FlowSequenceEndToken)
     depth = deepest = 0
+    stack: list[type] = []
+    after_mapping_indicator = False
     for token in tokens:
-        if isinstance(token, opening):
+        current = stack[-1] if stack else None
+        # PyYAML emits no collection-start/end tokens for an indentless sequence.
+        # The next key, value or end of its owning mapping closes that sequence.
+        if current is yaml.BlockEntryToken and isinstance(
+            token, (yaml.KeyToken, yaml.ValueToken, yaml.BlockEndToken)
+        ):
+            stack.pop()
+            depth -= 1
+        starts_indentless = (
+            isinstance(token, yaml.BlockEntryToken)
+            and after_mapping_indicator
+            and current is yaml.BlockMappingStartToken
+        )
+        if isinstance(token, opening) or starts_indentless:
+            stack.append(type(token))
             depth += 1
             deepest = max(deepest, depth)
         elif isinstance(token, closing):
+            # A scanner can emit unmatched closers on a parser-error recovery path.
+            if stack:
+                stack.pop()
             depth -= 1
+        # An anchor or tag may sit between the mapping indicator and the first item.
+        if not isinstance(token, (yaml.AnchorToken, yaml.TagToken)):
+            after_mapping_indicator = isinstance(token, (yaml.KeyToken, yaml.ValueToken))
     return deepest
 
 
