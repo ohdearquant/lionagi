@@ -2483,7 +2483,6 @@
       },
       "status_code": null,
       "tags": [
-        "shows",
         "shows"
       ],
       "summary": null,
@@ -10828,7 +10827,6 @@
       "/api/shows/import": {
         "post": {
           "tags": [
-            "shows",
             "shows"
           ],
           "summary": "Import Shows",
