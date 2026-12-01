@@ -180,7 +180,7 @@ async def test_sqlite_http_catalog_depth_and_number_boundaries(tmp_path, monkeyp
             for row_id, row in rows.items():
                 detail = await client.get("/api/engine-catalog/preset", params={"id": row_id})
                 assert detail.status_code == 200, detail.text
-                assert detail.json() == row
+                assert detail.json() == {**row, "recent_session_ids": []}
         assert await _raw_rows(db) == before
 
 
@@ -302,12 +302,12 @@ async def test_sqlite_http_catalog_invalid_utf8_blob_keeps_neighbor_readable(
             assert safe_blob.status_code == 200, safe_blob.text
             items = {row["id"]: row for row in page.json()["items"]}
             assert set(items) == {"a-bad", "b-good", "c-utf8"}
-            assert items["a-bad"] == detail.json()
+            assert detail.json() == {**items["a-bad"], "recent_session_ids": []}
             assert items["a-bad"][field] is None
             assert ("budget_invalid" in items["a-bad"]["reasons"]) == field.startswith("max_")
-            assert items["b-good"] == neighbor.json()
+            assert neighbor.json() == {**items["b-good"], "recent_session_ids": []}
             assert items["b-good"]["availability"] == "available"
-            assert items["c-utf8"] == safe_blob.json()
+            assert safe_blob.json() == {**items["c-utf8"], "recent_session_ids": []}
             assert items["c-utf8"][field] == (None if field.startswith("max_") else "utf8")
             assert ("budget_invalid" in items["c-utf8"]["reasons"]) == field.startswith("max_")
         assert await _raw_rows(db) == before
@@ -346,10 +346,10 @@ async def test_sqlite_http_catalog_nonfinite_number_serializes_as_null(
             assert page.status_code == detail.status_code == neighbor.status_code == 200
             items = {row["id"]: row for row in page.json()["items"]}
             assert set(items) == {"a-bad", "b-good"}
-            assert items["a-bad"] == detail.json()
+            assert detail.json() == {**items["a-bad"], "recent_session_ids": []}
             assert items["a-bad"][field] is None
             assert ("budget_invalid" in items["a-bad"]["reasons"]) == field.startswith("max_")
-            assert items["b-good"] == neighbor.json()
+            assert neighbor.json() == {**items["b-good"], "recent_session_ids": []}
             assert items["b-good"]["availability"] == "available"
         assert await _raw_rows(db) == before
 
@@ -517,7 +517,7 @@ async def test_postgres_http_catalog_isolates_stored_options_and_default_create(
                 for row_id in expected:
                     detail = await client.get("/api/engine-catalog/preset", params={"id": row_id})
                     assert detail.status_code == 200, detail.text
-                    assert detail.json() == observed[row_id]
+                    assert detail.json() == {**observed[row_id], "recent_session_ids": []}
                     assert marker not in detail.text and array_marker not in detail.text
             assert {row_id: await _get_engine_catalog_row(db, row_id) for row_id in ids} == original
         finally:
@@ -600,7 +600,7 @@ async def test_postgres_http_catalog_json_depth_and_number_boundaries(
                     assert row["invalid_option_keys"] is None
                 detail = await client.get("/api/engine-catalog/preset", params={"id": row_id})
                 assert detail.status_code == 200, detail.text
-                assert detail.json() == row
+                assert detail.json() == {**row, "recent_session_ids": []}
             assert await _get_engine_catalog_row(db, row_id) == original
         finally:
             if inserted:

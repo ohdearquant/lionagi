@@ -782,6 +782,29 @@ describe("engine defs API", () => {
     });
   });
 
+  it("reads each preset once across cursor pages and preserves an incomplete end", async () => {
+    const pages = [
+      { items: [{ id: "a" }, { id: "b" }], next_cursor: "seek+/=" },
+      {
+        items: [{ id: "b" }, { id: "c" }],
+        next_cursor: null,
+        stop_reason: "id_exceeds_cursor_bound",
+      },
+    ];
+    const fetch = vi.fn(() => Promise.resolve(Response.json(pages.shift())));
+    vi.stubGlobal("fetch", fetch);
+    const { listEnginePresets } = await import("./api");
+    expect(await listEnginePresets()).toEqual({
+      items: [{ id: "a" }, { id: "b" }, { id: "c" }],
+      stopReason: "id_exceeds_cursor_bound",
+    });
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("cursor=seek%2B%2F%3D"),
+      expect.anything(),
+    );
+  });
+
   it("listEngineDefs — GET /api/engine-defs/ with no params", async () => {
     const payload = [{ id: "abc", name: "My Engine", kind: "research" }];
     const calls = stubFetch(payload);

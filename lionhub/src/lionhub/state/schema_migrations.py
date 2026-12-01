@@ -33,6 +33,7 @@ MIGRATION_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("current_phase", "TEXT"),
         # Optional FK to invocations table.
         ("invocation_id", "TEXT"),
+        ("engine_preset_id", "TEXT"),
         # Provenance disclosure columns.
         ("model", "TEXT"),
         ("provider", "TEXT"),
@@ -290,6 +291,11 @@ _ATTENTION_HISTORY_SEQUENCE_INDEX = (
     "ON attention_disposition_history(sequence)",
 )
 
+_ENGINE_PRESET_INDEX = (
+    "CREATE INDEX IF NOT EXISTS idx_sessions_engine_preset_recent "
+    "ON sessions(engine_preset_id, created_at DESC, id DESC) WHERE engine_preset_id IS NOT NULL",
+)
+
 # Declaring an index in the table metadata only reaches databases created after
 # the declaration: `metadata.create_all` skips a table that already exists, and
 # skips its indexes with it. Every store that predates the declaration therefore
@@ -361,6 +367,7 @@ MIGRATION_INDEXES: dict[str, tuple[str, ...]] = {
         "CREATE INDEX IF NOT EXISTS idx_invocations_reaper ON invocations(status, started_at, id)",
         *_ATTENTION_HISTORY_SEQUENCE_INDEX,
         *_ACTIVE_SNAPSHOT_CHILD_INDEX,
+        *_ENGINE_PRESET_INDEX,
         "CREATE INDEX IF NOT EXISTS idx_status_transitions_unclassified "
         "ON status_transitions(id) WHERE delivery_eligible IS NULL",
         "CREATE INDEX IF NOT EXISTS idx_status_transitions_eligible_order "
@@ -396,6 +403,7 @@ MIGRATION_INDEXES: dict[str, tuple[str, ...]] = {
         "CREATE INDEX IF NOT EXISTS idx_invocations_reaper ON invocations(status, started_at, id)",
         *_ATTENTION_HISTORY_SEQUENCE_INDEX,
         *_ACTIVE_SNAPSHOT_CHILD_INDEX,
+        *_ENGINE_PRESET_INDEX,
         "CREATE INDEX IF NOT EXISTS idx_status_transitions_unclassified "
         "ON status_transitions(id) WHERE delivery_eligible IS NULL",
         "CREATE INDEX IF NOT EXISTS idx_status_transitions_eligible_order "

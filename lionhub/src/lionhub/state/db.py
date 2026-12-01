@@ -246,7 +246,7 @@ def _github_poll_target(schedule: Mapping[str, Any]) -> dict[str, Any]:
 
 # Shape and write guarantees of the schema. Creation and migration stamp the version only
 # after the required changes are ready.
-SCHEMA_VERSION = "9"
+SCHEMA_VERSION = "10"
 _CHAIN_DECISION_SCHEMA_VERSION = 7
 _ENGINE_DEF_IDENTITY_SCHEMA_VERSION = 8
 _ENGINE_DEF_IDENTITY_GUARD = (
@@ -259,6 +259,7 @@ _ENGINE_DEF_REBUILD_REFUSAL = (
     "and inspect its schema read-only before migration."
 )
 _WORKFLOW_REVISION_SCHEMA_VERSION = 9
+_ENGINE_PRESET_HISTORY_SCHEMA_VERSION = "10"
 _SCHEMA_MIGRATION_LOCK_KEY = "lionhub.state.schema.migration"
 _DISPATCHED_AT_BACKFILL_KEY = "migration.dispatched_at_backfill"
 _ATTENTION_DISPOSITIONS_BACKFILL_KEY = "migration.attention_dispositions_backfill"
@@ -2688,6 +2689,7 @@ class StateDB:
               last_message_at REAL,
               current_phase   TEXT,
               invocation_id   TEXT    REFERENCES invocations(id),
+              engine_preset_id TEXT,
               model           TEXT,
               provider        TEXT,
               effort          TEXT,
@@ -3701,6 +3703,27 @@ class StateDB:
     async def _create_session_in_tx(
         self, conn, session: dict[str, Any], params: dict[str, Any], now: float
     ) -> bool:
+        # The launch resolved a name or ID before spawning. Copy that immutable
+        # ID only to its engine signal session; ordinary child sessions stay out
+        # of the preset history. Both the association and the row commit together.
+        params["engine_preset_id"] = None
+        if params["invocation_kind"] == "engine" and params["invocation_id"]:
+            invocation = (
+                (
+                    await conn.execute(
+                        text(
+                            "SELECT node_metadata FROM invocations WHERE id = :id "
+                            "AND skill = 'launch:engine' AND plugin = 'studio_launch'"
+                        ),
+                        {"id": params["invocation_id"]},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            metadata = self._row_to_dict(invocation)["node_metadata"] if invocation else None
+            if isinstance(metadata, dict) and isinstance(metadata.get("engine_preset_id"), str):
+                params["engine_preset_id"] = metadata["engine_preset_id"]
         result = await conn.execute(
             text(
                 """INSERT INTO sessions (id, cc_session_id, run_id, cli_worker_generation, created_at, node_metadata, name, "user",
@@ -3709,7 +3732,7 @@ class StateDB:
                        show_play_name, artifacts_path, artifact_contract_json,
                        artifact_verification_json, source_kind,
                        status, started_at, ended_at, ended_at_is_approximate,
-                       last_message_at, invocation_id,
+                       last_message_at, invocation_id, engine_preset_id,
                        model, provider, effort, agent_hash,
                        project, project_source, duration_ms)
                        VALUES (:id, :cc_session_id, :run_id, :cli_worker_generation, :created_at, :node_metadata, :name, :user,
@@ -3718,7 +3741,7 @@ class StateDB:
                                :show_play_name, :artifacts_path, :artifact_contract_json,
                                :artifact_verification_json, :source_kind,
                                :status, :started_at, :ended_at, :ended_at_is_approximate,
-                               :last_message_at, :invocation_id,
+                               :last_message_at, :invocation_id, :engine_preset_id,
                                :model, :provider, :effort, :agent_hash,
                                :project, :project_source, :duration_ms)
                        ON CONFLICT (id) DO NOTHING"""
@@ -9456,6 +9479,28 @@ async def _list_engine_catalog_rows(
     async with db._read() as conn:
         rows = (await conn.execute(text(query), params)).mappings().all()
     return [dict(row) for row in rows]
+
+
+async def _recent_engine_preset_sessions(db: StateDB, def_id: str) -> list[str]:
+    """Newest canonical engine sessions for this preset, with one bounded index seek."""
+    async with db.read_snapshot() as conn:
+        version = await db._schema_version_on(conn)
+        target = _ENGINE_PRESET_HISTORY_SCHEMA_VERSION
+        if (
+            isinstance(version, str)
+            and (len(version), version) < (len(target), target)
+            and _RECORDED_VERSION.fullmatch(version)
+        ):
+            # Historical stores never recorded an immutable preset association.
+            return []
+        rows = await conn.execute(
+            text(
+                "SELECT id FROM sessions WHERE engine_preset_id = :id "
+                "ORDER BY created_at DESC, id DESC LIMIT 5"
+            ),
+            {"id": def_id},
+        )
+        return list(rows.scalars())
 
 
 async def _get_engine_catalog_row(db: StateDB, def_id: str) -> dict[str, Any] | None:

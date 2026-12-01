@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 
 -- Must match SCHEMA_VERSION in db.py, which re-stamps this row on every open
 -- so a migrated database reports the shape it now has.
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '9');
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '10');
 INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('created_at', strftime('%s', 'now'));
 
 -- ── Message types (int enum for lion_class) ───────────────────────────────
@@ -168,6 +168,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   -- ran standalone. Orthogonal to invocation_kind, which describes the
   -- CLI primitive (agent / play / flow / fanout / show-play).
   invocation_id   TEXT    REFERENCES invocations(id),
+  engine_preset_id TEXT,  -- resolved at launch, independent of preset renames
   -- ── Provenance disclosure (ADR-0022) ────────────────────────────────
   -- Resolved values — what the runtime actually used after defaults,
   -- overrides, and fallbacks. ``model`` is the canonical spec ("claude/
@@ -222,6 +223,8 @@ CREATE INDEX IF NOT EXISTS idx_sessions_status_updated
 -- activity) skip the full table scan.
 CREATE INDEX IF NOT EXISTS idx_sessions_status_last_msg
   ON sessions(status, last_message_at) WHERE status = 'running';
+CREATE INDEX IF NOT EXISTS idx_sessions_engine_preset_recent
+  ON sessions(engine_preset_id, created_at DESC, id DESC) WHERE engine_preset_id IS NOT NULL;
 -- The grouped runs view fetches all sessions for an invocation.
 CREATE INDEX IF NOT EXISTS idx_sessions_invocation
   ON sessions(invocation_id) WHERE invocation_id IS NOT NULL;

@@ -529,13 +529,25 @@ def _catalog_validate_kind(kind: str | None) -> None:
         raise HTTPException(status_code=422, detail="Invalid engine catalog kind")
 
 
+def _reviewed_topologies() -> tuple[dict[str, Any], str]:
+    import json
+    from hashlib import sha256
+    from importlib.resources import files
+
+    data = files("lionagi_studio").joinpath("engine_topologies.json").read_bytes()
+    return json.loads(data), sha256(data).hexdigest()
+
+
 def engine_catalog_blueprints() -> dict[str, Any]:
     """Describe preset inputs from the runtime engine registry."""
+    topologies, version = _reviewed_topologies()
     items = []
     for kind, meta in KIND_META.items():
         items.append(
             {
                 "kind": kind,
+                "topology": topologies.get(kind),
+                "topology_version": version if kind in topologies else None,
                 "input": {"name": meta["pos_arg"], "help": meta["pos_help"]},
                 "options": [
                     {"name": name, **option} for name, option in meta["preset_options"].items()
@@ -600,13 +612,17 @@ async def list_engine_catalog_presets(
 
 async def get_engine_catalog_preset(def_id: str) -> dict[str, Any] | None:
     """Return a text-ID preset independently of the loaded page."""
-    from lionhub.state.db import _get_engine_catalog_row
+    from lionhub.state.db import _get_engine_catalog_row, _recent_engine_preset_sessions
 
     if "\x00" in def_id or state_db_known_absent():
         return None
     async with StateDB() as db:
         row = await _get_engine_catalog_row(db, def_id)
-    return await asyncio.to_thread(_catalog_annotate_row, row) if row is not None else None
+        if row is None:
+            return None
+        recent = await _recent_engine_preset_sessions(db, def_id)
+    result = await asyncio.to_thread(_catalog_annotate_row, row)
+    return {**result, "recent_session_ids": recent}
 
 
 @_get("/engine-catalog/blueprints", name="engine_catalog_blueprints")

@@ -290,6 +290,7 @@ artifacts = [
     "lionhub/src/lionhub/agent/casts/packs/*.yaml",
     "apps/studio/backend/src/lionagi_studio/py.typed",
     "apps/studio/backend/src/lionagi_studio/compatibility.json",
+    "apps/studio/backend/src/lionagi_studio/engine_topologies.json",
 ]
 
 [tool.hatch.build.targets.wheel.force-include]

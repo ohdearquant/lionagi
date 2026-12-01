@@ -228,8 +228,10 @@ describe("messages — leaf-key parity across all 16 locales", () => {
   // 1119 adds the localized incomplete attention-source notice.
   // 1120 adds the running-only summary for an unknown attention count.
   // 1123 adds the pinned and unpinned workflow revision labels in run detail.
-  it("en.json has 1123 leaves", () => {
-    expect(EN_LEAVES.size).toBe(1123);
+  // The Engine Library adds 25 labels for blueprint, preset and launch details.
+  // 1149 adds the notice that an option edit needs the replace tick.
+  it("en.json has 1149 leaves", () => {
+    expect(EN_LEAVES.size).toBe(1149);
   });
 
   it.each(LOCALES.map((l) => l.code))(
