@@ -20,6 +20,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    event,
     text,
 )
 
@@ -1069,10 +1070,23 @@ Index(
 
 # engine_defs
 
+_ENGINE_DEF_IDENTITY_EXPRESSION = "typeof(id) = 'text' AND typeof(kind) = 'text'"
+_ENGINE_DEF_IDENTITY_CHECK = "ck_engine_defs_text_identity"
+_engine_def_identity_check = CheckConstraint(
+    _ENGINE_DEF_IDENTITY_EXPRESSION, name=_ENGINE_DEF_IDENTITY_CHECK
+)
+
+
+@event.listens_for(_engine_def_identity_check, "after_parent_attach", propagate=True)
+def _restrict_engine_identity_check_to_sqlite(constraint: CheckConstraint, _table: Table) -> None:
+    # Table.to_metadata() copies constraint listeners but drops a directly attached ddl_if.
+    constraint.ddl_if(dialect="sqlite")
+
+
 engine_defs = Table(
     "engine_defs",
     metadata,
-    Column("id", Text, primary_key=True),
+    Column("id", Text, primary_key=True, nullable=False),
     Column("name", Text, nullable=False, unique=True),
     Column("kind", Text, nullable=False),
     Column("model", Text),
@@ -1082,6 +1096,7 @@ engine_defs = Table(
     Column("description", Text),
     Column("created_at", Float, nullable=False),
     Column("updated_at", Float, nullable=False),
+    _engine_def_identity_check,
 )
 
 Index("idx_engine_defs_name", engine_defs.c.name)

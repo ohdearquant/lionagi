@@ -119,8 +119,12 @@ from lionhub.state.reasons import (
 from lionhub.state.reasons import (
     validate_reason_code as _validate_reason_code,
 )
+from lionhub.state.schema_meta import (
+    _ENGINE_DEF_IDENTITY_CHECK,
+    _ENGINE_DEF_IDENTITY_EXPRESSION,
+    metadata,
+)
 from lionhub.state.schema_meta import definitions as _definitions_table
-from lionhub.state.schema_meta import metadata
 from lionhub.state.schema_meta import schedules as _schedules_table
 from lionhub.state.schema_migrations import MIGRATION_COLUMN_TYPES as _MIGRATION_COLUMN_TYPES
 from lionhub.state.schema_migrations import MIGRATION_COLUMNS as _MIGRATION_COLUMNS
@@ -227,8 +231,12 @@ def _github_poll_target(schedule: Mapping[str, Any]) -> dict[str, Any]:
 
 # Shape and write guarantees of the schema. Creation and migration stamp the version only
 # after the required changes are ready.
-SCHEMA_VERSION = "7"
+SCHEMA_VERSION = "8"
 _CHAIN_DECISION_SCHEMA_VERSION = 7
+_ENGINE_DEF_IDENTITY_SCHEMA_VERSION = 8
+_ENGINE_DEF_IDENTITY_GUARD = (
+    f"CONSTRAINT {_ENGINE_DEF_IDENTITY_CHECK} CHECK ({_ENGINE_DEF_IDENTITY_EXPRESSION})"
+)
 _SCHEMA_MIGRATION_LOCK_KEY = "lionhub.state.schema.migration"
 _DISPATCHED_AT_BACKFILL_KEY = "migration.dispatched_at_backfill"
 _ATTENTION_DISPOSITIONS_BACKFILL_KEY = "migration.attention_dispositions_backfill"
@@ -1843,16 +1851,17 @@ class StateDB:
         )
         return self._tx()
 
-    async def _raw_sqlite_exec(self, sql: str, *, fetch: bool = False):
-        # Maintenance SQL runs on sqlite's raw driver connection for true autocommit: SQLAlchemy's
-        # AUTOCOMMIT option does not clear the aiosqlite adapter's implicit transaction, which
-        # blocks VACUUM and wal_checkpoint.
-        async with self._engine.connect() as conn:
-            driver = (await conn.get_raw_connection()).driver_connection
-            cur = await driver.execute(sql)
-            row = await cur.fetchone() if fetch else None
-            await driver.commit()
-            return row
+    async def _raw_sqlite_exec(self, sql: str, *, fetch: bool = False, driver=None):
+        # Maintenance SQL needs the raw driver in autocommit. A rebuild supplies the connection
+        # whose busy timeout it controls; other maintenance calls borrow one from the engine.
+        if driver is None:
+            async with self._engine.connect() as conn:
+                driver = (await conn.get_raw_connection()).driver_connection
+                return await self._raw_sqlite_exec(sql, fetch=fetch, driver=driver)
+        async with driver.execute(sql) as cursor:
+            row = await cursor.fetchone() if fetch else None
+        await driver.commit()
+        return row
 
     async def vacuum(self) -> None:
         self._refuse_in_compatibility("vacuum", "maintenance belongs to the managing application")
@@ -2115,6 +2124,12 @@ class StateDB:
                 version == _CHAIN_DECISION_SCHEMA_VERSION - 1
                 and int(SCHEMA_VERSION) == _CHAIN_DECISION_SCHEMA_VERSION
             )
+            if (
+                self.dialect == "sqlite"
+                and (version is None or version < _ENGINE_DEF_IDENTITY_SCHEMA_VERSION)
+                and _ENGINE_DEF_IDENTITY_SCHEMA_VERSION <= int(SCHEMA_VERSION)
+            ):
+                await self._migrate_engine_def_identity(conn)
             if not stamp_only:
                 await self._apply_schema_changes(conn)
             if self._migration_allowed:
@@ -2539,6 +2554,7 @@ class StateDB:
         *,
         repair_updated_at: bool = False,
         preserve_triggers: bool = False,
+        preserve_rowid: bool = False,
     ) -> None:
         """Rebuild one table on the caller's locked migration connection.
 
@@ -2548,6 +2564,8 @@ class StateDB:
         """
         cols_rows = (await conn.exec_driver_sql(f"PRAGMA table_info({table})")).mappings()
         cols = [row["name"] for row in cols_rows]
+        if preserve_rowid:
+            cols.insert(0, "rowid")
         col_list = ", ".join(cols)
         select_list = ", ".join(
             "COALESCE(updated_at, created_at, strftime('%s','now')) AS updated_at"
@@ -2740,37 +2758,64 @@ class StateDB:
         # refused first; the rebuild reads the rows again under its own write lock.
         async with self._engine.connect() as conn:
             await self._refuse_newer_schema(conn)
-        # In WAL mode, recently committed transactions can live only in the -wal sidecar until a
-        # checkpoint, so a raw file copy taken without checkpointing can silently omit them and
-        # defeat the rollback guarantee. TRUNCATE asks for a full checkpoint but does not promise
-        # one: when it cannot get the locks it falls back and reports busy, so the result is read
-        # rather than discarded and a partial checkpoint refuses.
-        result = await self.checkpoint("TRUNCATE")
-        if result is None:
-            # checkpoint() returns None for a non-sqlite dialect or for a pragma read that produced
-            # no row. The dialect is ruled out above, so only the failed read is left, and it says
-            # nothing about whether the WAL was folded in.
-            raise BackupNotTrustworthyError(
-                f"cannot back up {mask_credentials(str(p))} before the {label} rebuild: "
-                "wal_checkpoint(TRUNCATE) returned no row, so whether the write-ahead "
-                "log was folded into the database file is unknown. A file copy would "
-                "not be a verifiable backup. Retry, and check the database is readable."
-            )
-        busy, log_pages, checkpointed = result
-        if busy or log_pages != checkpointed:
-            raise BackupNotTrustworthyError(
-                f"cannot back up {mask_credentials(str(p))} before the {label} rebuild: "
-                f"wal_checkpoint(TRUNCATE) reported busy={busy}, "
-                f"{checkpointed} of {log_pages} WAL pages checkpointed. Committed data "
-                "may still be in the write-ahead log, so a file copy would not be a "
-                "complete backup. Stop other writers to this database and retry."
-            )
-        backup_path = p.with_name(f"{p.name}.pre-{label}.{int(time.time())}.bak")
-        shutil.copy2(p, backup_path)
-        # Not a snapshot: a writer committing between the checkpoint above and this copy lands in
-        # the WAL again, and those frames are not in the file just written. The check above bounds
-        # what was missed to writes concurrent with the backup itself, which is a narrower window
-        # rather than no window.
+            driver = (await conn.get_raw_connection()).driver_connection
+            # A peer can finish while this admission read waits for BEGIN IMMEDIATE.
+            if label not in await self._sqlite_rebuild_backup_labels(driver):
+                return
+            await conn.rollback()  # WAL checkpoint must run outside that transaction.
+            [(timeout_ms,)] = await driver.execute_fetchall("PRAGMA busy_timeout")
+            deadline = time.monotonic() + timeout_ms / 1000
+            # A competing checkpoint can report busy without invoking SQLite's busy handler.
+            # Poll nonblocking on this connection so later attempts cannot each spend the full wait.
+            try:
+                await driver.execute_fetchall("PRAGMA busy_timeout = 0")
+                while True:
+                    result = await self._raw_sqlite_exec(
+                        "PRAGMA wal_checkpoint(TRUNCATE)", fetch=True, driver=driver
+                    )
+                    if result is None or result[0] != 1:
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining > 0:
+                        await asyncio.sleep(min(0.025, remaining))
+                    # A competing migrator may have completed this table, even on the last wait.
+                    if label not in await self._sqlite_rebuild_backup_labels(driver):
+                        return
+                    if time.monotonic() >= deadline:
+                        break
+            finally:
+                with CancelScope(shield=True):
+                    try:
+                        await driver.execute_fetchall(f"PRAGMA busy_timeout = {timeout_ms}")
+                    except BaseException:
+                        await shield(conn.invalidate)
+                        raise
+            if result is None:
+                raise BackupNotTrustworthyError(
+                    f"cannot back up {mask_credentials(str(p))} before the {label} rebuild: "
+                    "wal_checkpoint(TRUNCATE) returned no row, so whether the write-ahead "
+                    "log was folded into the database file is unknown. A file copy would "
+                    "not be a verifiable backup. Retry, and check the database is readable."
+                )
+            busy, log_pages, checkpointed = result
+            if busy or log_pages != checkpointed:
+                raise BackupNotTrustworthyError(
+                    f"cannot back up {mask_credentials(str(p))} before the {label} rebuild: "
+                    f"wal_checkpoint(TRUNCATE) reported busy={busy}, "
+                    f"{checkpointed} of {log_pages} WAL pages checkpointed. Committed data "
+                    "may still be in the write-ahead log, so a file copy would not be a "
+                    "complete backup. Stop other writers to this database and retry."
+                )
+            # Another migrator can commit between admission and a successful first checkpoint.
+            # Read the DDL again before copying a file that could already contain the rebuilt table.
+            if label not in await self._sqlite_rebuild_backup_labels(driver):
+                return
+            backup_path = p.with_name(f"{p.name}.pre-{label}.{int(time.time())}.bak")
+            shutil.copy2(p, backup_path)
+            # Not a snapshot: a writer committing between the checkpoint above and this copy lands in
+            # the WAL again, and those frames are not in the file just written. The check above bounds
+            # what was missed to writes concurrent with the backup itself, which is a narrower window
+            # rather than no window.
 
     # The widened CHECK admits queued and dependency-waiting runs.
     _LEGACY_SCHEDULE_RUNS_QUEUE_MARKER = "'waiting_dependency'"
@@ -2867,7 +2912,7 @@ class StateDB:
         """Read which tables need a backup before starting the rebuild transaction."""
         cursor = await driver.execute(
             "SELECT name, sql FROM sqlite_master WHERE type='table' "
-            "AND name IN ('schedule_runs', 'definitions')"
+            "AND name IN ('schedule_runs', 'definitions', 'engine_defs')"
         )
         try:
             create_sql = dict(await cursor.fetchall())
@@ -2879,7 +2924,62 @@ class StateDB:
             labels.append("schedule_runs")
         if self._definitions_rebuild_needed(create_sql.get("definitions")):
             labels.append("definitions")
+        engine_ddl = create_sql.get("engine_defs")
+        if (
+            self._migration_allowed
+            and int(SCHEMA_VERSION) >= _ENGINE_DEF_IDENTITY_SCHEMA_VERSION
+            and engine_ddl
+            and _ENGINE_DEF_IDENTITY_GUARD not in engine_ddl
+        ):
+            labels.append("engine_defs")
         return tuple(labels)
+
+    async def _migrate_engine_def_identity(self, conn: AsyncConnection) -> None:
+        create_sql = await self._sqlite_table_sql(conn, "engine_defs")
+        if create_sql is None:
+            return
+        columns = (await conn.exec_driver_sql("PRAGMA table_info(engine_defs)")).mappings()
+        id_not_null = next(column["notnull"] for column in columns if column["name"] == "id")
+        if id_not_null and _ENGINE_DEF_IDENTITY_GUARD in create_sql:
+            return
+        if not self._migration_allowed:
+            raise SchemaMigrationRequiredError(
+                "The engine_defs table needs text identity constraints. "
+                "Run li state migrate before opening the store for writing."
+            )
+        invalid = await conn.scalar(
+            text(
+                "SELECT 1 FROM engine_defs "
+                "WHERE typeof(id) <> 'text' OR typeof(kind) <> 'text' LIMIT 1"
+            )
+        )
+        if invalid:
+            raise SchemaMigrationRequiredError(
+                "Cannot migrate engine_defs: the store contains a NULL or non-text ID or kind. "
+                "Back up the store and inspect rowid, typeof(id), typeof(kind), hex(id) and "
+                "hex(kind) read-only. Recover the intended text and its references from "
+                "authoritative records before retrying li state migrate."
+            )
+        # Both shipped SQLite declarations start with this column. Keep the rest of
+        # the original table definition, including any extra columns or constraints.
+        header = re.match(
+            r'^CREATE\s+TABLE\s+(?:"engine_defs"|engine_defs)\s*\(\s*(?:"id"|id)\s+TEXT\b',
+            create_sql,
+            re.IGNORECASE,
+        )
+        if header is None:
+            raise SchemaMigrationRequiredError(
+                "Cannot safely rebuild this engine_defs table declaration. Back up the store "
+                "and inspect its schema read-only before migration."
+            )
+        required = "" if id_not_null else " NOT NULL"
+        ddl = (
+            f"CREATE TABLE engine_defs_new (id TEXT{required} {_ENGINE_DEF_IDENTITY_GUARD}"
+            + create_sql[header.end() :]
+        )
+        await self._sqlite_rebuild_table(
+            conn, "engine_defs", ddl, preserve_triggers=True, preserve_rowid=True
+        )
 
     async def _drop_legacy_definitions_kind_check(self, conn: AsyncConnection) -> None:
         """Rebuild definitions if it still carries the pre-skill-editor kind CHECK."""

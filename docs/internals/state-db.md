@@ -58,6 +58,37 @@ writers. When the end-time repair is already recorded, upgrading from version
 6 to 7 changes only the stamp. Version 7 keeps older writers from erasing
 recorded schedule chain decisions.
 
+Schema version 8 requires engine preset identifiers and kinds to be stored as
+text. Identifiers may be empty strings. PostgreSQL already enforces the typed
+columns and non-null primary key. SQLite upgrades the old snapshot and
+metadata-created tables in the migration transaction, retaining text IDs,
+preset configuration, links, indexes, and triggers. Before copying a table's
+pre-rebuild backup, SQLite must report a complete WAL checkpoint. If the
+checkpoint is busy, migration rechecks the table during the configured SQLite
+busy timeout. A migration that still needs the backup at the deadline refuses
+the rebuild. A peer that already rebuilt the table supplies its own backup.
+
+A historical SQLite snapshot could hold a NULL preset ID. Both historical
+SQLite layouts also accepted BLOBs in TEXT columns. Read-only catalog scans
+filter on SQLite storage class so historical non-text IDs never enter a page or
+resolve as text IDs. Inspection preserves the original bytes. The migration refuses
+these rows before changing the stamp. With writers stopped, keep a verified
+backup and inspect storage classes and original bytes through a read-only
+SQLite connection:
+
+```sql
+SELECT rowid, typeof(id), hex(id), typeof(kind), hex(kind)
+FROM engine_defs
+WHERE typeof(id) <> 'text' OR typeof(kind) <> 'text';
+```
+
+Use the owning configuration or backup to establish the intended text and
+every dependent reference. Apply the recovered mapping together in an offline
+transaction and rerun `li state migrate`. A NULL ID has no text identity to
+infer. Automatically casting BLOB bytes, assigning an ID, or deleting the row
+would lose information. A compatible older build can still inspect the
+unmodified store.
+
 Setting `LIONAGI_STATE_AUTO_MIGRATE=1` opts native writable opens into the same
 migration path during an upgrade. The setting defaults to off. Use the same
 offline cutover when opting in.

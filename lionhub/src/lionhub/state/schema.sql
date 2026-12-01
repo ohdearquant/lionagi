@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 
 -- Must match SCHEMA_VERSION in db.py, which re-stamps this row on every open
 -- so a migrated database reports the shape it now has.
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '7');
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '8');
 INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('created_at', strftime('%s', 'now'));
 
 -- ── Message types (int enum for lion_class) ───────────────────────────────
@@ -911,16 +911,17 @@ CREATE INDEX IF NOT EXISTS idx_engine_runs_parent_session
 -- a specific pipeline on demand without repeating its configuration.
 
 CREATE TABLE IF NOT EXISTS engine_defs (
-  id          TEXT    PRIMARY KEY,
+  id          TEXT    NOT NULL PRIMARY KEY,
   name        TEXT    NOT NULL UNIQUE,
-  kind        TEXT    NOT NULL,    -- one of the five engine kinds
+  kind        TEXT    NOT NULL,    -- engine registry key
   model       TEXT,               -- optional model override
   max_depth   INTEGER,            -- max pipeline depth [1, 100]
   max_agents  INTEGER,            -- max concurrent agents [1, 100]
   options     JSON,               -- {test_cmd?, export_dir?} only
   description TEXT,
   created_at  REAL    NOT NULL,
-  updated_at  REAL    NOT NULL
+  updated_at  REAL    NOT NULL,
+  CONSTRAINT ck_engine_defs_text_identity CHECK (typeof(id) = 'text' AND typeof(kind) = 'text')
 );
 
 CREATE INDEX IF NOT EXISTS idx_engine_defs_name
