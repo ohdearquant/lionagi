@@ -3,7 +3,7 @@
 - **Status**: Accepted, amended 2026-10-17, 2026-10-25, 2026-10-27, 2026-11-20 and 2026-11-21 (see
   Amendments 1 to 5); Amendment 6 (2026-11-22) accepted 2026-11-23; Amendment 7 (2026-11-23)
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
-  Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Proposed
+  Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
@@ -1143,7 +1143,7 @@ Settings trust is two-dimensional:
   `lionagi.agent.hooks`.
 - An untrusted configured module raises `PermissionError` in every phase.
 
-**Amendment 11 (2026-12-01), configured Python tool hooks. Status: Proposed.**
+**Amendment 11 (2026-12-01), configured Python tool hooks. Status: Accepted.**
 If a configured `pre` hook's target module or callable is missing, agent construction
 raises a configuration error naming the configured hook and tool. A non-callable
 attribute is an unresolved target. For `post` and `on_error`, an unresolved target
