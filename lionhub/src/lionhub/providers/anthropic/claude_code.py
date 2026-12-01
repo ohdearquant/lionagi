@@ -437,9 +437,10 @@ class ClaudeCodeRequest(BaseModel):
         if "prompt" in data and data["prompt"]:
             return data
 
-        if not (msg := data.get("messages")):
+        # An empty one-shot iterable is truthy until it is read, so emptiness is
+        # checked again on the entries.
+        if not (msg := data.get("messages")) or not (msg := message_entries(msg)):
             raise ValueError("messages may not be empty")
-        msg = message_entries(msg)
         resume = data.get("resume")
         continue_conversation = data.get("continue_conversation")
 
