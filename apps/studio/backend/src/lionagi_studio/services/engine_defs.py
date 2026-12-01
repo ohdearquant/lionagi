@@ -10,6 +10,7 @@ import os
 import re
 import sqlite3
 import time
+from functools import partial as _partial
 from itertools import accumulate
 from pathlib import Path
 from typing import Any
@@ -285,7 +286,10 @@ class UpdateEngineDefRequest(BaseModel):
     description: str | None = None
 
 
-@studio_route("/engine-defs/", method="GET", area="engine-defs", name="list_engine_defs")
+_get = _partial(studio_route, method="GET", area="engine-defs")
+
+
+@_get("/engine-defs/", name="list_engine_defs")
 async def list_engine_defs_route(
     kind: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=200),
@@ -306,7 +310,7 @@ async def create_engine_def_route(body: CreateEngineDefRequest) -> dict[str, Any
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@studio_route("/engine-defs/{def_id}", method="GET", area="engine-defs", name="get_engine_def")
+@_get("/engine-defs/{def_id}", name="get_engine_def")
 async def get_engine_def_route(def_id: str) -> dict[str, Any]:
     data = await get_engine_def(def_id)
     if data is None:
@@ -605,9 +609,7 @@ async def get_engine_catalog_preset(def_id: str) -> dict[str, Any] | None:
     return await asyncio.to_thread(_catalog_annotate_row, row) if row is not None else None
 
 
-@studio_route(
-    "/engine-catalog/blueprints", method="GET", area="engine-defs", name="engine_catalog_blueprints"
-)
+@_get("/engine-catalog/blueprints", name="engine_catalog_blueprints")
 async def engine_catalog_blueprints_route() -> dict[str, Any]:
     return engine_catalog_blueprints()
 
@@ -631,10 +633,8 @@ _CATALOG_PRESETS_DESCRIPTION = (
 )
 
 
-@studio_route(
+@_get(
     "/engine-catalog/presets",
-    method="GET",
-    area="engine-defs",
     name="list_engine_catalog_presets",
     description=_CATALOG_PRESETS_DESCRIPTION,
 )
@@ -647,9 +647,7 @@ async def list_engine_catalog_presets_route(
     return await list_engine_catalog_presets(kind=kind, limit=limit, cursor=cursor)
 
 
-@studio_route(
-    "/engine-catalog/preset", method="GET", area="engine-defs", name="get_engine_catalog_preset"
-)
+@_get("/engine-catalog/preset", name="get_engine_catalog_preset")
 async def get_engine_catalog_preset_route(def_id: str = Query(..., alias="id")) -> dict[str, Any]:
     """Look up a text-ID preset by query parameter, including an empty ID."""
     row = await get_engine_catalog_preset(def_id)

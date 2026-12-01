@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from functools import partial as _partial
 from typing import Any
 
 from fastapi import HTTPException, Query
@@ -215,7 +216,11 @@ class UpdateWorkflowDefRequest(BaseModel):
     spec_json: dict[str, Any] | None = None
 
 
-@studio_route("/workflow-defs/", method="GET", area="workflow-defs", name="list_workflow_defs")
+_get = _partial(studio_route, method="GET", area="workflow-defs")
+_post = _partial(studio_route, method="POST", area="workflow-defs")
+
+
+@_get("/workflow-defs/", name="list_workflow_defs")
 async def list_workflow_defs_route(
     limit: int = Query(default=100, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -223,13 +228,7 @@ async def list_workflow_defs_route(
     return await list_workflow_defs(limit=limit, offset=offset)
 
 
-@studio_route(
-    "/workflow-defs/",
-    method="POST",
-    area="workflow-defs",
-    status_code=201,
-    name="create_workflow_def",
-)
+@_post("/workflow-defs/", status_code=201, name="create_workflow_def")
 async def create_workflow_def_route(body: CreateWorkflowDefRequest) -> dict[str, Any]:
     try:
         return await create_workflow_def(body.model_dump(exclude_none=True))
@@ -239,9 +238,7 @@ async def create_workflow_def_route(body: CreateWorkflowDefRequest) -> dict[str,
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@studio_route(
-    "/workflow-defs/{def_id}", method="GET", area="workflow-defs", name="get_workflow_def"
-)
+@_get("/workflow-defs/{def_id}", name="get_workflow_def")
 async def get_workflow_def_route(def_id: str) -> dict[str, Any]:
     data = await get_workflow_def(def_id)
     if data is None:
@@ -291,13 +288,7 @@ class RunWorkflowDefRequest(BaseModel):
     base_dir: str | None = None
 
 
-@studio_route(
-    "/workflow-defs/{def_id}/run",
-    method="POST",
-    area="workflow-defs",
-    status_code=202,
-    name="run_workflow_def",
-)
+@_post("/workflow-defs/{def_id}/run", status_code=202, name="run_workflow_def")
 async def run_workflow_def_route(def_id: str, body: RunWorkflowDefRequest) -> dict[str, Any]:
     """Compile *def_id* and execute it via Session.flow; returns {run_id, status}.
 

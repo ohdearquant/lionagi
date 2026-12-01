@@ -627,7 +627,11 @@ class SaveBody(BaseModel):
     message: str | None = None
 
 
-@studio_route("/definitions/", method="GET", area="definitions", name="list_definitions")
+_get = partial(studio_route, method="GET", area="definitions")
+_post = partial(studio_route, method="POST", area="definitions")
+
+
+@_get("/definitions/", name="list_definitions")
 async def list_definitions_route(
     # "skill" is not a KIND_DIRS entry, so it never appears in this generic
     # multi-kind listing (its shape -- <name>/SKILL.md, not <name>.<ext> --
@@ -640,7 +644,7 @@ async def list_definitions_route(
     return {"definitions": await list_definitions(kind)}
 
 
-@studio_route("/definitions/{kind}/{name}", method="GET", area="definitions", name="get_definition")
+@_get("/definitions/{kind}/{name}", name="get_definition")
 async def get_definition_route(kind: str, name: str) -> dict[str, Any]:
     defn = await get_definition(kind, name)
     if defn is None:
@@ -648,12 +652,7 @@ async def get_definition_route(kind: str, name: str) -> dict[str, Any]:
     return defn
 
 
-@studio_route(
-    "/definitions/{kind}/{name}/versions/{version}",
-    method="GET",
-    area="definitions",
-    name="get_version",
-)
+@_get("/definitions/{kind}/{name}/versions/{version}", name="get_version")
 async def get_version_route(kind: str, name: str, version: int) -> dict[str, Any]:
     # 503, not 501: every store this deployment can be configured for is one
     # StateDB can read, so failing to read it is an operational condition a
@@ -675,9 +674,7 @@ async def get_version_route(kind: str, name: str, version: int) -> dict[str, Any
 
 
 # POST /api/definitions/{kind}/{name}
-@studio_route(
-    "/definitions/{kind}/{name}", method="POST", area="definitions", name="save_definition"
-)
+@_post("/definitions/{kind}/{name}", name="save_definition")
 async def save_definition_route(kind: str, name: str, body: SaveBody) -> dict[str, Any]:
     # ADR-0077: an unknown kind, or content a kind's validator rejects (e.g.
     # unparseable skill frontmatter), raises ValueError in the service layer;
@@ -691,12 +688,7 @@ async def save_definition_route(kind: str, name: str, body: SaveBody) -> dict[st
 
 
 # version as query param, not path segment
-@studio_route(
-    "/definitions/{kind}/{name}/rollback",
-    method="POST",
-    area="definitions",
-    name="rollback_definition",
-)
+@_post("/definitions/{kind}/{name}/rollback", name="rollback_definition")
 async def rollback_definition_route(
     kind: str,
     name: str,
@@ -713,7 +705,7 @@ async def rollback_definition_route(
     return result
 
 
-@studio_route("/definitions/snapshot", method="POST", area="definitions", name="snapshot_current")
+@_post("/definitions/snapshot", name="snapshot_current")
 async def snapshot_current_route(
     kind: str | None = Query(default=None),
 ) -> dict[str, Any]:
