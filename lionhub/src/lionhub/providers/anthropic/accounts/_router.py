@@ -329,13 +329,13 @@ class AccountRouter:
     ) -> None:
         """Block the account and record the attempt's reason after a 401 or 403.
 
-        Both writes are shielded and both are tried (ADR-0126 D6, Amendment 17). A write the
-        ledger refuses is logged and does not stop the other. A refused block is held by this
-        router and written before its next reservation, so no reservation here can choose the
-        account first. The clock is read before the block call, and a reading that fails does
-        not stop the block: it is raised only when the block is refused, and then nothing is
-        held and the attempt's reason is not recorded.
-        Any other error propagates.
+        Both writes are shielded (ADR-0126 D6, Amendment 17). A write the ledger refuses as
+        busy or unavailable is logged and does not stop the other. A refused block is held by
+        this router and written before its next reservation, so no reservation here can choose
+        the account first. The clock is read before the block call, and a reading that fails
+        does not stop the block: it is raised only when the block is refused, and then the
+        refusal is logged, nothing is held and the attempt's reason is not recorded. Any other
+        error propagates.
         """
         with CancelScope(shield=True):
             try:
@@ -350,6 +350,13 @@ class AccountRouter:
                 if exc.code not in _REFUSED_WRITE:
                     raise
                 if since is None:
+                    _LOGGER.warning(
+                        "ledger refused the account block and the clock gave no reading, "
+                        "nothing held: code %s, account %s, attempt %s",
+                        exc.code.value,
+                        attempt.account,
+                        attempt.attempt_id,
+                    )
                     raise unread from None
                 self._hold_block(attempt, reason, since, exc)
         try:
@@ -367,9 +374,15 @@ class AccountRouter:
     def _hold_block(
         self, attempt: RouterAttempt, reason: str, since: datetime, exc: AccountRoutingError
     ) -> None:
-        """Keep a block the ledger refused until this router's next reservation writes it."""
+        """Keep a block the ledger refused until this router's next reservation writes it.
+
+        The entry keeps the latest refusal by its time. Writes complete in any order, so a
+        refusal read earlier whose write was refused later leaves a later entry in place.
+        """
         with self._pending_lock:
-            self._pending_blocks[attempt.account] = (reason, since)
+            held = self._pending_blocks.get(attempt.account)
+            if held is None or held[1] <= since:
+                self._pending_blocks[attempt.account] = (reason, since)
         _LOGGER.warning(
             "ledger refused the account block, held until the next reservation: "
             "code %s, account %s, attempt %s",

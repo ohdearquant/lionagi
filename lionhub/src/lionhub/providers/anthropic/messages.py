@@ -934,10 +934,11 @@ class AnthropicMessagesEndpoint(Endpoint):
                 status = response.status_code
                 reason = None if status == 200 else _rejection_reason(status)
                 if reason == "auth_required":
-                    # Both writes are shielded and both are tried. A refused block is held by
-                    # the router until its next reservation, and the caller gets auth_failed
-                    # whatever the ledger answered, except for a refused block while the clock
-                    # gives no reading (ADR-0126 Amendment 17).
+                    # Both writes are shielded. A write the ledger refuses as busy or
+                    # unavailable does not stop the other, a refused block is held by the
+                    # router until its next reservation, and the caller gets auth_failed;
+                    # a refused block while the clock gives no reading and any other ledger
+                    # error propagate instead (ADR-0126 Amendment 17).
                     await router.record_auth_refusal(attempt, reason, http_status=status)
                     raise _RoutedNoRetryError(
                         RouterErrorCode.AUTH_FAILED.value,
@@ -1462,10 +1463,11 @@ class AnthropicMessagesEndpoint(Endpoint):
                     status = response.status_code
                     reason = None if status == 200 else _rejection_reason(status)
                     if reason == "auth_required":
-                        # Both writes are shielded and both are tried. A refused block is held
-                        # by the router until its next reservation, and the caller gets
-                        # auth_failed whatever the ledger answered, except for a refused block
-                        # while the clock gives no reading (ADR-0126 Amendment 17).
+                        # Both writes are shielded. A write the ledger refuses as busy or
+                        # unavailable does not stop the other, a refused block is held by
+                        # the router until its next reservation, and the caller gets
+                        # auth_failed; a refused block while the clock gives no reading and
+                        # any other ledger error propagate instead (ADR-0126 Amendment 17).
                         # The attempt counts as settled before the writes, so a cancellation
                         # arriving during them does not record a second outcome.
                         settled = True

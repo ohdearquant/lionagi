@@ -478,6 +478,56 @@ async def test_concurrent_reservations_write_one_held_block_once(monkeypatch, tm
     assert router_module.get_router()._pending_blocks == {}
 
 
+async def _record_refusal_read_at(monkeypatch, router, since):
+    """A 401 on ``primary`` whose clock read ``since`` and whose two writes are both refused."""
+    attempt = SimpleNamespace(account="primary", attempt_id=uuid4())
+    _refuse_next(monkeypatch, "block", RouterErrorCode.LEDGER_BUSY)
+    _refuse_next(
+        monkeypatch,
+        "settle",
+        RouterErrorCode.LEDGER_BUSY,
+        when=lambda attempt_id, _evidence: attempt_id == attempt.attempt_id,
+    )
+    router.ledger.read_clock = lambda: since
+    try:
+        await router.record_auth_refusal(attempt, "auth_required", http_status=401)
+    finally:
+        del router.ledger.read_clock
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", ["earlier-completes-last", "control-in-order"])
+async def test_an_earlier_refusal_completing_last_keeps_the_later_entry(
+    monkeypatch, tmp_path, order
+):
+    path = _install_accounts(monkeypatch, tmp_path)
+    model, transport = _routed_model(monkeypatch, [_response(), _unauthorized(), _response()])
+    owner = uuid4()
+    # A first request puts the account in the ledger, so an operator can clear it.
+    await _call(model, owner)
+    router = router_module.get_router()
+    earlier = router.ledger.read_clock()
+    # An operator clear after the earlier refusal's reading and before the later one's.
+    await router.ledger.clear_block(uuid4(), "anthropic", "primary", "operator clear")
+    if order == "control-in-order":
+        await _record_refusal_read_at(monkeypatch, router, earlier)
+    _refuse_next(monkeypatch, "block", RouterErrorCode.LEDGER_BUSY)
+    await _refused_by_provider(model, transport, owner)
+    ((_reason, later),) = router._pending_blocks.values()
+    assert later > earlier
+    if order == "earlier-completes-last":
+        await _record_refusal_read_at(monkeypatch, router, earlier)
+
+    assert router._pending_blocks == {"primary": ("auth_required", later)}
+    with pytest.raises(AccountRoutingError) as caught:
+        await _call(model, owner)
+
+    assert caught.value.code is RouterErrorCode.ACCOUNT_BLOCKED
+    assert len(transport.calls) == 2
+    assert _block_reason(path, "primary") == "auth_required"
+    assert router._pending_blocks == {}
+
+
 def _clock_fails_after_the_answer(monkeypatch, transport, *, reads=None):
     """Make the ledger's clock return a naive time once the provider has answered.
 
@@ -532,7 +582,7 @@ async def test_a_clock_that_fails_after_a_401_does_not_stop_the_block(
 @REFUSALS
 @CLOCK
 async def test_a_refused_block_with_a_failing_clock_holds_nothing(
-    monkeypatch, tmp_path, streamed, code, clock_fails
+    monkeypatch, tmp_path, caplog, streamed, code, clock_fails
 ):
     path, model, transport, warm = await _prime(monkeypatch, tmp_path, [_unauthorized()])
     model.endpoint.retry_config = RetryConfig(max_retries=2, base_delay=0.01, jitter=False)
@@ -541,15 +591,22 @@ async def test_a_refused_block_with_a_failing_clock_holds_nothing(
     if clock_fails:
         _clock_fails_after_the_answer(monkeypatch, transport)
 
-    with pytest.raises((ValueError, AccountRoutingError)) as caught:
+    with (
+        caplog.at_level(logging.WARNING),
+        pytest.raises((ValueError, AccountRoutingError)) as caught,
+    ):
         await _send(model, streamed)
 
-    _attempt_id, attempt_account, state, _cost, outcome = _attempts(path)[-1]
+    attempt_id, attempt_account, state, _cost, outcome = _attempts(path)[-1]
     assert attempt_account == account
     assert refused
     assert len(transport.calls) == 2
     assert state == "open"
     assert _block_reason(path, account) is None
+    # One WARNING for the one refused write, held or not, with its code, account and attempt.
+    (warning,) = _refusal_warnings(caplog)
+    assert code.value in warning and account in warning and attempt_id in warning
+    assert CANARY not in caplog.text
     pending = router_module.get_router()._pending_blocks
     if not clock_fails:
         assert caught.value.code is RouterErrorCode.AUTH_FAILED
