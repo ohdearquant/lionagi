@@ -228,6 +228,7 @@ dependencies = [
  "hmac",
  "proptest",
  "serde",
+ "serde_json",
  "sha2",
  "subtle",
  "thiserror",
