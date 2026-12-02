@@ -52,6 +52,7 @@ from lionhub.orchestration.runs import (
     _SubscriptionFallbackResumeError,
 )
 from lionhub.providers._subagent_admission import refuse_nested_agent
+from lionhub.state.lifecycle.notify_settings import check_correlation_id
 
 from . import config
 from ._child_actor import ChildActorError, SubmittingActorError, mint_child_actor_config
@@ -1424,6 +1425,7 @@ def submit(
     notify_command: str | None = None,
     notify_target: str | None = None,
     notify_sender: str | None = None,
+    correlation_id: str | None = None,
     mcp_config: str | None = None,
     no_mcp_config: bool = False,
     exclude_mcp_servers: list[str] | None = None,
@@ -1491,6 +1493,11 @@ def submit(
         raise ValueError(f"unknown job kind {kind!r}; expected one of {sorted(_KIND_ARGV)}")
     if hooks_from is not None and kind != "agent":
         raise SubmitInputError("hooks_from is taken by agent runs only")
+    if correlation_id is not None:
+        try:
+            check_correlation_id(correlation_id)
+        except ValueError as exc:
+            raise SubmitInputError(str(exc)) from None
     # Checked in this server, which is alive and inside the tree of whatever started it: the
     # detached run checks again, but a server that exits first leaves it outside that tree
     # (ADR-0133 D7).
@@ -1816,6 +1823,10 @@ def submit(
         "notify_command": notify_command,
         "notify_target": notify_target,
         "notify_sender": notify_sender,
+        # The caller's own correlation value, already on the child's argv as
+        # --correlation-id; kept here so a notice sent for a run that never got
+        # that far still carries it.
+        "correlation_id": correlation_id,
         "notify_warning": notify_warning,
         # The actor a write-capable run signs as, the config minted for it, and
         # the submitting actor it was derived from. None for every other submit.
@@ -1919,6 +1930,7 @@ def submit(
         "excluded_mcp_servers": recorded_exclusions,
         "mcp_config_servers": declared_mcp_servers,
         "notify_sender": notify_sender,
+        "correlation_id": correlation_id,
         **({"notify_warning": notify_warning} if notify_warning else {}),
         "child_actor": minted.actor if minted else None,
         "child_actor_config": minted.config_path if minted else None,

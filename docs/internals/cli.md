@@ -198,7 +198,10 @@ flow` / `li play` additionally finalize and scope to an **invocation** when
 separate from the settings-level `notify.on_terminal` handler, which sends
 the [executable terminal notice](runtime.md#executable-terminal-notices).
 Run commands accept `--notify-sender LABEL` as a routing label for the
-configured notice. The `--notify` override carries the legacy payload. It
+configured notice, and `--correlation-id ID` for a value of the caller's own
+that every notice of the run returns unchanged as `correlation_id`. The
+`--notify` override carries the legacy payload with the common notice fields
+added beside it. It
 registers as an *override* (`TerminalCallbackRegistry.register`), so it
 replaces the settings-resolved handler for this one run's entity only;
 other runs still get the settings-level handler unaffected. For backward

@@ -469,7 +469,11 @@ def _delivery_subject(monkeypatch, tmp_path, consumer, handler):
 
     from lionhub.serve.cli.orchestrate import _notify
 
-    run = SimpleNamespace(run_id="run-worker", notify_outcome_path=tmp_path / "notify.json")
+    run = SimpleNamespace(
+        run_id="run-worker",
+        notify_outcome_path=tmp_path / "notify.json",
+        artifact_root=tmp_path / "artifacts",
+    )
     monkeypatch.setattr(
         _notify,
         "resolve_notify_config",

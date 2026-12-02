@@ -45,6 +45,7 @@ from .callbacks import (
 logger = logging.getLogger("lionagi.state.lifecycle.notify_settings")  # its name before the move
 
 __all__ = (
+    "MAX_CORRELATION_ID_CHARS",
     "NotifyConfigResolution",
     "NotifyProvenance",
     "DurableRunRecorder",
@@ -52,6 +53,7 @@ __all__ = (
     "ResolvedNotifyHandler",
     "RunNotifyRecord",
     "build_handler",
+    "check_correlation_id",
     "classify_notify_provenance",
     "record_notify_outcome_to_run",
     "record_notify_rejection_to_run",
@@ -583,6 +585,29 @@ PayloadBuilder = Callable[[RunTerminalEnvelope], dict[str, Any]]
 ArgvBuilder = Callable[[tuple[str, ...], RunTerminalEnvelope], Sequence[str]]
 EnvBuilder = Callable[[RunTerminalEnvelope], Mapping[str, str]]
 
+# The longest correlation_id a caller may give. A longer one is refused where it
+# enters, at the --correlation-id flag and at an MCP submit, so no record, argv,
+# environment or notice ever holds one.
+MAX_CORRELATION_ID_CHARS = 200
+
+
+def check_correlation_id(value: object) -> str:
+    """Return *value* when a run can carry it as its caller's correlation_id.
+
+    Raises ``ValueError`` naming the rule when *value* is not a string, is empty,
+    or is longer than ``MAX_CORRELATION_ID_CHARS`` characters. A caller with no
+    value leaves the field out, and the notice then reads ``null``.
+    """
+    if not isinstance(value, str):
+        raise ValueError(f"correlation_id must be a string, not {type(value).__name__}")
+    if not value:
+        raise ValueError("correlation_id must not be empty; leave it out to send null")
+    if len(value) > MAX_CORRELATION_ID_CHARS:
+        raise ValueError(
+            f"correlation_id is {len(value)} characters; the limit is {MAX_CORRELATION_ID_CHARS}"
+        )
+    return value
+
 
 @dataclass(frozen=True)
 class TerminalNoticeContext:
@@ -593,6 +618,7 @@ class TerminalNoticeContext:
     sender: str | None = None
     cwd: str | None = None
     output_dir: str | None = None
+    correlation_id: str | None = None
 
     def payload(self, envelope: RunTerminalEnvelope) -> dict[str, Any]:
         output_dir = self.output_dir or next(
@@ -612,6 +638,7 @@ class TerminalNoticeContext:
             sender=self.sender,
             cwd=self.cwd,
             output_dir=output_dir,
+            correlation_id=self.correlation_id,
             extensions=envelope.to_dict(),
         )
 
@@ -625,9 +652,14 @@ def build_terminal_notice_payload(
     sender: str | None = None,
     cwd: str | None = None,
     output_dir: str | None = None,
+    correlation_id: str | None = None,
     extensions: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build the common executable-notifier fields and retain existing extension fields."""
+    """Build the common executable-notifier fields and retain existing extension fields.
+
+    *correlation_id* is the caller's own value, given at submit, returned unchanged;
+    it is ``None`` when the caller gave none.
+    """
     payload = dict(extensions or {})
     payload.setdefault("schema_version", SCHEMA_VERSION)
     payload.update(
@@ -638,6 +670,7 @@ def build_terminal_notice_payload(
         sender=sender,
         cwd=cwd,
         output_dir=output_dir,
+        correlation_id=correlation_id,
     )
     return payload
 

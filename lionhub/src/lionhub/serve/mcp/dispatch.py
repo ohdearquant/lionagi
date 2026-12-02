@@ -1340,6 +1340,7 @@ def _run_spawn(
             notify_command=args.get("notify_command"),
             notify_target=args.get("notify_seat"),
             notify_sender=args.get("notify_sender"),
+            correlation_id=args.get("correlation_id"),
             mcp_config=args.get("mcp_config"),
             no_mcp_config=bool(args.get("no_mcp_config")),
             exclude_mcp_servers=args.get("exclude_mcp_servers"),

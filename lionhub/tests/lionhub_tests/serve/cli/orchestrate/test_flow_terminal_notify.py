@@ -720,6 +720,172 @@ async def test_run_flow_fires_hook_without_invocation_id(temp_db_path: Path, tmp
     assert payload["kind"] == "flow"
 
 
+async def test_the_settings_notifier_of_a_cli_flow_carries_the_callers_value(
+    temp_db_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """With only `notify.on_terminal` configured, the flow command's own wiring
+    hands the caller's value to the settings notifier."""
+    monkeypatch.setenv("HOME", str(tmp_path / "isolated_home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "isolated_home" / ".lionagi"))
+    env = _make_env(tmp_path)
+    out_file = tmp_path / "captured.jsonl"
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    _write_project_settings(
+        repo_dir,
+        {
+            "enabled": True,
+            "adapter": {
+                "kind": "exec",
+                "argv": [
+                    sys.executable,
+                    "-c",
+                    "import sys\n"
+                    "with open(sys.argv[1], 'a', encoding='utf-8') as output:\n"
+                    "    output.write(sys.stdin.read() + '\\n')\n",
+                    str(out_file),
+                ],
+            },
+        },
+    )
+
+    from lionhub.state.lifecycle.callbacks import DEFAULT_TERMINAL_CALLBACKS
+    from lionhub.state.lifecycle.notify_settings import register_settings_terminal_callback
+
+    assert register_settings_terminal_callback(project_dir=str(repo_dir)) is True
+    try:
+        with (
+            patch(
+                "lionhub.serve.cli.orchestrate.flow.setup_orchestration",
+                AsyncMock(return_value=env),
+            ),
+            patch(
+                "lionhub.serve.cli.orchestrate.flow._run_flow_inner",
+                AsyncMock(return_value="ok"),
+            ),
+        ):
+            await _run_flow(
+                "claude", "do the thing", cwd=str(repo_dir), correlation_id="caller-settings"
+            )
+    finally:
+        DEFAULT_TERMINAL_CALLBACKS.unregister("notify.settings.on_terminal")
+
+    payloads = [json.loads(line) for line in out_file.read_text().splitlines()]
+    assert payloads
+    assert [payload["correlation_id"] for payload in payloads] == ["caller-settings"] * len(
+        payloads
+    )
+
+
+def _checkpoint_from(config: dict) -> dict:
+    return {
+        "version": 3,
+        "session_id": "prior-session",
+        "prompt": "do the thing",
+        "plan": [],
+        "flow_context": {},
+        "ops": {},
+        "spawned": [],
+        "config": config,
+    }
+
+
+async def _checkpointed_config(tmp_path: Path, **flags) -> dict:
+    """The checkpoint config a first run of the flow hands off for writing."""
+    inner = AsyncMock(return_value="ok")
+    with (
+        patch(
+            "lionhub.serve.cli.orchestrate.flow.setup_orchestration",
+            AsyncMock(return_value=_make_env(tmp_path)),
+        ),
+        patch("lionhub.serve.cli.orchestrate.flow._run_flow_inner", inner),
+    ):
+        await _run_flow("claude", "do the thing", no_mcp_config=True, **flags)
+    return dict(inner.call_args.kwargs["checkpoint_config"])
+
+
+async def _resumed_notice(tmp_path: Path, checkpoint: dict, name: str, **flags) -> dict:
+    """Resume the checkpoint through the real `_run_flow` and read its `--notify` payload."""
+    from lionhub.serve.cli.orchestrate import flow as flow_module
+
+    out_file = tmp_path / f"{name}.json"
+    with (
+        patch.object(
+            flow_module,
+            "resolve_checkpoint_target",
+            AsyncMock(return_value=(SimpleNamespace(), checkpoint)),
+        ),
+        patch.object(
+            flow_module, "setup_orchestration", AsyncMock(return_value=_make_env(tmp_path))
+        ),
+        patch.object(flow_module, "_run_flow_inner", AsyncMock(return_value="ok")),
+    ):
+        _result, terminal_status = await flow_module._resume_flow(
+            "run-test-1", notify=_capture_command(out_file), **flags
+        )
+    assert terminal_status == "completed"
+    return json.loads(out_file.read_text())
+
+
+async def test_a_resumed_flow_keeps_the_correlation_id_it_started_with(
+    temp_db_path: Path, tmp_path: Path
+):
+    config = await _checkpointed_config(tmp_path, correlation_id="caller-7")
+    assert config["correlation_id"] == "caller-7"
+
+    notice = await _resumed_notice(tmp_path, _checkpoint_from(config), "kept")
+
+    assert notice["correlation_id"] == "caller-7"
+
+
+async def test_a_correlation_id_passed_on_resume_replaces_the_checkpointed_one(
+    temp_db_path: Path, tmp_path: Path
+):
+    config = await _checkpointed_config(tmp_path, correlation_id="caller-7")
+
+    notice = await _resumed_notice(
+        tmp_path, _checkpoint_from(config), "replaced", correlation_id="caller-8"
+    )
+
+    assert notice["correlation_id"] == "caller-8"
+
+
+async def test_a_resumed_flow_without_a_correlation_id_still_sends_null(
+    temp_db_path: Path, tmp_path: Path
+):
+    config = await _checkpointed_config(tmp_path)
+    assert config["correlation_id"] is None
+
+    notice = await _resumed_notice(tmp_path, _checkpoint_from(config), "absent")
+
+    assert notice["correlation_id"] is None
+
+
+@pytest.mark.parametrize("recorded", ["", "c" * 201, 7], ids=["empty", "too-long", "not-a-string"])
+async def test_a_resume_refuses_a_checkpointed_correlation_id_the_flag_would_refuse(
+    tmp_path: Path, recorded
+):
+    from lionhub.orchestration.flow.checkpoint import FlowResumeError
+    from lionhub.serve.cli.orchestrate import flow as flow_module
+
+    checkpoint = _checkpoint_from({"no_mcp_config": True, "correlation_id": recorded})
+    resumed = AsyncMock(return_value=("ok", "completed"))
+    with (
+        patch.object(
+            flow_module,
+            "resolve_checkpoint_target",
+            AsyncMock(return_value=(SimpleNamespace(), checkpoint)),
+        ),
+        patch.object(flow_module, "_run_flow", resumed),
+    ):
+        with pytest.raises(FlowResumeError, match="--correlation-id"):
+            await flow_module._resume_flow("run-test-1")
+        await flow_module._resume_flow("run-test-1", correlation_id="caller-9")
+
+    resumed.assert_awaited_once()
+    assert resumed.call_args.kwargs["correlation_id"] == "caller-9"
+
+
 async def test_flow_finalize_after_kill_keeps_the_kill_outcome(
     temp_db_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
 ):

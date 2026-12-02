@@ -299,6 +299,13 @@ def test_command_override_substitutes_and_delivers(job, monkeypatch, label_field
         "sender": None,
         "cwd": None,
         "output_dir": None,
+        "correlation_id": None,
+        "correlation": {
+            "invocation_id": None,
+            "session_id": None,
+            "schedule_run_id": None,
+            "run_id": None,
+        },
         **({"resume_id": None} if label_fields.get("kind") == "agent" else {}),
     }
     assert rec["notify_delivery"] == {
@@ -1397,6 +1404,13 @@ def test_both_callers_deliver_from_the_same_directory(monkeypatch, tmp_path, exp
             "target": "reviewer-b",
             "cwd": str(run_dir),
             "output_dir": str(artifact_root),
+            "correlation_id": None,
+            "correlation": {
+                "invocation_id": None,
+                "session_id": None,
+                "schedule_run_id": None,
+                "run_id": None,
+            },
             "resume_id": None,
         }
 

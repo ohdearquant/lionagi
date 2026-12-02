@@ -156,6 +156,7 @@ TOP_LEVEL_COMMANDS = [
 ORCHESTRATE_FANOUT_FLAGS = [
     "--agent",
     "--bypass",
+    "--correlation-id",
     "--cwd",
     "--effort",
     "--fast",
@@ -194,6 +195,7 @@ ORCHESTRATE_FLOW_FLAGS = [
     "--background",
     "--bare",
     "--bypass",
+    "--correlation-id",
     "--cwd",
     "--dry-run",
     "--effort",

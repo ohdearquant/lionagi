@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import subprocess
@@ -39,13 +40,19 @@ from lionagi.ln import (
     terminate_process_group,
 )
 from lionagi.ln._proc import env_without_state_db_url
-from lionhub.state.lifecycle.callbacks import HANDLER_BUDGET_SECONDS
-from lionhub.state.lifecycle.notify_settings import build_terminal_notice_payload
+from lionhub.state.lifecycle.callbacks import HANDLER_BUDGET_SECONDS, Correlation
+from lionhub.state.lifecycle.notify_settings import (
+    MAX_CORRELATION_ID_CHARS,
+    build_terminal_notice_payload,
+    check_correlation_id,
+)
 
 # The CLI runs this file's module by absolute interpreter path; lionagi is on
 # the path because that interpreter is the one lionagi is installed in.
 from . import config, jobs
 from ._terminal_cause import read_terminal_cause
+
+_logger = logging.getLogger(__name__)
 
 _DELIVERY_TIMEOUT_S = 30
 
@@ -312,26 +319,86 @@ def _delivery_env(sender: str) -> dict[str, str] | None:
     return env
 
 
-def _terminal_reason_from_env() -> str | None:
-    """Read the flow callback's controlled reason from its versioned payload.
+def _notify_payload_from_env() -> dict[str, Any] | None:
+    """The flow callback's payload, when this hook runs as its ``--notify`` adapter.
 
     The MCP hook is itself launched as a flow ``--notify`` adapter, whose
-    payload is already carried in ``LIONAGI_NOTIFY_PAYLOAD``. Accept only a
-    registered reason code so an inherited free-form environment value can
-    never become unbounded status data or downstream notification content.
+    payload is already carried in ``LIONAGI_NOTIFY_PAYLOAD``. ``None`` when the
+    variable is unset or does not hold a JSON object.
     """
     raw = os.environ.get("LIONAGI_NOTIFY_PAYLOAD")
     if not raw:
         return None
     try:
         payload = json.loads(raw)
-        reason_code = payload.get("reason_code") if isinstance(payload, dict) else None
-        if not isinstance(reason_code, str):
-            return None
-        from lionhub.state.reasons import validate_reason_code
+    except (TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
 
+
+def _terminal_reason_from_env() -> str | None:
+    """Read the flow callback's controlled reason from its versioned payload.
+
+    Accept only a registered reason code so an inherited free-form environment
+    value can never become unbounded status data or downstream notification
+    content.
+    """
+    reason_code = (_notify_payload_from_env() or {}).get("reason_code")
+    if not isinstance(reason_code, str):
+        return None
+    from lionhub.state.reasons import validate_reason_code
+
+    try:
         return validate_reason_code(reason_code)
     except (TypeError, ValueError):
+        return None
+
+
+# An id longer than this is not one the run wrote, so it is dropped rather than
+# carried into the notice.
+_MAX_CORRELATION_VALUE_CHARS = MAX_CORRELATION_ID_CHARS
+
+
+def _correlation_value(value: Any) -> str | None:
+    if isinstance(value, str) and 0 < len(value) <= _MAX_CORRELATION_VALUE_CHARS:
+        return value
+    return None
+
+
+def _notice_correlation(source: Any) -> dict[str, str | None]:
+    """The lifecycle correlation keys, each a bounded string or None.
+
+    Same keys as the exec adapter's ``correlation``, so one reader serves both
+    notice paths. A key this producer does not know reads None.
+    """
+    known = source if isinstance(source, dict) else {}
+    return {key: _correlation_value(known.get(key)) for key in Correlation().to_dict()}
+
+
+def _terminal_correlation_from_env() -> dict[str, Any] | None:
+    """The run's lifecycle correlation from the flow callback's payload, unfiltered.
+
+    :func:`deliver_terminal_notice` passes it through :func:`_notice_correlation`,
+    which keeps only bounded string ids, before anything is sent.
+    """
+    correlation = (_notify_payload_from_env() or {}).get("correlation")
+    return correlation if isinstance(correlation, dict) else None
+
+
+def _caller_correlation_id(job: dict[str, Any] | None) -> str | None:
+    """The caller's correlation_id from the job record, checked again before it is sent.
+
+    Submit refuses a bad value, but the record is a file read back from disk, so a
+    value that no longer passes the same check is dropped with a warning and the
+    notice reads null. The warning names the rule, never the value.
+    """
+    value = (job or {}).get("correlation_id")
+    if value is None:
+        return None
+    try:
+        return check_correlation_id(value)
+    except ValueError as exc:
+        _logger.warning("dropping the job record's correlation_id from the notice: %s", exc)
         return None
 
 
@@ -546,6 +613,7 @@ def deliver_terminal_notice(
     reason_code: str | None = None,
     reason_detail: str | None = None,
     timeout: float = _DELIVERY_TIMEOUT_S,
+    correlation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Attempt this run's configured terminal notice and report what came of it.
 
@@ -565,6 +633,11 @@ def deliver_terminal_notice(
     asked and has no delivery command anywhere comes back as a
     ``no_delivery_command`` failure rather than as the bare
     ``{"attempted": False}`` of a run that never asked.
+
+    The notice carries the caller's ``correlation_id`` from the job record and
+    *correlation*, the run's lifecycle ids, under the keys the exec adapter
+    uses; a caller with no lifecycle ids to hand passes None and every id
+    reads null.
     """
     asked = bool(target) or bool(sender)
     target = target or os.environ.get("LIONAGI_MCP_NOTIFY_TARGET") or ""
@@ -623,11 +696,16 @@ def deliver_terminal_notice(
                 if isinstance(artifact_root, str) and os.path.isabs(artifact_root)
                 else None
             ),
-            extensions=(
-                {**fields, "resume_id": jobs._saved_agent_branch_id(run_id)}
-                if job and job.get("kind") == "agent"
-                else fields
-            ),
+            correlation_id=_caller_correlation_id(job),
+            extensions={
+                **fields,
+                "correlation": _notice_correlation(correlation),
+                **(
+                    {"resume_id": jobs._saved_agent_branch_id(run_id)}
+                    if job and job.get("kind") == "agent"
+                    else {}
+                ),
+            },
         )
         return _deliver(
             _substitute(template, fields),
@@ -704,6 +782,7 @@ def main(argv: list[str] | None = None) -> int:
         reason_code=(terminal.record or {}).get("reason_code") or reason_code,
         reason_detail=(terminal.record or {}).get("reason_detail") or (cause or {}).get("detail"),
         timeout=_supervised_delivery_timeout(),
+        correlation=_terminal_correlation_from_env(),
     )
     recorded = jobs.record_notify_delivery(args.run_id, outcome)
     _note_delivery_in_console_log(args.run_id, outcome)
