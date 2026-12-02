@@ -52,16 +52,20 @@ class BoundedInt:
 class BoundedString:
     """A string of at most ``max_length`` characters, refused by the parser past it.
 
-    Declared on the argument so a reader of the parser can describe the limit:
-    the MCP projection advertises it as ``maxLength``.
+    With ``allow_empty=False`` an empty string is refused too. Declared on the
+    argument so a reader of the parser can describe the limits: the MCP
+    projection advertises them as ``maxLength`` and ``minLength``.
     """
 
-    def __init__(self, max_length: int) -> None:
+    def __init__(self, max_length: int, *, allow_empty: bool = True) -> None:
         self.max_length = max_length
+        self.allow_empty = allow_empty
         # argparse prints `type.__name__` in its own error prose.
         self.__name__ = "str"
 
     def __call__(self, raw: str) -> str:
+        if not raw and not self.allow_empty:
+            raise argparse.ArgumentTypeError("must not be empty")
         if len(raw) > self.max_length:
             raise argparse.ArgumentTypeError(
                 f"must be at most {self.max_length} characters, not {len(raw)}"
@@ -69,7 +73,7 @@ class BoundedString:
         return raw
 
     def __repr__(self) -> str:  # pragma: no cover - diagnostics only
-        return f"BoundedString({self.max_length})"
+        return f"BoundedString({self.max_length}, allow_empty={self.allow_empty})"
 
 
 class JsonArgument:

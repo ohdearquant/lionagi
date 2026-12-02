@@ -327,17 +327,47 @@ def test_the_flag_refuses_a_value_past_the_limit_and_names_it(path):
     assert project(path).schema["properties"]["correlation_id"]["maxLength"] == limit
 
 
+@pytest.mark.parametrize("path", ["agent", "orchestrate flow", "orchestrate fanout"])
+def test_the_flag_refuses_an_empty_value(path):
+    to_value = build_parser_for(path)._option_string_actions["--correlation-id"].type
+
+    with pytest.raises(argparse.ArgumentTypeError, match="must not be empty"):
+        to_value("")
+    assert to_value("c") == "c"
+    assert project(path).schema["properties"]["correlation_id"]["minLength"] == 1
+
+
 @pytest.mark.parametrize(
     ("value", "message"),
     [
         ("c" * (notify_settings.MAX_CORRELATION_ID_CHARS + 1), "the limit is 200"),
         (7, "must be a string"),
+        ("", "must not be empty"),
     ],
-    ids=["too-long", "not-a-string"],
+    ids=["too-long", "not-a-string", "empty"],
 )
-def test_an_mcp_submit_refuses_a_value_past_the_limit(tmp_path, value, message):
+def test_an_mcp_submit_refuses_a_value_the_flag_would_refuse(tmp_path, value, message):
     with pytest.raises(jobs.SubmitInputError, match=message):
         jobs.submit("agent", [], prompt="hi", cwd=str(tmp_path), correlation_id=value)
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    ["", "c" * (notify_settings.MAX_CORRELATION_ID_CHARS + 1), 7],
+    ids=["empty", "too-long", "not-a-string"],
+)
+def test_the_mcp_notice_drops_a_job_record_value_that_fails_the_check(
+    monkeypatch, tmp_path, caplog, recorded
+):
+    with caplog.at_level("WARNING", logger=_notify_hook.__name__):
+        payload = _mcp_notice(monkeypatch, tmp_path, {"correlation_id": recorded}, None)
+
+    assert read_notice(payload)[1] is None
+    (record,) = [r for r in caplog.records if r.name == _notify_hook.__name__]
+    assert record.levelname == "WARNING"
+    assert "correlation_id" in record.getMessage()
+    if isinstance(recorded, str) and recorded:
+        assert recorded not in record.getMessage()
 
 
 async def test_the_settings_notifier_for_a_cli_run_carries_the_callers_value(monkeypatch, tmp_path):

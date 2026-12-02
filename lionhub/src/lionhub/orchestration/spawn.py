@@ -824,7 +824,7 @@ def add_common_cli_args(
     parser.add_argument(
         "--correlation-id",
         metavar="ID",
-        type=BoundedString(MAX_CORRELATION_ID_CHARS),
+        type=BoundedString(MAX_CORRELATION_ID_CHARS, allow_empty=False),
         default=None,
         help=(
             "Your own value for matching this run to its terminal notice. It is "

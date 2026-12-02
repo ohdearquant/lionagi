@@ -594,11 +594,14 @@ MAX_CORRELATION_ID_CHARS = 200
 def check_correlation_id(value: object) -> str:
     """Return *value* when a run can carry it as its caller's correlation_id.
 
-    Raises ``ValueError`` naming the rule when *value* is not a string or is
-    longer than ``MAX_CORRELATION_ID_CHARS`` characters.
+    Raises ``ValueError`` naming the rule when *value* is not a string, is empty,
+    or is longer than ``MAX_CORRELATION_ID_CHARS`` characters. A caller with no
+    value leaves the field out, and the notice then reads ``null``.
     """
     if not isinstance(value, str):
         raise ValueError(f"correlation_id must be a string, not {type(value).__name__}")
+    if not value:
+        raise ValueError("correlation_id must not be empty; leave it out to send null")
     if len(value) > MAX_CORRELATION_ID_CHARS:
         raise ValueError(
             f"correlation_id is {len(value)} characters; the limit is {MAX_CORRELATION_ID_CHARS}"

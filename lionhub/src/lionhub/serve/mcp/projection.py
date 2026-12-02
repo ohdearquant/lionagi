@@ -293,6 +293,8 @@ def _project_action(
             }
         elif isinstance(action.type, BoundedString):
             item = {"type": "string", "maxLength": action.type.max_length}
+            if not action.type.allow_empty:
+                item["minLength"] = 1
         else:
             item = {"type": _scalar_type(path, action, label)}
         enum = _choices_enum(path, action, label)

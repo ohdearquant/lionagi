@@ -53,6 +53,7 @@ from lionhub.orchestration.spawn import (
     parse_model_spec,
     strip_connector_grant,
 )
+from lionhub.state.lifecycle.notify_settings import check_correlation_id
 from lionhub.tools.communication.messenger import LionMessenger
 
 from .._agent_depth import stamp_worker_depth
@@ -3320,6 +3321,7 @@ async def _run_flow(
             "mcp_config": _canonical_mcp_config(mcp_config, base=mcp_launch_dir),
             "no_mcp_config": no_mcp_config,
             "mcp_launch_dir": mcp_launch_dir,
+            "correlation_id": correlation_id,
         }
         if no_mcp_config_source is not None:
             _checkpoint_config["no_mcp_config_source"] = no_mcp_config_source
@@ -4132,8 +4134,9 @@ async def _resume_flow(
     correlation_id: str | None = None,
 ) -> tuple[str, str]:
     """Resolve a checkpointed run/session id and replay it through _run_flow.
-    dry_run/show_graph/notify/notify_sender/correlation_id come from the current invocation
-    (presentation overrides); every other _run_flow kwarg replays the persisted config."""
+    dry_run/show_graph/notify/notify_sender come from the current invocation (presentation
+    overrides). correlation_id replays the checkpointed value unless this invocation passes
+    its own, which replaces it. Every other _run_flow kwarg replays the persisted config."""
     _run_dir, checkpoint = await resolve_checkpoint_target(target)
     config = dict(checkpoint.get("config") or {})
     # A written graph's run: its plan is replayed from the checkpoint, and the copy of the
@@ -4237,7 +4240,17 @@ async def _resume_flow(
     if notify is not None:
         config["notify"] = notify
     config["notify_sender"] = notify_sender
-    config["correlation_id"] = correlation_id
+    # The caller's id belongs to the run, so a resume without one keeps the id the
+    # run started with; the checkpoint is a file, so its value is checked again.
+    if correlation_id is not None:
+        config["correlation_id"] = correlation_id
+    elif config.get("correlation_id") is not None:
+        try:
+            config["correlation_id"] = check_correlation_id(config["correlation_id"])
+        except ValueError as exc:
+            raise FlowResumeError(
+                f"The recorded correlation_id is unusable ({exc}); pass --correlation-id to replace it."
+            ) from None
     try:
         return await _run_flow(
             prompt=checkpoint.get("prompt", ""),

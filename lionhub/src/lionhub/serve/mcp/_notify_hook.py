@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import subprocess
@@ -43,12 +44,15 @@ from lionhub.state.lifecycle.callbacks import HANDLER_BUDGET_SECONDS, Correlatio
 from lionhub.state.lifecycle.notify_settings import (
     MAX_CORRELATION_ID_CHARS,
     build_terminal_notice_payload,
+    check_correlation_id,
 )
 
 # The CLI runs this file's module by absolute interpreter path; lionagi is on
 # the path because that interpreter is the one lionagi is installed in.
 from . import config, jobs
 from ._terminal_cause import read_terminal_cause
+
+_logger = logging.getLogger(__name__)
 
 _DELIVERY_TIMEOUT_S = 30
 
@@ -372,12 +376,30 @@ def _notice_correlation(source: Any) -> dict[str, str | None]:
 
 
 def _terminal_correlation_from_env() -> dict[str, Any] | None:
-    """The run's lifecycle correlation from the flow callback's payload.
+    """The run's lifecycle correlation from the flow callback's payload, unfiltered.
 
-    Every value is filtered by :func:`_notice_correlation` before it is sent.
+    :func:`deliver_terminal_notice` passes it through :func:`_notice_correlation`,
+    which keeps only bounded string ids, before anything is sent.
     """
     correlation = (_notify_payload_from_env() or {}).get("correlation")
     return correlation if isinstance(correlation, dict) else None
+
+
+def _caller_correlation_id(job: dict[str, Any] | None) -> str | None:
+    """The caller's correlation_id from the job record, checked again before it is sent.
+
+    Submit refuses a bad value, but the record is a file read back from disk, so a
+    value that no longer passes the same check is dropped with a warning and the
+    notice reads null. The warning names the rule, never the value.
+    """
+    value = (job or {}).get("correlation_id")
+    if value is None:
+        return None
+    try:
+        return check_correlation_id(value)
+    except ValueError as exc:
+        _logger.warning("dropping the job record's correlation_id from the notice: %s", exc)
+        return None
 
 
 def _resolve_delivery_cwd(
@@ -662,7 +684,6 @@ def deliver_terminal_notice(
         manifest = jobs._read_run_json_bounded(run_id) or {}
         artifact_root = manifest.get("artifact_root")
         notice_cwd = run_cwd or manifest.get("cwd")
-        caller_correlation = (job or {}).get("correlation_id")
         payload = build_terminal_notice_payload(
             run_id=run_id,
             status=status,
@@ -675,7 +696,7 @@ def deliver_terminal_notice(
                 if isinstance(artifact_root, str) and os.path.isabs(artifact_root)
                 else None
             ),
-            correlation_id=(caller_correlation if isinstance(caller_correlation, str) else None),
+            correlation_id=_caller_correlation_id(job),
             extensions={
                 **fields,
                 "correlation": _notice_correlation(correlation),
