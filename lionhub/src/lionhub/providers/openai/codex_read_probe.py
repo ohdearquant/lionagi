@@ -41,11 +41,11 @@ from typing import Any
 from lionagi._errors import ConfigurationError
 from lionhub.providers.openai import codex_sandbox_probe as sandbox_probe
 from lionhub.providers.openai._codex_permissions import (
+    _record_stem,
     binary_sha256,
     codex_binary_version,
     deny_entries,
     permission_profile_table,
-    probe_record_path,
 )
 
 __all__ = (
@@ -102,8 +102,8 @@ def read_record_dir() -> Path:
 
 
 def read_record_path(resolved: str, version: str, sha256: str) -> Path:
-    """The read record for one binary, named as its sandbox probe record is named."""
-    return read_record_dir() / probe_record_path(resolved, version, sha256).name
+    """The read record for one binary, named by the binary as its sandbox probe record is."""
+    return read_record_dir() / f"{_record_stem(resolved, version, sha256)}.json"
 
 
 def _system_read_roots() -> tuple[str, ...]:
