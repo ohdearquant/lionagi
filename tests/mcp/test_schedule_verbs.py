@@ -488,6 +488,22 @@ def test_apply_writes_nothing_when_a_row_belongs_to_another_set(store):
     assert _rows(replan) == [("lionagi/nightly", "UNCHANGED", schedule_id)]
 
 
+def test_apply_inside_an_agent_is_refused_and_writes_nothing(store, monkeypatch):
+    # The verb runs the command as a child, which inherits where this server runs.
+    tmp_path, write = store
+    path = write(_VALID_SET.format(cwd=tmp_path))
+    monkeypatch.setenv("LIONAGI_AGENT_DEPTH", "1")
+
+    entry = call("schedule.apply", {"file": path})
+    assert entry["ok"] is False
+    assert entry["error"]["kind"] == "conflict"
+    assert "nested agent refused" in entry["error"]["message"]
+
+    # A dry run stays open there, and shows the refused apply wrote nothing.
+    replan = result_of("schedule.apply", {"file": path, "dry_run": True})
+    assert _rows(replan) == [("lionagi/nightly", "CREATE", None)]
+
+
 def test_apply_refuses_a_relative_path(tmp_path):
     entry = call("schedule.apply", {"file": "schedules.yaml", "dry_run": True})
     assert entry["ok"] is False

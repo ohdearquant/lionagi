@@ -72,6 +72,10 @@ REVIEWED_PATHS = frozenset(
         "lifecycle",
         "monitor",
         "plugin info",
+        # Writes a declared set in one transaction, and enables schedules the daemon
+        # then fires, so without a dry run it is refused inside an agent like the
+        # other schedule writes. A dry run writes nothing.
+        "schedule apply",
         "schedule create",
         "schedule delete",
         "schedule disable",
