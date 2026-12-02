@@ -56,15 +56,13 @@ def lazy_import(
 
 def _bind_lazy_exports(namespace: dict):
     """Bind sorted exports and lazy hooks to one provider package's namespace."""
-    package = namespace["__name__"]
 
-    def resolve(name: str):
-        return namespace["lazy_import"](name, namespace["_LAZY_MAP"], package, namespace)
+    def __getattr__(name: str):  # noqa: N807
+        return namespace["lazy_import"](
+            name, namespace["_LAZY_MAP"], namespace["__name__"], namespace
+        )
 
-    def export_names():
+    def __dir__():  # noqa: N807
         return sorted(namespace["_LAZY_MAP"])
 
-    for hook, name in ((resolve, "__getattr__"), (export_names, "__dir__")):
-        hook.__module__ = package
-        hook.__name__ = hook.__qualname__ = name
-    return resolve, export_names, tuple(export_names())
+    return __getattr__, __dir__, tuple(__dir__())
