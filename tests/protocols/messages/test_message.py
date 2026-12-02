@@ -196,6 +196,16 @@ def test_message_restore_preserves_declared_template_field():
     assert "template" in restored.model_fields_set
 
 
+def test_message_restore_drops_unused_null_template():
+    stored = _MockMessage(content="stored message").to_dict()
+    stored["template"] = None
+
+    restored = _MockMessage.from_dict(stored)
+
+    assert "template" not in restored.to_dict()
+    assert "template" not in restored.model_fields_set
+
+
 def test_roled_message_content_always_message_content():
     """Content is always MessageContent, never dict."""
     message = _MockMessage(content={"text": "test"})
