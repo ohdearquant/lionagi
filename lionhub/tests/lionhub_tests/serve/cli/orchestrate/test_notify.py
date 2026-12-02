@@ -119,7 +119,7 @@ async def test_final_response_matches_in_every_notify_transport(
 
     monkeypatch.setattr(notify_settings, "_spawn_in_group", spawn)
     common = dict(
-        override="capture-notify {payload} {status} {invocation_id}",
+        override="capture-notify {status}",
         run=run,
         entity_kind="invocation",
         entity_id="inv-123",
@@ -169,13 +169,8 @@ async def test_final_response_matches_in_every_notify_transport(
     assert env_payload.encode() == legacy_payload
     communicate.assert_awaited_once_with(legacy_payload)
     payload = json.loads(env_payload)
-    assert argv[0] == "capture-notify"
-    assert argv[2:] == ("completed", "inv-123")
-    # Arguments are visible to other local users, so the text stays out of argv.
-    argv_payload = json.loads(argv[1])
-    assert "final_response" not in argv_payload
-    assert json.dumps(preview)[1:-1] not in argv[1]
-    assert argv_payload == {k: v for k, v in payload.items() if k != "final_response"}
+    # Arguments are visible to other local users, so nothing of the payload is in argv.
+    assert tuple(argv) == ("capture-notify", "completed")
     assert payload["final_response"] == preview
     assert payload["final_response_truncated"] is truncated
     assert payload["final_response_path"] == str(artifact)
@@ -204,7 +199,7 @@ async def test_unwritable_response_file_still_notifies_with_a_null_path(
 
     monkeypatch.setattr(notify_settings, "_spawn_in_group", spawn)
     await deliver_flow_notify_now(
-        override="capture-notify {payload}",
+        override="capture-notify",
         run=run,
         entity_kind="invocation",
         entity_id="inv-123",
@@ -442,12 +437,12 @@ def _capture_env_and_argv_command(out_file: Path) -> str:
         "('LIONAGI_NOTIFY_PAYLOAD', 'LIONAGI_NOTIFY_STATUS', 'LIONAGI_NOTIFY_INVOCATION_ID')}"
         "}); "
         'pathlib.Path(sys.argv[-1]).write_text(data)" '
-        "{status} {invocation_id} "
+        "{status} "
         f"{shlex.quote(str(out_file))}"
     )
 
 
-async def test_notify_substitutes_legacy_placeholders_into_argv_tokens(tmp_path: Path):
+async def test_notify_substitutes_status_into_an_argv_token(tmp_path: Path):
     out_file = tmp_path / "captured.json"
     registry = TerminalCallbackRegistry()
     register_flow_notify_scope(
@@ -465,9 +460,9 @@ async def test_notify_substitutes_legacy_placeholders_into_argv_tokens(tmp_path:
     await registry.emit(_envelope(eid="inv-1", status="failed"))
 
     captured = json.loads(out_file.read_text())
-    # {status}/{invocation_id} were substituted directly into argv tokens --
-    # never re-parsed by a shell, so this is exactly one argv element each.
-    assert captured["argv"] == ["failed", "inv-42"]
+    # {status} was substituted directly into its argv token -- never re-parsed
+    # by a shell, so this is exactly one argv element.
+    assert captured["argv"] == ["failed"]
 
 
 async def test_notify_sets_legacy_env_vars_on_child_process(tmp_path: Path):
@@ -493,6 +488,83 @@ async def test_notify_sets_legacy_env_vars_on_child_process(tmp_path: Path):
     payload = json.loads(captured["env"]["LIONAGI_NOTIFY_PAYLOAD"])
     assert payload["invocation_id"] == "inv-42"
     assert payload["status"] == "failed"
+
+
+def _command_running_cwd(marker: Path) -> str:
+    """A working directory whose name runs a command if a shell evaluates it."""
+    return f"/work/$(touch {marker})"
+
+
+@pytest.mark.parametrize("delivery", ["registered", "direct"])
+async def test_a_payload_that_would_run_a_command_never_reaches_a_notifier_argument(
+    tmp_path: Path, delivery: str
+):
+    """The payload carries the run's working directory, which the notify
+    config does not control. Handed to `sh -c` as its script, a directory
+    named `$(touch ...)` runs that command. The template is refused when it
+    is resolved, the refusal is recorded, and nothing is launched."""
+    marker = tmp_path / "MARKER_FROM_PAYLOAD"
+    common = dict(
+        override="/bin/sh -c {payload}",
+        entity_kind="invocation",
+        entity_id="inv-1",
+        invocation_id="inv-1",
+        flow_kind="flow",
+        playbook=None,
+        save_dir=None,
+        cwd=_command_running_cwd(marker),
+        started_at=0.0,
+    )
+
+    if delivery == "registered":
+        reasons: list[str] = []
+        registry = TerminalCallbackRegistry()
+        name = register_flow_notify_scope(registry, **common, on_rejection=reasons.append)
+        await registry.emit(_envelope(eid="inv-1"))
+        assert name is None
+        assert reasons == ["on_terminal_placeholder_in_argv"]
+    else:
+        run = RunDir(
+            run_id="notify-marker",
+            state_root=tmp_path / "state",
+            artifact_root=tmp_path / "artifacts",
+        )
+        run.ensure_state_dirs()
+        await deliver_flow_notify_now(
+            **common,
+            run=run,
+            terminal_status="completed",
+            reason_code=RunReasons.COMPLETED_OK,
+            occurred_at=2.0,
+        )
+        assert "on_terminal_placeholder_in_argv" in run.notify_outcome_path.read_text()
+
+    assert not marker.exists()
+
+
+async def test_the_same_payload_reaches_the_notifier_on_stdin_as_plain_data(tmp_path: Path):
+    """The control for the refusal above: the value that would have run a
+    command is still delivered, on stdin, where it stays data."""
+    marker = tmp_path / "MARKER_FROM_PAYLOAD"
+    out_file = tmp_path / "captured.json"
+    registry = TerminalCallbackRegistry()
+    name = register_flow_notify_scope(
+        registry,
+        override=_capture_command(out_file),
+        entity_kind="invocation",
+        entity_id="inv-1",
+        invocation_id="inv-1",
+        flow_kind="flow",
+        playbook=None,
+        save_dir=None,
+        cwd=_command_running_cwd(marker),
+        started_at=0.0,
+    )
+    assert name is not None
+    await registry.emit(_envelope(eid="inv-1"))
+
+    assert json.loads(out_file.read_text())["cwd"] == _command_running_cwd(marker)
+    assert not marker.exists()
 
 
 async def test_notify_override_replaces_settings_handler_for_its_own_scope(tmp_path: Path):
@@ -562,7 +634,9 @@ async def test_no_shell_ever_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         ("   ", "on_terminal_command_is_empty"),
         ("echo hi && rm -rf /", "on_terminal_command_requires_shell_features"),
         ('echo "unbalanced', "on_terminal_command_not_parseable"),
-        ("notify-run --payload={payload}", "on_terminal_payload_inside_token"),
+        ("notify-run --payload={payload}", "on_terminal_placeholder_in_argv"),
+        ("notify-run {payload}", "on_terminal_placeholder_in_argv"),
+        ("notify-run {invocation_id}", "on_terminal_placeholder_in_argv"),
     ],
 )
 def test_a_refused_override_reports_why_it_was_refused(override, expected_reason):

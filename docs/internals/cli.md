@@ -201,22 +201,37 @@ Run commands accept `--notify-sender LABEL` as a routing label for the
 configured notice. The `--notify` override carries the legacy payload. It
 registers as an *override* (`TerminalCallbackRegistry.register`), so it
 replaces the settings-resolved handler for this one run's entity only;
-other runs still get the settings-level handler unaffected. For backward
-compatibility with the documented `{payload}`/`{status}`/`{invocation_id}`
-command-template placeholders and the legacy `LIONAGI_NOTIFY_PAYLOAD`/
-`LIONAGI_NOTIFY_STATUS`/`LIONAGI_NOTIFY_INVOCATION_ID` environment
-variables, both are populated: placeholders are substituted into each
-parsed argv token directly (no shell is ever constructed), and the same
-three values are set as environment variables on the child process.
-`{payload}` is accepted only as a whole argv element. A template that embeds
-it in a larger argument, such as `--payload={payload}` or the script of
-`sh -c 'notify {payload}'`, is refused when the notify config is resolved,
-with reason `on_terminal_payload_inside_token` and a warning that names the
-token, because the payload carries caller-supplied fields and a program
-named by the template may interpret that argument. A notifier reads the
-payload from stdin or from `LIONAGI_NOTIFY_PAYLOAD`; a shell script takes it
-as a positional argument (`sh -c 'notify "$1"' sh {payload}`). `{status}`
-and `{invocation_id}` may still appear inside a larger argument. There is no longer a direct teardown call into a notify hook: the
+other runs still get the settings-level handler unaffected. The command is
+split into arguments and started directly; no shell is ever constructed. The
+JSON payload is written to the child's stdin, and the legacy
+`LIONAGI_NOTIFY_PAYLOAD`/`LIONAGI_NOTIFY_STATUS`/`LIONAGI_NOTIFY_INVOCATION_ID`
+environment variables carry the payload, the terminal status and the
+invocation id. The only placeholder substituted into the arguments is
+`{status}`, whose value is always one of the runtime's terminal statuses.
+
+A template that puts `{payload}` or `{invocation_id}` anywhere in its
+arguments, whether as a whole argument or inside one, is refused when the
+notify config is resolved, with reason `on_terminal_placeholder_in_argv` and
+a warning that names the token. The run then sends no notice. Both values
+can hold text from outside the config: the payload carries the run's working
+directory, save directory and playbook name, and `li agent --invocation` (or
+`LIONAGI_INVOCATION_ID`) passes its value through without checking it
+against the recorded invocations. A program the template names may
+interpret any argument it is given, as `sh -c {payload}` would, and other
+local users can read a process's arguments. A notifier reads the values
+from stdin or the environment instead:
+
+```bash
+# The payload on stdin:
+li agent claude "fix the test" --notify "notify-run --status {status}"
+# where notify-run does: payload=$(cat)
+
+# The payload in the environment, read by a Python notifier:
+li agent claude "fix the test" --notify "python3 /opt/hooks/on_done.py"
+# where on_done.py does: json.loads(os.environ["LIONAGI_NOTIFY_PAYLOAD"])
+```
+
+There is no longer a direct teardown call into a notify hook: the
 terminal event now comes from the guarded lifecycle transition itself
 (`db.update_status()` on the run's session/invocation), so registering here
 and letting the registry's own post-commit push fire it is what prevents
@@ -224,8 +239,8 @@ double delivery.
 
 The `--notify` payload includes `invocation_id`, `kind`, `playbook`, `status`,
 `reason_code`, `save_dir`, `cwd`, `exit_class`, `started_at` and `ended_at`.
-A direct `li agent` run has a null `invocation_id`, and its `{invocation_id}`
-argv placeholder expands to an empty string. Flow and play runs carry an
+A direct `li agent` run has a null `invocation_id`, and
+`LIONAGI_NOTIFY_INVOCATION_ID` is an empty string. Flow and play runs carry an
 invocation ID when started with `--invocation`.
 
 The `final_response` field contains the last assistant message from an agent
@@ -242,9 +257,8 @@ text is a final response: `final_response` is an empty string and the file is
 empty. `status` and `exit_class` still describe the run itself, including when
 the assistant reports that its task failed.
 
-The `{payload}` argv placeholder carries every key except `final_response`,
-because other local users can read a process's arguments. The JSON on stdin
-and `LIONAGI_NOTIFY_PAYLOAD` carry it. The response is model output, which
+The JSON on stdin and `LIONAGI_NOTIFY_PAYLOAD` carry `final_response`. The
+response is model output, which
 repository content the agent read can steer, so a notifier treats it as
 untrusted text and never passes it to a shell or an evaluator.
 

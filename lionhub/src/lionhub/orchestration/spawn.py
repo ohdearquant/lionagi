@@ -887,9 +887,11 @@ def add_common_cli_args(
         metavar="CMD",
         default=None,
         help=(
-            "Shell command template run once this run reaches its terminal "
-            "status. Overrides .lionagi/settings.yaml notify.on_terminal. "
-            "Substitutes {payload} (full JSON), {status}, {invocation_id}."
+            "Command run once this run reaches its terminal status, split into "
+            "arguments with no shell. Overrides .lionagi/settings.yaml "
+            "notify.on_terminal. The JSON payload arrives on stdin and in "
+            "LIONAGI_NOTIFY_PAYLOAD. {status} is substituted into arguments; "
+            "{payload} and {invocation_id} are refused there."
         ),
     )
 

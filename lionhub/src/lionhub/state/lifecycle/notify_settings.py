@@ -73,30 +73,43 @@ def _looks_like_shell(command: str) -> bool:
     return bool(_SHELL_FEATURE_RE.search(unquoted))
 
 
-# The `--notify` adapter replaces {payload} wherever it appears in a token. Inside a
-# larger argument it would put caller-supplied JSON into a string the configured
-# program may interpret (``sh -c 'notify {payload}'``), so it is accepted only as a
-# whole argv element; stdin and LIONAGI_NOTIFY_PAYLOAD carry the same payload.
-_PAYLOAD_PLACEHOLDER = "{payload}"
+# Placeholders that would put text from outside the notify config into argv, with
+# the environment variable that carries the same value. The payload holds the run's
+# cwd, save directory and playbook name. The invocation id is whatever `li agent
+# --invocation` or LIONAGI_INVOCATION_ID was given: that path never checks it
+# against the recorded invocations. Any argument, a whole one included, may be
+# interpreted by the program the template names (`sh -c {payload}`), so neither is
+# accepted anywhere in argv. The JSON on stdin carries both values as well.
+# {status} stays: its value is one of the runtime's terminal statuses.
+_CALLER_TEXT_PLACEHOLDERS = (
+    ("{payload}", "LIONAGI_NOTIFY_PAYLOAD"),
+    ("{invocation_id}", "LIONAGI_NOTIFY_INVOCATION_ID"),
+)
 
 
-def _payload_inside_token(argv: Sequence[str]) -> str | None:
-    """Return the first token that embeds ``{payload}`` in a larger argument."""
+def _caller_text_placeholder(argv: Sequence[str]) -> tuple[str, str, str] | None:
+    """Return ``(token, placeholder, env var)`` for the first token that uses a
+    placeholder carrying text from outside the config, or None."""
     for token in argv:
-        if _PAYLOAD_PLACEHOLDER in token and token != _PAYLOAD_PLACEHOLDER:
-            return token
+        for placeholder, env_var in _CALLER_TEXT_PLACEHOLDERS:
+            if placeholder in token:
+                return token, placeholder, env_var
     return None
 
 
-def _reject_payload_inside_token(
-    token: str, reporter: _ResolutionReporter
+def _reject_caller_text_placeholder(
+    found: tuple[str, str, str], reporter: _ResolutionReporter
 ) -> NotifyConfigResolution:
+    token, placeholder, env_var = found
     return reporter.reject(
-        "on_terminal_payload_inside_token",
-        "argv token %r embeds {payload} inside a larger argument; {payload} is "
-        "accepted only as a whole argv element. Read the payload from stdin or "
-        "LIONAGI_NOTIFY_PAYLOAD instead. Resolving to disabled.",
+        "on_terminal_placeholder_in_argv",
+        "argv token %r uses %s, which is refused anywhere in argv because its value "
+        "comes from outside the notify config and the program the template names "
+        "may interpret its arguments. Read it from the JSON on stdin or from %s "
+        "instead. Resolving to disabled.",
         token,
+        placeholder,
+        env_var,
     )
 
 
@@ -349,9 +362,9 @@ def _resolve_string(command: str, *, reporter: _ResolutionReporter) -> NotifyCon
         )
     if not argv:
         return _reject_empty_argv(reporter)
-    embedded = _payload_inside_token(argv)
-    if embedded is not None:
-        return _reject_payload_inside_token(embedded, reporter)
+    found = _caller_text_placeholder(argv)
+    if found is not None:
+        return _reject_caller_text_placeholder(found, reporter)
     return NotifyConfigResolution(handler=ResolvedNotifyHandler(argv=tuple(argv)))
 
 
@@ -444,9 +457,9 @@ def _resolve_mapping(
             )
         if not argv:
             return _reject_empty_argv(reporter)
-        embedded = _payload_inside_token(argv)
-        if embedded is not None:
-            return _reject_payload_inside_token(embedded, reporter)
+        found = _caller_text_placeholder(argv)
+        if found is not None:
+            return _reject_caller_text_placeholder(found, reporter)
         return NotifyConfigResolution(
             handler=ResolvedNotifyHandler(
                 argv=tuple(argv), filter_kinds=filter_kinds, filter_ids=filter_ids
