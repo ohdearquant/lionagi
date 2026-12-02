@@ -104,7 +104,8 @@ def _named_store_server(path: Any, *, profile: str) -> dict[str, Any]:
     ``{"mcpServers": {...}}`` form. The file must name exactly one khive server, a server whose
     command is ``kkernel``, and that command must be found on this machine (an absolute path
     to an executable file, or a name on this process's ``PATH``). The server's env must not
-    set ``KHIVE_NAMESPACE``, ``KHIVE_CONFIG`` or ``KHIVE_DB``: an agent's khive servers never
+    set any name in ``STORE_SELECTING_ENV`` (``KHIVE_NAMESPACE``, ``KHIVE_CONFIG``,
+    ``KHIVE_DB``, ``KHIVE_SOCKET``, ``KHIVE_PID``, ``HOME``): an agent's khive servers never
     keep them, so a store chosen that way would be lost. A database or config file is named in
     the server's args instead; a namespace cannot be chosen there either, since attribution
     removes a namespace option from the args. Any other value raises ValueError naming the profile, so an agent
@@ -460,7 +461,11 @@ class KhiveInjectionProvider:
         self.name = f"khive_injection:{policy.profile_id}"
         server = dict(mcp_config or _DEFAULT_MCP_CONFIG)
         if actor is not None:
-            server = attribute_khive_servers({"khive": server}, actor, cwd=cwd)["khive"]
+            # The default server names no store; any other is the store the profile named,
+            # which _named_store_server checked, so its store-selecting args are kept.
+            server = attribute_khive_servers(
+                {"khive": server}, actor, cwd=cwd, keep_store_args=True
+            )["khive"]
         if cwd is not None:
             server.setdefault("cwd", os.fspath(cwd))
         self._mcp_config = server

@@ -1768,9 +1768,15 @@ file when the agent is built, before the fail-open around policy construction, t
 be read or parsed, a file naming no khive server or more than one, and a command not found on
 this machine each raise a `ValueError` naming the profile, so the agent does not start and its
 recall never falls back to the default store. So does a server whose env sets `KHIVE_NAMESPACE`,
-`KHIVE_CONFIG` or `KHIVE_DB`: an agent's khive servers never keep those variables, so the file
+`KHIVE_CONFIG`, `KHIVE_DB`, `KHIVE_SOCKET`, `KHIVE_PID` or `HOME`: an agent's khive servers
+never keep those variables (the socket and its pid hand the server to a khive process that is
+already running and serves its own store, and `HOME` holds the default database and config), so the file
 names a database or config file in the server's args. A namespace cannot be chosen there either:
-attribution removes a namespace option from the args. A setting that names no store keeps the
+attribution removes a namespace option from the args. This is the one store a child's khive
+server may choose: on every other khive server a child is handed, attribution
+(`agent/khive_actor.py::attribute_khive_servers`) refuses `--config` and `--db` in the args with
+a `ConfigurationError` naming the server and the option, since each would choose another store
+and `--config` would also choose the namespaces the actor reads. A setting that names no store keeps the
 fail-open: a policy that fails to construct is logged and the agent runs without injection.
 Once the agent runs, a named store's transport failures degrade a turn like the default's do.
 
