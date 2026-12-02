@@ -51,7 +51,7 @@ logger = logging.getLogger("lionagi.cli.orchestrate._notify")
 _PAYLOAD_ENV = "LIONAGI_NOTIFY_PAYLOAD"
 _STATUS_ENV = "LIONAGI_NOTIFY_STATUS"
 _INVOCATION_ID_ENV = "LIONAGI_NOTIFY_INVOCATION_ID"
-_ARG_PLACEHOLDER = re.compile(r"\{(?:payload|status|invocation_id)\}")
+_STATUS_PLACEHOLDER = re.compile(r"\{status\}")
 _FINAL_RESPONSE_MAX_BYTES = 4096
 
 
@@ -118,22 +118,17 @@ def _legacy_payload_builder(
 
 
 def _legacy_argv_env_builders(payload_fn, *, invocation_id: str | None):
-    """The `{payload}`/`{status}`/`{invocation_id}` argv substitution and the
-    matching env vars, shared by every caller that launches the legacy
-    `--notify` adapter (registered or delivered directly)."""
+    """The `{status}` argv substitution and the payload, status and invocation
+    id env vars, shared by every caller that launches the legacy `--notify`
+    adapter (registered or delivered directly).
+
+    `{payload}` and `{invocation_id}` never reach here: resolving the notify
+    config refuses a template that puts either in argv, because their values
+    come from outside the config."""
 
     def _argv_fn(argv: tuple[str, ...], envelope: RunTerminalEnvelope) -> list[str]:
-        # Other local users can read a process's arguments, but not its stdin
-        # or environment, so the response text stays out of argv. The path
-        # and truncation flag still tell the notifier where to read it.
-        argv_payload = payload_fn(envelope)
-        argv_payload.pop("final_response", None)
-        values = {
-            "{payload}": json.dumps(argv_payload),
-            "{status}": envelope.terminal_status,
-            "{invocation_id}": invocation_id or "",
-        }
-        return [_ARG_PLACEHOLDER.sub(lambda match: values[match[0]], tok) for tok in argv]
+        status = envelope.terminal_status
+        return [_STATUS_PLACEHOLDER.sub(lambda _match: status, tok) for tok in argv]
 
     def _env_fn(envelope: RunTerminalEnvelope) -> dict[str, str]:
         return {
