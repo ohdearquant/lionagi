@@ -385,9 +385,9 @@ def test_mcp_catalog_entry_shapes_are_locked_by_hand():
     assert shapes == {
         # a deliberately unavailable verb says so and routes the caller; its
         # reason is one targeted help call away, not in every read of the listing
-        ("available", "cli_path", "summary", "verb"): 27,
+        ("available", "cli_path", "summary", "verb"): 26,
         # a runnable verb with required parameters names them and nothing else
-        ("required", "summary", "verb"): 24,
+        ("required", "summary", "verb"): 25,
         # a runnable verb with no required parameters carries neither key
         ("summary", "verb"): 19,
         # spawn verbs additionally publish what their fingerprint covers
@@ -464,7 +464,7 @@ def test_mcp_aliases_derived_from_live_seed_table():
 
 def test_mcp_absent_verbs_are_captured_in_full():
     live = _capture.capture_mcp()
-    assert live["absent_verb_count"] == 27
+    assert live["absent_verb_count"] == 26
     by_name = {v["name"]: v for v in live["absent_verbs"]}
     assert "mirror" in by_name
     assert "casts" in by_name
