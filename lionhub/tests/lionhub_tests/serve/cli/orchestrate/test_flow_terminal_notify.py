@@ -813,7 +813,7 @@ async def _resumed_notice(tmp_path: Path, checkpoint: dict, name: str, **flags) 
         patch.object(
             flow_module,
             "resolve_checkpoint_target",
-            AsyncMock(return_value=(SimpleNamespace(), checkpoint)),
+            AsyncMock(return_value=(SimpleNamespace(run_id="earlier-run"), checkpoint)),
         ),
         patch.object(
             flow_module, "setup_orchestration", AsyncMock(return_value=_make_env(tmp_path))
