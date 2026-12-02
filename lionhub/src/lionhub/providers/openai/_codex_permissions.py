@@ -22,7 +22,7 @@ Three things are decided here:
   project config codex would read for the run. A ``sandbox_mode`` in the user config is reported
   back: codex reads the command line over it, which the probe record must show for the binary.
 - ``probe_record`` reads the record ``codex_sandbox_probe`` writes for one codex binary, keyed by
-  its resolved path and its version. A profiled launch runs only on a binary with a passing
+  its resolved path, its version and the record format. A profiled launch runs only on a binary with a passing
   record, because codex reports none of this itself: its startup line prints the legacy mode
   whatever the profile enforces.
 """
@@ -80,7 +80,9 @@ PROBE_COMMAND = "python -m lionhub.providers.openai.codex_sandbox_probe"
 #: and states no count, so it admits no launch. Format 8 lists each denied directory as
 #: ``<dir>/.`` and opens one file under each denied directory reached through a link: a format 7
 #: record listed such a directory as the link itself, which exits 0 whatever the sandbox does,
-#: and opened nothing under it, so it admits no launch.
+#: and opened nothing under it, so it admits no launch. The record file's name carries the
+#: format, so installs that read different formats keep their records side by side in one record
+#: directory and a probe by one never replaces the record another launches on.
 _RECORD_FORMAT = 8
 
 #: The arm that opens denied locations inside the sandbox, and whose count a launch reads.
@@ -604,11 +606,25 @@ def binary_sha256(path: str) -> str | None:
     return value
 
 
-def probe_record_path(resolved: str, version: str, sha256: str) -> Path:
-    """The record file for one binary, named by its resolved path, version and the SHA-256 of
-    its bytes: a binary replaced in place under the same path and version has no record."""
+def _record_stem(resolved: str, version: str, sha256: str) -> str:
+    """The binary's part of a record file name: its version and a digest of its resolved path,
+    version and the SHA-256 of its bytes, so a binary replaced in place under the same path and
+    version has no record."""
     digest = hashlib.sha256(f"{resolved}\0{version}\0{sha256}".encode()).hexdigest()[:24]
-    return probe_record_dir() / f"codex-{version}-{digest}.json"
+    return f"codex-{version}-{digest}"
+
+
+def probe_record_path(resolved: str, version: str, sha256: str) -> Path:
+    """The record file for one binary at this module's record format, named by the binary's
+    resolved path, version and the SHA-256 of its bytes, and by the format."""
+    stem = _record_stem(resolved, version, sha256)
+    return probe_record_dir() / f"{stem}.format-{_RECORD_FORMAT}.json"
+
+
+def _unkeyed_probe_record_path(resolved: str, version: str, sha256: str) -> Path:
+    """Where a release that did not put the format in the name wrote the record. It is read when
+    the keyed record is absent and never written."""
+    return probe_record_dir() / f"{_record_stem(resolved, version, sha256)}.json"
 
 
 def probe_record(binary: str) -> tuple[Path, dict[str, Any] | None, str, str | None]:
@@ -632,6 +648,11 @@ def _probe_record(
     if sha256 is None:
         return probe_record_dir() / "unknown", None, resolved, version, None
     path = probe_record_path(resolved, version, sha256)
+    unkeyed = _unkeyed_probe_record_path(resolved, version, sha256)
+    if not path.exists() and unkeyed.exists():
+        # An earlier release's record. It admits a launch only when it is of this module's
+        # format, which the launch checks as it checks any record.
+        path = unkeyed
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ValueError):
