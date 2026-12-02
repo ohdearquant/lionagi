@@ -207,11 +207,23 @@ def _settings_file() -> Path:
     return user_settings_path(check=False)
 
 
+class _OptOutRefusalError(ConfigurationError):
+    """A refusal whose text ends with the opt-out sentence.
+
+    ``reason`` is the text before that sentence, so ``resolve_child_sandbox`` replaces the
+    sentence from this field rather than by searching the rendered message.
+    """
+
+    __slots__ = ()
+    reason: str
+
+
 def _refusal(message: str) -> ConfigurationError:
     """A ``ConfigurationError`` whose text ends with the one-sentence opt-out."""
-    return ConfigurationError(
-        f"{message.rstrip().rstrip('.;:')}. {CHILD_SANDBOX_OPT_OUT}, {_settings_file()}."
-    )
+    reason = message.rstrip().rstrip(".;:")
+    refusal = _OptOutRefusalError(f"{reason}. {CHILD_SANDBOX_OPT_OUT}, {_settings_file()}.")
+    refusal.reason = reason
+    return refusal
 
 
 def _home_directories(env: Any = None) -> set[str]:
@@ -868,12 +880,8 @@ def resolve_child_sandbox(profile: str | None, settings: dict | None = None) -> 
     """
     try:
         return _resolve_child_sandbox(profile, settings)
-    except ConfigurationError as exc:
-        text = str(exc)
-        cut = text.rfind(f". {CHILD_SANDBOX_OPT_OUT}, ")
-        if cut < 0:
-            raise
-        text = text[:cut].rstrip().rstrip(".;:")
+    except _OptOutRefusalError as exc:
+        text = exc.reason
         if settings is None:
             # Read from the file, so name it and the release that read it: a key a newer
             # release added is refused by an older one sharing the file.

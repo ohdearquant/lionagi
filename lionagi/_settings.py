@@ -118,7 +118,7 @@ def _read_layer(path: Path) -> Any:
         return {}
     try:
         if not S_ISREG(os.fstat(fd).st_mode):
-            raise OSError("settings layer is not a regular file")
+            raise OSError(f"settings layer {path} is not a regular file")
         with os.fdopen(fd, closefd=False) as stream:
             source = stream.read()
     finally:
@@ -169,15 +169,13 @@ def load_settings(
 ) -> dict[str, Any]:
     """Load and merge the user settings file with project-local override; auto-detects cwd.
 
-    The user settings file is ``user_settings_path()``, ``settings.yaml`` in ``LIONAGI_HOME``.
+    The user settings file is ``user_settings_path()``, ``settings.yaml`` in ``LIONAGI_HOME``. It
+    is read as ``load_global_settings_layer()`` reads it: an absent file is no settings, and an
+    entry that is there but is not a readable regular file (a dangling link, a directory) raises.
     """
     merged: dict[str, Any] = {}
 
-    global_path = user_settings_path()
-    if global_path.is_file():
-        with open(global_path) as f:
-            global_settings = yaml.safe_load(f) or {}
-        _deep_merge(merged, global_settings)
+    _deep_merge(merged, _read_layer(user_settings_path()) or {})
 
     if not include_project:
         return merged

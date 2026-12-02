@@ -76,7 +76,17 @@ def opened_settings(monkeypatch):
         opened.append(Path(path))
         return open(path, *args, **kwargs)
 
+    read_layer = settings_mod._read_layer
+
+    def _recording_read_layer(path):
+        if Path(path).exists():
+            opened.append(Path(path))
+        return read_layer(path)
+
+    # The global layer is read through _read_layer, the project layer through open; an absent
+    # global file is not opened, so it is not recorded.
     monkeypatch.setattr(settings_mod, "open", _recording_open, raising=False)
+    monkeypatch.setattr(settings_mod, "_read_layer", _recording_read_layer)
     return opened
 
 

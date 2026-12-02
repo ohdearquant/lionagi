@@ -1440,6 +1440,31 @@ def test_a_settings_refusal_keeps_the_error_that_caused_it(tmp_path):
     assert isinstance(caught.value.__cause__, FileNotFoundError)
 
 
+def test_a_settings_refusal_is_rewritten_from_the_reason_the_refusal_carries(monkeypatch):
+    def refuse(profile, settings):
+        raise child_sandbox._refusal("child_sandbox: a made-up value is wrong.")
+
+    monkeypatch.setattr(child_sandbox, "_resolve_child_sandbox", refuse)
+    with pytest.raises(ConfigurationError) as caught:
+        resolve_child_sandbox(None, {})
+    assert (
+        str(caught.value)
+        == f"child_sandbox: a made-up value is wrong. {CHILD_SANDBOX_SETTINGS_FIX}"
+    )
+
+
+def test_an_error_that_only_quotes_the_opt_out_is_not_rewritten(monkeypatch):
+    quoted = ConfigurationError(f"elsewhere. {CHILD_SANDBOX_OPT_OUT}, /x/settings.yaml.")
+
+    def refuse(profile, settings):
+        raise quoted
+
+    monkeypatch.setattr(child_sandbox, "_resolve_child_sandbox", refuse)
+    with pytest.raises(ConfigurationError) as caught:
+        resolve_child_sandbox(None, {})
+    assert caught.value is quoted
+
+
 def test_the_settings_fix_sentence_does_not_offer_the_opt_out():
     assert "enabled: false" not in CHILD_SANDBOX_SETTINGS_FIX
     assert CHILD_SANDBOX_SETTINGS_FIX.endswith(".")
