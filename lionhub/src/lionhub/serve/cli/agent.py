@@ -2087,6 +2087,18 @@ def _bind_run_scratch(chat_model: Any, scratch: Any) -> None:
     state["scratch_dir"] = str(scratch.path)
 
 
+def _timed_out_after(timeout: float | None) -> str:
+    """Name the deadline a run hit, in whole seconds where it is whole.
+
+    A split deadline is a float, so ``f"{timeout}s"`` would print ``3240.0s``.
+    A timeout raised with no deadline set (a provider's own read timeout) has
+    nothing to name, and says so rather than printing ``Nones``.
+    """
+    if timeout is None:
+        return "timed out"
+    return f"timed out after {timeout:g}s"
+
+
 async def _run_agent(
     model_str: str | None,
     prompt: str,
@@ -3917,7 +3929,7 @@ async def _run_agent(
             write_terminal_cause(exc)
             from lionhub.orchestration.console import warn
 
-            warn(f"agent timed out after {timeout}s")
+            warn(f"agent {_timed_out_after(timeout)}")
             last = branch.msgs.last_response
             res = (last.response if last else "") or None
         except BaseException as exc:
@@ -4197,8 +4209,9 @@ async def _run_agent(
             # The recursive call owns the notice, which is what makes it the final
             # status rather than an interim one.
             warn(
-                f"[auto-resume] session {session_id or branch_id} timed out after "
-                f"{timeout}s; resuming once with 'continue and conclude the task'"
+                f"[auto-resume] session {session_id or branch_id} "
+                f"{_timed_out_after(timeout)}; resuming once with "
+                "'continue and conclude the task'"
                 + (
                     f" for the last {_resume_window:g}s of the run's deadline"
                     if _resume_window is not None

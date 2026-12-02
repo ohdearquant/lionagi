@@ -41,6 +41,22 @@ def test_the_continuation_gets_a_tenth_at_least_a_minute_and_at_most_half(total,
     assert split_run_deadline(total) == (leg, window)
 
 
+@pytest.mark.parametrize(
+    ("timeout", "text"),
+    [
+        (3240.0, "timed out after 3240s"),
+        (1.5, "timed out after 1.5s"),
+        (60, "timed out after 60s"),
+        # A provider's own timeout with no deadline set names no seconds.
+        (None, "timed out"),
+    ],
+)
+def test_a_timeout_names_its_deadline_without_a_trailing_fraction(timeout, text):
+    from lionhub.serve.cli.agent import _timed_out_after
+
+    assert _timed_out_after(timeout) == text
+
+
 def _wire_slow_turns(monkeypatch, tmp_path: Path, profile: AgentProfile):
     """Every turn outlives its deadline; returns each turn's timeout and each run's records."""
     import lionhub.serve.cli.agent as agent_mod
@@ -90,7 +106,9 @@ def _deadlines(records: dict[str, list[dict]]) -> list[dict | None]:
 
 
 @pytest.mark.asyncio
-async def test_a_profile_deadline_bounds_the_run_and_its_continuation(monkeypatch, tmp_path):
+async def test_a_profile_deadline_bounds_the_run_and_its_continuation(
+    monkeypatch, tmp_path, caplog
+):
     profile = AgentProfile(
         name="builder", model="claude_code/sonnet", timeout=2, resume_on_timeout=True
     )
@@ -103,6 +121,9 @@ async def test_a_profile_deadline_bounds_the_run_and_its_continuation(monkeypatc
     assert wall <= 2 + _TOLERANCE_SECONDS, wall
     expected = {"seconds": 2, "origin": "profile", "legs": [1.0, 1.0]}
     assert _deadlines(records) == [expected, expected]
+    assert "agent timed out after 1s\n" in caplog.text
+    assert "timed out after 1s; resuming once" in caplog.text
+    assert "for the last 1s of the run's deadline" in caplog.text
 
 
 @pytest.mark.asyncio
