@@ -583,11 +583,36 @@ class DependencyAwareExecutor:
         elapsed = _time.monotonic() - self._op_start_times.get(operation.id, _time.monotonic())
         self._emit_terminal_once(operation, branch_name, status, elapsed, name_is_fallback)
 
+    def _restored_failure_origins(self, operation: Operation) -> list[dict[str, str]]:
+        """The failed operations a node restored already ``SKIPPED`` traced back to.
+
+        Read from the ``skip_reason_failed_operations`` its skip left in its metadata, as
+        ``{"id", "name"}`` rows; empty for a node skipped for any other reason.
+        """
+        failed_ids = operation.metadata.get("skip_reason_failed_operations") or ()
+        nodes = {str(node_id): node for node_id, node in self.graph.internal_nodes.items()}
+        origins: list[dict[str, str]] = []
+        for failed_id in failed_ids:
+            node = nodes.get(str(failed_id))
+            name = self._display_name(node)[0] if isinstance(node, Operation) else str(failed_id)
+            origin = {"id": str(failed_id), "name": name}
+            if origin not in origins:
+                origins.append(origin)
+        return origins
+
     async def _execute_operation(self, operation: Operation, limiter: CapacityLimiter):
         if operation.execution.status in Event._TERMINAL_STATUSES:
             if operation.execution.status == EventStatus.FAILED:
                 self.failed_operations.add(operation.id)
                 self._preterminal_failed_operations.add(operation.id)
+            elif operation.execution.status == EventStatus.SKIPPED:
+                # Restored already skipped, it opens no path, as a node skipped in this
+                # run does, and a dependent it leaves with none names the failed
+                # operations its skip traced back to.
+                self.skipped_operations.add(operation.id)
+                origins = self._restored_failure_origins(operation)
+                if origins:
+                    self._failure_skip_origins[operation.id] = origins
             if self.verbose:
                 logger.debug(
                     "Skipping %s operation: %s",

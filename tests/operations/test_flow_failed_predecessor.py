@@ -11,17 +11,30 @@ import pytest
 
 from lionagi.operations import flow
 from lionagi.operations.builder import OperationGraphBuilder
+from lionagi.protocols.types import EventStatus
+from lionagi.service.connections.endpoint import Endpoint
+from lionagi.service.connections.endpoint_config import EndpointConfig
+from lionagi.service.imodel import iModel
+from lionagi.session.branch import Branch
 from lionagi.session.session import Session
 
 
 def _session_with_ops(**ops):
-    """A Session whose default branch resolves the given named operations."""
-    from lionagi.session.branch import Branch
+    """A Session whose default branch resolves the given named operations.
 
-    session = Session()
-    branch = Branch(name="root")
-    session.include_branches(branch)
-    session.default_branch = branch
+    The branch is given a generic endpoint, so building it resolves no provider.
+    """
+    endpoint = Endpoint(
+        EndpointConfig(
+            name="generic",
+            provider="generic",
+            endpoint="chat",
+            auth_type="none",
+            kwargs={"model": "sample-model"},
+        )
+    )
+    branch = Branch(name="root", chat_model=iModel(endpoint=endpoint))
+    session = Session(default_branch=branch)
     for name, fn in ops.items():
         session.register_operation(name, fn)
     return session
@@ -135,3 +148,42 @@ async def test_a_dependent_with_a_healthy_path_runs_without_the_failure(reactive
     context = repr(seen["context"])
     assert "good result" in context
     assert "boom" not in context, f"failed predecessor error reached the dependent: {context}"
+
+
+@pytest.mark.parametrize("reactive", [False, True])
+@pytest.mark.asyncio
+async def test_a_second_pass_keeps_a_restored_skip_closed_and_names_its_failure(reactive):
+    """A second pass over the same graph restores ``review`` failed and ``apply`` skipped.
+    A node added after ``apply`` alone, and one added after ``review`` alone, are skipped
+    naming ``review``; neither runs."""
+    executed: list[str] = []
+    session = _session_with_ops(
+        review=_op(executed, "review", fail=True),
+        apply=_op(executed, "apply"),
+        publish=_op(executed, "publish"),
+        retry=_op(executed, "retry"),
+    )
+    builder = OperationGraphBuilder()
+    review = builder.add_operation("review", node_id="review", depends_on=[])
+    apply = builder.add_operation("apply", node_id="apply", depends_on=[review])
+    await flow(session, builder.get_graph(), reactive=reactive, verbose=False)
+    assert executed == ["review"]
+
+    publish = builder.add_operation("publish", node_id="publish", depends_on=[apply])
+    retry = builder.add_operation("retry", node_id="retry", depends_on=[review])
+    graph = builder.get_graph()
+    assert graph.internal_nodes[review].execution.status == EventStatus.FAILED
+    assert graph.internal_nodes[apply].execution.status == EventStatus.SKIPPED
+
+    result = await flow(session, graph, reactive=reactive, verbose=False)
+
+    assert executed == ["review"], "a node after a restored skip or failure ran"
+    assert apply in result["skipped_operations"]
+    origin = [{"id": str(review), "name": "review"}]
+    for node_id in (publish, retry):
+        assert node_id in result["skipped_operations"]
+        assert result["operation_results"][node_id] == {
+            "skipped": True,
+            "reason_code": "upstream_failed",
+            "failed_operations": origin,
+        }

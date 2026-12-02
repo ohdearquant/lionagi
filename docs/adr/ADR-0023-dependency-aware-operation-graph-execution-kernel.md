@@ -613,11 +613,16 @@ reverses in part the alternative "Treat any predecessor failure as automatic dow
   listing the failed operations' ids, and its result is
   `{"skipped": True, "reason_code": "upstream_failed", "failed_operations": [{"id", "name"}, ...]}`.
 - A node skipped that way passes its failed origins on: a dependent it leaves with no path names
-  the same failed operations. A gate rejection keeps its own reason code and its veto over every
-  transitive dependent.
+  the same failed operations. A node restored already `SKIPPED` opens no path either, and passes
+  on the failed operations its `skip_reason_failed_operations` lists. A gate rejection keeps its
+  own reason code and its veto over every transitive dependent.
 - Which predecessors are required: on a join that runs on any open path, a predecessor whose
-  sibling path is open is not required; a node with no open path is. A fan-out or flow synthesis
-  that follows a partial worker failure therefore still runs, without the failed workers' results.
+  sibling path is open is not required; a node with no open path is.
+- A predecessor used as a guard does not block a join that has another open path. A node that
+  must not run after a failure names that predecessor as its only path, or runs behind a gate.
+- This amendment covers the executor and the graphs it runs, a written graph's flow included. The
+  synthesis pass a planned flow adds after its workers is outside it: that pass is seeded with
+  every worker's recorded response, a failed worker's error included.
 
 What the replaced sentences guaranteed and where it stands now: a node with no passing path is
 still `SKIPPED` under the first rule; every predecessor still releases its completion event, so a

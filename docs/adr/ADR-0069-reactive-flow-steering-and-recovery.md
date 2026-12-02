@@ -1129,7 +1129,9 @@ terminal result names each skipped node and the failed predecessor."
 
 ADR-0023 Amendment 1 closes the edge from a failed predecessor in the executor that runs a written
 graph. This replaces the second and third sentences of the first G5 bullet ("It does not gate on
-success: ... a resume of an earlier failure") and the fifth G6 bullet.
+success: ... a resume of an earlier failure"), the whole second G5 bullet ("The job's terminal
+status is the one flow gives today: ... The implementation pins this with a test.") and the fifth
+G6 bullet.
 
 - `needs` orders nodes, passes results and gates on failure. A node runs when at least one node it
   names completed, without the result of any named node that failed. A node none of whose named
@@ -1137,13 +1139,19 @@ success: ... a resume of an earlier failure") and the fifth G6 bullet.
   nodes it traces back to, and it is not written to the checkpoint's `ops`. On a join that runs on
   any open path, a predecessor whose sibling path is open is not required; a node with no open
   path is.
-- The job's terminal status is the one G5 already gives: a graph in which one node failed ends
-  `completed`, with the failed node's status in the checkpoint's `ops`. A resume of that checkpoint
-  still refuses unless `--retry-failed` is passed (D5).
+- A graph in which a node failed ends `failed`, where the replaced G5 bullet said `completed`. The
+  run names each failed node in its failed-operation evidence
+  (`lionhub/src/lionhub/serve/cli/orchestrate/flow.py::_execute_dag`), and the run's teardown
+  turns a `completed` run that carries such evidence into `failed` with reason
+  `run.failed.exception` and a summary naming the failed nodes
+  (`lionhub/src/lionhub/orchestration/runs.py`, the node-failure backstop). That is the status flow
+  returns and the run's record carries. A run whose record was never started has no teardown to
+  read that evidence and stays `completed`. Each node's own status is in the checkpoint's `ops`,
+  and a resume of that checkpoint still refuses unless `--retry-failed` is passed (D5).
 - The fifth G6 bullet becomes: a node whose only named dependency failed during the run does not
   run, is absent from the checkpoint's `ops` and is skipped with reason code `upstream_failed`
-  naming that dependency, and the job ends `completed` with the failed node's status in the
-  checkpoint.
+  naming that dependency, and the job ends `failed` naming the failed node, whose status is in
+  the checkpoint.
 
 ## Consequences
 
