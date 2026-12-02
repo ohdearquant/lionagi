@@ -11,9 +11,10 @@ path):
    ``exited`` from a gone pid.
 2. Delivers a terminal notice through a *configured* command (``--command``
    override, or lionagi's ``notify.on_terminal`` setting) with ``{run_id}``/
-   ``{status}``/``{label}``/``{target}`` substituted into argv and offered as
-   JSON on stdin, with ``{sender}``, ``{reason_code}`` and ``{reason_detail}``
-   available when recorded. Nothing configured means silent by default;
+   ``{status}``/``{target}``/``{sender}``/``{reason_code}`` substituted into
+   argv. Every field, the run's label and reason detail included, is offered
+   as JSON on stdin; a command that puts ``{label}`` or ``{reason_detail}`` in
+   its argv is refused. Nothing configured means silent by default;
    configured but unusable is recorded as a delivery failure, never passed off
    as silence.
    Runs in the *submitting* directory (``LIONAGI_MCP_NOTIFY_CWD`` overrides),
@@ -31,6 +32,7 @@ import os
 import re
 import subprocess
 import time
+from collections.abc import Sequence
 from typing import Any
 
 from lionagi.ln import (
@@ -246,6 +248,27 @@ def _classify_quietly(text: str) -> str:
         return _FAILURE_UNKNOWN
 
 
+# Placeholders whose values are text the server did not choose: the label a caller
+# gave on submit, and the detail a run recorded about its own end. Either can open
+# with '-', hold spaces or quotes, or read as an option to whatever the notifier
+# hands its arguments to, so neither is put into a notifier's argv. Both reach it
+# as fields of the JSON on stdin.
+_FREE_TEXT_PLACEHOLDER = re.compile(r"\{(label|reason_detail)\}")
+
+
+def _free_text_refusal(argv: Sequence[str]) -> str | None:
+    """Why *argv* cannot be used as a delivery command, or None when it can.
+
+    A token naming a free-text placeholder is refused wherever in the token it
+    sits: ``--title={label}`` passes the text on as an argument just as a bare
+    ``{label}`` does. The reason names each placeholder found.
+    """
+    found = sorted({m.group(1) for tok in argv for m in _FREE_TEXT_PLACEHOLDER.finditer(tok)})
+    if not found:
+        return None
+    return "delivery_command_takes_free_text_in_argv:" + ",".join(f"{{{name}}}" for name in found)
+
+
 def _resolve_command(
     override: str | None, *, cwd: str | None
 ) -> tuple[list[str] | None, str | None]:
@@ -256,7 +279,8 @@ def _resolve_command(
     a broken notifier is never indistinguishable from an unconfigured one
     (silence is correct only when chosen). *override* (a JSON argv list) wins
     outright; otherwise lionagi's ``notify.on_terminal`` setting resolves.
-    Nothing here raises — the run has already finished.
+    A template from either that names a free-text placeholder is unusable
+    (``_free_text_refusal``). Nothing here raises: the run has already finished.
     """
     if override:
         try:
@@ -267,6 +291,9 @@ def _resolve_command(
             return None, "delivery_command_is_not_a_list_of_strings"
         if not parsed:
             return None, "delivery_command_is_empty"
+        refused = _free_text_refusal(parsed)
+        if refused is not None:
+            return None, refused
         return parsed, None
 
     from lionagi._lionagi_dir_trust import UntrustedLionagiDirError, enforced, gate_setting
@@ -289,18 +316,24 @@ def _resolve_command(
         return None, None  # no notifier configured — silence by choice
     if resolved.argv is None:
         return None, "configured_notifier_has_no_delivery_command"  # not an exec adapter
+    refused = _free_text_refusal(resolved.argv)
+    if refused is not None:
+        return None, refused
     return list(resolved.argv), None
 
 
-_PLACEHOLDER = re.compile(r"\{(run_id|status|label|target|sender|reason_code|reason_detail)\}")
+_PLACEHOLDER = re.compile(r"\{(run_id|status|target|sender|reason_code)\}")
 
 
 def _substitute(argv: list[str], fields: dict[str, str]) -> list[str]:
-    """Replace ``{run_id}``/``{status}``/``{label}``/``{target}``/``{sender}``/
-    ``{reason_code}``/``{reason_detail}`` per token.
+    """Replace ``{run_id}``/``{status}``/``{target}``/``{sender}``/``{reason_code}``
+    per token.
 
-    One pass, so a value that itself holds placeholder text (a caller's label) is
-    never expanded; a placeholder whose field has no value becomes empty.
+    One pass, so a value that itself holds placeholder text (a caller's target)
+    is never expanded; a placeholder whose field has no value becomes empty.
+    The free-text placeholders are not in this set: a template naming one is
+    refused before it gets here, and *fields* still carries their values for
+    the JSON on stdin.
     """
     return [_PLACEHOLDER.sub(lambda m: fields.get(m.group(1)) or "", tok) for tok in argv]
 

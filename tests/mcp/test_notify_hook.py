@@ -278,15 +278,16 @@ def test_command_override_substitutes_and_delivers(job, monkeypatch, label_field
     record.update(label_fields)
     jobs._write_job(record)
 
-    command = json.dumps(["notify", "{run_id}", "{status}", "{label}", "{target}"])
+    command = json.dumps(["notify", "{run_id}", "{status}", "{target}"])
     rc = _notify_hook.main(
         ["--run-id", job, "--status", "failed", "--target", "downstream", "--command", command]
     )
     assert rc == 0
     rec = jobs._read_job(job)
     assert rec["status"] == "failed"
-    assert captured["argv"] == ["notify", job, "failed", expected_label, "downstream"]
-    # The notifier receives the common fields and the MCP target on stdin.
+    assert captured["argv"] == ["notify", job, "failed", "downstream"]
+    # The notifier receives the common fields and the MCP target on stdin, the
+    # label among them: stdin is the only way the label reaches it.
     # Agent jobs also carry a null resume ID before they have a saved branch.
     payload = json.loads(captured["proc"].input)
     assert payload == {
@@ -322,7 +323,7 @@ def test_command_override_substitutes_and_delivers(job, monkeypatch, label_field
     assert jobs.status(job)["notify_delivery"]["ok"] is True
 
 
-def test_reason_detail_has_its_own_placeholder_and_payload_field(job, monkeypatch):
+def test_reason_detail_reaches_the_notifier_on_stdin_only(job, monkeypatch):
     captured: dict = {}
 
     def fake_popen(argv, **kw):
@@ -336,17 +337,13 @@ def test_reason_detail_has_its_own_placeholder_and_payload_field(job, monkeypatc
         job,
         jobs._read_job(job),
         "exited",
-        command=json.dumps(["notify", "{reason_code}", "{reason_detail}"]),
+        command=json.dumps(["notify", "{reason_code}"]),
         reason_code="process_gone_without_outcome",
         reason_detail="persistence_degraded",
     )
 
     assert outcome["ok"] is True
-    assert captured["argv"] == [
-        "notify",
-        "process_gone_without_outcome",
-        "persistence_degraded",
-    ]
+    assert captured["argv"] == ["notify", "process_gone_without_outcome"]
     assert json.loads(captured["proc"].input)["reason_detail"] == "persistence_degraded"
 
 
@@ -372,11 +369,12 @@ def test_a_hook_reporting_after_the_reaper_names_the_reaper_s_reason_detail(monk
 
     monkeypatch.setattr(_notify_hook.subprocess, "Popen", fake_popen)
 
-    command = json.dumps(["notify", "{reason_code}", "{reason_detail}"])
+    command = json.dumps(["notify", "{reason_code}"])
     rc = _notify_hook.main(["--run-id", rid, "--status", "completed", "--command", command])
 
     assert rc == 0
-    assert captured["argv"] == ["notify", jobs.LOST_REASON, "persistence_degraded"]
+    assert captured["argv"] == ["notify", jobs.LOST_REASON]
+    assert json.loads(captured["proc"].input)["reason_detail"] == "persistence_degraded"
 
 
 def test_delivery_failure_is_recorded_not_silent(job, monkeypatch):

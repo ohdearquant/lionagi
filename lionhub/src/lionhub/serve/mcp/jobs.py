@@ -23,6 +23,7 @@ import stat
 import subprocess
 import sys
 import threading
+import unicodedata
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -1320,6 +1321,44 @@ def _refuse_anchor_outside_the_configured_roots(sender: str, anchor: str) -> Non
     )
 
 
+# Characters a notify_seat value may not hold besides whitespace, control (Cc) and
+# format (Cf) characters. It fills ``{target}`` in the delivery command's argv, and the
+# command runs from an argv list with no shell, so the value reaches the notifier as one
+# argument whatever it holds. These are refused because a notifier that passes its
+# arguments on to a parser would end a quoted string at a quote or read a backslash as
+# an escape. Shell metacharacters such as ``$`` or ``;`` are not refused: a notifier
+# that hands its arguments to a shell has to quote them itself.
+_NOTIFY_TARGET_QUOTING = frozenset("'\"`\\")
+
+
+def _refuse_unsafe_notify_target(notify_target: str | None) -> None:
+    """Refuse a notify_seat that cannot stand as one plain argument.
+
+    Checked at submit, before anything is recorded, so the caller learns now
+    rather than from a notice that never arrives. Whitespace, control (Cc) and
+    format (Cf) characters are judged by Unicode, so a non-breaking space or a
+    zero-width space is refused as a tab is. A leading '-' is refused because the delivery
+    command would read the value as an option.
+    """
+    # An empty value names no target, as None does: it puts no text in the argv.
+    if notify_target is None or notify_target == "":
+        return
+    if not isinstance(notify_target, str):
+        raise SubmitInputError("notify_seat must be a string")
+    for ch in notify_target:
+        if ch.isspace() or ch in _NOTIFY_TARGET_QUOTING or unicodedata.category(ch) in ("Cc", "Cf"):
+            raise SubmitInputError(
+                f"notify_seat {notify_target!r} holds {ch!r}: it fills {{target}} in the "
+                "delivery command's argv, so it takes no whitespace, control or format "
+                "character, quote, backtick or backslash"
+            )
+    if notify_target.startswith("-"):
+        raise SubmitInputError(
+            f"notify_seat {notify_target!r} starts with '-', which the delivery command "
+            "would read as an option"
+        )
+
+
 def _validate_notify_sender(
     sender: str | None, anchor: str | None, *, caller_named: bool = False
 ) -> None:
@@ -1498,6 +1537,7 @@ def submit(
             check_correlation_id(correlation_id)
         except ValueError as exc:
             raise SubmitInputError(str(exc)) from None
+    _refuse_unsafe_notify_target(notify_target)
     # Checked in this server, which is alive and inside the tree of whatever started it: the
     # detached run checks again, but a server that exits first leaves it outside that tree
     # (ADR-0133 D7).

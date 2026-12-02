@@ -1031,11 +1031,14 @@ When a background run finishes, the server records its terminal status and, if a
 delivery command is configured, runs it — on **every** terminal state, including
 failure and kill. Nothing is configured out of the box, so the default is no
 notice. The command is an argv list run directly (never through a shell); the
-placeholders `{run_id}`, `{status}`, `{label}`, and `{target}` are substituted
-into its arguments, and the same fields are offered as a JSON object on stdin.
-`{sender}` names the actor signing the notice, `{reason_code}` carries the
-run's terminal reason when one was recorded, and `{reason_detail}` its finer
-detail; a reason placeholder with no value becomes empty.
+placeholders `{run_id}`, `{status}` and `{target}` are substituted into its
+arguments, `{sender}` names the actor signing the notice, and `{reason_code}`
+carries the run's terminal reason when one was recorded (empty when none was).
+Every field is also offered as one JSON object on stdin, together with the run's
+`label` and the finer `reason_detail`. Those two are text the server did not
+choose, so they reach the command on stdin only: a command whose arguments name
+`{label}` or `{reason_detail}` is not run, and its outcome records
+`delivery_command_takes_free_text_in_argv` with the placeholders it named.
 
 Configure the command once via lionagi's own `notify.on_terminal` setting
 (`~/.lionagi/settings.yaml` or a project `.lionagi/settings.yaml`):
@@ -1048,16 +1051,21 @@ notify:
       argv: ["/usr/local/bin/notify-run", "{run_id}", "{status}", "{target}"]
 ```
 
-Or per submit: `notify` overrides the delivery command for one run (a JSON argv
-list), `notify_seat` fills the `{target}` placeholder, and `notify_sender` fills
-`{sender}`, naming the actor signing the notice. `correlation_id` is a value of
+Or per submit: `notify_command` overrides the delivery command for one run (a
+JSON argv list), `notify_seat` fills the `{target}` placeholder, and
+`notify_sender` fills `{sender}`, naming the actor signing the notice. A
+`notify_seat` must be one plain argument: no whitespace, control or format
+character, quote, backtick or backslash, and not starting with `-`; any other
+value is refused at submit. An empty `notify_seat` means no target, as an absent
+one does. The delivery command runs with no shell, so a
+notifier that passes the value on to a shell must quote it. `correlation_id` is a value of
 the caller's own: the job handle and every terminal notice for the run return it
 unchanged in the `correlation_id` field, the same field a CLI run started with
 `--correlation-id` uses. It is at most 200 characters and never empty, and a
 resumed flow keeps it unless the resume passes its own. It carries no attestation
 and is stored in the job record, on the child's argv and in the notice
 environment, so it must not hold a secret. A submission that names `notify_seat` or `notify_sender`
-but has no delivery command from `notify`, the environment or the settings still
+but has no delivery command from `notify_command`, the environment or the settings still
 runs, and its submit handle carries a `notify_warning` saying nothing will be
 sent. By default an explicit sender is
 checked against the submitting directory, as before. A deployment that wants
