@@ -49,6 +49,18 @@ transitive dependents with `upstream_gate_reject`, including a dependent with
 another valid incoming edge. The gate retains its own terminal status and
 error. Cancellation propagates to its caller.
 
+An operation that fails, in this run or restored already FAILED, opens no path
+to its dependents, and its error is not passed to them as context. A
+dependent left with no valid incoming path is skipped with `upstream_failed`:
+its result is `{"skipped": True, "reason_code": "upstream_failed",
+"failed_operations": [{"id", "name"}, ...]}`, naming the failed operations it
+traces back to, and its metadata carries `skip_reason_code` and
+`skip_reason_failed_operations`. The skip propagates, so a later dependent names
+the same failed operations. On a join that runs on any open path, a
+predecessor whose sibling path is open is not required; a node with no open
+path is. A dependent with another valid incoming path therefore still runs,
+without the failed operation's result.
+
 **`lndl_middle/lndl_middle.py`** — LNDL seam Middle (ADR-0024 §1-2): advances
 a branch one LNDL round per inner chat call, looping internally up to a round
 budget (default 3). Opt-in via `branch.operate(instruction=..., middle=lndl_middle)`;

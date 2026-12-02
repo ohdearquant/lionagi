@@ -117,11 +117,13 @@ class TestBasicFlowExecution:
         session = Session()
         branch = make_mock_branch("MainBranch")
         session.include_branches(branch)
+        session.change_default_branch(branch)
 
         graph, ops = make_simple_graph(3)
 
         result = await session.flow(graph, parallel=False, verbose=False)
 
+        assert result["failed_operations"] == []
         assert len(result["completed_operations"]) == 3
         assert all(op.id in result["completed_operations"] for op in ops)
         assert len(result["operation_results"]) == 3
@@ -134,11 +136,13 @@ class TestBasicFlowExecution:
         branch2 = make_mock_branch("Branch2")
         branch3 = make_mock_branch("Branch3")
         session.include_branches([branch1, branch2, branch3])
+        session.change_default_branch(branch1)
 
         graph, ops = make_parallel_graph()
 
         result = await session.flow(graph, parallel=True, max_concurrent=3, verbose=False)
 
+        assert result["failed_operations"] == []
         assert len(result["completed_operations"]) == 4
         assert all(op.id in result["completed_operations"] for op in ops.values())
 
@@ -147,6 +151,7 @@ class TestBasicFlowExecution:
         session = Session()
         branch = make_mock_branch()
         session.include_branches(branch)
+        session.change_default_branch(branch)
 
         op1 = Operation(
             operation="chat",
@@ -165,6 +170,7 @@ class TestBasicFlowExecution:
         initial_context = {"global_key": "global_value"}
         result = await session.flow(graph, context=initial_context, parallel=False)
 
+        assert result["failed_operations"] == []
         assert "global_key" in result["final_context"]
         assert op2.parameters.get("context") is not None
 
