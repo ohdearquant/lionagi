@@ -170,3 +170,63 @@ def test_agy_terminal_error_carries_the_run_reason_and_reset(
     assert recorded["class"] == error_name
     assert recorded["retryable"] is False
     assert recorded.get("retry_after_seconds") == delay
+
+
+@pytest.mark.parametrize("status", [None, 429])
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Quota exceeded. Check your plan and billing details.",
+        "You exceeded your current quota, please check your plan and billing details.",
+    ],
+)
+def test_a_codex_spend_limit_is_quota_exhausted_not_a_generic_error(
+    message, status, tmp_path, monkeypatch
+):
+    from lionagi._provider_errors import ProviderQuotaExhaustedError, classify_provider_error
+    from lionhub.orchestration.runs import resolve_run_reason
+    from lionhub.serve.mcp import config
+    from lionhub.serve.mcp._terminal_cause import read_terminal_cause, write_terminal_cause
+
+    cause = classify_provider_error(message, status=status)
+    assert type(cause) is ProviderQuotaExhaustedError
+    assert cause.retryable is False
+    assert cause.retry_after_seconds is None
+    wrapped = ValueError("stream closed")
+    wrapped.__cause__ = cause
+    assert resolve_run_reason(status="failed", exception=wrapped)[0] == (
+        "run.failed.provider_quota_exhausted"
+    )
+    path = tmp_path / "cause.json"
+    monkeypatch.setenv(config.CAUSE_FILE_ENV_VAR, str(path))
+    write_terminal_cause(wrapped)
+    recorded = read_terminal_cause(path)
+    assert recorded["class"] == "ProviderQuotaExhaustedError"
+    assert recorded["retryable"] is False
+    assert "retry_after_seconds" not in recorded
+
+
+@pytest.mark.parametrize(
+    ("message", "status", "error_name", "retryable"),
+    [
+        # A usage limit that names its reset waits for it; a scheduler may retry then.
+        (
+            "You've hit your usage limit. Try again at Jul 6th, 2026 11:08 PM.",
+            None,
+            "ProviderQuotaError",
+            True,
+        ),
+        # Quota wording alone, without the billing sentence, is not a spend limit.
+        ("quota exceeded", None, "ProviderError", False),
+        # Another explicit status keeps precedence over quoted billing text.
+        ("Quota exceeded. Check your plan and billing details.", 400, "ProviderError", False),
+    ],
+)
+def test_spend_limit_wording_is_read_only_where_it_is_the_refusal(
+    message, status, error_name, retryable
+):
+    from lionagi._provider_errors import classify_provider_error
+
+    cause = classify_provider_error(message, status=status)
+    assert type(cause).__name__ == error_name
+    assert cause.retryable is retryable

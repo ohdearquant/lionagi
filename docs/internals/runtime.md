@@ -1669,6 +1669,22 @@ records `run.failed.provider_auth`. An exhausted individual quota records
 a reset duration, the run manifest and MCP failure cause include `retry_after_seconds`.
 Other rate limits and temporary capacity failures retain their retry classification.
 
+A Codex or OpenAI refusal that asks the caller to check the plan and billing details is a spend
+or billing limit. It also records `run.failed.provider_quota_exhausted`, with no
+`retry_after_seconds`, because the provider names no reset.
+
+Retry eligibility by class, as the run reason and the MCP job record's `failure_cause.retryable`
+report it:
+
+| Class | Run reason | Retry |
+|-------|------------|-------|
+| `ProviderQuotaExhaustedError` | `run.failed.provider_quota_exhausted` | No. `retry_after_seconds` says when, if the provider gave a reset |
+| `ProviderQuotaError` | `run.failed.provider_retryable` | Yes, after the limit resets. A Codex limit's reset time, in the provider's words, is `last_limit` in `account.list` |
+| `ProviderAuthError` | `run.failed.provider_auth` | No. Sign in again first |
+| `ProviderInvalidModelError` | `run.failed.provider_invalid_model` | No. Name a model the provider knows |
+| `ProviderUnsupportedModelError`, `ProviderContextError`, `ProviderSafetyError`, `ProviderPermissionError` | `run.failed.provider_nonretryable` | No |
+| `ProviderCapacityError`, `ProviderStreamDisconnectError`, `ProviderTeardownError`, `ProviderAdapterError` | `run.failed.provider_retryable` | Yes |
+
 `li agent` prints the classified provider's first diagnostic line and run reason code once.
 Use `li agent --debug` to include the traceback. A turn that delivered partial text keeps its
 partial-output exit code.
