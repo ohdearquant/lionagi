@@ -306,6 +306,15 @@ def _merge_streamed_usage(usage: dict[str, Any], chunk: Any) -> None:
         return
 
 
+def _reported_session_id(chunk: Any) -> str | None:
+    """The session id a streamed ``system`` chunk reports, else None."""
+    if not isinstance(chunk, StreamChunk) or chunk.type != "system":
+        return None
+    metadata = chunk.metadata if isinstance(chunk.metadata, dict) else {}
+    session_id = metadata.get("session_id")
+    return session_id if isinstance(session_id, str) and session_id else None
+
+
 _INPUT_KEYS = (
     "prompt_tokens",
     "input_tokens",
@@ -615,15 +624,34 @@ class iModel:  # noqa: N801
     def _auto_resume_id(self, kwargs: dict) -> str | None:
         """The session id a CLI endpoint resumes of its own accord, else None.
 
-        A call whose ``kwargs`` name a ``resume`` or a ``session_id`` resumes what the caller named.
+        Only an endpoint that continues natively resumes one: any other is sent the whole
+        conversation, and the id it reported stays on the endpoint without being sent back. A
+        call whose ``kwargs`` name a ``resume`` or a ``session_id`` resumes what the caller named.
         """
         if (
             isinstance(self.endpoint, AgenticEndpoint)
+            and self.endpoint.continues_natively
             and "resume" not in kwargs
             and "session_id" not in kwargs
         ):
             return self.endpoint.session_id or None
         return None
+
+    def _continuation(self, kwargs: dict) -> str | None:
+        """How a call with ``kwargs`` continues its conversation, or None for a non-agentic one.
+
+        ``"native"`` when the endpoint continues natively and a continuation field of the request
+        is set, so the request carries only the new instruction; ``"replay"`` otherwise, when it
+        carries the whole conversation.
+        """
+        endpoint = self.endpoint
+        if not isinstance(endpoint, AgenticEndpoint):
+            return None
+        if endpoint.continues_natively and any(
+            kwargs.get(name) for name in endpoint.continuation_fields
+        ):
+            return "native"
+        return "replay"
 
     def create_api_calling(
         self, include_token_usage_to_model: bool = False, **kwargs
@@ -634,6 +662,7 @@ class iModel:  # noqa: N801
         # Auto-inject session_id for CLI endpoint resume
         if (resume := self._auto_resume_id(kwargs)) is not None:
             kwargs["resume"] = resume
+        continuation = self._continuation(kwargs)
 
         transport_arg_keys = getattr(self.endpoint, "transport_arg_keys", ())
         call_kwargs = {k: kwargs.pop(k) for k in list(kwargs) if k in transport_arg_keys}
@@ -660,6 +689,8 @@ class iModel:  # noqa: N801
             if self.input_cap_refusal is None:
                 self.input_cap_refusal = exc
             raise
+        if continuation is not None:
+            api_call.metadata["continuation"] = continuation
         self._capture_routing_scope(api_call)
         return api_call
 
@@ -889,6 +920,7 @@ class iModel:  # noqa: N801
         stream_error = None
         failed = False
         validation_details = None
+        agentic = isinstance(self.endpoint, AgenticEndpoint)
         try:
             await self.executor.pile.ainclude(api_call)
             if self.executor.processor is None or self.executor.processor.is_stopped():
@@ -908,6 +940,9 @@ class iModel:  # noqa: N801
                             if reported_model is not None:
                                 served_model = reported_model
                         _merge_streamed_usage(usage, i)
+                        if agentic and (session_id := _reported_session_id(i)):
+                            # The session or thread id the CLI reported for this call.
+                            api_call.metadata["provider_session_id"] = session_id
                         result = await self.process_chunk(i)
                         yield result if result is not None else i
                     # api_call.stream() captures a transport/provider failure as
@@ -995,6 +1030,10 @@ class iModel:  # noqa: N801
         validation_details = None
         try:
             restored_resume = None
+            agentic = isinstance(self.endpoint, AgenticEndpoint)
+            # The id the endpoint holds as reported before this call, so an id the call reports
+            # without returning it (a failed call) is still told apart from an earlier call's.
+            reported_before = self.endpoint.reported_session_id if agentic else None
             if api_call is None:
                 kw.pop("stream", None)
                 # The id this call is about to resume, when it is one a snapshot restored that no
@@ -1058,16 +1097,32 @@ class iModel:  # noqa: N801
                 # The CLI holds no session for the id the snapshot stored. Dropping it makes the
                 # next call send the whole history instead of failing the same way again.
                 self.endpoint.session_id = None
+            if (
+                completed_call is not None
+                and completed_call.status == EventStatus.FAILED
+                and completed_call.metadata.get("continuation") == "native"
+                and _UNHELD_SESSION_TEXT in str(completed_call.execution.error).lower()
+            ):
+                completed_call.metadata["continuation"] = "resume_failed"
+            # The session or thread id the CLI reported for this call, returned with its
+            # response or, when it failed, left on the endpoint.
+            reported = (
+                response.get("session_id") if agentic and isinstance(response, dict) else None
+            )
+            if (
+                not reported
+                and agentic
+                and self.endpoint.reported_session_id not in (None, reported_before)
+            ):
+                reported = self.endpoint.reported_session_id
+            if reported and completed_call is not None:
+                completed_call.metadata["provider_session_id"] = reported
             if response:
                 # An empty id never erases the last confirmed one: a call whose
                 # stream carried no id-bearing chunk returns the field empty,
                 # and storing that would start the next call in a new provider
                 # session instead of continuing this one.
-                if (
-                    isinstance(self.endpoint, AgenticEndpoint)
-                    and isinstance(response, dict)
-                    and response.get("session_id")
-                ):
+                if agentic and isinstance(response, dict) and response.get("session_id"):
                     self.endpoint.session_id = response["session_id"]
 
             return completed_call

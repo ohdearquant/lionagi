@@ -1314,6 +1314,9 @@ class ClaudeCodeCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     # well before the run completes — see stream_cc_cli() above.
     streams_first_output_early = True
     restores_session_id = True
+    # --resume <id> continues the session, so a resumed request sends only the new message.
+    continues_natively = True
+    continuation_fields = ("resume", "continue_conversation")
     # The request field a model name's effort suffix ("sonnet-high") sets; iModel reads it.
     effort_kwarg = "effort"
 

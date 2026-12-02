@@ -824,6 +824,9 @@ class GeminiCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     _handler_kwarg = "gemini_handlers"
     _request_model = GeminiCodeRequest
     _filter_model_fields = False
+    # --conversation <id> continues the conversation agy reported.
+    continues_natively = True
+    continuation_fields = ("resume", "continue_recent")
     # streams_first_output_early stays False: agy's json mode yields only after
     # the whole result arrives, so a first-chunk watchdog can't tell it from a hang.
 

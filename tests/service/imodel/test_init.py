@@ -1060,6 +1060,7 @@ class TestiModel:
 
         # The call resumed the restored id and sent only the newest message, and it failed ...
         assert failed.status == EventStatus.FAILED
+        assert failed.metadata["continuation"] == "resume_failed"
         assert sent[0].resume == session_id
         assert sent[0].prompt == "second instruction"
         # ... so the endpoint no longer holds the id the CLI does not know.
@@ -1069,6 +1070,7 @@ class TestiModel:
         next_call = restored.create_api_calling(messages=history)
         request = next_call.payload["request"]
         assert request.resume is None
+        assert next_call.metadata["continuation"] == "replay"
         for earlier in ("first instruction", "first answer", "second instruction"):
             assert earlier in request.prompt
 
@@ -1103,6 +1105,100 @@ class TestiModel:
 
         assert failed.status == EventStatus.FAILED
         assert imodel.endpoint.session_id == session_id
+        # Only the CLI's refusal of the session the request named is a failed resume.
+        refused = failure.startswith("No conversation found")
+        assert failed.metadata["continuation"] == ("resume_failed" if refused else "native")
+
+    def test_a_call_records_whether_it_continues_a_session_or_sends_the_whole_history(self):
+        history = [{"role": "user", "content": "next"}]
+        claude = iModel(
+            provider="claude_code",
+            model="claude-3-5-sonnet-20241022",
+            api_key="test-key",
+        )
+        first = claude.create_api_calling(messages=history)
+        claude.endpoint.session_id = "7d1c2e90-5b3a-4f6e-9a8d-0c1b2a3d4e5f"
+        resumed = claude.create_api_calling(messages=history)
+        assert (first.metadata["continuation"], resumed.metadata["continuation"]) == (
+            "replay",
+            "native",
+        )
+
+        # Continuing the CLI's most recent session names no id and is native too.
+        fresh = iModel(
+            provider="claude_code",
+            model="claude-3-5-sonnet-20241022",
+            api_key="test-key",
+        )
+        latest = fresh.create_api_calling(messages=history, continue_conversation=True)
+        assert latest.metadata["continuation"] == "native"
+
+        # A model that is not a CLI records nothing.
+        api = iModel(provider="openai", model="gpt-4.1-mini", api_key="test-key")
+        assert "continuation" not in api.create_api_calling(messages=history).metadata
+
+    @pytest.mark.asyncio
+    async def test_codex_is_sent_no_session_id_and_each_call_records_its_thread(self):
+        # Codex starts a new thread for every request, so the thread an earlier call reported
+        # stays on the model and is never put into a request: each is sent the whole history.
+        imodel = iModel(provider="codex", model="gpt-5.5")
+        history = [
+            {"role": "user", "content": "first instruction"},
+            {"role": "assistant", "content": "first answer"},
+            {"role": "user", "content": "second instruction"},
+        ]
+        requests, sent = [], []
+        create_payload = imodel.endpoint.create_payload
+        threads = iter(["thread-1", "thread-2"])
+
+        def recorded(request, **kwargs):
+            requests.append(dict(request))
+            return create_payload(request=request, **kwargs)
+
+        async def answered(request, cache_control=False, **kwargs):
+            sent.append(request["request"])
+            return {"session_id": next(threads), "result": "ok"}
+
+        with (
+            patch.object(imodel.endpoint, "create_payload", side_effect=recorded),
+            patch.object(imodel.endpoint, "call", side_effect=answered),
+        ):
+            first = await imodel.invoke(messages=history[:1])
+            second = await imodel.invoke(messages=history)
+
+        assert imodel.provider_session_id == "thread-2"
+        assert [request.get("resume") for request in requests] == [None, None]
+        assert [call.metadata["continuation"] for call in (first, second)] == ["replay", "replay"]
+        assert [call.metadata["provider_session_id"] for call in (first, second)] == [
+            "thread-1",
+            "thread-2",
+        ]
+        for earlier in ("first instruction", "first answer", "second instruction"):
+            assert earlier in sent[1].prompt
+
+    @pytest.mark.asyncio
+    async def test_a_failed_codex_call_records_only_a_thread_it_reported_itself(self):
+        imodel = iModel(provider="codex", model="gpt-5.5")
+        imodel.endpoint.session_id = "thread-1"
+        message = [{"role": "user", "content": "Hello"}]
+
+        async def reported_then_failed(request, cache_control=False, **kwargs):
+            # The endpoint keeps the thread the CLI reported before the failure.
+            imodel.endpoint.session_id = "thread-2"
+            raise RuntimeError("the CLI hit an unexpected error")
+
+        async def failed_at_once(request, cache_control=False, **kwargs):
+            raise RuntimeError("the CLI hit an unexpected error")
+
+        with patch.object(imodel.endpoint, "call", side_effect=reported_then_failed):
+            reported = await imodel.invoke(messages=message)
+        with patch.object(imodel.endpoint, "call", side_effect=failed_at_once):
+            silent = await imodel.invoke(messages=message)
+
+        assert (reported.status, silent.status) == (EventStatus.FAILED, EventStatus.FAILED)
+        assert reported.metadata["provider_session_id"] == "thread-2"
+        # Not the thread an earlier call reported.
+        assert "provider_session_id" not in silent.metadata
 
     @pytest.mark.asyncio
     async def test_imodel_unsupported_event_type(self):

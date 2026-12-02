@@ -2395,19 +2395,74 @@ async def test_a_restored_session_the_cli_no_longer_holds_is_sent_again_in_full(
         "third instruction",
     ):
         assert earlier in prompt
-    assert [m.content.assistant_response for m in sent if isinstance(m, AssistantResponse)] == [
-        "answer 4"
-    ]
+    answers = [m for m in sent if isinstance(m, AssistantResponse)]
+    assert [m.content.assistant_response for m in answers] == ["answer 4"]
+    # The answer says its session could not be continued and names the one the CLI started.
+    assert answers[0].metadata["continuation"] == "resume_failed"
+    assert answers[0].metadata["provider_session_id"] == _NEW_SESSION
 
     endpoint = restored.chat_model.endpoint
     assert endpoint.provider_session_id == _NEW_SESSION
     assert endpoint.reported_session_id == _NEW_SESSION
     assert restored.chat_model.to_dict()["endpoint"]["session_id"] == _NEW_SESSION
 
-    await _collect(run(restored, "fourth instruction", RunParam()))
+    sent = await _collect(run(restored, "fourth instruction", RunParam()))
 
     assert len(spawned) == 5
     assert spawned[4][spawned[4].index("--resume") + 1] == _NEW_SESSION
+    (answer,) = [m for m in sent if isinstance(m, AssistantResponse)]
+    assert answer.metadata["continuation"] == "native"
+    assert answer.metadata["provider_session_id"] == _NEW_SESSION
+
+
+@pytest.mark.asyncio
+async def test_a_turn_records_whether_it_continued_the_cli_session(tmp_path, monkeypatch):
+    spawned: list[list[str]] = []
+    state: dict = {}
+    branch = await _branch_after_two_turns(spawned, state, "stderr", monkeypatch, tmp_path)
+
+    answers = [m for m in branch.messages if isinstance(m, AssistantResponse)]
+    assert [m.metadata["continuation"] for m in answers] == ["replay", "native"]
+    assert [m.metadata["provider_session_id"] for m in answers] == [_HELD_SESSION] * 2
+
+
+@pytest.mark.asyncio
+async def test_codex_is_sent_the_whole_history_each_turn_and_never_a_thread_id(monkeypatch):
+    """Codex starts a new thread for every request, so an id it reported is kept on the model
+    and on each answer, and never put into the next request."""
+    prompts: list[str] = []
+    requests: list[dict] = []
+
+    async def fake_events(request):
+        prompts.append(request.prompt)
+        turn = len(prompts)
+        yield {"type": "thread.started", "thread_id": f"thread-{turn}"}
+        yield {
+            "type": "item.completed",
+            "item": {"type": "agent_message", "text": f"answer {turn}"},
+        }
+        yield {"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}}
+
+    model = iModel(provider="codex", model="gpt-5.5")
+    create_payload = model.endpoint.create_payload
+
+    def recorded(request, **kwargs):
+        requests.append(dict(request))
+        return create_payload(request=request, **kwargs)
+
+    monkeypatch.setattr(model.endpoint, "create_payload", recorded)
+    monkeypatch.setattr("lionhub.providers.openai.codex.stream_codex_cli_events", fake_events)
+    branch = Branch(chat_model=model)
+    for instruction in ("first instruction", "second instruction"):
+        await _collect(run(branch, instruction, RunParam()))
+
+    assert model.provider_session_id == "thread-2"
+    assert [request.get("resume") for request in requests] == [None, None]
+    for earlier in ("first instruction", "answer 1", "second instruction"):
+        assert earlier in prompts[1]
+    answers = [m for m in branch.messages if isinstance(m, AssistantResponse)]
+    assert [m.metadata["continuation"] for m in answers] == ["replay", "replay"]
+    assert [m.metadata["provider_session_id"] for m in answers] == ["thread-1", "thread-2"]
 
 
 @pytest.mark.asyncio
