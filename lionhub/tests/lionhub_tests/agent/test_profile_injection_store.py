@@ -224,7 +224,9 @@ def test_a_named_store_under_a_closed_directory_stops_the_agent(tmp_path):
 
     message = str(refused.value)
     assert message.startswith("agent profile 'researcher': khive_injection.mcp_config")
-    assert "is not a readable file (Permission denied)" in message
+    # Python 3.14 reads a refused stat as "not a file", so the reason in
+    # parentheses is absent there.
+    assert "is not a readable file" in message
     assert _injection_providers(branch) == []
 
 
