@@ -9,6 +9,8 @@ be reached stops the agent before it starts. The MCP pool is mocked, so no khive
 from __future__ import annotations
 
 import json
+import os
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -200,6 +202,29 @@ def test_a_named_store_that_cannot_be_reached_stops_the_agent(tmp_path, named, r
     message = str(refused.value)
     assert message.startswith("agent profile 'researcher': khive_injection.mcp_config")
     assert reason in message
+    assert _injection_providers(branch) == []
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="a closed directory does not stop this user from reading under it",
+)
+def test_a_named_store_under_a_closed_directory_stops_the_agent(tmp_path):
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    store = _store_config(closed / "store.json", {"khive": {"command": "kkernel"}})
+    branch = Branch()
+
+    closed.chmod(0)
+    try:
+        with pytest.raises(ValueError) as refused:
+            register_profile_injection(branch, "researcher", _profile({"mcp_config": str(store)}))
+    finally:
+        closed.chmod(0o755)
+
+    message = str(refused.value)
+    assert message.startswith("agent profile 'researcher': khive_injection.mcp_config")
+    assert "is not a readable file (Permission denied)" in message
     assert _injection_providers(branch) == []
 
 

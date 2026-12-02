@@ -114,12 +114,18 @@ def _named_store_server(path: Any, *, profile: str) -> dict[str, Any]:
     file = Path(path).expanduser()
     if not file.is_absolute():
         raise ValueError(f"{setting} {path!r} is not an absolute path")
-    if not file.is_file():
-        raise ValueError(f"{setting} {path!r} is not a readable file")
     try:
+        if not file.is_file():
+            raise ValueError(f"{setting} {path!r} is not a readable file")
         servers = resolve_spawn_mcp_servers(file, launch_dir=file.parent).servers or {}
     except McpConfigError as exc:
         raise ValueError(f"{setting}: {exc}") from None
+    except OSError as exc:
+        # Before Python 3.14 a stat that a directory's permissions refuse raises here
+        # instead of reading as "not a file".
+        raise ValueError(
+            f"{setting} {path!r} is not a readable file ({exc.strerror or type(exc).__name__})"
+        ) from None
     khive = sorted(name for name, spec in servers.items() if is_khive_server(spec))
     if len(khive) != 1:
         found = (
