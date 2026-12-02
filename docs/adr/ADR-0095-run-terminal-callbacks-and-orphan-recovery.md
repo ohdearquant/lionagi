@@ -1578,9 +1578,11 @@ settings is only true if it walks the way the run walks.
    root whose path resolves outside it, through a link at the file or at its `.lionagi`
    directory, is a read failure that names both paths. It is not skipped: as with the
    dangling link of Decision 1, it ends the search and nothing farther is read. Without a
-   root the walk is today's, over the path as given. The value must be an absolute path to
-   an existing directory. Any other value raises a `ConfigurationError` naming the variable
-   and the value at the first settings read, instead of falling back to an unbounded walk.
+   root the walk is today's, over the run's directory made absolute with its links kept as
+   written: a relative path such as `.` starts from the working directory, and a `..` is
+   dropped. The value must be an absolute path to an existing directory. Any other value
+   raises a `ConfigurationError` naming the variable and the value at the first settings
+   read, instead of falling back to an unbounded walk.
    Unset or empty means today's walk.
 
    The root bounds every reader of the project layer, not only `notify.on_terminal`. The walk
@@ -1682,3 +1684,6 @@ settings is only true if it walks the way the run walks.
     the marker once, and the CLI handler and the MCP server's terminal hook each resolve
     it once. Control: a project file below the scratch directory that is not the global
     file is still read.
+12. A relative run directory (`.`, and `a/b`) below a folder that holds
+    `.lionagi/settings.yaml`, with no root set: the read and `load_settings` both take that
+    folder's file, as they do for the same directory given as an absolute path.

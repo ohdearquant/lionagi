@@ -457,30 +457,45 @@ def _prior_artifact_dirs(
     return dirs
 
 
+class _ResumeLinkUnknownError(Exception):
+    """The records cannot say whether the run being resumed was itself a resume."""
+
+
 async def _source_run_resumed_from(source_run: RunDir, session_id: object) -> str | None:
-    """The run or session that the run being resumed itself resumed, when a record names one.
+    """The run or session that the run being resumed itself resumed, or None when it resumed none.
 
     run.json names the run for a resume made since runs recorded that link; before that,
-    only the session row's node_metadata named the session. A store that cannot be read
-    names nothing, and the resume goes on as it did before this check.
+    only the session row's node_metadata named the session.
+
+    Raises:
+        _ResumeLinkUnknownError: run.json does not name the link and the session row cannot
+            answer: the checkpoint names no session, there is no state store, the store
+            cannot be read, or it holds no row for the session. None of these says the
+            run was not a resume.
     """
     with contextlib.suppress(OSError, UnicodeError, json.JSONDecodeError, AttributeError):
         recorded = source_run.read_manifest().get("resumed_from_run")
         if isinstance(recorded, str) and recorded:
             return recorded
     if not isinstance(session_id, str) or not session_id:
-        return None
+        raise _ResumeLinkUnknownError("its checkpoint names no session")
     from lionhub.state.db import StateDB, read_only_open_supported, state_db_known_absent
 
     if state_db_known_absent():
-        return None
-    # An unreadable store names no earlier run.
+        raise _ResumeLinkUnknownError("there is no state store to read its session record from")
     try:
         async with StateDB(readonly=read_only_open_supported()) as db:
             row = await db.get_session(session_id)
-    except Exception:  # noqa: BLE001
-        return None
-    node_metadata = (row or {}).get("node_metadata")
+    except Exception as exc:  # noqa: BLE001 - any failure leaves the question open
+        raise _ResumeLinkUnknownError(
+            f"its session record could not be read from the state store "
+            f"({type(exc).__name__}: {exc})"
+        ) from exc
+    if row is None:
+        raise _ResumeLinkUnknownError(
+            f"the state store holds no record of its session {session_id}"
+        )
+    node_metadata = row.get("node_metadata")
     earlier = node_metadata.get("resumed_from") if isinstance(node_metadata, dict) else None
     return earlier if isinstance(earlier, str) and earlier else None
 
@@ -495,6 +510,7 @@ async def _refuse_an_unrecorded_resume_chain(
     op. When that run was itself a resume it carried the op over without running it,
     so the op's files are in an earlier run and its own directory for the op holds
     none of them. The workers downstream would read nothing, so the resume is refused.
+    It is refused too when the records cannot say whether that run was a resume.
     """
     if source_run is None:
         return
@@ -508,7 +524,15 @@ async def _refuse_an_unrecorded_resume_chain(
     )
     if not unrecorded:
         return
-    earlier = await _source_run_resumed_from(source_run, checkpoint.get("session_id"))
+    try:
+        earlier = await _source_run_resumed_from(source_run, checkpoint.get("session_id"))
+    except _ResumeLinkUnknownError as unknown:
+        raise FlowResumeError(
+            f"Resume refused: the checkpoint of run {source_run.run_id} does not record where "
+            f"operation(s) {', '.join(unrecorded)} wrote their files, and whether that run was "
+            f"itself a resume cannot be told: {unknown}. If it was, an earlier run holds those "
+            "files. Start a fresh run."
+        ) from unknown
     if earlier is None:
         return
     raise FlowResumeError(

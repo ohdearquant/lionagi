@@ -337,6 +337,55 @@ def test_the_flag_refuses_an_empty_value(path):
     assert project(path).schema["properties"]["correlation_id"]["minLength"] == 1
 
 
+@pytest.mark.parametrize("path", ["agent", "orchestrate flow", "orchestrate fanout"])
+def test_a_value_starting_with_a_dash_reaches_the_child_as_the_value(path):
+    argv = dispatch.render_argv(project(path).schema, {"correlation_id": "-x"})
+
+    assert argv == ["--correlation-id=-x"]
+    args, _rest = build_parser_for(path).parse_known_args(argv)
+    assert args.correlation_id == "-x"
+    # Control: given as two tokens, the parser takes '-x' for an option of its own.
+    with pytest.raises(SystemExit):
+        build_parser_for(path).parse_known_args(["--correlation-id", "-x"])
+
+
+_REFUSED_CHARACTERS = {
+    "nul": "\x00",
+    "newline": "\n",
+    "escape": "\x1b",
+    "zero-width-space": "\u200b",
+    "line-separator": "\u2028",
+    "paragraph-separator": "\u2029",
+}
+
+
+@pytest.mark.parametrize("ch", list(_REFUSED_CHARACTERS.values()), ids=list(_REFUSED_CHARACTERS))
+def test_a_control_or_format_character_is_refused_at_every_entry_point(tmp_path, ch):
+    value = f"caller{ch}1"
+    rule = "takes no control or format character"
+
+    with pytest.raises(ValueError, match=rule):
+        notify_settings.check_correlation_id(value)
+    with pytest.raises(jobs.SubmitInputError, match=rule):
+        jobs.submit("agent", [], prompt="hi", cwd=str(tmp_path), correlation_id=value)
+    for path in ("agent", "orchestrate flow", "orchestrate fanout"):
+        to_value = build_parser_for(path)._option_string_actions["--correlation-id"].type
+        with pytest.raises(argparse.ArgumentTypeError, match=rule):
+            to_value(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["-x", "caller 1", "caf\u00e9-7", "\u4efb\u52a1-7", "a\u00a0b"],
+    ids=["leading-dash", "space", "accented", "cjk", "no-break-space"],
+)
+def test_ordinary_text_is_kept_at_every_entry_point(value):
+    assert notify_settings.check_correlation_id(value) == value
+    for path in ("agent", "orchestrate flow", "orchestrate fanout"):
+        to_value = build_parser_for(path)._option_string_actions["--correlation-id"].type
+        assert to_value(value) == value
+
+
 @pytest.mark.parametrize(
     ("value", "message"),
     [

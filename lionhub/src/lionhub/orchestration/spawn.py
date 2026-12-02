@@ -746,6 +746,23 @@ def resolve_persisted_effort(
 # ── CLI common args ───────────────────────────────────────────────────────
 
 
+class _CorrelationIdArgument(BoundedString):
+    """The ``--correlation-id`` value, refused by the parser where an MCP submit refuses it.
+
+    The length limits stay on the argument, where the MCP projection reads them; the
+    rest of the rule is ``check_correlation_id``, so the two entry points agree.
+    """
+
+    def __call__(self, raw: str) -> str:
+        from lionhub.state.lifecycle.notify_settings import check_correlation_id
+
+        value = super().__call__(raw)
+        try:
+            return check_correlation_id(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def add_common_cli_args(
     parser: argparse.ArgumentParser,
     *,
@@ -824,7 +841,7 @@ def add_common_cli_args(
     parser.add_argument(
         "--correlation-id",
         metavar="ID",
-        type=BoundedString(MAX_CORRELATION_ID_CHARS, allow_empty=False),
+        type=_CorrelationIdArgument(MAX_CORRELATION_ID_CHARS, allow_empty=False),
         default=None,
         help=(
             "Your own value for matching this run to its terminal notice. It is "

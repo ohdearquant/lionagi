@@ -133,6 +133,9 @@ def test_without_a_search_root_the_parent_folders_callback_reaches_the_run(
     assert "unbounded" in capsys.readouterr().out
 
 
+# Verify 12
+
+
 @pytest.mark.parametrize("relative", [".", os.path.join("a", "b")])
 def test_a_relative_run_directory_reaches_the_working_directorys_parents(
     box, monkeypatch, capsys, relative
@@ -151,6 +154,9 @@ def test_a_relative_run_directory_reaches_the_working_directorys_parents(
     assert load_settings(project_dir=relative)["notify"]["on_terminal"] == report.on_terminal
     assert _doctor(relative) == 0
     assert f"project settings: {_settings_file(parent)}" in capsys.readouterr().out
+
+
+# Verify 11
 
 
 def test_in_the_isolated_mode_the_global_file_is_not_read_again_as_the_project_layer(
