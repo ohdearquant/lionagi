@@ -61,9 +61,28 @@ def user_settings_path(*, check: bool = True) -> Path:
     if not configured:
         return home_path
     path = Path(configured).expanduser() / "settings.yaml"
-    if check and not os.path.lexists(path) and os.path.lexists(home_path):
+    if (
+        check
+        and not os.path.lexists(path)
+        and os.path.lexists(home_path)
+        and not _is_one_settings_file(path, home_path)
+    ):
         raise SettingsLocationError(path, home_path)
     return path
+
+
+def _is_one_settings_file(path: Path, home_path: Path) -> bool:
+    """Whether ``LIONAGI_HOME`` names the directory of ``~/.lionagi``, directly or through a link.
+
+    The two existence checks above read one file at two moments in that case, and a first write
+    that creates it between them would otherwise read as a missing file beside an existing one.
+    """
+    if os.path.abspath(path) == os.path.abspath(home_path):
+        return True
+    try:
+        return os.path.samefile(path.parent, home_path.parent)
+    except OSError:
+        return False
 
 
 def _layer_entry_present(path: Path) -> bool:

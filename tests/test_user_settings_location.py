@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 import yaml
 
@@ -81,6 +83,32 @@ def test_lionagi_home_naming_the_home_directory_is_not_refused(homes, monkeypatc
     _write(home_file, {"hooks": {"from": "home"}})
 
     assert user_settings_path() == home_file
+
+
+@pytest.mark.parametrize("through_a_link", [False, True], ids=["named", "linked"])
+def test_a_first_write_between_the_two_checks_is_not_refused_when_both_name_one_file(
+    homes, tmp_path, monkeypatch, through_a_link
+):
+    home_file, _chosen_file = homes
+    lionagi_home = home_file.parent
+    if through_a_link:
+        lionagi_home = tmp_path / "linked-home"
+        lionagi_home.symlink_to(home_file.parent, target_is_directory=True)
+    monkeypatch.setenv("LIONAGI_HOME", str(lionagi_home))
+    expected = lionagi_home / "settings.yaml"
+    real_lexists = os.path.lexists
+
+    def lexists_with_a_concurrent_first_write(path):
+        found = real_lexists(path)
+        if os.fspath(path) == os.fspath(expected) and not found:
+            # Another writer creates the file right after this check found none.
+            _write(home_file, {})
+        return found
+
+    monkeypatch.setattr(os.path, "lexists", lexists_with_a_concurrent_first_write)
+
+    assert user_settings_path() == expected
+    assert home_file.is_file()
 
 
 def test_a_dangling_link_in_the_set_home_is_its_file(homes, tmp_path):
