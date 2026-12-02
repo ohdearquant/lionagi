@@ -87,7 +87,9 @@ def _resume_from(monkeypatch, run: RunDir) -> None:
     monkeypatch.setattr(
         _checkpoint,
         "_find_run_dir_by_id",
-        lambda _: SimpleNamespace(checkpoint_path=run.checkpoint_path, state_root=run.state_root),
+        lambda _: SimpleNamespace(
+            run_id="run-0", checkpoint_path=run.checkpoint_path, state_root=run.state_root
+        ),
     )
 
 
