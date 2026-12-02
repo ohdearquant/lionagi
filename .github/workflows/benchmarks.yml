@@ -62,7 +62,7 @@ jobs:
           # $GITHUB_ENV (not a job-level env:, which can't see $pythonLocation yet) so every later uv venv/sync/pip in this job resolves this exact binary instead of uv re-resolving .python-version on its own.
           echo "UV_PYTHON=$pythonLocation/bin/python" >> "$GITHUB_ENV"
 
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
 
