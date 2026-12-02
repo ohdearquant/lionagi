@@ -205,6 +205,7 @@ async def test_missing_result_raises_without_auto_finish(emit_done):
     assert "test-session" in str(exc.value)
     assert exc.value.retryable is True
     assert endpoint.session_id == "test-session"
+    assert exc.value.provider_session_id == "test-session"
     raw_stream.assert_called_once_with(request)
 
 

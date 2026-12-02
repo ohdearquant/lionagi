@@ -397,6 +397,7 @@ async def test_branch_pool_efficiency():
     default_branch._message_manager.pile = MagicMock()
     default_branch._message_manager.pile.__iter__ = MagicMock(return_value=iter([]))
     default_branch.metadata = {}
+    default_branch.get_operation = MagicMock(return_value=default_branch.operate)
 
     # Track clones
     clone_count = 0
@@ -412,6 +413,7 @@ async def test_branch_pool_efficiency():
         new_branch._message_manager.pile = MagicMock()
         new_branch._message_manager.pile.clear = MagicMock()
         new_branch.metadata = {}
+        new_branch.get_operation = MagicMock(return_value=new_branch.operate)
         return new_branch
 
     default_branch.clone = MagicMock(side_effect=clone_branch)
@@ -428,6 +430,7 @@ async def test_branch_pool_efficiency():
 
     # Verify all operations completed
     total_ops = sum(len(layer) for layer in layers)
+    assert result["failed_operations"] == []
     assert len(result["completed_operations"]) == total_ops
 
     # All branches should be created during pre-allocation

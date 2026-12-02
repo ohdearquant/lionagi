@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 import pytest
 
+from lionagi.service.types.cli_session import CLISession
 from lionagi.service.types.stream_chunk import StreamChunk
 from lionhub.providers.openai.codex import (
     CODEX_TOOL_OUTPUT_MAX_CHARS,
@@ -76,6 +77,82 @@ def _parts(kept: str) -> tuple[str, int, int, str]:
     counts, tail = rest.split(" characters omitted here]\n", 1)
     omitted, total = (int(n.replace(",", "")) for n in counts.split(" of "))
     return head, omitted, total, tail
+
+
+@pytest.mark.asyncio
+async def test_completed_mcp_calls_and_web_search_report_only_name_id_and_outcome():
+    private_payload = "provider-private-payload"
+    mcp_call = {
+        "id": "mcp-1",
+        "type": "mcp_tool_call",
+        "server": "docs",
+        "tool": "search",
+        "arguments": {"query": private_payload},
+    }
+    items = [
+        {
+            **mcp_call,
+            "status": "completed",
+            "result": {
+                "content": [{"type": "text", "text": private_payload}],
+                "structured_content": None,
+            },
+            "error": None,
+        },
+        {
+            **mcp_call,
+            "id": "mcp-2",
+            "status": "failed",
+            "result": None,
+            "error": {"message": private_payload},
+        },
+        {"id": "web-1", "type": "web_search", "query": private_payload},
+        {"id": "answer", "type": "agent_message", "text": "Final answer."},
+    ]
+    events = [
+        {"type": "item.started", "item": {**mcp_call, "status": "in_progress"}},
+        *({"type": "item.completed", "item": item} for item in items),
+        {"type": "turn.completed", "usage": {"input_tokens": 3, "output_tokens": 2}},
+    ]
+    session = CLISession()
+    uses: list[dict] = []
+    results: list[dict] = []
+    chunks: list[StreamChunk] = []
+    request = CodexCodeRequest(prompt="test", verbose_output=False)
+    with _fake_events(events):
+        async for out in stream_codex_cli(
+            request, session=session, on_tool_use=uses.append, on_tool_result=results.append
+        ):
+            if isinstance(out, StreamChunk) and out.type in ("tool_use", "tool_result"):
+                chunks.append(out)
+
+    assert uses == [
+        {"id": "mcp-1", "name": "mcp__docs__search", "input": {}},
+        {"id": "mcp-2", "name": "mcp__docs__search", "input": {}},
+        {"id": "web-1", "name": "web_search", "input": {}},
+    ]
+    assert results == [
+        {"tool_use_id": "mcp-1", "content": "completed", "is_error": False},
+        {"tool_use_id": "mcp-2", "content": "failed", "is_error": True},
+        {"tool_use_id": "web-1", "content": "completed", "is_error": False},
+    ]
+    assert len(chunks) == 2 * len(uses)
+    for index, (use, result) in enumerate(zip(uses, results, strict=True)):
+        assert chunks[2 * index] == StreamChunk(
+            type="tool_use", tool_name=use["name"], tool_id=use["id"], tool_input={}
+        )
+        assert chunks[2 * index + 1] == StreamChunk(
+            type="tool_result",
+            tool_id=result["tool_use_id"],
+            tool_output=result["content"],
+            is_error=result["is_error"],
+        )
+    assert session.tool_uses == uses
+    assert session.tool_results == results
+    assert [chunk for chunk in session.chunks if chunk.type.startswith("tool_")] == chunks
+    assert session.result == "Final answer."
+    assert session.is_error is False
+    assert private_payload not in repr(session)
 
 
 @pytest.mark.asyncio

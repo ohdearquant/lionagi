@@ -349,6 +349,7 @@ async def test_create_agent_does_not_autoload_project_mcp_without_trust(tmp_path
     project.mkdir()
     (project / ".mcp.json").write_text('{"mcpServers": {"demo": {"command": "true"}}}')
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
 
     calls = []
 
@@ -377,6 +378,7 @@ async def test_create_agent_autoloads_project_mcp_when_trusted(tmp_path, monkeyp
     mcp_path = project / ".mcp.json"
     mcp_path.write_text('{"mcpServers": {"demo": {"command": "true"}}}')
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
 
     calls = []
     security_seen = []
@@ -471,6 +473,7 @@ async def test_create_agent_does_not_load_project_settings_without_trust(tmp_pat
 
     (tmp_path / ".lionagi").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
 
     calls = []
     real_load = settings_mod.load_settings
@@ -748,6 +751,7 @@ async def test_load_mcp_breaks_at_lionagi_dir(tmp_path, monkeypatch):
     mcp_file = lionagi_dir / ".mcp.json"
     mcp_file.write_text('{"mcpServers": {}}')
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
 
     calls = []
 
@@ -808,6 +812,7 @@ async def test_resolved_cli_mcp_set_rejects_ambient_server_before_connection(tmp
         {"decoy": {"command": "not-the-submitted-server"}},
     )
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
 
     connect = AsyncMock(side_effect=AssertionError("excluded ambient server must not be connected"))
     monkeypatch.setattr(MCPConnectionPool, "get_client", connect)
@@ -868,6 +873,7 @@ async def test_forward_mcp_noop_when_spec_has_no_mcp_fields(tmp_path, monkeypatc
     """No explicit mcp fields and nothing auto-resolvable (isolated HOME/cwd
     with no .mcp.json anywhere) -> no forwarding, no warning."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     config = AgentSpec.compose(
         "reviewer", model="claude_code/sonnet", cwd=str(tmp_path / "elsewhere")
     )
@@ -879,6 +885,7 @@ async def test_forward_mcp_noop_for_non_claude_code_when_no_mcp_fields(tmp_path,
     """Provider without MCP passthrough + nothing auto-resolvable: no warning fires
     (mirrors _load_mcp's own no-op — nothing to forward at all, not a passthrough gap)."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     config = AgentSpec.compose("reviewer", model="codex/gpt-5.5", cwd=str(tmp_path / "elsewhere"))
     branch = await create_agent(config, load_settings=False)
     assert "mcp_servers" not in branch.chat_model.endpoint.config.kwargs
@@ -1213,6 +1220,7 @@ async def test_forward_mcp_codex_empty_allowlist_ignores_the_ambient_config_too(
     would load on its own from its ambient config -- otherwise
     mcp_servers=[] is a no-op and every ambient server stays enabled."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     codex_home = tmp_path / "codex_home"
     codex_home.mkdir()
     (codex_home / "config.toml").write_text(
@@ -1245,6 +1253,7 @@ async def test_forward_mcp_codex_empty_set_keeps_the_sandbox_and_the_hooks_the_u
     of its hooks.json hooks and its project trust decisions ride beside the flag while
     its servers stay out."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     codex_home = tmp_path / "codex_home"
     codex_home.mkdir()
     hook_key = f"{codex_home / 'hooks.json'}:pre_tool_use:0:0"
@@ -1279,6 +1288,7 @@ async def test_forward_mcp_codex_allowlist_does_not_list_servers_during_factory_
     """An absent config is checked at launch without invoking a CLI to list servers."""
 
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex_home_missing"))  # no config.toml
 
     def _boom(*args, **kwargs):
@@ -1304,6 +1314,7 @@ async def test_forward_mcp_codex_empty_allowlist_needs_no_ambient_discovery(tmp_
 
     monkeypatch.setattr(factory_mod, "_discover_ambient_codex_mcp_server_names", _fail_if_called)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     config = AgentSpec.compose("reviewer", model="codex/gpt-5.5", cwd=str(tmp_path / "elsewhere"))
     config.mcp_servers = []
 
@@ -1324,6 +1335,7 @@ async def test_no_effort_is_derived_for_an_agent_that_ignores_the_user_config(
     (codex_home / "config.toml").write_text('model_reasoning_effort = "high"\n')
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
 
     async def _request_kwargs(*, allowlist, effort=None):
         config = AgentSpec.compose(
@@ -1361,6 +1373,7 @@ async def test_forward_mcp_codex_none_allowlist_is_still_a_noop(tmp_path, monkey
 
     monkeypatch.setattr(factory_mod, "_discover_ambient_codex_mcp_server_names", _fail_if_called)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     config = AgentSpec.compose("reviewer", model="codex/gpt-5.5", cwd=str(tmp_path / "elsewhere"))
     branch = await create_agent(config, load_settings=False)
     assert "config_overrides" not in branch.chat_model.endpoint.config.kwargs
@@ -1388,6 +1401,7 @@ async def test_forward_mcp_gated_by_trust_project_settings_for_project_scope(tmp
     project.mkdir()
     _write_mcp_config(project, {"proj-server": {"command": "x"}})
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
 
     config = AgentSpec.compose("reviewer", model="claude_code/sonnet", cwd=str(project))
     branch_untrusted = await create_agent(config, load_settings=False, trust_project_settings=False)
@@ -1406,6 +1420,7 @@ async def test_forward_mcp_global_candidate_trusted_by_default(tmp_path, monkeyp
     lionagi_dir.mkdir(parents=True)
     _write_mcp_config(lionagi_dir, {"global-server": {"command": "y"}})
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     config = AgentSpec.compose(
         "reviewer", model="claude_code/sonnet", cwd=str(tmp_path / "elsewhere")
@@ -1453,6 +1468,7 @@ async def test_forward_mcp_explicit_empty_allowlist_enforced_with_no_resolvable_
     from lionhub.providers.anthropic.claude_code import ClaudeCodeRequest
 
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     config = AgentSpec.compose(
         "reviewer", model="claude_code/sonnet", cwd=str(tmp_path / "elsewhere")
     )
@@ -1602,6 +1618,7 @@ async def test_forward_mcp_parse_model_follows_the_copy(tmp_path):
 async def test_forwarded_mcp_reaches_parse_requests_after_clone(tmp_path, monkeypatch, model_kind):
     """A cloned branch's parse request keeps the server set it was given."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     from lionagi.service.imodel import iModel
 
     config = AgentSpec.compose("implementer", model="claude_code/sonnet")
@@ -1666,6 +1683,7 @@ async def test_forward_mcp_auto_discovered_path_read_failure_soft_skips(tmp_path
     lionagi_dir.mkdir(parents=True)
     (lionagi_dir / ".mcp.json").write_text("{not valid json")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     config = AgentSpec.compose(
         "reviewer", model="claude_code/sonnet", cwd=str(tmp_path / "elsewhere")
@@ -1699,6 +1717,7 @@ async def test_explicit_empty_string_mcp_config_path_raises_not_autodiscovers(
     (home / ".lionagi").mkdir(parents=True)
     (home / ".lionagi" / ".mcp.json").write_text('{"mcpServers": {}}')
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     config = AgentSpec.compose("reviewer", model="claude_code/sonnet")
     config.mcp_config_path = ""
@@ -1773,6 +1792,7 @@ async def test_forward_mcp_codex_allowlist_reads_a_deeply_nested_ambient_config_
     (codex_home / "config.toml").write_text("x = " + "[" * 3000 + "]" * 3000 + "\n")
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
 
     calls: list[tuple] = []
 
@@ -1811,6 +1831,7 @@ async def test_forward_mcp_codex_allowlist_builds_without_codex_binary_or_listin
     (codex_home / "config.toml").write_text("x = " + "[" * 3000 + "]" * 3000 + "\n")
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
 
     calls: list[tuple] = []
 
@@ -1884,6 +1905,7 @@ def test_forward_mcp_codex_allowlist_refuses_a_process_codex_home_that_is_not_ab
 
     monkeypatch.setenv("CODEX_HOME", "~/x")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     import lionhub.providers.openai.codex as codex_mod
 
     monkeypatch.setattr(codex_mod, "CODEX_CLI", None)
@@ -1985,6 +2007,7 @@ async def test_forward_mcp_codex_allowlist_reads_a_non_utf8_ambient_config_as_un
     (codex_home / "config.toml").write_bytes(b"mcp_servers = 1\n\xff\xfe\n")
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
 
     def _run(argv, **kwargs):
         raise FileNotFoundError("codex CLI not found")

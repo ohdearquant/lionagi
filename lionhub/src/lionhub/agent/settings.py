@@ -10,6 +10,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+from lionagi._errors import ConfigurationError
 from lionagi.ln._proc import communicate_in_process_group
 
 __all__ = (
@@ -50,26 +51,26 @@ def apply_hooks_from_settings(
 
     hooks_config = settings.get("hooks", {})
 
-    for phase in ("pre", "post", "on_error"):
-        phase_config = hooks_config.get(phase, {})
-        for tool_name, hook_specs in phase_config.items():
+    pending = []
+    for phase, register in (
+        ("pre", config.pre),
+        ("post", config.post),
+        ("on_error", config.on_error),
+    ):
+        for tool_name, hook_specs in hooks_config.get(phase, {}).items():
             if not isinstance(hook_specs, list):
                 hook_specs = [hook_specs]
             for spec in hook_specs:
                 handler = _resolve_hook_spec(spec, phase, tool_name, trusted_hook_modules)
-                if handler is None:
-                    continue
-                if phase == "pre":
-                    config.pre(tool_name, handler)
-                elif phase == "post":
-                    config.post(tool_name, handler)
-                elif phase == "on_error":
-                    config.on_error(tool_name, handler)
+                if handler is not None:
+                    pending.append((register, tool_name, handler))
 
-    external_config = settings.get("hooks_external", {})
-    if external_config:
-        config.external_hooks.extend(parse_external_hooks(external_config))
-
+    # Validate both blocks before mutating the caller's spec. A repaired retry starts clean.
+    external_config = settings.get("hooks_external")
+    external = parse_external_hooks(external_config) if external_config else ()
+    for register, tool_name, handler in pending:
+        register(tool_name, handler)
+    config.external_hooks.extend(external)
     return config
 
 
@@ -135,22 +136,36 @@ def parse_external_hooks(external_config: dict[str, Any]) -> list[dict[str, Any]
 
 
 def _resolve_hook_spec(
-    spec: dict | str,
+    spec: Any,
     phase: str,
     tool_name: str,
     trusted_hook_modules: set[str] | frozenset[str],
 ) -> Callable | None:
     """Resolve a hook spec dict or import-path string to an async callable."""
-    if isinstance(spec, str):
-        return _import_hook(spec, trusted_hook_modules=trusted_hook_modules)
-
-    if isinstance(spec, dict):
-        if "python" in spec:
-            return _import_hook(spec["python"], trusted_hook_modules=trusted_hook_modules)
-        if "command" in spec:
-            return _make_shell_hook(spec["command"], phase, tool_name)
-
-    return None
+    if isinstance(spec, dict) and "python" in spec:
+        import_path = spec["python"]
+    elif isinstance(spec, dict) and "command" in spec:
+        return _make_shell_hook(spec["command"], phase, tool_name)
+    else:
+        import_path = spec
+    if not isinstance(import_path, str):
+        shape = (
+            f"mapping with keys {list(spec)!r}" if isinstance(spec, dict) else type(spec).__name__
+        )
+        detail = (
+            f"Unrecognized {phase} hook spec ({shape}) for tool {tool_name!r}. "
+            "Expected a module:callable string or a mapping with a python path or command argv."
+        )
+        if phase == "pre":
+            raise ConfigurationError(detail)
+        logger.warning("%s Skipping observer.", detail)
+        return None
+    handler = _import_hook(import_path, trusted_hook_modules=trusted_hook_modules)
+    if handler is None and phase == "pre":
+        raise ConfigurationError(
+            f"Configured pre-tool hook {import_path!r} for {tool_name!r} must resolve to a callable."
+        )
+    return handler
 
 
 def _import_hook(
@@ -160,16 +175,14 @@ def _import_hook(
 ) -> Callable | None:
     """Import a hook function from 'module.path:function_name'.
 
-    Returns ``None`` for a path without ``:``, for a module that cannot be imported
-    (``ImportError``) and for a module that has no such attribute, logging a warning for the
-    last two. Raises ``PermissionError`` for a module outside ``trusted_hook_modules``. Any
-    other exception raised while the module executes, ``AttributeError`` included,
-    propagates unchanged.
+    A missing target or non-callable attribute leaves the caller to apply its phase policy.
+    Untrusted modules and exceptions from code executing during import propagate.
     """
-    if ":" not in import_path:
+    if not isinstance(import_path, str) or ":" not in import_path:
+        logger.warning("Configured Python hook %r needs a module:callable path", import_path)
         return None
     module_path, _, func_name = import_path.rpartition(":")
-    from lionagi import _moved
+    from lionagi import _moved, ln
 
     canonical_module = _moved.resolve(module_path) or module_path
     trusted_modules = {_moved.resolve(name) or name for name in trusted_hook_modules}
@@ -178,19 +191,35 @@ def _import_hook(
             f"Untrusted hook module {module_path!r}. Add it to trusted_hook_modules to allow."
         )
     try:
-        from lionagi import ln
-
         module = ln.import_module(module_path)
-    except ImportError as exc:
+    except ModuleNotFoundError as exc:
+        from traceback import walk_tb
+
+        # A dotted target may be missing a parent package. An existing module or package
+        # can itself raise a same-named import error while its body is executing.
+        missing = exc.name
+        target_missing = missing and any(
+            name == missing or name.startswith(missing + ".")
+            for name in (module_path, canonical_module)
+        )
+        if not target_missing or any(
+            frame.f_code.co_name in ("<module>", "create_module", "exec_module")
+            for frame, _ in walk_tb(exc.__traceback__)
+        ):
+            raise
         logger.warning("Could not import the module of configured hook %s: %s", import_path, exc)
         return None
     # Only the lookup is guarded here: an AttributeError raised while the module itself
     # executes is a fault in that module and propagates rather than reading as a missing name.
     try:
-        return getattr(module, func_name)
+        handler = getattr(module, func_name)
     except AttributeError as exc:
         logger.warning("Configured hook %s names no attribute in its module: %s", import_path, exc)
         return None
+    if not callable(handler):
+        logger.warning("Configured hook %s does not name a callable", import_path)
+        return None
+    return handler
 
 
 async def _run_hook(argv: list[str], payload: bytes) -> tuple[int | None, bytes]:

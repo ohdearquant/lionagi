@@ -24,6 +24,7 @@ from lionagi._provider_errors import (
     ProviderTeardownError,
     classify_provider_error,
 )
+from lionagi._settings import user_settings_path
 from lionagi.service.token_budget import lookup_context_window
 from lionhub.providers.google.gemini_code import (
     GeminiCodeRequest,
@@ -174,7 +175,9 @@ async def test_a_failed_sign_in_under_the_sandbox_names_the_keychain_setting(mon
     content = errors[0].content
     assert content.startswith(f"agy returned status=ERROR: {_SIGN_IN_FAILED}. ")
     assert "\n" not in content
-    assert "`child_sandbox: {agy_keychain: true}` in ~/.lionagi/settings.yaml" in content
+    assert (
+        f"`child_sandbox: {{agy_keychain: true}}` in {user_settings_path(check=False)}" in content
+    )
     assert "any keychain item whose access list admits that tool" in content
     cause = classify_provider_error(content)
     assert type(cause) is ProviderAuthError

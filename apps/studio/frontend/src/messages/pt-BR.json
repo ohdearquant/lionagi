@@ -83,6 +83,34 @@
     "empty": "Nenhuma sessão está em execução ou na fila no momento."
   },
   "library": {
+    "engineCatalog": {
+      "newPreset": "Nova predefinição do motor",
+      "editPreset": "Editar predefinição do motor",
+      "preset": "Predefinição",
+      "blueprint": "Modelo de protocolo",
+      "name": "Nome da predefinição",
+      "options": "Opções disponíveis",
+      "version": "Versão do modelo",
+      "topology": "Topologia do protocolo",
+      "stages": "Etapas e transições",
+      "noPresets": "Nenhuma predefinição de motor salva.",
+      "incomplete": "Algumas predefinições não aparecem porque seus IDs excedem o limite de paginação.",
+      "available": "Pronto para iniciar",
+      "unavailable": "Indisponível",
+      "default": "Padrão do motor",
+      "saveError": "Não foi possível salvar a predefinição.",
+      "replaceOptions": "Substituir todas as opções salvas pelos valores exibidos.",
+      "replaceOptionsRequired": "Alterar uma opção substitui todas as opções salvas. Marque a caixa de substituição para confirmar.",
+      "launch": "Iniciar",
+      "retry": "Tentar novamente",
+      "waitingSession": "Iniciado. Aguardando a sessão do motor…",
+      "noSession": "A chamada terminou sem registrar uma sessão do motor.",
+      "openSession": "Abrir sessão do motor",
+      "launchError": "Não foi possível iniciar o motor.",
+      "resolveError": "Não foi possível ler a chamada do motor.",
+      "recent": "Execuções recentes",
+      "noRecent": "Nenhuma execução registrada para esta predefinição."
+    },
     "title": "Biblioteca",
     "subtitle": "Agentes, fluxos de trabalho, skills e plugins",
     "filterAll": "Todos",
@@ -712,9 +740,11 @@
       "title": "Central de Controle",
       "subtitle": "Estado do sistema ao vivo — atenção, execuções ativas, histórico recente",
       "ariaLabel": "Central de Controle",
-      "summary": "{running, plural, one {# em execução} other {# em execução}} · {attention, plural, one {# precisa de atenção} other {# precisam de atenção}}"
+      "summary": "{running, plural, one {# em execução} other {# em execução}} · {attention, plural, one {# precisa de atenção} other {# precisam de atenção}}",
+      "summaryRunningOnly": "{running, plural, one {# em execução} other {# em execução}}"
     },
     "attention": {
+      "incomplete": "Os dados dos itens que precisam de atenção estão incompletos.",
       "title": "Precisa de atenção",
       "viewAll": "Ver todos →",
       "open": "Abrir →",
@@ -723,7 +753,8 @@
         "failed": "falha de infra",
         "stale": "desatualizado · sem atividade",
         "stuck": "travado · sem progresso",
-        "gated": "aguardando aprovação"
+        "gated": "aguardando aprovação",
+        "unavailable": "Indisponível"
       },
       "more": "+{count, plural, one {# a mais} other {# a mais}} — ver tudo →",
       "digestLatest": "mais recente: {name} · há {age}",
@@ -910,6 +941,12 @@
     "tabAria": "aba {label} {position} de {total}"
   },
   "workflow": {
+    "pinnedRevision": "Fluxo {name} · revisão {version}",
+    "unpinnedRevision": "Fluxo {name} · revisão não fixada",
+    "recordedProfiles": "Perfis registrados do fluxo de trabalho",
+    "profileSourcePath": "Caminho de origem do perfil",
+    "profileContentHash": "Hash do conteúdo",
+    "profileToolSettings": "Configurações de ferramentas",
     "editorTitle": "Editor de fluxo de trabalho",
     "save": "Salvar",
     "saving": "Salvando…",
@@ -926,6 +963,11 @@
     "nodeLabel": "Rótulo",
     "deleteNode": "Remover nó",
     "paletteLabel": "Paleta de nós",
+    "runInputs": "Entradas de execução (JSON)",
+    "runBaseDir": "Diretório base",
+    "inputsObject": "Insira as entradas como um objeto JSON.",
+    "sensitiveInput": "Entradas sensíveis exigem um resolvedor de referências.",
+    "saveBeforeRun": "Salve as alterações antes de executar.",
     "createTitle": "Novo fluxo de trabalho",
     "createName": "Nome",
     "createDescription": "Descrição",
@@ -948,6 +990,7 @@
     "edgeConditionInputUnsupported": "Condições não são suportadas em arestas que partem de um nó de entrada — direcione por um nó intermediário.",
     "noOutgoingEdges": "Nenhuma aresta de saída",
     "kinds": {
+      "agent": "Agente",
       "input": "Entrada"
     },
     "yamlApply": "Aplicar",

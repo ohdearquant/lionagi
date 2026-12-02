@@ -35,6 +35,7 @@ def _launch_with_real_snapshots(monkeypatch, tmp_path):
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     _wire_agent_stubs(monkeypatch, tmp_path)
     branches_dir = tmp_path / "branches"
     branches_dir.mkdir()
@@ -142,6 +143,7 @@ async def test_an_automatic_resume_replays_the_copy_rather_than_the_named_file(
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     config = _named(tmp_path)
 
     def side_effect(index):
@@ -310,6 +312,7 @@ def test_the_copy_is_outside_every_write_root_and_denied_to_the_file_tools(monke
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
     monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home / ".lionagi")
     monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": {}})

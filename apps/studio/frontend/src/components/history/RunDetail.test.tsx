@@ -37,6 +37,7 @@ vi.mock("@/lib/api", async () => {
   return {
     ...actual,
     getSession: vi.fn(),
+    getWorkflowRevision: vi.fn(),
     getSessionSignalPage: vi.fn(),
     getInvocation: vi.fn(),
     streamSession: vi.fn(() => () => {}),
@@ -98,9 +99,7 @@ afterEach(() => {
 });
 
 function renderRunStepCards(steps: RunStep[], defaultExpanded = false) {
-  const container = document.createElement("div");
-  document.body.appendChild(container);
-  const root = createRoot(container);
+  const { container, root } = mountRoot();
   mountedCards.push({ container, root });
 
   const rerender = (nextSteps: RunStep[]) => {
@@ -119,6 +118,43 @@ function renderRunStepCards(steps: RunStep[], defaultExpanded = false) {
 
   rerender(steps);
   return { container, rerender };
+}
+
+// Shared mount for the tests below that render into a root of their own: a
+// fresh container and root on every call, and an unmount that runs inside act
+// before the container leaves the document.
+function mountRoot() {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const unmount = () => {
+    act(() => root.unmount());
+    container.remove();
+  };
+  return { container, root, unmount };
+}
+
+// RunDetail for one run id under the English messages, the provider setup the
+// mounted RunDetail tests share. Call it inside act.
+function renderEnglishRunDetail(
+  root: Root,
+  RunDetail: (typeof import("./RunDetail"))["default"],
+  id: string,
+) {
+  root.render(
+    <IntlProvider locale="en" messages={enMessages}>
+      <RunDetail id={id} />
+    </IntlProvider>,
+  );
+}
+
+// Two microtask turns inside act, for the tests that already waited two turns
+// after a render.
+async function flushTwoTurns() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
 }
 
 // ─── File existence ───────────────────────────────────────────────────────────
@@ -424,29 +460,14 @@ describe("history/RunDetail.tsx — hidden-count badge and show-implied toggle, 
     ]);
     vi.mocked(getSession).mockResolvedValue(minimalSession(graph) as never);
 
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     await act(async () => {
-      root.render(
-        <IntlProvider locale="en" messages={enMessages}>
-          <RunDetail id="run-mount-1" />
-        </IntlProvider>,
-      );
+      renderEnglishRunDetail(root, RunDetail, "run-mount-1");
     });
     // getSession resolves asynchronously and lazy(WorkerCanvas) suspends for
     // at least one microtask; flush both before asserting.
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    return {
-      container,
-      unmount: () => {
-        act(() => root.unmount());
-        container.remove();
-      },
-    };
+    await flushTwoTurns();
+    return { container, unmount };
   }
 
   it("shows the hidden-count badge and the reduced edge set by default", async () => {
@@ -1136,27 +1157,12 @@ describe("history/RunDetail.tsx — overview aggregates are lifetime totals", ()
       message_stats: messageStats,
     } as never);
 
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     await act(async () => {
-      root.render(
-        <IntlProvider locale="en" messages={enMessages}>
-          <RunDetail id="run-overview-labels" />
-        </IntlProvider>,
-      );
+      renderEnglishRunDetail(root, RunDetail, "run-overview-labels");
     });
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    return {
-      container,
-      unmount: () => {
-        act(() => root.unmount());
-        container.remove();
-      },
-    };
+    await flushTwoTurns();
+    return { container, unmount };
   }
 
   const FULL_STATS = {
@@ -1216,27 +1222,12 @@ describe("history/RunDetail.tsx — the files section discloses a cut union", ()
       message_stats: messageStats,
     } as never);
 
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     await act(async () => {
-      root.render(
-        <IntlProvider locale="en" messages={enMessages}>
-          <RunDetail id="run-files-note" />
-        </IntlProvider>,
-      );
+      renderEnglishRunDetail(root, RunDetail, "run-files-note");
     });
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    return {
-      container,
-      unmount: () => {
-        act(() => root.unmount());
-        container.remove();
-      },
-    };
+    await flushTwoTurns();
+    return { container, unmount };
   }
 
   const CUT_NOTE = "this run touched more files than one view collects";
@@ -1371,9 +1362,7 @@ describe("history/RunDetail.tsx — operation lane escalation presentation", () 
   it("does not scan raw events when full-history lane projections are supplied", async () => {
     const { EventsSection } = await import("./RunDetail");
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     const rows = [
       sig({ id: "raw-1", kind: "NodeFailed", op_id: "op-raw", payload: {} }),
       sig({ id: "raw-2", kind: "NodeFailed", op_id: "op-raw", payload: {} }),
@@ -1409,8 +1398,7 @@ describe("history/RunDetail.tsx — operation lane escalation presentation", () 
       expect(container.textContent).toContain("op-projectedsucceeded×10");
       expect(container.textContent).not.toContain("op-rawfailed");
     } finally {
-      act(() => root.unmount());
-      container.remove();
+      unmount();
       vi.unstubAllGlobals();
     }
   });
@@ -1418,9 +1406,7 @@ describe("history/RunDetail.tsx — operation lane escalation presentation", () 
   it("follows a new lane projection when the events are unchanged", async () => {
     const { EventsSection } = await import("./RunDetail");
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     const events = [sig({ id: "raw", kind: "NodeStarted", op_id: "op-raw", payload: {} })];
     const renderWith = (
       projectedLanes: { op_id: string; lane: "running" | "succeeded"; count: number }[],
@@ -1440,8 +1426,7 @@ describe("history/RunDetail.tsx — operation lane escalation presentation", () 
       expect(container.textContent).toContain("op-bsucceeded×2");
       expect(container.textContent).not.toContain("op-arunning×1");
     } finally {
-      act(() => root.unmount());
-      container.remove();
+      unmount();
       vi.unstubAllGlobals();
     }
   });
@@ -1449,9 +1434,7 @@ describe("history/RunDetail.tsx — operation lane escalation presentation", () 
   it("derives lanes from the events when the projection is null", async () => {
     const { EventsSection } = await import("./RunDetail");
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     const events = [sig({ id: "raw", kind: "NodeFailed", op_id: "op-raw", payload: {} })];
 
     try {
@@ -1469,8 +1452,7 @@ describe("history/RunDetail.tsx — operation lane escalation presentation", () 
 
       expect(container.textContent).toContain("op-rawfailed×1");
     } finally {
-      act(() => root.unmount());
-      container.remove();
+      unmount();
       vi.unstubAllGlobals();
     }
   });
@@ -1478,9 +1460,7 @@ describe("history/RunDetail.tsx — operation lane escalation presentation", () 
   it("uses a warning lane for escalated while a failed lane stays error-toned", async () => {
     const { EventsSection } = await import("./RunDetail");
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
 
     try {
       act(() => {
@@ -1514,8 +1494,7 @@ describe("history/RunDetail.tsx — operation lane escalation presentation", () 
       expect(failed?.className).toContain("text-status-error");
       expect(failed?.className).not.toMatch(/status-warning/);
     } finally {
-      act(() => root.unmount());
-      container.remove();
+      unmount();
       vi.unstubAllGlobals();
     }
   });
@@ -1826,9 +1805,7 @@ describe("history/RunDetail.tsx — EventsSection show-older paging", () => {
   }
 
   function renderEvents(events: ReturnType<typeof hookEvents>, renderStep: number) {
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root } = mountRoot();
     mountedCards.push({ container, root });
     act(() => {
       root.render(
@@ -2642,20 +2619,11 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
     ]);
     vi.mocked(getSession).mockResolvedValue(session as never);
 
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     await act(async () => {
-      root.render(
-        <IntlProvider locale="en" messages={enMessages}>
-          <RunDetail id="run-mount-view" />
-        </IntlProvider>,
-      );
+      renderEnglishRunDetail(root, RunDetail, "run-mount-view");
     });
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await flushTwoTurns();
     return {
       container,
       // Re-render the SAME React tree under a different run id, which is what
@@ -2665,23 +2633,119 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
         const { getSession } = await import("@/lib/api");
         vi.mocked(getSession).mockResolvedValue(nextSession as never);
         await act(async () => {
-          root.render(
-            <IntlProvider locale="en" messages={enMessages}>
-              <RunDetail id={nextId} />
-            </IntlProvider>,
-          );
+          renderEnglishRunDetail(root, RunDetail, nextId);
         });
-        await act(async () => {
-          await Promise.resolve();
-          await Promise.resolve();
-        });
+        await flushTwoTurns();
       },
-      unmount: () => {
-        act(() => root.unmount());
-        container.remove();
-      },
+      unmount,
     };
   }
+
+  it("loads the historical workflow graph by its pinned revision and identifies an unpinned run", async () => {
+    const { getWorkflowRevision } = await import("@/lib/api");
+    vi.mocked(getWorkflowRevision).mockResolvedValue({
+      id: "historical-id",
+      workflow_def_id: "logical-id",
+      revision: 2,
+      content_hash: "stored-hash",
+      spec_json: { version: 1, nodes: [], edges: [], inputs: ["historic"], outputs: [] },
+    });
+    const session = {
+      ...sessionWithBranches(edgedGraph),
+      workflow_provenance: "pinned",
+      workflow_def_id: "logical-id",
+      workflow_def_name: "Original",
+      workflow_revision_id: "historical-id",
+      workflow_revision: 2,
+      workflow_content_hash: "stored-hash",
+    };
+    const { container, unmount, rerenderWithRun } = await mountRunDetail(session);
+    const consoleError = vi.spyOn(console, "error");
+    try {
+      const summary = [...container.querySelectorAll("summary")].find((item) =>
+        item.textContent?.includes("Original"),
+      );
+      expect(summary?.textContent).toContain("revision 2");
+      expect(getWorkflowRevision).not.toHaveBeenCalled();
+      await act(async () => {
+        const details = summary!.parentElement as HTMLDetailsElement;
+        details.open = true;
+        details.dispatchEvent(new Event("toggle"));
+      });
+      expect(getWorkflowRevision).toHaveBeenCalledWith("logical-id", 2);
+      expect(container.textContent).toContain("stored-hash");
+      expect(container.textContent).toContain("historic");
+      await rerenderWithRun("old", {
+        ...sessionWithBranches(edgedGraph),
+        id: "old",
+        workflow_provenance: "unpinned",
+        workflow_def_id: "old-id",
+        workflow_def_name: "Old workflow",
+      });
+      expect(container.textContent).toContain("Old workflow · revision unpinned");
+      expect(container.textContent).not.toContain("stored-hash");
+      const renderErrors = consoleError.mock.calls.map(([message]) => String(message));
+      expect(renderErrors.join("\n")).not.toContain("Encountered two children with the same key");
+    } finally {
+      consoleError.mockRestore();
+      unmount();
+    }
+  });
+
+  it("shows the recorded identity for each authored profile node and clears it on an older run", async () => {
+    const { container, unmount, rerenderWithRun } = await mountRunDetail({
+      ...sessionWithBranches(edgedGraph),
+      workflow_profiles: {
+        "review-node": {
+          source_path: "agents/review.md",
+          content_hash: "review-hash",
+          model: "codex/review-model",
+          effort: "high",
+          tool_settings: { allowed_tools: ["file-read", "search"] },
+        },
+        "gate-node": {
+          source_path: "agents/gate.md",
+          content_hash: "gate-hash",
+          model: "openai/gate-model",
+          effort: null,
+          tool_settings: {},
+        },
+      },
+    });
+    const profiles = () =>
+      [...container.querySelectorAll("details")].find(
+        (item) => item.querySelector("summary")?.textContent === "Recorded workflow profiles",
+      );
+    try {
+      const panel = profiles();
+      expect(panel).toBeDefined();
+      panel!.open = true;
+      const entries = panel!.querySelector("ul")!.children;
+      expect(entries).toHaveLength(2);
+      expect(entries[0].querySelector("p")?.textContent).toBe("review-node");
+      expect([...entries[0].querySelectorAll("dd")].map((field) => field.textContent)).toEqual([
+        "agents/review.md",
+        "review-hash",
+        "codex/review-model",
+        "high",
+        JSON.stringify({ allowed_tools: ["file-read", "search"] }, null, 2),
+      ]);
+      expect(entries[1].querySelector("p")?.textContent).toBe("gate-node");
+      expect([...entries[1].querySelectorAll("dd")].map((field) => field.textContent)).toEqual([
+        "agents/gate.md",
+        "gate-hash",
+        "openai/gate-model",
+        "—",
+        "{}",
+      ]);
+
+      await rerenderWithRun("older-run", { ...sessionWithBranches(edgedGraph), id: "older-run" });
+      expect(profiles()).toBeUndefined();
+      expect(container.textContent).not.toContain("review-hash");
+    } finally {
+      unmount();
+    }
+  });
 
   async function openExpandedGraph(container: HTMLDivElement) {
     const expand = container.querySelector<HTMLButtonElement>(
@@ -3083,16 +3147,10 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
       .mockReturnValueOnce(middle.promise as never)
       .mockReturnValueOnce(back.promise as never);
 
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     const render = async (id: string) => {
       await act(async () => {
-        root.render(
-          <IntlProvider locale="en" messages={enMessages}>
-            <RunDetail id={id} />
-          </IntlProvider>,
-        );
+        renderEnglishRunDetail(root, RunDetail, id);
       });
       await act(async () => {
         for (let i = 0; i < 4; i++) await Promise.resolve();
@@ -3130,8 +3188,7 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
         container.querySelector('[data-testid="run-detail-selected-node"]')?.textContent,
       ).toContain("A");
     } finally {
-      act(() => root.unmount());
-      container.remove();
+      unmount();
     }
   });
 
@@ -3164,16 +3221,10 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
       name: "run-next",
       branches: [{ id: "branch-b", name: "B", created_at: 0, messages: [] }],
     };
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     const render = async (id: string) => {
       await act(async () => {
-        root.render(
-          <IntlProvider locale="en" messages={enMessages}>
-            <RunDetail id={id} />
-          </IntlProvider>,
-        );
+        renderEnglishRunDetail(root, RunDetail, id);
       });
       await act(async () => {
         for (let i = 0; i < 4; i++) await Promise.resolve();
@@ -3223,8 +3274,7 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
       ).toContain("A");
       expect(new URLSearchParams(window.location.search).get("node")).not.toBe("B");
     } finally {
-      act(() => root.unmount());
-      container.remove();
+      unmount();
     }
   });
 
@@ -3243,16 +3293,10 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
         }) as never,
       );
 
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     const render = async (id: string) => {
       await act(async () => {
-        root.render(
-          <IntlProvider locale="en" messages={enMessages}>
-            <RunDetail id={id} />
-          </IntlProvider>,
-        );
+        renderEnglishRunDetail(root, RunDetail, id);
       });
       await act(async () => {
         for (let i = 0; i < 4; i++) await Promise.resolve();
@@ -3275,8 +3319,7 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
       expect(container.querySelector('[data-testid="worker-canvas"]')).not.toBeNull();
       expect(container.querySelector('[data-testid="run-detail-selected-node"]')).toBeNull();
     } finally {
-      act(() => root.unmount());
-      container.remove();
+      unmount();
     }
   });
 
@@ -3294,21 +3337,12 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
     vi.mocked(getSession).mockImplementation(
       async (id: string) => (id === "run-mount-view-2" ? runTwo : runOne) as never,
     );
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     try {
       await act(async () => {
-        root.render(
-          <IntlProvider locale="en" messages={enMessages}>
-            <RunDetail id="run-mount-view" />
-          </IntlProvider>,
-        );
+        renderEnglishRunDetail(root, RunDetail, "run-mount-view");
       });
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushTwoTurns();
 
       const canvas = container.querySelector('[data-testid="worker-canvas"]');
       const panel = canvas?.parentElement;
@@ -3324,21 +3358,13 @@ describe("history/RunDetail.tsx — graph/list view toggle and cross-view select
       ).toContain("A");
 
       await act(async () => {
-        root.render(
-          <IntlProvider locale="en" messages={enMessages}>
-            <RunDetail id="run-mount-view-2" />
-          </IntlProvider>,
-        );
+        renderEnglishRunDetail(root, RunDetail, "run-mount-view-2");
       });
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushTwoTurns();
 
       expect(container.querySelector('[data-testid="run-detail-selected-node"]')).toBeNull();
     } finally {
-      act(() => root.unmount());
-      container.remove();
+      unmount();
     }
   });
 });
@@ -3429,16 +3455,10 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
     // accepted on an earlier visit's poll. Reset beside getSession: nothing in
     // the vitest config resets mocks between tests.
     vi.mocked(getInvocation).mockReset();
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     const render = async (id: string) => {
       await act(async () => {
-        root.render(
-          <IntlProvider locale="en" messages={enMessages}>
-            <RunDetail id={id} />
-          </IntlProvider>,
-        );
+        renderEnglishRunDetail(root, RunDetail, id);
       });
       await act(async () => {
         for (let i = 0; i < 8; i++) await Promise.resolve();
@@ -3456,6 +3476,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       render,
       flush,
       root,
+      unmount,
     };
   }
 
@@ -3545,8 +3566,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(olderButton(h.container)?.disabled).toBe(true);
       expect(h.getSession).toHaveBeenCalledTimes(4);
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -3594,8 +3614,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(h.container.textContent).not.toContain("oldest-of-first-visit");
       expect(h.getSession).toHaveBeenCalledTimes(5);
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -3657,8 +3676,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       await h.flush();
       expect(h.getSession).toHaveBeenCalledTimes(6);
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -3712,8 +3730,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(olderButton(h.container)?.disabled).toBe(true);
       expect(h.getSession).toHaveBeenCalledTimes(6);
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -3754,8 +3771,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(h.container.textContent).not.toContain("Waiting for lifecycle events");
       expect(h.container.textContent).not.toContain("live");
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -3799,8 +3815,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       await h.flush();
       expect(h.getSession).toHaveBeenLastCalledWith("run-a", { messageCursor: "cursor-fresh" });
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -3833,8 +3848,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(h.container.textContent).toContain("fresh-run-name");
       expect(h.container.textContent).not.toContain("upstream closed");
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -3872,8 +3886,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(h.container.textContent).toContain("fresh-run-name");
       expect(h.container.textContent).not.toContain("upstream closed");
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -3910,8 +3923,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(h.container.textContent).not.toContain("running");
       expect(h.getSession).toHaveBeenCalledTimes(2);
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -3960,8 +3972,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       // one either: no fallback read is made after the refresh settles.
       expect(vi.mocked(getInvocation)).not.toHaveBeenCalled();
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -4002,8 +4013,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(h.container.textContent).not.toContain("first-run-name");
       expect(h.container.textContent).not.toContain("first-branch");
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -4052,8 +4062,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       await h.flush();
       expect(h.getSession).toHaveBeenLastCalledWith("run-b", { messageCursor: "cursor-b" });
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -4085,8 +4094,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(h.container.textContent).toContain("second-run-name");
       expect(h.container.textContent).not.toContain("upstream closed");
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -4118,8 +4126,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(button(h.container, "Reload conversation")).toBeUndefined();
       expect(button(h.container, "Load older messages")).toBeDefined();
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -4155,8 +4162,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(h.container.textContent).toContain("second-run-name");
       expect(h.container.textContent).not.toContain("upstream closed");
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -4216,8 +4222,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       await h.flush();
       expect(h.getSession).toHaveBeenLastCalledWith("run-a", { messageCursor: "cursor-fresh" });
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 
@@ -4328,8 +4333,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       });
       expect(vi.mocked(getInvocation)).toHaveBeenCalledTimes(2);
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
       vi.useRealTimers();
       vi.mocked(streamSession).mockImplementation(() => () => {});
       vi.mocked(streamSignals).mockImplementation(() => () => {});
@@ -4416,8 +4420,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(vi.mocked(getInvocation).mock.calls.length).toBe(readsAfterAccept + 3);
       expect(h.getSession).toHaveBeenCalledTimes(3);
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
       vi.useRealTimers();
       vi.mocked(streamSession).mockImplementation(() => () => {});
       vi.mocked(streamSignals).mockImplementation(() => () => {});
@@ -4497,8 +4500,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(vi.mocked(getInvocation)).toHaveBeenCalledTimes(3);
       expect(h.getSession).toHaveBeenCalledTimes(6);
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
       vi.useRealTimers();
       vi.mocked(streamSession).mockImplementation(() => () => {});
       vi.mocked(streamSignals).mockImplementation(() => () => {});
@@ -4572,8 +4574,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(vi.mocked(getInvocation)).toHaveBeenCalledTimes(1);
       expect(h.getSession).toHaveBeenCalledTimes(3);
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
       vi.useRealTimers();
       vi.mocked(streamSession).mockImplementation(() => () => {});
       vi.mocked(streamSignals).mockImplementation(() => () => {});
@@ -4639,8 +4640,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       await h.flush();
       expect(h.getSession).toHaveBeenCalledTimes(3);
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
       vi.useRealTimers();
       vi.mocked(streamSession).mockImplementation(() => () => {});
       vi.mocked(streamSignals).mockImplementation(() => () => {});
@@ -4677,8 +4677,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       await h.flush();
     };
     const cleanup = () => {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
       vi.useRealTimers();
       vi.mocked(streamSession).mockImplementation(() => () => {});
       vi.mocked(streamSignals).mockImplementation(() => () => {});
@@ -4947,8 +4946,7 @@ describe("history/RunDetail.tsx — a response for a run the reader has left", (
       expect(h.container.textContent).not.toContain("second-run-name");
       expect(h.container.textContent).not.toContain("second-branch");
     } finally {
-      act(() => h.root.unmount());
-      h.container.remove();
+      h.unmount();
     }
   });
 });
@@ -5012,27 +5010,12 @@ describe("history/RunDetail.tsx — pause/resume/steer controls, mounted", () =>
       import("./RunDetail"),
     ]);
     vi.mocked(getSession).mockResolvedValue(session as never);
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     await act(async () => {
-      root.render(
-        <IntlProvider locale="en" messages={enMessages}>
-          <RunDetail id="run-mount-controls" />
-        </IntlProvider>,
-      );
+      renderEnglishRunDetail(root, RunDetail, "run-mount-controls");
     });
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    return {
-      container,
-      unmount: () => {
-        act(() => root.unmount());
-        container.remove();
-      },
-    };
+    await flushTwoTurns();
+    return { container, unmount };
   }
 
   it("row 8: pause is shown and DISABLED on an agent run — never hidden", async () => {
@@ -5268,21 +5251,12 @@ describe("history/RunDetail.tsx — pause/resume/steer controls, mounted", () =>
       graph: flatGraph,
     })) as never);
 
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
+    const { container, root, unmount } = mountRoot();
     const show = async (runId: string) => {
       await act(async () => {
-        root.render(
-          <IntlProvider locale="en" messages={enMessages}>
-            <RunDetail id={runId} />
-          </IntlProvider>,
-        );
+        renderEnglishRunDetail(root, RunDetail, runId);
       });
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushTwoTurns();
     };
     const pauseLabel = () =>
       container.querySelector('[data-testid="run-controls-pause"]')?.textContent;
@@ -5316,8 +5290,7 @@ describe("history/RunDetail.tsx — pause/resume/steer controls, mounted", () =>
       expect(pauseLabel()).toBe("Pause");
       expect(stillPausing()).toBeNull();
     } finally {
-      act(() => root.unmount());
-      container.remove();
+      unmount();
     }
   });
 });

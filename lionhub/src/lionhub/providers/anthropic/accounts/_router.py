@@ -5,9 +5,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from dataclasses import dataclass, field
+from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Callable, Mapping
 from uuid import UUID, uuid4
@@ -19,6 +21,7 @@ from lionagi.service._api_telemetry import record_selected_attempt
 from lionagi.service._prompt_cache import note_attempt
 from lionagi.service.accounts._request_guard import _refuse, validate_routed_request
 from lionagi.service.accounts._types import (
+    _BILLING_BLOCKS,
     AccountRoutingError,
     AccountSpec,
     CompleteUsage,
@@ -46,6 +49,10 @@ from ._pricing import (
 
 __all__ = ("AccountRouter",)
 
+_LOGGER = logging.getLogger(__name__)
+# The ledger codes for a write it refused without running; ADR-0126 Amendment 17 decides what a
+# 401, a 403 or a billing rejection does when its account block is refused this way.
+_REFUSED_WRITE = frozenset({RouterErrorCode.LEDGER_BUSY, RouterErrorCode.LEDGER_UNAVAILABLE})
 _UNSET = object()
 _router: AccountRouter | None = None
 _router_lock = threading.Lock()
@@ -96,6 +103,12 @@ class AccountRouter:
         self.ledger = ledger
         self.accounts = accounts
         self.revision = revision
+        # Blocks the ledger refused, by account: the reason and the ledger clock reading taken
+        # just before the refused write. Each is written before this router's next reservation.
+        self._pending_blocks: dict[str, tuple[str, datetime]] = {}
+        # The router serves calls from more than one event loop, so the record is guarded by a
+        # thread lock, held only for the dict steps and never across an await.
+        self._pending_lock = threading.Lock()
         if hasattr(self.ledger, "price_revisions"):
             self.ledger.price_revisions = MappingProxyType(
                 {**self.ledger.price_revisions, revision.id: revision}
@@ -138,6 +151,7 @@ class AccountRouter:
         cache = cache_evidence_for(json.loads(body))
         quote = quote_ceiling(self.revision, body)
         attempt_id = uuid4()
+        await self._write_pending_blocks()
         # Shielded so a cancelled caller cannot leave a committed reservation unknown to it.
         with CancelScope(shield=True):
             reservation = await self.ledger.reserve(
@@ -211,6 +225,7 @@ class AccountRouter:
             candidates,
             key=lambda candidate: (candidate[0].ceiling_nusd, candidate[0].requested_model),
         )
+        await self._write_pending_blocks()
         with CancelScope(shield=True):
             reservation = await self.ledger.reserve_probe(account, uuid4(), quote)
         return await self._attempt_with_key(
@@ -309,6 +324,101 @@ class AccountRouter:
         with CancelScope(shield=True):
             await self.ledger.block("anthropic", attempt.account, reason)
 
+    async def record_auth_refusal(
+        self, attempt: RouterAttempt, reason: str, *, http_status: int | None
+    ) -> None:
+        """Block the account and record the attempt's reason after a 401 or 403.
+
+        Both writes are shielded (ADR-0126 D6, Amendment 17). A write the ledger refuses as
+        busy or unavailable is logged and does not stop the other. A refused block is held by
+        this router and written before its next reservation, so no reservation here can choose
+        the account first. The clock is read before the block call, and a reading that fails
+        does not stop the block: it is raised only when the block is refused, and then the
+        refusal is logged, nothing is held and the attempt's reason is not recorded. Any other
+        error propagates.
+        """
+        with CancelScope(shield=True):
+            try:
+                since = self.ledger.read_clock()
+            except ValueError as error:
+                since, unread = None, error
+            else:
+                unread = None
+            try:
+                await self.ledger.block("anthropic", attempt.account, reason)
+            except AccountRoutingError as exc:
+                if exc.code not in _REFUSED_WRITE:
+                    raise
+                if since is None:
+                    _LOGGER.warning(
+                        "ledger refused the account block and the clock gave no reading, "
+                        "nothing held: code %s, account %s, attempt %s",
+                        exc.code.value,
+                        attempt.account,
+                        attempt.attempt_id,
+                    )
+                    raise unread from None
+                self._hold_block(attempt, reason, since, exc)
+        try:
+            await self.settle_unknown(attempt, reason, http_status=http_status)
+        except AccountRoutingError as exc:
+            if exc.code not in _REFUSED_WRITE:
+                raise
+            _LOGGER.warning(
+                "ledger refused the attempt's reason: code %s, account %s, attempt %s",
+                exc.code.value,
+                attempt.account,
+                attempt.attempt_id,
+            )
+
+    def _hold_block(
+        self, attempt: RouterAttempt, reason: str, since: datetime, exc: AccountRoutingError
+    ) -> None:
+        """Keep a block the ledger refused until this router's next reservation writes it.
+
+        The entry keeps the latest refusal by its time. Writes complete in any order, so a
+        refusal read earlier whose write was refused later leaves a later entry in place.
+        """
+        with self._pending_lock:
+            held = self._pending_blocks.get(attempt.account)
+            if held is None or held[1] <= since:
+                self._pending_blocks[attempt.account] = (reason, since)
+        _LOGGER.warning(
+            "ledger refused the account block, held until the next reservation: "
+            "code %s, account %s, attempt %s",
+            exc.code.value,
+            attempt.account,
+            attempt.attempt_id,
+        )
+
+    async def _write_pending_blocks(self) -> None:
+        """Write every block the ledger refused earlier, before a reservation.
+
+        Every caller writes them itself, so concurrent reservations cannot run ahead of the
+        write. A write the ledger refuses again propagates with its code and keeps the entry.
+        An entry replaced while its write ran is kept for the next reservation.
+        """
+        with self._pending_lock:
+            pending = list(self._pending_blocks.items())
+        for account, entry in pending:
+            reason, since = entry
+            try:
+                with CancelScope(shield=True):
+                    written = await self.ledger.block_unless_cleared_since(
+                        "anthropic", account, reason, since
+                    )
+            except LookupError:
+                written = False
+            with self._pending_lock:
+                if self._pending_blocks.get(account) == entry:
+                    del self._pending_blocks[account]
+            if not written:
+                _LOGGER.info(
+                    "held account block not written: account %s is already blocked, "
+                    "was cleared after the refusal, or is no longer in the ledger",
+                    account,
+                )
+
     async def settle_stream_end(
         self,
         attempt: RouterAttempt,
@@ -346,14 +456,32 @@ class AccountRouter:
         billing_rejection: bool = False,
     ) -> str | None:
         """Settle a rejection at zero; for a billing rejection, block its account in the same
-        transaction and return the account's block reason read there."""
+        transaction and return the account's block reason read there.
+
+        When the ledger refuses a billing rejection's transaction, neither write lands: the
+        block is held by this router with the class as its reason, written before its next
+        reservation, and None is returned (ADR-0126 Amendment 17).
+        """
         with CancelScope(shield=True):
             if not billing_rejection:
                 await self.ledger.settle(attempt.attempt_id, evidence, http_status=http_status)
                 return None
-            _, reason = await self.ledger.settle_billing_rejection(
-                attempt.attempt_id, evidence, http_status=http_status
-            )
+            since = self.ledger.read_clock()
+            try:
+                _, reason = await self.ledger.settle_billing_rejection(
+                    attempt.attempt_id, evidence, http_status=http_status
+                )
+            except AccountRoutingError as exc:
+                # Only a billing class blocks in the ledger, so only a billing class is held.
+                # RejectionZero admits only a 400 naming invalid_request_error, the ledger's
+                # other two conditions.
+                if (
+                    exc.code not in _REFUSED_WRITE
+                    or evidence.rejection_class not in _BILLING_BLOCKS
+                ):
+                    raise
+                self._hold_block(attempt, evidence.rejection_class, since, exc)
+                return None
             return reason
 
 

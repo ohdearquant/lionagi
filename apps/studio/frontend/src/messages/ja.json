@@ -85,6 +85,34 @@
     "empty": "現在、実行中またはキュー中のセッションはありません。"
   },
   "library": {
+    "engineCatalog": {
+      "newPreset": "新しいエンジンプリセット",
+      "editPreset": "エンジンプリセットを編集",
+      "preset": "プリセット",
+      "blueprint": "設計図",
+      "name": "プリセット名",
+      "options": "対応オプション",
+      "version": "設計図のバージョン",
+      "topology": "プロトコルの構成",
+      "stages": "ステージと遷移",
+      "noPresets": "保存済みのエンジンプリセットはありません。",
+      "incomplete": "ID がページング上限を超えているため、一部のプリセットを表示できません。",
+      "available": "起動可能",
+      "unavailable": "利用不可",
+      "default": "エンジンの既定値",
+      "saveError": "プリセットを保存できませんでした。",
+      "replaceOptions": "保存済みのすべてのオプションを表示中の値に置き換える。",
+      "replaceOptionsRequired": "オプションを変更すると、保存済みのすべてのオプションが置き換えられます。確認するには置き換えのチェックボックスをオンにしてください。",
+      "launch": "起動",
+      "retry": "再試行",
+      "waitingSession": "起動しました。エンジンセッションを待機中…",
+      "noSession": "エンジンセッションが記録されずに呼び出しが終了しました。",
+      "openSession": "エンジンセッションを開く",
+      "launchError": "エンジンを起動できませんでした。",
+      "resolveError": "エンジンの呼び出し情報を読み取れませんでした。",
+      "recent": "最近の実行",
+      "noRecent": "このプリセットの実行記録はありません。"
+    },
     "title": "ライブラリ",
     "subtitle": "エージェント、ワークフロー、スキル、プラグイン",
     "filterAll": "すべて",
@@ -748,9 +776,11 @@
       "title": "ミッションコントロール",
       "subtitle": "ライブシステム状態 — 要対応、アクティブな実行、最近の履歴",
       "ariaLabel": "ミッションコントロール",
-      "summary": "{running, plural, other {# 件実行中}} · {attention, plural, other {# 件要対応}}"
+      "summary": "{running, plural, other {# 件実行中}} · {attention, plural, other {# 件要対応}}",
+      "summaryRunningOnly": "{running, plural, other {# 件実行中}}"
     },
     "attention": {
+      "incomplete": "対応が必要な項目のデータは一部取得できていません。",
       "title": "要対応",
       "viewAll": "すべて表示 →",
       "open": "開く →",
@@ -759,7 +789,8 @@
         "failed": "インフラ障害",
         "stale": "古い状態 · アクティビティなし",
         "stuck": "停止中 · 進捗なし",
-        "gated": "承認待ち"
+        "gated": "承認待ち",
+        "unavailable": "利用不可"
       },
       "more": "+{count, plural, other {# 件 — すべて表示 →}}",
       "digestLatest": "最新: {name} · {age}前",
@@ -952,6 +983,12 @@
     "tabAria": "{label}タブ {position}/{total}"
   },
   "workflow": {
+    "pinnedRevision": "ワークフロー {name} · リビジョン {version}",
+    "unpinnedRevision": "ワークフロー {name} · リビジョン未固定",
+    "recordedProfiles": "記録されたワークフロープロファイル",
+    "profileSourcePath": "プロファイルのソースパス",
+    "profileContentHash": "コンテンツハッシュ",
+    "profileToolSettings": "ツール設定",
     "editorTitle": "ワークフローエディター",
     "save": "保存",
     "saving": "保存中…",
@@ -968,6 +1005,11 @@
     "nodeLabel": "ラベル",
     "deleteNode": "ノードを削除",
     "paletteLabel": "ノードパレット",
+    "runInputs": "実行時の入力 (JSON)",
+    "runBaseDir": "ベースディレクトリ",
+    "inputsObject": "入力を JSON オブジェクトとして指定してください。",
+    "sensitiveInput": "機密入力には参照を解決する仕組みが必要です。",
+    "saveBeforeRun": "実行前に変更を保存してください。",
     "createTitle": "新規ワークフロー",
     "createName": "名前",
     "createDescription": "説明",
@@ -991,6 +1033,7 @@
     "edgeConditionInputUnsupported": "入力ノードから出るエッジには条件を設定できません。中間ノードを介して分岐してください。",
     "noOutgoingEdges": "出力エッジがありません",
     "kinds": {
+      "agent": "エージェント",
       "input": "入力",
       "chat": "チャット",
       "parse": "解析",

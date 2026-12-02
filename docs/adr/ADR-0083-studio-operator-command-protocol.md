@@ -822,8 +822,8 @@ Conversation replay and model context are separate:
 Retention and replay of a turn's frames:
 
 - Each turn retains at most 2,000 frames and 8 MiB of serialized payload, not counting its
-  `truncation`, `error`, and `done` frames, and each frame at most 64 KiB of payload. These
-  are Studio defaults, not provider limits.
+  exempt frames listed below, and each frame at most 64 KiB of payload, exempt frames
+  included. These are Studio defaults, not provider limits.
 - A payload over the per-frame limit is stored shortened, as D2's `truncation` field
   describes, except a `proposal` payload, which is refused as D2 states.
 - The first frame a turn cannot retain under its frame or byte limit is not stored and
@@ -831,12 +831,18 @@ Retention and replay of a turn's frames:
   the limit reached, and its counts cover that one frame. Later refused frames are counted
   and not stored. When such a turn ends, a second `truncation` frame with `final: true`
   carries the turn's totals and is written immediately before `done`.
-- A turn's `truncation`, `error`, and `done` frames are always stored and do not count
-  against the limits, so a turn past its limit that then fails still ends with its typed
-  error and `done`.
+- A turn's exempt frames are always stored and do not count against the limits, so a turn
+  past its limit that then fails still ends with its typed error and `done`. They are its
+  `truncation` frames, the `error` and `done` frames its end writes, and the `tool_result`
+  frame its end writes, with `ok: false` and error code `service_failure`, for each
+  confirmed proposal whose tool returned no result. A turn therefore holds at most two
+  `truncation` frames, one `error`, one `done`, and one such `tool_result` for each
+  `proposal` frame it retained, each within the per-frame limit, so its stored payload is
+  at most 8 MiB plus 64 KiB for each exempt frame.
 - When the limits refuse a `proposal` or `ui_command` frame, no proposal or effect row is
   created and the tool call returns an error result to the model, so no pending row exists
-  that no client can see.
+  that no client can see. A refused proposal can never be confirmed or executed: the error
+  result is its only outcome.
 - The stream cursor is D6's `after_sequence` query parameter: the stream sends every
   retained frame whose sequence is greater than it, in sequence order. The stream sends no
   SSE `id` field, so a reconnecting client passes the last sequence it applied as
@@ -987,14 +993,13 @@ This section records what the tree holds against each decision. It changes no de
 - **D6**: HTTP commands and the authenticated fetch SSE stream are built. Not built: stream
   tickets, and `replay_gap`, which no path emits because no purge exists yet.
 - **D7**: built: the 64-frame and 128-KiB context budget by whole turns, the recorded range
-  and hash, the error list, the per-turn retention limits, the `error` and `done` frames a
-  turn's end writes outside the limits, and the `after_sequence` cursor. Not built: the
-  retention limits are constants with no setting that overrides them; an `error` frame
+  and hash, the error list, the per-turn retention limits, the terminal `error`, `done`, and
+  `tool_result` frames a turn's end writes outside the limits, and the `after_sequence`
+  cursor. Not built: the retention limits are constants with no setting that overrides them;
+  the terminal `error` payload is not held to the 64 KiB per-frame limit; an `error` frame
   written during a turn, such as the one a denial writes, is checked against the limits and
-  can be refused; a refused `proposal` frame leaves its pending proposal row, created before
-  the frame, so the tool waits until expiry on a proposal no stream client sees; a `proposal`
-  payload over the per-frame limit is stored shortened instead of refused; `ui_command`
-  frames and their effect rows are written without the retention check.
+  can be refused; `ui_command` frames and their effect rows are written without the
+  retention check.
 - **D8**: built: append-only `admin_events` rows per transition; `audit_unavailable` before
   any command when the confirmation's audit cannot be written; an executed command whose
   result cannot be recorded stays `executing` and is not retried; effects that cannot be

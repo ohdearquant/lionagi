@@ -42,6 +42,7 @@
       "os.getenv:\"LIONAGI_STUDIO_HOST\""
     ],
     "lionhub/src/lionhub/serve/daemon/leg_host.py": [
+      "os.environ.get:_HOLD_LOCK_ENV",
       "os.environ.get:_MAX_LAUNCHES_ENV",
       "os.environ.get:_TOKEN_ENV"
     ],
@@ -500,6 +501,9 @@
       "add_plugin_subparser",
       "machine_result",
       "run_plugin"
+    ],
+    "lionhub/src/lionhub/serve/cli/profile.py": [
+      "machine_result"
     ],
     "lionhub/src/lionhub/serve/cli/registration.py": [
       "CliBuild",

@@ -108,6 +108,50 @@ def test_profile_none_rejects_exclusions_at_submit(submission):
     assert spawned == []
 
 
+def test_cli_validator_and_mcp_submission_report_the_same_profile_conflict(submission):
+    from typing import Annotated
+
+    from pydantic import AfterValidator, TypeAdapter
+
+    from lionagi._errors import CLIInputRefusedError
+    from lionhub.orchestration import _profile_mcp
+    from lionhub.orchestration.spawn import load_agent_profile
+
+    cwd, spawned = submission
+    profile = load_agent_profile("isolated", cwd=cwd)
+    selected = str(cwd / "chosen.json")
+    expected = (
+        "Agent profile 'isolated' declares mcp: none and cannot be combined with --mcp-config."
+    )
+
+    def check_cli(value: str) -> str:
+        _profile_mcp.check_config_for(CLIInputRefusedError, value is not None, profile.name)
+        return value
+
+    with pytest.raises(CLIInputRefusedError) as cli:
+        TypeAdapter(Annotated[str, AfterValidator(check_cli)]).validate_python(selected)
+    assert not isinstance(cli.value, ValueError)
+
+    with pytest.raises(jobs.SubmitInputError) as mcp:
+        jobs.submit("agent", [], cwd=str(cwd), mcp_config=selected, profile=profile)
+
+    for boundary in (cli.value, mcp.value):
+        conflict = boundary.__cause__
+        assert type(conflict) is _profile_mcp.ProfileMcpConflictError
+        assert conflict.field == "mcp_config"
+        assert str(boundary) == str(conflict) == expected
+
+    result = _submit(
+        "agent.submit",
+        {"agent": profile.name, "prompt": "Review.", "cwd": str(cwd), "mcp_config": selected},
+    )
+    assert not result["ok"]
+    assert result["error"]["kind"] == "invalid_input"
+    assert result["error"]["message"] == expected
+    assert selected not in str(result["error"])
+    assert spawned == []
+
+
 @pytest.mark.parametrize("op", ["agent.submit", "flow.submit", "fanout.submit"])
 def test_contained_profile_rejects_explicit_config_before_spawn(submission, op):
     cwd, spawned = submission
@@ -119,9 +163,9 @@ def test_contained_profile_rejects_explicit_config_before_spawn(submission, op):
     )
     assert not result["ok"]
     assert result["error"]["kind"] == "invalid_input"
-    assert "isolated" in result["error"]["message"]
-    assert "mcp: none" in result["error"]["message"]
-    assert "--mcp-config" in result["error"]["message"]
+    assert result["error"]["message"] == (
+        "Agent profile 'isolated' declares mcp: none and cannot be combined with --mcp-config."
+    )
     assert spawned == []
     assert not config.JOBS_DIR.exists() or list(config.JOBS_DIR.iterdir()) == []
 
@@ -155,6 +199,7 @@ def test_flow_contained_orchestrator_matches_cli_worker_servers(submission, monk
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     count = 0
 
     def allocate(save_dir=None, run_id=None):
@@ -218,6 +263,7 @@ def test_flow_default_contained_orchestrator_matches_cli(submission, monkeypatch
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     count = 0
 
     def allocate(save_dir=None, run_id=None):
@@ -326,6 +372,7 @@ def test_missing_default_profile_keeps_existing_submit_behavior(submission, monk
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     result = _submit("flow.submit", {"prompt": "work", "cwd": str(cwd)})
     assert result["ok"], result
     assert result["result"]["declared_mcp_servers"] == ["ambient"]
@@ -423,6 +470,7 @@ def test_submitted_worker_profile_distinguishes_named_and_snapshotted_config(
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     def allocate(save_dir=None, run_id=None):
         run = RunDir(

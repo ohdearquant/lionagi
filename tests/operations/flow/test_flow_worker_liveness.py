@@ -50,8 +50,7 @@ def _make_hanging_cli_model() -> iModel:
 
 def _make_fast_chat_branch(name: str) -> Branch:
     """A plain (non-CLI) branch whose chat_model.invoke() completes quickly —
-    stands in for a downstream leg that must still complete after an
-    unrelated upstream leg fails."""
+    stands in for the downstream leg behind the dead one."""
     from lionagi.service.connections.api_calling import APICalling
     from lionagi.service.connections.endpoint import Endpoint
     from lionagi.service.connections.endpoint_config import EndpointConfig
@@ -91,8 +90,8 @@ def _make_fast_chat_branch(name: str) -> Branch:
 
 async def test_flow_worker_liveness_failure_releases_dependents():
     """A -> B where A's worker never produces a first chunk: A must
-    transition to FAILED (WorkerLivenessError) and B must still run to
-    completion — the flow overall must terminate, not hang."""
+    transition to FAILED (WorkerLivenessError) and B must be released as
+    skipped, and the flow overall must terminate rather than hang."""
     session = Session()
 
     branch_a = Branch(user="test_user", name="HangingWorker")
@@ -112,7 +111,7 @@ async def test_flow_worker_liveness_failure_releases_dependents():
         chat_model=branch_a.chat_model,
         liveness_timeout=0.05,
     )
-    builder.add_operation(
+    op_b = builder.add_operation(
         "operate",
         branch=branch_b,
         depends_on=[op_a],
@@ -133,9 +132,7 @@ async def test_flow_worker_liveness_failure_releases_dependents():
     assert op_a_node.execution.error is not None
     assert "worker" in str(op_a_node.execution.error).lower()
 
-    # Downstream operation was released and ran to completion instead of
-    # waiting forever behind the dead leg.
-    completed_ops = result["completed_operations"]
-    assert len(completed_ops) >= 1, (
-        "no operation completed — the flow deadlocked behind the dead worker leg"
-    )
+    # The downstream operation was released instead of waiting forever behind
+    # the dead leg; with its only predecessor failed, it is skipped.
+    assert op_b in result["skipped_operations"]
+    assert result["operation_results"][op_b]["reason_code"] == "upstream_failed"

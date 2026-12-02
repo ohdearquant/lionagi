@@ -20,8 +20,8 @@ import enMessages from "@/messages/en.json";
 import WorkerCanvas from "./WorkerCanvas";
 import { normalizeSignalEvent } from "@/lib/api";
 import type { SignalEvent } from "@/lib/api";
-import { buildNodeActivityByName } from "@/lib/nodeActivity";
 import type { NodeActivitySnapshot } from "@/lib/nodeActivity";
+import { SignalProjection } from "@/lib/signalProjection";
 import type { WorkerGraph } from "@/lib/types";
 
 // ReactFlow's viewport measures its container against a zustand store, which in
@@ -145,6 +145,14 @@ function rawEvent(overrides: Partial<SignalEvent> = {}): SignalEvent {
   };
 }
 
+// The activity map Run Detail hands the canvas: every row appended to the live
+// signal projection, read back from its snapshot.
+function liveActivity(events: SignalEvent[]): Map<string, NodeActivitySnapshot> {
+  const projection = new SignalProjection();
+  for (const event of events) projection.append(event);
+  return projection.snapshot().nodeActivity;
+}
+
 function renderCanvas(nodeActivity?: Map<string, NodeActivitySnapshot>) {
   act(() => {
     root.render(
@@ -175,7 +183,7 @@ describe("WorkerCanvas — live activity reaches the card it describes", () => {
       rawEvent({ payload: { name: "plan", tool_name: "grep" }, kind: "ToolCallStarted" }),
     ].map(normalizeSignalEvent);
 
-    renderCanvas(buildNodeActivityByName(events));
+    renderCanvas(liveActivity(events));
 
     // "tool: grep" is only reachable if the fold ran, the correlation matched
     // the authored id, and the canvas wrote the result into the card's data.
@@ -187,7 +195,7 @@ describe("WorkerCanvas — live activity reaches the card it describes", () => {
       rawEvent({ kind: "AssistantDelta", payload: { name: "plan", text: "reading the ADR" } }),
     ].map(normalizeSignalEvent);
 
-    renderCanvas(buildNodeActivityByName(events));
+    renderCanvas(liveActivity(events));
 
     // The fold still consumes the text — it is how a node is known to be
     // streaming rather than thinking. The card reports that state and not the
@@ -200,7 +208,7 @@ describe("WorkerCanvas — live activity reaches the card it describes", () => {
   it("leaves a node with no signal exactly as it was — no activity, not a blank", () => {
     const events = [rawEvent()].map(normalizeSignalEvent);
 
-    renderCanvas(buildNodeActivityByName(events));
+    renderCanvas(liveActivity(events));
 
     // "plan" is thinking; "silent" was never correlated, so it keeps the plain
     // status word rather than borrowing its neighbour's activity or rendering
@@ -222,11 +230,11 @@ describe("WorkerCanvas — live activity reaches the card it describes", () => {
     // node has no liveness signal to lose and is never stalled at any age.
     const raw = [rawEvent({ payload: { name: "plan", text: "drafting" } })];
 
-    renderCanvas(buildNodeActivityByName(raw.map(normalizeSignalEvent)));
+    renderCanvas(liveActivity(raw.map(normalizeSignalEvent)));
     expect(cardTextFor("plan")).toContain("streaming");
     expect(cardTextFor("plan")).not.toContain("stalled");
 
-    renderCanvas(buildNodeActivityByName(raw));
+    renderCanvas(liveActivity(raw));
     expect(cardTextFor("plan")).toContain("stalled");
   });
 

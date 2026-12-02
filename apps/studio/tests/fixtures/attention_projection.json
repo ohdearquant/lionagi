@@ -1,0 +1,365 @@
+{
+  "now_sec": 86400,
+  "shared": [
+    {
+      "id": "run-at-failure-window",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "FAILED", "started_at": 0}]},
+      "active": [{"id": "run:session", "kind": "run", "name": "session", "reason": "failed", "started_at": 0, "href": "/runs/session", "status": "FAILED"}],
+      "discharged": []
+    },
+    {
+      "id": "run-bom-and-tab-error",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "﻿ ERROR\t", "ended_at": 0}]},
+      "active": [{"id": "run:session", "kind": "run", "name": "session", "reason": "failed", "started_at": null, "href": "/runs/session", "status": "﻿ ERROR\t"}],
+      "discharged": []
+    },
+    {
+      "id": "run-ended-before-window-overrides-start",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "failure", "ended_at": -0.1, "started_at": 86400}]},
+      "active": [],
+      "discharged": []
+    },
+    {
+      "id": "run-future-start-null-end",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "failed", "ended_at": null, "started_at": 86401}]},
+      "active": [{"id": "run:session", "kind": "run", "name": "session", "reason": "failed", "started_at": 86401, "href": "/runs/session", "status": "failed"}],
+      "discharged": []
+    },
+    {
+      "id": "run-undated-failure-before-stale",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "failed", "effective_health": "stale"}]},
+      "active": [],
+      "discharged": []
+    },
+    {
+      "id": "run-phantom-reaped",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "failed", "ended_at": 86400, "status_reason_summary": "phantom_reaped"}]},
+      "active": [],
+      "discharged": []
+    },
+    {
+      "id": "run-zombie-reap",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "failed", "ended_at": 86400, "status_reason_summary": "phantom_reaped", "status_reason_code": "session.zombie.stale_locks"}]},
+      "active": [{"id": "run:session", "kind": "run", "name": "session", "reason": "failed", "started_at": null, "href": "/runs/session", "status": "failed", "reason_summary": "phantom_reaped"}],
+      "discharged": []
+    },
+    {
+      "id": "run-gate-before-stale",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "NEEDS_REVIEW", "effective_health": "stale"}]},
+      "active": [{"id": "run:session", "kind": "run", "name": "session", "reason": "gated", "started_at": null, "href": "/runs/session", "status": "NEEDS_REVIEW"}],
+      "discharged": []
+    },
+    {
+      "id": "run-padded-gate-stale",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": " gated ", "effective_health": "stale"}]},
+      "active": [{"id": "run:session", "kind": "run", "name": "session", "reason": "stale", "started_at": null, "href": "/runs/session", "status": " gated "}],
+      "discharged": []
+    },
+    {
+      "id": "run-blocked",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "blocked"}]},
+      "active": [],
+      "discharged": []
+    },
+    {
+      "id": "run-unresponsive-executing",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "executing", "effective_health": "unresponsive"}]},
+      "active": [{"id": "run:session", "kind": "run", "name": "session", "reason": "stuck", "started_at": null, "href": "/runs/session", "status": "executing"}],
+      "discharged": []
+    },
+    {
+      "id": "run-unresponsive-legacy",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "unknown_legacy_value", "effective_health": "unresponsive"}]},
+      "active": [{"id": "run:session", "kind": "run", "name": "session", "reason": "stuck", "started_at": null, "href": "/runs/session", "status": "unknown_legacy_value"}],
+      "discharged": []
+    },
+    {
+      "id": "run-unresponsive-pending",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "Pending", "effective_health": "unresponsive"}]},
+      "active": [],
+      "discharged": []
+    },
+    {
+      "id": "run-unresponsive-timeout",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": " TIMED_OUT ", "effective_health": "unresponsive"}]},
+      "active": [],
+      "discharged": []
+    },
+    {
+      "id": "run-unresponsive-director-complete",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "director-managed-complete", "effective_health": "unresponsive"}]},
+      "active": [],
+      "discharged": []
+    },
+    {
+      "id": "run-completed-zombie",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": "completed", "effective_health": "zombie"}]},
+      "active": [{"id": "run:session", "kind": "run", "name": "session", "reason": "stale", "started_at": null, "href": "/runs/session", "status": "completed"}],
+      "discharged": []
+    },
+    {
+      "id": "label-stored",
+      "input": {"runs": [{"id": "session-abcdefghijkl", "status": "gated", "name": "  stored · 17:21  ", "agent_name": "worker"}]},
+      "active": [{"id": "run:session-abcdefghijkl", "kind": "run", "name": "stored · 17:21", "reason": "gated", "started_at": null, "href": "/runs/session-abcdefghijkl", "status": "gated"}],
+      "discharged": []
+    },
+    {
+      "id": "label-show-play",
+      "input": {"runs": [{"id": "session-abcdefghijkl", "status": "gated", "name": " ", "show_play_name": " play ", "playbook_name": "book"}]},
+      "active": [{"id": "run:session-abcdefghijkl", "kind": "run", "name": "play", "reason": "gated", "started_at": null, "href": "/runs/session-abcdefghijkl", "status": "gated"}],
+      "discharged": []
+    },
+    {
+      "id": "label-playbook",
+      "input": {"runs": [{"id": "session-abcdefghijkl", "status": "gated", "show_play_name": null, "playbook_name": " book ", "agent_name": "worker"}]},
+      "active": [{"id": "run:session-abcdefghijkl", "kind": "run", "name": "book", "reason": "gated", "started_at": null, "href": "/runs/session-abcdefghijkl", "status": "gated"}],
+      "discharged": []
+    },
+    {
+      "id": "label-agent-at-epoch",
+      "input": {"runs": [{"id": "session-abcdefghijkl", "status": "gated", "agent_name": " worker ", "started_at": 0}]},
+      "active": [{"id": "run:session-abcdefghijkl", "kind": "run", "name": "worker · 00:00", "reason": "gated", "started_at": 0, "href": "/runs/session-abcdefghijkl", "status": "gated"}],
+      "discharged": []
+    },
+    {
+      "id": "label-agent-without-time",
+      "input": {"runs": [{"id": "session-abcdefghijkl", "status": "gated", "agent_name": " worker ", "started_at": null}]},
+      "active": [{"id": "run:session-abcdefghijkl", "kind": "run", "name": "worker", "reason": "gated", "started_at": null, "href": "/runs/session-abcdefghijkl", "status": "gated"}],
+      "discharged": []
+    },
+    {
+      "id": "label-id-suffix",
+      "input": {"runs": [{"id": "session-abcdefghijkl", "status": "gated", "agent_name": " "}]},
+      "active": [{"id": "run:session-abcdefghijkl", "kind": "run", "name": "abcdefghijkl", "reason": "gated", "started_at": null, "href": "/runs/session-abcdefghijkl", "status": "gated"}],
+      "discharged": []
+    },
+    {
+      "id": "invocation-at-failure-window",
+      "input": {"invocations": [{"id": "i1", "skill": "review", "health": "zombie", "status": "Failure", "started_at": 0}]},
+      "active": [{"id": "inv:i1", "kind": "invocation", "name": "review", "reason": "failed", "started_at": 0, "href": "/invocations/i1", "status": "Failure"}],
+      "discharged": []
+    },
+    {
+      "id": "invocation-ended-before-window",
+      "input": {"invocations": [{"id": "i1", "skill": "review", "health": "zombie", "status": "ERROR", "ended_at": -1, "started_at": 86400}]},
+      "active": [],
+      "discharged": []
+    },
+    {
+      "id": "invocation-undated-failed",
+      "input": {"invocations": [{"id": "i1", "skill": "review", "health": "zombie", "status": "failed"}]},
+      "active": [],
+      "discharged": []
+    },
+    {
+      "id": "invocation-padded-failed",
+      "input": {"invocations": [{"id": "i1", "skill": "review", "health": "zombie", "status": " FAILED ", "ended_at": 86400}]},
+      "active": [],
+      "discharged": []
+    },
+    {
+      "id": "invocation-uppercase-gated",
+      "input": {"invocations": [{"id": "i1", "skill": "review", "health": "zombie", "status": "GATED"}]},
+      "active": [{"id": "inv:i1", "kind": "invocation", "name": "review", "reason": "gated", "started_at": null, "href": "/invocations/i1", "status": "GATED"}],
+      "discharged": []
+    },
+    {
+      "id": "invocation-padded-gated",
+      "input": {"invocations": [{"id": "i1", "skill": "review", "health": "zombie", "status": " needs_review "}]},
+      "active": [],
+      "discharged": []
+    },
+    {
+      "id": "invocation-blocked",
+      "input": {"invocations": [{"id": "i1", "skill": "review", "health": "zombie", "status": "blocked"}]},
+      "active": [],
+      "discharged": []
+    },
+    {
+      "id": "severity-order-ties-and-first-worst-id",
+      "input": {
+        "runs": [
+          {"id": "z", "status": "needs_review", "name": "first", "started_at": 5},
+          {"id": "a", "status": "gated", "started_at": 5},
+          {"id": "z", "status": "needs_review", "name": "later input", "started_at": 5},
+          {"id": "e", "status": "failed", "started_at": 8, "effective_health": "stale", "status_reason_summary": "  message  "},
+          {"id": "e", "status": "failed", "started_at": 7},
+          {"id": "z", "status": "failed", "started_at": 9},
+          {"id": "stuck", "status": "running", "effective_health": "unresponsive"},
+          {"id": "stale", "status": "running", "effective_health": "zombie"}
+        ],
+        "invocations": [{"id": "i", "skill": "review", "status": "gated", "started_at": 5}],
+        "gated_plays": [{"id": "play:t:p", "topic": "t", "play_name": "p", "session_id": "sid", "status": "running_complete", "feedback": "inspect", "started_at": 5}],
+        "schedules": [
+          {"id": "disabled", "name": "nightly", "enabled": false, "consecutive_failures": 3},
+          {"id": "below", "name": "nightly", "enabled": true, "consecutive_failures": 2},
+          {"id": "s1", "name": "nightly", "enabled": true, "consecutive_failures": 3}
+        ]
+      },
+      "active": [
+        {"id": "sched:s1", "kind": "schedule", "name": "nightly", "reason": "streak", "started_at": null, "href": "/schedules", "status": "failed", "streak_count": 3},
+        {"id": "play:t:p", "kind": "play", "name": "t / p", "reason": "gated", "started_at": 5, "href": "/fleet?s=sid", "status": "running_complete", "session_id": "sid", "reason_summary": "inspect"},
+        {"id": "run:z", "kind": "run", "name": "first", "reason": "gated", "started_at": 5, "href": "/runs/z", "status": "needs_review"},
+        {"id": "run:a", "kind": "run", "name": "a", "reason": "gated", "started_at": 5, "href": "/runs/a", "status": "gated"},
+        {"id": "inv:i", "kind": "invocation", "name": "review", "reason": "gated", "started_at": 5, "href": "/invocations/i", "status": "gated"},
+        {"id": "run:stuck", "kind": "run", "name": "stuck", "reason": "stuck", "started_at": null, "href": "/runs/stuck", "status": "running"},
+        {"id": "run:e", "kind": "run", "name": "e", "reason": "failed", "started_at": 8, "href": "/runs/e", "status": "failed", "reason_summary": "  message  "},
+        {"id": "run:stale", "kind": "run", "name": "stale", "reason": "stale", "started_at": null, "href": "/runs/stale", "status": "running"}
+      ],
+      "discharged": []
+    },
+    {
+      "id": "play-null-omitted-and-empty",
+      "input": {
+        "gated_plays": [
+          {"topic": "t", "play_name": "p", "id": "play:t:p"},
+          {"topic": "t", "play_name": "q", "id": "play:t:q", "status": null, "live_state": "unavailable", "session_id": null, "feedback": null},
+          {"topic": "t", "play_name": "r", "id": "play:t:r", "status": "", "feedback": ""},
+          {"topic": "t", "play_name": "s", "id": "play:t:s", "status": null}
+        ]
+      },
+      "active": [
+        {"id": "play:t:p", "kind": "play", "name": "t / p", "reason": "gated", "started_at": null, "href": "/fleet", "status": "gated"},
+        {"id": "play:t:q", "kind": "play", "name": "t / q", "reason": "unavailable", "started_at": null, "href": "/fleet", "status": null, "session_id": null},
+        {"id": "play:t:r", "kind": "play", "name": "t / r", "reason": "gated", "started_at": null, "href": "/fleet", "status": ""},
+        {"id": "play:t:s", "kind": "play", "name": "t / s", "reason": "gated", "started_at": null, "href": "/fleet", "status": "gated"}
+      ],
+      "discharged": []
+    },
+    {
+      "id": "unreadable-play-discharge",
+      "input": {
+        "gated_plays": [
+          {"id": "play:t:review", "topic": "t", "play_name": "review", "live_state": "unavailable", "status": null},
+          {"id": "play:t:approve", "topic": "t", "play_name": "approve", "live_state": "ok", "status": "gate_failed"},
+          {"id": "play:t:r", "topic": "t", "play_name": "r", "live_state": "unavailable", "session_id": "session-r"},
+          {"id": "play:t:a", "topic": "t", "play_name": "a", "live_state": "unavailable"}
+        ],
+        "dispositions": {"play:t:r": {"state": "resolved"}, "play:t:a": {"state": "acknowledged"}}
+      },
+      "active": [
+        {"id": "play:t:review", "kind": "play", "name": "t / review", "reason": "unavailable", "started_at": null, "href": "/fleet", "status": null},
+        {"id": "play:t:approve", "kind": "play", "name": "t / approve", "reason": "gated", "started_at": null, "href": "/fleet", "status": "gate_failed"},
+        {"id": "play:t:r", "kind": "play", "name": "t / r", "reason": "unavailable", "started_at": null, "href": "/fleet?s=session-r", "status": null, "session_id": "session-r", "disposition": {"state": "resolved"}}
+      ],
+      "discharged": [
+        {"id": "play:t:a", "kind": "play", "name": "t / a", "reason": "unavailable", "started_at": null, "href": "/fleet", "status": null, "disposition": {"state": "acknowledged"}}
+      ]
+    },
+    {
+      "id": "play-iso-then-epoch",
+      "input": {"gated_plays": [{"id": "play:t:iso", "topic": "t", "play_name": "p", "started_at": "2024-01-01T00:00:00Z"}, {"id": "play:t:epoch", "topic": "t", "play_name": "p", "started_at": 1900000000}]},
+      "active": [
+        {"id": "play:t:iso", "kind": "play", "name": "t / p", "reason": "gated", "started_at": "2024-01-01T00:00:00Z", "href": "/fleet", "status": "gated"},
+        {"id": "play:t:epoch", "kind": "play", "name": "t / p", "reason": "gated", "started_at": 1900000000, "href": "/fleet", "status": "gated"}
+      ],
+      "discharged": []
+    },
+    {
+      "id": "play-epoch-then-iso",
+      "input": {"gated_plays": [{"id": "play:t:epoch", "topic": "t", "play_name": "p", "started_at": 1900000000}, {"id": "play:t:iso", "topic": "t", "play_name": "p", "started_at": "2024-01-01T00:00:00Z"}]},
+      "active": [
+        {"id": "play:t:epoch", "kind": "play", "name": "t / p", "reason": "gated", "started_at": 1900000000, "href": "/fleet", "status": "gated"},
+        {"id": "play:t:iso", "kind": "play", "name": "t / p", "reason": "gated", "started_at": "2024-01-01T00:00:00Z", "href": "/fleet", "status": "gated"}
+      ],
+      "discharged": []
+    },
+    {
+      "id": "play-numeric-strings",
+      "input": {"gated_plays": [{"id": "play:t:iso", "topic": "t", "play_name": "p", "started_at": "3"}, {"id": "play:t:epoch", "topic": "t", "play_name": "p", "started_at": "10"}]},
+      "active": [
+        {"id": "play:t:epoch", "kind": "play", "name": "t / p", "reason": "gated", "started_at": "10", "href": "/fleet", "status": "gated"},
+        {"id": "play:t:iso", "kind": "play", "name": "t / p", "reason": "gated", "started_at": "3", "href": "/fleet", "status": "gated"}
+      ],
+      "discharged": []
+    },
+    {
+      "id": "disposition-acknowledged",
+      "input": {
+        "runs": [{"id": "gate", "status": "needs_review", "status_reason_summary": "not a failure"}, {"id": "failed", "status": "failed", "ended_at": 86400, "status_reason_summary": null}, {"id": "later", "status": "failed", "ended_at": 86400}],
+        "dispositions": {"run:gate": {"state": "acknowledged", "source_status": "old_status", "revision": 3, "expires_at": 0}, "run:failed": {"state": "acknowledged", "source_status": "old_status", "revision": 3, "expires_at": 0}}
+      },
+      "active": [
+        {
+          "id": "run:failed",
+          "kind": "run",
+          "name": "failed",
+          "reason": "failed",
+          "started_at": null,
+          "href": "/runs/failed",
+          "status": "failed",
+          "disposition": {"state": "acknowledged", "source_status": "old_status", "revision": 3, "expires_at": 0}
+        },
+        {"id": "run:later", "kind": "run", "name": "later", "reason": "failed", "started_at": null, "href": "/runs/later", "status": "failed"}
+      ],
+      "discharged": [
+        {
+          "id": "run:gate",
+          "kind": "run",
+          "name": "gate",
+          "reason": "gated",
+          "started_at": null,
+          "href": "/runs/gate",
+          "status": "needs_review",
+          "disposition": {"state": "acknowledged", "source_status": "old_status", "revision": 3, "expires_at": 0}
+        }
+      ]
+    },
+    {
+      "id": "disposition-resolved",
+      "input": {
+        "runs": [{"id": "gate", "status": "needs_review", "status_reason_summary": "not a failure"}, {"id": "failed", "status": "failed", "ended_at": 86400, "status_reason_summary": null}, {"id": "later", "status": "failed", "ended_at": 86400}],
+        "dispositions": {"run:gate": {"state": "resolved", "source_status": "old_status", "revision": 3, "expires_at": 0}, "run:failed": {"state": "resolved", "source_status": "old_status", "revision": 3, "expires_at": 0}}
+      },
+      "active": [
+        {"id": "run:gate", "kind": "run", "name": "gate", "reason": "gated", "started_at": null, "href": "/runs/gate", "status": "needs_review", "disposition": {"state": "resolved", "source_status": "old_status", "revision": 3, "expires_at": 0}},
+        {"id": "run:later", "kind": "run", "name": "later", "reason": "failed", "started_at": null, "href": "/runs/later", "status": "failed"}
+      ],
+      "discharged": [{"id": "run:failed", "kind": "run", "name": "failed", "reason": "failed", "started_at": null, "href": "/runs/failed", "status": "failed", "disposition": {"state": "resolved", "source_status": "old_status", "revision": 3, "expires_at": 0}}]
+    },
+    {
+      "id": "disposition-expected",
+      "input": {
+        "runs": [{"id": "gate", "status": "needs_review", "status_reason_summary": "not a failure"}, {"id": "failed", "status": "failed", "ended_at": 86400, "status_reason_summary": null}, {"id": "later", "status": "failed", "ended_at": 86400}],
+        "dispositions": {"run:gate": {"state": "expected", "source_status": "old_status", "revision": 3, "expires_at": 0}, "run:failed": {"state": "expected", "source_status": "old_status", "revision": 3, "expires_at": 0}}
+      },
+      "active": [
+        {"id": "run:gate", "kind": "run", "name": "gate", "reason": "gated", "started_at": null, "href": "/runs/gate", "status": "needs_review", "disposition": {"state": "expected", "source_status": "old_status", "revision": 3, "expires_at": 0}},
+        {"id": "run:later", "kind": "run", "name": "later", "reason": "failed", "started_at": null, "href": "/runs/later", "status": "failed"}
+      ],
+      "discharged": [{"id": "run:failed", "kind": "run", "name": "failed", "reason": "failed", "started_at": null, "href": "/runs/failed", "status": "failed", "disposition": {"state": "expected", "source_status": "old_status", "revision": 3, "expires_at": 0}}]
+    },
+    {
+      "id": "disposition-snoozed",
+      "input": {
+        "runs": [{"id": "gate", "status": "needs_review", "status_reason_summary": "not a failure"}, {"id": "failed", "status": "failed", "ended_at": 86400, "status_reason_summary": null}, {"id": "later", "status": "failed", "ended_at": 86400}],
+        "dispositions": {"run:gate": {"state": "snoozed", "source_status": "old_status", "revision": 3, "expires_at": 0}, "run:failed": {"state": "snoozed", "source_status": "old_status", "revision": 3, "expires_at": 0}}
+      },
+      "active": [
+        {"id": "run:gate", "kind": "run", "name": "gate", "reason": "gated", "started_at": null, "href": "/runs/gate", "status": "needs_review", "disposition": {"state": "snoozed", "source_status": "old_status", "revision": 3, "expires_at": 0}},
+        {"id": "run:later", "kind": "run", "name": "later", "reason": "failed", "started_at": null, "href": "/runs/later", "status": "failed"}
+      ],
+      "discharged": [{"id": "run:failed", "kind": "run", "name": "failed", "reason": "failed", "started_at": null, "href": "/runs/failed", "status": "failed", "disposition": {"state": "snoozed", "source_status": "old_status", "revision": 3, "expires_at": 0}}]
+    }
+  ],
+  "server_only": [
+    {
+      "id": "run-missing-status-orphaned",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "effective_health": "orphaned"}]},
+      "active": [{"id": "run:session", "kind": "run", "name": "session", "reason": "stale", "started_at": null, "href": "/runs/session", "status": null}],
+      "discharged": []
+    },
+    {
+      "id": "run-null-status-stale",
+      "input": {"runs": [{"id": "session", "run_id": "cli-run", "status": null, "effective_health": "stale"}]},
+      "active": [{"id": "run:session", "kind": "run", "name": "session", "reason": "stale", "started_at": null, "href": "/runs/session", "status": null}],
+      "discharged": []
+    },
+    {
+      "id": "invocation-null-status",
+      "input": {"invocations": [{"id": "i1", "skill": "review", "health": "zombie", "status": null}]},
+      "active": [],
+      "discharged": []
+    }
+  ]
+}

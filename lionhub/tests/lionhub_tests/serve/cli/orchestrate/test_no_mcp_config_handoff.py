@@ -41,6 +41,7 @@ def tmp_run(monkeypatch, tmp_path):
     test_home = tmp_path / "home"
     test_home.mkdir(exist_ok=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: test_home))
+    monkeypatch.setenv("LIONAGI_HOME", str(test_home / ".lionagi"))
     monkeypatch.chdir(launch_dir)
 
     def _load_profile(name):
@@ -246,8 +247,11 @@ async def test_worker_profile_refuses_explicit_config_before_model_build(tmp_run
     built = []
     monkeypatch.setattr(orch_mod, "build_imodel_from_spec", lambda *a, **kw: built.append(True))
 
-    with pytest.raises(ConfigurationError, match="mcp: none.*--mcp-config"):
+    with pytest.raises(ConfigurationError) as refused:
         await build_worker_branch(env, agent_id="w1", role="isolated")
+    assert str(refused.value) == (
+        "Agent profile 'isolated' declares mcp: none and cannot be combined with --mcp-config."
+    )
     assert built == []
 
 
@@ -260,7 +264,7 @@ async def test_orchestrator_profile_refuses_explicit_config_before_discovery(tmp
     discovered = []
     monkeypatch.setattr(mcp_mod, "resolve_spawn_mcp_servers", lambda *a, **kw: discovered.append(1))
 
-    with pytest.raises(ConfigurationError, match="mcp: none.*--mcp-config"):
+    with pytest.raises(ConfigurationError) as refused:
         await setup_orchestration(
             pattern_name="Fanout",
             model_spec="codex/gpt-5",
@@ -273,6 +277,9 @@ async def test_orchestrator_profile_refuses_explicit_config_before_discovery(tmp
             theme=None,
             mcp_config="named.json",
         )
+    assert str(refused.value) == (
+        "Agent profile 'isolated' declares mcp: none and cannot be combined with --mcp-config."
+    )
     assert discovered == []
 
 
@@ -616,6 +623,7 @@ def home_mcp_config(monkeypatch, tmp_path):
     (home / ".lionagi").mkdir(parents=True)
     (home / ".lionagi" / ".mcp.json").write_text(json.dumps({"mcpServers": _HOME_SERVER}))
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     discovered: list[str] = []
 
@@ -1754,7 +1762,7 @@ def test_the_second_containment_pass_of_a_narrowed_worker_changes_nothing():
     )
 
     assert kwargs == once
-    assert kwargs["tools"] == "Read,Grep"
+    assert kwargs["tools"] == ["Read", "Grep"]
     assert kwargs["allowed_tools"] == [
         "Read",
         "Grep",
@@ -1781,7 +1789,7 @@ def test_a_contained_worker_whose_role_declares_no_builtin_tool_keeps_none():
     )
 
     assert kwargs == once
-    assert kwargs["tools"] == ""
+    assert kwargs["tools"] == []
     assert kwargs["allowed_tools"] == ["mcp__a__*", "mcp__a__search"]
     assert kwargs["permission_mode"] == "dontAsk"
     payload, _ = model.endpoint.create_payload({"prompt": "hi"})
@@ -2102,3 +2110,28 @@ async def test_a_claude_worker_whose_role_sets_require_hooks_is_refused(tmp_run,
     with pytest.raises(ConfigurationError, match="checked for codex and API-model legs only"):
         await build_worker_branch(env, agent_id="guarded", role="guarded")
     await build_worker_branch(env, agent_id="plain", role="plain")
+
+
+@pytest.mark.parametrize(
+    ("entry", "name"),
+    [
+        ("Read", "Read"),
+        ("Bash(git status:*)", "Bash"),
+        ("Bash(echo (x))", "Bash"),
+        ("mcp__knowledge__search()", "mcp__knowledge__search"),
+        ("Read(two,parts)", None),
+        ("Read(a)Glob(b)", None),
+        ("Read((a)", None),
+        ("Read (a)", None),
+    ],
+)
+def test_contained_tool_rule_returns_its_single_judged_name(entry, name):
+    assert orch_mod._single_tool_rule_name(entry) == name
+
+
+@pytest.mark.asyncio
+async def test_contained_profile_refuses_comma_inside_one_builtin_tool(tmp_run, monkeypatch):
+    from lionagi._errors import ConfigurationError
+
+    with pytest.raises(ConfigurationError, match=r"agent profile 'reader'.*'Read,Grep'"):
+        await _contained_worker_args(monkeypatch, tmp_run, _contained_role(tools=["Read,Grep"]))

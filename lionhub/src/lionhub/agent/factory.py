@@ -16,6 +16,7 @@ from lionagi.ln import Unset
 from lionagi.ln.concurrency import is_coro_func
 from lionagi.ln.types import UnsetType
 from lionagi.session.branch import Branch
+from lionhub._request_refusals import _AgentSettingError
 
 from .khive_actor import KHIVE_ACTOR_ENV, is_khive_server
 from .spec import AgentSpec
@@ -93,12 +94,6 @@ def _hold_profile_deny_read(
             )
         if model.is_cli:
             endpoint.config.kwargs["profile_deny_read"] = list(entries)
-
-
-class _AgentSettingError(ConfigurationError):
-    """The resolved agent or model cannot carry a requested setting."""
-
-    __slots__ = ()
 
 
 def _api_effort_kwargs(provider: str, model: str, effort: str, *, origin: str = "explicit") -> dict:
@@ -483,8 +478,8 @@ async def create_agent(
             PROVIDER_YOLO_KWARGS,
         )
 
-        spec_origin = getattr(spec, "_effort_origin", "explicit")
-        model_origin = getattr(spec, "_model_origin", "explicit")
+        spec_origin = spec._effort_origin
+        model_origin = spec._model_origin
         ms = _parse_agent_model_spec(spec.model, origin=model_origin)
         if "/" in ms.model:
             provider, model_name = ms.model.split("/", 1)
@@ -652,7 +647,7 @@ async def create_agent(
         and not (supplied_model and spec._effort_in_supplied_model)
     ):
         original = branch.chat_model
-        origin = getattr(spec, "_effort_origin", "explicit")
+        origin = spec._effort_origin
         resolved = _apply_resolved_model_effort(
             original,
             spec.effort,
@@ -1103,7 +1098,15 @@ def _register_providers(
         KhiveInjectionProvider,
         RecallPolicy,
         WritebackPolicy,
+        _named_store_server,
     )
+
+    # A store the setting names is checked here, outside the fail-open below: an agent whose
+    # profile names a store it cannot reach does not start, rather than recall from another.
+    store = None
+    if isinstance(configured, dict) and "mcp_config" in configured:
+        configured = dict(configured)
+        store = _named_store_server(configured.pop("mcp_config"), profile=spec.profile.role.name)
 
     # Provider construction can fail on a bad policy (e.g. an unsupported
     # snapshot_id) — that must degrade to "no injection this turn", matching
@@ -1138,7 +1141,7 @@ def _register_providers(
             raise TypeError(
                 "khive_injection must be None, a bool, a mapping, or a KhiveInjectionPolicy"
             )
-        provider = KhiveInjectionProvider(policy, actor=actor, cwd=cwd)
+        provider = KhiveInjectionProvider(policy, store, actor=actor, cwd=cwd)
     except Exception as exc:
         import logging
 

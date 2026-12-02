@@ -13,7 +13,6 @@ import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, field, replace
-from itertools import accumulate
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -23,6 +22,7 @@ if TYPE_CHECKING:
 
     from lionagi.session.exchange import Exchange
     from lionhub.agent.casts.pack import Pack
+    from lionhub.orchestration.spawn import _PreparedFixedWorkflowProfile
     from lionhub.tools.communication.messenger import LionMessenger
 
 from lionagi import Branch, Session
@@ -34,6 +34,7 @@ from lionagi.protocols.generic.log import DataLoggerConfig
 from lionhub.agent import AgentSpec, create_agent
 from lionhub.agent.factory import register_profile_injection
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
+from lionhub.orchestration import _profile_mcp
 from lionhub.orchestration.console import hint, warn
 from lionhub.orchestration.job import validate_cwd_exists
 from lionhub.orchestration.runs import (
@@ -54,6 +55,7 @@ from lionhub.orchestration.spawn import (
     AgentProfileNotFoundError,
     _is_light_codex,
     _profile_tool_settings,
+    _refuse_orchestrated_scratch,
     build_imodel_from_spec,
     list_agents,
     load_agent_profile,
@@ -470,21 +472,6 @@ def team_history_context(
     }
 
 
-def _refuse_orchestrated_scratch(profile: AgentProfile | None) -> None:
-    """Refuse a profile that declares ``scratch`` as an orchestrator or worker.
-
-    Only a direct ``li agent`` run on a claude_code model makes a scratch directory (ADR-0041
-    Amendment 6); a flow, fan-out or play running such a role would leave it without the
-    directory it was declared to have.
-    """
-    if profile is not None and getattr(profile, "scratch", None) is not None:
-        raise ConfigurationError(
-            f"agent profile {profile.name!r} declares scratch, which a flow, fan-out or play "
-            "does not give its orchestrator or workers yet; only a direct `li agent` run on a "
-            "claude_code model has one. Remove scratch from the profile to use it here."
-        )
-
-
 def resolve_worker_spec(
     token: str,
 ) -> tuple[str, AgentProfile | None]:
@@ -815,6 +802,23 @@ def _isolate_worker_cli_config(
 _CONTAINED_CLAUDE_TOOLS = ("Read", "Glob", "Grep", "Edit", "Write", "Bash", "WebFetch", "WebSearch")
 
 
+def _single_tool_rule_name(entry: str) -> str | None:
+    """Return a single rule's tool name when its optional pattern is balanced."""
+    tool, opened, pattern = entry.partition("(")
+    if not tool or any(c.isspace() or c in ",)" for c in tool):
+        return None
+    if not opened:
+        return tool
+    if not pattern.endswith(")") or "," in pattern:
+        return None
+    depth = 1
+    for character in pattern[:-1]:
+        depth += (character == "(") - (character == ")")
+        if depth == 0:
+            return None
+    return tool if depth == 1 else None
+
+
 def _contain_claude_worker(
     kwargs: dict, mcp_server_names: Iterable[str], role: str | None = None
 ) -> None:
@@ -851,11 +855,12 @@ def _contain_claude_worker(
     declared = kwargs.get("tools")
     if declared is None:
         tools = list(_CONTAINED_CLAUDE_TOOLS)
-    elif declared == "":
-        # The narrowest declaration there is; read as unset it would become the widest.
-        tools = []
     else:
-        tools = list(dict.fromkeys(t.strip() for t in declared.split(",")))
+        # Persisted models may still carry the previous comma-separated representation.
+        entries = (
+            (declared.split(",") if declared else ()) if isinstance(declared, str) else declared
+        )
+        tools = list(dict.fromkeys(t.strip() for t in entries))
     outside = [t for t in tools if t not in _CONTAINED_CLAUDE_TOOLS]
     if outside:
         raise ConfigurationError(
@@ -866,21 +871,8 @@ def _contain_claude_worker(
     contained_grants = [*tools, *grants]
     role_grants: list[str] = []
     for entry in kwargs.get("allowed_tools") or []:
-        # The CLI takes each entry as one argument, and nothing here knows how it would
-        # split one that carries two rules. So an entry is one rule: a tool name, then
-        # optionally one parenthesised argument pattern that closes at the entry's end.
-        tool, opened, pattern = entry.partition("(")
-        # The parenthesis depth after each character of the pattern, which starts inside
-        # the first "(".
-        depth = list(accumulate(((c == "(") - (c == ")") for c in pattern), initial=1))
-        one_rule = (
-            bool(tool)
-            and not any(c.isspace() or c in ",)" for c in tool)
-            and (
-                not opened or ("," not in pattern and 0 in depth and depth.index(0) == len(pattern))
-            )
-        )
-        if not one_rule:
+        tool = _single_tool_rule_name(entry)
+        if tool is None:
             raise ConfigurationError(
                 f"{source}: allowed_tools entry {entry!r} is not one rule. An entry is a tool "
                 "name with no whitespace, comma or parenthesis, then optionally one "
@@ -905,7 +897,7 @@ def _contain_claude_worker(
     kwargs["disable_slash_commands"] = True
     # Two vocabularies: --tools takes built-in tool names only, so the MCP grants go
     # to --allowedTools alone.
-    kwargs["tools"] = ",".join(tools)
+    kwargs["tools"] = tools
     kwargs["allowed_tools"] = contained_grants + role_grants
     kwargs["permission_mode"] = "dontAsk"
     kwargs["allow_dangerously_skip_permissions"] = False
@@ -1140,15 +1132,12 @@ async def setup_orchestration(
         if orc_profile.fast_mode and not fast:
             fast = True
 
-    profile_disables_mcp = getattr(orc_profile, "mcp", None) == "none"
+    profile_disables_mcp = getattr(orc_profile, "mcp", None) == _profile_mcp.MCP_NONE
     profile_origin_mcp_disabled = profile_disables_mcp or (
-        no_mcp_config and no_mcp_config_source == "profile"
+        no_mcp_config and no_mcp_config_source == _profile_mcp.PROFILE_SOURCE
     )
-    if profile_disables_mcp and mcp_config is not None:
-        raise ConfigurationError(
-            f"Agent profile {orc_profile.name!r} declares mcp: none and cannot be combined "
-            "with --mcp-config."
-        )
+    if profile_disables_mcp:
+        _profile_mcp.check_config_for(ConfigurationError, mcp_config is not None, orc_profile.name)
     no_mcp_config = no_mcp_config or profile_disables_mcp
     # Resolve from the launching directory, before --cwd applies. A resumed
     # flow supplies the original launch directory.
@@ -1213,6 +1202,7 @@ async def setup_orchestration(
         fast=fast,
         account_connectors=orc_account_connectors,
         contain_account_integrations=orc_containment,
+        containment_profile=getattr(orc_profile, "name", None),
         workload=getattr(orc_profile, "workload", None) or DEFAULT_WORKLOAD,
         tool_settings=_profile_tool_settings(orc_profile),
         env=orc_account.env if orc_account is not None else None,
@@ -1327,12 +1317,7 @@ async def setup_orchestration(
         # and paths only, never a token.
         orc_branch.metadata["subscription_account"] = dict(orc_account.record)
     if profile_origin_mcp_disabled:
-        orc_branch.metadata["mcp_launch"] = {
-            "mcp_config": None,
-            "no_mcp_config": True,
-            "no_mcp_config_source": "profile",
-            "launch_dir": str(Path(launch_dir).resolve()),
-        }
+        _profile_mcp.record_on_branch(orc_branch, launch_dir)
     _session_id_env = os.environ.get("LIONAGI_SESSION_ID")
     session = (
         Session(id=_session_id_env, default_branch=orc_branch)
@@ -1556,6 +1541,7 @@ async def build_worker_branch(
     spawn_assignees: list[str] | tuple[str, ...] | set[str] | None = None,
     modes: list[str] | None = None,
     recorded_profile_mcp_source: str | None = None,
+    _fixed_profile: _PreparedFixedWorkflowProfile | None = None,
 ) -> tuple[Branch, str, AgentProfile | None, bool]:
     """Resolve model/profile/system and build a worker Branch. The fourth
     return value, ``messenger_bound``, is True when this worker got the
@@ -1566,18 +1552,26 @@ async def build_worker_branch(
         worker_artifact_section,
     )
 
-    w_model, w_profile, w_cfg = _resolve_worker_model_spec(env, role, model_override)
-    live_profile_disables_mcp = not env.bare and getattr(w_profile, "mcp", None) == "none"
+    if _fixed_profile is None:
+        w_model, w_profile, w_cfg = _resolve_worker_model_spec(env, role, model_override)
+    else:
+        # A saved workflow names the already resolved profile as the whole route.
+        w_model, w_profile, w_cfg = _fixed_profile.raw_model, _fixed_profile.profile, None
+    live_profile_disables_mcp = (
+        not env.bare and getattr(w_profile, "mcp", None) == _profile_mcp.MCP_NONE
+    )
     profile_disables_mcp = bool(recorded_profile_mcp_source) or live_profile_disables_mcp
-    if profile_disables_mcp and getattr(env, "mcp_config_explicit", False):
-        if not live_profile_disables_mcp:
-            raise ConfigurationError(
-                f"Recorded restriction from profile {recorded_profile_mcp_source!r} declares "
-                "mcp: none and cannot be combined with --mcp-config."
-            )
-        raise ConfigurationError(
-            f"Agent profile {getattr(w_profile, 'name', role)!r} declares mcp: none and cannot be combined "
-            "with --mcp-config."
+    if profile_disables_mcp:
+        name = (
+            getattr(w_profile, "name", role)
+            if live_profile_disables_mcp
+            else recorded_profile_mcp_source
+        )
+        _profile_mcp.check_config_for(
+            ConfigurationError,
+            env.mcp_config_explicit,
+            name,
+            recorded=not live_profile_disables_mcp,
         )
 
     w_effort = env.effort
@@ -1614,11 +1608,24 @@ async def build_worker_branch(
         if worker_account_name is not None or worker_codex_home is not None:
             from lionhub.agent.subscription_accounts import resolve_leg_account
 
+            parsed = (
+                _fixed_profile.selection[0]
+                if _fixed_profile is not None
+                else parse_model_spec(w_model)
+            )
             worker_account = resolve_leg_account(
-                parse_model_spec(w_model).model.partition("/")[0],
+                parsed.model.partition("/")[0],
                 account=worker_account_name,
                 codex_home=worker_codex_home,
             )
+    if _fixed_profile is not None:
+        tool_settings = {
+            name: list(values) for name, values in _fixed_profile.tool_settings.items()
+        }
+        prepared_model = {"_prepared_spec": _fixed_profile.selection}
+    else:
+        tool_settings = None if env.bare else _profile_tool_settings(w_profile)
+        prepared_model = {}
     w_imodel = build_imodel_from_spec(
         w_model,
         yolo=w_yolo,
@@ -1630,6 +1637,7 @@ async def build_worker_branch(
         # The role's settings, as for its other fields; a bare worker has no role.
         account_connectors=account_connectors,
         contain_account_integrations=contain_account_integrations,
+        containment_profile=None if env.bare else getattr(w_profile, "name", None),
         workload=(
             getattr(w_profile, "workload", None) or DEFAULT_WORKLOAD
             if not env.bare
@@ -1637,12 +1645,13 @@ async def build_worker_branch(
         ),
         # Isolated below, so no effort is derived from the user config either.
         ignore_user_config=True,
-        tool_settings=None if env.bare else _profile_tool_settings(w_profile),
+        tool_settings=tool_settings,
         env=worker_account.env if worker_account is not None else None,
         secret_fill_skip=worker_account.secret_fill_skip if worker_account is not None else None,
         # A codex worker refuses at launch when a hook declared for it will not run
         # (ADR-0048 Amendment 2); a bare worker has no role to ask for that.
         require_hooks=bool(not env.bare and getattr(w_profile, "require_hooks", False)),
+        **prepared_model,
     )
     if not env.bare:
         refuse_require_hooks(role, w_profile, w_imodel)
@@ -1802,13 +1811,8 @@ async def build_worker_branch(
         if w_profile is not None:
             register_profile_injection(wb, role, w_profile)
 
-    if profile_disables_mcp or getattr(env, "mcp_disabled_by_profile", False):
-        wb.metadata["mcp_launch"] = {
-            "mcp_config": None,
-            "no_mcp_config": True,
-            "no_mcp_config_source": "profile",
-            "launch_dir": str(Path(getattr(env, "mcp_launch_dir", None) or os.getcwd()).resolve()),
-        }
+    if profile_disables_mcp or env.mcp_disabled_by_profile:
+        _profile_mcp.record_on_branch(wb, env.mcp_launch_dir)
     if worker_account is not None:
         wb.metadata["subscription_account"] = dict(worker_account.record)
     env.session.include_branches(wb)

@@ -147,6 +147,8 @@ export function WorkflowDraftProvider({
       parse: "Parse",
       fanout: "Fan Out",
       engine: "Engine",
+      agent: "Agent",
+      gate: "Gate",
     };
     dispatch({
       type: "addNode",

@@ -424,6 +424,7 @@ async def lifespan(app_instance):
     from lionhub.orchestration.scheduler.settings import SCHEDULER_HOLD_ENV, scheduler_held
     from lionhub.serve.daemon.daemon_log import daemon_log_handler
     from lionhub.serve.diagnostics import snapshot_git_position
+    from lionhub.state._dispatch_reads import _dispatch_read_engines
 
     attachment: Attachment | None = getattr(app_instance.state, "attachment", None)
 
@@ -540,8 +541,13 @@ async def lifespan(app_instance):
                 mirror_stop, mirror_task = _start_claude_mirror()
             # Pure maintenance; deferred so readiness isn't gated on it.
             warmup_task = asyncio.create_task(_startup_warmup(), name="studio-startup-warmup")
-            serving = True
-            yield
+            async with _dispatch_read_engines() as engine_for:
+                app_instance.state.dispatch_read_engine = engine_for
+                serving = True
+                try:
+                    yield
+                finally:
+                    app_instance.state.dispatch_read_engine = None
         except BaseException as exc:
             if not serving:
                 startup_error = exc

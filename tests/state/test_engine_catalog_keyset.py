@@ -5,12 +5,12 @@
 
 from __future__ import annotations
 
+import sqlite3
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
 
 from lionhub.state.db import (
     StateDB,
@@ -64,7 +64,6 @@ async def test_sqlite_catalog_keysets_are_bounded_filtered_and_read_only(tmp_pat
         for def_id, name, kind in [
             ("", "empty", "alpha"),
             ("a", "first", "alpha"),
-            (b"between", "blob", "alpha"),
             (special, "special", "beta"),
             (long_id, "long", "alpha"),
         ]:
@@ -72,12 +71,6 @@ async def test_sqlite_catalog_keysets_are_bounded_filtered_and_read_only(tmp_pat
         before = await _raw_rows(db)
         async with db._read() as conn:
             schema_version = (await conn.execute(text("PRAGMA schema_version"))).scalar_one()
-            blob_id = (
-                await conn.execute(
-                    text("SELECT id, typeof(id) FROM engine_defs WHERE name = 'blob'")
-                )
-            ).one()
-        assert tuple(blob_id) == (b"between", "blob")
 
         first = await _list_engine_catalog_rows(db, kind=None, after=None, limit=1)
         assert [row["id"] for row in first] == [""]
@@ -96,8 +89,6 @@ async def test_sqlite_catalog_keysets_are_bounded_filtered_and_read_only(tmp_pat
         assert (await _get_engine_catalog_row(db, ""))["name"] == "empty"
         assert (await _get_engine_catalog_row(db, special))["name"] == "special"
         assert (await _get_engine_catalog_row(db, long_id))["name"] == "long"
-        assert await _get_engine_catalog_row(db, "between") is None
-        assert await _get_engine_catalog_row(db, b"between") is None
         assert await _get_engine_catalog_row(db, "missing' OR 1=1 --") is None
         assert await _raw_rows(db) == before
         async with db._read() as conn:
@@ -189,37 +180,40 @@ async def test_sqlite_http_catalog_depth_and_number_boundaries(tmp_path, monkeyp
             for row_id, row in rows.items():
                 detail = await client.get("/api/engine-catalog/preset", params={"id": row_id})
                 assert detail.status_code == 200, detail.text
-                assert detail.json() == row
+                assert detail.json() == {**row, "recent_session_ids": []}
         assert await _raw_rows(db) == before
 
 
 async def test_sqlite_catalog_excludes_null_ids_from_legacy_table(tmp_path):
-    db = StateDB(tmp_path / "legacy.db")
-    # Older SQLite tables can contain NULL under a TEXT PRIMARY KEY declaration.
-    # Construct that catalog directly so opening/migrating a real store is not needed.
-    db._engine = create_async_engine(db.url)
-    try:
-        async with db._engine.begin() as conn:
-            await conn.execute(
-                text(
-                    "CREATE TABLE engine_defs (id TEXT PRIMARY KEY, name TEXT, kind TEXT, "
-                    "model TEXT, max_depth INTEGER, max_agents INTEGER, options JSON, "
-                    "description TEXT, created_at FLOAT, updated_at FLOAT)"
-                )
-            )
-            await conn.execute(
-                text("INSERT INTO engine_defs (id, name, kind) VALUES (NULL, 'null', 'k')")
-            )
-            await conn.execute(
-                text("INSERT INTO engine_defs (id, name, kind) VALUES ('a', 'a', 'k')")
-            )
+    path = tmp_path / "legacy.db"
+    # Version 7's SQLite TEXT PRIMARY KEY accepted both NULL and a BLOB.
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.executescript(
+            "CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+            "INSERT INTO schema_meta VALUES ('version', '7');"
+            "CREATE TABLE engine_defs (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, "
+            "kind TEXT NOT NULL, model TEXT, max_depth INTEGER, max_agents INTEGER, options JSON, "
+            "description TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);"
+        )
+        conn.executemany(
+            "INSERT INTO engine_defs (id,name,kind,created_at,updated_at) VALUES (?,?,'k',1,2)",
+            [(None, "null"), (b"between", "blob"), ("a", "a")],
+        )
+    async with StateDB(path, readonly=True) as db:
+        before = await _raw_rows(db)
+        async with db._read() as conn:
+            assert (
+                await conn.scalar(text("SELECT typeof(id) FROM engine_defs WHERE name='blob'"))
+            ) == "blob"
         rows = await _list_engine_catalog_rows(db, kind="k", after=None, limit=5)
         assert [row["id"] for row in rows] == ["a"]
+        assert await _list_engine_catalog_rows(db, kind=None, after="a", limit=5) == []
         assert (await _get_engine_catalog_row(db, "a"))["name"] == "a"
-        async with db._read() as conn:
-            assert (await conn.execute(text("SELECT count(*) FROM engine_defs"))).scalar_one() == 2
-    finally:
-        await db._engine.dispose()
+        assert await _get_engine_catalog_row(db, "between") is None
+        assert await _get_engine_catalog_row(db, b"between") is None
+        assert await db.schema_version() == "7"
+        assert len(before) == 3
+        assert await _raw_rows(db) == before
 
 
 async def test_sqlite_catalog_nul_id_detail_helper_returns_no_row(tmp_path):
@@ -308,12 +302,12 @@ async def test_sqlite_http_catalog_invalid_utf8_blob_keeps_neighbor_readable(
             assert safe_blob.status_code == 200, safe_blob.text
             items = {row["id"]: row for row in page.json()["items"]}
             assert set(items) == {"a-bad", "b-good", "c-utf8"}
-            assert items["a-bad"] == detail.json()
+            assert detail.json() == {**items["a-bad"], "recent_session_ids": []}
             assert items["a-bad"][field] is None
             assert ("budget_invalid" in items["a-bad"]["reasons"]) == field.startswith("max_")
-            assert items["b-good"] == neighbor.json()
+            assert neighbor.json() == {**items["b-good"], "recent_session_ids": []}
             assert items["b-good"]["availability"] == "available"
-            assert items["c-utf8"] == safe_blob.json()
+            assert safe_blob.json() == {**items["c-utf8"], "recent_session_ids": []}
             assert items["c-utf8"][field] == (None if field.startswith("max_") else "utf8")
             assert ("budget_invalid" in items["c-utf8"]["reasons"]) == field.startswith("max_")
         assert await _raw_rows(db) == before
@@ -352,10 +346,10 @@ async def test_sqlite_http_catalog_nonfinite_number_serializes_as_null(
             assert page.status_code == detail.status_code == neighbor.status_code == 200
             items = {row["id"]: row for row in page.json()["items"]}
             assert set(items) == {"a-bad", "b-good"}
-            assert items["a-bad"] == detail.json()
+            assert detail.json() == {**items["a-bad"], "recent_session_ids": []}
             assert items["a-bad"][field] is None
             assert ("budget_invalid" in items["a-bad"]["reasons"]) == field.startswith("max_")
-            assert items["b-good"] == neighbor.json()
+            assert neighbor.json() == {**items["b-good"], "recent_session_ids": []}
             assert items["b-good"]["availability"] == "available"
         assert await _raw_rows(db) == before
 
@@ -523,7 +517,7 @@ async def test_postgres_http_catalog_isolates_stored_options_and_default_create(
                 for row_id in expected:
                     detail = await client.get("/api/engine-catalog/preset", params={"id": row_id})
                     assert detail.status_code == 200, detail.text
-                    assert detail.json() == observed[row_id]
+                    assert detail.json() == {**observed[row_id], "recent_session_ids": []}
                     assert marker not in detail.text and array_marker not in detail.text
             assert {row_id: await _get_engine_catalog_row(db, row_id) for row_id in ids} == original
         finally:
@@ -606,7 +600,7 @@ async def test_postgres_http_catalog_json_depth_and_number_boundaries(
                     assert row["invalid_option_keys"] is None
                 detail = await client.get("/api/engine-catalog/preset", params={"id": row_id})
                 assert detail.status_code == 200, detail.text
-                assert detail.json() == row
+                assert detail.json() == {**row, "recent_session_ids": []}
             assert await _get_engine_catalog_row(db, row_id) == original
         finally:
             if inserted:

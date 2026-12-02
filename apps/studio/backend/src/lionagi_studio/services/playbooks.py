@@ -336,13 +336,17 @@ def validate_playbook(name: str, data: dict[str, Any]) -> dict[str, Any]:
     return {"ok": len(errors) == 0, "errors": errors or None}
 
 
-@studio_route("/playbooks/", method="GET", area="playbooks", name="list_playbooks")
+_get = partial(studio_route, method="GET", area="playbooks")
+_post = partial(studio_route, method="POST", area="playbooks")
+
+
+@_get("/playbooks/", name="list_playbooks")
 async def list_playbooks_route() -> dict[str, Any]:
     playbooks = await run_sync(list_playbooks)
     return {"playbooks": playbooks}
 
 
-@studio_route("/playbooks/{name}", method="GET", area="playbooks", name="get_playbook")
+@_get("/playbooks/{name}", name="get_playbook")
 async def get_playbook_route(name: str) -> dict[str, Any]:
     pb = await run_sync(partial(get_playbook, name))
     if pb is None:
@@ -350,7 +354,7 @@ async def get_playbook_route(name: str) -> dict[str, Any]:
     return pb
 
 
-@studio_route("/playbooks/{name}", method="POST", area="playbooks", name="create_playbook")
+@_post("/playbooks/{name}", name="create_playbook")
 async def create_playbook_route(
     name: str, body: Annotated[dict[str, Any], Body(default_factory=dict)]
 ) -> dict[str, Any]:
@@ -382,16 +386,14 @@ async def delete_playbook(name: str) -> dict[str, Any]:
     raise HTTPException(status_code=501, detail="Not implemented")
 
 
-@studio_route(
-    "/playbooks/{name}/validate", method="POST", area="playbooks", name="validate_playbook"
-)
+@_post("/playbooks/{name}/validate", name="validate_playbook")
 async def validate_playbook_route(
     name: str, body: Annotated[dict[str, Any], Body(...)]
 ) -> dict[str, Any]:
     return validate_playbook(name, body)
 
 
-@studio_route("/playbooks/{name}/run", method="POST", area="playbooks")
+@_post("/playbooks/{name}/run")
 async def run_playbook(name: str) -> dict[str, Any]:
     # TODO(lift-backend-writes)
     raise HTTPException(status_code=501, detail="Not implemented")
@@ -402,18 +404,13 @@ async def run_playbook(name: str) -> dict[str, Any]:
 # ambiguity with the single-segment {name} routes above.
 
 
-@studio_route("/playbook-templates/", method="GET", area="playbooks", name="list_builtin_playbooks")
+@_get("/playbook-templates/", name="list_builtin_playbooks")
 async def list_builtin_playbooks_route() -> dict[str, Any]:
     playbooks = await run_sync(list_builtin_playbooks)
     return {"playbooks": playbooks}
 
 
-@studio_route(
-    "/playbook-templates/{name}",
-    method="GET",
-    area="playbooks",
-    name="get_builtin_playbook",
-)
+@_get("/playbook-templates/{name}", name="get_builtin_playbook")
 async def get_builtin_playbook_route(name: str) -> dict[str, Any]:
     pb = await run_sync(partial(get_builtin_playbook, name))
     if pb is None:
@@ -421,12 +418,7 @@ async def get_builtin_playbook_route(name: str) -> dict[str, Any]:
     return pb
 
 
-@studio_route(
-    "/playbook-templates/{name}/install",
-    method="POST",
-    area="playbooks",
-    name="install_builtin_playbook",
-)
+@_post("/playbook-templates/{name}/install", name="install_builtin_playbook")
 async def install_builtin_playbook_route(name: str) -> dict[str, Any]:
     try:
         result = await run_sync(partial(install_builtin_playbook, name))

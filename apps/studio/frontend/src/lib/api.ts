@@ -307,7 +307,12 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
       message = formatValidationErrors(detail) ?? fallback;
     } else if (detail != null && typeof detail === "object") {
       const record = detail as Record<string, unknown>;
-      message = typeof record.message === "string" ? record.message : fallback;
+      message =
+        typeof record.message === "string"
+          ? record.message
+          : typeof record.error === "string"
+            ? record.error
+            : fallback;
     } else {
       message = fallback;
     }
@@ -1475,6 +1480,13 @@ export interface SessionStreamSnapshot {
 }
 
 export interface SessionDetail {
+  workflow_def_id?: string;
+  workflow_def_name?: string | null;
+  workflow_provenance?: "pinned" | "unpinned";
+  workflow_revision_id?: string | null;
+  workflow_revision?: number;
+  workflow_content_hash?: string;
+  workflow_profiles?: WorkflowProfileMap;
   id: string;
   name: string;
   invocation_kind?: string | null;
@@ -2733,6 +2745,44 @@ export interface AttentionDispositionHistoryEntry {
   created_at: number;
 }
 
+export interface AttentionReadItem {
+  id: string;
+  kind: "run" | "invocation" | "schedule" | "play";
+  name: string;
+  reason: "streak" | "failed" | "stale" | "stuck" | "gated" | "unavailable";
+  started_at: number | string | null;
+  href: string;
+  status: string | null;
+  streak_count?: number;
+  reason_summary?: string;
+  disposition?: AttentionDisposition;
+  session_id?: string | null;
+}
+
+export interface AttentionBoardSample {
+  now: number;
+  sources: Record<
+    "runs" | "invocations" | "schedules" | "gated_plays" | "dispositions",
+    {
+      state: "fresh" | "stale" | "never_loaded";
+      sampled_at: number | null;
+      error_class: "timeout" | "unavailable" | "read_failed" | null;
+      truncated: boolean;
+    }
+  >;
+  active: AttentionReadItem[];
+  discharged: AttentionReadItem[];
+  unacknowledged_count: number | null;
+  system_empty: boolean;
+  runs: RunSummary[];
+  invocations: InvocationSummary[];
+}
+
+/** Read both Mission Control and Attention from the same server-owned projection. */
+export function readAttentionBoard(): Promise<AttentionBoardSample> {
+  return fetchJson<AttentionBoardSample>("/api/attention/?include_board=true");
+}
+
 /** Batch-read current, non-lapsed dispositions keyed by item_id. */
 export async function listAttentionDispositions(): Promise<Record<string, AttentionDisposition>> {
   const res = await fetchJson<{ dispositions: Record<string, AttentionDisposition> }>(
@@ -2861,6 +2911,7 @@ export interface GatedPlaySummary {
   play_name: string;
   /** Play lifecycle status; null when the live state is unavailable. */
   status?: string | null;
+  live_state?: "ok" | "unavailable";
   started_at: number | null;
   updated_at: number | null;
   feedback: string | null;
@@ -2886,24 +2937,80 @@ export interface EngineDef {
   updated_at: number;
 }
 
-export interface CreateEngineDefRequest {
-  name: string;
-  kind: string;
-  model?: string;
-  max_depth?: number;
-  max_agents?: number;
-  options?: Record<string, string>;
-  description?: string;
+interface EnginePresetFields {
+  model?: string | null;
+  max_depth?: number | null;
+  max_agents?: number | null;
+  options?: Record<string, string> | null;
+  description?: string | null;
 }
 
-export interface UpdateEngineDefRequest {
-  name?: string;
-  kind?: string;
-  model?: string;
-  max_depth?: number;
-  max_agents?: number;
-  options?: Record<string, string>;
-  description?: string;
+export interface CreateEngineDefRequest extends EnginePresetFields {
+  name: string;
+  kind: string;
+}
+
+export type UpdateEngineDefRequest = Partial<CreateEngineDefRequest>;
+
+export interface EngineBlueprint {
+  topology?: import("./designer/topology").EngineTopology | null;
+  topology_version?: string | null;
+  kind: string;
+  input: { name: string; help: string };
+  options: { name: string; type: string; required: boolean }[];
+  common_fields: Record<
+    "model" | "max_depth" | "max_agents",
+    {
+      type: string;
+      nullable: boolean;
+      minimum?: number;
+      maximum?: number;
+    }
+  >;
+}
+
+export type EngineCatalogPreset = Omit<EngineDef, "kind" | "name"> & {
+  name: string | null;
+  kind: string | null;
+  availability: "available" | "unavailable";
+  reasons: string[];
+  unused_option_keys: string[] | null;
+};
+
+export function listEngineBlueprints(): Promise<{
+  schema_version: number;
+  items: EngineBlueprint[];
+}> {
+  return fetchJson("/api/engine-catalog/blueprints");
+}
+
+export async function listEnginePresets(): Promise<{
+  items: EngineCatalogPreset[];
+  stopReason?: string;
+}> {
+  const presets = new Map<string, EngineCatalogPreset>();
+  const query = new URLSearchParams({ limit: "200" });
+  const seen = new Set<string>();
+  for (;;) {
+    const page = await fetchJson<{
+      items: EngineCatalogPreset[];
+      next_cursor: string | null;
+      stop_reason?: string;
+    }>(`/api/engine-catalog/presets?${query}`);
+    for (const item of page.items) presets.set(item.id, item);
+    if (page.next_cursor === null) {
+      return { items: [...presets.values()], stopReason: page.stop_reason };
+    }
+    if (seen.has(page.next_cursor)) throw new Error("Engine catalog returned a repeated cursor");
+    seen.add(page.next_cursor);
+    query.set("cursor", page.next_cursor);
+  }
+}
+
+export type EnginePresetDetail = EngineCatalogPreset & { recent_session_ids?: string[] };
+
+export function getEngineCatalogPreset(id: string): Promise<EnginePresetDetail> {
+  return fetchJson(`/api/engine-catalog/preset?${new URLSearchParams({ id })}`);
 }
 
 export interface LaunchResult {
@@ -2941,7 +3048,7 @@ export async function deleteEngineDef(defId: string): Promise<{ ok: boolean }> {
 
 // ─── Workflow definitions ─────────────────────────────────────────────────────
 
-export type WorkflowNodeKind = "input" | "chat" | "parse" | "fanout" | "engine";
+export type WorkflowNodeKind = "input" | "chat" | "parse" | "fanout" | "engine" | "agent" | "gate";
 
 export interface WorkflowNodePos {
   x: number;
@@ -2972,15 +3079,38 @@ export interface WorkflowEdge {
   condition?: string;
 }
 
-export interface WorkflowSpec {
-  version: 1;
-  nodes: WorkflowNode[];
-  edges: WorkflowEdge[];
-  inputs: string[];
-  outputs: string[];
+type WorkflowFieldType = "string" | "integer" | "number" | "boolean" | "object" | "array";
+
+export interface WorkflowInput {
+  type: WorkflowFieldType;
+  required?: boolean;
+  sensitive?: boolean;
+  default?: unknown;
+  maximum?: number;
+  minimum?: number;
+  max_length?: number;
+  max_items?: number;
+  max_depth?: number;
 }
 
+export interface WorkflowOutput {
+  type: WorkflowFieldType;
+  from_node: string;
+  required?: boolean;
+}
+
+export type WorkflowSpec = {
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+} & (
+  | { version: 1; inputs: string[]; outputs: string[] }
+  | { version: 2; inputs: Record<string, WorkflowInput>; outputs: Record<string, WorkflowOutput> }
+);
+
 export interface WorkflowDef {
+  revision_id: string;
+  revision: number;
+  content_hash: string;
   id: string;
   name: string;
   description: string | null;
@@ -3002,17 +3132,80 @@ export interface CreatedWorkflowDef {
 }
 
 export interface UpdateWorkflowDefRequest {
+  expected_revision?: number;
   name?: string;
   description?: string;
   spec_json?: WorkflowSpec;
 }
 
 export async function listWorkflowDefs(): Promise<WorkflowDef[]> {
-  return fetchJson<WorkflowDef[]>("/api/workflow-defs/");
+  const limit = 200;
+  const rows = [];
+  for (let offset = 0; ; offset += limit) {
+    const page = await fetchJson<WorkflowDef[]>(
+      `/api/workflow-defs/?limit=${limit}&offset=${offset}`,
+    );
+    rows.push(...page);
+    if (page.length < limit) return rows;
+  }
+}
+
+export interface WorkflowProfileIdentity {
+  source_path: string;
+  content_hash: string;
+  model: string;
+  effort: string | null;
+  tool_settings: Record<string, string[]>;
+}
+
+export type WorkflowProfileMap = Record<string, WorkflowProfileIdentity>;
+
+export interface WorkflowRunRequest {
+  inputs: Record<string, unknown>;
+  base_dir?: string;
+  expected_spec: WorkflowSpec | null;
+}
+
+export function checkWorkflowRun(id: string, request: WorkflowRunRequest, signal: AbortSignal) {
+  return fetchJson<{ ready: true; profiles?: WorkflowProfileMap }>(
+    `/api/workflow-defs/${encodeURIComponent(id)}/check-run`,
+    {
+      method: "POST",
+      body: JSON.stringify(request),
+      signal,
+    },
+  );
+}
+
+export function runWorkflowDef(
+  id: string,
+  request: WorkflowRunRequest & { expected_profiles?: WorkflowProfileMap },
+) {
+  return fetchJson<{ run_id: string; status: string }>(
+    `/api/workflow-defs/${encodeURIComponent(id)}/run`,
+    {
+      method: "POST",
+      body: JSON.stringify(request),
+    },
+  );
 }
 
 export async function getWorkflowDef(defId: string): Promise<WorkflowDef> {
-  return fetchJson<WorkflowDef>(`/api/workflow-defs/${encodeURIComponent(defId)}`);
+  return fetchJson<WorkflowDef>(
+    `/api/workflow-defs/${encodeURIComponent(defId)}?validate_shape=true`,
+  );
+}
+
+export interface WorkflowRevision {
+  id: string;
+  workflow_def_id: string;
+  revision: number;
+  content_hash: string;
+  spec_json: WorkflowSpec | null;
+}
+
+export function getWorkflowRevision(defId: string, revision: number): Promise<WorkflowRevision> {
+  return fetchJson(`/api/workflow-defs/${encodeURIComponent(defId)}?revision=${revision}`);
 }
 
 export async function createWorkflowDef(
@@ -3024,7 +3217,7 @@ export async function createWorkflowDef(
 export async function updateWorkflowDef(
   defId: string,
   body: UpdateWorkflowDefRequest,
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; revision: number }> {
   return writeJson(`/api/workflow-defs/${encodeURIComponent(defId)}`, "PUT", body);
 }
 

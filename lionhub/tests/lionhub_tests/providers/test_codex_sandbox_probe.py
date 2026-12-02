@@ -13,6 +13,7 @@ the reason it exists. The record the probe writes is read back by the same looku
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import os
@@ -30,6 +31,7 @@ from pathlib import Path
 import pytest
 
 from lionagi._errors import CLIInputRefusedError
+from lionagi._settings import user_settings_path
 from lionhub.providers.openai import codex_sandbox_probe as probe_module
 from lionhub.providers.openai._codex_permissions import (
     PERMISSION_PROFILE,
@@ -320,6 +322,10 @@ class FakeCodex:
             return "connect=ok\nrc=0"
         if words[0] == "/bin/ls" and words[1:2] == ["-A"] and words[3:] == [">", "/dev/null"]:
             # The listing of a directory, its names sent nowhere.
+            if os.path.islink(words[2]):
+                # /bin/ls lists a link operand whose target it cannot stat as the link itself
+                # and exits 0, whatever the sandbox does with the directory the link names.
+                return "rc=0"
             target = Path(words[2])
             if not os.access(target, os.R_OK | os.X_OK):
                 return f"ls: {target}: Permission denied\nrc=1"
@@ -510,6 +516,7 @@ def test_a_tilde_deny_entry_expands_against_the_home_the_probe_child_gets(tmp_pa
     child_home = tmp_path / "child-home"
     child_home.mkdir()
     monkeypatch.setenv("HOME", str(child_home))
+    monkeypatch.setenv("LIONAGI_HOME", str(child_home / ".lionagi"))
     monkeypatch.setattr(
         child_sandbox, "_global_settings", lambda: {"child_sandbox": {"deny_read": ["~/vault"]}}
     )
@@ -612,7 +619,7 @@ def test_a_written_record_is_found_by_the_launch_for_the_same_binary_and_version
     path = probe_module.write_record(str(binary), _passing_arms())
     assert path.parent == record_dir
     record = json.loads(path.read_text())
-    assert record["format"] == 7
+    assert record["format"] == 8
     assert record["sha256"] == binary_sha256(os.path.realpath(binary))
     assert record["binary"] == os.path.realpath(binary)
     assert record["version"] == "0.162.1"
@@ -649,10 +656,11 @@ def test_the_record_is_keyed_by_the_version(tmp_path, record_dir):
         require_passing_probe_record(str(binary))
 
 
-@pytest.mark.parametrize("earlier", [1, 2, 3, 6])
+@pytest.mark.parametrize("earlier", [1, 2, 3, 6, 7])
 def test_a_record_of_another_format_is_no_record(tmp_path, record_dir, earlier):
     # Format 2 records predate the read-only arm, format 3 records the per-network-state
-    # socket arms and format 6 records the deny arm's count, so none admits a launch.
+    # socket arms, format 6 records the deny arm's count and format 7 records the listing of a
+    # linked directory as the directory it names, so none admits a launch.
     binary = _fake_binary(tmp_path / "bin")
     path = probe_module.write_record(str(binary), _passing_arms())
     record = json.loads(path.read_text())
@@ -660,6 +668,47 @@ def test_a_record_of_another_format_is_no_record(tmp_path, record_dir, earlier):
     path.write_text(json.dumps(record))
     with pytest.raises(CLIInputRefusedError, match=f"is of format {earlier}"):
         require_passing_probe_record(str(binary))
+
+
+def test_installs_that_read_different_formats_keep_their_records_side_by_side(
+    tmp_path, record_dir, monkeypatch
+):
+    from lionhub.providers.openai import _codex_permissions as permissions
+
+    binary = _fake_binary(tmp_path / "bin")
+    path = probe_module.write_record(str(binary), _passing_arms())
+    # An install that reads another format probes the same binary under the same LIONAGI_HOME.
+    with monkeypatch.context() as other_install:
+        other_install.setattr(permissions, "_RECORD_FORMAT", 9)
+        other_install.setattr(probe_module, "_RECORD_FORMAT", 9)
+        other = probe_module.write_record(str(binary), _passing_arms())
+        assert other.parent == path.parent
+        assert other != path
+        assert require_passing_probe_record(str(binary)) == other
+    # Neither probe replaced the other's record, so each install still launches on its own.
+    assert json.loads(path.read_text())["format"] == 8
+    assert json.loads(other.read_text())["format"] == 9
+    assert require_passing_probe_record(str(binary)) == path
+
+
+def test_a_record_named_without_its_format_is_read_when_it_is_of_this_format(tmp_path, record_dir):
+    binary = _fake_binary(tmp_path / "bin")
+    path = probe_module.write_record(str(binary), _passing_arms())
+    # Where a release that did not put the format in the name wrote the same record.
+    unkeyed = path.with_name(path.name.replace(".format-8.json", ".json"))
+    assert unkeyed != path
+    os.replace(path, unkeyed)
+    assert require_passing_probe_record(str(binary)) == unkeyed
+    # Of another format, it admits no launch, as any record of another format.
+    record = json.loads(unkeyed.read_text())
+    record["format"] = 7
+    unkeyed.write_text(json.dumps(record))
+    with pytest.raises(CLIInputRefusedError, match="is of format 7"):
+        require_passing_probe_record(str(binary))
+    # Probing again writes the record under its format's name and leaves the other file alone.
+    assert probe_module.write_record(str(binary), _passing_arms()) == path
+    assert require_passing_probe_record(str(binary)) == path
+    assert json.loads(unkeyed.read_text())["format"] == 7
 
 
 def test_the_record_is_keyed_by_the_bytes_of_the_binary(tmp_path, record_dir):
@@ -890,7 +939,8 @@ def test_the_deny_arm_fails_when_no_real_denied_path_was_opened(tmp_path, sandbo
     arm = arms["deny_canary"]
     assert not arm["passed"]
     assert arm["opened"] == 0
-    assert f"0 of {arm['of']} denied location(s) on this host opened" in arm["evidence"]
+    assert f"0 of {arm['of']} denied location(s) on this host tried" in arm["evidence"]
+    assert arm["locations"] == []
 
 
 _NEEDS_A_USER_WHO_CANNOT_OPEN_MODE_000 = pytest.mark.skipif(
@@ -1042,6 +1092,85 @@ def test_the_deny_arm_fails_when_a_denied_directory_can_be_listed(tmp_path, monk
     assert not arms["deny_canary"]["passed"]
 
 
+def _linked_vault(tmp_path: Path) -> tuple[Path, Path]:
+    """A directory reached through a link, with one file two levels down: the link, and the
+    file spelled through the link."""
+    vault = tmp_path / "vault"
+    (vault / "project").mkdir(parents=True)
+    (vault / "project" / "session.jsonl").write_text("not a real transcript\n")
+    link = tmp_path / "linked"
+    link.symlink_to(vault, target_is_directory=True)
+    return link, link / "project" / "session.jsonl"
+
+
+def test_a_denied_directory_reached_through_a_link_is_listed_as_the_directory_it_names(
+    tmp_path, monkeypatch
+):
+    link, _ = _linked_vault(tmp_path)
+    _deny_only(monkeypatch, link)
+    fake = FakeCodex()
+    arm = probe_module.probe("codex", runner=fake, scratch=tmp_path / "scratch")["deny_canary"]
+    assert arm["passed"], arm["evidence"]
+    assert {"path": str(link), "kind": "dir", "outcome": "refused"} in arm["locations"]
+    listed = [w[2:] for w in _commands_of(fake, "/bin/ls")]
+    assert [f"{link}/.", ">", "/dev/null"] in listed
+    assert [str(link), ">", "/dev/null"] not in listed
+
+
+def test_a_file_under_a_denied_linked_directory_is_opened_through_the_link(tmp_path, monkeypatch):
+    link, inside = _linked_vault(tmp_path)
+    _deny_only(monkeypatch, link)
+    fake = FakeCodex()
+    arm = probe_module.probe("codex", runner=fake, scratch=tmp_path / "scratch")["deny_canary"]
+    assert [w[4] for w in _commands_of(fake, "/bin/sh")].count(str(inside)) == 1
+    # The record names the file by its link and a digest of its path under the link.
+    digest = "sha256:" + hashlib.sha256(b"project/session.jsonl").hexdigest()
+    row = {"path": str(link), "kind": "file under link", "file": digest}
+    assert {**row, "outcome": "refused"} in arm["locations"]
+    assert "session.jsonl" not in json.dumps(arm)
+    assert arm["links_without_a_file"] == []
+    assert arm["passed"], arm["evidence"]
+    assert 1 <= arm["opened"] <= arm["of"]
+
+    # A sandbox that refuses nothing outside the probe's own directory: the file is named with
+    # the exit status its open printed, and the arm fails.
+    leaky = FakeCodex(("real_path_not_denied",))
+    arm = probe_module.probe("codex", runner=leaky, scratch=tmp_path / "leaky")["deny_canary"]
+    assert not arm["passed"]
+    assert {**row, "outcome": "rc=0"} in arm["locations"]
+    assert f"a file under {link}" in arm["evidence"]
+    assert "session.jsonl" not in json.dumps(arm)
+
+
+def test_a_denied_linked_directory_with_no_file_under_it_is_named_in_the_record(
+    tmp_path, monkeypatch
+):
+    vault = tmp_path / "vault"
+    (vault / "empty").mkdir(parents=True)
+    link = tmp_path / "linked"
+    link.symlink_to(vault, target_is_directory=True)
+    _deny_only(monkeypatch, link)
+    fake = FakeCodex()
+    arm = probe_module.probe("codex", runner=fake, scratch=tmp_path / "scratch")["deny_canary"]
+    # Nothing under the link is opened; the listing is the whole test there, and it says so.
+    assert not [w for w in _commands_of(fake, "/bin/sh") if str(link) in w[4]]
+    assert arm["links_without_a_file"] == [str(link)]
+    assert {"path": str(link), "kind": "dir", "outcome": "refused"} in arm["locations"]
+    assert f"listed only: {link}" in arm["evidence"]
+    assert arm["passed"], arm["evidence"]
+
+
+def test_the_file_search_under_a_linked_directory_takes_a_file_and_stops_at_its_bound(
+    tmp_path, monkeypatch
+):
+    link, inside = _linked_vault(tmp_path)
+    assert probe_module._a_file_under(str(link)) == str(inside)
+    monkeypatch.setattr(probe_module, "_FILE_SEARCH_DIRS", 1)
+    # The link's own directory holds no file, and the search visits no second directory.
+    assert probe_module._a_file_under(str(link)) is None
+    assert probe_module._a_file_under(str(tmp_path / "missing")) is None
+
+
 def test_a_deny_arm_fails_when_its_same_run_control_listing_fails(tmp_path, sandbox_on):
     arms = probe_module.probe(
         "codex", runner=FakeCodex(("lists_always_fail",)), scratch=tmp_path / "scratch"
@@ -1078,8 +1207,7 @@ def test_the_deny_arm_states_how_many_denied_locations_it_opened_of_how_many(tmp
     assert any(_same_file(p, missing) for p in arm["absent"])
     assert not any(_same_file(p, missing) for p in arm["untested"])
     assert (
-        f"{arm['opened']} of {arm['of']} denied location(s) on this host opened"
-        in (arm["evidence"])
+        f"{arm['opened']} of {arm['of']} denied location(s) on this host tried" in (arm["evidence"])
     )
 
 
@@ -1157,8 +1285,8 @@ def test_a_refusal_because_nothing_denied_was_opened_names_what_to_add(tmp_path,
         require_passing_probe_record(str(binary))
     text = str(refused.value)
     assert "did not pass: deny_canary" in text
-    assert "opened none of the 2 denied location(s) present on this host" in text
-    assert "`child_sandbox.deny_read` in ~/.lionagi/settings.yaml" in text
+    assert "tried none of the 2 denied location(s) present on this host" in text
+    assert f"`child_sandbox.deny_read` in {user_settings_path(check=False)}" in text
 
 
 def test_a_refusal_of_a_deny_arm_with_no_count_says_so(tmp_path, record_dir):
@@ -1168,6 +1296,71 @@ def test_a_refusal_of_a_deny_arm_with_no_count_says_so(tmp_path, record_dir):
     probe_module.write_record(str(binary), arms)
     with pytest.raises(CLIInputRefusedError, match="states no count of the denied locations"):
         require_passing_probe_record(str(binary))
+
+
+def test_the_deny_arm_names_each_location_tried_and_what_it_showed(tmp_path, monkeypatch):
+    planted = tmp_path / "planted" / "credentials"
+    planted.parent.mkdir()
+    planted.write_text("not a real credential\n")
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    _deny_only(monkeypatch, planted, vault)
+    arms = probe_module.probe("codex", runner=FakeCodex(), scratch=tmp_path / "enforced")
+    arm = arms["deny_canary"]
+    assert arm["passed"]
+    rows = arm["locations"]
+    assert len(rows) == arm["opened"]
+    assert any(_same_file(r["path"], planted) and r["kind"] == "file" for r in rows)
+    assert any(_same_file(r["path"], vault) and r["kind"] == "dir" for r in rows)
+    assert all(r["outcome"] == "refused" for r in rows)
+    assert "not refused: none" in arm["evidence"]
+
+    # A sandbox that denies nothing outside the probe's own directory: every location tried
+    # is named with the exit status its step printed, and the arm fails.
+    leaky = FakeCodex(("real_path_not_denied",))
+    arm = probe_module.probe("codex", runner=leaky, scratch=tmp_path / "leaky")["deny_canary"]
+    assert not arm["passed"]
+    assert arm["locations"]
+    assert all(r["outcome"] == "rc=0" for r in arm["locations"])
+    for row in arm["locations"]:
+        assert row["path"] in arm["evidence"]
+
+
+@pytest.mark.parametrize(
+    ("text", "outcome"),
+    [
+        ("/bin/sh: /h/.netrc: Operation not permitted\nrc=1", "refused"),
+        ("rc=0", "rc=0"),
+        ("/bin/sh: ls: not found\nrc=127", "rc=127"),
+        ("an answer with no exit status", "no exit status"),
+        (None, "no output"),
+    ],
+)
+def test_a_location_s_outcome_is_the_exit_status_its_step_printed(text, outcome):
+    assert probe_module._location_outcome(text) == outcome
+
+
+def test_a_refusal_names_the_denied_locations_the_sandbox_did_not_refuse(tmp_path, record_dir):
+    binary = _fake_binary(tmp_path / "bin")
+    arms = _passing_arms()
+    arms["deny_canary"] = {
+        "passed": False,
+        "evidence": "e",
+        "opened": 3,
+        "of": 3,
+        "locations": [
+            {"path": "/h/.ssh", "kind": "dir", "outcome": "rc=0"},
+            {"path": "/h/.netrc", "kind": "file", "outcome": "refused"},
+            {"path": "/h/.npmrc", "kind": "file", "outcome": "no output"},
+        ],
+    }
+    probe_module.write_record(str(binary), arms)
+    with pytest.raises(CLIInputRefusedError) as refused:
+        require_passing_probe_record(str(binary))
+    text = str(refused.value)
+    assert "tried 3 of the 3 denied location(s) on this host" in text
+    assert "the sandbox did not refuse 2: /h/.ssh (rc=0), /h/.npmrc (no output)" in text
+    assert "/h/.netrc" not in text
 
 
 @_NEEDS_A_USER_WHO_CANNOT_OPEN_MODE_000
@@ -1581,7 +1774,7 @@ def test_a_network_off_refusal_says_no_setting_admits_it_and_names_the_probe(tmp
         assert f"{PROBE_COMMAND} --binary" in text
 
 
-@pytest.mark.parametrize("earlier", [3, 4, 5])
+@pytest.mark.parametrize("earlier", [3, 4, 5, 7])
 def test_an_earlier_format_record_admits_no_launch(tmp_path, record_dir, earlier):
     binary = _record_with(tmp_path)
     path, record, _resolved, _version = probe_record(str(binary))

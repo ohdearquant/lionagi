@@ -313,6 +313,8 @@ if (mode !== "--sweep" && mode !== "--chord-sweep") {
     ["wrap-eight-siblings", fanOut(8)],
     ["fold-chain-five", chain(5)],
     ["fold-chain-six", chain(6)],
+    ["deep-fold-two-full-rows", chain(12)],
+    ["deep-fold-start-third-row", chain(13)],
     ["fold-at-work-bound", padToWork(chain(chainLength), configuredWork, getLayoutedElements)],
     ["fold-over-work-bound", chain(chainLength + 1)],
     [

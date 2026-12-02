@@ -82,6 +82,34 @@
     "empty": "Derzeit laufen keine Sessions und es befinden sich keine in der Warteschlange."
   },
   "library": {
+    "engineCatalog": {
+      "newPreset": "Neue Engine-Voreinstellung",
+      "editPreset": "Engine-Voreinstellung bearbeiten",
+      "preset": "Voreinstellung",
+      "blueprint": "Bauplan",
+      "name": "Name der Voreinstellung",
+      "options": "Unterstützte Optionen",
+      "version": "Bauplanversion",
+      "topology": "Protokolltopologie",
+      "stages": "Stufen und Übergänge",
+      "noPresets": "Keine gespeicherten Engine-Voreinstellungen.",
+      "incomplete": "Einige Voreinstellungen fehlen, weil ihre IDs die Grenze für die Seitennavigation überschreiten.",
+      "available": "Startbereit",
+      "unavailable": "Nicht verfügbar",
+      "default": "Engine-Standard",
+      "saveError": "Voreinstellung konnte nicht gespeichert werden.",
+      "replaceOptions": "Alle gespeicherten Optionen durch die angezeigten Werte ersetzen.",
+      "replaceOptionsRequired": "Das Ändern einer Option ersetzt alle gespeicherten Optionen. Setzen Sie zur Bestätigung das Häkchen zum Ersetzen.",
+      "launch": "Starten",
+      "retry": "Erneut versuchen",
+      "waitingSession": "Gestartet. Warten auf die Engine-Sitzung…",
+      "noSession": "Der Aufruf endete ohne aufgezeichnete Engine-Sitzung.",
+      "openSession": "Engine-Sitzung öffnen",
+      "launchError": "Engine konnte nicht gestartet werden.",
+      "resolveError": "Engine-Aufruf konnte nicht gelesen werden.",
+      "recent": "Letzte Ausführungen",
+      "noRecent": "Keine aufgezeichneten Ausführungen für diese Voreinstellung."
+    },
     "title": "Bibliothek",
     "subtitle": "Agenten, Workflows, Skills und Plugins",
     "filterAll": "Alle",
@@ -701,9 +729,11 @@
       "title": "Kontrollzentrum",
       "subtitle": "Live-Systemstatus — Aufmerksamkeit, aktive Ausführungen, letzter Verlauf",
       "ariaLabel": "Kontrollzentrum",
-      "summary": "{running, plural, one {# läuft} other {# laufen}} · {attention, plural, one {# benötigt Aufmerksamkeit} other {# benötigen Aufmerksamkeit}}"
+      "summary": "{running, plural, one {# läuft} other {# laufen}} · {attention, plural, one {# benötigt Aufmerksamkeit} other {# benötigen Aufmerksamkeit}}",
+      "summaryRunningOnly": "{running, plural, one {# läuft} other {# laufen}}"
     },
     "attention": {
+      "incomplete": "Die Daten zu Elementen, die Aufmerksamkeit erfordern, sind unvollständig.",
       "title": "Benötigt Aufmerksamkeit",
       "viewAll": "Alle anzeigen →",
       "open": "Öffnen →",
@@ -712,7 +742,8 @@
         "failed": "Infrastrukturfehler",
         "stale": "veraltet · keine Aktivität",
         "stuck": "blockiert · kein Fortschritt",
-        "gated": "wartet auf Genehmigung"
+        "gated": "wartet auf Genehmigung",
+        "unavailable": "Nicht verfügbar"
       },
       "more": "+{count, plural, one {# mehr} other {# mehr}} — alle anzeigen →",
       "digestLatest": "neueste: {name} · vor {age}",
@@ -900,6 +931,12 @@
     "tabAria": "Tab {label}, {position} von {total}"
   },
   "workflow": {
+    "pinnedRevision": "Workflow {name} · Revision {version}",
+    "unpinnedRevision": "Workflow {name} · Revision nicht festgehalten",
+    "recordedProfiles": "Aufgezeichnete Workflow-Profile",
+    "profileSourcePath": "Quellpfad des Profils",
+    "profileContentHash": "Inhaltshash",
+    "profileToolSettings": "Werkzeugeinstellungen",
     "editorTitle": "Workflow-Editor",
     "save": "Speichern",
     "saving": "Wird gespeichert…",
@@ -915,6 +952,11 @@
     "inspectorEmpty": "Knoten zum Untersuchen auswählen",
     "deleteNode": "Knoten entfernen",
     "paletteLabel": "Knotenpalette",
+    "runInputs": "Eingaben (JSON)",
+    "runBaseDir": "Basisverzeichnis",
+    "inputsObject": "Eingaben als JSON-Objekt angeben.",
+    "sensitiveInput": "Sensible Eingaben benötigen eine Referenzauflösung.",
+    "saveBeforeRun": "Änderungen vor dem Ausführen speichern.",
     "createTitle": "Neuer Workflow",
     "createName": "Name",
     "createDescription": "Beschreibung",
@@ -937,6 +979,7 @@
     "edgeConditionInputUnsupported": "Bedingungen werden auf Kanten von einem Input-Knoten aus nicht unterstützt – leiten Sie über einen Zwischenknoten.",
     "noOutgoingEdges": "Keine ausgehenden Kanten",
     "kinds": {
+      "agent": "KI-Agent",
       "input": "Eingabe",
       "parse": "Parsen"
     },

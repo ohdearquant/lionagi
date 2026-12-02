@@ -592,7 +592,7 @@ async def test_create_refuses_option_unused_by_kind(patched_app):
 async def _raw_engine_row(db_path: Path, def_id: str) -> dict[str, Any]:
     from lionhub.state.db import StateDB
 
-    async with StateDB(db_path) as db:
+    async with StateDB(db_path, readonly=True) as db:
         async with db._read() as conn:
             row = (
                 (
@@ -929,14 +929,21 @@ async def test_explicit_options_replace_corrupt_legacy_value_without_decoding_it
 
 
 @pytest.mark.parametrize("kind", ["uninstalled-kind", b"\xff"])
-async def test_unknown_or_unreadable_legacy_kind_is_read_only(patched_app, kind):
+async def test_unknown_or_unreadable_legacy_kind_is_read_only(
+    patched_app, kind, seed_v7_engine_presets
+):
     _, db_path, client = patched_app
-    def_id = await _seed_engine_def(db_path, name="unavailable", kind=kind)
+    if isinstance(kind, bytes):
+        def_id = "binary-legacy"
+        seed_v7_engine_presets(db_path, [(def_id, "unavailable", kind, "null")])
+    else:
+        def_id = await _seed_engine_def(db_path, name="unavailable", kind=kind)
     before = await _raw_engine_row(db_path, def_id)
     async with client as ac:
         for patch in ({"description": "not admitted"}, {"kind": "research", "options": {}}):
             response = await ac.put(f"/api/engine-defs/{def_id}", json=patch)
             assert response.status_code == 422, response.text
+            assert response.json()["detail"] == "Stored engine kind is unavailable"
             assert await _raw_engine_row(db_path, def_id) == before
         noop = await ac.put(f"/api/engine-defs/{def_id}", json={})
     assert noop.status_code == 200, noop.text
@@ -1095,3 +1102,28 @@ async def test_empty_update_preserves_legacy_numeric_options_without_decoding(
     assert response.status_code == 200, response.text
     assert decoded_stored_options == [], "a read-only no-op must not decode stored options"
     assert await _raw_engine_row(db_path, def_id) == before
+
+
+async def test_export_preset_validates_writes_but_keeps_stored_options_visible(
+    patched_svc, monkeypatch, tmp_path
+):
+    svc, db_path = patched_svc
+    root = tmp_path / "exports"
+    monkeypatch.setattr(svc, "_ENGINE_EXPORT_ROOT", root)
+    base = {"name": "documented-export", "kind": "hypothesis"}
+
+    with pytest.raises(ValueError, match=r"options\.export_dir"):
+        await svc.create_engine_def({**base, "options": {"export_dir": str(tmp_path / "absolute")}})
+    created = await svc.create_engine_def({**base, "options": {"export_dir": "reports/daily"}})
+    with pytest.raises(ValueError, match=r"options\.export_dir"):
+        await svc.update_engine_def(created["id"], {"options": {"export_dir": "../outside"}})
+
+    legacy = await _seed_engine_def(
+        db_path,
+        kind="hypothesis",
+        options={"export_dir": str(tmp_path / "old")},
+    )
+    rows = {row["id"]: row for row in await svc.list_engine_defs()}
+    assert rows[created["id"]]["options"] == {"export_dir": "reports/daily"}
+    assert rows[legacy]["options"] == {"export_dir": str(tmp_path / "old")}
+    assert not root.exists()

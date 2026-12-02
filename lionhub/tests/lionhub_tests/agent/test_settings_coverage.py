@@ -29,14 +29,6 @@ def test_import_hook_untrusted_module_raises():
         _import_hook("evil.module:function", trusted_hook_modules={"lionhub.agent.hooks"})
 
 
-def test_import_hook_trusted_module_import_error_returns_none():
-    result = _import_hook(
-        "lionhub.agent.hooks:nonexistent_function_xyz_abc",
-        trusted_hook_modules={"lionhub.agent.hooks"},
-    )
-    assert result is None
-
-
 def test_current_hook_spec_resolves_with_legacy_trust():
     result = _import_hook(
         "lionhub.agent.hooks:guard_destructive",
@@ -45,46 +37,28 @@ def test_current_hook_spec_resolves_with_legacy_trust():
     assert result is guard_destructive
 
 
-def test_import_hook_warns_and_skips_nonexistent_trusted_module(caplog):
-    result = _import_hook(
-        "lionhub.agent.hooks_nonexistent:fn",
-        trusted_hook_modules={"lionhub.agent.hooks_nonexistent"},
-    )
-    assert result is None
-    assert (
-        "Could not import the module of configured hook lionhub.agent.hooks_nonexistent:fn"
-        in caplog.text
-    )
-    assert "No module named" in caplog.text
-
-
-def test_import_hook_warns_on_a_missing_attribute(caplog):
-    result = _import_hook(
-        "lionhub.agent.hooks:nonexistent_function_xyz_abc",
-        trusted_hook_modules={"lionhub.agent.hooks"},
-    )
-    assert result is None
-    assert (
-        "Configured hook lionhub.agent.hooks:nonexistent_function_xyz_abc names no attribute"
-        in caplog.text
-    )
-    assert "Could not import the module" not in caplog.text
-
-
-def test_apply_hooks_warns_and_skips_unavailable_hook(caplog):
+@pytest.mark.parametrize("phase", ["post", "on_error"])
+@pytest.mark.parametrize(
+    ("path", "warning"),
+    [
+        ("lionhub.agent.hooks_nonexistent:fn", "Could not import the module"),
+        ("lionhub.agent.hooks:absent", "names no attribute"),
+        ("lionhub.agent.hooks:__name__", "does not name a callable"),
+    ],
+)
+def test_unavailable_observers_warn_and_skip_only_that_hook(caplog, phase, path, warning):
     config = AgentSpec.compose("implementer")
     result = apply_hooks_from_settings(
         config,
-        {"hooks": {"pre": {"bash": ["lionhub.agent.hooks_nonexistent:fn"]}}},
-        trusted_hook_modules={"lionhub.agent.hooks_nonexistent"},
+        {"hooks": {phase: {"reader": [path, "lionhub.agent.hooks:guard_destructive"]}}},
+        trusted_hook_modules={"lionhub.agent.hooks_nonexistent", "lionhub.agent.hooks"},
     )
     assert result is config
-    assert (
-        "Could not import the module of configured hook lionhub.agent.hooks_nonexistent:fn"
-        in caplog.text
-    )
-    assert "No module named" in caplog.text
-    assert config.hook_handlers == {}
+    assert path in caplog.text and warning in caplog.text
+    if path.startswith("lionhub.agent.hooks_nonexistent:"):
+        assert "No module named" in caplog.text
+    bucket = "post" if phase == "post" else "error"
+    assert config.hook_handlers == {f"{bucket}:reader": [guard_destructive]}
 
 
 def test_resolve_hook_spec_string_shorthand_trusted():
@@ -97,14 +71,38 @@ def test_resolve_hook_spec_string_shorthand_trusted():
     assert callable(result)
 
 
-def test_resolve_hook_spec_unknown_dict_returns_none():
-    result = _resolve_hook_spec(
-        {"unknown_key": "value"},
-        phase="pre",
-        tool_name="bash",
-        trusted_hook_modules={"lionhub.agent.hooks"},
+_UNRECOGNIZED_HOOK_SPECS = [
+    pytest.param({"comand": ["unused-argv-marker"]}, "comand", id="misspelled-key"),
+    pytest.param(42, "int", id="scalar"),
+    pytest.param({"python": 42}, "python", id="non-string-python-path"),
+]
+
+
+@pytest.mark.parametrize("phase", ["post", "on_error"])
+@pytest.mark.parametrize(("invalid", "descriptor"), _UNRECOGNIZED_HOOK_SPECS)
+async def test_unrecognized_observer_spec_warns_and_keeps_valid_observer(
+    monkeypatch, caplog, phase, invalid, descriptor
+):
+    from types import ModuleType
+
+    observer = AsyncMock()
+    module = ModuleType("settings_observer_fixture")
+    module.observe = observer
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    config = AgentSpec.compose("implementer")
+    apply_hooks_from_settings(
+        config,
+        {"hooks": {phase: {"reader": [invalid, f"{module.__name__}:observe"]}}},
+        trusted_hook_modules={module.__name__},
     )
-    assert result is None
+    bucket = "post" if phase == "post" else "error"
+    assert config.hook_handlers == {f"{bucket}:reader": [observer]}
+    assert f"Unrecognized {phase} hook spec" in caplog.text
+    assert descriptor in caplog.text and "'reader'" in caplog.text
+    assert "unused-argv-marker" not in caplog.text
+    (registered,) = config.hook_handlers[f"{bucket}:reader"]
+    await registered("reader", "read", {}, {"ok": True})
+    observer.assert_awaited_once_with("reader", "read", {}, {"ok": True})
 
 
 def test_resolve_hook_spec_dict_python_returns_callable():
@@ -200,19 +198,6 @@ def test_apply_hooks_from_settings_wraps_single_dict_in_list():
     assert len(config.hook_handlers.get("pre:bash", [])) == 1
 
 
-def test_apply_hooks_skips_none_handlers():
-    settings = {
-        "hooks": {
-            "pre": {
-                "bash": [{"unknown_key": "noop"}],
-            }
-        }
-    }
-    config = AgentSpec.compose("implementer")
-    apply_hooks_from_settings(config, settings)
-    assert config.hook_handlers.get("pre:bash", []) == []
-
-
 def test_apply_hooks_all_phases_registered():
     settings = {
         "hooks": {
@@ -230,6 +215,7 @@ def test_apply_hooks_all_phases_registered():
 
 def test_apply_hooks_from_settings_loads_defaults_when_none(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     config = AgentSpec.compose("implementer")
     result = apply_hooks_from_settings(config, settings=None)
     assert result is config
@@ -245,14 +231,177 @@ def test_old_hook_spec_resolves_with_default_trust():
     assert handlers == [guard_destructive]
 
 
-def test_import_hook_propagates_an_attribute_error_raised_by_the_module_itself(
-    tmp_path, monkeypatch, caplog
+@pytest.mark.parametrize("phase", ["pre", "post", "on_error"])
+@pytest.mark.parametrize(
+    ("code", "error", "text"),
+    [
+        ("raise AttributeError('inside hook')", AttributeError, "inside hook"),
+        ("raise ImportError('inside hook')", ImportError, "inside hook"),
+        (
+            "import absent_dependency_for_hook_test",
+            ModuleNotFoundError,
+            "absent_dependency_for_hook_test",
+        ),
+        (
+            "raise ModuleNotFoundError('inside hook', name=__name__)",
+            ModuleNotFoundError,
+            "inside hook",
+        ),
+    ],
+)
+def test_an_executing_hook_modules_failure_propagates(
+    tmp_path, monkeypatch, caplog, phase, code, error, text
 ):
     name = "hook_module_that_fails_while_loading"
-    (tmp_path / f"{name}.py").write_text("raise AttributeError('fault inside the hook module')\n")
+    (tmp_path / f"{name}.py").write_text(code + "\n")
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.delitem(sys.modules, name, raising=False)
+    config = AgentSpec.compose("implementer")
+    settings = {"hooks": {phase: {"reader": [f"{name}:hook"]}}}
+    with pytest.raises(error, match=text):
+        apply_hooks_from_settings(config, settings, trusted_hook_modules={name})
+    assert not config.hook_handlers
+    assert (
+        "names no attribute" not in caplog.text and "Could not import the module" not in caplog.text
+    )
 
-    with pytest.raises(AttributeError, match="fault inside the hook module"):
-        _import_hook(f"{name}:hook", trusted_hook_modules={name})
-    assert "names no attribute" not in caplog.text
+
+def test_malformed_external_settings_keep_earlier_python_hooks_unregistered():
+    config = AgentSpec.compose("implementer")
+    config.pre("existing", guard_destructive)
+    with pytest.raises(ValueError, match="no seam"):
+        apply_hooks_from_settings(
+            config,
+            {
+                "hooks": {"pre": {"reader": "lionhub.agent.hooks:guard_destructive"}},
+                "hooks_external": {"unknown_event": []},
+            },
+        )
+    assert config.hook_handlers == {"pre:existing": [guard_destructive]}
+    assert config.external_hooks == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("entry", "descriptor"),
+    [
+        pytest.param(
+            {"python": "absent_package_4301.hooks:guard"},
+            "absent_package_4301.hooks:guard",
+            id="missing-package",
+        ),
+        pytest.param(
+            {"python": "settings_fixture_4301:missing"},
+            "settings_fixture_4301:missing",
+            id="missing",
+        ),
+        pytest.param(
+            {"python": "settings_fixture_4301:label"},
+            "settings_fixture_4301:label",
+            id="non-callable",
+        ),
+        *_UNRECOGNIZED_HOOK_SPECS,
+    ],
+)
+async def test_factory_refuses_an_unresolved_pre_hook_before_registering_tools(
+    tmp_path, monkeypatch, entry, descriptor
+):
+    import json
+    from types import ModuleType
+
+    from lionagi._errors import ConfigurationError
+    from lionagi.protocols.action.tool import Tool
+    from lionhub.agent.factory import create_agent
+    from lionhub.tools.file.reader import ReaderTool
+
+    events = []
+
+    async def guard(tool, action, args):
+        events.append("guard")
+
+    async def reader():
+        events.append("tool")
+        return {"ok": True}
+
+    def make_reader(self):
+        events.append("registered")
+        return Tool(func_callable=reader)
+
+    module = ModuleType("settings_fixture_4301")
+    module.guard = guard
+    module.label = "observation"
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(ReaderTool, "to_tool", make_reader)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
+    project = tmp_path / "project"
+    settings_path = project / ".lionagi" / "settings.yaml"
+    settings_path.parent.mkdir(parents=True)
+    spec = AgentSpec.compose("implementer", tools=("reader",), grant_emissions=False)
+    options = dict(
+        project_dir=str(project),
+        trust_project_settings=True,
+        trusted_hook_modules={module.__name__, "absent_package_4301.hooks"},
+        resolved_mcp_servers={},
+    )
+    trusted = module.__name__ + ":guard"
+    settings_path.write_text(json.dumps({"hooks": {"pre": {"reader": [trusted, entry]}}}))
+    with pytest.raises(ConfigurationError) as caught:
+        branch = await create_agent(spec, **options)
+        await branch.mdls.shutdown()
+    assert descriptor in str(caught.value) and "'reader'" in str(caught.value)
+    assert "unused-argv-marker" not in str(caught.value)
+    assert events == [] and spec.hook_handlers == {}
+
+    # Repair the same config and retry. Its real registration and invocation run exactly once.
+    settings_path.write_text(json.dumps({"hooks": {"pre": {"reader": trusted}}}))
+    branch = await create_agent(spec, **options)
+    try:
+        await branch.acts.invoke({"function": "reader", "arguments": {}})
+        assert events == ["registered", "guard", "tool"]
+    finally:
+        await branch.mdls.shutdown()
+
+
+@pytest.mark.parametrize(
+    "stage", ["create_module", "exec_module"], ids=["create-module", "exec-module"]
+)
+def test_a_loader_error_for_an_existing_hook_module_propagates(monkeypatch, stage):
+    from importlib.util import spec_from_loader
+
+    name = "configured_loader_fixture"
+    error = ModuleNotFoundError("loader initialization failed", name=name)
+
+    class Loader:
+        def find_spec(self, fullname, path, target=None):
+            return spec_from_loader(fullname, self) if fullname == name else None
+
+        def create_module(self, spec):
+            if stage == "create_module":
+                raise error
+            return None
+
+        def exec_module(self, module):
+            assert stage == "exec_module"
+            raise error
+
+    monkeypatch.setattr(sys, "meta_path", [Loader(), *sys.meta_path])
+    with pytest.raises(ModuleNotFoundError) as caught:
+        _import_hook(f"{name}:guard", trusted_hook_modules={name})
+    assert caught.value is error
+
+
+def test_unrelated_missing_name_from_hook_finder_propagates(monkeypatch):
+    name = "configured_hook_finder_fixture"
+    error = ModuleNotFoundError("finder dependency missing", name="absent_finder_dependency")
+
+    class Finder:
+        def find_spec(self, fullname, path, target=None):
+            if fullname == name:
+                raise error
+            return None
+
+    monkeypatch.setattr(sys, "meta_path", [Finder(), *sys.meta_path])
+    with pytest.raises(ModuleNotFoundError) as caught:
+        _import_hook(f"{name}:guard", trusted_hook_modules={name})
+    assert caught.value is error

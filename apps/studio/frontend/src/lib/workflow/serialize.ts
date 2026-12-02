@@ -1,8 +1,15 @@
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import type { WorkflowSpec, WorkflowNode, WorkflowEdge, WorkflowNodeKind } from "@/lib/api";
+import type {
+  WorkflowSpec,
+  WorkflowNode,
+  WorkflowEdge,
+  WorkflowNodeKind,
+  WorkflowInput,
+  WorkflowOutput,
+} from "@/lib/api";
 
-const NODE_KINDS: readonly WorkflowNodeKind[] = ["input", "chat", "parse", "fanout", "engine"];
+const V1_NODE_KINDS: readonly WorkflowNodeKind[] = ["input", "chat", "parse", "fanout", "engine"];
 
 export interface ParseResult {
   spec: WorkflowSpec | null;
@@ -63,6 +70,7 @@ export function coerceSpec(data: unknown): ParseResult {
     if (!known.has(key)) errors.push(`unknown top-level key "${key}"`);
   }
 
+  const nodeKinds = doc.version === 2 ? [...V1_NODE_KINDS, "agent", "gate"] : V1_NODE_KINDS;
   const nodesRaw = Array.isArray(doc.nodes) ? doc.nodes : null;
   if (!nodesRaw) errors.push('"nodes" must be a list');
 
@@ -80,8 +88,8 @@ export function coerceSpec(data: unknown): ParseResult {
     seenNodeIds.add(id);
 
     const kind = typeof n.kind === "string" ? n.kind : "";
-    if (!NODE_KINDS.includes(kind as WorkflowNodeKind)) {
-      errors.push(`node "${id || i}": kind must be one of ${NODE_KINDS.join(", ")}`);
+    if (!nodeKinds.includes(kind as WorkflowNodeKind)) {
+      errors.push(`node "${id || i}": kind must be one of ${nodeKinds.join(", ")}`);
     }
     const pos = asRecord(n.pos);
     const x = typeof pos?.x === "number" ? pos.x : 0;
@@ -90,7 +98,7 @@ export function coerceSpec(data: unknown): ParseResult {
 
     nodes.push({
       id: id || `n${i + 1}`,
-      kind: (NODE_KINDS.includes(kind as WorkflowNodeKind) ? kind : "chat") as WorkflowNodeKind,
+      kind: (nodeKinds.includes(kind as WorkflowNodeKind) ? kind : "chat") as WorkflowNodeKind,
       label: typeof n.label === "string" ? n.label : id || `n${i + 1}`,
       pos: { x, y },
       ...(config ? { config } : {}),
@@ -120,6 +128,25 @@ export function coerceSpec(data: unknown): ParseResult {
       ...(typeof e.condition === "string" && e.condition.trim() ? { condition: e.condition } : {}),
     });
   }
+
+  if (doc.version === 2) {
+    const inputs = asRecord(doc.inputs === undefined ? {} : doc.inputs);
+    const outputs = asRecord(doc.outputs === undefined ? {} : doc.outputs);
+    if (!inputs || !outputs) errors.push('Version 2 "inputs" and "outputs" must be mappings');
+    if (errors.length > 0) return { spec: null, errors };
+    // Keep the full authored declarations. The backend validates fields and bounds on save.
+    return {
+      spec: {
+        version: 2,
+        nodes,
+        edges,
+        inputs: inputs as Record<string, WorkflowInput>,
+        outputs: outputs as Record<string, WorkflowOutput>,
+      },
+      errors: [],
+    };
+  }
+  if (doc.version !== undefined && doc.version !== 1) errors.push("Unsupported workflow version");
 
   const strList = (v: unknown): string[] =>
     Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];

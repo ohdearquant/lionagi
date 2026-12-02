@@ -35,15 +35,14 @@ experience, use `li studio --dev`.
 | `/fleet`     | Live orchestration and agent monitor, with run detail      |
 | `/attention` | Work needing operator attention                            |
 | `/mission`   | Attention, active work, recent history, pulse, and spend   |
-| `/library`   | Agents, playbooks, skills, plugins, teams, and MCP servers |
+| `/library`   | Browse reusable definitions and check or launch workflows  |
 | `/schedules` | Calendar, schedule editing, and execution history          |
 | `/system`    | Health, maintenance, definitions, engines, and engine runs |
 
-Legacy deep links such as `/designer` (redirects to the Library with
-`tab=workflow`, whose Workflow tab and items are hidden), `/runs/:id`,
-`/playbooks/:name`, `/teams`, and `/admin/maintenance` remain routed to their
-current space. For the hidden kinds, see the
-[Library availability note](../../../docs/reference/studio-surfaces.md#currently-unavailable-library-kinds).
+The legacy `/designer` link opens the Workflow tab in the
+[Library](../../../docs/reference/studio-surfaces.md#library).
+Links to `/runs/:id`, `/playbooks/:name`, `/teams`, and `/admin/maintenance`
+also redirect to their current space.
 
 ## Recorded usage
 
@@ -141,7 +140,10 @@ geometry choices. Seven fan-out siblings occupy one column (566 × 747 including
 margins); eight wrap into three columns (1042 × 327). Their work is only 22 and
 25 respectively, so both still use Dagre. Lowering the wrap threshold would
 not avoid normalization work already paid before wrapping. The 111-node fan-in
-instead bypasses Dagre before wrapping its wide rank.
+instead bypasses Dagre before wrapping its wide rank. The `--fixtures` run reports
+the seven- and eight-sibling fan-outs, chains of five and six cards, and chains
+of twelve and thirteen cards. Each timing covers the complete layout; the same record
+reports Dagre calls, dummies and final dimensions.
 
 The 1500 px fold row admits six 210 px cards at the deep-rank minimum 48 px gap:
 `6 × 210 + 5 × 48 = 1500`. With 56 px horizontal margins its width is 1556 px;

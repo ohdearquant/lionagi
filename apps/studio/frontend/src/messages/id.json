@@ -79,6 +79,34 @@
     "empty": "Tidak ada sesi yang sedang berjalan atau mengantre."
   },
   "library": {
+    "engineCatalog": {
+      "newPreset": "Preset mesin baru",
+      "editPreset": "Edit preset mesin",
+      "preset": "Preset",
+      "blueprint": "Cetak biru",
+      "name": "Nama preset",
+      "options": "Opsi yang didukung",
+      "version": "Versi cetak biru",
+      "topology": "Topologi protokol",
+      "stages": "Tahap dan transisi",
+      "noPresets": "Belum ada preset mesin tersimpan.",
+      "incomplete": "Beberapa preset tidak ditampilkan karena ID mereka melebihi batas paginasi.",
+      "available": "Siap diluncurkan",
+      "unavailable": "Tidak tersedia",
+      "default": "Bawaan mesin",
+      "saveError": "Preset gagal disimpan.",
+      "replaceOptions": "Ganti semua opsi tersimpan dengan nilai yang ditampilkan.",
+      "replaceOptionsRequired": "Mengubah opsi akan mengganti semua opsi tersimpan. Centang kotak penggantian untuk mengonfirmasi.",
+      "launch": "Luncurkan",
+      "retry": "Coba lagi",
+      "waitingSession": "Diluncurkan. Menunggu sesi mesin…",
+      "noSession": "Pemanggilan selesai tanpa merekam sesi mesin.",
+      "openSession": "Buka sesi mesin",
+      "launchError": "Mesin gagal diluncurkan.",
+      "resolveError": "Pemanggilan mesin gagal dibaca.",
+      "recent": "Eksekusi terbaru",
+      "noRecent": "Belum ada eksekusi tercatat untuk preset ini."
+    },
     "title": "Pustaka",
     "subtitle": "Agen, alur kerja, skill, dan plugin",
     "filterAll": "Semua",
@@ -684,9 +712,11 @@
       "title": "Pusat Kendali",
       "subtitle": "Status sistem live — perhatian, eksekusi aktif, riwayat terbaru",
       "ariaLabel": "pusat kendali",
-      "summary": "{running, plural, other {# berjalan}} · {attention, plural, other {# perlu perhatian}}"
+      "summary": "{running, plural, other {# berjalan}} · {attention, plural, other {# perlu perhatian}}",
+      "summaryRunningOnly": "{running, plural, other {# berjalan}}"
     },
     "attention": {
+      "incomplete": "Data untuk item yang perlu diperhatikan belum lengkap.",
       "title": "Perlu perhatian",
       "viewAll": "Lihat semua →",
       "open": "Buka →",
@@ -695,7 +725,8 @@
         "failed": "kegagalan infra",
         "stale": "usang · tidak ada aktivitas",
         "stuck": "macet · tidak ada kemajuan",
-        "gated": "menunggu persetujuan"
+        "gated": "menunggu persetujuan",
+        "unavailable": "Tidak tersedia"
       },
       "more": "+{count, plural, other {# lagi}} — lihat semua →",
       "digestLatest": "terbaru: {name} · {age} lalu",
@@ -881,6 +912,12 @@
     "tabAria": "tab {label} {position} dari {total}"
   },
   "workflow": {
+    "pinnedRevision": "Alur kerja {name} · revisi {version}",
+    "unpinnedRevision": "Alur kerja {name} · revisi tidak ditetapkan",
+    "recordedProfiles": "Profil alur kerja yang tercatat",
+    "profileSourcePath": "Jalur sumber profil",
+    "profileContentHash": "Hash konten",
+    "profileToolSettings": "Pengaturan alat",
     "editorTitle": "Editor alur kerja",
     "save": "Simpan",
     "saving": "Menyimpan…",
@@ -896,6 +933,11 @@
     "inspectorEmpty": "Pilih node untuk diperiksa",
     "deleteNode": "Hapus node",
     "paletteLabel": "Palet node",
+    "runInputs": "Masukan eksekusi (JSON)",
+    "runBaseDir": "Direktori dasar",
+    "inputsObject": "Masukkan input sebagai objek JSON.",
+    "sensitiveInput": "Masukan sensitif memerlukan pengurai referensi.",
+    "saveBeforeRun": "Simpan perubahan sebelum menjalankan.",
     "createTitle": "Alur kerja baru",
     "createName": "Nama",
     "createDescription": "Deskripsi",
@@ -918,6 +960,7 @@
     "edgeConditionInputUnsupported": "Kondisi tidak didukung pada edge yang keluar dari node input — arahkan melalui node perantara.",
     "noOutgoingEdges": "Tidak ada edge keluar",
     "kinds": {
+      "agent": "Agen",
       "input": "Input",
       "engine": "Mesin"
     },

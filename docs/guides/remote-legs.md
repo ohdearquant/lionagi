@@ -36,8 +36,18 @@ On the machine that runs the legs, under the account they run as:
     The address goes in `--host`. `li studio` binds `127.0.0.1` unless `--host` names another
     address, whatever `LIONAGI_STUDIO_HOST` holds.
 
-`LIONAGI_STUDIO_LEG_HOST_MAX_LAUNCHES` sets how many legs run at once (default 2). A launch
-beyond it is answered 429.
+| Environment variable | Leg-host admission |
+| --- | --- |
+| `LIONAGI_STUDIO_LEG_HOST_MAX_LAUNCHES` | Maximum concurrent legs (default 2). A launch beyond it receives HTTP 429. |
+| `LIONAGI_STUDIO_LEG_HOST_HOLD_LOCK` | Optional absolute path to a regular advisory lock file coordinated with a benchmark runner. An empty or relative value, or a host without POSIX advisory locking, refuses startup. Leave it unset to disable the check. |
+
+When a hold lock is configured, admission tries a nonblocking shared lock before taking a
+launch slot. If an exclusive holder is present, a launch receives HTTP 503 with the path.
+A missing file is logged and admission continues. Other file or lock errors receive HTTP 503 with the
+path and errno. Studio opens the file read-only and releases the probe immediately, so it never
+creates the lock file or holds it for the life of a leg. The authenticated launch capabilities
+response includes the boolean `hold_lock`, which reports whether a leg host has configured the
+check.
 
 ## Calling it
 
@@ -74,10 +84,18 @@ Each of these is refused before an invocation is recorded or a process starts.
 - it would listen on an address that is neither loopback nor a tailnet address
   (100.64.0.0/10, fd7a:115c:a1e0::/48);
 - `~/.lionagi/.mcp.json` or `~/.claude.json` names an MCP server;
+- the Codex `config.toml` under the leg's default home (`$HOME/.codex`) or a
+  registered `[codex.<name>]` home names an MCP server, including a disabled one.
+  An unreadable config or account registry also prevents startup. A missing config
+  declares no servers. The daemon's own `CODEX_HOME` is outside the leg environment.
 - `leg_repos.yaml` configures no repository;
 - the child sandbox is disabled in `~/.lionagi/settings.yaml`, or its settings do not resolve.
 
 At start-up it also removes worktrees left behind by an earlier run.
+
+For a Codex request with an explicitly empty MCP grant, the final command must
+ignore the user configuration or explicitly disable each configured server.
+If neither can be confirmed, the request fails before the provider process starts.
 
 **On a launch** (answered 422):
 

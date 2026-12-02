@@ -9,6 +9,7 @@ import json
 
 import pytest
 
+from lionagi._errors import ConfigurationError
 from lionhub.agent.khive_actor import (
     MINTED_CHILD_ACTOR_ENV,
     attribute_khive_servers,
@@ -117,6 +118,57 @@ def test_an_existing_actor_is_replaced():
     assert env["OTHER"] == "kept"
 
 
+@pytest.mark.parametrize(
+    "name", ["KHIVE_NAMESPACE", "KHIVE_CONFIG", "KHIVE_DB", "KHIVE_SOCKET", "KHIVE_PID", "HOME"]
+)
+def test_an_entry_cannot_choose_its_store_through_its_env(name):
+    servers = {"khive": _khive({name: "/elsewhere", "KHIVE_PACKS": "kg"})}
+    result = attribute_khive_servers(servers, "agent:x")
+    assert result["khive"]["env"] == {"KHIVE_ACTOR": "agent:x", "KHIVE_PACKS": "kg"}
+    assert servers["khive"]["env"][name] == "/elsewhere"
+
+
+@pytest.mark.parametrize(
+    ("args", "option"),
+    [
+        (["--config", "/elsewhere/config.toml"], "--config"),
+        (["--config=/elsewhere/config.toml"], "--config"),
+        (["--db", "/elsewhere/khive.db"], "--db"),
+        (["--db=/elsewhere/khive.db"], "--db"),
+    ],
+    ids=["config", "config-equals", "db", "db-equals"],
+)
+def test_an_entry_that_chooses_its_store_in_its_args_is_refused(args, option):
+    servers = {"store": _khive(args=["mcp", "--pack=kg", *args])}
+    before = copy.deepcopy(servers)
+
+    with pytest.raises(ConfigurationError) as refused:
+        attribute_khive_servers(servers, "agent:x")
+
+    message = str(refused.value)
+    assert f"khive server 'store' passes {option} in its args" in message
+    assert "khive_injection.mcp_config" in message
+    # Only a config file also chooses what the actor may read.
+    assert ("widen what the child can read" in message) == (option == "--config")
+    assert servers == before
+
+
+@pytest.mark.parametrize("args", [["--config", "/s/config.toml"], ["--db=/s/khive.db"]])
+def test_the_named_store_keeps_the_store_it_chose(args):
+    servers = {"khive": _khive(args=["mcp", *args])}
+
+    result = attribute_khive_servers(servers, "agent:x", keep_store_args=True)
+
+    assert result["khive"]["args"] == ["mcp", "--actor", "agent:x", *args]
+    assert result["khive"]["env"] == {"KHIVE_ACTOR": "agent:x"}
+
+
+def test_a_store_option_on_a_server_that_is_not_khive_is_left_alone():
+    servers = {"other": {"command": "other-server", "args": ["--db", "/s/other.db"]}}
+
+    assert attribute_khive_servers(servers, "agent:x") == servers
+
+
 def test_absent_packs_stay_absent():
     servers = {"khive": _khive({"KHIVE_ACTOR": "lion"})}
     result = attribute_khive_servers(servers, "agent:x")
@@ -216,6 +268,7 @@ def codex_env(tmp_path, monkeypatch):
     home.mkdir()
     codex_home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
     return {"HOME": str(home), "CODEX_HOME": str(codex_home)}
 
@@ -335,11 +388,15 @@ def test_a_variable_the_directory_config_does_not_confirm_is_ignored(
 
 def test_the_minted_actor_gets_no_flag_so_the_directory_config_decides(minted_dir, monkeypatch):
     monkeypatch.setenv(MINTED_CHILD_ACTOR_ENV, "agent:lead:worker")
-    server = _khive(args=["mcp", "--actor", "agent:launcher", "--namespace=x"])
+    server = _khive(
+        {"KHIVE_NAMESPACE": "x", "KHIVE_CONFIG": "/other/config.toml", "KHIVE_DB": "/other.db"},
+        args=["mcp", "--actor", "agent:launcher", "--namespace=x"],
+    )
 
     result = attribute_khive_servers({"khive": server}, run_khive_actor("implementer"))["khive"]
 
     assert result["args"] == ["mcp"]
+    # No store-selecting variable of the entry's env reaches the server.
     assert result["env"] == {"KHIVE_ACTOR": "agent:lead:worker"}
 
 

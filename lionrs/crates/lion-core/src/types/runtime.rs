@@ -170,6 +170,14 @@ pub enum MsgState {
     Dropped,
 }
 
+wire_enum! {
+    MsgState, ParseMsgStateError, "message state", "Get the name of this state.", [trim];
+    Sent => "sent",
+    Queued => "queued",
+    Delivered => "delivered",
+    Dropped => "dropped",
+}
+
 impl MsgState {
     /// All message states.
     pub const SENT: Self = MsgState::Sent;
@@ -179,17 +187,6 @@ impl MsgState {
     pub const DELIVERED: Self = MsgState::Delivered;
     /// Dropped message state.
     pub const DROPPED: Self = MsgState::Dropped;
-
-    /// Get the name of this state.
-    #[inline]
-    pub const fn name(self) -> &'static str {
-        match self {
-            MsgState::Sent => "sent",
-            MsgState::Queued => "queued",
-            MsgState::Delivered => "delivered",
-            MsgState::Dropped => "dropped",
-        }
-    }
 
     /// Check if the message is still in transit
     #[inline]
@@ -213,57 +210,6 @@ impl MsgState {
     #[inline]
     pub const fn is_terminal(&self) -> bool {
         matches!(self, MsgState::Delivered | MsgState::Dropped)
-    }
-}
-
-impl std::fmt::Display for MsgState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-/// Error parsing a MsgState from string.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseMsgStateError {
-    input: String,
-}
-
-impl std::fmt::Display for ParseMsgStateError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "invalid message state: '{}'", self.input)
-    }
-}
-
-impl std::error::Error for ParseMsgStateError {}
-
-impl std::str::FromStr for MsgState {
-    type Err = ParseMsgStateError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim().to_lowercase().as_str() {
-            "sent" => Ok(MsgState::Sent),
-            "queued" => Ok(MsgState::Queued),
-            "delivered" => Ok(MsgState::Delivered),
-            "dropped" => Ok(MsgState::Dropped),
-            _ => Err(ParseMsgStateError {
-                input: s.to_string(),
-            }),
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl serde::Serialize for MsgState {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.name())
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for MsgState {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        s.parse().map_err(serde::de::Error::custom)
     }
 }
 

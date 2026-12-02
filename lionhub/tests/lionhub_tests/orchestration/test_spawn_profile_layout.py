@@ -44,6 +44,7 @@ def isolated_home(monkeypatch, tmp_path: Path) -> Path:
     """Point HOME at a scratch dir, and cd into it so _find_lionagi_dirs
     doesn't walk up into a real .lionagi/."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.chdir(tmp_path)
     return tmp_path
 

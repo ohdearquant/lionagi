@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 
 -- Must match SCHEMA_VERSION in db.py, which re-stamps this row on every open
 -- so a migrated database reports the shape it now has.
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '7');
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '10');
 INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('created_at', strftime('%s', 'now'));
 
 -- ── Message types (int enum for lion_class) ───────────────────────────────
@@ -168,6 +168,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   -- ran standalone. Orthogonal to invocation_kind, which describes the
   -- CLI primitive (agent / play / flow / fanout / show-play).
   invocation_id   TEXT    REFERENCES invocations(id),
+  engine_preset_id TEXT,  -- resolved at launch, independent of preset renames
   -- ── Provenance disclosure (ADR-0022) ────────────────────────────────
   -- Resolved values — what the runtime actually used after defaults,
   -- overrides, and fallbacks. ``model`` is the canonical spec ("claude/
@@ -222,6 +223,8 @@ CREATE INDEX IF NOT EXISTS idx_sessions_status_updated
 -- activity) skip the full table scan.
 CREATE INDEX IF NOT EXISTS idx_sessions_status_last_msg
   ON sessions(status, last_message_at) WHERE status = 'running';
+CREATE INDEX IF NOT EXISTS idx_sessions_engine_preset_recent
+  ON sessions(engine_preset_id, created_at DESC, id DESC) WHERE engine_preset_id IS NOT NULL;
 -- The grouped runs view fetches all sessions for an invocation.
 CREATE INDEX IF NOT EXISTS idx_sessions_invocation
   ON sessions(invocation_id) WHERE invocation_id IS NOT NULL;
@@ -911,16 +914,17 @@ CREATE INDEX IF NOT EXISTS idx_engine_runs_parent_session
 -- a specific pipeline on demand without repeating its configuration.
 
 CREATE TABLE IF NOT EXISTS engine_defs (
-  id          TEXT    PRIMARY KEY,
+  id          TEXT    NOT NULL PRIMARY KEY,
   name        TEXT    NOT NULL UNIQUE,
-  kind        TEXT    NOT NULL,    -- one of the five engine kinds
+  kind        TEXT    NOT NULL,    -- engine registry key
   model       TEXT,               -- optional model override
   max_depth   INTEGER,            -- max pipeline depth [1, 100]
   max_agents  INTEGER,            -- max concurrent agents [1, 100]
   options     JSON,               -- {test_cmd?, export_dir?} only
   description TEXT,
   created_at  REAL    NOT NULL,
-  updated_at  REAL    NOT NULL
+  updated_at  REAL    NOT NULL,
+  CONSTRAINT ck_engine_defs_text_identity CHECK (typeof(id) = 'text' AND typeof(kind) = 'text')
 );
 
 CREATE INDEX IF NOT EXISTS idx_engine_defs_name
@@ -931,23 +935,26 @@ CREATE INDEX IF NOT EXISTS idx_engine_defs_updated
   ON engine_defs(updated_at DESC);
 
 -- ── Workflow definitions ──────────────────────────────────────────────────────
--- Named, persisted workflow graphs authored in the Studio Designer.  The
--- spec_json holds the canvas graph (nodes, edges, inputs, outputs) that the
--- frontend renders and serializes to YAML.
-
+-- Each graph is stored as its canonical JSON text (ADR-0073 A1).
 CREATE TABLE IF NOT EXISTS workflow_defs (
-  id          TEXT    PRIMARY KEY,
-  name        TEXT    NOT NULL UNIQUE,
-  description TEXT,
-  spec_json   JSON,
-  created_at  REAL    NOT NULL,
-  updated_at  REAL    NOT NULL
+  id TEXT PRIMARY KEY, namespace TEXT NOT NULL DEFAULT '', name TEXT NOT NULL,
+  description TEXT, head_revision_id TEXT NOT NULL, created_at REAL NOT NULL,
+  updated_at REAL NOT NULL, deleted_at REAL
 );
 
-CREATE INDEX IF NOT EXISTS idx_workflow_defs_name
-  ON workflow_defs(name);
-CREATE INDEX IF NOT EXISTS idx_workflow_defs_updated
-  ON workflow_defs(updated_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_defs_live_name
+  ON workflow_defs(namespace, name) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_workflow_defs_updated ON workflow_defs(updated_at);
+
+CREATE TABLE IF NOT EXISTS workflow_revisions (
+  id TEXT PRIMARY KEY, workflow_def_id TEXT NOT NULL REFERENCES workflow_defs(id),
+  revision INTEGER NOT NULL, spec_json TEXT NOT NULL, content_hash TEXT NOT NULL,
+  source_kind TEXT, source_session_id TEXT, source_playbook_name TEXT,
+  source_plan_hash TEXT, message TEXT, created_at REAL NOT NULL,
+  UNIQUE(workflow_def_id, revision)
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_revisions_hash
+  ON workflow_revisions(workflow_def_id, content_hash, revision);
 
 -- ── Session controls (ADR-0069 D1–D3: live-control transport) ───────────
 -- One row per operator control verb queued against a live session, polled by
@@ -1010,6 +1017,10 @@ CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_schedule_run
 -- Pruning a session clears session_id on its dispatches the same way.
 CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_session
   ON dispatch_outbox(session_id) WHERE session_id IS NOT NULL;
+-- The dispatch list reads the newest rows first; this index hands a bounded list
+-- its rows in that order, so the list does not sort the whole outbox.
+CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_created
+  ON dispatch_outbox(created_at DESC, id);
 
 -- ── Approvals (studio operator permission ledger) ──────────────────────────
 -- Server-side confirm-flow: a mutating action is proposed, a human grants or

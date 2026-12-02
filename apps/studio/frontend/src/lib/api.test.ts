@@ -416,6 +416,19 @@ describe("fetchJson unsafe-request content type", () => {
 
     expect(new Headers(captured[0]?.headers).has("content-type")).toBe(false);
   });
+
+  it("reads the pinned revision through the workflow definition endpoint", async () => {
+    const captured = captureFetch();
+    const { getWorkflowRevision } = await import("./api");
+
+    await getWorkflowRevision("a b", 2);
+
+    const [[url]] = vi.mocked(fetch).mock.calls;
+    const request = new URL(String(url), "http://localhost");
+    expect(request.pathname).toBe("/api/workflow-defs/a%20b");
+    expect(request.search).toBe("?revision=2");
+    expect(captured[0]?.method ?? "GET").toBe("GET");
+  });
 });
 
 describe("generic SSE retry policy", () => {
@@ -767,6 +780,29 @@ describe("engine defs API", () => {
       __STUDIO_API_BASE__: undefined,
       location: { ...window.location, port: "8765", hostname: "localhost", protocol: "http:" },
     });
+  });
+
+  it("reads each preset once across cursor pages and preserves an incomplete end", async () => {
+    const pages = [
+      { items: [{ id: "a" }, { id: "b" }], next_cursor: "seek+/=" },
+      {
+        items: [{ id: "b" }, { id: "c" }],
+        next_cursor: null,
+        stop_reason: "id_exceeds_cursor_bound",
+      },
+    ];
+    const fetch = vi.fn(() => Promise.resolve(Response.json(pages.shift())));
+    vi.stubGlobal("fetch", fetch);
+    const { listEnginePresets } = await import("./api");
+    expect(await listEnginePresets()).toEqual({
+      items: [{ id: "a" }, { id: "b" }, { id: "c" }],
+      stopReason: "id_exceeds_cursor_bound",
+    });
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("cursor=seek%2B%2F%3D"),
+      expect.anything(),
+    );
   });
 
   it("listEngineDefs — GET /api/engine-defs/ with no params", async () => {
@@ -1808,4 +1844,32 @@ describe("a page paired by `li studio`", () => {
       expect(api.resolveAuthToken()).toBe("launch-bearer");
     },
   );
+});
+
+it("lists later workflow pages and preserves the structured compiler reason", async () => {
+  const { listWorkflowDefs, checkWorkflowRun } = await import("./api");
+  const result = (body: unknown, status: number = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(result(Array.from({ length: 200 }, (_, i) => ({ id: String(i) }))))
+    .mockResolvedValueOnce(result([{ id: "later-page" }]))
+    .mockResolvedValueOnce(
+      result({ detail: { error: "missing workflow input topic", node_id: "chat" } }, 422),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    expect((await listWorkflowDefs()).at(-1)?.id).toBe("later-page");
+    expect(fetcher.mock.calls[1][0]).toContain("offset=200");
+    await expect(
+      checkWorkflowRun(
+        "saved/id",
+        { inputs: {}, expected_spec: null },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow("missing workflow input topic");
+    expect(fetcher.mock.calls[2][0]).toContain("/saved%2Fid/check-run");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -1758,6 +1758,35 @@ posteriors — pinning a namespace is required, not optional, wherever writes mu
 Currently only the write verb honors namespace (read verbs reject unknown params); this is
 forward-wired for when reads grow namespace scoping too.
 
+An agent profile names the khive store the provider uses with
+`khive_injection: {mcp_config: <path>}`. The path is absolute (a leading `~` expands) and names
+an MCP config file in the `{"mcpServers": {...}}` form that holds exactly one khive server, a
+server whose command is `kkernel`; recall, compose, auto_feedback and writeback all call that
+server in place of the default `kkernel mcp`. `agent/factory.py::_register_providers` reads the
+file when the agent is built, before the fail-open around policy construction, through
+`tools/khive_injection.py::_named_store_server`. A path that is not absolute, a file that cannot
+be read or parsed, a file naming no khive server or more than one, and a command not found on
+this machine each raise a `ValueError` naming the profile, so the agent does not start and its
+recall never falls back to the default store. So does a server whose env sets `KHIVE_NAMESPACE`,
+`KHIVE_CONFIG`, `KHIVE_DB`, `KHIVE_SOCKET`, `KHIVE_PID` or `HOME`: attribution removes those
+names from the `env` of every server whose command is `kkernel` that an agent is handed (the
+socket and its pid hand the server to a khive process that is already running and serves its
+own store, and `HOME` holds the default database and config), so the file names a database or
+config file in the server's args. The removal covers the server entry's own `env` only: a
+server starts with the environment of the process that launches it, with the entry's `env` on
+top, so a value set in that environment still reaches it. A namespace cannot be chosen in the
+args either: attribution removes a namespace option from them. This is the one store a child's
+khive server may choose. `_named_store_server` returns the server as a `_NamedStoreServer`, and
+`KhiveInjectionProvider` keeps `--config` and `--db` only on a server of that type. On every
+other server whose command is `kkernel` that a child is handed, one passed straight to
+`KhiveInjectionProvider` with an `actor` included, attribution
+(`agent/khive_actor.py::attribute_khive_servers`) refuses `--config` and `--db` in the args with
+a `ConfigurationError` naming the server and the option, since each would choose another store
+and `--config` would also choose the namespaces the actor reads. A setting that names no store
+keeps the fail-open: a policy that fails to construct is logged and the agent runs without
+injection.
+Once the agent runs, a named store's transport failures degrade a turn like the default's do.
+
 ### `sandbox.py`
 
 Git worktree lifecycle (`_cleanup_worktree_sync`, `_merge_sync`, `sandbox_merge`) is

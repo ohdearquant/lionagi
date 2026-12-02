@@ -775,11 +775,45 @@ an absolute path even when `manifest_dir` is itself relative.
   `session.flow` with `CancelledError` (a `BaseException`, bypasses `except
   Exception`); the run must be recorded cancelled, not the optimistic
   "completed" default, before re-propagating.
+- **Library workflow launch** — All and Workflows list the running instance's
+  stored workflow definitions. The selected definition opens in the existing
+  graph editor. Save edits before running. Supply named inputs as a JSON object
+  and an operator base directory when a node declares a working directory.
+  Studio posts those arguments to `/api/workflow-defs/{id}/check-run`. The check
+  uses the normal workflow and engine catalog reads and compiles the saved
+  definition with the typed inputs it declares. It starts no session or
+  workflow operation, writes no run records, and leaves a missing default
+  SQLite store absent. A successful check enables Run. The run endpoint
+  compiles again and refuses a changed saved graph. The returned session ID
+  opens the authored graph in Fleet.
 - **`run_workflow_def` error contract** — Raises `WorkflowNotFoundError`
   (404) or `WorkflowCompileError` (422, carries node_id/edge_id) on compile
   failure, never a bare 500. `base_dir` is a run-level containment root for
   node `config.cwd`, never a spec field. `_session` is a private testability
   seam; real callers never pass it.
+
+### Typed fixed-workflow bindings
+
+Set `spec_json.version` to `2` to opt in. Version 1 continues to pass run inputs as shared context. A version 2 run binds declared inputs before creating its session. The Studio API accepts the same run request shape for both versions.
+
+```json
+{
+  "version": 2,
+  "inputs": {"topic": {"type": "string", "required": true, "max_length": 8000}},
+  "outputs": {"report": {"from_node": "review", "type": "string", "required": true}},
+  "nodes": [
+    {"id": "review", "kind": "chat", "pos": {"x": 0, "y": 0},
+     "config": {"prompt": "Review {topic}."}}
+  ],
+  "edges": []
+}
+```
+
+- Inputs and outputs accept `string`, `integer`, `number`, `boolean`, `object` and `array`. Booleans, numbers and strings retain their JSON types. A `default` fills an omitted optional input and must satisfy its type and bounds when the definition is saved. A required input cannot declare a default. A supplied JSON null fails type validation for both required and optional inputs. Numeric fields accept inclusive `minimum` and `maximum`. Strings accept `max_length`, counted in characters. Objects and arrays accept `max_items`, counted in properties or elements. The maximum per value is 4,096 JSON values, 32 levels and 262,144 rendered characters. A declaration's `max_depth` can lower its depth limit. Only finite numbers are accepted.
+- A chat's `config.prompt` or an engine's `config.input` can contain identifiers in braces. Each placeholder must name a required input or an optional input with a default. Replacement happens once. Objects and arrays use the canonical revision encoding, including sorted object keys and integral-valued numbers written as integers. The resulting prompt can contain up to 262,144 characters. Other braces stay literal.
+- An engine must declare exactly one of `config.input` and `config.input_from`. A save checks that `input_from` names an executable predecessor with an edge into the engine. The engine receives strings verbatim and other JSON values in the canonical revision encoding. A missing or null predecessor result fails the run and names both nodes. The empty string, zero and false remain values.
+- Supply runtime values in the run request's `inputs` object. Undeclared fields, missing required or referenced fields, and type or size errors cause a 422 before a session opens. The error names the binding and its authored node. A workflow-level field with no referring node has `node_id: null`. Saving a declaration marked `sensitive: true` fails until a reference resolver is available. The persisted early graph records the templates and declared binding names. Runtime inputs never modify the saved definition.
+- A completed version 2 run includes `outputs`, keyed by the declared output names. Each `from_node` selects an entire node result. Type checking never extracts or coerces fields. A missing or null source result counts as absent. An absent optional output returns its declared name with a JSON `null` value. A missing required result or a mismatched type leaves the run failed with a structured error naming the output and authored node.
 
 ## apps/studio/backend/src/lionagi_studio/services/workflow_compile.py
 
@@ -1121,11 +1155,9 @@ in that zone), and the next plan reports `UNCHANGED`.
 
 ## apps/studio/backend/src/lionagi_studio/services/attention.py
 
-Durable discharge lifecycle for Studio's needs-attention queue. The queue
-itself stays client-derived (`boardReducer.buildAttentionItems`); this
-module only persists what an operator decided about one derived item —
-acknowledged / resolved / expected / snoozed — keyed by the item id the
-reducer already builds (`run:<id>` | `inv:<id>` | `sched:<id>`). It never
+Durable discharge lifecycle for Studio's needs-attention queue. This module
+persists the operator's decision to acknowledge, resolve, expect or snooze an
+item. It uses the same stable item identifier as the read projection. It never
 writes to a run, invocation, or schedule's own status, which stays the
 honest record of what actually happened. Every write also appends to an
 append-only history ledger so a discharged item can explain who discharged
@@ -1143,6 +1175,31 @@ resurrection, not to arbitrate between concurrent edits to a row that's
 still there to retry against. Guarding active-row updates too would break
 the idempotent-retry promise — an operator's own retried PUT looks, from the
 server's point of view, exactly like a stale revision against an active row.
+
+## Attention projection
+
+`GET /api/attention/` serves the ordered active and discharged items to both
+Mission Control and the Attention page. The browser requests `include_board=true`
+to use the same sample for its running and recent-work sections. The daemon
+samples sources independently and reports `fresh`, `stale`, or `never_loaded`
+per source with its sampling time. A failed runs or invocation read fails the
+whole request. Optional read failures keep the last sample in this process,
+and an optional source that is stale or has never loaded leaves the attention
+count unknown and the system not empty.
+A stale disposition ends at its recorded deadline according to the response
+clock. Schedules, gated plays and dispositions identify when the sample was
+truncated.
+
+A gated-play source row marked `live_state="unavailable"` keeps its ID and
+gate priority, but projects `reason="unavailable"` and `status=null`. It counts
+when it has no disposition and discharges only on a prior acknowledgement.
+Studio links the play name to Fleet and shows no action controls on that row.
+
+If an older daemon returns 404 for this route, the browser uses its existing
+queue projection and reads. A missing required source on a daemon that serves
+the route returns 424 and stays a board error. The fallback stays until support
+ends for daemons that lack the route. It recognizes the same explicit unreadable
+marker. A daemon already serving a projected gated item retains its reported meaning.
 
 ## apps/studio/backend/src/lionagi_studio/services/leo.py
 

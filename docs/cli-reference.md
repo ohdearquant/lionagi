@@ -46,8 +46,17 @@ worker.
 | `li stats runs` | Aggregate run reporting from StateDB |
 | `li mirror` | Mirror Claude Code transcripts into StateDB/Studio |
 | `li mcp` | Serve an MCP server that submits `li` runs as background jobs ([details](#li-mcp)) |
+| `li profile show NAME [--check-availability]` | Inspect the configured agent model and its resolved Antigravity CLI name. Add `--machine` for the profile record. |
 | `li doctor` | Check installation, dependencies, Studio reachability, and writable state |
 | `li doctor --probe-anthropic-account NAME` | Send one billed request on a named account blocked for low credit or its spend limit and clear its block only on a 2xx response; runs only from an interactive terminal |
+
+For a Gemini CLI profile, ordinary inspection reports `cli_model.name` and
+`cli_model.availability` (`not_checked`). Add `--check-availability` to run
+`agy models` using the workspace and login a run would use. The result is `available` when
+the model is listed, `unavailable` when the CLI returns a complete recognized list that
+omits it, and `unknown` when the CLI is missing, refuses the probe, times out, or produces
+an inconclusive response. Inspection sends no prompt. The model list and account credentials
+are absent from the result.
 
 `play`, `skill`, and `wait` are compatibility-friendly top-level conveniences handled
 before the normal argparse registry, so they may not appear in the command list printed
@@ -543,11 +552,13 @@ prompt: |
   Run a {mode} audit of {input}. Cite source evidence for every finding.
 ```
 
+A template fills each `{identifier}` once. Legacy playbooks warn about an undeclared or unbound placeholder and preserve its text. Add `strict_args: true` to refuse an undeclared or unbound placeholder before execution. Strict playbooks retain the existing `str`, `int`, `float`, and `bool` argument types and defaults. `{input}` names the positional argument. A supplied empty string, zero or false is a bound argument.
+
 A playbook carries two kinds of key, read by different code.
 
 **Runtime fields** configure the flow: `model`, `agent`, `effort`, `prompt`,
 `workers`, `max_ops`, deprecated `max_agents`, `with_synthesis`, `bare`,
-`dry_run`, `show_graph`, `save`, `team_mode`, `team_attach`, `reactive`, and
+`dry_run`, `show_graph`, `strict_args`, `save`, `team_mode`, `team_attach`, `reactive`, and
 `artifacts`. `_validate_spec_fields` in `cli/orchestrate/__init__.py` checks
 the type and bounds of whichever of these are present. It is a type check, not
 a field list: it does not enumerate a closed set and does not reject unknown
@@ -1302,10 +1313,10 @@ All frontmatter fields are optional; matching CLI flags override them at invocat
 | `effort` | Reasoning effort level (e.g. `high`, `xhigh`) |
 | `yolo` | Auto-approve tool calls. For Codex, `yolo: true` enables sandboxed file access. |
 | `fast_mode` | Route via the OpenAI priority tier (codex only) |
-| `mcp` | Set to `none` to launch the agent or worker with no MCP servers, as with `--no-mcp-config`. Any other value is refused. An explicit `--mcp-config` conflicts with this setting and is refused before that agent starts. A resumed branch retains profile-origin containment and refuses `--mcp-config`, whether or not a profile is named on resume; a resumed flow retains its orchestrator's recorded choice. The flow planner runs under the orchestrator's profile and its containment; each worker uses its own profile. |
+| `mcp` | Set to `none` to start without MCP servers. See [Profile MCP selection](#profile-mcp-selection). |
 | `contain_account_integrations` | Codex only. `true` turns the signed-in account's `apps` and `plugins` features off for this role (`--disable apps --disable plugins`); `false` leaves them as the account and config set them. A codex launch that is not contained fetches the plugin catalog into its codex home at startup (measured on codex-cli 0.162.1). When the key is omitted, a codex launch is contained unless the profile names `account_connectors`, and a launch with no profile, or a bare worker, is contained. Contained by default: `li agent` new runs and resumes, orchestration planners and workers, and branches cloned from the orchestrator (spawned nodes, fanout synthesis, retried nodes). Opt-in only, until #4267 changes their default: `AgentSpec` / `create_agent`, `OrchestrationEngine`, and a codex request built directly, which take `contain_account_integrations=True`. A branch cloned from the orchestrator does not carry its `account_connectors`; it is contained unless the orchestrator opted out with `false` and named no connectors, in which case the clone keeps that opt-out. A codex profile's resolved view in the agent roster reports the containment it gets, including when the key is omitted |
 | `account_connectors` | Codex only. List of the account's app connectors the role is for. Naming any leaves both features as the account and config set them, even when contained. Never written into run records or branch snapshots |
-| `contain_user_settings` | Claude only, for this role's workers in `li o flow` and `li o fanout`, and for every Claude agent such a worker spawns, whatever role it names: a codex one runs with `--ignore-user-config`, as every codex worker does, under its own role's sandbox and approval settings, and a spawn on any other CLI is refused. `true` has the CLI load no settings files for the worker (`--setting-sources ""`): your user, project and local settings do not apply to it, so **your own hooks, PreToolUse guards included, and your permission rules stop gating that worker**, and its plugins, subagent definitions and slash commands are gone too. The files stay on disk, where the worker's own Read and Bash tools can still open them. In their place the worker gets the built-in tools Read, Glob, Grep, Edit, Write, Bash, WebFetch and WebSearch and only the MCP servers the run hands it, none when the run resolves no set, runs those without asking (`--permission-mode dontAsk`, which also replaces `yolo`), and cannot start Agent or Task subagents. The role's tool fields can narrow that and never widen it: its `tools` replace the list of eight and must all lie within it, and `tools: none` leaves the worker no built-in tool, only the servers' tools; its `allowed_tools` may name only those tools or the tools of the servers the run hands the worker (`mcp__<name>` or `mcp__<name>__...`), each entry as one rule, which is a tool name with no whitespace, comma or parenthesis, optionally followed by one parenthesised argument pattern that closes at the end of the entry (`Bash(git status:*)` is judged by `Bash`); its `disallowed_tools` are denied beside Agent and Task. Anything else is refused when the worker is built, naming the tool or entry, the role and the contained set, and the worker is granted only the tools it has. An agent such a worker spawns with no role named takes none of the orchestrator profile's tool fields (see below), so it gets the eight tools and the run's servers. The flag is read from the block's top-level keys as YAML parses them, its key matched as written, so a key nested under another setting, or spelled in another letter case or with dashes, is not the flag, and when no top-level key sets the flag such a key warns that it does not: an indented block, a quoted or `?` key and a `<<` merge key all count, an explicit key wins over a merged one, and a key given more than once, of which YAML keeps the last, warns and leaves the flag off only when every one reads `false`. A value other than `true` or `false` warns and contains: an empty one, `null`, `0` and the YAML 1.1 words `off`, `no`, `yes` and `on` included. A profile whose frontmatter does not read as YAML warns that every setting in it is ignored, and contains when the block names `contain_user_settings` anywhere; a block with no closing `---` runs to the end of the file. A block with no settings in it, empty or comments only, neither warns nor contains, even when a comment names the flag. A byte-order mark or another invisible format character ahead of the frontmatter does not hide it. Any other character on the delimiter's line hides the block and every setting in it, with a warning when the block reads as settings, names the flag, or does not read and ends at a closing `---`. Such a block contains when it sets the flag, whatever value it gives, or names it anywhere while reading as a list or a line of text or not reading at all, as a frontmatter that does not read does: a block that opens the profile was written as its frontmatter and none of its settings apply, so the worker is contained rather than run on your settings, and your own hooks and permission rules do not gate it until the profile is fixed. Text on lines of its own ahead of the first line that is exactly `---` leaves the profile all prompt, as before, and no block after it applies, the flag included. So that a containment request is never lost in silence, a profile is refused, naming the block's line and asking for the block to be moved to the top of the file, when any block after that text, closed or not, has a line setting the flag as a key, reads as settings that set it, or does not read and names it. Every span between two lines of three or more dashes counts as a block there, the one after a closing line included, so a rule in the prompt cannot hide a declaration; an unclosed one runs to the end. Lines inside code fences are examples and stay prompt. Containment is unchanged for `li agent -a`, which prints the same profile warnings. Default `false` |
+| `contain_user_settings` | Isolate Claude flow and fanout workers from user, project and local settings. Default `false`. See [Claude worker setting containment](#claude-worker-setting-containment). |
 | `tools` | Claude Code only. List of the built-in tools the agent has at all, for example `[Read, Grep, Glob]`; it becomes `--tools`. Each entry is a non-empty string and the list must name at least one tool: an empty list is refused rather than read as "no tools" or "no restriction". The one other value is the word `none`, written with no list around it (`tools: none`): the agent has no built-in tool at all (`--tools ""`) and works only through the MCP servers it is handed, so a role that also names its servers with `--mcp-config` reads, writes and runs commands nowhere but through them. A list that names `none` as a tool is refused. Leave the field out to keep every built-in tool |
 | `allowed_tools` | Claude Code only. List of tools (or tool patterns such as `Bash(git status:*)`) the agent may use without asking; it becomes `--allowedTools`. Each entry is a non-empty string |
 | `disallowed_tools` | Claude Code only. List of tools the agent may not use; it becomes `--disallowedTools`. Each entry is a non-empty string. A `light` workload adds `Edit`, `Write` and `NotebookEdit` to this list |
@@ -1330,6 +1341,90 @@ no role does, with the contained tools and the run's servers when the worker tha
 is run with `contain_user_settings`, and with none of the three fields otherwise. The denials
 of a `light` workload do not depend on these fields: the copy takes the workload of the worker
 that asked for it.
+
+#### Claude worker setting containment
+
+Claude only, for this role's workers in `li o flow` and `li o fanout`, and for every Claude
+agent such a worker spawns, whatever role it names: a codex one runs with
+`--ignore-user-config`, as every codex worker does, under its own role's sandbox and approval
+settings, and a spawn on any other CLI is refused.
+
+`true` has the CLI load no settings files for the worker (`--setting-sources ""`): your user,
+project and local settings do not apply to it, so **your own hooks, PreToolUse guards included,
+and your permission rules stop gating that worker**, and its plugins, subagent definitions and
+slash commands are gone too. The files stay on disk, where the worker's own Read and Bash tools
+can still open them. In their place the worker gets the built-in tools Read, Glob, Grep, Edit,
+Write, Bash, WebFetch and WebSearch and only the MCP servers the run hands it, none when the run
+resolves no set, runs those without asking (`--permission-mode dontAsk`, which also replaces
+`yolo`), and cannot start Agent or Task subagents.
+
+The role's tool fields can narrow that and never widen it: its `tools` replace the list of eight
+and must all lie within it, and `tools: none` leaves the worker no built-in tool, only the
+servers' tools; its `allowed_tools` may name only those tools or the tools of the servers the
+run hands the worker (`mcp__<name>` or `mcp__<name>__...`), each entry as one rule, which is a
+tool name with no whitespace, comma or parenthesis, optionally followed by one parenthesised
+argument pattern that closes at the end of the entry (`Bash(git status:*)` is judged by `Bash`);
+its `disallowed_tools` are denied beside Agent and Task. Anything else is refused when the
+worker is built, naming the tool or entry, the role and the contained set, and the worker is
+granted only the tools it has. An agent such a worker spawns with no role named takes none of
+the orchestrator profile's tool fields (see below), so it gets the eight tools and the run's
+servers.
+
+The flag is read from the block's top-level keys as YAML parses them, its key matched as
+written, so a key nested under another setting, or spelled in another letter case or with
+dashes, is not the flag, and when no top-level key sets the flag such a key warns that it does
+not: an indented block, a quoted or `?` key and a `<<` merge key all count, an explicit key wins
+over a merged one, and a key given more than once, of which YAML keeps the last, warns and
+leaves the flag off only when every one reads `false`.
+
+A value other than `true` or `false` warns and contains: an empty one, `null`, `0` and the YAML
+1.1 words `off`, `no`, `yes` and `on` included.
+
+An unreadable leading frontmatter block that names `model` or `effort` anywhere causes refusal,
+as does one that names `tools` or `deny_read`. This keeps the worker from running on default
+model and effort after losing those declarations.
+
+An unreadable profile that can continue warns that every setting in its frontmatter is ignored.
+It contains when the block names `contain_user_settings` anywhere. A block with no closing
+`---` runs to the end of the file. A block with no settings in it, empty or comments only,
+neither warns nor contains, even when a comment names the flag.
+
+A byte-order mark or another invisible format character ahead of the frontmatter does not hide
+it. Any other character on the delimiter's line hides the block and every setting in it. A line
+in the hidden block setting `model` or `effort` as a key causes refusal, as does a line setting
+`tools` or `deny_read`. A profile that can continue warns when its hidden block reads as
+settings, names the flag, or does not read and ends at a closing `---`. Such a block contains
+when it sets the flag, whatever value it gives, or names it
+anywhere while reading as a list or a line of text or not reading at all, as a frontmatter that
+does not read does: a block that opens the profile was written as its frontmatter and none of
+its settings apply, so the worker is contained rather than run on your settings, and your own
+hooks and permission rules do not gate it until the profile is fixed.
+
+Text on lines of its own ahead of the first line that is exactly `---` leaves the profile all
+prompt, as before, and no block after it applies, the flag included. So that a containment
+request is never lost in silence, a profile is refused, naming the block's line and asking for
+the block to be moved to the top of the file, when any block after that text, closed or not, has
+a line setting the flag as a key, reads as settings that set it, or does not read and names it.
+A line in such a block setting `model` or `effort` as a key also causes refusal, since these
+settings would have no effect. Every span between two lines of three or more dashes counts as
+a block there, including the block after a closing line. A rule in the prompt cannot hide a
+declaration. An unclosed block runs to the end. Lines inside code fences are examples and stay
+prompt.
+
+Containment is unchanged for `li agent -a`, which prints the same profile warnings. Default
+`false`
+
+#### Profile MCP selection
+
+Set `mcp: none` at the top level of a profile to launch its agent or worker with no MCP servers.
+This has the same effect as `--no-mcp-config`. An explicit `--mcp-config` conflicts with the
+profile and is refused before that agent starts. Any profile value other than `none` is refused.
+A nested `mcp` key without a top-level declaration is refused: it would leave the choice unset.
+
+A resumed branch keeps its recorded profile choice and refuses `--mcp-config`, even if the
+caller omits the profile on resume. A resumed flow keeps its orchestrator's recorded choice.
+The planner runs with the orchestrator's profile and its MCP containment. Each planned worker
+uses its own profile.
 
 #### Scratch directory
 

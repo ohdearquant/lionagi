@@ -6,11 +6,13 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+from contextlib import closing
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, inspect, text
+from sqlalchemy import JSON, bindparam, event, inspect, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -19,6 +21,11 @@ from lionhub.state import SchemaTooNewError, StateDB, UnrecognizedStoreError
 from lionhub.state import db as state_db
 
 from .conftest import _manage_runner_database
+
+_LEGACY_WORKFLOW_DDL = (
+    "CREATE TABLE workflow_defs (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, "
+    "description TEXT, spec_json JSON, created_at FLOAT NOT NULL, updated_at FLOAT NOT NULL)"
+)
 
 _VERSION = "SELECT value FROM schema_meta WHERE key = 'version'"
 _CLASSIFICATION = "migration.terminal_delivery_eligibility"
@@ -264,6 +271,7 @@ async def test_incomplete_current_store_requires_end_time_repair(store_url, monk
 
 
 async def test_version_six_migration_only_stamps_the_store(store_url, monkeypatch):
+    monkeypatch.setattr(state_db, "SCHEMA_VERSION", "7")
     await _seed(store_url, "6")
     _, before, _ = await _snapshot(store_url)
     writes = []
@@ -419,3 +427,329 @@ async def test_competing_callers_raise_the_version_once(
 
     assert stamps == ["6"]
     assert (await _snapshot(store_url))[0] == state_db.SCHEMA_VERSION
+
+
+async def test_engine_def_identity_across_backends(store_url):
+    """Check physical nullability and direct driver writes on the shared SQLite/PostgreSQL fixture."""
+    from sqlalchemy.exc import DBAPIError
+
+    await _seed(store_url, "7")
+    await _migrate(store_url)
+    engine = create_async_engine(store_url)
+    insert = text(
+        "INSERT INTO engine_defs (id,name,kind,created_at,updated_at) VALUES (:id,:name,:kind,0,0)"
+    )
+    try:
+        async with engine.begin() as conn:
+            columns = await conn.run_sync(lambda sync: inspect(sync).get_columns("engine_defs"))
+            address = {c["name"]: (c["nullable"], str(c["type"]).upper()) for c in columns}
+            assert address["id"] == address["kind"] == (False, "TEXT")
+            for no, (identity, kind) in enumerate(
+                ((None, "research"), (b"\xffid", "research"), ("valid", b"\xffkind"))
+            ):
+                with pytest.raises(DBAPIError):
+                    async with conn.begin_nested():
+                        await conn.execute(
+                            insert, {"id": identity, "name": f"invalid-{no}", "kind": kind}
+                        )
+            for identity, kind in (("", "research"), ("é試", "研究")):
+                await conn.execute(insert, {"id": identity, "name": f"label-{kind}", "kind": kind})
+                assert (
+                    await conn.scalar(
+                        text("SELECT kind FROM engine_defs WHERE id=:id"), {"id": identity}
+                    )
+                    == kind
+                )
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("old_version", ["7", "8"])
+async def test_workflow_revision_migration_backfills_once_and_releases_names(
+    store_url, old_version, monkeypatch
+):
+    await _seed(store_url, old_version)
+    engine = create_async_engine(store_url)
+    spec = {"version": 1, "nodes": [{"legacy": "café"}]}
+    # Include drafts plus enough rows to cross the migration's keyset page.
+    legacy = [{"id": str(i), "name": f"flow-{i}", "spec": spec if i else None} for i in range(203)]
+    try:
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql("DROP TABLE workflow_revisions")
+            await conn.exec_driver_sql("DROP TABLE workflow_defs")
+            await conn.exec_driver_sql(_LEGACY_WORKFLOW_DDL)
+            if old_version == "7" and engine.dialect.name == "sqlite":
+                from .test_engine_def_identity_migration import _declaration
+
+                await conn.exec_driver_sql("DROP TABLE engine_defs")
+                await conn.exec_driver_sql(_declaration("snapshot", legacy=True))
+            await conn.exec_driver_sql(
+                "INSERT INTO engine_defs (id,name,kind,created_at,updated_at) "
+                "VALUES ('preset','preset','audit',1,2)"
+            )
+            await conn.execute(
+                text("INSERT INTO workflow_defs VALUES (:id,:name,'old',:spec,1,2)").bindparams(
+                    # Old drivers store real JSON, including a JSON null for a draft.
+                    bindparam("spec", type_=JSON)
+                ),
+                legacy,
+            )
+        before = (await _snapshot(store_url))[:2]
+
+        # Fail after all backfill pages, before the version stamp. DDL and data must roll back.
+        async def interrupt_stamp(self, conn):
+            raise RuntimeError("interrupted before version nine")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(StateDB, "_stamp_schema_version", interrupt_stamp)
+            with pytest.raises(RuntimeError, match="interrupted before version nine"):
+                await _migrate(store_url)
+        assert (await _snapshot(store_url))[:2] == before
+        async with engine.connect() as conn:
+            assert not await conn.run_sync(lambda c: inspect(c).has_table("workflow_revisions"))
+            assert await conn.scalar(text("SELECT count(*) FROM workflow_defs")) == len(legacy)
+            assert await conn.scalar(text("SELECT updated_at FROM workflow_defs WHERE id='1'")) == 2
+        for _ in range(2):
+            await _migrate(store_url)
+        async with StateDB(url=store_url) as store:
+            assert await store.schema_version() == state_db.SCHEMA_VERSION
+            assert (await store.get_engine_def("preset"))["kind"] == "audit"
+            row = await store.get_workflow_def("1")
+            assert (row["id"], row["name"], row["description"], row["spec_json"]) == (
+                "1",
+                "flow-1",
+                "old",
+                spec,
+            )
+            assert (row["created_at"], row["updated_at"], row["revision"]) == (1, 2, 1)
+            draft = await store.get_workflow_def("0")
+            assert draft["spec_json"] is None
+            assert draft["revision"] == 1
+            assert (
+                draft["content_hash"]
+                == "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+            )
+            old_revision = await store.get_workflow_revision(row["revision_id"])
+            assert old_revision["source_kind"] is None
+            assert await store.delete_workflow_def("1")
+            await store.create_workflow_def({"id": "new", "name": "flow-1", "spec_json": None})
+            assert (await store.get_workflow_def_by_name("flow-1"))["id"] == "new"
+            assert await store.get_workflow_revision(row["revision_id"]) == old_revision
+        async with engine.connect() as conn:
+            assert (
+                await conn.scalar(text("SELECT count(*) FROM workflow_revisions"))
+                == len(legacy) + 1
+            )
+    finally:
+        await engine.dispose()
+
+
+async def test_unversioned_legacy_workflows_require_explicit_migration(tmp_path, monkeypatch):
+    monkeypatch.delenv("LIONAGI_STATE_AUTO_MIGRATE", raising=False)
+    path = tmp_path / "legacy.db"
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(_LEGACY_WORKFLOW_DDL)
+        conn.execute("INSERT INTO workflow_defs VALUES ('draft','draft',NULL,NULL,1,2)")
+    with pytest.raises(state_db.SchemaMigrationRequiredError, match="li state migrate"):
+        async with StateDB(path):
+            pass
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("SELECT * FROM workflow_defs").fetchall() == [
+            ("draft", "draft", None, None, 1, 2)
+        ]
+        assert not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='workflow_revisions'"
+        ).fetchall()
+    db = StateDB(path)
+    try:
+        await db.migrate()
+        draft = await db.get_workflow_def("draft")
+        assert (draft["revision"], draft["spec_json"]) == (1, None)
+    finally:
+        await db.close()
+
+
+@pytest.mark.parametrize(
+    ("ddl", "unversioned"),
+    [
+        (_LEGACY_WORKFLOW_DDL, True),
+        # The declaration names the old column only in a comment, so the table has no such column.
+        (
+            "CREATE TABLE workflow_defs (id TEXT PRIMARY KEY, -- formerly spec_json\n"
+            "name TEXT NOT NULL)",
+            False,
+        ),
+    ],
+    ids=["inline-graph", "comment-only"],
+)
+async def test_workflow_defs_backup_follows_the_revision_migration_check(
+    tmp_path, ddl, unversioned
+):
+    path = tmp_path / "state.db"
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(ddl)
+    store = StateDB(path)
+    engine = create_async_engine(store.url)
+    try:
+        async with engine.connect() as conn:
+            driver = (await conn.get_raw_connection()).driver_connection
+            store._migration_allowed = True
+            labels = await store._sqlite_rebuild_backup_labels(driver)
+            assert ("workflow_defs" in labels) is unversioned
+            # Without migration authority the revision migration refuses exactly the tables
+            # that would have been backed up, and leaves any other table alone.
+            store._migration_allowed = False
+            if unversioned:
+                with pytest.raises(state_db.SchemaMigrationRequiredError, match="li state migrate"):
+                    await store._migrate_workflow_revisions(conn)
+            else:
+                await store._migrate_workflow_revisions(conn)
+                assert not await conn.run_sync(lambda c: inspect(c).has_table("workflow_revisions"))
+    finally:
+        await engine.dispose()
+
+
+async def test_workflow_concurrent_writers_append_against_locked_head(store_url):
+    from lionhub.state.workflow_revisions import WorkflowRevisionConflictError
+
+    async with StateDB(url=store_url) as left, StateDB(url=store_url) as right:
+        await left.create_workflow_def(
+            {
+                "id": "race",
+                "name": "race",
+                "spec_json": {"version": 1},
+                "source_kind": "playbook",
+                "source_session_id": "session",
+                "source_playbook_name": "book",
+                "source_plan_hash": "digest",
+                "inputs": {"secret": "private"},
+            }
+        )
+        first = await left.get_workflow_def("race", revision=1)
+        assert [
+            first[k]
+            for k in (
+                "source_kind",
+                "source_session_id",
+                "source_playbook_name",
+                "source_plan_hash",
+            )
+        ] == ["playbook", "session", "book", "digest"]
+        assert "private" not in repr(first)
+        ready = asyncio.Barrier(2)
+
+        async def save(store, label, expected):
+            await ready.wait()
+            return await store.update_workflow_def(
+                "race", spec_json={"version": 1, "label": label}, expected_revision=expected
+            )
+
+        guarded = await asyncio.gather(
+            save(left, "one", 1), save(right, "two", 1), return_exceptions=True
+        )
+        assert 2 in guarded
+        assert sum(isinstance(result, WorkflowRevisionConflictError) for result in guarded) == 1
+        assert sorted(
+            await asyncio.gather(save(left, "three", None), save(right, "four", None))
+        ) == [3, 4]
+        assert await left.get_workflow_def("race", revision=1) == first
+
+
+def test_workflow_hash_uses_compact_sorted_utf8():
+    from hashlib import sha256
+
+    from lionhub.state.workflow_revisions import canonical_workflow_json, workflow_content_hash
+
+    one = canonical_workflow_json({"x": [False, "café"], "a": {"z": 1, "b": 0}})
+    assert one == '{"a":{"b":0,"z":1},"x":[false,"café"]}'
+    two = canonical_workflow_json({"a": {"b": 0, "z": 1}, "x": [False, "café"]})
+    assert (
+        workflow_content_hash(one)
+        == workflow_content_hash(two)
+        == sha256(one.encode("utf-8")).hexdigest()
+    )
+    assert canonical_workflow_json([1.0, -0.0, 1.25, 0.0001, 1e-7]) == "[1,0,1.25,1e-4,1e-7]"
+    assert canonical_workflow_json({"n": 1.0}) == canonical_workflow_json({"n": 1})
+    with pytest.raises(ValueError):
+        canonical_workflow_json({"float": float("inf")})
+
+
+async def test_version_nine_adds_indexed_engine_preset_history(store_url, monkeypatch):
+    """An explicit upgrade preserves old sessions and recent reads use the new index."""
+    monkeypatch.setattr(state_db, "SCHEMA_VERSION", "10")
+    await _seed(store_url, "9")
+    engine = create_async_engine(store_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql("DROP INDEX idx_sessions_engine_preset_recent")
+            await conn.exec_driver_sql("ALTER TABLE sessions DROP COLUMN engine_preset_id")
+            await conn.exec_driver_sql(
+                "INSERT INTO progressions (id, created_at, collection) VALUES ('prior', 1, '[]')"
+            )
+            await conn.exec_driver_sql(
+                "INSERT INTO sessions (id, progression_id, created_at, updated_at) "
+                "VALUES ('historical', 'prior', 1, 1)"
+            )
+        before = await _snapshot(store_url)
+        assert before[0] == "9"
+        refused = StateDB(url=store_url)
+        try:
+            with pytest.raises(state.SchemaMigrationRequiredError, match="li state migrate"):
+                await refused.open()
+        finally:
+            await refused.close()
+        assert await _snapshot(store_url) == before
+        await _migrate(store_url)
+        async with engine.connect() as conn:
+            assert await conn.scalar(text(_VERSION)) == "10"
+            assert (
+                await conn.exec_driver_sql(
+                    "SELECT id, engine_preset_id FROM sessions WHERE id = 'historical'"
+                )
+            ).one() == ("historical", None)
+            index = await conn.run_sync(
+                lambda c: next(
+                    i
+                    for i in inspect(c).get_indexes("sessions")
+                    if i["name"] == "idx_sessions_engine_preset_recent"
+                )
+            )
+            assert index["column_names"] == ["engine_preset_id", "created_at", "id"]
+            recent = (
+                "SELECT id FROM sessions WHERE engine_preset_id='preset' "
+                "ORDER BY created_at DESC,id DESC LIMIT 5"
+            )
+            if conn.dialect.name == "sqlite":
+                plan = await conn.exec_driver_sql("EXPLAIN QUERY PLAN " + recent)
+                plan_text = " ".join(str(row) for row in plan)
+                assert "TEMP B-TREE" not in plan_text
+            else:
+                # One row fits in a single page. Ask whether the index can supply
+                # the required order without sorting, independent of table size.
+                await conn.exec_driver_sql("SET LOCAL enable_seqscan = off")
+                plan = await conn.exec_driver_sql("EXPLAIN (COSTS OFF) " + recent)
+                plan_text = " ".join(str(row) for row in plan)
+                assert "Sort" not in plan_text
+            assert "idx_sessions_engine_preset_recent" in plan_text
+        async with StateDB(url=store_url) as store:
+            await store.create_invocation(
+                {
+                    "id": "launch",
+                    "skill": "launch:engine",
+                    "plugin": "studio_launch",
+                    "started_at": 2,
+                    "node_metadata": {"engine_preset_id": "preset"},
+                }
+            )
+            await store.create_session(
+                {
+                    "id": "signal",
+                    "invocation_kind": "engine",
+                    "invocation_id": "launch",
+                    "created_at": 2,
+                    "progression_id": "prior",
+                }
+            )
+            assert await state_db._recent_engine_preset_sessions(store, "preset") == ["signal"]
+    finally:
+        await engine.dispose()

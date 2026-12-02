@@ -17,6 +17,7 @@ import { formatCostUsd } from "@/lib/usageFormat";
 import { Route } from "@/routes/fleet";
 import type { RetiredSearchValue } from "@/lib/retiredRoutes";
 import { formatElapsed as formatElapsedShared } from "@/lib/elapsed";
+import { IconFrame } from "@/components/ui/IconFrame";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -229,21 +230,10 @@ function EmptyState({ recent, nowSec }: { recent: RecentRow[]; nowSec: number })
   const t = useTranslations("fleet");
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-16">
-      <svg
-        width="40"
-        height="40"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-        className="text-content-muted"
-      >
+      <IconFrame size={40} className="text-content-muted">
         <circle cx="12" cy="12" r="3" />
         <path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83" />
-      </svg>
+      </IconFrame>
       <p className="max-w-[280px] text-center text-[length:var(--t-base)] text-content-secondary">
         {t("empty.message")}
       </p>

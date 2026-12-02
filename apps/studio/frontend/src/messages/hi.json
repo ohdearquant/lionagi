@@ -82,6 +82,34 @@
     "empty": "फ़िलहाल कोई सेशन चल या क्यू में नहीं है।"
   },
   "library": {
+    "engineCatalog": {
+      "newPreset": "नया इंजन प्रीसेट",
+      "editPreset": "इंजन प्रीसेट संपादित करें",
+      "preset": "प्रीसेट",
+      "blueprint": "रूपरेखा",
+      "name": "प्रीसेट का नाम",
+      "options": "समर्थित विकल्प",
+      "version": "रूपरेखा का संस्करण",
+      "topology": "प्रोटोकॉल की संरचना",
+      "stages": "चरण और संक्रमण",
+      "noPresets": "कोई इंजन प्रीसेट सहेजा नहीं गया है।",
+      "incomplete": "कुछ प्रीसेट नहीं दिखाए जा सके क्योंकि उनकी आईडी पृष्ठांकन सीमा से बड़ी हैं।",
+      "available": "चलाने के लिए तैयार",
+      "unavailable": "अनुपलब्ध",
+      "default": "इंजन का डिफ़ॉल्ट",
+      "saveError": "प्रीसेट सहेजा नहीं जा सका।",
+      "replaceOptions": "सभी सहेजे गए विकल्पों को दिखाए गए मानों से बदलें।",
+      "replaceOptionsRequired": "किसी विकल्प को बदलने से सभी सहेजे गए विकल्प बदल जाते हैं। पुष्टि करने के लिए बदलने वाले बॉक्स पर टिक करें।",
+      "launch": "चलाएँ",
+      "retry": "फिर प्रयास करें",
+      "waitingSession": "शुरू हो गया। इंजन सत्र की प्रतीक्षा है…",
+      "noSession": "इंजन सत्र दर्ज किए बिना कॉल समाप्त हो गई।",
+      "openSession": "इंजन सत्र खोलें",
+      "launchError": "इंजन शुरू नहीं किया जा सका।",
+      "resolveError": "इंजन कॉल पढ़ी नहीं जा सकी।",
+      "recent": "हाल के निष्पादन",
+      "noRecent": "इस प्रीसेट का कोई निष्पादन दर्ज नहीं है।"
+    },
     "title": "लाइब्रेरी",
     "subtitle": "एजेंट, वर्कफ़्लो, स्किल और प्लगइन",
     "filterAll": "सभी",
@@ -713,9 +741,11 @@
       "title": "मिशन कंट्रोल",
       "subtitle": "लाइव सिस्टम स्थिति — ध्यान, सक्रिय रन, हाल का इतिहास",
       "ariaLabel": "मिशन कंट्रोल",
-      "summary": "{running, plural, one {# चल रहा} other {# चल रहे}} · {attention, plural, one {# को ध्यान चाहिए} other {# को ध्यान चाहिए}}"
+      "summary": "{running, plural, one {# चल रहा} other {# चल रहे}} · {attention, plural, one {# को ध्यान चाहिए} other {# को ध्यान चाहिए}}",
+      "summaryRunningOnly": "{running, plural, one {# चल रहा} other {# चल रहे}}"
     },
     "attention": {
+      "incomplete": "ध्यान देने वाले आइटमों की जानकारी अधूरी है।",
       "title": "ध्यान चाहिए",
       "viewAll": "सभी देखें →",
       "open": "खोलें →",
@@ -724,7 +754,8 @@
         "failed": "इंफ्रा विफलता",
         "stale": "स्टेल · कोई गतिविधि नहीं",
         "stuck": "अटका · कोई प्रगति नहीं",
-        "gated": "मंज़ूरी की प्रतीक्षा"
+        "gated": "मंज़ूरी की प्रतीक्षा",
+        "unavailable": "अनुपलब्ध"
       },
       "more": "+{count, plural, one {# और} other {# और}} — सभी देखें →",
       "digestLatest": "नवीनतम: {name} · {age} पहले",
@@ -913,6 +944,12 @@
     "tabAria": "{label} टैब {position}/{total}"
   },
   "workflow": {
+    "pinnedRevision": "कार्यप्रवाह {name} · संशोधन {version}",
+    "unpinnedRevision": "कार्यप्रवाह {name} · संशोधन दर्ज नहीं है",
+    "recordedProfiles": "दर्ज कार्यप्रवाह प्रोफ़ाइल",
+    "profileSourcePath": "प्रोफ़ाइल का स्रोत पथ",
+    "profileContentHash": "सामग्री का हैश",
+    "profileToolSettings": "टूल सेटिंग",
     "editorTitle": "वर्कफ़्लो एडिटर",
     "save": "सेव करें",
     "saving": "सेव हो रहा है…",
@@ -929,6 +966,11 @@
     "nodeLabel": "लेबल",
     "deleteNode": "नोड हटाएँ",
     "paletteLabel": "नोड पैलेट",
+    "runInputs": "रन के इनपुट (JSON)",
+    "runBaseDir": "आधार डायरेक्टरी",
+    "inputsObject": "इनपुट को JSON ऑब्जेक्ट के रूप में दर्ज करें।",
+    "sensitiveInput": "संवेदनशील इनपुट के लिए रेफ़रेंस रिज़ॉल्वर आवश्यक है।",
+    "saveBeforeRun": "चलाने से पहले बदलाव सहेजें।",
     "createTitle": "नया वर्कफ़्लो",
     "createName": "नाम",
     "createDescription": "विवरण",
@@ -952,6 +994,7 @@
     "edgeConditionInputUnsupported": "इनपुट नोड से निकलने वाले एज पर शर्त समर्थित नहीं है — किसी मध्यवर्ती नोड के ज़रिए रूट करें।",
     "noOutgoingEdges": "कोई आउटगोइंग एज नहीं",
     "kinds": {
+      "agent": "एजेंट",
       "input": "इनपुट",
       "chat": "चैट",
       "parse": "पार्स",

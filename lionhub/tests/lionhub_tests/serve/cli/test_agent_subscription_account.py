@@ -112,6 +112,7 @@ def profile_dirs(tmp_path, monkeypatch):
     home = tmp_path / "home"
     (home / ".lionagi" / "agents").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     checkout = tmp_path / "checkout"
     (checkout / ".git").mkdir(parents=True)
     (checkout / ".lionagi" / "agents").mkdir(parents=True)

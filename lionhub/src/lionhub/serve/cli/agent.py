@@ -27,6 +27,7 @@ from lionagi._errors import (
     FailedRoundError,
     InputTokenCapError,
     RequireHooksRefusedError,
+    _EmptyMcpArgvError,
     _find_cause,
 )
 from lionagi._errors import TimeoutError as LionTimeoutError
@@ -51,6 +52,7 @@ from lionagi.protocols.messages import ActionRequest, AssistantResponse
 from lionagi.service._api_telemetry import collect_api_turn
 from lionagi.service.imodel import _endpoint_routing_enabled
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
+from lionhub.orchestration import _profile_mcp
 from lionhub.orchestration.arguments import BoundedInt
 from lionhub.orchestration.console import hint, log_error
 from lionhub.orchestration.job import (
@@ -256,8 +258,7 @@ def _subscription_read_rules(
 # The handoff an automatic resume carries when the timed-out leg's setup returned no session:
 # no running row exists for the resumed leg to adopt, so its setup starts as a fresh launch.
 _NO_PERSISTED_EXECUTION = object()
-# The MCP choice a branch was launched with, replayed by a resume that names none.
-_MCP_LAUNCH_KEY = "mcp_launch"
+_MCP_LAUNCH_KEY = _profile_mcp.MCP_LAUNCH_KEY
 # Branch metadata naming the hooks file copy a leg started with, so a resume checks it again.
 _HOOKS_FROM_KEY = "hooks_from"
 _HOOKS_FROM_SPEC_FIELDS = ("copy", "sha256", "format", "carry", "source")
@@ -2245,18 +2246,16 @@ async def _run_agent(
         account_switches: list[dict[str, Any]] = []
         account_switched_from: dict[str, Any] | None = None
 
-        profile_disables_mcp = getattr(profile, "mcp", None) == "none"
+        profile_disables_mcp = getattr(profile, "mcp", None) == _profile_mcp.MCP_NONE
         if mcp_config is not None and mcp_submit_snapshot is not None:
             raise McpConfigError("--mcp-config cannot be combined with --mcp-submit-snapshot")
-        if profile_disables_mcp and mcp_config is not None:
-            raise McpConfigError(
-                f"agent profile {agent_name!r} declares mcp: none; "
-                "it cannot be combined with --mcp-config"
-            )
         if profile_disables_mcp:
+            _profile_mcp.check_config_for(McpConfigError, mcp_config is not None, agent_name)
             no_mcp_config = True
 
         account_connectors, contain_account_integrations = resolve_account_integrations(profile)
+        # The profile containment was read from, which a containment refusal names.
+        containment_profile = getattr(profile, "name", None)
         # A role's tool set is checked here, before any run is allocated; whether the agent's
         # model can take it is decided where the request is built.
         tool_settings = _profile_tool_settings(profile)
@@ -2339,17 +2338,8 @@ async def _run_agent(
         ):
             raise ConfigurationError(reason)
 
-        if is_resumed_branch and mcp_config is not None:
-            launched = branch.metadata.get(_MCP_LAUNCH_KEY)
-            if (
-                isinstance(launched, dict)
-                and launched.get("no_mcp_config") is True
-                and launched.get("no_mcp_config_source") == "profile"
-            ):
-                raise McpConfigError(
-                    "this branch was launched with profile mcp: none; "
-                    "it cannot be resumed with --mcp-config"
-                )
+        if is_resumed_branch and _profile_mcp.branch_disables_mcp(branch):
+            _profile_mcp.check_config_for(McpConfigError, mcp_config is not None, action="resume")
 
         replay_recorded_choice = is_resumed_branch and mcp_config is None and not no_mcp_config
         recorded_launch = branch.metadata.get(_MCP_LAUNCH_KEY) if replay_recorded_choice else None
@@ -2576,6 +2566,7 @@ async def _run_agent(
                 mcp_exclusive=mcp_resolution.exclusive,
                 account_connectors=account_connectors,
                 contain_account_integrations=contain_account_integrations,
+                containment_profile=containment_profile,
                 workload=workload,
                 tool_settings=tool_settings,
                 env=leg_account.env if leg_account is not None else None,
@@ -2696,8 +2687,7 @@ async def _run_agent(
                         role=profile_role if has_role_key else "implementer",
                     )
                 # The CLI already prepared the request with the resolved effort.
-                spec._effort_origin = effort_origin
-                spec._effort_in_supplied_model = True
+                spec._set_origins(effort=effort_origin, supplied_model=True)
                 if profile is not None:
                     spec.khive_injection = getattr(profile, "khive_injection", None)
                     if api_launch is not None:
@@ -2974,9 +2964,10 @@ async def _run_agent(
             # to the previous role, so both settings come from the current role.
             if canonical == "codex":
                 cfg.pop("contain_account_integrations", None)
+                cfg.pop("containment_profile", None)
                 if branch.chat_model.endpoint.is_cli:
                     _add_codex_account_integration_kwargs(
-                        cfg, account_connectors, contain_account_integrations
+                        cfg, account_connectors, contain_account_integrations, containment_profile
                     )
             # Like the connectors: the class belongs to this launch, not to the stored row.
             cfg.pop("workload", None)
@@ -3230,7 +3221,10 @@ async def _run_agent(
         # Whether this run's record now points at a copy it wrote; an automatic resume then
         # replays that copy rather than reading the named file again.
         mcp_copy_written = False
-        if not is_resumed_branch:
+        if profile_disables_mcp:
+            # A later resume keeps the profile's choice even if it names no profile itself.
+            branch.metadata[_MCP_LAUNCH_KEY] = _profile_mcp.launch_record(launch_dir)
+        elif not is_resumed_branch:
             # The file on the line is what a resume reads again, named or not: a
             # leg submitted through the MCP server is pointed at a snapshot of the
             # config its submission found, and that snapshot is its set.
@@ -3249,9 +3243,7 @@ async def _run_agent(
                 "no_mcp_config": no_mcp_config,
                 "launch_dir": str(launch_dir),
             }
-            if profile_disables_mcp:
-                branch.metadata[_MCP_LAUNCH_KEY]["no_mcp_config_source"] = "profile"
-            elif mcp_submit_snapshot is not None and not no_mcp_config:
+            if mcp_submit_snapshot is not None and not no_mcp_config:
                 branch.metadata[_MCP_LAUNCH_KEY]["mcp_config_origin"] = "submit_snapshot"
             elif mcp_config is not None and not no_mcp_config:
                 # A named file can change, or sit where the leg can write: the record points
@@ -3264,15 +3256,6 @@ async def _run_agent(
                     }
                 )
                 mcp_copy_written = True
-        elif profile_disables_mcp:
-            # Once a resumed leg is contained by its profile, later resumes
-            # without that profile must not restore the earlier server set.
-            branch.metadata[_MCP_LAUNCH_KEY] = {
-                "mcp_config": None,
-                "no_mcp_config": True,
-                "no_mcp_config_source": "profile",
-                "launch_dir": str(launch_dir),
-            }
         elif (
             replay_recorded_choice
             and isinstance(recorded_launch, dict)
@@ -3752,6 +3735,7 @@ async def _run_agent(
                         mcp_exclusive=True,
                         account_connectors=account_connectors,
                         contain_account_integrations=contain_account_integrations,
+                        containment_profile=containment_profile,
                         workload=workload,
                         # No user, project or local Claude Code settings are read, so their
                         # hooks, permission rules and plugins do not reach the switched leg, and
@@ -3920,12 +3904,14 @@ async def _run_agent(
         except BaseException as exc:
             _terminal_status = classify_exception(exc)
             _terminal_exc = exc
+            if agent_name and (empty_refusal := _find_cause(exc, _EmptyMcpArgvError)) is not None:
+                _terminal_exc = _EmptyMcpArgvError(f"agent profile {agent_name!r}: {empty_refusal}")
             from lionhub.serve.mcp._terminal_cause import write_terminal_cause
 
             # Before the re-raise: this is the last point that still holds the
             # exception object, and the hook that records the run's end runs in a
             # different process where only its own class name would survive.
-            write_terminal_cause(exc)
+            write_terminal_cause(_terminal_exc)
             # Nothing after this try block runs, so the teardown below is this
             # run's last chance to notify. Every other path falls through to the
             # tail, where the status is still being decided.
@@ -3935,8 +3921,10 @@ async def _run_agent(
                 # rendered once by run_agent, after the run has recorded their cause.
                 refusal = _admission_refusal(exc)
                 if refusal is not None or _find_cause(exc, ProviderError) is None:
-                    shown = refusal or exc
+                    shown = refusal or _terminal_exc
                     log_error(f"{type(shown).__name__}: {shown}")
+            if _terminal_exc is not exc:
+                raise _terminal_exc from exc
             raise
         finally:
             # See docs/internals/cli.md for why an about-to-auto-resume leg must

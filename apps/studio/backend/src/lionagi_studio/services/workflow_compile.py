@@ -21,6 +21,7 @@ from lionagi.protocols.graph.edge import Edge, EdgeCondition
 from lionagi.protocols.graph.graph import Graph
 
 from .engine_defs import (
+    _resolve_engine_export_dir,
     _validate_budget,
     _validate_preset_options,
     is_registered_engine_kind,
@@ -40,6 +41,7 @@ __all__ = (
 
 EXECUTABLE_NODE_KINDS: frozenset[str] = frozenset({"input", "chat", "engine"})
 DROPPED_NODE_KINDS: frozenset[str] = frozenset({"parse", "fanout", "gate"})
+_PROFILE_NODE_KINDS = frozenset({"agent", "gate"})
 
 _MAX_EXPR_LEN = 1000
 _MAX_AST_DEPTH = 20
@@ -283,8 +285,17 @@ async def compile_workflow_def(
     *,
     resolve_engine_def: Callable[[str], Awaitable[dict[str, Any] | None]],
     base_dir: str | None = None,
+    inputs: dict[str, Any] | None = None,
+    get_agent_session: Callable[[], Any] | None = None,
+    check_only: bool = False,
+    record_profiles: Callable[[dict[str, dict[str, Any]]], None] | None = None,
 ) -> tuple[Graph, dict[str, str]]:
-    """Compile a validated WorkflowDef spec into an executable Graph. Returns ``(graph, id_map)``; raises WorkflowCompileError (node_id/edge_id set) on any problem, never letting a bad expr or unknown engine_def_id reach the executor."""
+    """Compile a saved spec to its graph and authored-id map.
+
+    Profile nodes resolve and validate their named profiles in both modes. A check
+    returns the prepared graph without binding worker branches. For execution,
+    ``get_agent_session`` supplies the Session after graph, input and profile validation.
+    """
     if "base_dir" in spec:
         raise WorkflowCompileError(
             "spec_json must not carry a top-level 'base_dir' field — "
@@ -293,22 +304,38 @@ async def compile_workflow_def(
             "containment root would defeat cwd containment)"
         )
 
-    nodes: list[dict[str, Any]] = spec.get("nodes", [])
-    edges: list[dict[str, Any]] = spec.get("edges", [])
-
-    for n in nodes:
-        kind = n.get("kind")
-        if kind in DROPPED_NODE_KINDS:
-            raise WorkflowCompileError(
-                f"node kind {kind!r} is not executable in v1 "
-                "(parse/fanout/gate were dropped — see the workflow-exec spec)",
-                node_id=n.get("id"),
+    typed = spec.get("version") == 2
+    nodes = spec.get("nodes", [])
+    edges = spec.get("edges", [])
+    if not isinstance(nodes, list):
+        raise WorkflowCompileError("spec_json.nodes must be an array")
+    executable = EXECUTABLE_NODE_KINDS | _PROFILE_NODE_KINDS if typed else EXECUTABLE_NODE_KINDS
+    for node in nodes:
+        if not isinstance(node, dict):
+            raise WorkflowCompileError("each node must be an object")
+        kind = node.get("kind")
+        if isinstance(kind, str) and kind in executable:
+            continue
+        if isinstance(kind, str) and kind in DROPPED_NODE_KINDS:
+            message = (
+                f"node kind {kind!r} is not executable in v2"
+                if typed
+                else f"node kind {kind!r} is not executable in v1 "
+                "(parse/fanout/gate were dropped — see the workflow-exec spec)"
             )
-        if kind not in EXECUTABLE_NODE_KINDS:
-            raise WorkflowCompileError(f"unknown node kind {kind!r}", node_id=n.get("id"))
+        else:
+            message = f"unknown node kind {kind!r}"
+        raise WorkflowCompileError(message, node_id=node.get("id"))
+
+    if typed:
+        from ._workflow_bindings import _bind_inputs
+
+        nodes = _bind_inputs(spec, inputs)["nodes"]
 
     builder = OperationGraphBuilder("studio-workflow")
     id_map: dict[str, str] = {}
+    predecessor_inputs: dict[str, str] = {}
+    agents: dict[str, str] = {}
 
     for n in nodes:
         kind = n["kind"]
@@ -330,7 +357,7 @@ async def compile_workflow_def(
             )
         if kind == "chat":
             prompt = config.get("prompt")
-            if not prompt or not isinstance(prompt, str):
+            if not isinstance(prompt, str) or (not typed and not prompt):
                 raise WorkflowCompileError("chat node requires config.prompt", node_id=node_id)
             chat_kwargs: dict[str, Any] = {}
             model = config.get("model")
@@ -352,6 +379,15 @@ async def compile_workflow_def(
             op_id = builder.add_operation(
                 "chat_and_record", node_id=node_id, instruction=prompt, **chat_kwargs
             )
+        elif kind in _PROFILE_NODE_KINDS:
+            op_id = builder.add_operation(
+                "workflow_gate" if kind == "gate" else "chat_and_record",
+                node_id=node_id,
+                depends_on=[],
+                is_gate=kind == "gate",
+                instruction=config["prompt"],
+            )
+            agents[node_id] = config["role"]
         elif kind == "engine":
             engine_def_id = config.get("engine_def_id")
             if not engine_def_id or not isinstance(engine_def_id, str):
@@ -413,8 +449,15 @@ async def compile_workflow_def(
                     )
                 engine_workspace = resolved_cwd
 
+            input_binding = {}
+            if typed:
+                if "input" in config:
+                    input_binding["engine_input"] = config["input"]
+                else:
+                    predecessor_inputs[node_id] = config["input_from"]
             op_id = builder.add_operation(
                 "engine",
+                **input_binding,
                 node_id=node_id,
                 engine_kind=engine_kind,
                 engine_model=config.get("model") or defn.get("model"),
@@ -431,7 +474,6 @@ async def compile_workflow_def(
         id_map[node_id] = op_id
 
     graph = builder.graph
-
     for e in edges:
         edge_id = e.get("id")
         src_wf, dst_wf = e.get("from"), e.get("to")
@@ -441,6 +483,11 @@ async def compile_workflow_def(
                 f"edge target {dst_wf!r} is not an executable node", edge_id=edge_id
             )
         src_op = id_map.get(src_wf)
+        if dst_wf in predecessor_inputs and predecessor_inputs[dst_wf] == src_wf:
+            graph.internal_nodes[dst_op].parameters.update(
+                engine_input_key=f"{src_op}_result", engine_input_nodes=(src_wf, dst_wf)
+            )
+            del predecessor_inputs[dst_wf]
         if src_op is None:
             # Source is an 'input' node -- no Operation-level edge exists, so a condition
             # here would be silently dropped. Reject; gate via an intermediate node.
@@ -466,27 +513,50 @@ async def compile_workflow_def(
 
     if not graph.is_acyclic():
         raise WorkflowCompileError(
-            "workflow contains a cycle; loops are not supported in v1 "
+            f"workflow contains a cycle; loops are not supported in v{2 if typed else 1} "
             "(iteration lives inside a node, not as a graph cycle)"
         )
 
+    if agents:
+        from ._workflow_agents import _bind_agent_branches, _prepare_agent_profiles
+
+        profiles, identities = _prepare_agent_profiles(agents)
+        if record_profiles is not None:
+            record_profiles(identities)
+        if not check_only:
+            if get_agent_session is None:
+                raise WorkflowCompileError(
+                    "agent and gate nodes require their execution Session",
+                    node_id=next(iter(agents)),
+                )
+            await _bind_agent_branches(builder, id_map, agents, profiles, get_agent_session())
+    elif record_profiles is not None:
+        record_profiles({})
     return graph, id_map
 
 
 def build_early_graph(spec: dict[str, Any]) -> dict[str, Any]:
     """Build the authored-graph shape stored at session.node_metadata.early_graph, matching the frontend's WorkerGraph shape so the existing renderer can draw it."""
     nodes: list[dict[str, Any]] = []
+    executable = (
+        EXECUTABLE_NODE_KINDS | _PROFILE_NODE_KINDS
+        if spec.get("version") == 2
+        else EXECUTABLE_NODE_KINDS
+    )
     for n in spec.get("nodes", []):
-        if n.get("kind") not in EXECUTABLE_NODE_KINDS:
+        if n.get("kind") not in executable:
             continue
         config = n.get("config") or {}
         kind = n["kind"]
         if kind == "chat":
             assignment = config.get("model") or ""
             prompt = config.get("prompt") or ""
+        elif kind in _PROFILE_NODE_KINDS:
+            assignment = config["role"]
+            prompt = config["prompt"]
         elif kind == "engine":
             assignment = config.get("engine_def_id") or ""
-            prompt = ""
+            prompt = config.get("input", "") if spec.get("version") == 2 else ""
         else:
             assignment = ""
             prompt = ""
@@ -524,10 +594,17 @@ def build_early_graph(spec: dict[str, Any]) -> dict[str, Any]:
         by_id[dst]["inputs"].append(src)
         by_id[src]["outputs"].append(dst)
 
-    return {"nodes": nodes, "edges": edges}
+    early: dict[str, Any] = {"nodes": nodes, "edges": edges}
+    if spec.get("version") == 2:
+        early["bindings"] = {key: sorted(spec.get(key, {})) for key in ("inputs", "outputs")}
+    return early
 
 
 # ─── The 'engine' Operation kind ────────────────────────────────────────────
+
+
+class _WorkflowEngineFailure(dict):
+    """An engine result carrying the producer's total-agent-failure diagnosis."""
 
 
 def _derive_engine_input(context: dict[str, Any] | None) -> str:
@@ -544,7 +621,12 @@ def _derive_engine_input(context: dict[str, Any] | None) -> str:
 
 
 def make_engine_operation(
-    session: Any, *, on_branch_created: Callable[[Any], None] | None = None
+    session: Any,
+    *,
+    on_branch_created: Callable[[Any], None] | None = None,
+    on_binding_error: Callable[[WorkflowCompileError], None] | None = None,
+    predecessor_result: Callable[[str], Any] | None = None,
+    mark_total_failure: bool = False,
 ) -> Callable[..., Awaitable[Any]]:
     """Build the 'engine' Branch-operation closure for one workflow run. Runs in-process against the SAME session so any sub-agent branches it spawns are wired into this run."""
 
@@ -556,6 +638,9 @@ def make_engine_operation(
         engine_max_agents: int | None = None,
         engine_options: dict[str, Any] | None = None,
         engine_workspace: str | None = None,
+        engine_input: str | None = None,
+        engine_input_key: str | None = None,
+        engine_input_nodes: tuple[str, str] | None = None,
         **_ignored: Any,
     ) -> Any:
         from lionhub.orchestration.engine_definitions import KIND_META, import_engine_class
@@ -579,11 +664,40 @@ def make_engine_operation(
         if engine_kind == "coding":
             run_kwargs["test_cmd"] = options.get("test_cmd")
         if engine_kind in ("coding", "hypothesis") and options.get("export_dir"):
-            run_kwargs["export_dir"] = options["export_dir"]
+            run_kwargs["export_dir"] = _resolve_engine_export_dir(options["export_dir"])
         if engine_kind == "coding" and engine_workspace:
             run_kwargs["workspace"] = engine_workspace
 
-        spec_input = _derive_engine_input(context)
+        if engine_input_key is not None:
+            source, consumer = engine_input_nodes or (engine_input_key, engine_kind)
+            value = (context or {}).get(engine_input_key)
+            if value is not None and predecessor_result is not None:
+                # Flow projects compound values to dictionaries for generic context.
+                # A declared predecessor binds its original JSON value, including arrays.
+                value = predecessor_result(source)
+            if value is None:
+                error = WorkflowCompileError(
+                    f"predecessor {source} has no result for engine node {consumer}",
+                    node_id=consumer,
+                )
+                if on_binding_error is not None:
+                    on_binding_error(error)
+                raise error
+            from ._workflow_bindings import _encode_result
+
+            try:
+                spec_input = _encode_result(
+                    value, f"result of node {source} for engine node {consumer}"
+                )
+            except ValueError as exc:
+                error = WorkflowCompileError(str(exc), node_id=consumer)
+                if on_binding_error is not None:
+                    on_binding_error(error)
+                raise error from None
+        elif engine_input is not None:
+            spec_input = engine_input
+        else:
+            spec_input = _derive_engine_input(context)
 
         engine = engine_class(**engine_kwargs)
         result = await engine.run(
@@ -595,10 +709,11 @@ def make_engine_operation(
 
         if getattr(engine, "_total_agent_failure", False):
             agent_errors = getattr(engine, "_agent_errors", [])
-            return {
+            failure = {
                 "error": f"all {len(agent_errors)} sub-agent(s) failed: {'; '.join(agent_errors)}",
                 "engine_span_id": engine_span_id,
             }
+            return _WorkflowEngineFailure(failure) if mark_total_failure else failure
 
         if hasattr(result, "model_dump"):
             return {**result.model_dump(mode="json"), "engine_span_id": engine_span_id}

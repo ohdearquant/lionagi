@@ -145,10 +145,20 @@ spec = AgentSpec.coding(model="openai/gpt-4.1", cwd="/path/to/project")
 
 ```python
 @classmethod
-def from_yaml(cls, path: str | Path) -> AgentSpec
+def from_yaml(cls, path: str | Path, *, trust_origins: bool = False) -> AgentSpec
 ```
 
-Load a spec from a YAML file. Hook callables are code-only and are not serialized.
+A normal load treats both model and effort as profile settings. To reproduce
+the settings precedence of a spec saved by your own application, pass
+`trust_origins=True`. The loader then reads the `model` and `effort` entries
+in `setting_origins`. Each must be `explicit`, `profile`, or `default`. Older
+files without this mapping load with profile precedence. Only the Python caller
+can enable this option. Hook callables and the state of a prepared model live
+in the running process.
+
+Copies preserve the original settings precedence. Changing a setting with
+`dataclasses.replace` makes that setting explicit. Direct assignment also
+marks a setting explicit when you assign its existing value.
 
 ```yaml
 # example .lionagi/agents/coder/coder.yaml
@@ -175,7 +185,7 @@ permissions:
 def to_yaml(self, path: str | Path) -> None
 ```
 
-Save the portable core fields to YAML: role, modes, model, effort, tools, pack,
+Save the portable core fields to YAML: role, modes, model, effort, their setting origins, tools, pack,
 system prompt, cwd, yolo, lion-system selection, and context management. Runtime
 callables, permissions, MCP selection, and emission overrides are not serialized by
 `to_yaml()`; persist those separately or set them after loading.
@@ -211,6 +221,16 @@ system prompt → model → tools → MCP → emissions.
 | `trusted_hook_modules` | `set[str] \| None` | `None` | Python modules allowed for import-based hooks; defaults to `{"lionhub.agent.hooks"}` |
 | `chat_model` | `iModel \| None` | `None` | Prebuilt model to use verbatim; skips `spec.model` parsing |
 | `log_config` | `DataLoggerConfig \| dict \| None` | `None` | Logging config forwarded to the `Branch` |
+
+A configured Python `pre` hook must resolve to a callable in a trusted module.
+If its module, parent package or callable is missing, construction raises
+`ConfigurationError` naming the hook and tool. An unrecognized hook entry shape
+also fails construction for `pre`. For `post` and `on_error` hooks, an unavailable
+target or unrecognized entry produces a warning and the other hooks still register.
+An untrusted module raises `PermissionError` in every phase.
+An exception while a hook module initializes, including a missing dependency,
+propagates in every phase. Settings hooks are registered after both hook
+blocks validate, so a corrected settings file can be retried on the same spec.
 
 Returns a `Branch` ready for use with all tools registered and hooks attached.
 

@@ -1,6 +1,6 @@
 # ADR-0126: Provider credential routing and monthly account budgets
 
-- **Status**: Accepted, amended 2026-10-14, 2026-10-26, 2026-10-28, 2026-10-30, 2026-11-01, 2026-11-02, 2026-11-09, 2026-11-10, 2026-11-12, 2026-11-14 and 2026-11-17 (see Amendments 1 to 16).
+- **Status**: Accepted, amended 2026-10-14, 2026-10-26, 2026-10-28, 2026-10-30, 2026-11-01, 2026-11-02, 2026-11-09, 2026-11-10, 2026-11-12, 2026-11-14, 2026-11-17 and 2026-11-30 (see Amendments 1 to 17).
 - **Kind**: Aspirational
 - **Implementation-status**: Partial. D1–D6 and Amendments 1–8 support routed requests. D4 still returns a plain reservation without a single-use dispatch ticket; D6 chooses not-sent by request entry without revoking a ticket and joining the worker. See the current rules and Amendment 9 implementation status below.
 - **Area**: service-providers
@@ -18,7 +18,7 @@
 | Rejection classification | [Amendment 7](#amendment-7-2026-11-01--a-routed-rejection-names-its-class-never-its-text) defines validated diagnostics; [Amendment 8](#amendment-8-2026-11-02--rejections-caused-by-the-accounts-billing-state-get-their-own-classes) extends the ordered vocabulary. [Amendment 14](#amendment-14-interrupt-a-stalled-streamed-rejection) makes a streamed classifier read interruptible. D6 governs outward errors and retries. |
 | Billing evidence | D5 prices complete usage. Amendment 9 decisions 1–3 and 6 govern typed rejection zeros, early stream estimates and atomic settlement; [Amendment 10](#amendment-10-2026-11-09--the-ledger-records-the-http-status-that-ended-an-attempt) records the observed HTTP status. |
 | Recovery and late evidence | Amendment 9 decision 4 governs sourced typed closure; [Amendment 11](#amendment-11-2026-11-09--an-open-reservation-past-its-lease-is-closed-at-zero-by-the-next-admission) governs expiry on admission and later evidence for expired leases. [Amendment 13](#amendment-13-2026-11-12--a-late-bill-on-an-operator-reconciled-row-is-logged) logs late positive-cost evidence for operator-reconciled attempts. |
-| Account blocking | [Amendment 12](#amendment-12-2026-11-10--a-rejection-for-the-accounts-billing-state-blocks-that-account) defines the exact billing-rejection exception. [Amendment 15](#amendment-15-verify-a-blocked-anthropic-account) defines operator verification of a billing block. Amendment 9 decision 7 defines the separate daily concentration review trigger. |
+| Account blocking | [Amendment 12](#amendment-12-2026-11-10--a-rejection-for-the-accounts-billing-state-blocks-that-account) defines the exact billing-rejection exception. [Amendment 15](#amendment-15-verify-a-blocked-anthropic-account) defines operator verification of a billing block. [Amendment 17](#amendment-17-a-refused-account-block) defines what follows when the ledger refuses the block for a 401, a 403 or a billing rejection. Amendment 9 decision 7 defines the separate daily concentration review trigger. |
 | Optional diagnostics | Amendment 9 decision 5 and the [shared contracts](#shared-evidence-and-diagnostic-contracts) govern capture, readers, retention and cleanup. |
 
 ### Shared limits
@@ -1602,6 +1602,8 @@ The owner revokes the one-use dispatch ticket and joins or accounts for that wor
 See [Amendment 14](#amendment-14-interrupt-a-stalled-streamed-rejection) for
 cancellation after the streamed attempt observes a rejection status.
 Recording that status clears warmth as a recorded rejection does.
+See [Amendment 17](#amendment-17-a-refused-account-block) for a
+401 or 403 whose block the ledger refuses; it amends this row for that case only.
 
 Status alone is not proof of a zero bill. Amendment 9 permits zero settlement only for its closed HTTP status/type pairs as a policy interpretation of the quoted failed-request statement. Streams merge initial usage and later cumulative fields by replacement, not addition; complete terminal evidence uses exact pricing, while only eligible early-ended streams use Amendment 9's estimate. Intercept HTTP accounting before redaction buffering, generic stream projection and consumer yields. The accepted record describes generic projection as retaining raw events (`lionagi/service/connections/endpoint.py::Endpoint._line_to_stream_chunk`, `lionagi/service/connections/endpoint.py::Endpoint._event_to_stream_chunk`); the additional pre-redaction accounting parser is proposed. No automatic retry after
 stream output starts. Stream close/finalization shields an available settlement
@@ -2079,3 +2081,217 @@ including the statement waits described in Amendment 16 Decision 3.
   the token nor returns early.
 - The existing test that the admission bound never fires after the worker
   started stays green.
+
+## Amendment 17: A refused account block
+
+- **Status**: Accepted
+- **Date**: 2026-11-30
+- **Implementation-status**: Implemented: `AccountRouter.record_auth_refusal`, `AccountRouter.settle_rejection` and `AccountRouter._write_pending_blocks` in `lionhub/src/lionhub/providers/anthropic/accounts/_router.py`, and `CredentialLedger.block_unless_cleared_since` in `_ledger.py`. Verification arms 1 to 7 are `lionhub/tests/lionhub_tests/providers/anthropic/accounts/test_refused_account_block.py`.
+
+### Context
+
+Two routed outcomes block the account they ran on.
+
+- On HTTP 401 or 403, the request and streamed attempts
+  (`lionhub/src/lionhub/providers/anthropic/messages.py::AnthropicMessagesEndpoint._request_attempt`,
+  `lionhub/src/lionhub/providers/anthropic/messages.py::AnthropicMessagesEndpoint._routed_stream_attempt`)
+  make two ledger writes in order and then raise `auth_failed` with the account, the attempt id
+  and the status. `AccountRouter.block` sets the account's `block_reason` to `auth_required`, and
+  `AccountRouter.settle_unknown` records the attempt's reason and status. D6's outcome table, row
+  401/403, requires `auth_required` to be persisted before the error propagates.
+- On a billing rejection, Amendment 12 Decision 2 writes the zero settlement and the block, with
+  the class as its reason, in one transaction
+  (`lionhub/src/lionhub/providers/anthropic/accounts/_router.py::AccountRouter.settle_rejection`).
+
+The ledger can refuse any of these writes. `CredentialLedger._run` raises `ledger_busy` when the
+admission bound of Amendment 6 trips or SQLite reports the database locked or busy, and
+`ledger_unavailable` for other SQLite and OS errors. Nothing has said what follows when the
+refused write carries a block. Before this amendment:
+
+- after a 401 or 403 whose block is refused, the account's `block_reason` stays NULL, so
+  reservation can choose it again, including for a scope already bound to it. The second write
+  never runs, so the attempt records no reason and no status, and the account's warm-prefix rows,
+  which either write would have deleted, stay and can steer new scopes to it;
+- after a billing rejection whose transaction is refused, neither the settlement nor the block is
+  written (Amendment 12 Decision 2), so the account stays a candidate for every new scope, which
+  is the failure Amendment 12 was written to stop;
+- in both cases the caller receives `ledger_busy` or `ledger_unavailable`, with no account,
+  attempt id or status, in place of `auth_failed` or `request_rejected`.
+
+Amendment 6 Decision 3 makes `ledger_busy` from `begin` reach the caller unchanged and
+unretried. It does not cover these writes, which run after the provider has answered.
+
+### Decision
+
+1. **Each write is tried, and a refused block is held.** A refused write is one the ledger
+   refuses with `ledger_busy` or `ledger_unavailable`. It is not retried in place, and it is
+   logged once at WARNING with the ledger code, the account label and the attempt id, and with no
+   key and no provider text. After a 401 or 403, a refused block does not skip `settle_unknown`.
+   After a billing rejection, the refused transaction is the one that carries the block; the
+   attempt stays open at its ceiling, as Amendment 12 Decision 2 already says of a ledger error,
+   until the Amendment 11 lease closes it. A refused block from either path is recorded by
+   `AccountRouter` as a pending entry. The record holds at most one entry per account, keyed by
+   the account's label. An entry is the pair of its reason (`auth_required`, or the billing class)
+   and its time, the ledger's clock read immediately before the refused call. A later refusal on
+   the same account, with the same reason or another, replaces the entry with its own reason and
+   time, so the entry always carries the latest refusal; an operator clear between the two
+   refusals does not stop the second, which the provider gave after that clear. The time is read
+   in this process from the clock the ledger itself uses (`CredentialLedger.read_clock`), with no
+   ledger call, so it cannot be refused with `ledger_busy` or `ledger_unavailable`. The clock is
+   read before every block call, not only after a refusal. After a 401 or 403, a reading that
+   gives no aware time (`CredentialLedger.read_clock` raises `ValueError`) does not stop the
+   block call: if the block lands, D6's row stands as before this amendment. A refused block with
+   no reading has no time to be held under, so nothing is held, and `record_auth_refusal` raises
+   the `ValueError` without recording the attempt's reason. The attempt's handler treats it as
+   any other unexpected error in an attempt, and the caller receives `transport_error`. On the
+   request path the error is not retried, and the handler records `transport_error` as the
+   attempt's reason through `settle_unknown`. On the streamed path the handler records no
+   reason: its `settled` flag is set before the write
+   (`lionhub/src/lionhub/providers/anthropic/messages.py::AnthropicMessagesEndpoint._routed_stream_attempt`),
+   so its error branch skips `settle_unknown`, and the error is retryable. In both cases the
+   ledger keeps the attempt open. A retry's reservation reads the same clock, so while it still
+   fails the caller receives that reservation's `ValueError` instead. Every reservation reads
+   the same clock, so this case needs a clock that worked when the attempt was reserved and fails
+   at the answer. Any other exception propagates as before.
+2. **The router writes a held block before it reserves.** Before `begin` or `begin_probe` reserves
+   anything, it writes every pending block itself, so concurrent calls each write the entries
+   they find before they reserve. A write that lands removes its entry. A write the ledger
+   refuses fails that `begin` with the ledger's own code, keeps the entry, and is tried again by
+   the next `begin`. No `begin` that starts its pending-write step after the entry is held can
+   therefore reserve the account until its block is in the ledger. A `begin` already past that
+   step can, as a reservation that commits before a successful block write can; nothing
+   re-checks the record at reservation. The record lives in one router in one process. That
+   router serves calls from more than one event loop, and so from more than one thread, so one
+   `threading.Lock` guards the record. It is held for three steps only, and never across an
+   await: replacing an entry under Decision 1, copying the entries before the writes, and
+   removing an entry after its write. A call removes an entry only if the account's entry still
+   equals, by value, the (reason, time) pair that call copied. An entry a later refusal replaced
+   while the write ran differs in its reason or its time, so it stays for the next `begin`; a
+   replacement equal in both is the same block. Two calls that copy the same entry may both
+   write it; the write is idempotent under Decision 3, so the account changes once.
+3. **An operator clear wins over a late write.** The pending write is conditional. In one
+   transaction the ledger writes the block as `block()` does, unless the account already has a
+   block or an `unblock` adjustment for that account has a `created_at` at or after the pending
+   entry's time. An account that is already blocked keeps its reason, and its entry is dropped:
+   the account is already out of reservation, and concurrent writes of one entry change it once.
+   The account's block generation is the ledger's per-account counter that advances by one on
+   every update of `block_reason` that sets a reason or clears one, a write repeating the reason
+   already there included; a pending write that finds the account blocked leaves it unchanged.
+   Both `CredentialLedger.clear_block` and the Amendment 15 probe clear write that adjustment
+   (`lionhub/src/lionhub/providers/anthropic/accounts/_ledger.py::CredentialLedger._clear_block_in_transaction`).
+   When such a clear exists, the write changes nothing, the entry is dropped, and one INFO line
+   names the account. The guarantee is stated against the entry's time. A clear recorded at or
+   after it wins, and the held block is never written. A clear recorded before it, including one
+   between the provider's answer and that reading, loses and the block is written, exactly as
+   it would have been had the refused write succeeded, since that write would have landed after
+   the clear. For a clear at or after the entry's time, this is the guarantee Amendment 12
+   Decision 2 gives an identical replay.
+4. **The caller gets the provider's answer.** After a 401 or 403, the caller receives
+   `AccountRoutingError(auth_failed)` with the account, the attempt id and the HTTP status whether
+   both writes committed, one was refused, or both were. After a billing rejection whose
+   transaction was refused, the caller receives `request_rejected` with the account, the attempt
+   id, the status, the type and the class, and no `billing_block`: that field is read from the
+   ledger (Amendment 12 Decision 4), and the ledger holds no block yet. Neither error is retried,
+   as before. A ledger refusal is reported in the log, never in the error. This amends D6's
+   401/403 row and Amendment 12 Decision 2 for the refused-write case only: there, the error
+   propagates while the block is held in this process and not yet persisted. When no write is
+   refused, both stand unchanged. The one case this decision does not cover is a refused block
+   with no clock reading (Decision 1): the caller receives `transport_error`, or on a retried
+   stream the `ValueError`, never `auth_failed`.
+
+### Limits
+
+- **Other processes.** A pending entry lives in one router in one process. A second process on
+  the same ledger still finds the account eligible until the block lands, and nothing bounds that
+  across processes: a request the second process sends with that key gets its own refusal from
+  the provider, and that process then blocks the account itself, or holds the block under
+  Decision 1.
+- **Process exit.** An entry not yet written is lost when its process exits. The next refusal on
+  that key blocks the account again, as happens without this amendment.
+- **`begin` while the ledger refuses.** While a pending block cannot be written, `begin` fails for
+  every account in the process, not only the refused one, with the ledger's own code. This is the
+  existing behavior of `begin` against a ledger that refuses writes (Amendment 6 Decision 3): no
+  new error code, no new retry. The pending write is one more ledger call ahead of the
+  reservation, so a short-lived refusal can fall on it instead of on the reservation.
+- **The ceiling.** A recorded `auth_required` reason keeps the attempt open with its ceiling held
+  (D6; the still-open branch of
+  `lionhub/src/lionhub/providers/anthropic/accounts/_ledger.py::CredentialLedger._settle_sync`)
+  until complete evidence arrives or the Amendment 11 lease closes it. Neither write releases the
+  ceiling. A refused `settle_unknown`, or a refused billing settlement, leaves the attempt open
+  with no reason, also until the lease.
+- **Other refused writes.** A refused settlement of any other outcome, a non-billing rejection
+  included, writes no block and still reaches the caller as the ledger's code, as before.
+- **Clock.** Decision 3 compares two readings of the ledger's clock. The ledger is a local file,
+  so the processes that share it read the same host clock. It is the wall clock, not a monotonic
+  one, so a backward step can invert the comparison either way. Between an entry's reading and a
+  later clear, the clear reads as earlier and the held block is written over it. Between a clear
+  and a later entry's reading, the clear reads as later and stops the block of a refusal that
+  followed it.
+- **A clock that fails at the answer.** A refused block with no reading (Decision 1) leaves the
+  refused account eligible, as a process exit does: no block and no pending entry record the
+  refusal, and the attempt stays open until the Amendment 11 lease. A billing rejection's
+  settlement reads the same clock itself, so a failing clock stops that transaction, block
+  included, whether or not the ledger would accept it, as it did before this amendment; the
+  caller and the attempt end as Decision 1 states for a refused block with no reading. While the
+  clock fails, every reservation fails with the same `ValueError`, so no scope can choose any
+  account. Once it answers, the next request that chooses the account, a streamed retry of the
+  same request included, sends the refused key once more, and that refusal blocks the account:
+  one more refused request per such event, measured on both paths after a refused 401 block
+  and after a billing rejection.
+
+### Alternatives considered
+
+- Retry the block within a short bound: rejected. It narrows the window, but the retry can be
+  refused too, and the case stays undefined.
+- Report `ledger_busy` or `ledger_unavailable` with the account, attempt id and status added:
+  rejected. The caller's next step depends on the provider's refusal, and a ledger code invites a
+  retry on the same key.
+- Write the pending block unconditionally: rejected. It blocks a key cleared at any time after
+  the refusal, with no bound on how late the write arrives. Decision 3 bounds that to clears
+  recorded before the entry's time.
+- Close the gap for 401 and 403 only: rejected. A billing rejection blocks through a write the
+  ledger can refuse in the same way, and leaving it open keeps the failure Amendment 12 removed.
+
+### Verification
+
+Each item is a test, and each names a control that must behave differently.
+
+1. A block refused with `ledger_busy` after a 401: the attempt records `auth_required` and the
+   status, stays open with its ceiling, and the account has no warm-prefix rows. Control: with the
+   block accepted, the attempt row is the same and the account also has `block_reason`
+   `auth_required`. Restoring the old order, where a refused block skips the second write, leaves
+   the attempt with no reason.
+2. A refused block, then `begin` for a scope bound to that account: `begin` writes the block
+   before reserving, fails with `account_blocked`, and sends nothing. Control: the same `begin`
+   with no pending entry reserves the account. With the ledger still refusing, `begin` for an
+   unrelated account fails with the ledger's code, sends nothing, and keeps the entry.
+3. A refused block, then `clear_block`, then `begin`: no block is written, the entry is gone, and
+   the account is reserved. Control: a clear dated before the pending entry does not stop the
+   write. An entry a second refusal replaces while its write runs stays, and the next `begin`
+   writes it. Control: an entry left unchanged is removed. An account already blocked for another
+   reason keeps that reason and its block generation (Decision 3), and the entry is gone. Two
+   concurrent `begin` calls with one entry advance the block generation once.
+4. On the request path and on the streamed path, after a 401 with the block refused as
+   `ledger_busy` and again as `ledger_unavailable`: the caller receives `auth_failed` with the
+   account, the attempt id and the status, and the request is not retried. Control: the behavior
+   before this amendment, with its handling removed, gives the caller the ledger's code with no
+   account, attempt id or status.
+5. On both paths, for both billing classes, with the billing transaction refused as `ledger_busy`
+   and again as `ledger_unavailable`: the caller receives `request_rejected` with the class and
+   no `billing_block`, and the request is not retried; the next `begin` writes the block with the
+   class as its reason, and a scope bound to the account then refuses with `account_blocked`
+   carrying `billing_block`. Control: the behavior before this amendment gives the caller the
+   ledger's code, and a new scope reserves the account again.
+6. The existing tests that `ledger_busy` from `begin` reaches the caller unchanged and is not
+   retried stay green.
+7. A clock that fails at the answer (Decision 1), on the request path and on the streamed path,
+   with retries configured. After a 401 with a working ledger, the block is written, the reason
+   is `auth_required` and the caller receives `auth_failed`. After a 401 whose block is refused
+   with `ledger_busy` or `ledger_unavailable`, and after a billing rejection, nothing is held,
+   the account has no block and the attempt stays open; the caller receives `transport_error`
+   with reason `transport_error` on the request path, and the retry's `ValueError` with no
+   reason on the streamed path. Control: with the clock working, the refused 401 block is held
+   and the caller receives `auth_failed`, and the billing rejection blocks the account and the
+   caller receives `request_rejected`. A clock that fails once and then answers: the next
+   request on the account, or on the streamed path its retry, sends the refused key once more,
+   and that refusal blocks the account.

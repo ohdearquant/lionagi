@@ -96,6 +96,7 @@ def _stored_codex_branch(tmp_path: Path) -> tuple[str, Path]:
     kwargs = data["chat_model"]["endpoint"]["config"]["kwargs"]
     kwargs["account_connectors"] = ["github"]
     kwargs["contain_account_integrations"] = True
+    kwargs["containment_profile"] = "stored"
     path = tmp_path / f"{branch.id}.json"
     path.write_text(json.dumps(data))
     return str(branch.id), path
@@ -124,6 +125,9 @@ async def test_a_new_run_takes_the_roles_settings(monkeypatch, tmp_path, role, e
     kwargs = captured[-1]
     for name in ("account_connectors", "contain_account_integrations"):
         assert kwargs.get(name) == expected.get(name)
+    # A contained launch names the role it read its containment from, for its refusals.
+    expected_profile = "role" if expected.get("contain_account_integrations") else None
+    assert kwargs.get("containment_profile") == expected_profile
     argv = _codex_argv(kwargs)
     if expected.get("contain_account_integrations") and not expected.get("account_connectors"):
         assert _ACCOUNT_FEATURES <= _disabled_features(argv)
@@ -152,6 +156,8 @@ async def test_a_resume_runs_with_the_roles_grant_not_the_stored_one(
 
     assert captured[-1].get("account_connectors") == expected_connectors
     assert captured[-1].get("contain_account_integrations", False) is expected_containment
+    # The stored profile name goes with the stored grant; the role names its own.
+    assert captured[-1].get("containment_profile") == ("role" if expected_containment else None)
 
 
 @pytest.mark.asyncio
@@ -189,6 +195,7 @@ async def test_a_codex_launch_without_a_profile_is_contained(monkeypatch, tmp_pa
 
     argv = _codex_argv(captured[-1])
     assert _ACCOUNT_FEATURES <= _disabled_features(argv)
+    assert "containment_profile" not in captured[-1]
 
 
 class _Reached(Exception):
@@ -232,6 +239,7 @@ async def test_the_orchestrator_takes_its_roles_settings(
 
     assert seen["account_connectors"] == expected_connectors
     assert seen["contain_account_integrations"] is expected_containment
+    assert seen["containment_profile"] == "orchestrator"
     argv = _codex_argv(seen)
     if expected_connectors:
         assert not _ACCOUNT_FEATURES & _disabled_features(argv)
@@ -248,6 +256,8 @@ _WORKER_PROFILE = SimpleNamespace(
     khive_injection=None,
 )
 
+_NAMED_WORKER_PROFILE = SimpleNamespace(**vars(_WORKER_PROFILE), name="specialist")
+
 _CONNECTOR_WORKER_PROFILE = SimpleNamespace(
     raw_body=True,
     system_prompt="You are a specialist.",
@@ -260,15 +270,17 @@ _CONNECTOR_WORKER_PROFILE = SimpleNamespace(
 
 
 @pytest.mark.parametrize(
-    ("bare", "profile", "connectors", "contained"),
+    ("bare", "profile", "connectors", "contained", "containing_profile"),
     [
-        (False, _WORKER_PROFILE, (), True),
-        (True, _WORKER_PROFILE, (), True),
-        (False, _CONNECTOR_WORKER_PROFILE, ("gmail",), False),
+        (False, _WORKER_PROFILE, (), True, None),
+        (True, _WORKER_PROFILE, (), True, None),
+        (False, _NAMED_WORKER_PROFILE, (), True, "specialist"),
+        (True, _NAMED_WORKER_PROFILE, (), True, None),
+        (False, _CONNECTOR_WORKER_PROFILE, ("gmail",), False, None),
     ],
 )
 def test_a_worker_takes_its_roles_settings_and_a_bare_worker_none(
-    tmp_path, bare, profile, connectors, contained
+    tmp_path, bare, profile, connectors, contained, containing_profile
 ):
     _env, _imodel, built = _build_worker(
         tmp_path,
@@ -281,6 +293,7 @@ def test_a_worker_takes_its_roles_settings_and_a_bare_worker_none(
     kwargs = built["imodel_kwargs"]
     assert kwargs["account_connectors"] == connectors
     assert kwargs["contain_account_integrations"] is contained
+    assert kwargs["containment_profile"] == containing_profile
     argv = _codex_argv(kwargs)
     if connectors:
         assert not _ACCOUNT_FEATURES & _disabled_features(argv)

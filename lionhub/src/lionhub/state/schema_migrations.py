@@ -33,6 +33,7 @@ MIGRATION_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("current_phase", "TEXT"),
         # Optional FK to invocations table.
         ("invocation_id", "TEXT"),
+        ("engine_preset_id", "TEXT"),
         # Provenance disclosure columns.
         ("model", "TEXT"),
         ("provider", "TEXT"),
@@ -290,6 +291,11 @@ _ATTENTION_HISTORY_SEQUENCE_INDEX = (
     "ON attention_disposition_history(sequence)",
 )
 
+_ENGINE_PRESET_INDEX = (
+    "CREATE INDEX IF NOT EXISTS idx_sessions_engine_preset_recent "
+    "ON sessions(engine_preset_id, created_at DESC, id DESC) WHERE engine_preset_id IS NOT NULL",
+)
+
 # Declaring an index in the table metadata only reaches databases created after
 # the declaration: `metadata.create_all` skips a table that already exists, and
 # skips its indexes with it. Every store that predates the declaration therefore
@@ -313,6 +319,13 @@ _PRUNE_REFERENCE_INDEXES = (
     "ON dispatch_outbox(schedule_run_id) WHERE schedule_run_id IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_session "
     "ON dispatch_outbox(session_id) WHERE session_id IS NOT NULL",
+)
+
+# The dispatch list's newest-first order. Stores created before the declaration get
+# the index from this table, for the same reason as the indexes above.
+_DISPATCH_LIST_ORDER_INDEX = (
+    "CREATE INDEX IF NOT EXISTS idx_dispatch_outbox_created "
+    "ON dispatch_outbox(created_at DESC, id)",
 )
 
 RECENT_VISIBLE_INDEXES = {
@@ -354,11 +367,13 @@ MIGRATION_INDEXES: dict[str, tuple[str, ...]] = {
         "CREATE INDEX IF NOT EXISTS idx_invocations_reaper ON invocations(status, started_at, id)",
         *_ATTENTION_HISTORY_SEQUENCE_INDEX,
         *_ACTIVE_SNAPSHOT_CHILD_INDEX,
+        *_ENGINE_PRESET_INDEX,
         "CREATE INDEX IF NOT EXISTS idx_status_transitions_unclassified "
         "ON status_transitions(id) WHERE delivery_eligible IS NULL",
         "CREATE INDEX IF NOT EXISTS idx_status_transitions_eligible_order "
         "ON status_transitions(created_at, id) WHERE delivery_eligible IS TRUE",
         *_PRUNE_REFERENCE_INDEXES,
+        *_DISPATCH_LIST_ORDER_INDEX,
     ),
     "postgresql": (
         "CREATE INDEX IF NOT EXISTS idx_sessions_status_updated "
@@ -388,11 +403,13 @@ MIGRATION_INDEXES: dict[str, tuple[str, ...]] = {
         "CREATE INDEX IF NOT EXISTS idx_invocations_reaper ON invocations(status, started_at, id)",
         *_ATTENTION_HISTORY_SEQUENCE_INDEX,
         *_ACTIVE_SNAPSHOT_CHILD_INDEX,
+        *_ENGINE_PRESET_INDEX,
         "CREATE INDEX IF NOT EXISTS idx_status_transitions_unclassified "
         "ON status_transitions(id) WHERE delivery_eligible IS NULL",
         "CREATE INDEX IF NOT EXISTS idx_status_transitions_eligible_order "
         "ON status_transitions(created_at, id) WHERE delivery_eligible IS TRUE",
         *_PRUNE_REFERENCE_INDEXES,
+        *_DISPATCH_LIST_ORDER_INDEX,
     ),
 }
 
@@ -453,5 +470,49 @@ MIGRATION_CONSTRAINTS: dict[str, tuple[str, ...]] = {
             ("live", "imported_fs", "imported_codex"),
             marker="imported_codex",
         ),
+    ),
+}
+
+
+def _widen_to_bigint(table: str, columns: tuple[str, ...]) -> str:
+    """A PostgreSQL statement that widens ``integer`` columns of ``table`` to ``bigint``.
+
+    ``metadata.create_all`` declares these columns as bigint on PostgreSQL, but it skips a
+    table that already exists, and the ADD COLUMN in ``MIGRATION_COLUMNS`` adds them as
+    ``integer``. A store created before the declaration changed therefore refuses a value
+    above 2,147,483,647 that SQLite accepts. The statement alters the table only while one of
+    the columns is still ``integer``, so it is a no-op once applied and takes no lock on later
+    opens.
+    """
+    names = ", ".join(f"'{column}'" for column in columns)
+    alters = ", ".join(f"ALTER COLUMN {column} TYPE bigint" for column in columns)
+    # Every interpolated part is a literal written in the table below.
+    return f"""
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = '{table}'
+       AND column_name IN ({names}) AND data_type = 'integer'
+  ) THEN
+    ALTER TABLE {table} {alters};
+  END IF;
+END $$;
+"""  # noqa: S608
+
+
+# Columns declared INTEGER on SQLite and BIGINT on PostgreSQL, by table. Every such
+# column in schema_meta must be listed here, or a store created before it was widened
+# keeps a 32-bit column on PostgreSQL.
+BIGINT_COLUMNS: dict[str, tuple[str, ...]] = {
+    "sessions": ("input_tokens", "output_tokens"),
+    "schedules": ("budget_tokens",),
+}
+
+# Statements that widen an existing table's column types to the declared schema.
+# SQLite is absent on purpose: its INTEGER already holds 64-bit values.
+MIGRATION_COLUMN_TYPES: dict[str, tuple[str, ...]] = {
+    "postgresql": tuple(
+        _widen_to_bigint(table, columns) for table, columns in BIGINT_COLUMNS.items()
     ),
 }

@@ -254,9 +254,11 @@ options.export_dir, description`). Rules:
    `IssueFound → adversarial verify`, plan→implement→test→fix-loop→verify).
    Freeform step graphs, "join"/"debounce" nodes, and emission grants that
    `engine_defs` cannot persist are rejected fictions.
-2. **Topology is data, not drawing.** Each kind's pipeline lives in one
-   reviewed catalog (`lib/designer/topology.ts`); the canvas auto-lays it
-   out. Users never wire engine edges by hand.
+2. **Topology is data, not drawing.** Each kind's reviewed protocol lives in
+   `backend/src/lionagi_studio/engine_topologies.json`. Studio packages this
+   resource with the server. The Library reads its topology and content-derived
+   version through the blueprint catalog. The Designer topology module imports the same
+   resource and version locally for offline layout. Users never wire engine edges by hand.
 3. **Nodes are information-dense, inline.** A node shows its stage name,
    role, resolved model (per-stage override or engine default), real
    emission type names, and budget/threshold annotations — on the node

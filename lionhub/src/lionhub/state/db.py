@@ -28,7 +28,8 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 from urllib.parse import parse_qsl, urlencode
 
-from sqlalchemy import JSON, MetaData, bindparam, event, inspect, text
+from sqlalchemy import JSON, MetaData, bindparam, event, inspect, select, text
+from sqlalchemy import column as sql_column
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -53,8 +54,11 @@ from lionhub.state._quarantine_identity import (
     encode_identity,
 )
 from lionhub.state.compat import (
+    _IDENT,
     _LINEAGE_KEY,
     _NATIVE_LINEAGE,
+    _PUNCT,
+    _WORD,
     CompatibilityProfile,
     StateCompatibilityRefused,
     _names_another_application,
@@ -119,13 +123,29 @@ from lionhub.state.reasons import (
 from lionhub.state.reasons import (
     validate_reason_code as _validate_reason_code,
 )
+from lionhub.state.schema_meta import (
+    _ENGINE_DEF_IDENTITY_CHECK,
+    _ENGINE_DEF_IDENTITY_EXPRESSION,
+    metadata,
+)
 from lionhub.state.schema_meta import definitions as _definitions_table
-from lionhub.state.schema_meta import metadata
 from lionhub.state.schema_meta import schedules as _schedules_table
+from lionhub.state.schema_meta import workflow_defs as _workflow_defs
+from lionhub.state.schema_meta import workflow_revisions as _workflow_revisions
+from lionhub.state.schema_migrations import MIGRATION_COLUMN_TYPES as _MIGRATION_COLUMN_TYPES
 from lionhub.state.schema_migrations import MIGRATION_COLUMNS as _MIGRATION_COLUMNS
 from lionhub.state.schema_migrations import MIGRATION_CONSTRAINTS as _MIGRATION_CONSTRAINTS
 from lionhub.state.schema_migrations import MIGRATION_INDEXES as _MIGRATION_INDEXES
 from lionhub.state.schema_migrations import RECENT_VISIBLE_INDEXES as _RECENT_VISIBLE_INDEXES
+from lionhub.state.workflow_revisions import (
+    ResolvedWorkflowRevision,
+    WorkflowRevisionConflictError,
+    canonical_workflow_json,
+    decode_workflow_row,
+    new_workflow_revision,
+    workflow_content_hash,
+    workflow_row_query,
+)
 
 _RUN_DEFAULTS: dict[str, str] = {
     "running": _RunReasons.STARTED_OK,
@@ -226,8 +246,20 @@ def _github_poll_target(schedule: Mapping[str, Any]) -> dict[str, Any]:
 
 # Shape and write guarantees of the schema. Creation and migration stamp the version only
 # after the required changes are ready.
-SCHEMA_VERSION = "7"
+SCHEMA_VERSION = "10"
 _CHAIN_DECISION_SCHEMA_VERSION = 7
+_ENGINE_DEF_IDENTITY_SCHEMA_VERSION = 8
+_ENGINE_DEF_IDENTITY_GUARD = (
+    f"CONSTRAINT {_ENGINE_DEF_IDENTITY_CHECK} CHECK ({_ENGINE_DEF_IDENTITY_EXPRESSION})"
+)
+_ENGINE_DEF_IDENTITY_TOKENS = _sql_tokens(_ENGINE_DEF_IDENTITY_GUARD)
+_ENGINE_DEF_IDENTITY_NAMES = frozenset({_ENGINE_DEF_IDENTITY_CHECK, "typeof", "id", "kind"})
+_ENGINE_DEF_REBUILD_REFUSAL = (
+    "Cannot safely rebuild this engine_defs table declaration. Back up the store "
+    "and inspect its schema read-only before migration."
+)
+_WORKFLOW_REVISION_SCHEMA_VERSION = 9
+_ENGINE_PRESET_HISTORY_SCHEMA_VERSION = "10"
 _SCHEMA_MIGRATION_LOCK_KEY = "lionhub.state.schema.migration"
 _DISPATCHED_AT_BACKFILL_KEY = "migration.dispatched_at_backfill"
 _ATTENTION_DISPOSITIONS_BACKFILL_KEY = "migration.attention_dispositions_backfill"
@@ -1842,16 +1874,17 @@ class StateDB:
         )
         return self._tx()
 
-    async def _raw_sqlite_exec(self, sql: str, *, fetch: bool = False):
-        # Maintenance SQL runs on sqlite's raw driver connection for true autocommit: SQLAlchemy's
-        # AUTOCOMMIT option does not clear the aiosqlite adapter's implicit transaction, which
-        # blocks VACUUM and wal_checkpoint.
-        async with self._engine.connect() as conn:
-            driver = (await conn.get_raw_connection()).driver_connection
-            cur = await driver.execute(sql)
-            row = await cur.fetchone() if fetch else None
-            await driver.commit()
-            return row
+    async def _raw_sqlite_exec(self, sql: str, *, fetch: bool = False, driver=None):
+        # Maintenance SQL needs the raw driver in autocommit. A rebuild supplies the connection
+        # whose busy timeout it controls; other maintenance calls borrow one from the engine.
+        if driver is None:
+            async with self._engine.connect() as conn:
+                driver = (await conn.get_raw_connection()).driver_connection
+                return await self._raw_sqlite_exec(sql, fetch=fetch, driver=driver)
+        async with driver.execute(sql) as cursor:
+            row = await cursor.fetchone() if fetch else None
+        await driver.commit()
+        return row
 
     async def vacuum(self) -> None:
         self._refuse_in_compatibility("vacuum", "maintenance belongs to the managing application")
@@ -2114,6 +2147,17 @@ class StateDB:
                 version == _CHAIN_DECISION_SCHEMA_VERSION - 1
                 and int(SCHEMA_VERSION) == _CHAIN_DECISION_SCHEMA_VERSION
             )
+            if self.dialect == "sqlite":
+                driver = (await conn.get_raw_connection()).driver_connection
+                rebuild = await self._engine_def_identity_rebuild_plan(
+                    driver, str(version) if version is not None else None
+                )
+                if rebuild is not None:
+                    await self._migrate_engine_def_identity(conn, *rebuild)
+            if int(SCHEMA_VERSION) >= _WORKFLOW_REVISION_SCHEMA_VERSION and (
+                version is None or version < _WORKFLOW_REVISION_SCHEMA_VERSION
+            ):
+                await self._migrate_workflow_revisions(conn)
             if not stamp_only:
                 await self._apply_schema_changes(conn)
             if self._migration_allowed:
@@ -2158,6 +2202,7 @@ class StateDB:
         # After create_all, which guarantees sessions exists for a store that never had it, and
         # before any write carrying a value the pre-existing CHECK does not name.
         await self._reconcile_constraints(conn)
+        await self._reconcile_column_types(conn)
         await conn.execute(
             text(
                 "UPDATE engine_runs SET parent_session_id = session_id "
@@ -2209,6 +2254,7 @@ class StateDB:
     _MIGRATION_COLUMNS: dict[str, list[tuple[str, str]]] = _MIGRATION_COLUMNS
     _MIGRATION_INDEXES: dict[str, tuple[str, ...]] = _MIGRATION_INDEXES
     _MIGRATION_CONSTRAINTS: dict[str, tuple[str, ...]] = _MIGRATION_CONSTRAINTS
+    _MIGRATION_COLUMN_TYPES: dict[str, tuple[str, ...]] = _MIGRATION_COLUMN_TYPES
 
     async def _reconcile_columns(self, conn: AsyncConnection) -> None:
         for table, columns in self._MIGRATION_COLUMNS.items():
@@ -2310,6 +2356,11 @@ class StateDB:
     async def _reconcile_constraints(self, conn) -> None:
         """Widen CHECK constraints that ``metadata.create_all`` cannot alter; PostgreSQL only."""
         for statement in self._MIGRATION_CONSTRAINTS.get(self.dialect, ()):
+            await conn.execute(text(statement))
+
+    async def _reconcile_column_types(self, conn) -> None:
+        """Widen column types that ``metadata.create_all`` cannot alter; PostgreSQL only."""
+        for statement in self._MIGRATION_COLUMN_TYPES.get(self.dialect, ()):
             await conn.execute(text(statement))
 
     async def _backfill_dispatched_at_once(self, conn) -> None:
@@ -2531,6 +2582,7 @@ class StateDB:
         *,
         repair_updated_at: bool = False,
         preserve_triggers: bool = False,
+        preserve_rowid: bool = False,
     ) -> None:
         """Rebuild one table on the caller's locked migration connection.
 
@@ -2540,6 +2592,8 @@ class StateDB:
         """
         cols_rows = (await conn.exec_driver_sql(f"PRAGMA table_info({table})")).mappings()
         cols = [row["name"] for row in cols_rows]
+        if preserve_rowid:
+            cols.insert(0, "rowid")
         col_list = ", ".join(cols)
         select_list = ", ".join(
             "COALESCE(updated_at, created_at, strftime('%s','now')) AS updated_at"
@@ -2635,6 +2689,7 @@ class StateDB:
               last_message_at REAL,
               current_phase   TEXT,
               invocation_id   TEXT    REFERENCES invocations(id),
+              engine_preset_id TEXT,
               model           TEXT,
               provider        TEXT,
               effort          TEXT,
@@ -2732,37 +2787,64 @@ class StateDB:
         # refused first; the rebuild reads the rows again under its own write lock.
         async with self._engine.connect() as conn:
             await self._refuse_newer_schema(conn)
-        # In WAL mode, recently committed transactions can live only in the -wal sidecar until a
-        # checkpoint, so a raw file copy taken without checkpointing can silently omit them and
-        # defeat the rollback guarantee. TRUNCATE asks for a full checkpoint but does not promise
-        # one: when it cannot get the locks it falls back and reports busy, so the result is read
-        # rather than discarded and a partial checkpoint refuses.
-        result = await self.checkpoint("TRUNCATE")
-        if result is None:
-            # checkpoint() returns None for a non-sqlite dialect or for a pragma read that produced
-            # no row. The dialect is ruled out above, so only the failed read is left, and it says
-            # nothing about whether the WAL was folded in.
-            raise BackupNotTrustworthyError(
-                f"cannot back up {mask_credentials(str(p))} before the {label} rebuild: "
-                "wal_checkpoint(TRUNCATE) returned no row, so whether the write-ahead "
-                "log was folded into the database file is unknown. A file copy would "
-                "not be a verifiable backup. Retry, and check the database is readable."
-            )
-        busy, log_pages, checkpointed = result
-        if busy or log_pages != checkpointed:
-            raise BackupNotTrustworthyError(
-                f"cannot back up {mask_credentials(str(p))} before the {label} rebuild: "
-                f"wal_checkpoint(TRUNCATE) reported busy={busy}, "
-                f"{checkpointed} of {log_pages} WAL pages checkpointed. Committed data "
-                "may still be in the write-ahead log, so a file copy would not be a "
-                "complete backup. Stop other writers to this database and retry."
-            )
-        backup_path = p.with_name(f"{p.name}.pre-{label}.{int(time.time())}.bak")
-        shutil.copy2(p, backup_path)
-        # Not a snapshot: a writer committing between the checkpoint above and this copy lands in
-        # the WAL again, and those frames are not in the file just written. The check above bounds
-        # what was missed to writes concurrent with the backup itself, which is a narrower window
-        # rather than no window.
+            driver = (await conn.get_raw_connection()).driver_connection
+            # A peer can finish while this admission read waits for BEGIN IMMEDIATE.
+            if label not in await self._sqlite_rebuild_backup_labels(driver):
+                return
+            await conn.rollback()  # WAL checkpoint must run outside that transaction.
+            [(timeout_ms,)] = await driver.execute_fetchall("PRAGMA busy_timeout")
+            deadline = time.monotonic() + timeout_ms / 1000
+            # A competing checkpoint can report busy without invoking SQLite's busy handler.
+            # Poll nonblocking on this connection so later attempts cannot each spend the full wait.
+            try:
+                await driver.execute_fetchall("PRAGMA busy_timeout = 0")
+                while True:
+                    result = await self._raw_sqlite_exec(
+                        "PRAGMA wal_checkpoint(TRUNCATE)", fetch=True, driver=driver
+                    )
+                    if result is None or result[0] != 1:
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining > 0:
+                        await asyncio.sleep(min(0.025, remaining))
+                    # A competing migrator may have completed this table, even on the last wait.
+                    if label not in await self._sqlite_rebuild_backup_labels(driver):
+                        return
+                    if time.monotonic() >= deadline:
+                        break
+            finally:
+                with CancelScope(shield=True):
+                    try:
+                        await driver.execute_fetchall(f"PRAGMA busy_timeout = {timeout_ms}")
+                    except BaseException:
+                        await shield(conn.invalidate)
+                        raise
+            if result is None:
+                raise BackupNotTrustworthyError(
+                    f"cannot back up {mask_credentials(str(p))} before the {label} rebuild: "
+                    "wal_checkpoint(TRUNCATE) returned no row, so whether the write-ahead "
+                    "log was folded into the database file is unknown. A file copy would "
+                    "not be a verifiable backup. Retry, and check the database is readable."
+                )
+            busy, log_pages, checkpointed = result
+            if busy or log_pages != checkpointed:
+                raise BackupNotTrustworthyError(
+                    f"cannot back up {mask_credentials(str(p))} before the {label} rebuild: "
+                    f"wal_checkpoint(TRUNCATE) reported busy={busy}, "
+                    f"{checkpointed} of {log_pages} WAL pages checkpointed. Committed data "
+                    "may still be in the write-ahead log, so a file copy would not be a "
+                    "complete backup. Stop other writers to this database and retry."
+                )
+            # Another migrator can commit between admission and a successful first checkpoint.
+            # Read the DDL again before copying a file that could already contain the rebuilt table.
+            if label not in await self._sqlite_rebuild_backup_labels(driver):
+                return
+            backup_path = p.with_name(f"{p.name}.pre-{label}.{int(time.time())}.bak")
+            shutil.copy2(p, backup_path)
+            # Not a snapshot: a writer committing between the checkpoint above and this copy lands in
+            # the WAL again, and those frames are not in the file just written. The check above bounds
+            # what was missed to writes concurrent with the backup itself, which is a narrower window
+            # rather than no window.
 
     # The widened CHECK admits queued and dependency-waiting runs.
     _LEGACY_SCHEDULE_RUNS_QUEUE_MARKER = "'waiting_dependency'"
@@ -2857,21 +2939,145 @@ class StateDB:
 
     async def _sqlite_rebuild_backup_labels(self, driver) -> tuple[str, ...]:
         """Read which tables need a backup before starting the rebuild transaction."""
-        cursor = await driver.execute(
-            "SELECT name, sql FROM sqlite_master WHERE type='table' "
-            "AND name IN ('schedule_runs', 'definitions')"
+        create_sql = dict(
+            await driver.execute_fetchall(
+                "SELECT name, sql FROM sqlite_master WHERE type='table' "
+                "AND name IN ('schedule_runs', 'definitions', 'engine_defs', 'schema_meta', "
+                "'workflow_defs')"
+            )
         )
-        try:
-            create_sql = dict(await cursor.fetchall())
-        finally:
-            await cursor.close()
 
         labels = []
         if self._schedule_runs_rebuild_needed(create_sql.get("schedule_runs")):
             labels.append("schedule_runs")
         if self._definitions_rebuild_needed(create_sql.get("definitions")):
             labels.append("definitions")
+        if self._migration_allowed and "engine_defs" in create_sql:
+            version = None
+            if "schema_meta" in create_sql:
+                version = dict(await driver.execute_fetchall(_SCHEMA_META_GUARD_ROWS)).get(
+                    "version", ""
+                )
+            if await self._engine_def_identity_rebuild_plan(driver, version) is not None:
+                labels.append("engine_defs")
+        if (
+            self._migration_allowed
+            and int(SCHEMA_VERSION) >= _WORKFLOW_REVISION_SCHEMA_VERSION
+            and "workflow_defs" in create_sql
+            and self._workflow_defs_unversioned(
+                row[0]
+                for row in await driver.execute_fetchall(
+                    "SELECT name FROM pragma_table_info('workflow_defs')"
+                )
+            )
+        ):
+            labels.append("workflow_defs")
         return tuple(labels)
+
+    @staticmethod
+    def _workflow_defs_unversioned(column_names) -> bool:
+        """Whether workflow_defs still stores its graph inline, before immutable revisions.
+
+        The backup decision and the migration both ask this, so a table is backed up
+        exactly when the revision migration will rebuild it.
+        """
+        return "spec_json" in set(column_names)
+
+    @staticmethod
+    async def _engine_def_identity_rebuild_plan(
+        driver, version: str | None
+    ) -> tuple[str, bool, bool] | None:
+        """Plan the v8 repair from this connection's current table declaration."""
+        target = str(_ENGINE_DEF_IDENTITY_SCHEMA_VERSION)
+        if int(SCHEMA_VERSION) < _ENGINE_DEF_IDENTITY_SCHEMA_VERSION or (
+            version is not None
+            and (
+                not isinstance(version, str)
+                or not _RECORDED_VERSION.fullmatch(version)
+                or (len(version), version) >= (len(target), target)
+            )
+        ):
+            return None
+        rows = await driver.execute_fetchall(
+            """SELECT stored.sql,
+                      max(lower(info.name) = 'id' AND info."notnull"),
+                      max(lower(info.name) = 'kind'),
+                      max(info.cid = 0 AND lower(info.name) = 'id' AND upper(info.type) = 'TEXT')
+               FROM sqlite_master AS stored
+               LEFT JOIN pragma_table_info('engine_defs') AS info ON TRUE
+               WHERE stored.type='table' AND stored.name='engine_defs'
+               GROUP BY stored.sql"""
+        )
+        if not rows:
+            return None
+        [(create_sql, not_null, has_kind, starts_with_id)] = rows
+        if not has_kind:
+            # A double-quoted name that is absent from the table can be read as a string.
+            raise SchemaMigrationRequiredError(_ENGINE_DEF_REBUILD_REFUSAL)
+        tokens = [
+            (_WORD, value)
+            if kind == _IDENT and value in _ENGINE_DEF_IDENTITY_NAMES
+            else (kind, value)
+            for kind, value in _sql_tokens(create_sql)
+        ]
+        # A named CHECK may be a table constraint or attached to a column.
+        # Strings and comments cannot contribute those tokens.
+        depth = 0
+        has_guard = False
+        for index, token in enumerate(tokens):
+            if token == (_PUNCT, "("):
+                depth += 1
+            elif token == (_PUNCT, ")"):
+                depth -= 1
+            elif depth == 1 and token == (_WORD, "constraint"):
+                if (
+                    tokens[index : index + len(_ENGINE_DEF_IDENTITY_TOKENS)]
+                    == _ENGINE_DEF_IDENTITY_TOKENS
+                ):
+                    has_guard = True
+                    break
+        if not_null and has_guard:
+            return None
+        if not starts_with_id:
+            raise SchemaMigrationRequiredError(_ENGINE_DEF_REBUILD_REFUSAL)
+        return create_sql, bool(not_null), has_guard
+
+    async def _migrate_engine_def_identity(
+        self, conn: AsyncConnection, create_sql: str, id_not_null: bool, has_guard: bool
+    ) -> None:
+        if not self._migration_allowed:
+            raise SchemaMigrationRequiredError(
+                "The engine_defs table needs text identity constraints. "
+                "Run li state migrate before opening the store for writing."
+            )
+        # Both shipped SQLite declarations start with this column. Keep the rest of
+        # the original table definition, including any extra columns or constraints.
+        header = re.match(
+            r'^CREATE\s+TABLE\s+(?:"engine_defs"|engine_defs)\s*\(\s*(?:"id"|id)\s+TEXT\b',
+            create_sql,
+            re.IGNORECASE,
+        )
+        if header is None:
+            raise SchemaMigrationRequiredError(_ENGINE_DEF_REBUILD_REFUSAL)
+        invalid = await conn.scalar(
+            text(
+                "SELECT 1 FROM engine_defs "
+                "WHERE typeof(id) <> 'text' OR typeof(kind) <> 'text' LIMIT 1"
+            )
+        )
+        if invalid:
+            raise SchemaMigrationRequiredError(
+                "Cannot migrate engine_defs: the store contains a NULL or non-text ID or kind. "
+                "Back up the store and inspect rowid, typeof(id), typeof(kind), hex(id) and "
+                "hex(kind) read-only. Recover the intended text and its references from "
+                "authoritative records before retrying li state migrate."
+            )
+        required = "" if id_not_null else " NOT NULL"
+        guard = "" if has_guard else f" {_ENGINE_DEF_IDENTITY_GUARD}"
+        ddl = f"CREATE TABLE engine_defs_new (id TEXT{required}{guard}" + create_sql[header.end() :]
+        await self._sqlite_rebuild_table(
+            conn, "engine_defs", ddl, preserve_triggers=True, preserve_rowid=True
+        )
 
     async def _drop_legacy_definitions_kind_check(self, conn: AsyncConnection) -> None:
         """Rebuild definitions if it still carries the pre-skill-editor kind CHECK."""
@@ -2884,6 +3090,84 @@ class StateDB:
         table = _definitions_table.to_metadata(MetaData(), name="definitions_new")
         ddl = str(CreateTable(table).compile(dialect=conn.dialect))
         await self._sqlite_rebuild_table(conn, "definitions", ddl)
+
+    async def _migrate_workflow_revisions(self, conn: AsyncConnection) -> None:
+        """Backfill version-one snapshots under the schema transaction's writer lock."""
+
+        def legacy(inspector_conn):
+            inspector = inspect(inspector_conn)
+            return inspector.has_table("workflow_defs") and self._workflow_defs_unversioned(
+                col["name"] for col in inspector.get_columns("workflow_defs")
+            )
+
+        if not await conn.run_sync(legacy):
+            return
+        if not self._migration_allowed:
+            raise SchemaMigrationRequiredError(
+                "This unversioned workflow_defs table needs immutable revisions. "
+                "Run `li state migrate` before opening the store for writing."
+            )
+        await conn.exec_driver_sql(
+            "ALTER TABLE workflow_defs ADD COLUMN namespace TEXT NOT NULL DEFAULT ''"
+        )
+        await conn.exec_driver_sql("ALTER TABLE workflow_defs ADD COLUMN head_revision_id TEXT")
+        await conn.exec_driver_sql("ALTER TABLE workflow_defs ADD COLUMN deleted_at FLOAT")
+        await conn.run_sync(_workflow_revisions.create)
+        # Page by the preserved primary key. Reading a page to completion before updating
+        # avoids mutating a live SQLite cursor and bounds memory on large registries.
+        page = (
+            select(_workflow_defs.c.id, sql_column("spec_json"), _workflow_defs.c.updated_at)
+            .order_by(_workflow_defs.c.id)
+            .limit(200)
+        )
+        after = None
+        while True:
+            query = page if after is None else page.where(_workflow_defs.c.id > after)
+            rows = (await conn.execute(query)).mappings().all()
+            if not rows:
+                break
+            batch = []
+            for row in rows:
+                try:
+                    spec = (
+                        json.loads(row["spec_json"])
+                        if isinstance(row["spec_json"], str)
+                        else row["spec_json"]
+                    )
+                    encoded = canonical_workflow_json(spec)
+                    digest = workflow_content_hash(encoded)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Cannot migrate workflow {row['id']!r}: invalid JSON graph"
+                    ) from exc
+                batch.append(
+                    new_workflow_revision(row["id"], 1, encoded, digest, row["updated_at"], {})
+                )
+            await conn.execute(_workflow_revisions.insert(), batch)
+            await conn.execute(
+                text("UPDATE workflow_defs SET head_revision_id = :id WHERE id = :workflow_def_id"),
+                batch,
+            )
+            after = rows[-1]["id"]
+        await conn.exec_driver_sql("ALTER TABLE workflow_defs DROP COLUMN spec_json")
+        await conn.exec_driver_sql("DROP INDEX IF EXISTS idx_workflow_defs_name")
+        if self.dialect == "sqlite":
+            replacement = _workflow_defs.to_metadata(MetaData(), name="workflow_defs_new")
+            ddl = str(CreateTable(replacement).compile(dialect=conn.dialect))
+            await self._sqlite_rebuild_table(conn, "workflow_defs", ddl, preserve_triggers=True)
+        else:
+            await conn.exec_driver_sql(
+                "ALTER TABLE workflow_defs ALTER COLUMN head_revision_id SET NOT NULL"
+            )
+            constraints = await conn.run_sync(
+                lambda c: inspect(c).get_unique_constraints("workflow_defs")
+            )
+            for constraint in constraints:
+                if constraint["column_names"] == ["name"]:
+                    name = conn.dialect.identifier_preparer.quote(constraint["name"])
+                    await conn.exec_driver_sql(f"ALTER TABLE workflow_defs DROP CONSTRAINT {name}")
+        for index in _workflow_defs.indexes:
+            await conn.run_sync(lambda c, idx=index: idx.create(c, checkfirst=True))
 
     # Schema version
 
@@ -3419,6 +3703,27 @@ class StateDB:
     async def _create_session_in_tx(
         self, conn, session: dict[str, Any], params: dict[str, Any], now: float
     ) -> bool:
+        # The launch resolved a name or ID before spawning. Copy that immutable
+        # ID only to its engine signal session; ordinary child sessions stay out
+        # of the preset history. Both the association and the row commit together.
+        params["engine_preset_id"] = None
+        if params["invocation_kind"] == "engine" and params["invocation_id"]:
+            invocation = (
+                (
+                    await conn.execute(
+                        text(
+                            "SELECT node_metadata FROM invocations WHERE id = :id "
+                            "AND skill = 'launch:engine' AND plugin = 'studio_launch'"
+                        ),
+                        {"id": params["invocation_id"]},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            metadata = self._row_to_dict(invocation)["node_metadata"] if invocation else None
+            if isinstance(metadata, dict) and isinstance(metadata.get("engine_preset_id"), str):
+                params["engine_preset_id"] = metadata["engine_preset_id"]
         result = await conn.execute(
             text(
                 """INSERT INTO sessions (id, cc_session_id, run_id, cli_worker_generation, created_at, node_metadata, name, "user",
@@ -3427,7 +3732,7 @@ class StateDB:
                        show_play_name, artifacts_path, artifact_contract_json,
                        artifact_verification_json, source_kind,
                        status, started_at, ended_at, ended_at_is_approximate,
-                       last_message_at, invocation_id,
+                       last_message_at, invocation_id, engine_preset_id,
                        model, provider, effort, agent_hash,
                        project, project_source, duration_ms)
                        VALUES (:id, :cc_session_id, :run_id, :cli_worker_generation, :created_at, :node_metadata, :name, :user,
@@ -3436,7 +3741,7 @@ class StateDB:
                                :show_play_name, :artifacts_path, :artifact_contract_json,
                                :artifact_verification_json, :source_kind,
                                :status, :started_at, :ended_at, :ended_at_is_approximate,
-                               :last_message_at, :invocation_id,
+                               :last_message_at, :invocation_id, :engine_preset_id,
                                :model, :provider, :effort, :agent_hash,
                                :project, :project_source, :duration_ms)
                        ON CONFLICT (id) DO NOTHING"""
@@ -8152,111 +8457,175 @@ class StateDB:
 
     # Workflow definitions
 
-    @staticmethod
-    def _decode_workflow_def(row: Any) -> dict[str, Any]:
-        d = dict(row)
-        if isinstance(d.get("spec_json"), str):
-            try:
-                d["spec_json"] = json.loads(d["spec_json"])
-            except (json.JSONDecodeError, TypeError):
-                pass
-        return d
-
     async def create_workflow_def(self, defn: dict[str, Any]) -> None:
+        if "namespace" in defn:
+            raise ValueError("workflow namespace is reserved")
         now = time.time()
+        encoded = canonical_workflow_json(defn.get("spec_json"))
+        created_at = defn.get("created_at", now)
+        revision = new_workflow_revision(
+            defn["id"], 1, encoded, workflow_content_hash(encoded), created_at, defn
+        )
         async with self._tx() as conn:
             await conn.execute(
-                text(
-                    "INSERT INTO workflow_defs "
-                    "(id, name, description, spec_json, created_at, updated_at) "
-                    "VALUES (:id, :name, :description, :spec_json, :created_at, :updated_at)"
-                ).bindparams(bindparam("spec_json", type_=JSON)),
-                {
-                    "id": defn["id"],
-                    "name": defn["name"],
-                    "description": defn.get("description"),
-                    "spec_json": defn.get("spec_json"),
-                    "created_at": defn.get("created_at", now),
-                    "updated_at": defn.get("updated_at", now),
-                },
+                _workflow_defs.insert().values(
+                    id=defn["id"],
+                    name=defn["name"],
+                    description=defn.get("description"),
+                    created_at=created_at,
+                    updated_at=defn.get("updated_at", now),
+                    head_revision_id=revision["id"],
+                )
             )
+            await conn.execute(_workflow_revisions.insert(), revision)
 
-    async def get_workflow_def(self, def_id: str) -> dict[str, Any] | None:
+    async def get_workflow_def(
+        self,
+        def_id: str,
+        *,
+        revision: int | None = None,
+        content_hash: str | None = None,
+    ) -> dict[str, Any] | None:
+        if revision is not None and content_hash is not None:
+            raise ValueError("choose either revision or content_hash")
+        head = revision is None and content_hash is None
+        if head:
+            query = workflow_row_query().where(_workflow_defs.c.id == def_id)
+        else:
+            query = select(_workflow_revisions).where(
+                _workflow_revisions.c.workflow_def_id == def_id
+            )
+            if revision is not None:
+                query = query.where(_workflow_revisions.c.revision == revision)
+            else:
+                # Content may recur after a revert. Return its newest matching revision.
+                query = query.where(_workflow_revisions.c.content_hash == content_hash).order_by(
+                    _workflow_revisions.c.revision.desc()
+                )
+        async with self._read() as conn:
+            return decode_workflow_row((await conn.execute(query.limit(1))).mappings().first())
+
+    async def get_workflow_revision(self, revision_id: str) -> dict[str, Any] | None:
         async with self._read() as conn:
             row = (
                 (
                     await conn.execute(
-                        text("SELECT * FROM workflow_defs WHERE id = :id"),
-                        {"id": def_id},
+                        select(_workflow_revisions).where(_workflow_revisions.c.id == revision_id)
                     )
                 )
                 .mappings()
                 .first()
             )
-        return None if row is None else self._decode_workflow_def(row)
+            return decode_workflow_row(row)
+
+    async def resolve_workflow_revision(self, def_id: str) -> ResolvedWorkflowRevision | None:
+        query = workflow_row_query().where(
+            _workflow_defs.c.id == def_id, _workflow_defs.c.deleted_at.is_(None)
+        )
+        async with self._read() as conn:
+            row = (await conn.execute(query)).mappings().first()
+        if row is None:
+            return None
+        return ResolvedWorkflowRevision(
+            row["id"],
+            row["name"],
+            row["revision_id"],
+            row["revision"],
+            row["content_hash"],
+            row["spec_json"],
+        )
 
     async def get_workflow_def_by_name(self, name: str) -> dict[str, Any] | None:
+        query = workflow_row_query().where(
+            _workflow_defs.c.namespace == "",
+            _workflow_defs.c.name == name,
+            _workflow_defs.c.deleted_at.is_(None),
+        )
         async with self._read() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM workflow_defs WHERE name = :name"),
-                        {"name": name},
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        return None if row is None else self._decode_workflow_def(row)
+            return decode_workflow_row((await conn.execute(query)).mappings().first())
 
     async def list_workflow_defs(
-        self,
-        *,
-        limit: int = 100,
-        offset: int = 0,
+        self, *, limit: int = 100, offset: int = 0
     ) -> list[dict[str, Any]]:
+        query = (
+            workflow_row_query()
+            .where(_workflow_defs.c.deleted_at.is_(None))
+            .order_by(_workflow_defs.c.updated_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
         async with self._read() as conn:
-            rows = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT * FROM workflow_defs "
-                            "ORDER BY updated_at DESC LIMIT :limit OFFSET :offset"
-                        ),
-                        {"limit": limit, "offset": offset},
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [self._decode_workflow_def(r) for r in rows]
+            rows = (await conn.execute(query)).mappings()
+            return [{**row, "spec_json": json.loads(row["spec_json"])} for row in rows]
 
-    async def update_workflow_def(self, def_id: str, **fields: Any) -> None:
-        allowed = {"name", "description", "spec_json"}
-        bad = set(fields) - allowed
+    async def update_workflow_def(
+        self, def_id: str, *, expected_revision: int | None = None, **fields: Any
+    ) -> int | None:
+        """Save *fields* to a live definition and return its head revision number.
+
+        ``message`` and the ``source_*`` fields describe a new revision, so they are
+        stored only when ``spec_json`` changes the graph's content hash. An update that
+        changes only the name or description, or resends the current graph, keeps the
+        current revision and ignores them. Returns None for an absent or deleted
+        definition.
+        """
+        bad = set(fields) - {
+            "name",
+            "description",
+            "spec_json",
+            "message",
+            "source_kind",
+            "source_session_id",
+            "source_playbook_name",
+            "source_plan_hash",
+        }
         if bad:
             raise ValueError(f"Invalid workflow_def field(s): {bad}")
-        json_fields = {"spec_json"}
-        fields["updated_at"] = time.time()
-        sets_parts = []
-        bind_params = []
-        for k in fields:
-            sets_parts.append(f'"{k}" = :{k}')
-            if k in json_fields:
-                bind_params.append(bindparam(k, type_=JSON))
-        params = dict(fields)
-        params["_id"] = def_id
-        stmt = text(f"UPDATE workflow_defs SET {', '.join(sets_parts)} WHERE id = :_id")  # noqa: S608
-        if bind_params:
-            stmt = stmt.bindparams(*bind_params)
+        live = (_workflow_defs.c.id == def_id) & _workflow_defs.c.deleted_at.is_(None)
         async with self._tx() as conn:
-            await conn.execute(stmt, params)
+            # SQLite already owns BEGIN IMMEDIATE. PostgreSQL locks the identity first,
+            # then reads the locked head in a fresh READ COMMITTED statement snapshot.
+            head_id = await conn.scalar(
+                select(_workflow_defs.c.head_revision_id).where(live).with_for_update()
+            )
+            if head_id is None:
+                return None
+            revision, old_hash = (
+                await conn.execute(
+                    select(
+                        _workflow_revisions.c.revision, _workflow_revisions.c.content_hash
+                    ).where(_workflow_revisions.c.id == head_id)
+                )
+            ).one()
+            if expected_revision is not None and revision != expected_revision:
+                raise WorkflowRevisionConflictError(
+                    f"Workflow revision changed from {expected_revision} to {revision}; reload before saving"
+                )
+            changes = {k: fields[k] for k in ("name", "description") if k in fields}
+            now = time.time()
+            if "spec_json" in fields:
+                encoded = canonical_workflow_json(fields["spec_json"])
+                digest = workflow_content_hash(encoded)
+                if digest != old_hash:
+                    revision += 1
+                    successor = new_workflow_revision(
+                        def_id, revision, encoded, digest, now, fields
+                    )
+                    await conn.execute(_workflow_revisions.insert(), successor)
+                    changes["head_revision_id"] = successor["id"]
+            if changes:
+                await conn.execute(
+                    _workflow_defs.update().where(live).values(**changes, updated_at=now)
+                )
+            return revision
 
     async def delete_workflow_def(self, def_id: str) -> bool:
         async with self._tx() as conn:
+            now = time.time()
             result = await conn.execute(
-                text("DELETE FROM workflow_defs WHERE id = :id"),
-                {"id": def_id},
+                _workflow_defs.update()
+                .where(_workflow_defs.c.id == def_id, _workflow_defs.c.deleted_at.is_(None))
+                .values(deleted_at=now, updated_at=now)
             )
         return result.rowcount > 0
 
@@ -9110,6 +9479,28 @@ async def _list_engine_catalog_rows(
     async with db._read() as conn:
         rows = (await conn.execute(text(query), params)).mappings().all()
     return [dict(row) for row in rows]
+
+
+async def _recent_engine_preset_sessions(db: StateDB, def_id: str) -> list[str]:
+    """Newest canonical engine sessions for this preset, with one bounded index seek."""
+    async with db.read_snapshot() as conn:
+        version = await db._schema_version_on(conn)
+        target = _ENGINE_PRESET_HISTORY_SCHEMA_VERSION
+        if (
+            isinstance(version, str)
+            and (len(version), version) < (len(target), target)
+            and _RECORDED_VERSION.fullmatch(version)
+        ):
+            # Historical stores never recorded an immutable preset association.
+            return []
+        rows = await conn.execute(
+            text(
+                "SELECT id FROM sessions WHERE engine_preset_id = :id "
+                "ORDER BY created_at DESC, id DESC LIMIT 5"
+            ),
+            {"id": def_id},
+        )
+        return list(rows.scalars())
 
 
 async def _get_engine_catalog_row(db: StateDB, def_id: str) -> dict[str, Any] | None:

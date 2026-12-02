@@ -62,10 +62,9 @@ jobs:
           # $GITHUB_ENV (not a job-level env:, which can't see $pythonLocation yet) so every later uv venv/sync/pip in this job resolves this exact binary instead of uv re-resolving .python-version on its own.
           echo "UV_PYTHON=$pythonLocation/bin/python" >> "$GITHUB_ENV"
 
-      - name: Install uv
-        run: |
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: false
 
       - name: Install dependencies
         run: |

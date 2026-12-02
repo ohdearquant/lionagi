@@ -1,10 +1,10 @@
 import type { SignalEvent } from "./api";
-import type { NodeActivitySnapshot } from "./nodeActivity";
-import { advanceLane, operationStatusForSignal, transitiveReduce } from "./operationGraph";
+import { activitySnapshot, emptyActivity, foldActivity, mergeActivity } from "./nodeActivity";
+import type { NodeActivityAggregate, NodeActivitySnapshot } from "./nodeActivity";
+import { advanceLane, NodeStatusReducer, OperationGraphReducer } from "./operationGraph";
 import type {
   LaneSignal,
   NodeSignalStatus,
-  OperationEdge,
   OperationGraphState,
   OperationStatus,
 } from "./operationGraph";
@@ -38,162 +38,16 @@ export interface SignalProjectionSnapshot {
   operationGraph: OperationGraphState;
 }
 
-interface OperationAggregate {
-  name: string;
-  status: OperationStatus;
-  causeOpId: string | null;
-  elapsed: number;
-  firstTs: number;
-  lastTs: number;
-  eventCount: number;
-}
-
 interface LaneAggregate {
   status: OperationStatus;
   count: number;
 }
 
-interface ActivityAggregate extends NodeActivitySnapshot {
-  firstOrder: number;
-  activityOrder: number;
-  textOrder: number;
-  counterOrder: number;
-}
-
-const TOOL_KINDS = new Set(["ToolCallStarted", "ToolCallCompleted"]);
-const STREAM_KINDS = new Set(["AssistantDelta", "MessageDelta"]);
 const BLOCKING_FINDING_SEVERITIES = new Set(["critical", "high"]);
 
 function laneSignal(event: SignalEvent): LaneSignal {
   const route = event.payload?.route;
   return typeof route === "string" ? { kind: event.kind, route } : event.kind;
-}
-
-function emptyActivity(): ActivityAggregate {
-  return {
-    activity: null,
-    activityDetail: null,
-    lastText: null,
-    counter: null,
-    lastEventAt: null,
-    liveSignalAt: null,
-    eventCount: 0,
-    firstOrder: Number.POSITIVE_INFINITY,
-    activityOrder: -1,
-    textOrder: -1,
-    counterOrder: -1,
-  };
-}
-
-function firstString(payload: Record<string, unknown> | undefined, keys: string[]): string | null {
-  if (!payload) return null;
-  for (const key of keys) {
-    const value = payload[key];
-    if (typeof value === "string" && value) return value;
-  }
-  return null;
-}
-
-function firstNumber(payload: Record<string, unknown> | undefined, keys: string[]): number | null {
-  if (!payload) return null;
-  for (const key of keys) {
-    const value = payload[key];
-    if (typeof value === "number" && Number.isFinite(value)) return value;
-  }
-  return null;
-}
-
-function foldActivity(target: ActivityAggregate, event: SignalEvent, order: number): void {
-  target.firstOrder = Math.min(target.firstOrder, order);
-  target.eventCount += 1;
-  if (target.lastEventAt === null || event.ts > target.lastEventAt) {
-    target.lastEventAt = event.ts;
-  }
-
-  const text = firstString(event.payload, ["text", "assistant_text", "delta"]);
-  if (text) {
-    target.lastText = text;
-    target.textOrder = order;
-  }
-
-  const count = firstNumber(event.payload, ["token_count", "tokens", "event_count"]);
-  if (count !== null) {
-    target.counter = count;
-    target.counterOrder = order;
-  }
-
-  const toolName = firstString(event.payload, ["tool_name", "tool"]);
-  if (
-    TOOL_KINDS.has(event.kind) ||
-    STREAM_KINDS.has(event.kind) ||
-    text ||
-    toolName ||
-    count !== null
-  ) {
-    if (target.liveSignalAt === null || event.ts > target.liveSignalAt) {
-      target.liveSignalAt = event.ts;
-    }
-  }
-
-  if (TOOL_KINDS.has(event.kind) || toolName) {
-    target.activity = "tool";
-    target.activityDetail = toolName;
-    target.activityOrder = order;
-  } else if (STREAM_KINDS.has(event.kind) || text) {
-    target.activity = "streaming";
-    target.activityDetail = null;
-    target.activityOrder = order;
-  } else if (event.kind === "NodeStarted") {
-    target.activity = "thinking";
-    target.activityDetail = null;
-    target.activityOrder = order;
-  } else if (event.kind === "NodeQueued") {
-    target.activity = "waiting";
-    target.activityDetail = null;
-    target.activityOrder = order;
-  }
-}
-
-function mergeActivity(target: ActivityAggregate, source: ActivityAggregate): void {
-  target.firstOrder = Math.min(target.firstOrder, source.firstOrder);
-  target.eventCount += source.eventCount;
-  if (
-    source.lastEventAt !== null &&
-    (target.lastEventAt === null || source.lastEventAt > target.lastEventAt)
-  ) {
-    target.lastEventAt = source.lastEventAt;
-  }
-  if (
-    source.liveSignalAt !== null &&
-    (target.liveSignalAt === null || source.liveSignalAt > target.liveSignalAt)
-  ) {
-    target.liveSignalAt = source.liveSignalAt;
-  }
-  if (source.textOrder > target.textOrder) {
-    target.lastText = source.lastText;
-    target.textOrder = source.textOrder;
-  }
-  if (source.counterOrder > target.counterOrder) {
-    target.counter = source.counter;
-    target.counterOrder = source.counterOrder;
-  }
-  if (source.activityOrder > target.activityOrder) {
-    target.activity = source.activity;
-    target.activityDetail = source.activityDetail;
-    target.activityOrder = source.activityOrder;
-  }
-}
-
-function activitySnapshot(source: ActivityAggregate): NodeActivitySnapshot {
-  return {
-    activity: source.activity,
-    activityDetail: source.activityDetail,
-    lastText: source.lastText,
-    counter: source.counter,
-    lastEventAt: source.lastEventAt,
-    liveSignalAt: source.liveSignalAt,
-    eventCount: source.eventCount,
-  };
 }
 
 export function gateOutcomeFromEvent(event: SignalEvent): SignalGateOutcome | null {
@@ -248,15 +102,13 @@ export class SignalProjection {
   private highestSeq = 0;
   private readonly retainedIds = new Set<string>();
 
-  private readonly operationOrder: string[] = [];
-  private readonly operations = new Map<string, OperationAggregate>();
-  private readonly plainEdges = new Set<string>();
-  private readonly independentSpawnOrigins = new Map<string, { source: string; target: string }>();
-  private readonly higherTierEscalations = new Set<string>();
+  // The same folds the batch builders use; the sequence and id checks in
+  // append() decide which rows reach them.
+  private readonly graph = new OperationGraphReducer();
+  private readonly statuses = new NodeStatusReducer();
 
-  private readonly statusByName = new Map<string, NodeSignalStatus>();
-  private readonly activityByName = new Map<string, ActivityAggregate>();
-  private readonly unresolvedActivityByOp = new Map<string, ActivityAggregate>();
+  private readonly activityByName = new Map<string, NodeActivityAggregate>();
+  private readonly unresolvedActivityByOp = new Map<string, NodeActivityAggregate>();
   private readonly nameByOp = new Map<string, string>();
 
   private readonly laneOrder: string[] = [];
@@ -282,8 +134,8 @@ export class SignalProjection {
     this.accepted += 1;
     this.appendRaw(event);
     this.appendLane(event);
-    this.appendOperation(event);
-    this.appendStatus(event);
+    this.graph.add(event);
+    this.statuses.add(event);
     this.appendActivity(event);
     const gateOutcome = gateOutcomeFromEvent(event);
     if (gateOutcome) this.latestGateOutcome = gateOutcome;
@@ -314,93 +166,6 @@ export class SignalProjection {
     }
     lane.count += 1;
     lane.status = advanceLane(lane.status, laneSignal(event));
-  }
-
-  private appendOperation(event: SignalEvent): void {
-    if (!event.op_id) return;
-
-    if (event.kind === "NodeSpawned") {
-      const parentId = event.payload?.parent_id;
-      if (
-        event.payload?.independent === true &&
-        typeof parentId === "string" &&
-        parentId &&
-        parentId !== event.op_id
-      ) {
-        const key = `${parentId}→${event.op_id}`;
-        this.independentSpawnOrigins.set(key, { source: parentId, target: event.op_id });
-      }
-      return;
-    }
-
-    if (!operationStatusForSignal(event.kind)) return;
-    if (event.kind === "NodeEscalated" && event.payload?.route === "higher_tier") {
-      this.higherTierEscalations.add(event.op_id);
-    }
-
-    let aggregate = this.operations.get(event.op_id);
-    if (!aggregate) {
-      aggregate = {
-        name: "",
-        status: "queued",
-        causeOpId: null,
-        elapsed: 0,
-        firstTs: event.ts,
-        lastTs: event.ts,
-        eventCount: 0,
-      };
-      this.operations.set(event.op_id, aggregate);
-      this.operationOrder.push(event.op_id);
-    }
-
-    aggregate.status = advanceLane(aggregate.status, laneSignal(event));
-    aggregate.eventCount += 1;
-    aggregate.firstTs = Math.min(aggregate.firstTs, event.ts);
-    aggregate.lastTs = Math.max(aggregate.lastTs, event.ts);
-
-    const payload = event.payload;
-    const name = payload?.name;
-    if (!aggregate.name && typeof name === "string" && name) aggregate.name = name;
-    const elapsed = payload?.elapsed;
-    if (typeof elapsed === "number" && elapsed > aggregate.elapsed) aggregate.elapsed = elapsed;
-
-    const causeOpId = payload?.cause_op_id;
-    const parentId = payload?.parent_id;
-    const primaryCause =
-      (typeof causeOpId === "string" && causeOpId) ||
-      (typeof parentId === "string" && parentId) ||
-      null;
-    if (primaryCause) {
-      if (!aggregate.causeOpId) aggregate.causeOpId = primaryCause;
-      if (primaryCause !== event.op_id) this.plainEdges.add(`${primaryCause}→${event.op_id}`);
-    }
-
-    const dependsOn = payload?.depends_on;
-    if (Array.isArray(dependsOn)) {
-      for (const dependency of dependsOn) {
-        if (typeof dependency === "string" && dependency && dependency !== event.op_id) {
-          this.plainEdges.add(`${dependency}→${event.op_id}`);
-        }
-      }
-    }
-  }
-
-  private appendStatus(event: SignalEvent): void {
-    if (!operationStatusForSignal(event.kind)) return;
-    const name = typeof event.payload?.name === "string" ? event.payload.name : "";
-    if (!name) return;
-    const previous = this.statusByName.get(name) ?? {
-      status: "queued" as OperationStatus,
-      elapsed: 0,
-      eventCount: 0,
-    };
-    const elapsed = event.payload?.elapsed;
-    this.statusByName.set(name, {
-      status: advanceLane(previous.status, laneSignal(event)),
-      elapsed:
-        typeof elapsed === "number" && elapsed > previous.elapsed ? elapsed : previous.elapsed,
-      eventCount: previous.eventCount + 1,
-    });
   }
 
   private appendActivity(event: SignalEvent): void {
@@ -461,7 +226,7 @@ export class SignalProjection {
   }
 
   get nodeStatuses(): Map<string, NodeSignalStatus> {
-    return new Map(Array.from(this.statusByName, ([name, value]) => [name, { ...value }] as const));
+    return this.statuses.snapshot();
   }
 
   get nodeActivity(): Map<string, NodeActivitySnapshot> {
@@ -473,49 +238,7 @@ export class SignalProjection {
   }
 
   get operationGraph(): OperationGraphState {
-    const edges = new Set(this.plainEdges);
-    const causeByOp = new Map(
-      Array.from(this.operations, ([opId, aggregate]) => [opId, aggregate.causeOpId] as const),
-    );
-    const names = new Map(
-      Array.from(this.operations, ([opId, aggregate]) => [opId, aggregate.name] as const),
-    );
-    const continuations: OperationEdge[] = [];
-
-    for (const [key, origin] of this.independentSpawnOrigins) {
-      if (!this.higherTierEscalations.has(origin.source)) continue;
-      edges.delete(key);
-      causeByOp.set(origin.target, null);
-      continuations.push({ ...origin, continuation: true });
-
-      const originName = names.get(origin.source);
-      const childName = names.get(origin.target);
-      const originHasReadableName = Boolean(originName) && originName !== origin.source.slice(0, 8);
-      const childHasFallbackName = !childName || childName === origin.target.slice(0, 8);
-      if (originHasReadableName && childHasFallbackName) {
-        names.set(origin.target, `${originName} escalation retry`);
-      }
-    }
-
-    const nodes = this.operationOrder.map((opId) => {
-      const aggregate = this.operations.get(opId)!;
-      return {
-        opId,
-        name: names.get(opId) ?? "",
-        status: aggregate.status,
-        causeOpId: causeByOp.get(opId) ?? null,
-        elapsed: aggregate.elapsed,
-        firstTs: aggregate.firstTs,
-        lastTs: aggregate.lastTs,
-        eventCount: aggregate.eventCount,
-      };
-    });
-
-    const plain = Array.from(edges, (key) => {
-      const [source, target] = key.split("→");
-      return { source: source!, target: target! };
-    });
-    return { nodes, edges: [...transitiveReduce(plain), ...continuations] };
+    return this.graph.snapshot();
   }
 
   snapshot(): SignalProjectionSnapshot {

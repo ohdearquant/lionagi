@@ -18,6 +18,7 @@ import shlex
 import pytest
 
 from lionagi._errors import ConfigurationError
+from lionagi._settings import user_settings_path
 
 child_sandbox = importlib.import_module("lionhub.agent.child_sandbox")
 claude_code = importlib.import_module("lionhub.providers.anthropic.claude_code")
@@ -46,6 +47,7 @@ def _stubbed_cli(monkeypatch, tmp_path_factory):
     """
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
     monkeypatch.delenv("LIONAGI_LOGINS_DIR", raising=False)
@@ -384,4 +386,6 @@ def test_the_real_backend_check_names_the_missing_programs(monkeypatch, tmp_path
     monkeypatch.setattr(child_sandbox.shutil, "which", lambda name: None)
     with pytest.raises(ConfigurationError, match="bwrap") as caught:
         request._child_sandbox_settings()
-    assert str(caught.value).endswith(child_sandbox.CHILD_SANDBOX_OPT_OUT)
+    assert str(caught.value).endswith(
+        f"{child_sandbox.CHILD_SANDBOX_OPT_OUT}, {user_settings_path(check=False)}."
+    )

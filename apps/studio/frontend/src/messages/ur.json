@@ -81,6 +81,34 @@
     "empty": "فی الحال کوئی سیشن چل نہیں رہا یا کیو میں نہیں ہے۔"
   },
   "library": {
+    "engineCatalog": {
+      "newPreset": "نیا انجن پری سیٹ",
+      "editPreset": "انجن پری سیٹ میں ترمیم کریں",
+      "preset": "پری سیٹ",
+      "blueprint": "خاکہ",
+      "name": "پری سیٹ کا نام",
+      "options": "دستیاب اختیارات",
+      "version": "خاکے کا نسخہ",
+      "topology": "پروٹوکول کی ساخت",
+      "stages": "مراحل اور منتقلیاں",
+      "noPresets": "کوئی انجن پری سیٹ محفوظ نہیں ہے۔",
+      "incomplete": "کچھ پری سیٹ ظاہر نہیں ہوسکے کیونکہ ان کی شناخت صفحہ بندی کی حد سے طویل ہے۔",
+      "available": "چلانے کے لیے تیار",
+      "unavailable": "غیر دستیاب",
+      "default": "انجن کی طے شدہ قدر",
+      "saveError": "پری سیٹ محفوظ نہیں ہو سکا۔",
+      "replaceOptions": "تمام محفوظ اختیارات کو دکھائی گئی اقدار سے تبدیل کریں۔",
+      "replaceOptionsRequired": "کسی اختیار کو بدلنے سے تمام محفوظ اختیارات بدل جاتے ہیں۔ تصدیق کے لیے تبدیلی والے خانے پر نشان لگائیں۔",
+      "launch": "چلائیں",
+      "retry": "دوبارہ کوشش کریں",
+      "waitingSession": "چلنا شروع ہو گیا۔ انجن سیشن کا انتظار ہے…",
+      "noSession": "انجن سیشن ریکارڈ کیے بغیر کال ختم ہو گئی۔",
+      "openSession": "انجن سیشن کھولیں",
+      "launchError": "انجن نہیں چل سکا۔",
+      "resolveError": "انجن کی کال نہیں پڑھی جا سکی۔",
+      "recent": "حالیہ اجرا",
+      "noRecent": "اس پری سیٹ کا کوئی اجرا ریکارڈ نہیں ہوا۔"
+    },
     "title": "لائبریری",
     "subtitle": "ایجنٹس، ورک فلو، سکلز، اور پلگ اِنز",
     "filterAll": "سب",
@@ -701,9 +729,11 @@
       "title": "مشن کنٹرول",
       "subtitle": "لائیو سسٹم اسٹیٹ — توجہ، فعال رنز، حالیہ ہسٹری",
       "ariaLabel": "مشن کنٹرول",
-      "summary": "⁨{running}⁩ چل رہے · ⁨{attention}⁩ توجہ طلب"
+      "summary": "⁨{running}⁩ چل رہے · ⁨{attention}⁩ توجہ طلب",
+      "summaryRunningOnly": "⁨{running}⁩ چل رہے"
     },
     "attention": {
+      "incomplete": "توجہ طلب اشیا کا ڈیٹا نامکمل ہے۔",
       "title": "توجہ درکار ہے",
       "viewAll": "سب دیکھیں →",
       "open": "کھولیں →",
@@ -712,7 +742,8 @@
         "failed": "انفرا ناکامی",
         "stale": "سٹیل · کوئی سرگرمی نہیں",
         "stuck": "اٹکا ہوا · کوئی پیش رفت نہیں",
-        "gated": "منظوری کا منتظر"
+        "gated": "منظوری کا منتظر",
+        "unavailable": "دستیاب نہیں"
       },
       "more": "{count, plural, one {+# مزید — سب دیکھیں →} other {+# مزید — سب دیکھیں →}}",
       "digestLatest": "تازہ ترین: ⁨{name}⁩ · ⁨{age}⁩ پہلے",
@@ -898,6 +929,12 @@
     "tabAria": "⁨{label}⁩ ٹیب ⁨{position}⁩ از ⁨{total}⁩"
   },
   "workflow": {
+    "pinnedRevision": "ورک فلو {name} · نظر ثانی {version}",
+    "unpinnedRevision": "ورک فلو {name} · نظر ثانی درج نہیں ہے",
+    "recordedProfiles": "درج شدہ ورک فلو پروفائلز",
+    "profileSourcePath": "پروفائل کے ماخذ کا راستہ",
+    "profileContentHash": "مواد کا ہیش",
+    "profileToolSettings": "ٹولز کی ترتیبات",
     "editorTitle": "ورک فلو ایڈیٹر",
     "save": "محفوظ کریں",
     "saving": "محفوظ ہو رہا ہے…",
@@ -914,6 +951,11 @@
     "nodeLabel": "لیبل",
     "deleteNode": "نوڈ ہٹائیں",
     "paletteLabel": "نوڈ پیلیٹ",
+    "runInputs": "رن کے ان پٹ (JSON)",
+    "runBaseDir": "بنیادی ڈائریکٹری",
+    "inputsObject": "ان پٹ کو JSON آبجیکٹ کی صورت میں درج کریں۔",
+    "sensitiveInput": "حساس ان پٹ کے لیے حوالہ حل کرنے کا نظام درکار ہے۔",
+    "saveBeforeRun": "چلانے سے پہلے تبدیلیاں محفوظ کریں۔",
     "createTitle": "نیا ورک فلو",
     "createName": "نام",
     "createDescription": "تفصیل",
@@ -937,6 +979,7 @@
     "edgeConditionInputUnsupported": "ان پُٹ نوڈ سے نکلنے والے ایج پر شرط سپورٹ نہیں ہے — درمیانی نوڈ کے ذریعے گیٹ کریں۔",
     "noOutgoingEdges": "کوئی آؤٹ گوئنگ ایج نہیں",
     "kinds": {
+      "agent": "ایجنٹ",
       "input": "اِن پٹ",
       "chat": "چیٹ",
       "parse": "پارز",

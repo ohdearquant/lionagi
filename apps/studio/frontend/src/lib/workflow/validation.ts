@@ -48,7 +48,7 @@ function isEngineConfig(c: unknown): c is WorkflowEngineConfig {
   );
 }
 
-/** V1 spec validation: returns a list of errors (empty = valid). */
+/** Validate an editable workflow graph before saving. */
 export function validateSpec(
   spec: WorkflowSpec,
   knownEngineDefIds?: Set<string>,
@@ -56,9 +56,8 @@ export function validateSpec(
   const errors: ValidationError[] = [];
   const nodeIds = new Set(spec.nodes.map((n) => n.id));
 
-  // Rule 1 — at least one input node
-  const inputNodes = spec.nodes.filter((n) => n.kind === "input");
-  if (inputNodes.length === 0) {
+  // Version 2 binds the declared inputs directly to chat and engine templates.
+  if (spec.version === 1 && !spec.nodes.some((n) => n.kind === "input")) {
     errors.push({ rule: "no-input", message: "Workflow must have at least one input node." });
   }
 

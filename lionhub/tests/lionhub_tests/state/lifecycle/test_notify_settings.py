@@ -1214,7 +1214,11 @@ async def test_cancelled_exec_handler_reaps_the_child_leader(
         else:
             assert process.returncode is not None
 
-        assert await asyncio.wait_for(process.wait(), _NOTIFY_DEADMAN) < 0
+        returncode = await asyncio.wait_for(process.wait(), _NOTIFY_DEADMAN)
+        if returncode == 255:
+            # The asyncio watcher reports 255 if Popen already read the wait status.
+            returncode = started[0].returncode
+        assert returncode is not None and returncode < 0
         assert not child_identity.is_running(), "the notifier child was not reaped"
     finally:
         release_spawn.set()

@@ -3,12 +3,15 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
+import httpx
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, inspect, text
+from sqlalchemy.engine import Engine, make_url
 
 from lionagi.ln.concurrency import CancelScope, sleep
 from lionhub.orchestration.dispatch import (
@@ -17,12 +20,15 @@ from lionhub.orchestration.dispatch import (
     list_dispatches,
     retry_dispatch,
 )
+from lionhub.serve.daemon.app import create_daemon_app
 from lionhub.state import _dispatch_reads as dispatch_reads
 from lionhub.state import db as db_mod
 from lionhub.state._dispatch_reads import dispatch_history, dispatch_rows, dispatch_snapshot
 from lionhub.state.db import StateDB
 from lionhub.state.reasons import DispatchReasons as Reasons
 from lionhub.state.transitions import Actor, StateReason, TransitionRequest, transition
+
+from .conftest import _manage_runner_database
 
 
 @pytest.mark.asyncio
@@ -31,7 +37,7 @@ async def test_postgres_dispatch_snapshot_disposes_engine_after_cancellation(mon
     monkeypatch.setattr(
         db_mod, "settings", db_mod.settings.model_copy(update={"LIONAGI_STATE_DB_URL": target})
     )
-    connection = SimpleNamespace(exec_driver_sql=AsyncMock())
+    connection = SimpleNamespace(exec_driver_sql=AsyncMock(), run_sync=AsyncMock(return_value=True))
     disposed = False
 
     @asynccontextmanager
@@ -167,3 +173,89 @@ async def test_current_dispatch_reason_and_full_history_share_the_native_row(
             Reasons.PENDING_ENQUEUED,
         ]
         assert history[1]["metadata"]["attempt"] == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["sqlite", "postgresql"])
+async def test_dispatch_http_list_reads_only_summary_columns_and_handles_missing_outbox(
+    backend, tmp_path, request, monkeypatch
+):
+    async with AsyncExitStack() as cleanup:
+        if backend == "postgresql":
+            admin = request.getfixturevalue("pg_url")
+            database = make_url(admin).set(database=f"dispatch_reads_{uuid4().hex}")
+            target = database.render_as_string(hide_password=False)
+            assert await _manage_runner_database(admin, target, create=True)
+            cleanup.push_async_callback(_manage_runner_database, admin, target, create=False)
+        else:
+            target = str(tmp_path / "dispatch.db")
+        monkeypatch.setattr(
+            db_mod, "settings", db_mod.settings.model_copy(update={"LIONAGI_STATE_DB_URL": target})
+        )
+        monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", "dispatch-test")
+        app = create_daemon_app()
+        engines = []
+        make_engine = dispatch_reads.make_engine
+
+        def count_engine(url):
+            engine = make_engine(url)
+            engines.append(engine)
+            return engine
+
+        monkeypatch.setattr(dispatch_reads, "make_engine", count_engine)
+        # Supply the same engine owner as the serving lifespan, without starting the scheduler.
+        app.state.dispatch_read_engine = await cleanup.enter_async_context(
+            dispatch_reads._dispatch_read_engines()
+        )
+        client = await cleanup.enter_async_context(
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://127.0.0.1",
+                headers={"Authorization": "Bearer dispatch-test"},
+            )
+        )
+        assert (await client.get("/api/dispatch/")).json() == {"dispatches": []}
+        assert (await client.get("/api/dispatch/missing")).status_code == 404
+
+        if backend == "postgresql":
+            (engine,) = engines
+            async with engine.connect() as connection:
+                tables = await connection.run_sync(lambda c: inspect(c).get_table_names())
+                assert {"dispatch_outbox", "status_transitions", "schema_meta"}.isdisjoint(tables)
+        else:
+            assert not (tmp_path / "dispatch.db").exists()
+
+        async with StateDB() as db:
+            keys = [
+                await enqueue_dispatch(db, kind="notice", deliver_to="test", ack_required=True)
+                for _ in range(2)
+            ]
+            async with db._tx() as conn:
+                await conn.execute(text("UPDATE dispatch_outbox SET created_at=123"))
+            full = await list_dispatches(db)
+            assert all(row["ack_token"] and isinstance(row["payload"], dict) for row in full)
+
+        projections = []
+
+        def capture_columns(conn, cursor, statement, parameters, context, executemany):
+            if "FROM dispatch_outbox d " in statement:
+                projections.append((statement, [column[0] for column in cursor.description]))
+
+        event.listen(Engine, "after_cursor_execute", capture_columns)
+        cleanup.callback(event.remove, Engine, "after_cursor_execute", capture_columns)
+        listing = await client.get("/api/dispatch/", params={"limit": 1})
+        assert listing.status_code == 200
+        (row,) = listing.json()["dispatches"]
+        ((statement, columns),) = projections
+        assert (
+            statement.rsplit("ORDER BY ", 1)[1].split(" LIMIT ", 1)[0] == "d.created_at DESC, d.id"
+        )
+        assert set(columns) == set(row)
+        assert {"ack_token", "payload"}.isdisjoint(columns)
+        assert row["id"] == min(keys)
+        detail = await client.get(f"/api/dispatch/{row['id']}")
+        assert detail.status_code == 200
+        body = detail.json()
+        assert body.pop("transitions")[0]["entity_id"] == row["id"]
+        assert body == row
+        assert len(engines) == (1 if backend == "postgresql" else 0)

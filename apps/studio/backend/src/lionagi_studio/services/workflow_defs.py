@@ -6,14 +6,16 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from functools import partial as _partial
 from typing import Any
 
 from fastapi import HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import IntegrityError as SAIntegrityError
 
 from lionagi.ln import short_id
 from lionhub.state.db import StateDB, state_db_known_absent
+from lionhub.state.workflow_revisions import WorkflowRevisionConflictError
 
 from ..registry import studio_route
 
@@ -22,9 +24,8 @@ class NameConflictError(Exception):
     """Workflow definition name is already taken."""
 
 
-# Closed set of node kinds — must match the Designer frontend's WorkflowNodeKind.
-# 'gate' was removed (conditions now live on edges, not gate nodes); a saved def
-# still carrying one fails validation/load with an actionable error.
+# The original canvas vocabulary. Version 2 additionally admits profile agents and
+# verdict gates. A stored version 1 gate keeps its historical load refusal.
 _VALID_NODE_KINDS: frozenset[str] = frozenset({"input", "chat", "parse", "fanout", "engine"})
 
 _MAX_NODES = 200
@@ -35,10 +36,28 @@ def _validate_spec(spec: dict[str, Any] | None) -> None:
     """Validate a workflow spec's graph shape; raises ValueError on problems."""
     if spec is None:
         return
+    _validate_graph_shape(spec)
+    if spec["version"] == 2:
+        from ._workflow_bindings import _validate_declarations
+        from .workflow_compile import WorkflowCompileError
+
+        try:
+            _validate_declarations(spec)
+        except WorkflowCompileError as exc:
+            raise ValueError(f"node {exc.node_id}: {exc.message}") from exc
+        return
+    for field in ("inputs", "outputs"):
+        vals = spec.get(field, [])
+        if not isinstance(vals, list) or not all(isinstance(v, str) for v in vals):
+            raise ValueError(f"spec_json.{field} must be an array of strings")
+
+
+def _validate_graph_shape(spec: dict[str, Any]) -> None:
     if not isinstance(spec, dict):
         raise ValueError("spec_json must be an object")
-    if spec.get("version") != 1:
-        raise ValueError(f"spec_json.version must be 1, got {spec.get('version')!r}")
+    version = spec.get("version")
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError(f"spec_json.version must be 1 or 2, got {spec.get('version')!r}")
     if "base_dir" in spec:
         raise ValueError(
             "spec_json must not carry a top-level 'base_dir' field — base_dir "
@@ -55,6 +74,7 @@ def _validate_spec(spec: dict[str, Any] | None) -> None:
     if len(edges) > _MAX_EDGES:
         raise ValueError(f"spec_json.edges exceeds the {_MAX_EDGES}-edge limit")
 
+    valid_kinds = _VALID_NODE_KINDS | {"agent", "gate"} if version == 2 else _VALID_NODE_KINDS
     node_ids: set[str] = set()
     for node in nodes:
         if not isinstance(node, dict):
@@ -66,10 +86,9 @@ def _validate_spec(spec: dict[str, Any] | None) -> None:
             raise ValueError(f"duplicate node id {node_id!r}")
         node_ids.add(node_id)
         kind = node.get("kind")
-        if kind not in _VALID_NODE_KINDS:
+        if not isinstance(kind, str) or kind not in valid_kinds:
             raise ValueError(
-                f"node {node_id!r} has invalid kind {kind!r}. "
-                f"Valid kinds: {sorted(_VALID_NODE_KINDS)}"
+                f"node {node_id!r} has invalid kind {kind!r}. Valid kinds: {sorted(valid_kinds)}"
             )
         if kind == "chat":
             _validate_chat_config(node_id, node.get("config"))
@@ -98,11 +117,6 @@ def _validate_spec(spec: dict[str, Any] | None) -> None:
         if condition is not None and (not isinstance(condition, str) or not condition.strip()):
             raise ValueError(f"edge {edge_id!r} condition must be a non-empty string")
 
-    for field in ("inputs", "outputs"):
-        vals = spec.get(field, [])
-        if not isinstance(vals, list) or not all(isinstance(v, str) for v in vals):
-            raise ValueError(f"spec_json.{field} must be an array of strings")
-
 
 def _validate_chat_config(node_id: str, config: Any) -> None:
     """WorkflowChatConfig: {prompt: str (required), model?: str}."""
@@ -123,8 +137,11 @@ def _validate_chat_config(node_id: str, config: Any) -> None:
 
 
 def _find_gate_node_ids(spec: dict[str, Any] | None) -> list[str]:
-    """Ids of any 'gate' nodes in *spec* — the kind was removed; see _VALID_NODE_KINDS."""
+    """Find removed gates in stored definitions that predate version 2 verdict gates."""
     if not isinstance(spec, dict):
+        return []
+    version = spec.get("version")
+    if type(version) is int and version == 2:
         return []
     return [
         node.get("id")
@@ -145,11 +162,16 @@ async def list_workflow_defs(*, limit: int = 100, offset: int = 0) -> list[dict[
         return await db.list_workflow_defs(limit=limit, offset=offset)
 
 
-async def get_workflow_def(def_id: str) -> dict[str, Any] | None:
+async def get_workflow_def(
+    def_id: str,
+    *,
+    revision: int | None = None,
+    content_hash: str | None = None,
+) -> dict[str, Any] | None:
     if state_db_known_absent():
         return None
     async with StateDB() as db:
-        return await db.get_workflow_def(def_id)
+        return await db.get_workflow_def(def_id, revision=revision, content_hash=content_hash)
 
 
 async def create_workflow_def(data: dict[str, Any]) -> dict[str, Any]:
@@ -175,27 +197,24 @@ async def create_workflow_def(data: dict[str, Any]) -> dict[str, Any]:
     return {"id": def_id, "name": name, "created_at": now}
 
 
-async def update_workflow_def(def_id: str, fields: dict[str, Any]) -> bool:
+async def _save_workflow_def(def_id: str, fields: dict[str, Any]) -> int | None:
+    if "name" in fields:
+        fields = {**fields, "name": fields["name"].strip()}
+        _validate_name(fields["name"])
+    if "spec_json" in fields:
+        _validate_spec(fields["spec_json"])
     async with StateDB() as db:
-        existing = await db.get_workflow_def(def_id)
-        if not existing:
-            return False
-        if not fields:
-            return True
-
-        if "name" in fields:
-            fields["name"] = fields["name"].strip()
-            _validate_name(fields["name"])
-        if "spec_json" in fields:
-            _validate_spec(fields["spec_json"])
-
         try:
-            await db.update_workflow_def(def_id, **fields)
+            return await db.update_workflow_def(def_id, **fields)
         except (sqlite3.IntegrityError, SAIntegrityError) as exc:
             raise NameConflictError(
                 f"Workflow definition name {fields.get('name')!r} already exists"
             ) from exc
-    return True
+
+
+async def update_workflow_def(def_id: str, fields: dict[str, Any]) -> bool:
+    """Keep the service's existing success predicate for in-process callers."""
+    return await _save_workflow_def(def_id, fields) is not None
 
 
 async def delete_workflow_def(def_id: str) -> bool:
@@ -203,19 +222,34 @@ async def delete_workflow_def(def_id: str) -> bool:
         return await db.delete_workflow_def(def_id)
 
 
-class CreateWorkflowDefRequest(BaseModel):
+class _WorkflowWriteRequest(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _reserve_namespace(cls, value: Any) -> Any:
+        if isinstance(value, dict) and "namespace" in value:
+            raise ValueError("workflow namespace is reserved")
+        return value
+
+
+class CreateWorkflowDefRequest(_WorkflowWriteRequest):
     name: str
     description: str | None = None
     spec_json: dict[str, Any] | None = None
 
 
-class UpdateWorkflowDefRequest(BaseModel):
+class UpdateWorkflowDefRequest(_WorkflowWriteRequest):
+    expected_revision: int | None = Field(None, ge=1)
+    message: str | None = None
     name: str | None = None
     description: str | None = None
     spec_json: dict[str, Any] | None = None
 
 
-@studio_route("/workflow-defs/", method="GET", area="workflow-defs", name="list_workflow_defs")
+_get = _partial(studio_route, method="GET", area="workflow-defs")
+_post = _partial(studio_route, method="POST", area="workflow-defs")
+
+
+@_get("/workflow-defs/", name="list_workflow_defs")
 async def list_workflow_defs_route(
     limit: int = Query(default=100, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -223,13 +257,7 @@ async def list_workflow_defs_route(
     return await list_workflow_defs(limit=limit, offset=offset)
 
 
-@studio_route(
-    "/workflow-defs/",
-    method="POST",
-    area="workflow-defs",
-    status_code=201,
-    name="create_workflow_def",
-)
+@_post("/workflow-defs/", status_code=201, name="create_workflow_def")
 async def create_workflow_def_route(body: CreateWorkflowDefRequest) -> dict[str, Any]:
     try:
         return await create_workflow_def(body.model_dump(exclude_none=True))
@@ -239,11 +267,17 @@ async def create_workflow_def_route(body: CreateWorkflowDefRequest) -> dict[str,
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@studio_route(
-    "/workflow-defs/{def_id}", method="GET", area="workflow-defs", name="get_workflow_def"
-)
-async def get_workflow_def_route(def_id: str) -> dict[str, Any]:
-    data = await get_workflow_def(def_id)
+@_get("/workflow-defs/{def_id}", name="get_workflow_def")
+async def get_workflow_def_route(
+    def_id: str,
+    revision: int | None = None,
+    content_hash: str | None = None,
+    validate_shape: bool = False,
+) -> dict[str, Any]:
+    try:
+        data = await get_workflow_def(def_id, revision=revision, content_hash=content_hash)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if data is None:
         raise HTTPException(status_code=404, detail=f"Workflow definition '{def_id}' not found")
     gate_ids = _find_gate_node_ids(data.get("spec_json"))
@@ -257,6 +291,11 @@ async def get_workflow_def_route(def_id: str) -> dict[str, Any]:
                 "remove or replace these nodes before it can be loaded."
             ),
         )
+    if validate_shape and revision is None and content_hash is None:
+        try:
+            _validate_spec(data.get("spec_json"))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     return data
 
 
@@ -264,16 +303,22 @@ async def get_workflow_def_route(def_id: str) -> dict[str, Any]:
     "/workflow-defs/{def_id}", method="PUT", area="workflow-defs", name="update_workflow_def"
 )
 async def update_workflow_def_route(def_id: str, body: UpdateWorkflowDefRequest) -> dict[str, Any]:
+    """Save a definition and return its head revision.
+
+    A changed graph appends a revision that records ``message``. A name or
+    description edit, or a resent graph with the same content, keeps the current
+    revision and ignores ``message``.
+    """
     fields = body.model_dump(exclude_none=True)
     try:
-        ok = await update_workflow_def(def_id, fields)
-    except NameConflictError as exc:
+        revision = await _save_workflow_def(def_id, fields)
+    except (WorkflowRevisionConflictError, NameConflictError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if not ok:
+    if revision is None:
         raise HTTPException(status_code=404, detail=f"Workflow definition '{def_id}' not found")
-    return {"ok": True}
+    return {"ok": True, "revision": revision}
 
 
 @studio_route(
@@ -289,25 +334,45 @@ async def delete_workflow_def_route(def_id: str) -> dict[str, Any]:
 class RunWorkflowDefRequest(BaseModel):
     inputs: dict[str, Any] | None = None
     base_dir: str | None = None
+    expected_spec: dict[str, Any] | None = None
+    expected_profiles: dict[str, Any] | None = None
 
 
 @studio_route(
-    "/workflow-defs/{def_id}/run",
+    "/workflow-defs/{def_id}/check-run",
     method="POST",
     area="workflow-defs",
-    status_code=202,
-    name="run_workflow_def",
+    name="check_workflow_run",
 )
+async def check_workflow_run_route(def_id: str, body: RunWorkflowDefRequest) -> dict[str, Any]:
+    """Compile the supplied run arguments against the saved definition without starting a session."""
+    return await _workflow_request(def_id, body, check_only=True)
+
+
+@_post("/workflow-defs/{def_id}/run", status_code=202, name="run_workflow_def")
 async def run_workflow_def_route(def_id: str, body: RunWorkflowDefRequest) -> dict[str, Any]:
     """Compile *def_id* and execute it via Session.flow; returns {run_id, status}.
 
     run_id is the same id GET /api/sessions/{id} already reads — no new telemetry surface.
     """
+    return await _workflow_request(def_id, body, check_only=False)
+
+
+async def _workflow_request(
+    def_id: str, body: RunWorkflowDefRequest, *, check_only: bool
+) -> dict[str, Any]:
     from .workflow_compile import WorkflowCompileError
     from .workflow_run import WorkflowNotFoundError, run_workflow_def
 
     try:
-        return await run_workflow_def(def_id, body.inputs, base_dir=body.base_dir)
+        return await run_workflow_def(
+            def_id,
+            body.inputs,
+            base_dir=body.base_dir,
+            _check_only=check_only,
+            _expected_spec=body.expected_spec,
+            _expected_profiles=body.expected_profiles,
+        )
     except WorkflowNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except WorkflowCompileError as exc:

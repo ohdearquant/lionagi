@@ -255,6 +255,8 @@ async def test_flow_dynamic_branch_allocation():
         new_branch._message_manager = MagicMock()
         new_branch._message_manager.pile = MagicMock()
         new_branch._message_manager.pile.clear = MagicMock()
+        new_branch.operate = AsyncMock(return_value="result")
+        new_branch.get_operation = MagicMock(return_value=new_branch.operate)
         return new_branch
 
     # Create a complex graph
@@ -293,6 +295,7 @@ async def test_flow_dynamic_branch_allocation():
         return "result"
 
     default_branch.operate = AsyncMock(side_effect=mock_operate)
+    default_branch.get_operation = MagicMock(return_value=default_branch.operate)
 
     session = Session()
     session.default_branch = default_branch
@@ -302,6 +305,7 @@ async def test_flow_dynamic_branch_allocation():
 
     # Count total operations (1 root + 3 branches + 6 leaves = 10)
     total_ops = 10
+    assert result["failed_operations"] == []
     assert len(result["completed_operations"]) == total_ops
 
     # All operations should get branches pre-allocated

@@ -29,6 +29,7 @@ async def test_planned_worker_profile_restriction_survives_failed_retry(
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     def allocate(save_dir=None, run_id=None):
         run = RunDir(

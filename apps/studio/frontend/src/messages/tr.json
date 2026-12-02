@@ -81,6 +81,34 @@
     "empty": "şu anda çalışan veya kuyruğa alınmış oturum yok."
   },
   "library": {
+    "engineCatalog": {
+      "newPreset": "Yeni motor ön ayarı",
+      "editPreset": "Motor ön ayarını düzenle",
+      "preset": "Ön ayar",
+      "blueprint": "Şablon",
+      "name": "Ön ayar adı",
+      "options": "Desteklenen seçenekler",
+      "version": "Şablon sürümü",
+      "topology": "Protokol topolojisi",
+      "stages": "Aşamalar ve geçişler",
+      "noPresets": "Kayıtlı motor ön ayarı yok.",
+      "incomplete": "Bazı ön ayarların kimlikleri sayfalama sınırını aştığı için listelenemedi.",
+      "available": "Başlatılabilir",
+      "unavailable": "Kullanılamıyor",
+      "default": "Motor varsayılanı",
+      "saveError": "Ön ayar kaydedilemedi.",
+      "replaceOptions": "Kayıtlı tüm seçenekleri gösterilen değerlerle değiştir.",
+      "replaceOptionsRequired": "Bir seçeneği değiştirmek tüm kayıtlı seçenekleri değiştirir. Onaylamak için değiştirme kutusunu işaretleyin.",
+      "launch": "Başlat",
+      "retry": "Yeniden dene",
+      "waitingSession": "Başlatıldı. Motor oturumu bekleniyor…",
+      "noSession": "Çağrı, motor oturumu kaydetmeden tamamlandı.",
+      "openSession": "Motor oturumunu aç",
+      "launchError": "Motor başlatılamadı.",
+      "resolveError": "Motor çağrısı okunamadı.",
+      "recent": "Son çalıştırmalar",
+      "noRecent": "Bu ön ayar için kayıtlı çalıştırma yok."
+    },
     "title": "kitaplık",
     "subtitle": "ajanlar, iş akışları, beceriler ve eklentiler",
     "filterAll": "tümü",
@@ -701,9 +729,11 @@
       "title": "görev kontrol merkezi",
       "subtitle": "canlı sistem durumu — dikkat, aktif çalıştırmalar, son geçmiş",
       "ariaLabel": "görev kontrol merkezi",
-      "summary": "{running} çalışıyor · {attention} dikkat gerektiriyor"
+      "summary": "{running} çalışıyor · {attention} dikkat gerektiriyor",
+      "summaryRunningOnly": "{running} çalışıyor"
     },
     "attention": {
+      "incomplete": "İlgilenilmesi gereken öğelerin verileri eksik.",
       "title": "dikkat gerekiyor",
       "viewAll": "tümünü gör →",
       "open": "aç →",
@@ -712,7 +742,8 @@
         "failed": "altyapı hatası",
         "stale": "hareketsiz · etkinlik yok",
         "stuck": "takıldı · ilerleme yok",
-        "gated": "onay bekliyor"
+        "gated": "onay bekliyor",
+        "unavailable": "Kullanılamıyor"
       },
       "more": "{count, plural, one {+# daha — tümünü gör →} other {+# daha — tümünü gör →}}",
       "digestLatest": "en son: {name} · {age} önce",
@@ -902,6 +933,12 @@
     "tabAria": "{label} sekmesi {position}/{total}"
   },
   "workflow": {
+    "pinnedRevision": "{name} iş akışı · sürüm {version}",
+    "unpinnedRevision": "{name} iş akışı · sürüm sabitlenmemiş",
+    "recordedProfiles": "Kaydedilen iş akışı profilleri",
+    "profileSourcePath": "Profil kaynak yolu",
+    "profileContentHash": "İçerik özeti",
+    "profileToolSettings": "Araç ayarları",
     "editorTitle": "iş akışı düzenleyici",
     "save": "kaydet",
     "saving": "kaydediliyor…",
@@ -918,6 +955,11 @@
     "nodeLabel": "etiket",
     "deleteNode": "düğümü kaldır",
     "paletteLabel": "düğüm paleti",
+    "runInputs": "Çalıştırma girdileri (JSON)",
+    "runBaseDir": "Temel dizin",
+    "inputsObject": "Girdileri bir JSON nesnesi olarak girin.",
+    "sensitiveInput": "Hassas girdiler için bir başvuru çözümleyicisi gerekir.",
+    "saveBeforeRun": "Çalıştırmadan önce değişiklikleri kaydedin.",
     "createTitle": "yeni iş akışı",
     "createName": "ad",
     "createDescription": "açıklama",
@@ -941,6 +983,7 @@
     "edgeConditionInputUnsupported": "bir giriş (input) düğümünden çıkan kenarlarda koşul desteklenmez — ara bir düğüm üzerinden yönlendirin.",
     "noOutgoingEdges": "giden bağlantı yok",
     "kinds": {
+      "agent": "ajan",
       "input": "girdi",
       "chat": "sohbet",
       "parse": "ayrıştır",

@@ -5,12 +5,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import json
 import logging
 import math
 import os
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
@@ -23,6 +25,7 @@ from lionagi._provider_errors import (
     ProviderTeardownError,
     classify_provider_error,
 )
+from lionagi._settings import user_settings_path
 from lionagi.libs.path_safety import check_paths_safe, contain_paths_in_root
 from lionagi.ln.concurrency import current_time
 from lionagi.ln.concurrency.utils import maybe_await
@@ -36,6 +39,7 @@ from lionhub.providers._cli_subprocess import (
     GEMINI_AUTH_ENV,
     _resolve_cli_path,
     discover_cli,
+    message_entries,
     ndjson_from_cli,
     print_readable,
     resolve_cli_workspace,
@@ -84,14 +88,18 @@ _AGY_KEYCHAIN_DIR = "~/Library/Keychains"
 #: without it agy cannot read a sign-in made at the console, and signing in again or retrying does
 #: not change that.
 _AGY_SIGN_IN_FAILED = re.compile(r"authentication\s+failed\s+or\s+timed\s+out", re.IGNORECASE)
-_AGY_KEYCHAIN_SIGN_IN = (
-    "agy reads its sign-in from the macOS login keychain through /usr/bin/security, and the "
-    "sandbox lionagi runs it in keeps the keychain service out of its reach, so signing in again "
-    "does not help. To let it in, set `child_sandbox: {agy_keychain: true}` in "
-    "~/.lionagi/settings.yaml; agy can then read ~/Library/Keychains, even where "
-    "child_sandbox.deny_read names it, and any command agy runs can ask /usr/bin/security for any "
-    "keychain item whose access list admits that tool."
-)
+
+
+def _agy_keychain_sign_in() -> str:
+    """Why agy cannot read a console sign-in, naming the settings file that lets it."""
+    return (
+        "agy reads its sign-in from the macOS login keychain through /usr/bin/security, and the "
+        "sandbox lionagi runs it in keeps the keychain service out of its reach, so signing in "
+        "again does not help. To let it in, set `child_sandbox: {agy_keychain: true}` in "
+        f"{user_settings_path(check=False)}; agy can then read ~/Library/Keychains, even where "
+        "child_sandbox.deny_read names it, and any command agy runs can ask /usr/bin/security "
+        "for any keychain item whose access list admits that tool."
+    )
 
 
 def _agy_sign_in_hint() -> str | None:
@@ -109,11 +117,30 @@ def _agy_sign_in_hint() -> str | None:
         # The launch resolved the same settings, so they changed during the run; say nothing
         # rather than guess which policy the run had.
         return None
-    return _AGY_KEYCHAIN_SIGN_IN
+    return _agy_keychain_sign_in()
 
 
 def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
-    """The agy argv for ``request``, run under the macOS sandbox where the host has one.
+    return _confined_agy_argv(
+        binary,
+        workspace=request.cwd(),
+        profile_deny_read=request.profile_deny_read,
+        yolo=request.yolo,
+        argv=lambda native: (
+            request.as_cmd_args() if native else request._cmd_args(native_sandbox=False)
+        ),
+    )
+
+
+def _confined_agy_argv(
+    binary: str,
+    *,
+    workspace: Path,
+    profile_deny_read: tuple[str, ...],
+    yolo: bool,
+    argv: Callable[[bool], list[str]],
+) -> list[str]:
+    """The agy argv run under the macOS sandbox where the host has one.
 
     agy's own ``--sandbox`` restricts its terminal but not where a command writes, so lionagi
     confines the whole process the way it confines the API-route tools: writes only under the
@@ -143,14 +170,14 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
     )
     from lionhub.tools._seatbelt import SeatbeltPolicy, _within, seatbelt_available
 
-    profile_reads = _path_list("profile deny_read", list(request.profile_deny_read))
+    profile_reads = _path_list("profile deny_read", list(profile_deny_read))
     if not seatbelt_available():
         if profile_reads:
             raise ConfigurationError(
                 f"the agent profile declares deny_read, which this run cannot hold: "
                 f"{_GEMINI_NO_SEATBELT}; remove deny_read from the profile"
             )
-        if request.yolo:
+        if yolo:
             raise ConfigurationError(
                 "gemini-cli with yolo needs the macOS sandbox (/usr/bin/sandbox-exec) to keep its "
                 "commands inside the working directory, and this host has none; it is refused even "
@@ -165,9 +192,9 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
                 "account creates new files and reads outside the working directory without "
                 "asking, so nothing here would hold a run to it. To run gemini-cli children "
                 "without the sandbox, set `child_sandbox: {enabled: false}` in "
-                "~/.lionagi/settings.yaml."
+                f"{user_settings_path(check=False)}."
             )
-        return [binary, *request.as_cmd_args()]
+        return [binary, *argv(True)]
     state = []
     for directory in _AGY_STATE_DIRS:
         path = Path(os.path.expanduser(directory))
@@ -186,7 +213,7 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
         # /usr/bin/env would read the path as one more variable to set.
         raise ConfigurationError(f"the agy path {binary!r} contains '='; install it elsewhere")
     policy = SeatbeltPolicy.for_workspace(
-        request.cwd(),
+        workspace,
         network=True,
         extra_roots=state,
         pty=True,
@@ -195,7 +222,7 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
         keychain=keychain,
     )
     env = [f"{name}={value}" for name, value in policy.child_env]
-    return policy.wrap(["/usr/bin/env", *env, binary, *request._cmd_args(native_sandbox=False)])
+    return policy.wrap(["/usr/bin/env", *env, binary, *argv(False)])
 
 
 log = logging.getLogger("antigravity-cli")
@@ -386,11 +413,17 @@ class GeminiCodeRequest(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _validate_message_prompt(cls, data):
+        if not isinstance(data, Mapping):
+            # Pydantic reports input that is not a mapping as a model_type error.
+            return data
         if data.get("prompt"):
             return data
         if (data.get("resume") or data.get("continue_recent")) and data.get("messages"):
             data = dict(data)
-            content = data["messages"][-1]["content"]
+            if not (entries := message_entries(data["messages"])):
+                # An empty one-shot iterable is truthy until it is read.
+                raise ValueError("messages or prompt required")
+            content = entries[-1]["content"]
             data["prompt"] = ln.json_dumps(content) if isinstance(content, dict | list) else content
             return data
         return validate_message_prompt(data)
@@ -458,6 +491,107 @@ GeminiChunk = StreamChunk
 
 
 # --------------------------------------------------------------------------- subprocess seam
+
+
+_MODEL_LIST_TIMEOUT = 10.0
+_MODEL_LIST_MAX_BYTES = 64 * 1024
+
+
+def _listed_model_availability(output: bytes, model: str) -> str:
+    """Interpret a complete, recognized models listing. Other CLI output is inconclusive."""
+
+    def unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("Duplicate field in model listing")
+        return fields
+
+    report = json.loads(output, object_pairs_hook=unique_fields)
+    if not isinstance(report, dict) or report.get("status") != "SUCCESS" or report.get("error"):
+        return "unknown"
+    command = report.get("command")
+    if not isinstance(command, dict) or command.get("name") != "models":
+        return "unknown"
+    data = command.get("data")
+    if not isinstance(data, dict) or data.keys() != {"models"}:
+        return "unknown"
+    rows = data["models"]
+    if not isinstance(rows, list) or not rows:
+        return "unknown"
+    names = set()
+    for row in rows:
+        if not isinstance(row, dict) or row.keys() - {"id", "label"}:
+            return "unknown"
+        model_id, label = row.get("id"), row.get("label", "")
+        if not isinstance(model_id, str) or not model_id.strip() or not isinstance(label, str):
+            return "unknown"
+        names.add(model_id)
+        if label:
+            names.add(label)
+    return "available" if model in names else "unavailable"
+
+
+async def _probe_agy_model(model: str, profile: dict[str, Any]) -> str:
+    """Check the selected run's model using its own CLI, account and child policy."""
+    from lionhub.agent.child_sandbox import resolve_child_sandbox, with_profile_deny_read
+    from lionhub.agent.subscription_accounts import resolve_leg_account
+
+    if not AGY_CLI:
+        return "unknown"
+    output = bytearray()
+
+    def receive(chunk: bytes) -> None:
+        if len(output) + len(chunk) > _MODEL_LIST_MAX_BYTES:
+            raise ValueError("Model list exceeded the output limit")
+        output.extend(chunk)
+
+    def clean_exit(stderr: str, incomplete: str | None) -> None:
+        if stderr or incomplete:
+            raise ValueError("Model listing reported a diagnostic or incomplete output")
+
+    try:
+        async with asyncio.timeout(_MODEL_LIST_TIMEOUT):
+            leg = resolve_leg_account(
+                "gemini_code", account=profile.get("account"), codex_home=profile.get("codex_home")
+            )
+            reads = profile.get("deny_read", ())
+            if reads:
+                with_profile_deny_read(resolve_child_sandbox(None), reads)
+            workspace = Path.cwd()
+            workload = profile.get("workload", DEFAULT_WORKLOAD)
+            command = _confined_agy_argv(
+                AGY_CLI,
+                workspace=workspace,
+                profile_deny_read=tuple(reads),
+                yolo=bool(profile.get("yolo") or profile.get("bypass")),
+                argv=lambda native: [
+                    "--output-format=json",
+                    *(["--sandbox"] if native and workload == "light" else []),
+                    "models",
+                ],
+            )
+            async with contextlib.aclosing(
+                ndjson_from_cli(
+                    command,
+                    cwd=workspace,
+                    engine="gemini",
+                    workload=workload,
+                    env=leg.env if leg else None,
+                    secret_fill_skip=leg.secret_fill_skip if leg else frozenset(),
+                    auth_env=GEMINI_AUTH_ENV,
+                    on_clean_exit=clean_exit,
+                    _stdout_chunk=receive,
+                )
+            ) as stream:
+                async for _ in stream:
+                    pass
+            return _listed_model_availability(bytes(output), model)
+    except ConfigurationError:
+        # Profile inspection reports a configuration refusal to the caller.
+        raise
+    except Exception:
+        # A timeout, child failure or unreadable listing leaves model availability unknown.
+        return "unknown"
 
 
 async def _ndjson_from_cli(request: GeminiCodeRequest):
@@ -695,6 +829,9 @@ class GeminiCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     _handler_kwarg = "gemini_handlers"
     _request_model = GeminiCodeRequest
     _filter_model_fields = False
+    # --conversation <id> continues the conversation agy reported.
+    continues_natively = True
+    continuation_fields = ("resume", "continue_recent")
     # streams_first_output_early stays False: agy's json mode yields only after
     # the whole result arrives, so a first-chunk watchdog can't tell it from a hang.
 
@@ -792,10 +929,12 @@ class GeminiCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
             said = list(dict.fromkeys(named or statuses or unreported))
             if session.session_id:
                 self.session_id = session.session_id
-            raise classify_provider_error(
+            failure = classify_provider_error(
                 "\n".join(said) or "Antigravity session failed",
                 status=session.error_status,
             )
+            failure.provider_session_id = session.session_id or None
+            raise failure
         if not session.result:
             texts = [c.content for c in session.chunks if c.type == "text" and c.content]
             session.result = "\n".join(texts)

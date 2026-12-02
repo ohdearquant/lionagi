@@ -175,6 +175,24 @@ async def test_stream_handler_is_found_by_type_name_when_the_type_is_not_registe
 
 
 @pytest.mark.asyncio
+async def test_stream_handler_prefers_the_concrete_type_when_its_name_is_also_registered():
+    calls = []
+
+    async def by_name(event, chunk_type, chunk, **kw):
+        calls.append(chunk_type)
+        return {"via": "name"}
+
+    async def by_type(event, chunk_type, chunk, **kw):
+        calls.append(chunk_type)
+        return {"via": "type"}
+
+    imodel = _imodel(stream_handlers={"dict": by_name, dict: by_type})
+    with patch.object(imodel.endpoint, "stream", side_effect=_chunks(1)):
+        assert await _drain(imodel) == [{"via": "type"}]
+    assert calls == [dict]
+
+
+@pytest.mark.asyncio
 async def test_pre_event_create_denial_with_exit_raises_the_hook_exception_from_create_event():
     denial = PermissionError("create denied")
 

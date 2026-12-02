@@ -265,14 +265,15 @@ async def test_a_node_sees_the_output_of_the_nodes_it_needs_and_not_of_the_other
 
 
 @pytest.mark.asyncio
-async def test_a_failed_node_does_not_stop_the_nodes_that_need_it(
+async def test_a_failed_node_skips_the_nodes_that_need_it(
     tmp_path, monkeypatch: pytest.MonkeyPatch, runtime
 ):
     env, seen, flow_result = _engine_env(tmp_path, monkeypatch, fail="a")
     env.run.checkpoint_path = tmp_path / "checkpoint.json"
     source = _source(tmp_path, [_node("a"), _node("b", ["a"])])
 
-    # Returning, rather than raising, is what makes the job's terminal status completed.
+    # The run returns rather than raising; the failure reaches its terminal status through
+    # the failed-operation evidence its teardown reads.
     await _run_flow_inner(
         "codex/gpt-5.5",
         "",
@@ -285,12 +286,80 @@ async def test_a_failed_node_does_not_stop_the_nodes_that_need_it(
     checkpoint = json.loads(env.run.checkpoint_path.read_text())
     assert checkpoint["version"] == GRAPH_CHECKPOINT_VERSION == 4
     assert checkpoint["ops"]["a"]["status"] == "failed"
-    assert checkpoint["ops"]["b"]["status"] == "completed"
-    assert "b" in seen, "the node needing a failed node did not run"
-    assert "a output" not in json.dumps(seen["b"], default=str)
+    # A skipped node is not recorded, so a resume sees only a's failure.
+    assert "b" not in checkpoint["ops"]
+    assert "b" not in seen, "the node needing a failed node ran"
     nodes = list(env.builder.get_graph().internal_nodes)
     assert nodes[0].id in set(flow_result["failed_operations"])
-    assert nodes[1].id in set(flow_result["completed_operations"])
+    assert nodes[1].id in set(flow_result["skipped_operations"])
+    skipped = flow_result["operation_results"][nodes[1].id]
+    assert skipped["reason_code"] == "upstream_failed"
+    assert [origin["id"] for origin in skipped["failed_operations"]] == [str(nodes[0].id)]
+    assert [entry["id"] for entry in env._failed_operation_evidence] == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_a_written_graph_with_a_failed_node_ends_failed(
+    temp_db_path: Path, tmp_path, monkeypatch: pytest.MonkeyPatch, runtime
+):
+    from lionhub.serve.cli.orchestrate._orchestration import start_live_persist, stop_live_persist
+    from lionhub.state.db import StateDB
+
+    from .test_live_persist import _minimal_env
+
+    env, seen, _ = _engine_env(tmp_path, monkeypatch, fail="a")
+    source = _source(tmp_path, [_node("a"), _node("b", ["a"]), _node("c")])
+    await _run_flow_inner("codex/gpt-5.5", "", env=env, reactive_spec="off", graph_source=source)
+    assert set(seen) == {"a", "c"}
+
+    # The evidence this run left, read by the teardown flow runs after the graph returns.
+    persisted = _minimal_env()
+    await start_live_persist(persisted, invocation_kind="flow")
+    ctx = persisted._live_persist
+    assert ctx is not None
+    persisted._failed_operation_evidence = env._failed_operation_evidence
+    status = await stop_live_persist(persisted, status="completed")
+
+    assert status == "failed"
+    async with StateDB() as db:
+        row = await db.get_session(ctx["session_id"])
+    assert row["status"] == "failed"
+    assert row["status_reason_code"] == "run.failed.exception"
+    assert row["status_reason_summary"] == "1 operation(s) failed: a."
+
+
+@pytest.mark.asyncio
+async def test_a_written_graph_run_with_a_failed_node_returns_and_records_failed(
+    temp_db_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime
+):
+    from lionhub.state.db import StateDB
+
+    from .test_live_persist import _minimal_env
+
+    engine_env, seen, _ = _engine_env(tmp_path, monkeypatch, fail="a")
+    # The run's own environment type, carrying the engine wiring above.
+    env = _minimal_env()
+    for name, value in vars(engine_env).items():
+        setattr(env, name, value)
+    state_root = tmp_path / "state"
+    state_root.mkdir()
+    env.run.state_root = state_root
+    env.run.checkpoint_path = tmp_path / "checkpoint.json"
+    env.run.run_id = "written-graph-failed"
+    env.run.write_manifest = lambda data: None
+    source = _source(tmp_path, [_node("a"), _node("b", ["a"]), _node("c")])
+
+    with patch.object(flow_module, "setup_orchestration", AsyncMock(return_value=env)):
+        _, status = await flow_module._run_flow(
+            "codex/gpt-5.5", "", reactive_spec="off", graph_source=source
+        )
+
+    assert set(seen) == {"a", "c"}
+    assert status == "failed"
+    async with StateDB() as db:
+        row = await db.get_session(str(env.session.id))
+    assert row["status"] == "failed"
+    assert row["status_reason_summary"] == "1 operation(s) failed: a."
 
 
 _RUN_ID = "written-graph-run"

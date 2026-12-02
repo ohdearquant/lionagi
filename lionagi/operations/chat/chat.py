@@ -8,6 +8,7 @@ from pydantic import JsonValue
 from lionagi._errors import ExecutionError
 from lionagi.protocols.generic import EventStatus
 from lionagi.protocols.messages import AssistantResponse, Instruction
+from lionagi.service.connections.agentic_endpoint import _turn_continuation
 
 from .._api_hooks import emit_api_post_call, emit_api_pre_call
 from .._turn_origin import consume_turn_origin
@@ -127,14 +128,12 @@ async def chat(
         # Recorded only as text: no cause, and an exception the caller is handling stays the context.
         raise error
 
-    if return_ins_res_message:
-        return ins, AssistantResponse.from_response(
-            api_call.response,
-            sender=branch.id,
-            recipient=branch.user,
-        )
-    return AssistantResponse.from_response(
+    res = AssistantResponse.from_response(
         api_call.response,
         sender=branch.id,
         recipient=branch.user,
-    ).response
+    )
+    res.metadata.update(_turn_continuation(api_call))
+    if return_ins_res_message:
+        return ins, res
+    return res.response

@@ -9,6 +9,7 @@ import base64
 import json
 import sqlite3
 import threading
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -79,7 +80,7 @@ async def test_blueprints_describe_registered_runtime_inputs_and_options(catalog
     for item in items:
         meta = KIND_META[item["kind"]]
         assert item["input"] == {"name": meta["pos_arg"], "help": meta["pos_help"]}
-        assert "topology" not in item
+        assert item["topology"]["kind"] == item["kind"]
         assert set(item["common_fields"]) == {"model", "max_depth", "max_agents"}
         assert all({"name", "type", "required"} <= set(option) for option in item["options"])
     coding = next(item for item in items if item["kind"] == "coding")
@@ -442,7 +443,7 @@ async def test_required_registry_options_control_availability_in_list_and_detail
             assert rows[row_id]["invalid_option_keys"] == (None if row_id == "d" else [])
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
 
 
 async def test_invalid_coding_option_values_are_unavailable_and_not_echoed(catalog_app):
@@ -490,7 +491,7 @@ async def test_invalid_coding_option_values_are_unavailable_and_not_echoed(catal
             assert detail.status_code == 200, detail.text
             assert sentinel not in detail.text
             assert combined_sentinel not in detail.text
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
 
 
 async def test_legacy_option_shapes_are_isolated_and_unknown_kinds_remain_visible(catalog_app):
@@ -560,7 +561,7 @@ async def test_legacy_option_shapes_are_isolated_and_unknown_kinds_remain_visibl
         for row_id in "defghi":
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
             assert secret not in detail.text
 
 
@@ -580,18 +581,16 @@ async def test_existing_http_create_with_omitted_options_is_available(catalog_ap
     assert row["availability"] == "available"
     assert row["reasons"] == []
     assert row["options"] == {}
+    assert row.pop("recent_session_ids") == []
     assert next(item for item in listing.json()["items"] if item["id"] == def_id) == row
 
 
-async def test_catalog_excludes_legacy_null_ids_but_keeps_empty_id(catalog_app):
+async def test_catalog_excludes_legacy_null_ids_but_keeps_empty_id(
+    catalog_app, seed_v7_engine_presets
+):
     """Legacy SQLite permits NULL primary keys, which the catalog excludes."""
-    from lionhub.state.db import StateDB
-
     db_path, client = catalog_app
-    schema = Path(__file__).resolve().parents[6] / "lionhub/src/lionhub/state/schema.sql"
-    with sqlite3.connect(db_path) as conn:
-        conn.executescript(schema.read_text())
-    _insert(
+    seed_v7_engine_presets(
         db_path,
         [
             (None, "legacy-null-one", "research", "{}"),
@@ -599,11 +598,6 @@ async def test_catalog_excludes_legacy_null_ids_but_keeps_empty_id(catalog_app):
             ("", "supported-empty-id", "research", "{}"),
         ],
     )
-    db = StateDB(db_path)
-    try:
-        await db.migrate()
-    finally:
-        await db.close()
     async with client as ac:
         page = await ac.get("/api/engine-catalog/presets")
         detail = await ac.get("/api/engine-catalog/preset", params={"id": ""})
@@ -611,13 +605,15 @@ async def test_catalog_excludes_legacy_null_ids_but_keeps_empty_id(catalog_app):
     assert [row["id"] for row in page.json()["items"]] == [""]
     assert detail.status_code == 200
     assert detail.json()["id"] == ""
+    assert detail.json()["recent_session_ids"] == []
 
 
-async def test_legacy_blob_kind_is_redacted_and_does_not_break_valid_neighbor(catalog_app):
+async def test_legacy_blob_kind_is_redacted_and_does_not_break_valid_neighbor(
+    catalog_app, seed_v7_engine_presets
+):
     db_path, client = catalog_app
-    await _initialize(db_path)
     raw_kind = b"never-echo-kind-\xff"
-    _insert(
+    seed_v7_engine_presets(
         db_path,
         [("a", "valid", "research", "{}"), ("b", "blob-kind", raw_kind, "{}")],
     )
@@ -635,7 +631,7 @@ async def test_legacy_blob_kind_is_redacted_and_does_not_break_valid_neighbor(ca
         assert "never-echo-kind" not in listing.text
         detail = await ac.get("/api/engine-catalog/preset", params={"id": "b"})
         assert detail.status_code == 200, detail.text
-        assert detail.json() == rows["b"]
+        assert detail.json() == {**rows["b"], "recent_session_ids": []}
         assert "never-echo-kind" not in detail.text
     with sqlite3.connect(db_path) as conn:
         assert conn.execute(
@@ -644,6 +640,49 @@ async def test_legacy_blob_kind_is_redacted_and_does_not_break_valid_neighbor(ca
             raw_kind,
             "blob",
         )
+
+
+@pytest.mark.parametrize("version", ["9", "10"], ids=["pre-history", "current-missing-column"])
+async def test_readonly_preset_history_uses_the_recorded_schema(catalog_app, monkeypatch, version):
+    from sqlalchemy.exc import OperationalError
+
+    from lionagi_studio.services import engine_defs
+    from lionhub.state.db import StateDB
+
+    db_path, client = catalog_app
+    await _initialize(db_path)
+    _insert(db_path, [("preset", "stored preset", "research", "{}")])
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute("DROP INDEX idx_sessions_engine_preset_recent")
+        conn.execute("ALTER TABLE sessions DROP COLUMN engine_preset_id")
+        conn.execute("UPDATE schema_meta SET value = ? WHERE key = 'version'", (version,))
+        conn.execute(
+            "INSERT INTO progressions (id, created_at, collection) VALUES ('prior', 1, '[]')"
+        )
+        conn.execute(
+            "INSERT INTO sessions (id, progression_id, created_at, updated_at) "
+            "VALUES ('historical', 'prior', 1, 1)"
+        )
+    monkeypatch.setattr(engine_defs, "StateDB", lambda: StateDB(db_path, readonly=True))
+    async with client as ac:
+        if version == "9":
+            detail = await ac.get("/api/engine-catalog/preset", params={"id": "preset"})
+            assert detail.status_code == 200, detail.text
+            assert detail.json()["id"] == "preset"
+            assert detail.json()["recent_session_ids"] == []
+        else:
+            with pytest.raises(OperationalError, match="no such column: engine_preset_id"):
+                await ac.get("/api/engine-catalog/preset", params={"id": "preset"})
+    with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as conn:
+        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'version'").fetchone() == (
+            version,
+        )
+        assert conn.execute("SELECT id, progression_id FROM sessions").fetchall() == [
+            ("historical", "prior")
+        ]
+        assert "engine_preset_id" not in {
+            row[1] for row in conn.execute("PRAGMA table_info(sessions)")
+        }
 
 
 async def test_cursor_id_bound_counts_decoded_utf8_bytes_not_encoded_length(catalog_app):
@@ -726,7 +765,7 @@ async def test_legacy_unserializable_options_do_not_break_neighbor_or_detail(cat
             assert rows[row_id]["unused_option_keys"] is None
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200, detail.text
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
 
 
 async def test_options_depth_boundary_and_quoted_brackets(catalog_app):
@@ -762,7 +801,7 @@ async def test_options_depth_boundary_and_quoted_brackets(catalog_app):
         for row_id in "abcd":
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200, detail.text
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
 
 
 @pytest.mark.parametrize("field", ["max_depth", "max_agents"])
@@ -824,7 +863,7 @@ async def test_stored_budget_bounds_affect_list_and_detail(catalog_app, monkeypa
             assert rows[row_id]["availability"] == ("unavailable" if expected else "available")
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
 
 
 async def test_budget_reason_follows_kind_and_option_reasons(catalog_app):
@@ -849,7 +888,7 @@ async def test_budget_reason_follows_kind_and_option_reasons(catalog_app):
         for row_id in ("a", "b"):
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
 
 
 def test_option_size_limit_checks_utf8_bytes_before_scan_and_parse(monkeypatch):
@@ -913,7 +952,7 @@ async def test_oversized_utf8_options_are_isolated_in_http(catalog_app):
         for row_id in ("a", "b", "c", "d"):
             detail = await ac.get("/api/engine-catalog/preset", params={"id": row_id})
             assert detail.status_code == 200
-            assert detail.json() == rows[row_id]
+            assert detail.json() == {**rows[row_id], "recent_session_ids": []}
 
 
 @pytest.mark.parametrize(
@@ -961,3 +1000,78 @@ async def test_utf16_catalog_keeps_utf8_byte_reasons_for_malformed_and_binary_op
             [],
         ]
         assert all("had_options" not in row for row in rows)
+
+
+async def test_recent_sessions_follow_preset_identity_across_rename(catalog_app):
+    from lionhub.state.db import StateDB
+
+    db_path, client = catalog_app
+    async with client as ac:
+        created = await ac.post("/api/engine-defs/", json={"name": "first", "kind": "research"})
+        preset_id = created.json()["id"]
+        async with StateDB(db_path) as db:
+            await db.create_progression("progression")
+            for i in range(9):
+                await db.create_invocation(
+                    {
+                        "id": f"launch-{i}",
+                        "skill": "launch:engine",
+                        "plugin": "studio_launch",
+                        "started_at": i,
+                        "node_metadata": {"engine_preset_id": preset_id} if i != 7 else {},
+                    }
+                )
+                await db.create_session(
+                    {
+                        "id": f"signal-{i}",
+                        "progression_id": "progression",
+                        "created_at": i + 1,
+                        "invocation_id": f"launch-{i}",
+                        "invocation_kind": "engine" if i != 8 else "agent",
+                    }
+                )
+        renamed = await ac.put(f"/api/engine-defs/{preset_id}", json={"name": "second"})
+        assert renamed.status_code == 200
+        other = await ac.post("/api/engine-defs/", json={"name": "first", "kind": "research"})
+        links = await ac.get("/api/engine-catalog/preset", params={"id": preset_id})
+        assert links.json()["recent_session_ids"] == [f"signal-{i}" for i in range(6, 1, -1)]
+        unrelated = await ac.get("/api/engine-catalog/preset", params={"id": other.json()["id"]})
+        assert unrelated.json()["recent_session_ids"] == []
+
+
+def test_packaged_topology_schema_and_catalog_version():
+    from hashlib import sha256
+    from importlib.resources import files
+
+    from lionagi_studio.services.engine_defs import engine_catalog_blueprints
+    from lionhub.orchestration.engine_definitions import KIND_META
+
+    resource = files("lionagi_studio").joinpath("engine_topologies.json").read_bytes()
+    data = json.loads(resource)
+    assert set(data) == set(KIND_META)
+    for descriptor in engine_catalog_blueprints()["items"]:
+        topology = data[descriptor["kind"]]
+        assert descriptor["topology"] == topology
+        assert descriptor["topology_version"] == sha256(resource).hexdigest()
+        assert topology["kind"] == descriptor["kind"]
+        assert topology["shape"] in {"tree", "fanout", "chain", "cascade", "dag"}
+        assert isinstance(topology["sourceRef"], str)
+        assert all(isinstance(v, str) for v in topology["defaults"].values())
+        for capability in ("maxDepth", "testCmd"):
+            assert isinstance(topology[capability]["applies"], bool)
+        stages = topology["stages"]
+        ids = {s["id"] for s in stages}
+        assert len(ids) == len(stages) > 0
+        for stage in stages:
+            assert isinstance(stage["id"], str) and isinstance(stage["label"], str)
+            assert stage["kind"] in {"agent", "team", "tool", "synth", "input"}
+            assert stage["role"] is None or isinstance(stage["role"], str)
+            assert stage["modelStage"] is None or isinstance(stage["modelStage"], str)
+            assert isinstance(stage["emits"], list) and all(
+                isinstance(e, str) for e in stage["emits"]
+            )
+            if "group" in stage:
+                assert isinstance(topology["groups"][stage["group"]]["label"], str)
+        for edge in topology["edges"]:
+            assert edge["from"] in ids and edge["to"] in ids
+            assert edge["kind"] in {"seq", "reaction", "loop"}

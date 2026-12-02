@@ -155,12 +155,16 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
         "action_command_args": data.get("action_command_args") or [],
     }
     cwd = data.get("action_cwd")
+    metadata = {"cwd": cwd} if cwd else {}
     if data["action_kind"] == "engine":
         defn = await _resolve_engine_def(data["action_engine_def"])
         if not is_registered_engine_kind(defn.get("kind")):
             raise ValueError("Engine preset kind is not registered")
         # The saved definition supplies engine kind/model/flags; the request
         # supplies the spec prompt and may override the model.
+        # A legacy definition found by name can predate a usable text ID.
+        if isinstance(def_id := defn.get("id"), str):
+            metadata["engine_preset_id"] = def_id
         schedule_dict["action_agent"] = defn["kind"]
         if not schedule_dict["action_model"]:
             schedule_dict["action_model"] = defn.get("model") or ""
@@ -189,6 +193,7 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
     if leg is not None:
         # The leg reaches no MCP server: none is configured on a leg host, and this
         # turns off the search for one from the worktree upward.
+        metadata = {"repo": leg.repo.name, "head": leg.head}
         flags = ["--no-mcp-config"]
         if leg.account is not None:
             flags += ["--account", leg.account]
@@ -203,11 +208,7 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
         prompt=data.get("action_prompt") or data.get("action_playbook"),
         tmp_path=tmp_path,
         action_kind=data["action_kind"],
-        node_metadata=(
-            {"repo": leg.repo.name, "head": leg.head}
-            if leg is not None
-            else ({"cwd": cwd} if cwd else None)
-        ),
+        node_metadata=metadata or None,
         cwd=cwd,
         leg=leg,
     )
@@ -257,6 +258,7 @@ async def launch_detached_argv(
     if not argv or any(not isinstance(token, str) or "\x00" in token for token in argv):
         raise ValueError("argv must be a non-empty list of NUL-free string tokens")
 
+    leg_host._check_hold_lock()
     sem = _get_semaphore()
     if sem.locked():
         raise TooManyLaunchesError(
@@ -514,7 +516,7 @@ async def launch_run(body: LaunchRequest) -> dict[str, Any]:
         return await launch(body.model_dump(exclude_none=True))
     except TooManyLaunchesError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
-    except LiExecutableUnavailableError as exc:
+    except (LiExecutableUnavailableError, leg_host._HoldLockError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

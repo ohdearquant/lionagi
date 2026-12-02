@@ -106,14 +106,14 @@ relative timestamps, formatted durations, or tables.
       "schema_fingerprint": "ae06438e99123763"
     },
     {
-      "verb": "schedule.apply",
+      "verb": "schedule.run",
       "available": false,
-      "summary": "Reconcile a whole ScheduleSet file into the store, atomically.",
-      "cli_path": "schedule apply"
+      "summary": "One schedule run.",
+      "cli_path": "schedule run"
     }
   ],
-  "verb_count": 72,
-  "available_count": 46,
+  "verb_count": 74,
+  "available_count": 48,
   "max_ops": 8,
   "help_usage": "help=true returns this catalog; help='<verb>' returns that verb's full parameter schema; ..."
 }
@@ -168,7 +168,7 @@ file.
 
 ## The catalog
 
-47 verbs are reachable. Both tables in this section are checked against the
+48 verbs are reachable. Both tables in this section are checked against the
 registry by the test suite, so a verb added or withdrawn without updating them
 fails a test rather than going unnoticed. The registry is the authority; ask it
 directly with:
@@ -205,6 +205,7 @@ python -c "from lionhub.serve.mcp import verbs as v; print(len(v.VERBS)); [print
 | `profile.list` | Agent profiles agent.submit would accept here, each with the file it comes from and the configuration it resolves to. |
 | `profile.show` | What one agent profile name resolves to: its winning file, the files it shadows, and its effective configuration. |
 | `runs` | Recorded runs on disk and what each one wrote. |
+| `schedule.apply` | Reconcile a whole ScheduleSet file into the store, atomically: the per-row plan with each row's schedule id, written unless dry_run is set. |
 | `schedule.create` | Write a schedule row, and report when its trigger next resolves in the scheduler's own timezone. |
 | `schedule.delete` | Remove a schedule row. Reports the deletion the store confirmed. |
 | `schedule.disable` | Stop a schedule firing. Reports the state that was committed. |
@@ -231,6 +232,10 @@ python -c "from lionhub.serve.mcp import verbs as v; print(len(v.VERBS)); [print
 
 <!-- mcp-catalog:available:end -->
 
+For an Antigravity (Gemini CLI) profile, `profile.show` adds `cli_model.name`, the display name
+passed to `agy --model`, and `cli_model.availability` set to `not_checked`. Run `li profile show NAME --check-availability` from the same working directory and login
+to ask the provider CLI about that account.
+
 There is deliberately **no parameter table here**. A verb's parameters are
 projected from the CLI parser at call time, so a table written by hand would
 drift away from what the server actually accepts. Ask for the parameters
@@ -239,7 +244,7 @@ against rather than a copy of it.
 
 ## Operations the surface does not offer
 
-Twenty-seven further names are catalogued as **unavailable**, each with its
+Twenty-six further names are catalogued as **unavailable**, each with its
 reason. They are not omissions: a caller that asks what exists gets the name and
 why it cannot be called, which is a different answer from the name never having
 been considered. The right-hand column below abbreviates the reason; `help=true`
@@ -274,7 +279,6 @@ returns each one in full.
 | `engine.run` | Run a domain-specific multi-agent pipeline. | spawns without a job record |
 | `kill` | Terminate a run, session, play or show by id. | no identity to correlate |
 | `mcp` | Serve this surface over stdio. | it is this server |
-| `schedule.apply` | Reconcile a whole ScheduleSet file into the store, atomically. | shape undecided |
 | `schedule.run` | One schedule run. | already covered |
 
 <!-- mcp-catalog:unavailable:end -->

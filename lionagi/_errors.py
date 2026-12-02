@@ -187,6 +187,12 @@ class _ExclusiveMcpSelectionError(ConfigurationError):
     __slots__ = ()
 
 
+class _EmptyMcpArgvError(_ExclusiveMcpSelectionError):
+    """The finalized Codex command cannot enforce the empty server grant."""
+
+    __slots__ = ()
+
+
 class RequireHooksRefusedError(ConfigurationError):
     """A leg whose profile sets ``require_hooks`` is refused: a hook declared for it will not run.
 

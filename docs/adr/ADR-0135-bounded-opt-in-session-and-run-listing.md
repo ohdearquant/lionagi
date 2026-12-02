@@ -762,3 +762,252 @@ Both forms of evidence are retained without an unsupported universal latency ass
 An immutable cross-request snapshot would simplify exhaustive export but requires retained
 version/snapshot machinery beyond this mutable listing. V2 states its update limitations
 and uses refresh for a new traversal.
+
+## Amendment 1 — Fleet Analytics for a Session creation cohort
+
+**Status: Proposed.** Source baseline `21ae68b0a86c22a3072ac6bfbe8e5e11ec936399`.
+This amendment requires project review and signature before implementation. It adds a
+report after Fleet project grouping lands. D1–D6 continue to govern listing. The report
+reads existing state and introduces no schema, index, migration or write-time aggregate.
+A2 defers activation until a schema version supplies the access path. [Project grouping](https://github.com/ohdearquant/lionagi/issues/3056) · [Analytics](https://github.com/ohdearquant/lionagi/issues/3057)
+
+### A1 — One period and project for every metric
+
+Fleet offers **Analytics** for its selected stored project, including the SQL NULL group
+labelled **Unassigned**. A direct visit defaults to **All projects · last 24 hours**.
+A named project matches its exact stored value, even when literally named “Unassigned”.
+Keep period and scope in the URL and on Back. The server fixes one UTC end instant per
+request. Include a visible Session once by primary key when its stored creation time is
+in the half-open interval from end minus period to end. A Session spanning two periods
+belongs to the period containing its creation. Every chart and accessible table names
+the project/scope, exact UTC bounds and creation basis. Use 12 five-minute buckets for
+one hour, 24 hourly buckets for 24 hours and seven 24-hour buckets for seven days.
+Buckets count back from the fixed end instant, not from UTC clock boundaries. Each is
+half-open, from its start inclusive to its end exclusive, so a Session created on a
+boundary falls in exactly one bucket.
+
+Apply the same Fleet visibility rule to live and imported rows, including suppression of
+mirrored engine transcripts linked to their parent. A NULL or shared CLI run ID does not
+alter Session identity. Fail explicitly if a record makes eligibility indeterminate.
+Analytics inherits the existing store access boundary. A project label conveys no
+authorization. A change of scope aborts outstanding work and discards a superseded
+response. Opening Analytics must not start an uncapped project-facet count or listing
+poll in the background. The selected scope is sufficient to open the report.
+See `lionhub/src/lionhub/serve/daemon/services/sessions.py::SessionFilter.where`,
+`lionhub/src/lionhub/serve/daemon/services/sessions.py::list_project_counts` and
+`lionhub/src/lionhub/serve/daemon/services/runs.py::_run_row`.
+
+| Question | Result from this cohort |
+| --- | --- |
+| What spend did these Sessions report? | Sum the same unrounded USD values the public run details expose. Reuse `lionhub/src/lionhub/serve/daemon/services/sessions.py::display_cost`, including its Codex estimate mask. Show reported and unknown counts. Empty or entirely unknown cost is unreported; at least one measured zero with no other reported spend displays $0. A partial-coverage sum is labelled **Reported spend**. Add decimal representations of the public numbers; round only the displayed amount. |
+| How long did completed work take? | Per bucket, show the exact median of measured durations for known terminal Sessions and measured/eligible counts. Use a finite, nonnegative recorded duration or the detail projection’s measured start/end fallback. Exclude approximate ends, invalid intervals and missing measurements. Zero is measured. With no measurements show “No measured duration”. For an even count take the mean of the two middle values. See `lionhub/src/lionhub/serve/daemon/services/sessions.py::get_session`. |
+| How are outcomes changing? | Show completed, failed, cancelled, running and unknown counts. Reuse `apps/studio/backend/src/lionagi_studio/services/stats.py::_BUCKET_STATUS_MAP`: completed succeeds; failed, timed_out and completed_empty fail; cancelled and aborted are cancellations. Failure rate is the failed count, which holds all three failing statuses, divided by the sum of the completed, failed and cancelled counts, so the shown counts add up to its denominator. Show numerator and denominator. Running and NULL/unrecognized status are excluded from the rate. A zero denominator is unknown. Read the stored status before any detail-view fallback. |
+| Which saved workflows were used? | Count one recorded launch per Session with a valid `workflow_def_id` in its persisted metadata, grouped by ID. Use the latest recorded launch name within the cohort, breaking creation-time ties by Session ID. Keep the ID available when names collide, change or become unavailable. Count all remaining Sessions under **No recorded workflow definition**. A later failure still counts as a launch. See `apps/studio/backend/src/lionagi_studio/services/workflow_run.py::run_workflow_def`. |
+
+**Spend by served model remains unknown.** The Session model can be a default for a
+multi-agent run. Branch models and token counts have no corresponding trustworthy
+per-model dollar allocation. Keep the model-spend criterion of #3057 open for separate
+producer-backed evidence. Leave current Pulse and spend endpoints on their existing time
+basis. Their raw aggregate and output-row limit do not constitute this cohort's
+reconciliation or work bound. See `lionhub/src/lionhub/state/db.py::StateDB.spend_stats`
+and `lionhub/src/lionhub/state/db.py::StateDB.spend_rollup`.
+
+### A2 — Prove the candidate population before applying filters
+
+The requested access path is an indexed time range, with exact project equality when
+needed. The available schema imposes the following limits on SQLite and PostgreSQL.
+The declarations live in `lionhub/src/lionhub/state/schema_meta.py::sessions`;
+compatibility DDL lives in `lionhub/src/lionhub/state/schema.sql`.
+
+| Existing index | What it covers |
+| --- | --- |
+| Sessions primary key | Session identity across the whole store. The ID has no creation-time ordering contract. |
+| `idx_sessions_project` | Project alone where project is non-NULL. One exact named project can be traversed across **all its history**. It provides neither a time range nor a NULL-project seek. |
+| `idx_sessions_updated`, `idx_sessions_status_updated`, `idx_sessions_recent_visible` | Updated time, optionally with status or visibility. The recent-visible index is SQLite-only. The schema provides no creation/updated ordering invariant that makes such a range complete. |
+| `idx_sessions_invocation_status_created` | Invocation, status, created time and ID, restricted to non-NULL invocation. The first two equalities are absent from the report. Rows without an invocation would be missing. |
+
+**Decision.** At this baseline no declared access path supplies a Session-creation range
+for All projects, or a creation range within a named or NULL project. Analytics is
+therefore not activated until a separately proposed and signed state schema version
+declares two access paths and both native engines qualify them:
+
+- Sessions by creation time and ID, for All projects.
+- Sessions by project, creation time and ID, for one named project, with the NULL
+  project (**Unassigned**) included as a group of its own.
+
+No index is authorized here, including on first read. Until that version is present, every
+scope of an existing store returns **unavailable** before reading Session data. A store
+that does not exist has no version, and A3 item 1 gives it the empty cohort. No global count, unbounded
+aggregate, whole-project or whole-store traversal, or scan-until-enough-matches is a
+fallback.
+
+### A3 — One bounded read snapshot or a refusal
+
+1. Authenticate before reading candidates and use one
+   `lionhub/src/lionhub/state/db.py::StateDB.read_snapshot` for the whole report,
+   including access-path readiness, admission and facts. It uses a deferred transaction
+   on SQLite and read-only repeatable read on PostgreSQL. A known-absent store yields
+   the empty cohort without creation. An inaccessible, incompatible or indeterminate
+   store yields unavailable. The endpoint never applies DDL or mutates state.
+2. Set the fixed implementation constant `ANALYTICS_MAX_CANDIDATE_SESSIONS` to
+   **4,096**. Callers have no override. First count the Sessions created in the
+   selected interval through the A2 access path, as a key-only input limited to this
+   constant plus one, at most 4,097 candidates. The count is one scalar in the shared
+   snapshot and precedes candidate fact traversal. A 4,097 result refuses immediately
+   and names the scope, interval, reason and 4,096 cap. An admitted response carries
+   the exact candidate count alongside the scope and interval.
+   Verify a direct creation-range seek, with project equality when the scope names one,
+   that applies the limit *at its input*. Reject plans that collect an unbounded
+   bitmap, sort or group a whole relation, or discard arbitrarily many rows before
+   the limit. Full counts, OFFSET and pagination drains are forbidden.
+   Load only the admitted candidate population within the same snapshot and
+   enforce the same cap when reading facts. Charge the bounded count and every
+   subsequent statement in the native qualification.
+3. Impose an **8 MiB combined uncompressed input and response budget**. Reserve space
+   for identifiers, text/JSON, fixed scalar fields, response encoding and overhead.
+   Screen sizes before fetching, parsing or converting variable-width fields, including
+   candidate keys and `node_metadata`. Qualify the size preflight on each supported
+   dialect/encoding against oversized and compressed values. An on-disk compressed
+   size is insufficient. If size cannot be bounded before expansion, refuse that
+   capability. Decode only admitted records and use just the mirror/workflow fields.
+   A huge early graph must not be parsed to discover its size. Include label escaping
+   and a conservative response-size bound before aggregation; never truncate labels to
+   merge groups.
+4. Run a **two-second cumulative deadline** from admission through serialization.
+   It covers lock wait, executor work, decoding and cancellation of outstanding SQL.
+   Use database interruption/cancellation with cleanup on timeout and disconnect.
+   Logical row limits cannot bound physical visits to dead tuples, I/O or lock waits.
+   Buffer the report until row and byte checks pass and the complete result fits within
+   deadline. Oversize gives HTTP 422 `analytics_scope_too_large` naming the limiting
+   resource and candidate count. No viable access path, unsupported preflight or
+   deadline gives HTTP 503 `analytics_unavailable` with a specific bounded reason.
+   Neither carries aggregates, fallback zeros, stale figures or partial counts.
+
+### A4 — Native qualification before activation
+
+Run the actual authenticated Studio report route on SQLite **and a real PostgreSQL
+server** on the approved project host. Record software versions, build, fixture seed,
+hardware/storage and the schema version that supplies the A2 access paths. Independent
+observations are required:
+
+- At a fixed clock, create visible/hidden, named/NULL/literal-“Unassigned”, known-zero,
+  unknown and historical Codex-cost fixtures. Include duplicate CLI provenance, an
+  approximate end, measured zero, raw NULL status, each terminal alias, renamed/deleted
+  workflows, shared names, both time edges and overlapping periods. Determine expected
+  visible Session IDs independently. On SQLite fetch each through the public run detail
+  route. At the source baseline that route calls
+  `lionhub/src/lionhub/serve/daemon/services/sessions.py::get_session`, which requires a
+  file store. On PostgreSQL independently point-read the same fixture rows by ID using
+  the native connection, apply the public per-run cost projection, and compare those
+  individual values to the matched SQLite public responses and explicit expected values.
+  Exercise PostgreSQL run detail directly if it becomes supported. In both engines the
+  sum of these amounts and coverage counts must equal each report bucket and its total
+  before display rounding. Check the measured median,
+  outcome denominator and stable workflow counts from independent fixtures. Commit a
+  concurrent change between admission and fact reads: each report must observe one
+  complete snapshot. No served-model amount may appear.
+- Seed **20,000, 200,000 and 1,000,000** historical Sessions with dense, sparse,
+  NULL-heavy, mirror-heavy, tied-time, wide-metadata and physically churned data.
+  Keep a small named project identical as unrelated history grows. Prove exact results
+  for All, Unassigned and a named project whenever the requested interval holds at most
+  4,096 Sessions, whatever the size of the history, and a prompt refusal when it holds
+  more. On a store without the access paths, prove the missing-path refusal before
+  Session traversal. Also seed small complete stores to test row/byte budget minus one,
+  at the boundary and plus one, including the cost of a single oversized value. Verify
+  that the key-only count stops at 4,097 before any fact read and that admitted reports
+  carry their candidate count. Test missing indexes, unreadable stores, cancellation,
+  contention, stale UI requests and absence of hidden facet calls or lazy DDL.
+- Capture SQLite plans, candidate/PK visits and VM steps; PostgreSQL actual rows,
+  loops, filtered rows, heap fetches and buffers. Measure every statement plus fetched,
+  decompressed and serialized bytes, peak memory, and release of connections/locks after
+  cancellation. Capture warm and cold endpoint p50/p95/p99 over at least 100 trials per
+  primary workload on each engine, using a recorded cache reset procedure. Engineering
+  targets for accepted scopes are warm p95 ≤250 ms and cold p95 ≤1 s. At fixed admitted
+  rows/bytes, each larger history should stay within 2× the 20k warm p95 and within 2×
+  the 20k SQLite VM steps. Record PostgreSQL index descent separately from candidate
+  visits. Record latency and reasons for refused scopes separately; a fast refusal is
+  not evidence of a fast successful query. A missed target or unavailable large-history
+  default returns to project review. These are acceptance thresholds; measurement is
+  pending.
+
+## Amendment 2 — Access paths for the Analytics creation cohort
+
+**Status: Proposed.** This amendment requires project review and signature before
+implementation. It supplies the access paths that Amendment 1 A2 waits for. Its state
+schema version is the next one not yet taken when it lands, recorded here at that time. It
+adds two Session indexes and a readiness check. It changes no column, stored value or
+existing index, and Analytics stays inactive until Amendment 1 A4 passes on both engines.
+
+### B1 — Two indexes
+
+```sql
+CREATE INDEX IF NOT EXISTS idx_sessions_created
+    ON sessions(created_at, id);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_project_created
+    ON sessions(project, created_at, id);
+```
+
+`idx_sessions_created` serves All projects. `idx_sessions_project_created` serves one
+named project by equality on `project`, and **Unassigned** by `project IS NULL`. It has
+no partial predicate, so Sessions without a project are in it: SQLite and PostgreSQL
+B-tree indexes both keep NULL keys and both seek `IS NULL` on a leading column. The
+existing `idx_sessions_project` is partial (`WHERE project IS NOT NULL`), which would
+leave Unassigned without a path, so it is not extended. It stays as it is; for a named
+project it is a prefix of the new index, and removing it is a separate migration.
+`created_at` is declared `NOT NULL` on `sessions` in
+`lionhub/src/lionhub/state/schema_meta.py`, so a range over it misses no Session of the
+scope.
+
+Both indexes are declared in the runtime metadata, which is the authority, and in the
+compatibility DDL in `lionhub/src/lionhub/state/schema.sql`. Both are also added to
+`lionhub/src/lionhub/state/schema_migrations.py::MIGRATION_INDEXES`, because
+`metadata.create_all` does not add an index to a table that already exists.
+
+### B2 — Building them on an existing store
+
+Only a writable open with migration authority builds them, inside the schema transaction
+of `lionhub/src/lionhub/state/db.py::StateDB._apply_schema`. On a large store the build
+holds the write lock for its whole length: SQLite's `BEGIN IMMEDIATE` and PostgreSQL's
+`CREATE INDEX` both block writers until it commits. The migration's report names both
+builds so an operator can choose when to run it. `CREATE INDEX CONCURRENTLY` is not used.
+It cannot run inside the transaction that stamps the version, and a stamped version
+without its indexes is the state B3 refuses. A read-only or compatibility open never builds
+them, and the Analytics route never runs DDL (Amendment 1 A3 item 1).
+
+The version stamp has one effect beyond the indexes. A release older than this version
+refuses to write to a store that carries it, as for every schema version
+(`lionhub/src/lionhub/state/db.py::StateDB._refuse_newer_schema`). The change is announced
+to the store's readers before it merges.
+
+### B3 — Readiness
+
+Inside the Amendment 1 A3 snapshot and before the bounded count, the route reads the
+recorded schema version. It then confirms that both indexes exist with these key columns
+in this order and no partial predicate: `PRAGMA index_list` and `PRAGMA index_xinfo` on
+SQLite, `pg_index` on PostgreSQL. A recorded version below the one B1 ships, a missing
+index, or an index with other keys or a predicate gives HTTP 503 `analytics_unavailable`
+with the reason `access_path_missing`. No Session row is read first. An index's presence
+does not prove that the plan uses it; B4 and Amendment 1 A4 qualify the plans.
+
+### B4 — The seek for each scope
+
+The bounded count of Amendment 1 A3 item 2 is one seek per scope, with `LIMIT 4097` at its
+input and keys read in `(created_at, id)` order:
+
+| Scope | Predicate | Index |
+| --- | --- | --- |
+| All projects | `created_at >= :start AND created_at < :end` | `idx_sessions_created` |
+| Named project | `project = :name AND created_at >= :start AND created_at < :end` | `idx_sessions_project_created` |
+| Unassigned | `project IS NULL AND created_at >= :start AND created_at < :end` | `idx_sessions_project_created` |
+
+Visibility, mirror suppression and the other Amendment 1 A1 rules apply after the bound,
+to admitted keys only. The cap therefore counts Sessions before those rules, and an
+admitted report says so beside its count. Amendment 1 A4 records these plans on both
+engines. Qualification fails on a temporary B-tree, a sort, a scan of another index, or a
+bitmap heap scan without the limit at its input. It also checks that a fresh store, an
+upgrade from the previous version and a repeated open produce the same two indexes, and
+that a store with either index dropped refuses with `access_path_missing`. On a store of
+1,000,000 Sessions, on both engines, qualification records how long each index build takes
+and how long it holds the write lock, and the migration's report prints each build's
+measured duration.

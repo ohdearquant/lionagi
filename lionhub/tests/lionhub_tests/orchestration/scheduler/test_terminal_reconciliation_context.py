@@ -153,6 +153,7 @@ async def test_settings_filters_apply_to_resolved_transition(db, tmp_path, monke
         "    adapter:\n      kind: exec\n      argv: [never-invoked]\n"
     )
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     build_attempts = []
 
     def record_build(*args, **kwargs):

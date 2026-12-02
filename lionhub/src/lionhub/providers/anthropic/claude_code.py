@@ -37,12 +37,14 @@ from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
 from lionhub.providers._cli_runtime_fields import ChildEnvironment, SecretFillSkip, SpawnCallback
 from lionhub.providers._cli_subprocess import (
+    _cli_field_options,
     _name_reads_as_credential,
     _resolve_cli_path,
     build_declarative_cli_args,
     claude_code_auth_env,
     declarative_cli_flags,
     discover_cli,
+    message_entries,
     ndjson_from_cli,
     print_readable,
     redact_runtime_fields_in_place,
@@ -195,119 +197,77 @@ class ClaudeCodeRequest(BaseModel):
 
     # ── session management (order 10–19) ──────────────────────────
     continue_conversation: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--continue", 10, "bool"),
+        default=False, **_cli_field_options("--continue", 10, "bool")
     )
-    resume: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--resume", 11),
-    )
-    session_id: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--session-id", 12),
-    )
-    name: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--name", 13),
-    )
-    fork_session: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--fork-session", 14, "bool"),
-    )
+    resume: str | None = Field(default=None, **_cli_field_options("--resume", 11))
+    session_id: str | None = Field(default=None, **_cli_field_options("--session-id", 12))
+    name: str | None = Field(default=None, **_cli_field_options("--name", 13))
+    fork_session: bool = Field(default=False, **_cli_field_options("--fork-session", 14, "bool"))
 
     # ── model & runtime (order 20–29) ─────────────────────────────
     # Bare "sonnet" is pinned to Sonnet 5.5 — see _pin_sonnet_alias.
     model: Literal["sonnet", "opus", "haiku"] | str | None = Field(
-        default="claude-sonnet-5-5",
-        json_schema_extra=_cli("--model", 20),
+        default="claude-sonnet-5-5", **_cli_field_options("--model", 20)
     )
-    effort: ClaudeEffort | None = Field(
-        default=None,
-        json_schema_extra=_cli("--effort", 21),
-    )
-    fallback_model: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--fallback-model", 22),
-    )
+    effort: ClaudeEffort | None = Field(default=None, **_cli_field_options("--effort", 21))
+    fallback_model: str | None = Field(default=None, **_cli_field_options("--fallback-model", 22))
     # max_turns is special-cased (+1 offset) — no _cli metadata
     max_turns: int | None = None
-    max_budget_usd: float | None = Field(
-        default=None,
-        json_schema_extra=_cli("--max-budget-usd", 24),
-    )
+    max_budget_usd: float | None = Field(default=None, **_cli_field_options("--max-budget-usd", 24))
 
     # ── system prompt (order 30–39) ───────────────────────────────
-    system_prompt: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--system-prompt", 30),
-    )
+    system_prompt: str | None = Field(default=None, **_cli_field_options("--system-prompt", 30))
     system_prompt_file: str | Path | None = Field(
-        default=None,
-        json_schema_extra=_cli("--system-prompt-file", 31),
+        default=None, **_cli_field_options("--system-prompt-file", 31)
     )
     append_system_prompt: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--append-system-prompt", 32),
+        default=None, **_cli_field_options("--append-system-prompt", 32)
     )
     append_system_prompt_file: str | Path | None = Field(
-        default=None,
-        json_schema_extra=_cli("--append-system-prompt-file", 33),
+        default=None, **_cli_field_options("--append-system-prompt-file", 33)
     )
 
     # ── permissions (order 40–49) ─────────────────────────────────
     # permission_mode is special-cased — no _cli metadata
     permission_mode: ClaudePermissionMode | None = None
     allow_dangerously_skip_permissions: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--allow-dangerously-skip-permissions", 40, "bool"),
+        default=False, **_cli_field_options("--allow-dangerously-skip-permissions", 40, "bool")
     )
     allowed_tools: list[str] | None = Field(
-        default=None,
-        json_schema_extra=_cli("--allowedTools", 42, "list_args"),
+        default=None, **_cli_field_options("--allowedTools", 42, "list_args")
     )
     disallowed_tools: list[str] | None = Field(
-        default=None,
-        json_schema_extra=_cli("--disallowedTools", 43, "list_args"),
+        default=None, **_cli_field_options("--disallowedTools", 43, "list_args")
     )
-    tools: str | None = Field(
+    tools: list[str] | str | None = Field(
         default=None,
-        description="Restrict available tools (comma-separated or 'default')",
-        json_schema_extra=_cli("--tools", 44),
+        description="Restrict available tools with a list, a comma-separated string, or 'default'",
+        json_schema_extra={**_cli("--tools", 44), "cli_list_separator": ","},
     )
     permission_prompt_tool_name: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--permission-prompt-tool", 45),
+        default=None, **_cli_field_options("--permission-prompt-tool", 45)
     )
 
     # ── MCP (order 50–59) ─────────────────────────────────────────
-    mcp_config: str | Path | None = Field(
-        default=None,
-        json_schema_extra=_cli("--mcp-config", 50),
-    )
+    mcp_config: str | Path | None = Field(default=None, **_cli_field_options("--mcp-config", 50))
     strict_mcp_config: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--strict-mcp-config", 51, "bool"),
+        default=False, **_cli_field_options("--strict-mcp-config", 51, "bool")
     )
     # Legacy: if set and mcp_config is absent, serialised to --mcp-config JSON.
     # None-vs-{} is a deliberate invariant — see docs/internals/runtime.md.
     mcp_servers: dict[str, Any] | None = Field(default=None, exclude=True)
 
     # ── agents (order 60–69) ──────────────────────────────────────
-    agent: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--agent", 60),
-    )
+    agent: str | None = Field(default=None, **_cli_field_options("--agent", 60))
     agents: dict[str, Any] | None = Field(
-        default=None,
-        json_schema_extra=_cli("--agents", 61, "json_value"),
+        default=None, **_cli_field_options("--agents", 61, "json_value")
     )
 
     # ── workspace (order 70–79) ───────────────────────────────────
     repo: Path = Field(default_factory=Path.cwd, exclude=True)
     ws: str | None = Field(default=None, exclude=True)
     add_dir: list[str] | None = Field(
-        default=None,
-        json_schema_extra=_cli("--add-dir", 70, "list_args"),
+        default=None, **_cli_field_options("--add-dir", 70, "list_args")
     )
     # worktree is special-cased (bool vs str) — no _cli metadata
     worktree: str | bool | None = Field(default=None, exclude=True)
@@ -319,47 +279,34 @@ class ClaudeCodeRequest(BaseModel):
 
     # ── features (order 80–89) ────────────────────────────────────
     chrome: bool | None = Field(
-        default=None,
-        json_schema_extra=_cli("--chrome", 80, "bool_pair", neg_flag="--no-chrome"),
+        default=None, **_cli_field_options("--chrome", 80, "bool_pair", neg_flag="--no-chrome")
     )
     disable_slash_commands: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--disable-slash-commands", 81, "bool"),
+        default=False, **_cli_field_options("--disable-slash-commands", 81, "bool")
     )
     no_session_persistence: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--no-session-persistence", 82, "bool"),
+        default=False, **_cli_field_options("--no-session-persistence", 82, "bool")
     )
 
     # ── output (order 90–99) ──────────────────────────────────────
     output_format: ClaudeOutputFormat = Field(default="stream-json", exclude=True)
     input_format: ClaudeInputFormat | None = Field(
-        default=None,
-        json_schema_extra=_cli("--input-format", 91),
+        default=None, **_cli_field_options("--input-format", 91)
     )
     # Named json_schema_output to avoid shadowing Pydantic's json_schema
     json_schema_output: dict[str, Any] | str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--json-schema", 92, "json_value"),
+        default=None, **_cli_field_options("--json-schema", 92, "json_value")
     )
     include_partial_messages: bool = Field(
-        default=False,
-        json_schema_extra=_cli("--include-partial-messages", 93, "bool"),
+        default=False, **_cli_field_options("--include-partial-messages", 93, "bool")
     )
 
     # ── settings & debug (order 100–109) ──────────────────────────
-    settings: str | Path | None = Field(
-        default=None,
-        json_schema_extra=_cli("--settings", 100),
-    )
+    settings: str | Path | None = Field(default=None, **_cli_field_options("--settings", 100))
     setting_sources: str | None = Field(
-        default=None,
-        json_schema_extra=_cli("--setting-sources", 101),
+        default=None, **_cli_field_options("--setting-sources", 101)
     )
-    betas: list[str] | None = Field(
-        default=None,
-        json_schema_extra=_cli("--betas", 102, "list_args"),
-    )
+    betas: list[str] | None = Field(default=None, **_cli_field_options("--betas", 102, "list_args"))
     # debug is special-cased (bool vs str) — no _cli metadata
     debug: str | bool | None = Field(default=None, exclude=True)
 
@@ -484,10 +431,15 @@ class ClaudeCodeRequest(BaseModel):
         # First, before anything here can raise: this validator holds the whole
         # raw input, and pydantic quotes a failing validator's input verbatim.
         redact_runtime_fields_in_place(data)
+        if not isinstance(data, Mapping):
+            # Pydantic reports input that is not a mapping as a model_type error.
+            return data
         if "prompt" in data and data["prompt"]:
             return data
 
-        if not (msg := data.get("messages")):
+        # An empty one-shot iterable is truthy until it is read, so emptiness is
+        # checked again on the entries.
+        if not (msg := data.get("messages")) or not (msg := message_entries(msg)):
             raise ValueError("messages may not be empty")
         resume = data.get("resume")
         continue_conversation = data.get("continue_conversation")
@@ -1362,6 +1314,9 @@ class ClaudeCodeCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     # well before the run completes — see stream_cc_cli() above.
     streams_first_output_early = True
     restores_session_id = True
+    # --resume <id> continues the session, so a resumed request sends only the new message.
+    continues_natively = True
+    continuation_fields = ("resume", "continue_conversation")
     # The request field a model name's effort suffix ("sonnet-high") sets; iModel reads it.
     effort_kwarg = "effort"
 
@@ -1455,10 +1410,12 @@ class ClaudeCodeCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
             # below can name a different failure than the one that ended the run.
             if session.session_id:
                 self.session_id = session.session_id
-            raise classify_provider_error(
+            failure = classify_provider_error(
                 session.result or "Claude Code session failed",
                 status=session.error_status,
             )
+            failure.provider_session_id = session.session_id or None
+            raise failure
         texts = []
         for sc in session.chunks:
             if sc.type == "text" and sc.content is not None:

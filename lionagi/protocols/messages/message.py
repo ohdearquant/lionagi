@@ -276,6 +276,9 @@ class Message(Node, Sendable):
 
     def __init__(self, **kwargs):
         kwargs.pop("role", None)
+        # Older recordings serialized the unused template slot as null.
+        if kwargs.get("template", ...) is None and "template" not in type(self).model_fields:
+            kwargs.pop("template")
         super().__init__(**kwargs)
 
     sender: SenderRecipient | None = MessageRole.UNSET

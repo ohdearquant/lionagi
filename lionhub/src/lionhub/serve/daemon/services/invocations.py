@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import time
+from functools import partial as _partial
 from typing import Any
 
 from fastapi import Query
@@ -363,7 +364,10 @@ async def get_artifact(artifact_id: str, *, readonly: bool = False) -> dict[str,
     return _serialize_artifact(row) if row else None
 
 
-@studio_route("/invocations/", method="GET", area="invocations", name="list_invocations")
+_get = _partial(studio_route, method="GET", area="invocations")
+
+
+@_get("/invocations/", name="list_invocations")
 async def list_invocations_route(
     skill: str | None = Query(default=None),
     plugin: str | None = Query(default=None),
@@ -453,9 +457,7 @@ async def list_invocations_route(
     }
 
 
-@studio_route(
-    "/invocations/{invocation_id}", method="GET", area="invocations", name="get_invocation"
-)
+@_get("/invocations/{invocation_id}", name="get_invocation")
 async def get_invocation_route(invocation_id: str) -> dict[str, Any]:
     data = await get_invocation(invocation_id)
     if data is None:
@@ -463,13 +465,7 @@ async def get_invocation_route(invocation_id: str) -> dict[str, Any]:
     return data
 
 
-@studio_route(
-    "/artifacts/{artifact_id}",
-    method="GET",
-    area="invocations",
-    tags=["artifacts"],
-    name="get_artifact",
-)
+@_get("/artifacts/{artifact_id}", tags=["artifacts"], name="get_artifact")
 async def get_artifact_route(artifact_id: str) -> dict[str, Any]:
     data = await get_artifact(artifact_id)
     if data is None:
@@ -479,9 +475,7 @@ async def get_artifact_route(artifact_id: str) -> dict[str, Any]:
 
 # Sessions have no router-level artifacts endpoint; this sub-route keeps
 # the artifact concern in one place.
-@studio_route(
-    "/artifacts/by-session/{session_id}", method="GET", area="invocations", tags=["artifacts"]
-)
+@_get("/artifacts/by-session/{session_id}", tags=["artifacts"])
 async def list_for_session(session_id: str) -> dict[str, Any]:
     rows = await list_artifacts_for_session(session_id)
     return {"artifacts": rows}

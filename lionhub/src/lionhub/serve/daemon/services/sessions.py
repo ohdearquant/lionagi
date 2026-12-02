@@ -9,6 +9,7 @@ import json
 import math
 import re
 import time
+from functools import partial as _partial
 from typing import Any
 
 import aiosqlite
@@ -1675,7 +1676,25 @@ async def get_session(
         artifacts_path=session_row["artifacts_path"],
     )
 
+    metadata = _parse_metadata(session_row["node_metadata"]) or {}
+    workflow = {}
+    if metadata.get("workflow_def_id"):
+        keys = ("workflow_revision_id", "workflow_revision", "workflow_content_hash")
+        pinned = all(metadata.get(key) for key in keys)
+        workflow = {
+            "workflow_provenance": "pinned" if pinned else "unpinned",
+            "workflow_revision_id": metadata["workflow_revision_id"] if pinned else None,
+            "workflow_def_id": metadata["workflow_def_id"],
+            "workflow_def_name": metadata.get("workflow_def_name"),
+        }
+        if pinned:
+            workflow.update({key: metadata[key] for key in keys})
+        profiles = metadata.get("workflow_profiles")
+        if isinstance(profiles, dict) and profiles:
+            workflow["workflow_profiles"] = profiles
+
     return {
+        **workflow,
         **({"stream_snapshot": stream_snapshot} if live_snapshot else {}),
         "id": session_row["id"],
         # Nullable CLI-run provenance; consumers must use ``id`` for this
@@ -1733,7 +1752,7 @@ async def get_session(
         "input_tokens": session_row["input_tokens"],
         "output_tokens": session_row["output_tokens"],
         "graph": _graph_from_metadata(session_row["node_metadata"]),
-        "segments": (_parse_metadata(session_row["node_metadata"]) or {}).get("segments"),
+        "segments": metadata.get("segments"),
         # Raw node_metadata (carries pid/pid_create_time) so callers like
         # get_run()'s liveness check can find the recorded pid.
         "node_metadata": session_row["node_metadata"],
@@ -1887,7 +1906,10 @@ def is_session_stream_done(state: dict[str, Any] | None, *, now: float) -> bool:
 # ---------------------------------------------------------------------------
 
 
-@studio_route("/sessions/", method="GET", area="sessions", name="list_sessions")
+_get = _partial(studio_route, method="GET", area="sessions")
+
+
+@_get("/sessions/", name="list_sessions")
 async def list_sessions_route(
     limit: int = Query(
         default=MAX_SESSION_PAGE,
@@ -1916,7 +1938,7 @@ async def list_sessions_route(
     }
 
 
-@studio_route("/sessions/{session_id}", method="GET", area="sessions", name="get_session")
+@_get("/sessions/{session_id}", name="get_session")
 async def get_session_route(
     session_id: str,
     message_limit: int = DEFAULT_MESSAGE_LIMIT,
@@ -1960,13 +1982,7 @@ async def label_session_route(session_id: str, body: SessionLabelBody) -> dict[s
     return await get_session_route(session_id)
 
 
-@studio_route(
-    "/sessions/{session_id}/stream",
-    method="GET",
-    area="sessions",
-    name="stream_session",
-    response_class=None,
-)
+@_get("/sessions/{session_id}/stream", name="stream_session", response_class=None)
 async def stream_session_route(
     session_id: str,
     cursor: str | None = Query(
@@ -2071,13 +2087,7 @@ async def stream_session_route(
 # ---------------------------------------------------------------------------
 
 
-@studio_route(
-    "/sessions/{session_id}/signals",
-    method="GET",
-    area="sessions",
-    name="stream_signals",
-    response_class=None,
-)
+@_get("/sessions/{session_id}/signals", name="stream_signals", response_class=None)
 async def stream_signals(
     session_id: str,
     after_seq: int = 0,
@@ -2146,12 +2156,7 @@ async def stream_signals(
     return sse_response(generate())
 
 
-@studio_route(
-    "/sessions/{session_id}/signals/page",
-    method="GET",
-    area="sessions",
-    name="session_signals_page",
-)
+@_get("/sessions/{session_id}/signals/page", name="session_signals_page")
 async def session_signals_page(
     session_id: str,
     through_seq: int = Query(..., ge=0),

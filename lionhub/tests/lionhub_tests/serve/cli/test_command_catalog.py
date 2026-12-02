@@ -42,6 +42,7 @@ _EXPECTED_CLI_SEEDS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("mirror", (), "lionhub.serve.cli.mirror"),
     ("monitor", ("mon",), "lionhub.serve.cli.monitor"),
     ("dispatch", (), "lionhub.serve.cli.dispatch"),
+    ("profile", (), "lionhub.serve.cli.profile"),
     ("doctor", (), "lionhub.serve.cli.doctor"),
     ("stats", (), "lionhub.serve.cli.stats"),
     ("plugin", (), "lionhub.serve.cli.plugin"),
@@ -63,7 +64,6 @@ def _make_module(name: str, source: str) -> types.ModuleType:
 
 def test_cli_seeds_are_fixed_in_order():
     seeds = _catalog.iter_cli_seeds()
-    assert len(seeds) == 23
     actual = tuple((s.name, s.aliases, s.module) for s in seeds)
     assert actual == _EXPECTED_CLI_SEEDS
 
@@ -186,7 +186,7 @@ def test_build_cli_parser_with_no_selection_registers_every_seed_as_stub():
     choices = build.parser._subparsers._group_actions[0].choices  # type: ignore[union-attr]
     assert "orchestrate" in choices
     assert "o" in choices  # alias registered
-    assert len(_catalog.iter_cli_seeds()) == 23
+    assert len(_catalog.iter_cli_seeds()) == len(_EXPECTED_CLI_SEEDS)
 
 
 def test_build_cli_parser_with_selection_uses_its_parser_factory(monkeypatch):

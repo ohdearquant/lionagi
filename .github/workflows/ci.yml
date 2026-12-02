@@ -61,15 +61,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-    - uses: actions/checkout@v7
+    - &checkout-depth-2
+      uses: actions/checkout@v7
       with:
         persist-credentials: false
         fetch-depth: 2
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-    - name: Install dependencies
+    - &setup-uv
+      uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      with:
+        enable-cache: false
+    - &install-dependencies
+      name: Install dependencies
       run: |
         uv venv
         uv sync --all-extras
@@ -97,13 +99,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-    - uses: actions/checkout@v7
+    - &checkout
+      uses: actions/checkout@v7
       with:
         persist-credentials: false
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    - *setup-uv
     # The other Python jobs all install extras, most with --all-extras and the
     # studio job with --extra studio. Under any of them a module which is
     # imported on a core path, but only ever supplied by some extra's
@@ -208,16 +208,13 @@ jobs:
         fetch-depth: 0
         persist-credentials: false
 
-    - name: Set up Python
+    - &setup-python-3-11
+      name: Set up Python
       uses: actions/setup-python@v7
       with:
         python-version: "3.11"
 
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.local/bin" >> $GITHUB_PATH
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    - *setup-uv
 
     - name: Install docs dependencies
       run: uv sync --frozen --all-extras
@@ -316,9 +313,7 @@ jobs:
       TEST_SHARD: ${{ matrix.shard }}
       PYTEST_JUNIT_XML: ${{ github.workspace }}/.pytest-results/junit.xml
     steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
+    - *checkout
     - name: Cache uv downloads
       uses: actions/cache@v6
       with:
@@ -382,7 +377,8 @@ jobs:
     # properly terminated" with no traceback): per-worker peak RSS plus the
     # tests that raised the high-water mark most. Runs even when tests fail —
     # that is the case it exists for.
-    - name: Worker peak-RSS report
+    - &worker-peak-rss-report
+      name: Worker peak-RSS report
       if: always()
       run: |
         if ls .pytest-rss/rss-*.jsonl >/dev/null 2>&1; then
@@ -420,21 +416,14 @@ jobs:
     env:
       UV_PYTHON: "3.12"
     steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
-    - name: Set up Python 3.12
+    - *checkout
+    - &setup-python-3-12
+      name: Set up Python 3.12
       uses: actions/setup-python@v7
       with:
         python-version: "3.12"
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-    - name: Install dependencies
-      run: |
-        uv venv
-        uv sync --all-extras
+    - *setup-uv
+    - *install-dependencies
     - name: Run performance tests serially
       run: uv run pytest -m "performance" -p no:randomly -n 0 -q --timeout=300 --maxfail=0
 
@@ -449,21 +438,10 @@ jobs:
       UV_PYTHON: "3.12"
       PYTEST_JUNIT_XML: ${{ github.workspace }}/.pytest-results/junit.xml
     steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v7
-      with:
-        python-version: "3.12"
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-    - name: Install dependencies
-      run: |
-        uv venv
-        uv sync --all-extras
+    - *checkout
+    - *setup-python-3-12
+    - *setup-uv
+    - *install-dependencies
     - name: Run quarantined tests only
       timeout-minutes: 10
       run: scripts/ci.sh test-python-quarantine
@@ -487,14 +465,7 @@ jobs:
         path: .pytest-results/failures.jsonl
         if-no-files-found: error
         retention-days: 30
-    - name: Worker peak-RSS report
-      if: always()
-      run: |
-        if ls .pytest-rss/rss-*.jsonl >/dev/null 2>&1; then
-          python3 scripts/rss_report.py .pytest-rss
-        else
-          echo "no RSS log produced"
-        fi
+    - *worker-peak-rss-report
 
   frontend:
     runs-on: ubuntu-latest
@@ -503,10 +474,9 @@ jobs:
       run:
         working-directory: apps/studio/frontend
     steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
-    - uses: actions/setup-node@v7
+    - *checkout
+    - &setup-node-studio
+      uses: actions/setup-node@v7
       with:
         node-version: '22'
         cache: 'npm'
@@ -531,26 +501,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
-    - name: Set up Python
-      uses: actions/setup-python@v7
-      with:
-        python-version: "3.11"
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    - *checkout
+    - *setup-python-3-11
+    - *setup-uv
     - name: Install Python dependencies
       run: |
         uv venv
         uv sync --extra studio
-    - uses: actions/setup-node@v7
-      with:
-        node-version: '22'
-        cache: 'npm'
-        cache-dependency-path: apps/studio/frontend/package-lock.json
+    - *setup-node-studio
     - name: Install frontend dependencies
       working-directory: apps/studio/frontend
       run: npm ci
@@ -618,9 +576,7 @@ jobs:
       lion1: ${{ steps.filter.outputs.lion1 }}
       code: ${{ steps.code.outputs.code }}
     steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
+    - *checkout
     - uses: dorny/paths-filter@v4
       id: filter
       with:
@@ -687,6 +643,7 @@ jobs:
             # used by the compatibility tests, including package initializers.
             # Test support files can add roots through literal import calls.
             - 'lionhub/src/lionhub/__init__.py'
+            - 'lionhub/src/lionhub/_request_refusals.py'
             - 'lionhub/src/lionhub/agent/__init__.py'
             - 'lionhub/src/lionhub/agent/casts/__init__.py'
             - 'lionhub/src/lionhub/agent/casts/emission.py'
@@ -699,6 +656,7 @@ jobs:
             - 'lionhub/src/lionhub/agent/spec.py'
             - 'lionhub/src/lionhub/orchestration/__init__.py'
             - 'lionhub/src/lionhub/orchestration/_plugin_files.py'
+            - 'lionhub/src/lionhub/orchestration/_profile_mcp.py'
             - 'lionhub/src/lionhub/orchestration/arguments.py'
             - 'lionhub/src/lionhub/orchestration/console.py'
             - 'lionhub/src/lionhub/orchestration/flow/__init__.py'
@@ -740,6 +698,7 @@ jobs:
             - 'apps/studio/backend/src/lionagi_studio/**'
             - 'lionhub/tests/conftest.py'
             - 'tests/_shared_conftest.py'
+            - 'tests/_shared_hooks.py'
             - 'lionhub/tests/lionhub_tests/state/conftest.py'
             - 'lionhub/tests/lionhub_tests/state/test_compatibility_*.py'
             - '.github/workflows/ci.yml'
@@ -775,9 +734,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
+    - *checkout
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4
     - name: Build Studio image (no push)
@@ -807,13 +764,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Install uv
-        run: |
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - *checkout
+      - *setup-uv
       - name: Install runtime deps only
         run: |
           uv venv
@@ -933,18 +885,13 @@ jobs:
       EXPECTED_AIOSQLITE: ${{ matrix.aiosqlite }}
       EXPECTED_SQLALCHEMY: ${{ matrix.sqlalchemy }}
     steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
+    - *checkout
     - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@v7
       with:
         python-version: ${{ matrix.python-version }}
         allow-prereleases: true
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    - *setup-uv
     - name: Install dependencies from the lock
       run: |
         uv venv
@@ -999,9 +946,7 @@ jobs:
       run:
         working-directory: lionrs/crates
     steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
+    - *checkout
     - name: Set up Rust
       uses: dtolnay/rust-toolchain@stable
       with:
@@ -1050,9 +995,7 @@ jobs:
       run:
         working-directory: apps/vscode
     steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
+    - *checkout
     - uses: actions/setup-node@v7
       with:
         node-version: '22'
@@ -1085,18 +1028,9 @@ jobs:
     env:
       UV_PYTHON: "3.11"
     steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
-        fetch-depth: 2
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-    - name: Install dependencies
-      run: |
-        uv venv
-        uv sync --all-extras
+    - *checkout-depth-2
+    - *setup-uv
+    - *install-dependencies
     - name: Run the core suite with lionhub refused
       # Failures are expected here; the next step judges them from the report the
       # plugin writes. A run that ends early or writes no report fails that step.
@@ -1206,18 +1140,13 @@ jobs:
       contents: read
       packages: write
     steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
+    - *checkout
     - name: Set up Python
       uses: actions/setup-python@v7
       with:
         python-version: "3.12"
 
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    - *setup-uv
 
     - name: Build package
       run: uv build

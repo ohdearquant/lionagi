@@ -37,12 +37,29 @@ completes, its result is inspected for a top-level `"gate_verdict"` key; if
 the value is the string `"reject"` (case-insensitive), every direct and
 transitive dependent of the gate is short-circuited to SKIPPED instead of
 running against the baseline the gate just rejected. A node that isn't
-marked `is_gate`, or a gate whose result has no `gate_verdict` key (or any
+marked `is_gate`, or a completed gate whose result has no `gate_verdict` key (or any
 value other than `"reject"`), changes nothing — flows with no gate nodes
 stay byte-identical to before. The veto is transitive and absolute: if any
 incoming edge traces back to a rejecting gate, the dependent is skipped
 regardless of any other otherwise-valid incoming path, and the skip reason
 propagates to that node's own dependents in turn.
+
+A gate that fails, times out, or is cancelled also vetoes its direct and
+transitive dependents with `upstream_gate_reject`, including a dependent with
+another valid incoming edge. The gate retains its own terminal status and
+error. Cancellation propagates to its caller.
+
+An operation that fails, in this run or restored already FAILED, opens no path
+to its dependents, and its error is not passed to them as context. A
+dependent left with no valid incoming path is skipped with `upstream_failed`:
+its result is `{"skipped": True, "reason_code": "upstream_failed",
+"failed_operations": [{"id", "name"}, ...]}`, naming the failed operations it
+traces back to, and its metadata carries `skip_reason_code` and
+`skip_reason_failed_operations`. The skip propagates, so a later dependent names
+the same failed operations. On a join that runs on any open path, a
+predecessor whose sibling path is open is not required; a node with no open
+path is. A dependent with another valid incoming path therefore still runs,
+without the failed operation's result.
 
 **`lndl_middle/lndl_middle.py`** — LNDL seam Middle (ADR-0024 §1-2): advances
 a branch one LNDL round per inner chat call, looping internally up to a round

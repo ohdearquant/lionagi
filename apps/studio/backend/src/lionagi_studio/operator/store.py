@@ -232,6 +232,10 @@ class OperatorValidationError(OperatorStoreError):
         self.details = details or {}
 
 
+class _ProposalRetentionError(OperatorValidationError):
+    """The complete proposal cannot be retained for review."""
+
+
 class OperatorStore:
     def __init__(self, db_path: str | Path | None = None) -> None:
         self._db_path = Path(db_path) if db_path is not None else None
@@ -366,11 +370,15 @@ class OperatorStore:
         return value
 
     @classmethod
-    def _cap_frame_payload(cls, payload: dict[str, Any]) -> dict[str, Any]:
-        """Return a payload within ``MAX_FRAME_PAYLOAD_BYTES`` that states any elision."""
+    def _cap_frame_payload(cls, frame_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Cap a frame payload: an oversized proposal raises ``_ProposalRetentionError``;
+        any other frame is truncated with a note stating the elision.
+        """
         original_bytes = cls._byte_len(cls._json(payload))
         if original_bytes <= MAX_FRAME_PAYLOAD_BYTES:
             return payload
+        if frame_type == "proposal":
+            raise _ProposalRetentionError("Operator proposal exceeds the per-frame payload limit")
         capped = cls._truncate_strings(payload, MAX_FRAME_PAYLOAD_BYTES // 2)
         note = {
             "reason": "frame_payload_bytes",
@@ -1567,7 +1575,7 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
         if row is None:
             return None
         sequence = int(row["next_sequence"])
-        stored_payload = self._cap_frame_payload(dict(payload))
+        stored_payload = self._cap_frame_payload(frame_type, dict(payload))
         if frame_type == "done":
             stored_payload["lastSequence"] = sequence
         else:
@@ -1707,10 +1715,9 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
     ) -> dict[str, Any] | None:
         """Insert before returning; returned frames are therefore safe to yield.
 
-        Enforces the per-turn retention contract (see ``_append_frame_in_tx``,
-        which does the work): an oversized payload is stored truncated, and
-        once the turn's frame or byte budget is spent the frame is folded into
-        a single durable ``truncation`` summary instead of a new row.
+        Oversized proposals are refused and other oversized payloads are shortened.
+        Once the turn's frame or byte budget is spent, the frame is counted in
+        its durable ``truncation`` summary.
         """
         await self.ensure_schema()
         now = time.time()
@@ -2053,7 +2060,10 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
         await self.ensure_schema()
         proposal_id = str(uuid.uuid4())
         idempotency_key = idempotency_key or str(uuid.uuid4())
+        # Frame, row and idempotency comparison all describe the same command across awaits.
         command_hash = self.canonical_hash(command)
+        command_json = self._json(command)
+        command = json.loads(command_json)
         now = time.time()
         expires_at = now + 600
         async with open_db(str(self.path())) as db:
@@ -2070,7 +2080,7 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
                     existing["conversation_id"] == conversation_id
                     and existing["request_id"] == request_id
                     and existing["command_type"] == command_type
-                    and existing["command_json"] == self._json(command)
+                    and existing["command_json"] == command_json
                     and existing["command_hash"] == command_hash
                     and existing["target_version"] == target_version
                     and existing["risk"] == risk
@@ -2094,6 +2104,35 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
             if turn is None or turn["status"] not in {"running", "awaiting_confirmation"}:
                 await db.rollback()
                 raise OperatorConflictError("Permission request is not attached to a running turn")
+            frame = await self._append_frame_in_tx(
+                db,
+                conversation_id=conversation_id,
+                request_id=request_id,
+                frame_type="proposal",
+                payload={
+                    "proposal": {
+                        "id": proposal_id,
+                        "commandType": command_type,
+                        "command": command,
+                        "commandHash": command_hash,
+                        "risk": risk,
+                        "summary": summary,
+                        "target": self._proposal_target(command_type, command, target_version),
+                        "idempotencyKey": idempotency_key,
+                        "expiresAt": expires_at,
+                    }
+                },
+                now=now,
+            )
+            if frame is None:
+                await db.rollback()
+                raise OperatorConflictError("Permission request is not attached to a running turn")
+            if frame is _ELIDED or frame["type"] != "proposal":
+                # The turn retains its truncation notice, even though there is no proposal to decide.
+                await db.commit()
+                raise _ProposalRetentionError(
+                    "Operator proposal exceeds this turn's retention limit"
+                )
             await db.execute(
                 "INSERT INTO studio_operator_proposals "
                 "(id, conversation_id, request_id, command_type, command_json, command_hash, "
@@ -2104,7 +2143,7 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
                     conversation_id,
                     request_id,
                     command_type,
-                    self._json(command),
+                    command_json,
                     command_hash,
                     target_version,
                     risk,
@@ -2119,43 +2158,16 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
                 "WHERE request_id=? AND status='running'",
                 (request_id,),
             )
+            await self._append_frame_in_tx(
+                db,
+                conversation_id=conversation_id,
+                request_id=request_id,
+                frame_type="confirmation",
+                payload={"proposalId": proposal_id, "state": "required"},
+                now=now,
+            )
             await db.commit()
-        proposal = await self.get_proposal(proposal_id)
-        await self.append_frame(
-            conversation_id,
-            request_id,
-            "proposal",
-            {
-                "proposal": {
-                    "id": proposal_id,
-                    # The frame is the only view of a proposal a stream client
-                    # ever sees, so it has to carry what that client needs to
-                    # check the proposal against the request it made. Without
-                    # the type, a caller can confirm a proposal by id and hash
-                    # while having no way to tell what it would actually do.
-                    # Same key and value as the full row serialization.
-                    "commandType": command_type,
-                    "command": command,
-                    "commandHash": command_hash,
-                    "risk": risk,
-                    "summary": summary,
-                    "target": self._proposal_target(
-                        command_type,
-                        command,
-                        target_version,
-                    ),
-                    "idempotencyKey": idempotency_key,
-                    "expiresAt": expires_at,
-                }
-            },
-        )
-        await self.append_frame(
-            conversation_id,
-            request_id,
-            "confirmation",
-            {"proposalId": proposal_id, "state": "required"},
-        )
-        return proposal
+        return await self.get_proposal(proposal_id)
 
     async def get_proposal(self, proposal_id: str) -> dict[str, Any]:
         await self.ensure_schema()

@@ -151,6 +151,7 @@ def worker_env(tmp_path, monkeypatch):
         lambda *_a, **_kw: iModel(provider="openai", model="gpt-4o-mini", api_key="dummy-key"),
     )
     return SimpleNamespace(
+        mcp_disabled_by_profile=False,
         run=SimpleNamespace(agent_artifact_dir=lambda name: tmp_path / name),
         worker_artifact_dirs={},
         session=_Session(),

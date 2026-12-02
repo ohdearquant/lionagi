@@ -195,6 +195,34 @@
     "empty": "当前无正在运行或排队的会话。"
   },
   "library": {
+    "engineCatalog": {
+      "newPreset": "新建引擎预设",
+      "editPreset": "编辑引擎预设",
+      "preset": "预设",
+      "blueprint": "蓝图",
+      "name": "预设名称",
+      "options": "支持的选项",
+      "version": "蓝图版本",
+      "topology": "协议拓扑",
+      "stages": "阶段与转换",
+      "noPresets": "没有已保存的引擎预设。",
+      "incomplete": "部分预设的 ID 超出分页限制，未能列出。",
+      "available": "可以启动",
+      "unavailable": "不可用",
+      "default": "引擎默认值",
+      "saveError": "无法保存预设。",
+      "replaceOptions": "用显示的值替换所有已保存的选项。",
+      "replaceOptionsRequired": "更改任一选项会替换所有已保存的选项。请勾选替换复选框以确认。",
+      "launch": "启动",
+      "retry": "重试",
+      "waitingSession": "已启动，正在等待引擎会话…",
+      "noSession": "调用已结束，未记录引擎会话。",
+      "openSession": "打开引擎会话",
+      "launchError": "无法启动引擎。",
+      "resolveError": "无法读取引擎调用。",
+      "recent": "最近执行",
+      "noRecent": "此预设暂无执行记录。"
+    },
     "title": "资源库",
     "subtitle": "智能体、工作流、技能和插件",
     "filterAll": "全部",
@@ -856,9 +884,11 @@
       "title": "任务中心",
       "subtitle": "系统实时状态 — 待关注事项、活跃运行与近期记录",
       "ariaLabel": "任务中心",
-      "summary": "{running} 个运行中 · {attention} 个需关注"
+      "summary": "{running} 个运行中 · {attention} 个需关注",
+      "summaryRunningOnly": "{running} 个运行中"
     },
     "attention": {
+      "incomplete": "需要关注的项目数据不完整。",
       "title": "需要关注",
       "viewAll": "查看全部 →",
       "open": "打开 →",
@@ -867,7 +897,8 @@
         "failed": "基础设施故障",
         "stale": "停滞 · 长时间无活动",
         "stuck": "卡住 · 无进展",
-        "gated": "待审批"
+        "gated": "待审批",
+        "unavailable": "不可用"
       },
       "more": "还有 {count} 项，查看全部 →",
       "digestLatest": "最近：{name} · {age}前",
@@ -1060,6 +1091,12 @@
     "tabAria": "{label} 标签页,第 {position} 个,共 {total} 个"
   },
   "workflow": {
+    "pinnedRevision": "工作流 {name} · 修订版 {version}",
+    "unpinnedRevision": "工作流 {name} · 未固定修订版",
+    "recordedProfiles": "已记录的工作流配置",
+    "profileSourcePath": "配置来源路径",
+    "profileContentHash": "内容哈希",
+    "profileToolSettings": "工具设置",
     "editorTitle": "工作流编辑器",
     "save": "保存",
     "saving": "保存中…",
@@ -1076,6 +1113,11 @@
     "nodeLabel": "标签",
     "deleteNode": "删除节点",
     "paletteLabel": "节点面板",
+    "runInputs": "运行输入（JSON）",
+    "runBaseDir": "基目录",
+    "inputsObject": "请输入 JSON 对象格式的输入。",
+    "sensitiveInput": "敏感输入需要引用解析器。",
+    "saveBeforeRun": "请先保存更改再运行。",
     "createTitle": "新建工作流",
     "createName": "名称",
     "createDescription": "描述",
@@ -1099,6 +1141,7 @@
     "edgeConditionInputUnsupported": "来自输入节点的边不支持条件——请通过中间节点进行分支控制。",
     "noOutgoingEdges": "无出边",
     "kinds": {
+      "agent": "智能体",
       "input": "输入",
       "chat": "聊天",
       "parse": "解析",

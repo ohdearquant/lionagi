@@ -507,10 +507,12 @@ def test_changing_parent_kind_revalidates_effective_stored_chain(field):
     assert error is None
     updated.update_schedule.assert_awaited_once_with("sid-chain-1", description="unrelated")
 
-    updated, error = _run_update({"action_kind": "agent", field: None}, existing=stored)
+    updated, error = _run_update(
+        {"action_kind": "agent", "action_prompt": "step", field: None}, existing=stored
+    )
     assert error is None
     updated.update_schedule.assert_awaited_once_with(
-        "sid-chain-1", action_kind="agent", **{field: None}
+        "sid-chain-1", action_kind="agent", action_prompt="step", **{field: None}
     )
 
 

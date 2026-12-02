@@ -245,6 +245,8 @@ _STARTS_A_RUN = {
     "create": ["schedule", "create", "nightly", "--cron", "0 3 * * *", "--prompt", "x"],
     "trigger": ["schedule", "trigger", "sched-1"],
     "enable": ["schedule", "enable", "sched-1"],
+    # Refused before the file is read, so a path that does not exist still says why.
+    "apply": ["schedule", "apply", "/nonexistent/schedules.yaml"],
 }
 
 
@@ -270,6 +272,20 @@ def test_a_machine_schedule_request_that_can_start_a_run_is_refused_inside_an_ag
     assert envelope["ok"] is False
     assert envelope["error"]["kind"] == "conflict"
     assert "nested agent refused" in envelope["error"]["message"]
+
+
+def test_a_machine_schedule_apply_dry_run_inside_an_agent_is_not_refused(monkeypatch, capfd):
+    # A dry run writes nothing, so nothing the daemon could fire; it fails here only
+    # for the file it names.
+    import json
+
+    from lionhub.serve.cli.main import main
+
+    monkeypatch.setattr(admission, "_INHERITED_AGENT_DEPTH", 1)
+    main(["schedule", "apply", "/nonexistent/schedules.yaml", "--dry-run", "--machine"])
+    envelope = json.loads(capfd.readouterr().out)
+    assert envelope["ok"] is False
+    assert envelope["error"]["kind"] == "not_found"
 
 
 def test_a_machine_schedule_disable_inside_an_agent_still_reaches_the_daemon(monkeypatch, capfd):

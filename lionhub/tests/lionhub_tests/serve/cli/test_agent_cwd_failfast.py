@@ -116,6 +116,7 @@ async def test_run_agent_forwards_tilde_expanded_cwd_to_spawn(monkeypatch, tmp_p
     import lionhub.serve.cli.agent as agent_mod
 
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     (tmp_path / "ws").mkdir()
     spawned = _patch_agent_happy_path(monkeypatch, tmp_path)
 

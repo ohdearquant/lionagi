@@ -43,6 +43,8 @@
     "plugin info",
     "plugin list",
     "plugin trust",
+    "profile",
+    "profile show",
     "remote",
     "remote cancel",
     "remote output",
@@ -89,10 +91,10 @@
     "team send",
     "team show"
   ],
-  "available_path_count": 88,
+  "available_path_count": 90,
   "catalog": {
     "verb_count": 74,
-    "available_count": 47,
+    "available_count": 48,
     "max_ops": 8,
     "verb_names": [
       "account.list",
@@ -195,6 +197,7 @@
       "profile.list",
       "profile.show",
       "runs",
+      "schedule.apply",
       "schedule.create",
       "schedule.delete",
       "schedule.disable",
@@ -227,7 +230,7 @@
           "summary",
           "verb"
         ],
-        27
+        26
       ],
       [
         [
@@ -245,7 +248,7 @@
           "summary",
           "verb"
         ],
-        24
+        25
       ],
       [
         [
@@ -1049,7 +1052,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Lists every agent profile and playbook in DIR/.lionagi and every notify and dispatch.notify_template entry in its settings.yaml, then asks before recording the directory, by its resolved path, in ~/.lionagi/settings.yaml. Use `yes` to skip the prompt.",
+        "description": "Lists every agent profile and playbook in DIR/.lionagi and every notify and dispatch.notify_template entry in its settings.yaml, then asks before recording the directory, by its resolved path, in the user settings file. Use `yes` to skip the prompt.",
         "x-positional-order": [
           "dir"
         ]
@@ -1852,7 +1855,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Renders the plugin's full inventory \u2014 every tool target, hook command argv, agent/playbook/pack file, and provider module \u2014 then records a sha256 of each in ~/.lionagi/settings.yaml. Any later change to any of these reverts the plugin to 'changed' until re-trusted. Use `yes` to skip the confirmation prompt.",
+        "description": "Renders the plugin's full inventory \u2014 every tool target, hook command argv, agent/playbook/pack file, and provider module \u2014 then records a sha256 of each in the user settings file. Any later change to any of these reverts the plugin to 'changed' until re-trusted. Use `yes` to skip the confirmation prompt.",
         "required": [
           "name"
         ],
@@ -2814,9 +2817,37 @@
           "team"
         ]
       }
+    },
+    "profile show": {
+      "path": "profile show",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "profile show",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Agent profile name.",
+            "x-positional": true
+          },
+          "check_availability": {
+            "type": "boolean",
+            "description": "Ask the signed-in Antigravity CLI whether its account lists the resolved model.",
+            "default": false,
+            "x-flag": "--check-availability"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "x-positional-order": [
+          "name"
+        ]
+      }
     }
   },
-  "projection_count": 68,
+  "projection_count": 69,
   "projection_errors": {
     "dispatch": {
       "kind": "SchemaProjectionError",
@@ -2917,9 +2948,14 @@
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
       "message": "cannot project 'team' action 'team_command': path stops at an unresolved subcommand; name one of ['create', 'list', 'ls', 'receive', 'recv', 'send', 'show']"
+    },
+    "profile": {
+      "kind": "SchemaProjectionError",
+      "class": "unresolved_subcommand",
+      "message": "cannot project 'profile' action 'profile_command': path stops at an unresolved subcommand; name one of ['show']"
     }
   },
-  "projection_error_count": 20,
+  "projection_error_count": 21,
   "absent_verbs": [
     {
       "name": "casts",
@@ -3024,12 +3060,6 @@
       "cli_path": "plugin list"
     },
     {
-      "name": "schedule.apply",
-      "summary": "Reconcile a whole ScheduleSet file into the store, atomically.",
-      "reason": "it writes a whole ScheduleSet atomically and reports a per-row plan; the plan's shape has not been decided as a machine result yet",
-      "cli_path": "schedule apply"
-    },
-    {
       "name": "schedule.run",
       "summary": "One schedule run.",
       "reason": "it reports one schedule run, which schedule.runs already returns in a machine result",
@@ -3084,7 +3114,7 @@
       "cli_path": "studio start"
     }
   ],
-  "absent_verb_count": 27,
+  "absent_verb_count": 26,
   "errors": [
     {
       "input": "",

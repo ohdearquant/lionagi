@@ -503,6 +503,7 @@ def profiles(monkeypatch, submit_sandbox, tmp_path):
     (agents / "reviewer.md").write_text("---\nmodel: claude_code/sonnet\n---\nReview.\n")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     return submit_sandbox
 
 

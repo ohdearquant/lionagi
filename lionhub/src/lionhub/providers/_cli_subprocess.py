@@ -14,7 +14,14 @@ import re
 import shutil
 import signal
 import socket
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Mapping,
+    MutableMapping,
+)
 from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -23,14 +30,10 @@ from functools import partial
 from pathlib import Path
 from threading import Thread
 from typing import Any
+from typing import NotRequired as _NotRequired
+from typing import TypedDict as _TypedDict
 from urllib.parse import unquote
 
-from lionagi._errors import (
-    CLIInputRefusedError,
-    ConfigurationError,
-    ContainmentRefusedError,
-    _ExclusiveMcpSelectionError,
-)
 from lionagi._provider_errors import ProviderTeardownError, _WorkerSpawnAdmissionError
 from lionagi.libs.path_safety import (
     _path_error_category,
@@ -61,6 +64,7 @@ from lionagi.service.accounts._secret_resolution import (
     _routed_account_key_names,
     fill_declared_secrets_and_names,
 )
+from lionhub._request_refusals import _cli_preparation_error_type
 from lionhub.providers._subagent_admission import (
     ACCOUNT_CAP_ENV,
     ACCOUNT_ENV,
@@ -1476,6 +1480,7 @@ async def ndjson_from_cli(
     secret_values: Iterable[str] = (),
     on_clean_exit: Callable[[str, str | None], None] | None = None,
     _prepare_argv: Callable[[dict[str, str]], list[str]] | None = None,
+    _stdout_chunk: Callable[[bytes], None] | None = None,
 ) -> AsyncIterator[dict]:
     """Yield dicts from an NDJSON-emitting CLI subprocess; tail_repair handles
     malformed final chunks. ``stdin_data`` overrides ``stdin`` and is written
@@ -1499,7 +1504,8 @@ async def ndjson_from_cli(
     exited with status 0 and its output is read, with the child's stderr, credentials removed as
     for any message here, and a note saying why that stderr may be incomplete (``None`` when it was
     read to its end); waiting for the stderr reader takes at most two seconds. See
-    docs/internals/providers.md#cli-subprocess-lifecycle.
+    docs/internals/providers.md#cli-subprocess-lifecycle. An internal plain-text consumer can
+    accept stdout chunks directly and requires EOF, including after the child exits.
     """
     # An agent lionagi started cannot start another through lionagi, by its shell or by an
     # MCP server it was given; refused here, before any slot is waited for.
@@ -1608,18 +1614,12 @@ async def ndjson_from_cli(
                     # and the event loop goes on running every other task meanwhile.
                     cmd[:] = await asyncio.to_thread(_prepare_argv, spawn_env)
                 except Exception as exc:
-                    safe_types = (
-                        CLIInputRefusedError,
-                        ConfigurationError,
-                        ContainmentRefusedError,
-                        _ExclusiveMcpSelectionError,
-                        TypeError,
-                        ValueError,
+                    error_type = type(exc)
+                    message = _redact_secrets_for_log(
+                        str(exc), redaction_env, opaque_env, bounded_env
                     )
-                    error_type = type(exc) if type(exc) in safe_types else RuntimeError
-                    refusal = error_type(
-                        _redact_secrets_for_log(str(exc), redaction_env, opaque_env, bounded_env)
-                    )
+                    refusal_type = _cli_preparation_error_type(error_type)
+                    refusal = refusal_type(message)
                 if refusal is not None:
                     # Raise outside the handler so the original exception and any
                     # secret-bearing context do not escape on the exception chain.
@@ -1918,6 +1918,8 @@ async def ndjson_from_cli(
             try:
                 return await asyncio.wait_for(read_task, _POST_EXIT_DRAIN_GRACE)
             except TimeoutError:
+                if _stdout_chunk is not None:
+                    raise RuntimeError("CLI stdout did not reach EOF") from None
                 log.warning(
                     "CLI child (pid %s) exited but stdout stayed open — orphaned "
                     "descendants hold the pipe; ending the stream after %.0fs grace",
@@ -1939,6 +1941,11 @@ async def ndjson_from_cli(
             chunk = await _read_next()
             if not chunk:
                 break
+
+            if _stdout_chunk is not None:
+                produced_output = True
+                _stdout_chunk(chunk)
+                continue
 
             buffer += decoder.decode(chunk)
 
@@ -2117,19 +2124,53 @@ def resolve_cli_workspace(repo: Path | None, workspace: str | None) -> Path:
     return resolved
 
 
+def message_entries(messages: Any) -> list[Mapping]:
+    """The entries of ``messages``, refused unless each is a mapping with a role and content.
+
+    The prompt is read off each entry's ``role`` and ``content``, so any other shape
+    would raise a bare TypeError or KeyError out of a validator. A ValueError is
+    reported by pydantic as a validation error instead.
+    """
+    if isinstance(messages, str | bytes | Mapping) or not isinstance(messages, Iterable):
+        raise ValueError(
+            "messages must be a list of mappings with role and content, "
+            f"got {type(messages).__name__}"
+        )
+    entries = list(messages)
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, Mapping):
+            raise ValueError(
+                f"messages[{index}] must be a mapping with role and content, "
+                f"got {type(entry).__name__}"
+            )
+        missing = [key for key in ("role", "content") if key not in entry]
+        if missing:
+            raise ValueError(f"messages[{index}] has no {' or '.join(missing)}")
+    return entries
+
+
 def validate_message_prompt(data: dict) -> dict:
     """Derive prompt/system_prompt from messages when prompt is unset (shared by Gemini, Pi, Codex request models)."""
     redact_runtime_fields_in_place(data)
+    if not isinstance(data, Mapping):
+        # Pydantic reports input that is not a mapping as a model_type error.
+        return data
+    if not isinstance(data, MutableMapping):
+        # A read-only mapping cannot take the derived fields, so they go on a copy.
+        # Redaction above has already refused one that carries env or on_spawn.
+        data = dict(data)
     from lionagi import ln
 
     if data.get("prompt"):
         return data
 
-    if not (msg := data.get("messages")):
+    # An empty one-shot iterable is truthy until it is read, so emptiness is
+    # checked again on the entries.
+    if not (msg := data.get("messages")) or not (entries := message_entries(msg)):
         raise ValueError("messages or prompt required")
 
     prompts = []
-    for message in msg:
+    for message in entries:
         if message["role"] != "system":
             content = message["content"]
             if isinstance(content, dict | list):
@@ -2152,8 +2193,12 @@ def build_declarative_cli_args(model_instance: Any) -> list[str]:
         val = getattr(model_instance, field_name)
         if val is None:
             continue
-        if isinstance(val, list) and not val:
-            continue
+        if isinstance(val, list):
+            separator = extra.get("cli_list_separator")
+            if separator is not None:
+                val = separator.join(val)
+            elif not val:
+                continue
         if val is False and extra.get("cli_kind") != "bool_pair":
             continue
         flagged.append((extra["cli_order"], extra, val))
@@ -2230,6 +2275,27 @@ def make_cli_flag(
     if neg_flag:
         d["cli_neg_flag"] = neg_flag
     return d
+
+
+class _CliFieldOptions(_TypedDict):
+    json_schema_extra: dict[str, Any]
+    description: _NotRequired[str]
+
+
+def _cli_field_options(
+    flag: str,
+    order: int,
+    kind: str = "value",
+    *,
+    description: str | None = None,
+    neg_flag: str | None = None,
+) -> _CliFieldOptions:
+    options: _CliFieldOptions = {
+        "json_schema_extra": make_cli_flag(flag, order, kind, neg_flag=neg_flag)
+    }
+    if description is not None:
+        options["description"] = description
+    return options
 
 
 def declarative_cli_flags(model: type) -> frozenset[str]:

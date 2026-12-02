@@ -81,6 +81,34 @@
     "empty": "hiện không có phiên nào đang chạy hoặc đang trong hàng đợi."
   },
   "library": {
+    "engineCatalog": {
+      "newPreset": "Tạo cấu hình sẵn cho bộ máy",
+      "editPreset": "Sửa cấu hình sẵn",
+      "preset": "Cấu hình sẵn",
+      "blueprint": "Bản thiết kế",
+      "name": "Tên cấu hình sẵn",
+      "options": "Tùy chọn được hỗ trợ",
+      "version": "Phiên bản bản thiết kế",
+      "topology": "Cấu trúc giao thức",
+      "stages": "Các giai đoạn và chuyển tiếp",
+      "noPresets": "Chưa có cấu hình bộ máy nào được lưu.",
+      "incomplete": "Một số cấu hình không hiển thị vì mã định danh vượt giới hạn phân trang.",
+      "available": "Sẵn sàng chạy",
+      "unavailable": "Không khả dụng",
+      "default": "Mặc định của bộ máy",
+      "saveError": "Không thể lưu cấu hình.",
+      "replaceOptions": "Thay tất cả tùy chọn đã lưu bằng các giá trị đang hiển thị.",
+      "replaceOptionsRequired": "Thay đổi một tùy chọn sẽ thay thế tất cả tùy chọn đã lưu. Đánh dấu ô thay thế để xác nhận.",
+      "launch": "Khởi chạy",
+      "retry": "Thử lại",
+      "waitingSession": "Đã khởi chạy. Đang chờ phiên của bộ máy…",
+      "noSession": "Lời gọi đã kết thúc mà không ghi nhận phiên của bộ máy.",
+      "openSession": "Mở phiên của bộ máy",
+      "launchError": "Không thể khởi chạy bộ máy.",
+      "resolveError": "Không thể đọc lời gọi bộ máy.",
+      "recent": "Các lần chạy gần đây",
+      "noRecent": "Chưa có lần chạy được ghi nhận cho cấu hình này."
+    },
     "title": "thư viện",
     "subtitle": "tác nhân, quy trình làm việc, kỹ năng và plugin",
     "filterAll": "tất cả",
@@ -702,9 +730,11 @@
       "title": "trung tâm điều khiển",
       "subtitle": "trạng thái hệ thống live — chú ý, lần chạy đang hoạt động, lịch sử gần đây",
       "ariaLabel": "trung tâm điều khiển",
-      "summary": "{running} đang chạy · {attention} cần chú ý"
+      "summary": "{running} đang chạy · {attention} cần chú ý",
+      "summaryRunningOnly": "{running} đang chạy"
     },
     "attention": {
+      "incomplete": "Dữ liệu về các mục cần chú ý chưa đầy đủ.",
       "title": "cần chú ý",
       "viewAll": "xem tất cả →",
       "open": "mở →",
@@ -713,7 +743,8 @@
         "failed": "lỗi hạ tầng",
         "stale": "cũ · không có hoạt động",
         "stuck": "kẹt · không tiến triển",
-        "gated": "đang chờ phê duyệt"
+        "gated": "đang chờ phê duyệt",
+        "unavailable": "Không khả dụng"
       },
       "more": "{count, plural, other {+# nữa — xem tất cả →}}",
       "digestLatest": "mới nhất: {name} · {age} trước",
@@ -901,6 +932,12 @@
     "tabAria": "thẻ {label} {position}/{total}"
   },
   "workflow": {
+    "pinnedRevision": "Quy trình {name} · phiên bản {version}",
+    "unpinnedRevision": "Quy trình {name} · chưa cố định phiên bản",
+    "recordedProfiles": "Hồ sơ quy trình đã ghi nhận",
+    "profileSourcePath": "Đường dẫn nguồn của hồ sơ",
+    "profileContentHash": "Mã băm nội dung",
+    "profileToolSettings": "Cài đặt công cụ",
     "editorTitle": "trình sửa quy trình làm việc",
     "save": "lưu",
     "saving": "đang lưu…",
@@ -917,6 +954,11 @@
     "nodeLabel": "nhãn",
     "deleteNode": "xóa node",
     "paletteLabel": "bảng node",
+    "runInputs": "Đầu vào khi chạy (JSON)",
+    "runBaseDir": "Thư mục cơ sở",
+    "inputsObject": "Nhập đầu vào dưới dạng đối tượng JSON.",
+    "sensitiveInput": "Đầu vào nhạy cảm cần bộ phân giải tham chiếu.",
+    "saveBeforeRun": "Lưu thay đổi trước khi chạy.",
     "createTitle": "quy trình làm việc mới",
     "createName": "tên",
     "createDescription": "mô tả",
@@ -940,6 +982,7 @@
     "edgeConditionInputUnsupported": "không hỗ trợ điều kiện trên cạnh xuất phát từ node đầu vào — hãy định tuyến qua một node trung gian.",
     "noOutgoingEdges": "không có cạnh ra",
     "kinds": {
+      "agent": "tác tử",
       "input": "đầu vào",
       "chat": "chat",
       "parse": "parse",

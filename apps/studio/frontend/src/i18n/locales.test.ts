@@ -225,8 +225,16 @@ describe("messages — leaf-key parity across all 16 locales", () => {
   // so it adds nothing to the identity-leak baseline.
   // 1118 = 1116 + the schedule-disable reason and its hint, both natively
   // translated in all 16 locales.
-  it("en.json has 1118 leaves", () => {
-    expect(EN_LEAVES.size).toBe(1118);
+  // 1119 adds the localized incomplete attention-source notice.
+  // 1120 adds the running-only summary for an unknown attention count.
+  // 1123 adds the pinned and unpinned workflow revision labels in run detail.
+  // The Engine Library adds 25 labels for blueprint, preset and launch details.
+  // 1149 adds the notice that an option edit needs the replace tick.
+  // Saved-workflow launch adds five labels.
+  // The Studio workflow agent node kind adds one label.
+  // Recorded workflow profiles add four labels.
+  it("en.json has 1159 leaves", () => {
+    expect(EN_LEAVES.size).toBe(1159);
   });
 
   it.each(LOCALES.map((l) => l.code))(

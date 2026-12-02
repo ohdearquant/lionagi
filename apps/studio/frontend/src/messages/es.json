@@ -85,6 +85,34 @@
     "empty": "No hay sesiones en ejecución ni en cola."
   },
   "library": {
+    "engineCatalog": {
+      "newPreset": "Nuevo ajuste de motor",
+      "editPreset": "Editar ajuste de motor",
+      "preset": "Ajuste",
+      "blueprint": "Protocolo base",
+      "name": "Nombre del ajuste",
+      "options": "Opciones admitidas",
+      "version": "Versión del protocolo",
+      "topology": "Topología del protocolo",
+      "stages": "Etapas y transiciones",
+      "noPresets": "No hay ajustes de motor guardados.",
+      "incomplete": "Algunos ajustes no se pueden mostrar porque sus identificadores superan el límite de paginación.",
+      "available": "Listo para ejecutar",
+      "unavailable": "No disponible",
+      "default": "Valor predeterminado del motor",
+      "saveError": "No se pudo guardar el ajuste.",
+      "replaceOptions": "Reemplazar todas las opciones guardadas con los valores mostrados.",
+      "replaceOptionsRequired": "Cambiar una opción reemplaza todas las opciones guardadas. Marque la casilla de reemplazo para confirmar.",
+      "launch": "Ejecutar",
+      "retry": "Reintentar",
+      "waitingSession": "Ejecución iniciada. Esperando la sesión del motor…",
+      "noSession": "La invocación terminó sin registrar una sesión del motor.",
+      "openSession": "Abrir sesión del motor",
+      "launchError": "No se pudo iniciar el motor.",
+      "resolveError": "No se pudo leer la invocación del motor.",
+      "recent": "Ejecuciones recientes",
+      "noRecent": "Este ajuste no tiene ejecuciones registradas."
+    },
     "title": "Biblioteca",
     "subtitle": "Agentes, flujos de trabajo, skills y plugins",
     "filterAll": "Todo",
@@ -727,9 +755,11 @@
       "title": "Centro de control",
       "subtitle": "Estado del sistema en vivo — atención, ejecuciones activas e historial reciente",
       "ariaLabel": "Centro de control",
-      "summary": "{running, plural, one {# en ejecución} other {# en ejecución}} · {attention, plural, one {# requiere atención} other {# requieren atención}}"
+      "summary": "{running, plural, one {# en ejecución} other {# en ejecución}} · {attention, plural, one {# requiere atención} other {# requieren atención}}",
+      "summaryRunningOnly": "{running, plural, one {# en ejecución} other {# en ejecución}}"
     },
     "attention": {
+      "incomplete": "Los datos de los elementos que requieren atención están incompletos.",
       "title": "Requiere atención",
       "viewAll": "Ver todo →",
       "open": "Abrir →",
@@ -738,7 +768,8 @@
         "failed": "fallo de infraestructura",
         "stale": "inactivo · sin actividad",
         "stuck": "bloqueado · sin progreso",
-        "gated": "esperando aprobación"
+        "gated": "esperando aprobación",
+        "unavailable": "No disponible"
       },
       "more": "+{count, plural, one {# más} other {# más}} — ver todo →",
       "digestLatest": "último: {name} · hace {age}",
@@ -927,6 +958,12 @@
     "tabAria": "pestaña {label} {position} de {total}"
   },
   "workflow": {
+    "pinnedRevision": "Flujo {name} · revisión {version}",
+    "unpinnedRevision": "Flujo {name} · revisión sin fijar",
+    "recordedProfiles": "Perfiles de flujo de trabajo registrados",
+    "profileSourcePath": "Ruta de origen del perfil",
+    "profileContentHash": "Hash del contenido",
+    "profileToolSettings": "Configuración de herramientas",
     "editorTitle": "Editor de flujos de trabajo",
     "save": "Guardar",
     "saving": "Guardando…",
@@ -943,6 +980,11 @@
     "nodeLabel": "Etiqueta",
     "deleteNode": "Quitar nodo",
     "paletteLabel": "Paleta de nodos",
+    "runInputs": "Entradas de ejecución (JSON)",
+    "runBaseDir": "Directorio base",
+    "inputsObject": "Introduce las entradas como un objeto JSON.",
+    "sensitiveInput": "Las entradas sensibles requieren un resolvedor de referencias.",
+    "saveBeforeRun": "Guarda los cambios antes de ejecutar.",
     "createTitle": "Nuevo flujo de trabajo",
     "createName": "Nombre",
     "createDescription": "Descripción",
@@ -965,6 +1007,7 @@
     "edgeConditionInputUnsupported": "Las condiciones no son compatibles en aristas que parten de un nodo de entrada — enruta a través de un nodo intermedio.",
     "noOutgoingEdges": "Sin aristas salientes",
     "kinds": {
+      "agent": "Agente",
       "input": "Entrada",
       "parse": "Analizar",
       "engine": "Motor",
