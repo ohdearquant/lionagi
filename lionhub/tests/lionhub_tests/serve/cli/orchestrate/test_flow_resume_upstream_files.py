@@ -296,3 +296,85 @@ def test_an_upstream_op_of_this_run_keeps_its_own_directory_and_no_read_only_not
     note = flow_module._upstream_note(run, ["a", "b"], [0], {}, will_run=True)
 
     assert note == f" Upstream deps: step 1 (a): {run.agent_artifact_dir('a')}/."
+
+
+class _Store:
+    """Stands in for the state store the resume check reads one session row from."""
+
+    def __init__(self, *, row: dict | None = None, fails: bool = False) -> None:
+        self.row = row
+        self.fails = fails
+        self.asked: list[str] = []
+
+    def __call__(self, **_kwargs) -> _Store:
+        return self
+
+    async def __aenter__(self) -> _Store:
+        if self.fails:
+            raise OSError("disk I/O error")
+        return self
+
+    async def __aexit__(self, *_exc) -> bool:
+        return False
+
+    async def get_session(self, session_id: str) -> dict | None:
+        self.asked.append(session_id)
+        return self.row
+
+
+_UNRECORDED = {"session_id": "sess-1", "ops": {"a": {"status": "completed"}}}
+
+
+def _use_store(monkeypatch: pytest.MonkeyPatch, store: _Store | None) -> None:
+    import lionhub.state.db as state_db
+
+    monkeypatch.setattr(state_db, "state_db_known_absent", lambda: store is None)
+    if store is not None:
+        monkeypatch.setattr(state_db, "StateDB", store)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("store", "checkpoint", "reason"),
+    [
+        (None, _UNRECORDED, "there is no state store"),
+        (_Store(fails=True), _UNRECORDED, "could not be read from the state store (OSError"),
+        (_Store(row=None), _UNRECORDED, "holds no record of its session sess-1"),
+        (_Store(row={}), {"ops": _UNRECORDED["ops"]}, "its checkpoint names no session"),
+    ],
+    ids=["no-store", "unreadable-store", "no-session-row", "no-session-id"],
+)
+async def test_a_resume_that_cannot_tell_whether_the_run_was_a_resume_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store, checkpoint, reason
+):
+    _use_store(monkeypatch, store)
+    source = _run_dir(tmp_path, "run-4")
+
+    with pytest.raises(FlowResumeError) as refused:
+        await flow_module._refuse_an_unrecorded_resume_chain(checkpoint, source)
+
+    message = str(refused.value)
+    assert "run run-4" in message
+    assert "operation(s) a" in message
+    assert reason in message
+    assert "Start a fresh run" in message
+
+
+@pytest.mark.asyncio
+async def test_a_session_row_that_names_no_earlier_run_lets_the_resume_go_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    store = _Store(row={"node_metadata": {}})
+    _use_store(monkeypatch, store)
+
+    await flow_module._refuse_an_unrecorded_resume_chain(_UNRECORDED, _run_dir(tmp_path, "run-5"))
+
+    assert store.asked == ["sess-1"]
+
+
+@pytest.mark.asyncio
+async def test_a_recorded_checkpoint_asks_no_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _use_store(monkeypatch, None)
+    recorded = {"ops": {"a": {"status": "completed", "artifact_dir": str(tmp_path / "a")}}}
+
+    await flow_module._refuse_an_unrecorded_resume_chain(recorded, _run_dir(tmp_path, "run-6"))

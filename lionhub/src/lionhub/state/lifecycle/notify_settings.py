@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import shlex
+import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -792,13 +793,22 @@ EnvBuilder = Callable[[RunTerminalEnvelope], Mapping[str, str]]
 # environment or notice ever holds one.
 MAX_CORRELATION_ID_CHARS = 200
 
+# Unicode categories a correlation_id may not hold: control (Cc) and format (Cf)
+# characters, and the line (Zl) and paragraph (Zp) separators. The value rides the
+# run's argv and environment and comes back in every notice, where any of these can
+# end or split a line a reader parses.
+_CORRELATION_ID_REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
 
 def check_correlation_id(value: object) -> str:
     """Return *value* when a run can carry it as its caller's correlation_id.
 
     Raises ``ValueError`` naming the rule when *value* is not a string, is empty,
-    or is longer than ``MAX_CORRELATION_ID_CHARS`` characters. A caller with no
-    value leaves the field out, and the notice then reads ``null``.
+    is longer than ``MAX_CORRELATION_ID_CHARS`` characters, or holds a control or
+    format character or a line or paragraph separator. A leading '-' is allowed:
+    the value reaches a child's argv bound to its flag as one ``--correlation-id=``
+    token. A caller with no value leaves the field out, and the notice then reads
+    ``null``.
     """
     if not isinstance(value, str):
         raise ValueError(f"correlation_id must be a string, not {type(value).__name__}")
@@ -808,6 +818,12 @@ def check_correlation_id(value: object) -> str:
         raise ValueError(
             f"correlation_id is {len(value)} characters; the limit is {MAX_CORRELATION_ID_CHARS}"
         )
+    for ch in value:
+        if unicodedata.category(ch) in _CORRELATION_ID_REFUSED_CATEGORIES:
+            raise ValueError(
+                f"correlation_id holds {ch!r}; it takes no control or format character "
+                "and no line or paragraph separator"
+            )
     return value
 
 
