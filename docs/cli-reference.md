@@ -1068,6 +1068,40 @@ result was interrupted or it was stopped for running past its deadline, or
 is spotted while scanning runs, not only when one is looked up. The full `job.status.notify_delivery`
 object is null only for a non-terminal run.
 
+### Where a terminal callback comes from
+
+`li doctor --notify-settings` names the settings files that supply
+`notify.on_terminal` and how it resolves, without running it. It runs in place of
+the ordinary `li doctor` checks. `--project-dir DIR` reads as a run started in
+`DIR` would (default: the current directory), and `--json` prints the same report
+as JSON. For each part of the value (the whole value when it is a string, otherwise
+`enabled`, `adapter.kind`, `adapter.ref` and each element of a list such as
+`adapter.argv`) it names the file that supplied it, so a list built from the global
+and the project file shows which elements came from which. It also prints the
+project file it found and where that file resolves when it is a link, the search
+root in force, and how durable mode classifies the two files. It exits 0 whatever
+it finds, and 1 when a settings file cannot be read or
+`LIONAGI_PROJECT_SEARCH_ROOT` is invalid. Values are printed as the files hold
+them, arguments included, so a notifier keeps a secret in its environment rather
+than in its arguments.
+
+The project file is the nearest `.lionagi/settings.yaml` at or above the run's
+directory. A nearest entry that is not a readable file, a dangling link included,
+is a read failure; the search does not pass over it to a farther file. Without a
+bound the search reaches every parent directory, so a run started in a scratch
+directory takes whatever project settings sit above it.
+`LIONAGI_PROJECT_SEARCH_ROOT`, an absolute path to an existing directory, stops the
+search at that directory. A run whose directory, with its links resolved, is not
+inside it has no project settings, and a settings file inside it that is a link
+leading out of it is a read failure naming both paths. The bound applies to every
+setting the project layer carries, and child processes inherit it. To run fully
+apart from the account's settings, point `HOME`, `LIONAGI_HOME` and
+`LIONAGI_PROJECT_SEARCH_ROOT` into one scratch directory. The search ends with no
+project file when it reaches the account home's own `.lionagi` (the home the
+password database names, not `HOME`) or the global settings file itself, each
+compared as the same directory or file rather than by spelling, so in that mode
+the global file is not read a second time as the project file.
+
 ### Spawning and the MCP server set
 
 The four spawn verbs (`agent.submit`, `flow.submit`, `fanout.submit`,
@@ -1499,6 +1533,7 @@ li agent -c "continue most recent"
 |----------|---------|--------|
 | `LIONAGI_RUN_ID` | When explicitly set for a task-producing child process, reuse the supplied run ID | `lionhub/src/lionhub/orchestration/runs.py` |
 | `LIONAGI_HOME` | Override `~/.lionagi/` base dir | `lionagi/utils.py` |
+| `LIONAGI_PROJECT_SEARCH_ROOT` | Stops the project-settings search at this directory (an absolute path to an existing directory); unset or empty, the search reaches every parent. See [Where a terminal callback comes from](#where-a-terminal-callback-comes-from) | `lionagi/_settings.py` |
 | `LIONAGI_WORKER_LIVENESS_TIMEOUT` | Seconds `run()` waits for a CLI worker's first stream chunk before retrying once, then raising `WorkerLivenessError`; default `120`, `0` disables. Applied by default only to endpoints that stream output early (`claude_code`, `codex`) — buffered endpoints (`gemini-cli`, `pi`) are unaffected unless `liveness_timeout` is passed explicitly to `run()` | `lionagi/operations/run/run.py` |
 | `LIONAGI_WORKER_IDLE_TIMEOUT` | Maximum silence between chunks from an early-streaming CLI worker; resets per chunk, defaults to `600`, and `0` disables. A miss after partial output raises `WorkerLivenessError` (`worker.stream_idle`) without retry. Buffered endpoints are unaffected unless `idle_timeout` is passed explicitly to `run()` | `lionagi/operations/run/run.py` |
 | `LIONAGI_MAX_SUBAGENTS`, `LIONAGI_MAX_SUBAGENTS_HEAVY`, `LIONAGI_MAX_SUBAGENTS_<ENGINE>` | Machine-wide caps on CLI workers; unset or `0` means no cap. See [Agent caps and workload](#agent-caps-and-workload) | `lionhub/src/lionhub/providers/_subagent_admission.py` |

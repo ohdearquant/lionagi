@@ -4,7 +4,8 @@
       "os.environ.get:\"LIONAGI_HOME\""
     ],
     "lionagi/_settings.py": [
-      "os.environ.get:\"LIONAGI_HOME\""
+      "os.environ.get:\"LIONAGI_HOME\"",
+      "os.environ.get:\"LIONAGI_PROJECT_SEARCH_ROOT\""
     ]
   },
   "package_exports": {
@@ -38,7 +39,7 @@
       "__all__ = (\n    \"AmbiguousProfileNameError\",\n    \"LIONAGI_HOME\",\n    \"RUNS_ROOT\",\n    \"ensure_lionagi_dir\",\n    \"find_lionagi_dirs\",\n    \"is_account_home\",\n    \"is_account_lionagi_dir\",\n    \"is_user_lionagi_dir\",\n)"
     ],
     "lionagi/_settings.py": [
-      "__all__ = (\n    \"SettingsLocationError\",\n    \"find_project_settings_file\",\n    \"load_global_settings_layer\",\n    \"load_project_settings_layer\",\n    \"load_settings\",\n    \"user_settings_path\",\n)"
+      "__all__ = (\n    \"SettingsLocationError\",\n    \"find_project_settings_file\",\n    \"load_global_settings_layer\",\n    \"load_project_settings_layer\",\n    \"load_settings\",\n    \"project_search_root\",\n    \"user_settings_path\",\n)"
     ],
     "lionagi/_state_refusal.py": [
       "__all__ = (\n    \"StateCompatibilityRefused\",\n    \"refusal_in\",\n)"
@@ -137,6 +138,7 @@
       "load_global_settings_layer",
       "load_project_settings_layer",
       "load_settings",
+      "project_search_root",
       "user_settings_path"
     ],
     "lionagi/_state_refusal.py": [

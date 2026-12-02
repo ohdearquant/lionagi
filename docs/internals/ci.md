@@ -322,6 +322,15 @@ from a checkout below the account home.
 `test_the_callers_home_reaches_neither_the_suite_nor_its_children` in
 `tests/test_run_directory_isolation.py` checks the replacement from outside.
 
+A run outside the suite is kept apart from the account's settings the same way by
+pointing `HOME`, `LIONAGI_HOME` and `LIONAGI_PROJECT_SEARCH_ROOT` into one scratch
+directory. The last stops the project-settings search at that directory, so a
+`.lionagi/settings.yaml` in a folder above it is not read (see
+[Where a terminal callback comes from](../cli-reference.md#where-a-terminal-callback-comes-from)).
+The suite does not set `LIONAGI_PROJECT_SEARCH_ROOT`: a test that walks for project
+settings from a temporary directory reaches that directory's parents unless it sets
+the variable itself.
+
 `LIONAGI_STATE_DB_URL` is removed from the environment at the same point, in
 every spelling: the settings loader matches environment names without regard to
 case. It names the state store directly and outranks `LIONAGI_HOME`, so a run

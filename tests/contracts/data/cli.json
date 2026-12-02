@@ -4131,6 +4131,28 @@
             },
             {
               "option_strings": [
+                "--notify-settings"
+              ],
+              "dest": "notify_settings",
+              "required": false,
+              "nargs": 0,
+              "default": false,
+              "choices": null,
+              "help": "Name the settings files that supply the terminal callback (notify.on_terminal), part by part, and how it resolves, without running it. Runs instead of the ordinary environment checks."
+            },
+            {
+              "option_strings": [
+                "--project-dir"
+              ],
+              "dest": "project_dir",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "With --notify-settings: the run directory to read from (default: this one)."
+            },
+            {
+              "option_strings": [
                 "--probe-anthropic-account"
               ],
               "dest": "probe_anthropic_account",
