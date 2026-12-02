@@ -96,6 +96,43 @@ async def test_no_profile_no_flag_timeout_stays_none(monkeypatch, tmp_path):
     assert timeouts == [None]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("flag", "profile_timeout", "expected"),
+    [
+        (None, 999, {"seconds": 999, "origin": "profile"}),
+        (42, 999, {"seconds": 42, "origin": "explicit"}),
+        (None, None, None),
+    ],
+)
+async def test_the_run_record_names_the_deadline_and_where_it_came_from(
+    monkeypatch, tmp_path, flag, profile_timeout, expected
+):
+    from types import SimpleNamespace
+
+    import lionhub.serve.cli.agent as agent_mod
+
+    profile = AgentProfile(name="reviewer", model="claude_code/sonnet", timeout=profile_timeout)
+    _wire_agent_stubs(monkeypatch, tmp_path, profile=profile)
+    written: list[dict] = []
+    monkeypatch.setattr(
+        agent_mod,
+        "allocate_run",
+        lambda: SimpleNamespace(
+            run_id="r",
+            artifact_root=tmp_path / "artifacts",
+            stream_dir=tmp_path / "stream",
+            branches_dir=tmp_path / "branches",
+            write_manifest=lambda manifest: written.append(dict(manifest)),
+        ),
+    )
+
+    await agent_mod._run_agent(None, "hello", agent_name="reviewer", timeout=flag)
+
+    assert written
+    assert all(manifest.get("deadline") == expected for manifest in written)
+
+
 # --idle-timeout: the flag, the profile field, and what the run does with it
 
 

@@ -2147,6 +2147,7 @@ async def _run_agent(
         effort = normalize_effort(effort)
         effort_origin = "explicit" if effort is not None else "default"
         model_origin = "explicit" if model_str is not None else "default"
+        timeout_origin = "explicit" if timeout is not None else None
         # Fail fast before any run is allocated: a nonexistent --cwd must not spawn
         # into a provider-created dir. Forward the tilde-expanded path — providers
         # never expand `~`.
@@ -2217,6 +2218,7 @@ async def _run_agent(
                 fast = True
             if profile.timeout and timeout is None:
                 timeout = profile.timeout
+                timeout_origin = "profile"
             if profile.idle_timeout and idle_timeout is None:
                 idle_timeout = profile.idle_timeout
             if profile.resume_on_timeout and not resume_on_timeout:
@@ -3296,6 +3298,10 @@ async def _run_agent(
             run_manifest["api_usage"] = _api_usage.snapshot()
         if context_from:
             run_manifest["context_from"] = list(context_from)
+        if timeout is not None:
+            # The deadline the run is held to, and whether the caller's timeout or the
+            # profile's set it, so a reader of the run need not re-derive the precedence.
+            run_manifest["deadline"] = {"seconds": timeout, "origin": timeout_origin}
         # A run whose own endpoint sends through the account router does not use the launcher's
         # account name: the router picks the account for each request and ignores the variable.
         # Its api_usage record names the account that paid.
