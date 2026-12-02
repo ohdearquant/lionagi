@@ -59,6 +59,8 @@ class RunReasons:
     FAILED_PROVIDER_NONRETRYABLE = "run.failed.provider_nonretryable"
     # the CLI ended the turn cleanly with no assistant text, no tool call and no error event
     FAILED_EMPTY_TURN = "run.failed.empty_turn"
+    # a degraded engine run (budget or deadline) ended with no result text at all
+    FAILED_DEGRADED_EMPTY = "run.failed.degraded_empty"
     FAILED_MISSING_ARTIFACT = "run.failed.missing_artifact"  # ADR-0029
     FAILED_MISSING_CWD = (
         "run.failed.missing_cwd"  # legacy; superseded by FAILED_CWD_INHERIT_REFUSED

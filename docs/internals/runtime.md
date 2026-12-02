@@ -585,6 +585,11 @@ Python callbacks receive the existing `RunTerminalEnvelope`.
   `refused_spawn` evidence distinguish it from a run that never requested more
   work. The same reason is preserved when child sessions roll up to an
   invocation.
+- `RunReasons.FAILED_DEGRADED_EMPTY`: an engine run degraded (budget or
+  deadline) and ended with no result text at all. `li engine run` records it
+  `failed`, names it `degraded_empty` in the outcome envelope, and exits 1, as
+  it does when every agent fails. A degraded run that still produced text stays
+  `completed`.
 - `ScheduleReasons` — the `schedule.skipped.` prefix is **not** the full set of
   reasons a skipped `schedule_run` can carry. `DEFERRED_CAPACITY` and
   `BUDGET_EXHAUSTED` land on skipped rows without that prefix, and a third

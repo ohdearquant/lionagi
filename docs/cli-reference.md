@@ -1241,6 +1241,11 @@ Provider workers belong to the engine's persisted signal-session row; a supplied
 `--session-id` remains a parent association. Owned worker work drains before the
 engine/session is terminalized and its database closes.
 
+The command exits 1 and records the run `failed` when every sub-agent fails, and
+when the run degrades (budget or deadline) without producing any result text. A
+degraded run that still produced text is recorded `completed` and exits 0, with
+the degradation in its JSON and outcome.
+
 ```bash
 li engine run research 'What are the latest advances in GQA?'
 li engine run review   'See artifact.py' --model claude/sonnet
