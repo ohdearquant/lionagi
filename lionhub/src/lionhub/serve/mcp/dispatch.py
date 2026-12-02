@@ -166,6 +166,7 @@ _PRELOAD_MODULES = (
     "lionhub.serve.daemon.reconnect",
     "lionhub.serve.daemon.services",
     "lionhub.serve.daemon.services._sse",
+    "lionhub.serve.daemon.services.redact",
     "lionhub.serve.daemon.services.run_tags_store",
     "lionhub.serve.daemon.services.runs",
     "lionhub.serve.daemon.services.sessions",
