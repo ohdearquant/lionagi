@@ -204,7 +204,7 @@ def _stop_after_the_check():
 
 
 _UNSAFE_TARGETS = [
-    "",
+    " ",
     "two words",
     "tab\there",
     "line\n",
@@ -235,7 +235,7 @@ def test_a_notify_seat_that_is_not_one_plain_argument_is_refused_at_submit(
     assert not (tmp_path / "jobs").exists()  # refused before a run directory was reserved
 
 
-@pytest.mark.parametrize("value", [None, "recipient-b", "team:alpha", "team/a.b_c", "名前"])
+@pytest.mark.parametrize("value", [None, "", "recipient-b", "team:alpha", "team/a.b_c", "名前"])
 def test_a_plain_notify_seat_passes_the_check(value, monkeypatch, tmp_path):
     """The control: an ordinary value goes on to the next step of the submit."""
     monkeypatch.setattr(config, "JOBS_DIR", tmp_path / "jobs")
@@ -243,3 +243,18 @@ def test_a_plain_notify_seat_passes_the_check(value, monkeypatch, tmp_path):
 
     with pytest.raises(_Reached):
         jobs.submit("agent", ["m"], prompt="x", notify_target=value)
+
+
+def test_an_empty_notify_seat_means_no_target(monkeypatch, tmp_path):
+    """An empty notify_seat names no target and asks for no notice, as an absent one."""
+    monkeypatch.delenv("LIONAGI_MCP_NOTIFY_COMMAND", raising=False)
+
+    template = jobs._notify_template("run-1", "", None, None)
+    assert "--target" not in template
+    assert template == jobs._notify_template("run-1", None, None, None)
+    assert jobs._notify_warning("", None, None, str(tmp_path)) is None
+
+
+def test_a_notify_seat_that_is_not_a_string_is_refused():
+    with pytest.raises(jobs.SubmitInputError, match="notify_seat must be a string"):
+        jobs._refuse_unsafe_notify_target(3)

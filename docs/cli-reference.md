@@ -1041,9 +1041,10 @@ notify:
 Or per submit: `notify_command` overrides the delivery command for one run (a
 JSON argv list), `notify_seat` fills the `{target}` placeholder, and
 `notify_sender` fills `{sender}`, naming the actor signing the notice. A
-`notify_seat` must be one plain argument: non-empty, with no whitespace, control
-or format character, quote, backtick or backslash, and not starting with `-`; any
-other value is refused at submit. The delivery command runs with no shell, so a
+`notify_seat` must be one plain argument: no whitespace, control or format
+character, quote, backtick or backslash, and not starting with `-`; any other
+value is refused at submit. An empty `notify_seat` means no target, as an absent
+one does. The delivery command runs with no shell, so a
 notifier that passes the value on to a shell must quote it. A submission that names either but has no delivery command
 from `notify_command`, the environment or the settings still
 runs, and its submit handle carries a `notify_warning` saying nothing will be

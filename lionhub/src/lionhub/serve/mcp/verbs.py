@@ -144,8 +144,9 @@ _NOTIFY_SEAT = {
     "type": "string",
     "description": (
         "Fills the {target} placeholder in the delivery command, so it must be "
-        "one plain argument: non-empty, with no whitespace, control or format "
-        "character, quote, backtick or backslash, and not starting with '-'. "
+        "one plain argument: no whitespace, control or format character, quote, "
+        "backtick or backslash, and not starting with '-'. An empty value means "
+        "no target. "
         "The command runs with no shell; a notifier that passes the value to a "
         "shell must quote it. Without a "
         "delivery command (notify_command, LIONAGI_MCP_NOTIFY_COMMAND or the "

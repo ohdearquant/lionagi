@@ -1339,10 +1339,11 @@ def _refuse_unsafe_notify_target(notify_target: str | None) -> None:
     zero-width space is refused as a tab is. A leading '-' is refused because the delivery
     command would read the value as an option.
     """
-    if notify_target is None:
+    # An empty value names no target, as None does: it puts no text in the argv.
+    if notify_target is None or notify_target == "":
         return
-    if not isinstance(notify_target, str) or not notify_target:
-        raise SubmitInputError("notify_seat must be a non-empty string")
+    if not isinstance(notify_target, str):
+        raise SubmitInputError("notify_seat must be a string")
     for ch in notify_target:
         if ch.isspace() or ch in _NOTIFY_TARGET_QUOTING or unicodedata.category(ch) in ("Cc", "Cf"):
             raise SubmitInputError(
