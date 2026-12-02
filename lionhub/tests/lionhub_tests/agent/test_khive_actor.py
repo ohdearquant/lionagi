@@ -351,7 +351,7 @@ def test_the_minted_actor_gets_no_flag_so_the_directory_config_decides(minted_di
     result = attribute_khive_servers({"khive": server}, run_khive_actor("implementer"))["khive"]
 
     assert result["args"] == ["mcp"]
-    # Nothing in the entry can point the server past the directory config.
+    # No store-selecting variable of the entry's env reaches the server.
     assert result["env"] == {"KHIVE_ACTOR": "agent:lead:worker"}
 
 

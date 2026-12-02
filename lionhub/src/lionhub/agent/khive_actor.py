@@ -30,6 +30,7 @@ from typing import Any
 __all__ = (
     "KHIVE_ACTOR_ENV",
     "MINTED_CHILD_ACTOR_ENV",
+    "STORE_SELECTING_ENV",
     "attribute_khive_servers",
     "child_khive_actor",
     "is_khive_server",
@@ -46,7 +47,7 @@ _ACTOR_CONFIG = os.path.join(".khive", "config.toml")
 # Environment names that choose which namespace, config file or database a khive server
 # uses. A server entry's own values for them are dropped, so they cannot move the child to a
 # store or namespace its actor's config does not name.
-_STORE_SELECTING_ENV = ("KHIVE_NAMESPACE", "KHIVE_CONFIG", "KHIVE_DB")
+STORE_SELECTING_ENV = ("KHIVE_NAMESPACE", "KHIVE_CONFIG", "KHIVE_DB")
 _KHIVE_COMMAND = "kkernel"
 _ANONYMOUS_ACTOR = "agent:anonymous"
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9._-]+")
@@ -142,7 +143,7 @@ def _attributed(spec: Mapping[str, Any], actor: str, *, flag: bool) -> dict[str,
     """
     existing = spec.get("env")
     env: dict[str, Any] = (
-        {k: v for k, v in existing.items() if k not in _STORE_SELECTING_ENV}
+        {k: v for k, v in existing.items() if k not in STORE_SELECTING_ENV}
         if isinstance(existing, Mapping)
         else {}
     )
