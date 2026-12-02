@@ -23,6 +23,7 @@ import stat
 import subprocess
 import sys
 import threading
+import unicodedata
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -1319,6 +1320,40 @@ def _refuse_anchor_outside_the_configured_roots(sender: str, anchor: str) -> Non
     )
 
 
+# Characters a notify_seat value may not hold besides whitespace and control
+# characters. It fills ``{target}`` in the delivery command's argv, where a notifier
+# that hands its arguments on to a shell or another parser would end a quoted string
+# at a quote or read a backslash as an escape.
+_NOTIFY_TARGET_QUOTING = frozenset("'\"`\\")
+
+
+def _refuse_unsafe_notify_target(notify_target: str | None) -> None:
+    """Refuse a notify_seat that cannot stand as one plain argument.
+
+    Checked at submit, before anything is recorded, so the caller learns now
+    rather than from a notice that never arrives. Whitespace and control
+    characters are judged by Unicode, so a non-breaking space or a zero-width
+    space is refused as a tab is. A leading '-' is refused because the delivery
+    command would read the value as an option.
+    """
+    if notify_target is None:
+        return
+    if not isinstance(notify_target, str) or not notify_target:
+        raise SubmitInputError("notify_seat must be a non-empty string")
+    for ch in notify_target:
+        if ch.isspace() or ch in _NOTIFY_TARGET_QUOTING or unicodedata.category(ch) in ("Cc", "Cf"):
+            raise SubmitInputError(
+                f"notify_seat {notify_target!r} holds {ch!r}: it fills {{target}} in the "
+                "delivery command's argv, so it takes no whitespace, control character, "
+                "quote or backslash"
+            )
+    if notify_target.startswith("-"):
+        raise SubmitInputError(
+            f"notify_seat {notify_target!r} starts with '-', which the delivery command "
+            "would read as an option"
+        )
+
+
 def _validate_notify_sender(
     sender: str | None, anchor: str | None, *, caller_named: bool = False
 ) -> None:
@@ -1491,6 +1526,7 @@ def submit(
         raise ValueError(f"unknown job kind {kind!r}; expected one of {sorted(_KIND_ARGV)}")
     if hooks_from is not None and kind != "agent":
         raise SubmitInputError("hooks_from is taken by agent runs only")
+    _refuse_unsafe_notify_target(notify_target)
     # Checked in this server, which is alive and inside the tree of whatever started it: the
     # detached run checks again, but a server that exits first leaves it outside that tree
     # (ADR-0133 D7).
