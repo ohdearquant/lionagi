@@ -28,6 +28,20 @@ class CustomCondition(EdgeCondition):
         return exec_context.get("test_value") == self.expected_value
 
 
+def _step_session() -> Session:
+    """A session whose ``step`` operation succeeds without a model."""
+
+    async def step(**kwargs):
+        return kwargs.get("instruction")
+
+    session = Session()
+    branch = Branch(user="test", name="test")
+    session.include_branches(branch)
+    session.default_branch = branch
+    session.register_operation("step", step)
+    return session
+
+
 class CustomProtocolCondition(Condition):
     """Condition implementation that deliberately does not inherit EdgeCondition."""
 
@@ -77,9 +91,9 @@ async def test_custom_condition_protocol_executes_end_to_end():
 async def test_edge_condition_controls_traversal():
     """False edge conditions skip the operation rather than failing it."""
     # Create operations
-    start = Operation(operation="chat", parameters={"instruction": "Start"})
-    path_true = Operation(operation="chat", parameters={"instruction": "True path"})
-    path_false = Operation(operation="chat", parameters={"instruction": "False path"})
+    start = Operation(operation="step", parameters={"instruction": "Start"})
+    path_true = Operation(operation="step", parameters={"instruction": "True path"})
+    path_false = Operation(operation="step", parameters={"instruction": "False path"})
 
     # Build graph with conditional edges
     graph = Graph()
@@ -94,15 +108,13 @@ async def test_edge_condition_controls_traversal():
     graph.add_edge(Edge(head=start.id, tail=path_false.id, condition=CustomCondition(False)))
 
     # Create session
-    session = Session()
-    branch = Branch(user="test", name="test")
-    session.branches.include(branch)
-    session.default_branch = branch
+    session = _step_session()
 
     # Execute flow
     result = await flow(session, graph, context={"test_value": True}, verbose=False)
 
     # Verify correct behavior
+    assert result["failed_operations"] == []
     assert start.id in result["completed_operations"], "Start should complete"
     assert path_true.id in result["completed_operations"], "True path should complete"
     assert path_false.id not in result["completed_operations"], (
@@ -202,8 +214,8 @@ async def test_cascading_skip():
 @pytest.mark.asyncio
 async def test_none_condition_always_traverses():
     """Edges with None condition always traverse; edge.check_condition() returns True for None."""
-    op1 = Operation(operation="chat", parameters={"instruction": "Op1"})
-    op2 = Operation(operation="chat", parameters={"instruction": "Op2"})
+    op1 = Operation(operation="step", parameters={"instruction": "Op1"})
+    op2 = Operation(operation="step", parameters={"instruction": "Op2"})
 
     graph = Graph()
     graph.add_node(op1)
@@ -212,14 +224,12 @@ async def test_none_condition_always_traverses():
     # Edge with None condition (should always traverse)
     graph.add_edge(Edge(head=op1.id, tail=op2.id, condition=None))
 
-    session = Session()
-    branch = Branch(user="test", name="test")
-    session.branches.include(branch)
-    session.default_branch = branch
+    session = _step_session()
 
     result = await flow(session, graph, verbose=False)
 
     # Both operations should complete
+    assert result["failed_operations"] == []
     assert op1.id in result["completed_operations"]
     assert op2.id in result["completed_operations"]
     assert op2.id not in result.get("skipped_operations", [])
