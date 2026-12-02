@@ -1622,11 +1622,11 @@ settings is only true if it walks the way the run walks.
    that value under each of those rules.
 
    `li doctor --notify-settings [--project-dir DIR] [--json]` prints the read and runs in
-   place of the ordinary checks, as `--probe-anthropic-account` does. It exits 0 whatever it
-   finds, and 1 when a settings file cannot be read or `LIONAGI_PROJECT_SEARCH_ROOT` is
-   invalid, naming the file or the variable and the error. Values are printed as the files
-   hold them, arguments included; a notifier keeps a secret in its environment, not in its
-   arguments.
+   place of the ordinary checks, as `--probe-anthropic-account` does. It exits 0 when the
+   read completes, whatever the settings say, and 1 when a settings file cannot be read or
+   `LIONAGI_PROJECT_SEARCH_ROOT` is invalid, naming the file or the variable and the error.
+   Values are printed as the files hold them, arguments included; a notifier keeps a secret
+   in its environment, not in its arguments.
 4. **What it does not change.** Legacy precedence (per-run override, then project, then
    global) and the legacy merge, list concatenation included, stay as they are. Durable mode
    keeps the rules of this record's own D3 above; its "nearest project file" now means the
