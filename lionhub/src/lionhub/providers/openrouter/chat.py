@@ -32,6 +32,13 @@ class OpenRouterRequest(OpenAIChatCompletionsRequest):
         default=None,
         description="Whether to include reasoning tokens in response.",
     )
+    provider: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "OpenRouter provider routing preferences, such as {'order': [...]} or "
+            "{'allow_fallbacks': False}; sent to OpenRouter unchanged."
+        ),
+    )
 
 
 @OpenRouterConfigs.CHAT.register

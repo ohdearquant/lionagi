@@ -43,12 +43,12 @@ def _response_cache_usage(endpoint: Endpoint, response: Any) -> tuple[int | None
         return None, None
     usage = response["usage"]
     provider = endpoint.config.provider
-    if provider == "openai" and endpoint.config.endpoint in ("chat/completions", "responses"):
-        key = (
-            "prompt_tokens_details"
-            if endpoint.config.endpoint == "chat/completions"
-            else "input_tokens_details"
-        )
+    path = endpoint.config.endpoint
+    # OpenRouter's chat completions report cache counts in OpenAI's chat usage shape.
+    if (provider == "openai" and path in ("chat/completions", "responses")) or (
+        provider == "openrouter" and path == "chat/completions"
+    ):
+        key = "prompt_tokens_details" if path == "chat/completions" else "input_tokens_details"
         details = usage.get(key)
         if not isinstance(details, dict):
             return None, None
