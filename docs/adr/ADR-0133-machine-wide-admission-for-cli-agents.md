@@ -772,6 +772,12 @@ Limits added by this amendment:
 - The cap counts agents on this machine that share one `LIONAGI_HOME`, as every pool does. Sessions on the same account from another machine, or from the provider's own client outside lionagi, are not counted.
 - An account pool is created on the first admission to it, so an account that has never run an agent shows no pool and `0` held slots.
 
+## Amendment: slots pending cleanup and the room left
+
+Status: Proposed
+
+D6's status gains two keys per pool and one per holder: `cleanup_pending` counts held slots whose agent has ended while the end of its process group is unconfirmed, and such a holder reports `cleanup_pending: true` (`null` otherwise); `available` is the cap an admission enforces (the smallest recorded cap, D3) less every held slot, never below `0`, and `null` for a pool with no cap. A slot pending cleanup stays held until its holder exits, so it counts against `available`, and `li monitor` adds `(N cleanup pending)` to that pool's entry, as in `subagents: all 3/30 (1 cleanup pending)`.
+
 ## Notes
 
 The engine pool name is the engine string lower-cased (`codex`, `claude`, `gemini`, `pi`); the

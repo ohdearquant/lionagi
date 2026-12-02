@@ -1,14 +1,29 @@
 # ADR-0080: Studio six-space cockpit information architecture
 
-- **Status**: Accepted; Amendment 1 (2026-12-01) Accepted
+- **Status**: Accepted; Amendment 1 (2026-12-01) Accepted, Library part withdrawn by Amendment 2;
+  Amendment 2 (2026-12-02) Accepted
 - **Kind**: Retrospective
 - **Area**: studio
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0015, v0-0031, v0-0032, v0-0093
 
+## Amendment 2 (2026-12-02): the engine kind leaves Library
+
+**Status: Accepted (2026-12-02).** Library no longer has an engine kind. The Engine tab, its
+blueprint view and the preset form are removed from Studio, and `/engines` redirects to
+`/library`, whose kinds are agent, workflow, playbook, skill, plugin, MCP server and hooks. This
+withdraws what Amendment 1 gave Library: browsing blueprints in E1, creating, editing and
+deleting presets there, and the preset detail with its five newest sessions in E2. An engine
+runs from `li engine run`. The backend keeps the engine catalog routes, the engine definition
+store and the `sessions.engine_preset_id` column with its index, so a store at schema version 10
+or later is unchanged and nothing migrates, and E3 still describes how a Studio engine launch
+records that column. Removing them is a separate decision. D1 to D6 are unchanged. What would
+falsify this amendment: a Studio view that lists blueprints or presets, or a Library tab for the
+engine kind.
+
 ## Amendment 1 (2026-12-01) — engine blueprints, presets and preset history
 
-**Status: Accepted (2026-12-01).** Origin: #3115. This amendment decides how the engine kind
+**Status: Accepted (2026-12-01); its Library part is withdrawn by Amendment 2.** Origin: #3115. This amendment decides how the engine kind
 in Library (D3) is split, what history a preset shows, and where that history is recorded. D1
 to D6 are otherwise unchanged.
 
