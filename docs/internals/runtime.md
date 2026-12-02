@@ -1767,7 +1767,9 @@ file when the agent is built, before the fail-open around policy construction, t
 `tools/khive_injection.py::_named_store_server`. A path that is not absolute, a file that cannot
 be read or parsed, a file naming no khive server or more than one, and a command not found on
 this machine each raise a `ValueError` naming the profile, so the agent does not start and its
-recall never falls back to the default store. A setting that names no store keeps the
+recall never falls back to the default store. So does a server whose env sets `KHIVE_NAMESPACE`,
+`KHIVE_CONFIG` or `KHIVE_DB`: an agent's khive servers never keep those variables, so the file
+names its store in the server's args. A setting that names no store keeps the
 fail-open: a policy that fails to construct is logged and the agent runs without injection.
 Once the agent runs, a named store's transport failures degrade a turn like the default's do.
 
