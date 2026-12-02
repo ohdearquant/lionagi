@@ -1769,7 +1769,8 @@ be read or parsed, a file naming no khive server or more than one, and a command
 this machine each raise a `ValueError` naming the profile, so the agent does not start and its
 recall never falls back to the default store. So does a server whose env sets `KHIVE_NAMESPACE`,
 `KHIVE_CONFIG` or `KHIVE_DB`: an agent's khive servers never keep those variables, so the file
-names its store in the server's args. A setting that names no store keeps the
+names a database or config file in the server's args. A namespace cannot be chosen there either:
+attribution removes a namespace option from the args. A setting that names no store keeps the
 fail-open: a policy that fails to construct is logged and the agent runs without injection.
 Once the agent runs, a named store's transport failures degrade a turn like the default's do.
 

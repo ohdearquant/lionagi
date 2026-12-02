@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import shutil
+from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -104,8 +105,9 @@ def _named_store_server(path: Any, *, profile: str) -> dict[str, Any]:
     command is ``kkernel``, and that command must be found on this machine (an absolute path
     to an executable file, or a name on this process's ``PATH``). The server's env must not
     set ``KHIVE_NAMESPACE``, ``KHIVE_CONFIG`` or ``KHIVE_DB``: an agent's khive servers never
-    keep them, so a store chosen that way would be lost, and the store is named in the
-    server's args instead. Any other value raises ValueError naming the profile, so an agent
+    keep them, so a store chosen that way would be lost. A database or config file is named in
+    the server's args instead; a namespace cannot be chosen there either, since attribution
+    removes a namespace option from the args. Any other value raises ValueError naming the profile, so an agent
     whose profile names a store it cannot reach does not start, and its recall never falls
     back to the default store.
     """
@@ -142,11 +144,12 @@ def _named_store_server(path: Any, *, profile: str) -> dict[str, Any]:
         )
     server = dict(servers[khive[0]])
     env = server.get("env")
-    chosen = [name for name in STORE_SELECTING_ENV if isinstance(env, dict) and name in env]
+    chosen = [name for name in STORE_SELECTING_ENV if isinstance(env, Mapping) and name in env]
     if chosen:
         raise ValueError(
             f"{setting} {path!r}: server {khive[0]!r} sets {', '.join(chosen)} in its env, "
-            "which an agent's khive server does not keep; name the store in its args"
+            "which an agent's khive server does not keep; name a database or config file in "
+            "its args instead (a namespace cannot be chosen there either)"
         )
     command = server["command"]
     if shutil.which(command) is None:
