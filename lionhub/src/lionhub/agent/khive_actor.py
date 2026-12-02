@@ -30,7 +30,6 @@ from typing import Any
 __all__ = (
     "KHIVE_ACTOR_ENV",
     "MINTED_CHILD_ACTOR_ENV",
-    "STORE_SELECTING_ENV",
     "attribute_khive_servers",
     "child_khive_actor",
     "is_khive_server",
