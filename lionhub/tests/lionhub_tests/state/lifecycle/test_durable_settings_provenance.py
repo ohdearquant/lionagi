@@ -187,6 +187,7 @@ def test_raw_layers_find_nearest_without_merging_and_keep_legacy_merge(tmp_path,
         "notify:\n  on_terminal:\n    filter:\n      kinds: [session]\n"
     )
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     global_layer = _settings.load_global_settings_layer()
     project_layer = _settings.load_project_settings_layer(nested)
     result = classify_notify_provenance(global_layer, project_layer)
@@ -226,6 +227,7 @@ def test_real_yaml_null_root_is_not_an_absent_layer(tmp_path, monkeypatch, text,
     settings_dir.mkdir(parents=True)
     (settings_dir / "settings.yaml").write_text(text)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     result = resolve_durable_global_config(_settings.load_global_settings_layer())
     assert result.reason == reason
     assert result.handler is None

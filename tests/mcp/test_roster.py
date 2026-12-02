@@ -58,6 +58,7 @@ def roots(monkeypatch, tmp_path: Path):
 
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.chdir(project)
     # A temp directory is not a git repository, so the git-root probe finds
     # nothing and the walk starts at the working directory.

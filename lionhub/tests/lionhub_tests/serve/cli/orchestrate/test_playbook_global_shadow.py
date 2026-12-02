@@ -38,6 +38,7 @@ def layout(tmp_path, monkeypatch):
     (home / ".lionagi" / "playbooks").mkdir(parents=True)
     (project / ".lionagi" / "playbooks").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.chdir(project)
     return home / ".lionagi" / "playbooks", project / ".lionagi" / "playbooks"
 

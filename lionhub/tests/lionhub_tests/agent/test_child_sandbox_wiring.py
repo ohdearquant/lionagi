@@ -37,6 +37,7 @@ def _exemption_for_one_profile(monkeypatch, tmp_path):
     (home / ".lionagi" / "agents").mkdir(parents=True)
     (home / ".lionagi" / "agents" / "builder.md").write_text("---\nname: builder\n---\n")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home / ".lionagi")
     # The store path is fixed when lionhub.state.db is first imported, under whichever HOME

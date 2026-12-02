@@ -442,6 +442,7 @@ async def test_factory_empty_selection_preserves_caller_and_forwards_empty_set(
 ):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     config_arg = "caller-mcp.json"
     (tmp_path / config_arg).write_text(
         json.dumps({"mcpServers": {"excluded": {"command": "never-run-fixture"}}})
@@ -481,6 +482,7 @@ async def test_factory_named_allowlist_forwards_only_selected_servers(
 ):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     config_arg = "caller-mcp.json"
     (tmp_path / config_arg).write_text(
         json.dumps({"mcpServers": {"excluded": {"command": "never-run-fixture"}}})
@@ -517,6 +519,7 @@ async def test_factory_named_allowlist_forwards_only_selected_servers(
 async def test_ambient_factory_preserves_caller_config(tmp_path, monkeypatch, caplog):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     config_arg = "caller-mcp.json"
     (tmp_path / config_arg).write_text(json.dumps({"mcpServers": {}}))
     caller = iModel(provider="claude_code", model="sonnet", api_key="dummy")
@@ -563,6 +566,7 @@ async def test_per_call_mcp_override_keeps_normal_request_precedence(
 ):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     config_arg = "per-call-mcp.json"
     selected = {"per-call": {"command": "never-run-fixture"}}
     (tmp_path / config_arg).write_text(json.dumps({"mcpServers": selected}))
@@ -612,6 +616,7 @@ async def test_per_call_mcp_override_keeps_normal_request_precedence(
 async def test_factory_copy_preserves_caller_runtime_behavior(tmp_path, monkeypatch, field):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     config_arg = "caller-mcp.json"
     (tmp_path / config_arg).write_text(json.dumps({"mcpServers": {}}))
     caller = iModel(provider="claude_code", model="sonnet", api_key="dummy")
@@ -656,6 +661,7 @@ async def test_factory_caller_resolved_set_is_exclusive_only_when_named(
     """A set read from a file the caller named bounds the Claude child; an ambient one does not."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     selected = {"selected": {"command": "never-run-fixture"}}
     caller = iModel(provider="claude_code", model="sonnet", api_key="dummy")
     spec = AgentSpec.compose("reviewer", model="claude_code/sonnet", cwd=str(tmp_path))

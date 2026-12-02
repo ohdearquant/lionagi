@@ -12,6 +12,7 @@ import pytest
 
 from lionagi import iModel
 from lionagi._errors import ConfigurationError
+from lionagi._settings import user_settings_path
 from lionhub.agent.factory import forwarded_set_ignores_user_config
 from lionhub.orchestration import console
 from lionhub.orchestration.spawn import (
@@ -51,10 +52,11 @@ def _codex_home(tmp_path: Path, name: str = "codex", *, trusted: bool = False) -
 
 @pytest.fixture
 def user_home(tmp_path, monkeypatch):
-    """An empty HOME, so ~/.lionagi/settings.yaml is the test's own."""
+    """An empty HOME, so the user settings file is the test's own."""
     home = tmp_path / "home"
     (home / ".lionagi").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     return home
 
 
@@ -198,7 +200,7 @@ def test_an_api_model_leg_refuses_a_hook_the_global_settings_declare(user_home, 
     (user_home / ".lionagi" / "settings.yaml").write_text(settings, encoding="utf-8")
     with pytest.raises(ConfigurationError, match="applies no lionagi hooks") as refused:
         refuse_require_hooks("guarded", _guarded("openai/gpt-4.1"), iModel(model="openai/gpt-4.1"))
-    assert "~/.lionagi/settings.yaml" in str(refused.value)
+    assert str(user_settings_path(check=False)) in str(refused.value)
     # A profile without the key is not refused.
     plain = AgentProfile(name="plain", model="openai/gpt-4.1")
     refuse_require_hooks("plain", plain, iModel(model="openai/gpt-4.1"))

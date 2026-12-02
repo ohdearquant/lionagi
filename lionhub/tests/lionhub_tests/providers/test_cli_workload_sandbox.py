@@ -633,6 +633,7 @@ def fake_home(tmp_path, monkeypatch):
     home = tmp_path / "users" / "u"
     (home / "inside").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     return home
 
 

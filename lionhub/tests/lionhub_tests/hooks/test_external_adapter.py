@@ -142,11 +142,13 @@ def test_is_command_trusted_no_source_is_project_authored():
 
 def test_is_command_trusted_imported_without_record_is_untrusted(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     assert is_command_trusted(["guard"], source="imported:claude", cwd=str(tmp_path)) is False
 
 
 def test_is_command_trusted_imported_with_matching_record(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     from lionagi.plugins._user_settings import write_user_settings
 
     command = [sys.executable, "-c", "pass"]
@@ -249,6 +251,7 @@ def test_trust_does_not_carry_over_when_relative_command_resolves_elsewhere(monk
     resolves to in a different directory (or after the file at that path
     changed) -- content pinning, not argv-only hashing, must gate this."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     from lionagi.plugins._user_settings import write_user_settings
 
     approved_dir = tmp_path / "approved"
@@ -648,6 +651,7 @@ async def test_post_tool_use_failure_stringifies_error_into_tool_response(monkey
 
 async def test_untrusted_imported_pre_tool_use_denies_without_spawning(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     spawn = AsyncMock()
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
 
@@ -660,6 +664,7 @@ async def test_untrusted_imported_pre_tool_use_denies_without_spawning(monkeypat
 
 async def test_trusted_imported_pre_tool_use_executes(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     from lionagi.plugins._user_settings import write_user_settings
 
     command = [sys.executable, "-c", "pass"]
@@ -675,6 +680,7 @@ async def test_trusted_imported_pre_tool_use_executes(monkeypatch, tmp_path):
 
 async def test_untrusted_imported_advisory_event_is_error_not_raise(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     spawn = AsyncMock()
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
 
@@ -691,6 +697,7 @@ async def test_approved_relative_command_runs_from_approval_cwd_not_process_cwd(
     OTHER directory (containing a different, attacker-controlled `./guard`)
     is the calling process's own cwd. Only the approved program may run."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     from lionagi.plugins._user_settings import write_user_settings
 
     approved_dir = tmp_path / "approved"
@@ -741,6 +748,7 @@ async def test_content_pinned_trust_survives_same_path_replacement_after_prepare
     behavior (not the attacker's exit-2/``ATTACKER-RAN``) must be what
     executed."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     import lionhub.hooks.external as ext_mod
     from lionagi.plugins._user_settings import write_user_settings
 
@@ -779,6 +787,7 @@ async def test_content_pinned_trust_survives_symlink_swap_after_prepare(monkeypa
     """Same race as above, via a symlink retarget instead of an in-place
     overwrite, swapped after ``_prepare_trusted_execution`` returns."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     import lionhub.hooks.external as ext_mod
     from lionagi.plugins._user_settings import write_user_settings
 
@@ -832,6 +841,7 @@ async def test_content_pinned_trust_survives_overwrite_between_copy_and_hash(mon
     too late to matter and the original (exit 0) approved bytes are what
     execute -- the attacker's exit-2/'ATTACKER-RAN' must never appear."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     import lionhub.hooks.external as ext_mod
     from lionagi.plugins._user_settings import write_user_settings
 
@@ -875,6 +885,7 @@ async def test_trusted_exec_spawns_a_private_copy_not_the_configured_path(monkey
     and that private directory must be cleaned up once the hook process
     has exited."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     from lionagi.plugins._user_settings import write_user_settings
 
     approved_dir = tmp_path / "approved"

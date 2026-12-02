@@ -35,6 +35,7 @@ def submitted(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     cwd = tmp_path / "work"
     cwd.mkdir()
     monkeypatch.chdir(cwd)

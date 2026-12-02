@@ -179,8 +179,13 @@ except ImportError:
 
 @pytest.fixture
 def plugin_home(monkeypatch, tmp_path):
-    """Point HOME at a scratch dir and cd into it, so plugin discovery only sees test bundles."""
+    """Point HOME at a scratch dir and cd into it, so plugin discovery only sees test bundles.
+
+    LIONAGI_HOME names ``.lionagi`` in that dir too, so the user settings file a test writes
+    there is the one lionagi reads.
+    """
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.chdir(tmp_path)
     return tmp_path
 

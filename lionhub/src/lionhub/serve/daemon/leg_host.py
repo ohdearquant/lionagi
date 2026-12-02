@@ -359,6 +359,7 @@ def startup_refusals(*, host: str) -> list[str]:
 def _sandbox_refusals() -> list[str]:
     """Why the host's child sandbox cannot confine a leg; empty when it can."""
     from lionagi._errors import ConfigurationError
+    from lionagi._settings import user_settings_path
     from lionhub.agent.child_sandbox import resolve_child_sandbox
 
     try:
@@ -366,7 +367,10 @@ def _sandbox_refusals() -> list[str]:
     except ConfigurationError as exc:
         return [f"the child sandbox settings do not resolve: {exc}"]
     if not policy.enabled:
-        return ["child_sandbox is disabled in ~/.lionagi/settings.yaml: every leg runs under it"]
+        return [
+            f"child_sandbox is disabled in {user_settings_path(check=False)}: every leg runs "
+            "under it"
+        ]
     return []
 
 

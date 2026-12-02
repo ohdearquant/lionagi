@@ -44,6 +44,7 @@ def project(tmp_path: Path, monkeypatch) -> Path:
     (agents / "worker.md").write_text("---\nmodel: claude_code/sonnet\n---\nWork.\n")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     return root
 
 

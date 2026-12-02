@@ -41,6 +41,7 @@ def test_tool_workspace_root_normalizes_without_creating_the_target(
     home.mkdir()
     monkeypatch.chdir(project)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setenv("USERPROFILE", str(home))
 
     root, expected = {

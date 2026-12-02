@@ -137,6 +137,7 @@ def test_local_playbook_shadows_global_playbook_and_warns(tmp_path, monkeypatch,
     project_dir.mkdir()
 
     monkeypatch.setenv("HOME", str(global_home))
+    monkeypatch.setenv("LIONAGI_HOME", str(global_home / ".lionagi"))
     monkeypatch.chdir(project_dir)
 
     global_playbooks = global_home / ".lionagi" / "playbooks"
@@ -162,6 +163,7 @@ def test_local_playbook_without_global_collision_does_not_warn(tmp_path, monkeyp
     project_dir.mkdir()
 
     monkeypatch.setenv("HOME", str(global_home))
+    monkeypatch.setenv("LIONAGI_HOME", str(global_home / ".lionagi"))
     monkeypatch.chdir(project_dir)
 
     # Global dir exists but has no same-named playbook.

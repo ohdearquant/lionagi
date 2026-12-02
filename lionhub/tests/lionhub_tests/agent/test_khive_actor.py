@@ -268,6 +268,7 @@ def codex_env(tmp_path, monkeypatch):
     home.mkdir()
     codex_home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
     return {"HOME": str(home), "CODEX_HOME": str(codex_home)}
 

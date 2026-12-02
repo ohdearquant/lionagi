@@ -35,6 +35,7 @@ def test_account_home_bare_config_is_not_discovered(tmp_path, monkeypatch):
     _write_config(account_home, {"bare": {"command": "bare"}})
     monkeypatch.setattr(_paths, "_account_home", lambda: account_home)
     monkeypatch.setenv("HOME", str(safe_home))
+    monkeypatch.setenv("LIONAGI_HOME", str(safe_home / ".lionagi"))
 
     resolution = resolve_spawn_mcp_servers(launch_dir=launch_dir)
 

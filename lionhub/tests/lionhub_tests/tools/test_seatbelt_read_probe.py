@@ -366,6 +366,7 @@ def test_a_read_root_that_is_or_holds_the_home_directory_is_refused(home, monkey
     (home / "workspace").mkdir()
     (home / "user" / "me").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home / "user" / "me"))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / "user" / "me" / ".lionagi"))
     root = {"home": home / "user" / "me", "above": home / "user", "/": Path("/")}[which]
 
     with pytest.raises(ConfigurationError, match="home directory or holds it"):

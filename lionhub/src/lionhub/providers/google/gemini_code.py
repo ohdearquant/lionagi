@@ -25,6 +25,7 @@ from lionagi._provider_errors import (
     ProviderTeardownError,
     classify_provider_error,
 )
+from lionagi._settings import user_settings_path
 from lionagi.libs.path_safety import check_paths_safe, contain_paths_in_root
 from lionagi.ln.concurrency import current_time
 from lionagi.ln.concurrency.utils import maybe_await
@@ -87,14 +88,18 @@ _AGY_KEYCHAIN_DIR = "~/Library/Keychains"
 #: without it agy cannot read a sign-in made at the console, and signing in again or retrying does
 #: not change that.
 _AGY_SIGN_IN_FAILED = re.compile(r"authentication\s+failed\s+or\s+timed\s+out", re.IGNORECASE)
-_AGY_KEYCHAIN_SIGN_IN = (
-    "agy reads its sign-in from the macOS login keychain through /usr/bin/security, and the "
-    "sandbox lionagi runs it in keeps the keychain service out of its reach, so signing in again "
-    "does not help. To let it in, set `child_sandbox: {agy_keychain: true}` in "
-    "~/.lionagi/settings.yaml; agy can then read ~/Library/Keychains, even where "
-    "child_sandbox.deny_read names it, and any command agy runs can ask /usr/bin/security for any "
-    "keychain item whose access list admits that tool."
-)
+
+
+def _agy_keychain_sign_in() -> str:
+    """Why agy cannot read a console sign-in, naming the settings file that lets it."""
+    return (
+        "agy reads its sign-in from the macOS login keychain through /usr/bin/security, and the "
+        "sandbox lionagi runs it in keeps the keychain service out of its reach, so signing in "
+        "again does not help. To let it in, set `child_sandbox: {agy_keychain: true}` in "
+        f"{user_settings_path(check=False)}; agy can then read ~/Library/Keychains, even where "
+        "child_sandbox.deny_read names it, and any command agy runs can ask /usr/bin/security "
+        "for any keychain item whose access list admits that tool."
+    )
 
 
 def _agy_sign_in_hint() -> str | None:
@@ -112,7 +117,7 @@ def _agy_sign_in_hint() -> str | None:
         # The launch resolved the same settings, so they changed during the run; say nothing
         # rather than guess which policy the run had.
         return None
-    return _AGY_KEYCHAIN_SIGN_IN
+    return _agy_keychain_sign_in()
 
 
 def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
@@ -187,7 +192,7 @@ def _confined_agy_argv(
                 "account creates new files and reads outside the working directory without "
                 "asking, so nothing here would hold a run to it. To run gemini-cli children "
                 "without the sandbox, set `child_sandbox: {enabled: false}` in "
-                "~/.lionagi/settings.yaml."
+                f"{user_settings_path(check=False)}."
             )
         return [binary, *argv(True)]
     state = []

@@ -1097,6 +1097,7 @@ def test_agent_cwd_controls_minted_khive_actor_flag(
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     codex_home.write_config({})
 
     provider_cwd = launch_dir
@@ -1893,6 +1894,7 @@ async def test_profile_mcp_containment_reaches_real_codex_argv(
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     codex_home.write_config({"ambient": {"command": "synthetic-server"}})
     agents = tmp_path / ".lionagi" / "agents"
     agents.mkdir(parents=True)
@@ -1932,6 +1934,7 @@ async def test_profile_mcp_none_refuses_explicit_config_before_spawn(monkeypatch
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     agents = tmp_path / ".lionagi" / "agents"
     agents.mkdir(parents=True)
     (agents / "reviewer.md").write_text("---\nmcp: none\n---\nReview.\n")

@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 
 from lionagi._errors import ConfigurationError
+from lionagi._settings import user_settings_path
 from lionhub.hooks.external import compute_trust_record
 from lionhub.hooks.hooks_from import (
     hook_command_refusals,
@@ -195,6 +196,7 @@ def test_the_writable_roots_are_the_leg_directory_and_allow_write(monkeypatch, t
     home = tmp_path.resolve() / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     work, _ = _dirs(tmp_path)
 
     roots = writable_roots(str(work))
@@ -339,6 +341,7 @@ def submitted(monkeypatch, tmp_path, trust_store, sandbox_settings):
     (agents / "on-codex.md").write_text("---\nmodel: codex/gpt-5\n---\nWork.\n")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     spawned: list[list[str]] = []
     real_popen = jobs.subprocess.Popen
 
@@ -480,7 +483,7 @@ def test_a_require_hooks_refusal_names_the_carried_hook_as_one_that_runs(
 
     assert answer["ok"] is False, answer
     message = answer["error"]["message"]
-    assert "these would not run: hooks_external in ~/.lionagi/settings.yaml." in message
+    assert f"these would not run: hooks_external in {user_settings_path(check=False)}." in message
     assert (
         "It does run the hook entries its hooks_from file carries: hooks.PreToolUse[0].hooks[0]."
         in message

@@ -215,6 +215,7 @@ def test_apply_hooks_all_phases_registered():
 
 def test_apply_hooks_from_settings_loads_defaults_when_none(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     config = AgentSpec.compose("implementer")
     result = apply_hooks_from_settings(config, settings=None)
     assert result is config
@@ -332,6 +333,7 @@ async def test_factory_refuses_an_unresolved_pre_hook_before_registering_tools(
     monkeypatch.setitem(sys.modules, module.__name__, module)
     monkeypatch.setattr(ReaderTool, "to_tool", make_reader)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     project = tmp_path / "project"
     settings_path = project / ".lionagi" / "settings.yaml"
     settings_path.parent.mkdir(parents=True)

@@ -331,13 +331,14 @@ def _refuse_while_the_child_sandbox_is_enabled() -> None:
     With ``child_sandbox: {enabled: false}`` Pi runs as before. A settings file the
     resolver cannot read raises its own error, so the refusal fails closed.
     """
+    from lionagi._settings import user_settings_path
     from lionhub.agent.child_sandbox import resolve_child_sandbox
 
     if resolve_child_sandbox(None).enabled:
         raise CLIInputRefusedError(
             "Pi has no sandbox lionagi can pin, so it does not run while the child sandbox "
             "is enabled. To run Pi children without it, set `child_sandbox: {enabled: false}` "
-            "in ~/.lionagi/settings.yaml."
+            f"in {user_settings_path(check=False)}."
         )
 
 

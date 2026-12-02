@@ -27,6 +27,7 @@ def remotes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     home = tmp_path / "home"
     (home / ".lionagi").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.delenv("LIONAGI_STUDIO_AUTH_TOKEN", raising=False)
     monkeypatch.setenv("LIONAGI_REMOTE_LEGBOX_TOKEN", TOKEN)
 

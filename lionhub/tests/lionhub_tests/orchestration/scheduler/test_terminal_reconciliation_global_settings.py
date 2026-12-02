@@ -45,6 +45,7 @@ async def test_replay_uses_global_settings_only(tmp_path, monkeypatch, global_en
     else:
         global_file.write_text("{}\n", encoding="utf-8")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.chdir(daemon)
     seen = []
     for name in ("global", "project", "daemon"):

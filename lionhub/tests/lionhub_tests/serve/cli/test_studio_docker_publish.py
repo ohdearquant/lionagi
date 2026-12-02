@@ -97,6 +97,7 @@ def docker_run(tmp_path, monkeypatch):
     import lionhub.serve.cli.studio as studio_module
 
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.setattr(studio_module, "_has_docker", lambda: True)
 
     captured: list[list[str]] = []
@@ -284,6 +285,7 @@ def test_a_failed_run_is_the_launch_return_code(tmp_path, monkeypatch):
     import lionhub.serve.cli.studio as studio_module
 
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.setattr(studio_module, "_has_docker", lambda: True)
 
     calls: list[list[str]] = []
@@ -474,6 +476,7 @@ def test_an_interrupt_during_the_pull_is_not_a_failed_launch(tmp_path, monkeypat
     import lionhub.serve.cli.studio as studio_module
 
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.setattr(studio_module, "_has_docker", lambda: True)
 
     def fake_run(cmd, **kwargs):

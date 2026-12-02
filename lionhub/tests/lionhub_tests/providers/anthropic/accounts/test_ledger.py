@@ -106,6 +106,7 @@ async def reserve_one(
 @pytest.mark.anyio
 async def test_default_path_uses_home_settings_directory(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
 
     assert default_ledger_path() == tmp_path / ".lionagi" / "credential-ledger.sqlite3"
 

@@ -238,6 +238,7 @@ def test_a_tilde_in_a_denied_location_is_placed_against_the_child_home(tmp_path,
     parent.mkdir()
     child.mkdir()
     monkeypatch.setenv("HOME", str(parent))
+    monkeypatch.setenv("LIONAGI_HOME", str(parent / ".lionagi"))
     entries = [e for e in resolve_child_sandbox(None).deny_read if e.startswith("~/")]
     assert entries
     env = {**_config_home(tmp_path), "HOME": str(child)}
@@ -286,6 +287,7 @@ def _parent_and_child_homes(tmp_path, monkeypatch):
     parent.mkdir()
     child.mkdir()
     monkeypatch.setenv("HOME", str(parent))
+    monkeypatch.setenv("LIONAGI_HOME", str(parent / ".lionagi"))
     return parent, child
 
 

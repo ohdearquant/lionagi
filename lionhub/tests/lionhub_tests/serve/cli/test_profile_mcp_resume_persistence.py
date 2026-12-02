@@ -25,6 +25,7 @@ async def test_named_config_with_snapshot_marker_survives_real_branch_resume(mon
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     _wire_agent_stubs(monkeypatch, tmp_path)
     config = tmp_path / "named.json"
     config.write_text(
@@ -70,6 +71,7 @@ async def test_user_no_mcp_config_allows_explicit_config_on_resume(monkeypatch, 
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     _wire_agent_stubs(monkeypatch, tmp_path)
     seen = []
 
@@ -107,6 +109,7 @@ async def test_profile_containment_survives_three_resumes(
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     codex_home.write_config({"ambient": {"command": "synthetic-server"}})
     agent_dir = tmp_path / ".lionagi" / "agents"
     agent_dir.mkdir(parents=True)

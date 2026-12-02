@@ -126,6 +126,7 @@ def spawn(monkeypatch, tmp_path):
     _write_mcp_config(home / ".lionagi", NEARBY)
 
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.chdir(submit_dir)
 
     return SimpleNamespace(
@@ -737,6 +738,7 @@ async def test_a_leg_with_no_config_found_is_told_it_starts_without_servers(
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.chdir(barren)
 
     with _capture_cli_messages() as messages:
@@ -762,6 +764,7 @@ async def test_a_home_config_does_not_reach_a_leg_that_found_none(monkeypatch, t
     home = tmp_path / "home"
     _write_mcp_config(home / ".lionagi", {"home-only": {"command": "home-server"}})
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.chdir(launch)
 
     await _run_agent("claude_code/sonnet", "go", preset=preset, yolo=True)

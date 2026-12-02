@@ -11,7 +11,7 @@ effect until ``li hooks import`` runs again.
 
 ``li hooks trust`` lists every imported command hook that has no matching
 trust record yet and, on confirmation, records a content-pinned approval for
-each into ``~/.lionagi/settings.yaml``'s ``trusted_hook_commands`` list --
+each into the user settings file's ``trusted_hook_commands`` list --
 the same file/key the loader reads at execution time. Each record pins the
 argv hash, the resolved absolute executable path, AND a sha256 digest of
 that executable's bytes (``lionhub.hooks.external.compute_trust_record``):

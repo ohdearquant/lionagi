@@ -219,13 +219,13 @@ def refuse_require_hooks(
 def _declared_lionagi_hooks(profile: Any) -> list[str]:
     """The lionagi hooks declared for a leg of *profile*, one label each: the global settings'
     ``hooks_external`` and ``hooks`` blocks, and the profile's own ``hooks``."""
-    from lionagi._settings import load_settings
+    from lionagi._settings import load_settings, user_settings_path
 
     settings = load_settings(include_project=False)
     declared: list[str] = []
     for key in ("hooks_external", "hooks"):
         if isinstance(settings, dict) and settings.get(key):
-            declared.append(f"{key} in ~/.lionagi/settings.yaml")
+            declared.append(f"{key} in {user_settings_path(check=False)}")
     if (getattr(profile, "extra", None) or {}).get("hooks"):
         declared.append("hooks in the agent profile")
     return declared

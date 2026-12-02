@@ -65,6 +65,7 @@ def profiles(monkeypatch, sandbox, tmp_path):
     )
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     return sandbox
 
 

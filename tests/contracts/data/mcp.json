@@ -1052,7 +1052,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Lists every agent profile and playbook in DIR/.lionagi and every notify and dispatch.notify_template entry in its settings.yaml, then asks before recording the directory, by its resolved path, in ~/.lionagi/settings.yaml. Use `yes` to skip the prompt.",
+        "description": "Lists every agent profile and playbook in DIR/.lionagi and every notify and dispatch.notify_template entry in its settings.yaml, then asks before recording the directory, by its resolved path, in the user settings file. Use `yes` to skip the prompt.",
         "x-positional-order": [
           "dir"
         ]
@@ -1855,7 +1855,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Renders the plugin's full inventory \u2014 every tool target, hook command argv, agent/playbook/pack file, and provider module \u2014 then records a sha256 of each in ~/.lionagi/settings.yaml. Any later change to any of these reverts the plugin to 'changed' until re-trusted. Use `yes` to skip the confirmation prompt.",
+        "description": "Renders the plugin's full inventory \u2014 every tool target, hook command argv, agent/playbook/pack file, and provider module \u2014 then records a sha256 of each in the user settings file. Any later change to any of these reverts the plugin to 'changed' until re-trusted. Use `yes` to skip the confirmation prompt.",
         "required": [
           "name"
         ],

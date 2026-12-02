@@ -3417,6 +3417,7 @@ async def test_run_flow_persists_session_via_start_live_persist(tmp_path, monkey
     from lionhub.state.db import StateDB
 
     monkeypatch.setenv("HOME", str(tmp_path / "isolated_home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "isolated_home" / ".lionagi"))
     monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", tmp_path / "state.db")
     session, env = _persistence_seam_env(tmp_path)
 
