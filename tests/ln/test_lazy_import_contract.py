@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from lionagi.ln._lazy_init import lazy_import
+from lionagi.ln._lazy_init import _bind_lazy_exports, lazy_import
 
 
 @pytest.fixture
@@ -41,6 +41,33 @@ def lazy_package(tmp_path, monkeypatch):
                 sys.modules.pop(name, None)
         sys.modules.update(previous)
         importlib.invalidate_caches()
+
+
+def test_bound_package_exports_are_sorted_and_lazy(lazy_package):
+    package = importlib.import_module(lazy_package)
+    namespace = vars(package)
+    namespace.update(
+        lazy_import=lazy_import, _LAZY_MAP={"Z": ("exports", "value"), "A": ("exports", "value")}
+    )
+    package.__getattr__, package.__dir__, package.__all__ = _bind_lazy_exports(namespace)
+
+    assert package.__all__ == ("A", "Z")
+    assert package.__dir__() == ["A", "Z"]
+    assert package.__dir__() is not package.__dir__()
+    assert dir(package) == ["A", "Z"]
+    assert package.__getattr__.__module__ == package.__dir__.__module__ == lazy_package
+    assert package.__getattr__.__qualname__ == "__getattr__"
+    assert package.__dir__.__qualname__ == "__dir__"
+    assert lazy_package + ".exports" not in sys.modules
+    assert "A" not in namespace and "Z" not in namespace
+
+    resolved = package.Z
+    assert namespace["Z"] is resolved
+    assert "A" not in namespace
+    assert importlib.import_module(lazy_package + ".exports").value is resolved
+    assert package.Z is resolved
+    with pytest.raises(AttributeError, match="has no attribute 'unknown'"):
+        _ = package.unknown
 
 
 @pytest.mark.parametrize("explicit_package", [True, False])

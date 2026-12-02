@@ -44,10 +44,10 @@
       "__all__ = (\"ANSWER\", \"MCP_SERVER_SOURCE\", \"TOOL\", \"logged_methods\")"
     ],
     "lionhub/src/lionhub/providers/ag2/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"AG2AgentRequest\": (\"agent\", None),\n    \"AG2BetaEndpoint\": (\"agent\", None),\n    \"AG2GroupChatEndpoint\": (\"groupchat\", None),\n    \"AG2GroupChatRequest\": (\"groupchat\", None),\n    \"AG2NlipEndpoint\": (\"nlip\", None),\n    \"AG2NlipRequest\": (\"nlip\", None),\n    \"AgentConfig\": (\"agent\", None),\n    \"AgentSpec\": (\"groupchat\", None),\n    \"GroupChatSpec\": (\"groupchat\", None),\n    \"HandoffCondition\": (\"groupchat\", None),\n    \"ResearchPlan\": (\"groupchat\", None),\n    \"_assert_nlip_url_safe\": (\"nlip\", None),\n    \"build_group_chat\": (\"groupchat\", None),\n    \"call_nlip_remote\": (\"nlip\", None),\n    \"run_beta_agent\": (\"agent\", None),\n    \"stream_group_chat\": (\"groupchat\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/ag2/_config.py": [
       "__all__ = (\"AG2Configs\",)"
@@ -62,10 +62,10 @@
       "__all__ = [\"AG2NlipRequest\", \"_assert_nlip_url_safe\", \"call_nlip_remote\", \"AG2NlipEndpoint\"]"
     ],
     "lionhub/src/lionhub/providers/anthropic/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"AnthropicMessagesEndpoint\": (\"messages\", None),\n    \"ClaudeCodeCLIEndpoint\": (\"claude_code\", None),\n    \"ClaudeCodeRequest\": (\"claude_code\", None),\n    \"CreateMessageRequest\": (\"messages\", None),\n    \"stream_claude_code_cli\": (\"claude_code\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/anthropic/_config.py": [
       "__all__ = (\n    \"AnthropicConfigs\",\n    \"ClaudeCodeConfigs\",\n    \"ANTHROPIC_CONTEXT_WINDOWS\",\n    \"CLAUDE_CODE_CONTEXT_WINDOWS\",\n)"
@@ -104,10 +104,10 @@
       "__all__ = (\"ANTHROPIC_DEFAULT_MAX_TOKENS\", \"CreateMessageRequest\", \"AnthropicMessagesEndpoint\")"
     ],
     "lionhub/src/lionhub/providers/deepseek/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"DeepseekChatCompletionsRequest\": (\"chat\", None),\n    \"DeepseekChatEndpoint\": (\"chat\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/deepseek/_config.py": [
       "__all__ = (\"DeepSeekConfigs\", \"CONTEXT_WINDOWS\")"
@@ -119,10 +119,10 @@
       "__all__ = (\n    \"ProviderError\",\n    \"ProviderQuotaError\",\n    \"ProviderQuotaExhaustedError\",\n    \"ProviderAuthError\",\n    \"ProviderContextError\",\n    \"ProviderCapacityError\",\n    \"ProviderUnsupportedModelError\",\n    \"ProviderInvalidModelError\",\n    \"ProviderSafetyError\",\n    \"ProviderStreamDisconnectError\",\n    \"ProviderTeardownError\",\n    \"ProviderPermissionError\",\n    \"ProviderAdapterError\",\n    \"ProviderEmptyTurnError\",\n    \"WorkerLivenessError\",\n    \"SubagentAdmissionRefusedError\",\n    \"NestedAgentRefusedError\",\n)"
     ],
     "lionhub/src/lionhub/providers/exa/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"ExaContentsEndpoint\": (\"contents\", None),\n    \"ExaContentsRequest\": (\"contents\", None),\n    \"ExaFindSimilarEndpoint\": (\"find_similar\", None),\n    \"ExaFindSimilarRequest\": (\"find_similar\", None),\n    \"ExaSearchEndpoint\": (\"search\", None),\n    \"ExaSearchRequest\": (\"search\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/exa/_config.py": [
       "__all__ = (\"ExaConfigs\",)"
@@ -140,10 +140,10 @@
       "__all__ = (\"ExaSearchRequest\", \"ExaSearchEndpoint\")"
     ],
     "lionhub/src/lionhub/providers/firecrawl/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"CrawlScrapeOptions\": (\"crawl\", None),\n    \"FirecrawlCrawlEndpoint\": (\"crawl\", None),\n    \"FirecrawlCrawlRequest\": (\"crawl\", None),\n    \"FirecrawlMapEndpoint\": (\"map\", None),\n    \"FirecrawlMapRequest\": (\"map\", None),\n    \"FirecrawlScrapeEndpoint\": (\"scrape\", None),\n    \"FirecrawlScrapeRequest\": (\"scrape\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/firecrawl/_config.py": [
       "__all__ = (\"FirecrawlConfigs\",)"
@@ -161,10 +161,10 @@
       "__all__ = (\"FirecrawlScrapeRequest\", \"FirecrawlScrapeEndpoint\")"
     ],
     "lionhub/src/lionhub/providers/google/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"GeminiCLIEndpoint\": (\"gemini_code\", None),\n    \"GeminiChatEndpoint\": (\"chat\", None),\n    \"GeminiChunk\": (\"gemini_code\", None),\n    \"GeminiCodeRequest\": (\"gemini_code\", None),\n    \"GeminiSession\": (\"gemini_code\", None),\n    \"OpenAIChatCompletionsRequest\": (\"chat\", None),\n    \"stream_gemini_cli\": (\"gemini_code\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/google/_agy_models.py": [
       "__all__ = (\"resolve_agy_model\",)"
@@ -179,10 +179,10 @@
       "__all__ = (\n    \"GeminiChunk\",\n    \"GeminiCodeRequest\",\n    \"GeminiSession\",\n    \"derive_print_timeout\",\n    \"stream_gemini_cli\",\n    \"stream_gemini_cli_events\",\n    \"GeminiCLIEndpoint\",\n    \"resolve_agy_model\",\n)"
     ],
     "lionhub/src/lionhub/providers/groq/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"GroqAudioTranscriptionEndpoint\": (\"audio_transcription\", None),\n    \"GroqChatEndpoint\": (\"chat\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/groq/audio_transcription.py": [
       "__all__ = (\"GroqAudioTranscriptionEndpoint\",)"
@@ -191,10 +191,10 @@
       "__all__ = (\"GroqChatEndpoint\",)"
     ],
     "lionhub/src/lionhub/providers/lattice/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"LatticeChatCompletionsRequest\": (\"chat\", None),\n    \"LatticeChatEndpoint\": (\"chat\", None),\n    \"LatticeEmbedEndpoint\": (\"embed\", None),\n    \"LatticeEmbedRequest\": (\"embed\", None),\n    \"LatticeLoraSelection\": (\"chat\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/lattice/_config.py": [
       "__all__ = (\n    \"LATTICE_DEFAULT_BASE_URL\",\n    \"LatticeConfigs\",\n    \"LatticeRedirectsRefused\",\n    \"_setup_lattice_endpoint\",\n)"
@@ -212,10 +212,10 @@
       "__all__ = (\n    \"BACKENDS\",\n    \"CLI_PROVIDERS\",\n    \"ModelSpec\",\n    \"PROVIDER_BYPASS_KWARGS\",\n    \"PROVIDER_EFFORT_KWARG\",\n    \"PROVIDER_FAST_KWARGS\",\n    \"PROVIDER_REPO_KWARG\",\n    \"PROVIDER_TO_ALIAS\",\n    \"PROVIDER_YOLO_KWARGS\",\n    \"PROVIDERS_EFFORT_VIA_MODEL_NAME\",\n    \"PROVIDERS_NO_EFFORT\",\n    \"codex_unset_effort_default\",\n    \"parse_model_spec\",\n    \"reclamp_effort_for_model\",\n)"
     ],
     "lionhub/src/lionhub/providers/nvidia_nim/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"NvidiaNimChatEndpoint\": (\"chat\", None),\n    \"NvidiaNimEmbedEndpoint\": (\"embed\", None),\n    \"NvidiaNimEmbeddingRequest\": (\"embed\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/nvidia_nim/_config.py": [
       "__all__ = (\"NvidiaNimConfigs\", \"CONTEXT_WINDOWS\")"
@@ -227,10 +227,10 @@
       "__all__ = (\"NvidiaNimEmbeddingRequest\", \"NvidiaNimEmbedEndpoint\")"
     ],
     "lionhub/src/lionhub/providers/ollama/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"OllamaChatEndpoint\": (\"chat\", None),\n    \"OllamaEmbedEndpoint\": (\"embed\", None),\n    \"OllamaEmbedRequest\": (\"embed\", None),\n    \"OllamaGenerateEndpoint\": (\"generate\", None),\n    \"OllamaGenerateRequest\": (\"generate\", None),\n    \"OpenAIChatCompletionsRequest\": (\"chat\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/ollama/_config.py": [
       "__all__ = (\"OllamaConfigs\", \"_setup_ollama_endpoint\")"
@@ -245,10 +245,10 @@
       "__all__ = (\"OllamaGenerateRequest\", \"OllamaGenerateEndpoint\")"
     ],
     "lionhub/src/lionhub/providers/openai/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"AudioSpeechRequest\": (\"audio\", None),\n    \"AudioTranscriptionRequest\": (\"audio\", None),\n    \"OpenAIBatchRequest\": (\"batch\", None),\n    \"CodexCLIEndpoint\": (\"codex\", None),\n    \"CodexCodeRequest\": (\"codex\", None),\n    \"ImageEditRequest\": (\"images\", None),\n    \"ImageGenerationRequest\": (\"images\", None),\n    \"OpenAIChatCompletionsRequest\": (\"chat\", None),\n    \"OpenAIEmbeddingRequest\": (\"embed\", None),\n    \"OpenAIResponsesRequest\": (\"response\", None),\n    \"OpenaiAudioSpeechEndpoint\": (\"audio\", None),\n    \"OpenaiAudioTranscriptionEndpoint\": (\"audio\", None),\n    \"OpenaiBatchEndpoint\": (\"batch\", None),\n    \"OpenaiChatEndpoint\": (\"chat\", None),\n    \"OpenaiEmbedEndpoint\": (\"embed\", None),\n    \"OpenaiImageEditEndpoint\": (\"images\", None),\n    \"OpenaiImageGenerationEndpoint\": (\"images\", None),\n    \"OpenaiResponseEndpoint\": (\"response\", None),\n    \"stream_codex_cli\": (\"codex\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/openai/_audio_schemas.py": [
       "__all__ = (\"AudioSpeechRequest\", \"AudioTranscriptionRequest\")"
@@ -299,10 +299,10 @@
       "__all__ = (\"OpenAIResponsesRequest\", \"OpenaiResponseEndpoint\")"
     ],
     "lionhub/src/lionhub/providers/openrouter/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"OpenRouterEndpoint\": (\"chat\", None),\n    \"OpenRouterRequest\": (\"chat\", None),\n    \"ReasoningConfig\": (\"chat\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/openrouter/_config.py": [
       "__all__ = (\"OpenRouterConfigs\", \"CONTEXT_WINDOWS\")"
@@ -311,10 +311,10 @@
       "__all__ = (\"ReasoningConfig\", \"OpenRouterRequest\", \"OpenRouterEndpoint\")"
     ],
     "lionhub/src/lionhub/providers/perplexity/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"PerplexityChatEndpoint\": (\"chat\", None),\n    \"PerplexityChatRequest\": (\"chat\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/perplexity/_config.py": [
       "__all__ = (\"PerplexityConfigs\", \"CONTEXT_WINDOWS\")"
@@ -323,10 +323,10 @@
       "__all__ = (\"PerplexityChatRequest\", \"PerplexityChatEndpoint\")"
     ],
     "lionhub/src/lionhub/providers/pi/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"PiCLIEndpoint\": (\"cli\", None),\n    \"PiChunk\": (\"cli\", None),\n    \"PiCodeRequest\": (\"cli\", None),\n    \"PiSession\": (\"cli\", None),\n    \"stream_pi_cli\": (\"cli\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/pi/_config.py": [
       "__all__ = (\"PiConfigs\", \"CONTEXT_WINDOWS\")"
@@ -335,10 +335,10 @@
       "__all__ = (\"PiChunk\", \"PiCodeRequest\", \"PiSession\", \"stream_pi_cli\", \"PiCLIEndpoint\")"
     ],
     "lionhub/src/lionhub/providers/tavily/__init__.py": [
-      "from lionagi.ln._lazy_init import lazy_import",
+      "from lionagi.ln._lazy_init import _bind_lazy_exports",
+      "from lionagi.ln._lazy_init import lazy_import as lazy_import",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"TavilyExtractEndpoint\": (\"search\", None),\n    \"TavilyExtractRequest\": (\"search\", None),\n    \"TavilySearchEndpoint\": (\"search\", None),\n    \"TavilySearchRequest\": (\"search\", None),\n}",
-      "def __getattr__(name: str):\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = tuple(sorted(_LAZY_MAP))"
+      "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/tavily/_config.py": [
       "__all__ = (\"TavilyConfigs\",)"
