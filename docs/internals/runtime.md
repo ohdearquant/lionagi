@@ -1758,6 +1758,19 @@ posteriors — pinning a namespace is required, not optional, wherever writes mu
 Currently only the write verb honors namespace (read verbs reject unknown params); this is
 forward-wired for when reads grow namespace scoping too.
 
+An agent profile names the khive store the provider uses with
+`khive_injection: {mcp_config: <path>}`. The path is absolute (a leading `~` expands) and names
+an MCP config file in the `{"mcpServers": {...}}` form that holds exactly one khive server, a
+server whose command is `kkernel`; recall, compose, auto_feedback and writeback all call that
+server in place of the default `kkernel mcp`. `agent/factory.py::_register_providers` reads the
+file when the agent is built, before the fail-open around policy construction, through
+`tools/khive_injection.py::_named_store_server`. A path that is not absolute, a file that cannot
+be read or parsed, a file naming no khive server or more than one, and a command not found on
+this machine each raise a `ValueError` naming the profile, so the agent does not start and its
+recall never falls back to the default store. A setting that names no store keeps the
+fail-open: a policy that fails to construct is logged and the agent runs without injection.
+Once the agent runs, a named store's transport failures degrade a turn like the default's do.
+
 ### `sandbox.py`
 
 Git worktree lifecycle (`_cleanup_worktree_sync`, `_merge_sync`, `sandbox_merge`) is
