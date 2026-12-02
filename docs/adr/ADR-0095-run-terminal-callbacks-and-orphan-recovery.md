@@ -5,6 +5,8 @@
 > **Proposed partial amendment:** [Commit-ordered consumer enrollment](#proposed-partial-amendment-commit-ordered-consumer-enrollment) changes baseline storage and retention coordination for standalone v1. It is pending sign-off.
 >
 > **Amendment (accepted 2026-11-29):** [Identity-unverified dispositions launch no scheduler follow-up](#amendment-identity-unverified-dispositions-launch-no-scheduler-follow-up) keeps scheduler follow-ups from launching on an operator's disposition of an unverifiable run; reporting consumers still receive it.
+>
+> **Proposed amendment:** [Naming the file behind a terminal callback, and a bounded project search](#proposed-amendment-naming-the-file-behind-a-terminal-callback-and-a-bounded-project-search) adds a read that names which settings file supplied the effective `notify.on_terminal`, and a search root that, when set, keeps a run from taking a parent directory's project settings. It is proposed and not yet accepted.
 
 - **Status**: Accepted
 - **Kind**: Aspirational
@@ -1513,3 +1515,170 @@ invocation, and the schedule's `on_fail` action launches.
    disposition event with its reason code.
 6. `li monitor run` resolves a disposed schedule run without waiting for a follow-up, as
    it does for any `none` decision.
+
+## Proposed amendment: naming the file behind a terminal callback, and a bounded project search
+
+- **Status**: Proposed
+- **Date**: 2026-12-02
+
+### Context
+
+The project settings layer is the nearest `.lionagi/settings.yaml` found by walking up from
+the run's directory. The walk stops only at the account home's own `.lionagi`
+(`lionagi/_settings.py`). `LIONAGI_HOME` selects the global layer and the run store, and it
+does not bound the walk. A replaced `HOME` does not bound it either. So a run started in a
+scratch directory below a folder that holds `.lionagi/settings.yaml` takes that folder's
+`notify.on_terminal`, even with a `HOME` and a `LIONAGI_HOME` of its own. Measured on
+`4403b9ee`: with `HOME` and `LIONAGI_HOME` pointed at a fresh directory and a marker command
+in `parent/.lionagi/settings.yaml`, `load_settings(project_dir="parent/plain/work")` returns
+the marker. From a directory with no such ancestor it returns nothing.
+
+Nothing tells the operator this before the run. The legacy handler resolves
+`notify.on_terminal` from the merged settings object (`resolve_notify_config`), and the merge
+keeps no record of which file each value came from. The merge also concatenates lists: with
+`adapter.argv: [global-notifier, --from-global]` in the global file and
+`adapter.argv: [--from-project]` in the project file, the legacy handler resolves to
+`(global-notifier, --from-global, --from-project)`, one command built from two files
+(measured on `4403b9ee`). `classify_notify_provenance` resolves the raw layers separately, but
+nothing calls it yet.
+
+The walk is also written twice. `load_settings` tests each candidate with `Path.is_file()`.
+`find_project_settings_file` and `load_project_settings_layer` test it with
+`_layer_entry_present`. The two disagree on a dangling settings link. Measured on `4403b9ee`,
+with `child/.lionagi/settings.yaml` a link to a missing file and a marker command in
+`parent/.lionagi/settings.yaml`: from `child/work`, `load_settings` skips the link and returns
+the parent's marker, `find_project_settings_file` names the link, and
+`load_project_settings_layer` raises `FileNotFoundError`. A read that explains a run's
+settings is only true if it walks the way the run walks.
+
+### Decisions
+
+1. **One walk.** `load_settings`, `find_project_settings_file` and
+   `load_project_settings_layer` find the project file through one function. It keeps the
+   test `find_project_settings_file` applies today: an entry at the nearest
+   `.lionagi/settings.yaml` that is present but is not a readable file, a dangling link
+   included, is the project file. `find_project_settings_file` returns that path and does not
+   raise; `load_settings` and `load_project_settings_layer` both raise the read failure. None
+   of the three reads a farther file. So `load_settings` raises where it now reads the
+   parent's file. The walk still ends with no project file at the account home's own
+   `.lionagi`; the account home is the one the password database names for the process's
+   user, never `HOME`, and the two are compared as one directory, so a link or another
+   spelling of it is resolved. The walk also ends with no project file at the global
+   settings file `user_settings_path()` names, compared as one file in the same way, so with
+   `HOME` and `LIONAGI_HOME` inside the run's directory the global file is not read a second
+   time as the project layer. The trust check of ADR-0088 Amendment 2 is unchanged.
+2. **A search root.** When `LIONAGI_PROJECT_SEARCH_ROOT` names a directory, the walk examines
+   the run's directory and its parents up to and including that directory, and nothing above
+   it. A `.lionagi/settings.yaml` inside the root is read as today, so a test can still place
+   one there. Under a root, the walk starts from the run's directory with its links resolved
+   and goes up through the parents of that resolved path, and the root is compared with its
+   links resolved too. A directory reached through a link is therefore judged by where it
+   is, not by the name it was reached by. A run whose resolved directory is not inside the
+   resolved root has no project layer. A `.lionagi/settings.yaml` the walk finds inside the
+   root whose path resolves outside it, through a link at the file or at its `.lionagi`
+   directory, is a read failure that names both paths. It is not skipped: as with the
+   dangling link of Decision 1, it ends the search and nothing farther is read. Without a
+   root the walk is today's, over the path as given. The value must be an absolute path to
+   an existing directory. Any other value raises a `ConfigurationError` naming the variable
+   and the value at the first settings read, instead of falling back to an unbounded walk.
+   Unset or empty means today's walk.
+
+   The root bounds every reader of the project layer, not only `notify.on_terminal`. The walk
+   is shared, and a parent folder's hooks or agent settings reach a scratch run the same way
+   its callback does. Child processes inherit the variable with the rest of the environment,
+   so the agents a scratch run starts stay inside the same root. The global layer is
+   untouched: `LIONAGI_HOME` already selects it, and `SettingsLocationError` already refuses
+   to fall back to `~/.lionagi`.
+
+   The documented isolated run mode is `HOME`, `LIONAGI_HOME` and
+   `LIONAGI_PROJECT_SEARCH_ROOT` all pointed into one scratch directory. The settings
+   reference and `docs/internals/ci.md` say so in the change that implements this amendment.
+3. **A read that names the source.** `explain_notify_settings(project_dir=None)` in
+   `lionhub/src/lionhub/state/lifecycle/notify_settings.py` returns the following without
+   starting any process:
+   - the global settings path, and whether it exists;
+   - the project settings path the walk found, or none, and where it resolves when it is a
+     link; the search root in force and whether the run's directory was inside it, or, when
+     the variable is unset or empty, that the search is unbounded;
+   - the effective legacy `notify.on_terminal`, and for each part of it the file that
+     supplied it. The parts are the whole value when it is a string, and otherwise `enabled`,
+     `adapter.kind`, `adapter.ref` and each element of a list (`adapter.argv`,
+     `filter.kinds`, `filter.ids`), so a list built from two files shows which elements came
+     from which;
+   - the legacy resolution, a handler or the rejection reason, equal to what
+     `resolve_notify_config` returns for the same directory;
+   - the durable classification that `classify_notify_provenance` gives the same two raw
+     layers;
+   - that a per-run `--notify`, or a notifier a program registers for one run, replaces the
+     settings value for that run, and, when `LIONAGI_MCP_NOTIFY_COMMAND` is set, that it
+     replaces the settings adapter for runs the MCP server starts.
+
+   The read and `load_settings` share one merge. It merges the layers in order and records,
+   for each part, the file the part came from, following the merge's own rules: mappings
+   merge key by key, two lists concatenate, and anything else replaces. `load_settings`
+   returns the merged value and drops the record; the read keeps both. There is no second
+   attribution pass: the read takes each value and the file it came from out of that one
+   call, so the value it shows is the value the run uses, and a test holds the record to
+   that value under each of those rules.
+
+   `li doctor --notify-settings [--project-dir DIR] [--json]` prints the read and runs in
+   place of the ordinary checks, as `--probe-anthropic-account` does. It exits 0 when the
+   read completes, whatever the settings say, and 1 when a settings file cannot be read or
+   `LIONAGI_PROJECT_SEARCH_ROOT` is invalid, naming the file or the variable and the error.
+   Values are printed as the files hold them, arguments included; a notifier keeps a secret
+   in its environment, not in its arguments.
+4. **What it does not change.** Legacy precedence (per-run override, then project, then
+   global) and the legacy merge, list concatenation included, stay as they are. Durable mode
+   keeps the rules of this record's own D3 above; its "nearest project file" now means the
+   nearest one the walk of Decision 2 reaches. The search root is opt-in: unset, a run still
+   takes a parent directory's project settings as it does today.
+   `LIONAGI_MCP_NOTIFY_COMMAND` keeps its meaning.
+
+### Consequences
+
+- A launcher that starts runs in scratch directories is expected to set
+  `LIONAGI_PROJECT_SEARCH_ROOT`. Without it such a run still takes whatever project settings
+  sit above its scratch directory, and the read says the search is unbounded.
+- `load_settings` raises where it used to pass over an unreadable nearest project file to a
+  farther one: a dangling link, a directory at that path, and under a root a link that
+  leads out of it. The error names the file, so the fix is to repair or remove that entry.
+
+### Verify by
+
+1. A marker command in `parent/.lionagi/settings.yaml`, and a run in a scratch directory below
+   `parent` with `HOME`, `LIONAGI_HOME` and `LIONAGI_PROJECT_SEARCH_ROOT` in that scratch
+   directory and `LIONAGI_MCP_NOTIFY_COMMAND` unset: the run ends and the marker never
+   fires, through the CLI handler and through the MCP server's terminal hook.
+   `explain_notify_settings` names no project file, names the root in force and says the
+   run's directory was inside it.
+2. Control: the same run without `LIONAGI_PROJECT_SEARCH_ROOT` fires the marker once, and
+   `explain_notify_settings` names `parent/.lionagi/settings.yaml` as the source of
+   `notify.on_terminal` and says the search is unbounded.
+3. A `.lionagi/settings.yaml` at the search root itself is read.
+4. A run directory outside the root has no project layer, and the read says so.
+5. A relative, missing or non-directory root makes `load_settings` raise `ConfigurationError`
+   naming the variable; the read reports it as its error, and `li doctor --notify-settings`
+   exits 1.
+6. A dangling link at the nearest `.lionagi/settings.yaml`, with a marker command in a
+   farther one: all three readers name the link and stop there. `find_project_settings_file`
+   returns it, the two loaders raise reading it, none of them reads the farther file, and
+   the marker never fires.
+7. The global file supplies `adapter.kind` and two `argv` elements and the project file one
+   more: the read attributes each element to its file, and its resolution equals
+   `resolve_notify_config`'s. For each merge rule (nested mappings, a list in both files, a
+   value one file replaces with another shape) the read's value equals `load_settings`'s and
+   every part of it has a file. Mutation: a read that works out the files in a pass of its
+   own, one that replaces lists instead of joining them, fails this item.
+8. The read starts no process: a marker command configured in both layers never runs.
+9. A run directory reached through a link, whose lexical parents lie inside the root and
+   hold a `.lionagi/settings.yaml` there, and whose resolved parents lie outside it: no
+   project layer. Control: one whose name lies outside the root but which resolves inside it
+   reads the project file inside the root.
+10. A `.lionagi/settings.yaml` inside the root that links to a file outside it carrying a
+    marker command: the marker never fires, `load_settings` raises naming both paths, and
+    no farther file is read.
+11. The isolated mode with the run's directory inside the scratch directory, and a marker
+    command in the global file there: no project file is found, the merged `argv` holds
+    the marker once, and the CLI handler and the MCP server's terminal hook each resolve
+    it once. Control: a project file below the scratch directory that is not the global
+    file is still read.
