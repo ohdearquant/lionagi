@@ -668,6 +668,47 @@ def test_a_record_of_another_format_is_no_record(tmp_path, record_dir, earlier):
         require_passing_probe_record(str(binary))
 
 
+def test_installs_that_read_different_formats_keep_their_records_side_by_side(
+    tmp_path, record_dir, monkeypatch
+):
+    from lionhub.providers.openai import _codex_permissions as permissions
+
+    binary = _fake_binary(tmp_path / "bin")
+    path = probe_module.write_record(str(binary), _passing_arms())
+    # An install that reads another format probes the same binary under the same LIONAGI_HOME.
+    with monkeypatch.context() as other_install:
+        other_install.setattr(permissions, "_RECORD_FORMAT", 9)
+        other_install.setattr(probe_module, "_RECORD_FORMAT", 9)
+        other = probe_module.write_record(str(binary), _passing_arms())
+        assert other.parent == path.parent
+        assert other != path
+        assert require_passing_probe_record(str(binary)) == other
+    # Neither probe replaced the other's record, so each install still launches on its own.
+    assert json.loads(path.read_text())["format"] == 8
+    assert json.loads(other.read_text())["format"] == 9
+    assert require_passing_probe_record(str(binary)) == path
+
+
+def test_a_record_named_without_its_format_is_read_when_it_is_of_this_format(tmp_path, record_dir):
+    binary = _fake_binary(tmp_path / "bin")
+    path = probe_module.write_record(str(binary), _passing_arms())
+    # Where a release that did not put the format in the name wrote the same record.
+    unkeyed = path.with_name(path.name.replace(".format-8.json", ".json"))
+    assert unkeyed != path
+    os.replace(path, unkeyed)
+    assert require_passing_probe_record(str(binary)) == unkeyed
+    # Of another format, it admits no launch, as any record of another format.
+    record = json.loads(unkeyed.read_text())
+    record["format"] = 7
+    unkeyed.write_text(json.dumps(record))
+    with pytest.raises(CLIInputRefusedError, match="is of format 7"):
+        require_passing_probe_record(str(binary))
+    # Probing again writes the record under its format's name and leaves the other file alone.
+    assert probe_module.write_record(str(binary), _passing_arms()) == path
+    assert require_passing_probe_record(str(binary)) == path
+    assert json.loads(unkeyed.read_text())["format"] == 7
+
+
 def test_the_record_is_keyed_by_the_bytes_of_the_binary(tmp_path, record_dir):
     binary = _fake_binary(tmp_path / "bin")
     path = probe_module.write_record(str(binary), _passing_arms())
