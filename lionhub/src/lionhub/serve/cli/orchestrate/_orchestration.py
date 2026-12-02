@@ -1202,6 +1202,7 @@ async def setup_orchestration(
         fast=fast,
         account_connectors=orc_account_connectors,
         contain_account_integrations=orc_containment,
+        containment_profile=getattr(orc_profile, "name", None),
         workload=getattr(orc_profile, "workload", None) or DEFAULT_WORKLOAD,
         tool_settings=_profile_tool_settings(orc_profile),
         env=orc_account.env if orc_account is not None else None,
@@ -1636,6 +1637,7 @@ async def build_worker_branch(
         # The role's settings, as for its other fields; a bare worker has no role.
         account_connectors=account_connectors,
         contain_account_integrations=contain_account_integrations,
+        containment_profile=None if env.bare else getattr(w_profile, "name", None),
         workload=(
             getattr(w_profile, "workload", None) or DEFAULT_WORKLOAD
             if not env.bare
