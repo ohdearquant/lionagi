@@ -43,6 +43,10 @@ KHIVE_ACTOR_ENV = "KHIVE_ACTOR"
 # Set by the lion MCP server on a child it minted a per-run actor config for.
 MINTED_CHILD_ACTOR_ENV = "LIONAGI_MCP_CHILD_ACTOR"
 _ACTOR_CONFIG = os.path.join(".khive", "config.toml")
+# Environment names that choose which namespace, config file or database a khive server
+# uses. A server entry's own values for them are dropped, so they cannot move the child to a
+# store or namespace its actor's config does not name.
+_STORE_SELECTING_ENV = ("KHIVE_NAMESPACE", "KHIVE_CONFIG", "KHIVE_DB")
 _KHIVE_COMMAND = "kkernel"
 _ANONYMOUS_ACTOR = "agent:anonymous"
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9._-]+")
@@ -132,11 +136,16 @@ def _actor_args(value: Any, actor: str, *, flag: bool = True) -> list[Any]:
 def _attributed(spec: Mapping[str, Any], actor: str, *, flag: bool) -> dict[str, Any]:
     """Copy a khive server with ``actor`` in its environment and, with ``flag``, its arguments.
 
-    Without ``flag``, remove any server-specific ``cwd`` so the server inherits
-    the provider directory whose config qualified for flag omission.
+    The copy's environment keeps none of ``KHIVE_NAMESPACE``, ``KHIVE_CONFIG`` and
+    ``KHIVE_DB`` from the entry. Without ``flag``, remove any server-specific ``cwd`` so the
+    server inherits the provider directory whose config qualified for flag omission.
     """
     existing = spec.get("env")
-    env: dict[str, Any] = dict(existing) if isinstance(existing, Mapping) else {}
+    env: dict[str, Any] = (
+        {k: v for k, v in existing.items() if k not in _STORE_SELECTING_ENV}
+        if isinstance(existing, Mapping)
+        else {}
+    )
     env[KHIVE_ACTOR_ENV] = actor
     server = dict(spec)
     server["args"] = _actor_args(spec.get("args"), actor, flag=flag)
@@ -153,7 +162,8 @@ def attribute_khive_servers(
 
     Returns None for None. Otherwise returns a new mapping in which every server
     whose ``command`` basename is ``kkernel`` gets new ``args`` and ``env``. Any
-    actor or namespace option is removed from the args, and ``KHIVE_ACTOR``
+    actor or namespace option is removed from the args, ``KHIVE_NAMESPACE``,
+    ``KHIVE_CONFIG`` and ``KHIVE_DB`` are removed from the env, and ``KHIVE_ACTOR``
     carries ``actor``. Omit ``--actor <actor>`` only when both the process and
     the provider's ``cwd`` name the minted actor. The provider's directory
     defaults to the process directory. Other entries are passed through.
