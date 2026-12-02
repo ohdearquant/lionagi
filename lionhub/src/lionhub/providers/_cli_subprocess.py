@@ -269,6 +269,8 @@ def _finish_child_lease(
         # Unlocking a child-only record is unsafe once that child exits: a
         # descendant may remain, while the next admission considers it free.
         # Keep the existing raw-fd holder locks; only holder exit drops them.
+        # The mark lets a status read show these slots as pending cleanup.
+        lease.mark_cleanup_pending()
         pools = ", ".join(sorted({getattr(slot, "pool", "unknown") for slot in lease.slots}))
         label = (
             "CLI launch outcome unconfirmed"

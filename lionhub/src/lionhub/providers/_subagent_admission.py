@@ -485,6 +485,25 @@ class SubagentLease:
         for slot in reversed(slots):
             slot.release()
 
+    def mark_cleanup_pending(self) -> None:
+        """Write into every slot still locked that its agent has ended while the end of its
+        process group was not confirmed.
+
+        The lock keeps such a slot held until this process exits, marked or not; the mark lets
+        a status read tell it from a slot whose agent still runs. A record that cannot be
+        rewritten is written back without the mark, as far as it can be.
+        """
+        for slot in self.slots:
+            if slot.fd < 0:
+                continue
+            slot.record["cleanup_pending"] = True
+            try:
+                slot.write()
+            except OSError:
+                slot.record.pop("cleanup_pending", None)
+                with contextlib.suppress(OSError):
+                    slot.write()
+
     def keep_for_child(self) -> bool:
         """Give up the locks of a child whose group is not known to have ended, keeping
         each slot's record, so the slots read held while that child runs and free once it
@@ -846,6 +865,11 @@ def subagent_admission_status(environ: Mapping[str, str] | None = None) -> dict[
     it, so the read and an admission never see each other's half-done work. A cap of 0
     means the pool has none; a variable whose suffix cannot name an engine's pool is
     reported under ``caps`` and counts in no pool.
+
+    Each readable pool reports ``held``; ``cleanup_pending``, how many of those slots belong
+    to an agent that has ended while the end of its process group is unconfirmed (such a slot
+    stays held until its holder exits); and ``available``, the room an admission reading the
+    same caps finds now, or None for a pool with no cap.
     """
     environ = os.environ if environ is None else environ
     root = _pools_root()
@@ -894,11 +918,21 @@ def subagent_admission_status(environ: Mapping[str, str] | None = None) -> dict[
             entry["error"] = type(exc).__name__
             continue
         entry["held"] = len(held)
+        # Held slots whose agent has ended while the end of its process group is unconfirmed.
+        entry["cleanup_pending"] = sum(1 for r in held if r.get("cleanup_pending") is True)
         if pool.startswith(_ACCOUNT_POOL_PREFIX):
             # An account's cap is its accounts.toml row, not a variable here: the smallest
             # cap a holder recorded is the one an admission to the pool enforces.
             recorded = [c for c in (_recorded_cap(r) for r in held) if c is not None]
             entry["cap"] = min(recorded) if recorded else 0
+        cap = entry["cap"]
+        # The room an admission reading this cap finds now: the smallest cap it enforces, less
+        # every held slot, those pending cleanup included.
+        entry["available"] = (
+            max(0, _effective_cap(cap, held) - len(held))
+            if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0
+            else None
+        )
         entry["holders"] = [
             {
                 k: r.get(k)
@@ -910,6 +944,7 @@ def subagent_admission_status(environ: Mapping[str, str] | None = None) -> dict[
                     "account",
                     "since",
                     "cap",
+                    "cleanup_pending",
                 )
             }
             for r in held

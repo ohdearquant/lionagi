@@ -1139,7 +1139,8 @@ def _format_subagent_line(status: dict[str, Any]) -> str | None:
     ``all``, then ``heavy``, then the engines by name.
 
     None when no pool is capped and none holds a slot, so a machine with no caps
-    shows the table it showed before admission existed.
+    shows the table it showed before admission existed. A pool holding slots whose
+    agent's cleanup is unconfirmed says how many, e.g. ``all 3/30 (1 cleanup pending)``.
     """
     if "error" in status:
         return _red(f"subagents: slots unreadable ({status['error']})")
@@ -1154,7 +1155,11 @@ def _format_subagent_line(status: dict[str, Any]) -> str | None:
         held = entry.get("held", 0)
         if not cap and not held:
             continue
-        parts.append(f"{pool} {held}/{cap}" if cap else f"{pool} {held}")
+        text = f"{pool} {held}/{cap}" if cap else f"{pool} {held}"
+        pending = entry.get("cleanup_pending")
+        if pending:
+            text += f" ({pending} cleanup pending)"
+        parts.append(text)
     return f"subagents: {', '.join(parts)}" if parts else None
 
 

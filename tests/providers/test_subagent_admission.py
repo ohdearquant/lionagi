@@ -701,6 +701,68 @@ async def test_status_names_each_pools_holders(home):
 
 
 @pytest.mark.asyncio
+async def test_a_slot_pending_cleanup_is_held_and_named_and_the_admission_sees_the_same_room(home):
+    env = {"LIONAGI_MAX_SUBAGENTS": "2", "LIONAGI_SUBAGENT_ADMIT_WAIT_SECONDS": "0"}
+    running = await _admit(env)
+    try:
+        ended = await _admit(env)
+        try:
+            ended.mark_cleanup_pending()
+            pool = subagent_admission_status(env)["pools"]["all"]
+            assert (pool["held"], pool["cleanup_pending"], pool["available"]) == (2, 1, 0)
+            assert sorted(h["cleanup_pending"] is True for h in pool["holders"]) == [False, True]
+            with pytest.raises(SubagentAdmissionRefusedError, match="at its cap of 2"):
+                await _admit(env)
+        finally:
+            ended.release()
+        pool = subagent_admission_status(env)["pools"]["all"]
+        assert (pool["held"], pool["cleanup_pending"], pool["available"]) == (1, 0, 1)
+        following = await _admit(env)
+        assert len(following.slots) == 1
+        following.release()
+    finally:
+        running.release()
+
+
+@pytest.mark.asyncio
+async def test_a_pending_slot_left_by_its_holder_reads_free_to_status_and_admission_once_its_child_ends(
+    home,
+):
+    env = {"LIONAGI_MAX_SUBAGENTS": "1", "LIONAGI_SUBAGENT_ADMIT_WAIT_SECONDS": "0"}
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        state, started = process_create_time(child.pid)
+        assert state == "found"
+        lease = await _admit(env)
+        lease.record_child(child.pid, started)
+        lease.mark_cleanup_pending()
+        # The holder exits: its lock goes, the marked record stays.
+        for slot in lease.slots:
+            os.close(slot.fd)
+            slot.fd = -1
+        pool = subagent_admission_status(env)["pools"]["all"]
+        assert (pool["held"], pool["cleanup_pending"], pool["available"]) == (1, 1, 0)
+        with pytest.raises(SubagentAdmissionRefusedError, match=f"child {child.pid}"):
+            await _admit(env)
+    finally:
+        child.kill()
+        child.wait(timeout=10)
+    pool = subagent_admission_status(env)["pools"]["all"]
+    assert (pool["held"], pool["cleanup_pending"], pool["available"]) == (0, 0, 1)
+    lease = await _admit(env)
+    assert len(lease.slots) == 1
+    lease.release()
+
+
+def test_a_pool_without_a_cap_reports_no_available_room(home):
+    pool = _pools(home) / "all"
+    pool.mkdir(parents=True)
+    status = subagent_admission_status({})
+    assert status["pools"]["all"]["available"] is None
+    assert status["pools"]["all"]["cleanup_pending"] == 0
+
+
+@pytest.mark.asyncio
 async def test_without_flock_an_uncapped_agent_runs_and_a_capped_one_is_refused(home, monkeypatch):
     monkeypatch.setattr(admission, "_fcntl", None)
     assert (await _admit({})).slots == []
