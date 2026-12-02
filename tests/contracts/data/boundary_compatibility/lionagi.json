@@ -25,7 +25,7 @@
       "_LAZY = (\n    \"its module is imported and may supply the name through a module-level \"\n    \"__getattr__, which is called only for a module under an allowed prefix; allow \"\n    \"its package with lionagi.ln.register_type_prefix(), giving its prefix with the \"\n    'trailing dot (\"mypkg.\")'\n)"
     ],
     "lionagi/_errors.py": [
-      "__all__ = (\n    \"LionError\",\n    \"ValidationError\",\n    \"NotFoundError\",\n    \"ExistsError\",\n    \"ObservationError\",\n    \"ResourceError\",\n    \"RateLimitError\",\n    \"RelationError\",\n    \"OperationError\",\n    \"ExecutionError\",\n    \"ProviderStreamError\",\n    \"ConfigurationError\",\n    \"RequireHooksRefusedError\",\n    \"CredentialMissingError\",\n    \"ContainmentRefusedError\",\n    \"TimeoutError\",\n    \"EmptyOutgoingContentError\",\n    \"CLIInputRefusedError\",\n    \"InputTokenCapError\",\n    \"FailedRoundError\",\n    \"ItemNotFoundError\",\n    \"ItemExistsError\",\n)"
+      "__all__ = (\n    \"LionError\",\n    \"ValidationError\",\n    \"NotFoundError\",\n    \"ExistsError\",\n    \"ObservationError\",\n    \"ResourceError\",\n    \"RateLimitError\",\n    \"RelationError\",\n    \"OperationError\",\n    \"ExecutionError\",\n    \"ProviderStreamError\",\n    \"ConfigurationError\",\n    \"RequireHooksRefusedError\",\n    \"HookRefusedError\",\n    \"CredentialMissingError\",\n    \"ContainmentRefusedError\",\n    \"TimeoutError\",\n    \"EmptyOutgoingContentError\",\n    \"CLIInputRefusedError\",\n    \"InputTokenCapError\",\n    \"FailedRoundError\",\n    \"ItemNotFoundError\",\n    \"ItemExistsError\",\n)"
     ],
     "lionagi/_lionagi_dir_trust.py": [
       "__all__ = (\n    \"GATE_ENV_VAR\",\n    \"GATE_SETTING\",\n    \"RECORD_KEY\",\n    \"LionagiDirTrustSettingError\",\n    \"UntrustedLionagiDirError\",\n    \"check_lionagi_dir\",\n    \"enforced\",\n    \"gate_active\",\n    \"gate_setting\",\n    \"is_trusted\",\n    \"trust_step_refusal\",\n    \"trusted_lionagi_dirs\",\n)"
@@ -64,6 +64,7 @@
       "ExecutionError",
       "ExistsError",
       "FailedRoundError",
+      "HookRefusedError",
       "InputTokenCapError",
       "LionError",
       "NotFoundError",
