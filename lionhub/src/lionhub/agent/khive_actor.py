@@ -27,6 +27,8 @@ import tomllib as _toml
 from collections.abc import Mapping
 from typing import Any
 
+from lionagi._errors import ConfigurationError
+
 __all__ = (
     "KHIVE_ACTOR_ENV",
     "MINTED_CHILD_ACTOR_ENV",
@@ -45,8 +47,22 @@ MINTED_CHILD_ACTOR_ENV = "LIONAGI_MCP_CHILD_ACTOR"
 _ACTOR_CONFIG = os.path.join(".khive", "config.toml")
 # Environment names that choose which namespace, config file or database a khive server
 # uses. A server entry's own values for them are dropped, so they cannot move the child to a
-# store or namespace its actor's config does not name.
-STORE_SELECTING_ENV = ("KHIVE_NAMESPACE", "KHIVE_CONFIG", "KHIVE_DB")
+# store or namespace its actor's config does not name. ``KHIVE_SOCKET`` and ``KHIVE_PID`` hand
+# the server to a khive process already running, which serves its own store; ``HOME`` holds
+# the default database and the last config file the server looks for. Only the entry's own env
+# changes: a value the server inherits from the process that starts it still reaches it.
+STORE_SELECTING_ENV = (
+    "KHIVE_NAMESPACE",
+    "KHIVE_CONFIG",
+    "KHIVE_DB",
+    "KHIVE_SOCKET",
+    "KHIVE_PID",
+    "HOME",
+)
+# Options of ``kkernel`` that choose the config file or database a server uses. An argument is
+# written on purpose, where an env value may be inherited, so a server entry passing one is
+# refused rather than corrected. ``--config`` also names the namespaces its actor may read.
+STORE_SELECTING_ARGS = ("--config", "--db")
 _KHIVE_COMMAND = "kkernel"
 _ANONYMOUS_ACTOR = "agent:anonymous"
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9._-]+")
@@ -133,11 +149,40 @@ def _actor_args(value: Any, actor: str, *, flag: bool = True) -> list[Any]:
     return args
 
 
+def _store_selecting_arg(value: Any) -> str | None:
+    """The first option of ``STORE_SELECTING_ARGS`` in a server's args, or None."""
+    if not isinstance(value, (list, tuple)):
+        return None
+    for arg in value:
+        if not isinstance(arg, str):
+            continue
+        for option in STORE_SELECTING_ARGS:
+            if arg == option or arg.startswith(f"{option}="):
+                return option
+    return None
+
+
+def _store_args_refusal(name: Any, option: str) -> ConfigurationError:
+    widening = (
+        " A config file also names the namespaces its actor may read, so it would widen what "
+        "the child can read as well."
+        if option == "--config"
+        else ""
+    )
+    return ConfigurationError(
+        f"khive server {name!r} passes {option} in its args, which chooses the store a child "
+        f"agent's khive server uses.{widening} A child's khive server takes its store from its "
+        "actor's directory config. The one store an agent may choose is the one its profile "
+        f"names in khive_injection.mcp_config; remove {option} from this server, or name the "
+        "store there."
+    )
+
+
 def _attributed(spec: Mapping[str, Any], actor: str, *, flag: bool) -> dict[str, Any]:
     """Copy a khive server with ``actor`` in its environment and, with ``flag``, its arguments.
 
-    The copy's environment keeps none of ``KHIVE_NAMESPACE``, ``KHIVE_CONFIG`` and
-    ``KHIVE_DB`` from the entry. Without ``flag``, remove any server-specific ``cwd`` so the
+    The copy's environment keeps none of the names in ``STORE_SELECTING_ENV`` from the
+    entry. Without ``flag``, remove any server-specific ``cwd`` so the
     server inherits the provider directory whose config qualified for flag omission.
     """
     existing = spec.get("env")
@@ -156,20 +201,37 @@ def _attributed(spec: Mapping[str, Any], actor: str, *, flag: bool) -> dict[str,
 
 
 def attribute_khive_servers(
-    servers: Mapping[str, Any] | None, actor: str, *, cwd: str | os.PathLike[str] | None = None
+    servers: Mapping[str, Any] | None,
+    actor: str,
+    *,
+    cwd: str | os.PathLike[str] | None = None,
+    keep_store_args: bool = False,
 ) -> dict[str, Any] | None:
     """Copy ``servers`` with each khive server's actor set to ``actor``.
 
     Returns None for None. Otherwise returns a new mapping in which every server
     whose ``command`` basename is ``kkernel`` gets new ``args`` and ``env``. Any
-    actor or namespace option is removed from the args, ``KHIVE_NAMESPACE``,
-    ``KHIVE_CONFIG`` and ``KHIVE_DB`` are removed from the env, and ``KHIVE_ACTOR``
-    carries ``actor``. Omit ``--actor <actor>`` only when both the process and
-    the provider's ``cwd`` name the minted actor. The provider's directory
-    defaults to the process directory. Other entries are passed through.
+    actor or namespace option is removed from the args, the names in
+    ``STORE_SELECTING_ENV`` are removed from the entry's own env (the environment
+    the server inherits is not changed), and ``KHIVE_ACTOR`` carries ``actor``.
+    Omit ``--actor <actor>`` only when both the process and the provider's
+    ``cwd`` name the minted actor. The provider's directory defaults to the
+    process directory. Other entries are passed through.
+
+    Raises:
+        ConfigurationError: the args of a server whose command is ``kkernel`` pass
+            ``--config`` or ``--db`` (or their ``=`` forms), which would choose its store, and
+            ``keep_store_args`` is false. ``KhiveInjectionProvider`` passes
+            ``keep_store_args=True`` only for the server an agent profile names in
+            ``khive_injection.mcp_config``.
     """
     if servers is None:
         return None
+    if not keep_store_args:
+        for name, spec in servers.items():
+            option = _store_selecting_arg(spec.get("args")) if is_khive_server(spec) else None
+            if option is not None:
+                raise _store_args_refusal(name, option)
     flag = actor != minted_child_actor() or (cwd is not None and actor != minted_child_actor(cwd))
     return {
         name: _attributed(spec, actor, flag=flag) if is_khive_server(spec) else spec

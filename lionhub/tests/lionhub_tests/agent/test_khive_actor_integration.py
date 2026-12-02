@@ -138,13 +138,16 @@ def _boot_actor(
         actor = run_khive_actor(profile)
         server = {
             "command": kkernel,
-            "args": ["mcp", "--db", ":memory:", "--no-embed", "--pack", "kg"],
+            "args": ["mcp", "--no-embed", "--pack", "kg"],
             "env": {"KHIVE_ACTOR": actor},
         }
         if with_flag:
             servers = attribute_khive_servers({"khive": server}, actor)
             assert servers is not None
             server = servers["khive"]
+        # An in-memory database keeps the run off any real store. Attribution refuses a
+        # store-selecting option, so the test adds it to the server it starts.
+        server = {**server, "args": [*server["args"], "--db", ":memory:"]}
     if stand_in is not None:
         # Match the kkernel command during attribution, then run the test fixture.
         server = {**server, "command": stand_in}

@@ -193,6 +193,14 @@ def _namespace_chosen_in_env(tmp_path):
     return _chosen_in_env(tmp_path, "KHIVE_NAMESPACE", "scratch")
 
 
+def _socket_chosen_in_env(tmp_path):
+    return _chosen_in_env(tmp_path, "KHIVE_SOCKET", str(tmp_path / "khived.sock"))
+
+
+def _home_chosen_in_env(tmp_path):
+    return _chosen_in_env(tmp_path, "HOME", str(tmp_path / "elsewhere"))
+
+
 def _command_not_found(tmp_path):
     servers = {"khive": {"command": str(tmp_path / "missing" / "kkernel")}}
     return str(_store_config(tmp_path / "store.json", servers))
@@ -211,6 +219,8 @@ def _command_not_found(tmp_path):
         (_command_not_found, "is not found on this machine"),
         (_database_chosen_in_env, "server 'khive' sets KHIVE_DB in its env"),
         (_config_chosen_in_env, "server 'khive' sets KHIVE_CONFIG in its env"),
+        (_socket_chosen_in_env, "server 'khive' sets KHIVE_SOCKET in its env"),
+        (_home_chosen_in_env, "server 'khive' sets HOME in its env"),
         (
             _namespace_chosen_in_env,
             "sets KHIVE_NAMESPACE in its env, which an agent's khive server does not keep; "
