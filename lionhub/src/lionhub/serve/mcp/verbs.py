@@ -640,6 +640,12 @@ _REGISTERED: tuple[Verb, ...] = (
         admits=("file",),
     ),
     _machine(
+        "schedule apply",
+        "Reconcile a whole ScheduleSet file into the store, atomically: the per-row "
+        "plan with each row's schedule id, written unless dry_run is set.",
+        admits=("file", "dry_run", "adopt"),
+    ),
+    _machine(
         "schedule create",
         "Write a schedule row, and report when its trigger next resolves in the "
         "scheduler's own timezone.",
@@ -854,15 +860,6 @@ _IRREVERSIBLE_LOSS = (
 
 
 ABSENT: tuple[AbsentVerb, ...] = (
-    AbsentVerb(
-        name="schedule.apply",
-        summary="Reconcile a whole ScheduleSet file into the store, atomically.",
-        reason=(
-            "it writes a whole ScheduleSet atomically and reports a per-row plan; the "
-            "plan's shape has not been decided as a machine result yet"
-        ),
-        cli_path="schedule apply",
-    ),
     AbsentVerb(
         name="schedule.run",
         summary="One schedule run.",

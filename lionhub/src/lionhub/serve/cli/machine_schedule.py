@@ -304,25 +304,18 @@ def _limits(argv: list[str]) -> dict[str, Any]:
     }
 
 
-def _validate(argv: list[str]) -> dict[str, Any]:
-    """Whether a ScheduleSet file resolves. Never touches the database.
+_AS_JSON_UNHONOURED = "the machine result is already the only thing written to stdout"
 
-    An unreadable or unparseable file is a refusal, not ``valid: false``: the
-    question this answers is which of a document's schedules are wrong, and
-    there is no document to answer it about.
+
+def _read_schedule_set(file_value: str):
+    """The parsed ScheduleSet document at an absolute path, and that path.
+
+    An unreadable or unparseable file is a refusal: there is no document whose
+    schedules could be reported on.
     """
-    known = _parse(
-        "validate",
-        argv,
-        unhonoured={"as_json": "the machine result is already the only thing written to stdout"},
-    )
-    from lionhub.orchestration.schedule.declaration import (
-        ScheduleSetError,
-        parse_schedule_set,
-        resolve_schedule_set,
-    )
+    from lionhub.orchestration.schedule.declaration import parse_schedule_set
 
-    path = _absolute(known.file, "file")
+    path = _absolute(file_value, "file")
     if not path.is_file():
         raise MachineError("not_found", f"no such ScheduleSet file: {path}")
     try:
@@ -331,7 +324,20 @@ def _validate(argv: list[str]) -> dict[str, Any]:
         raise MachineError("invalid_input", f"could not read {path}: {exc}") from exc
     except Exception as exc:  # noqa: BLE001 — the parser raises its own error types
         raise MachineError("invalid_input", f"{path} is not a ScheduleSet document: {exc}") from exc
+    return doc, path
 
+
+def _validate(argv: list[str]) -> dict[str, Any]:
+    """Whether a ScheduleSet file resolves. Never touches the database.
+
+    An unreadable or unparseable file is a refusal, not ``valid: false``: the
+    question this answers is which of a document's schedules are wrong, and
+    there is no document to answer it about.
+    """
+    known = _parse("validate", argv, unhonoured={"as_json": _AS_JSON_UNHONOURED})
+    from lionhub.orchestration.schedule.declaration import ScheduleSetError, resolve_schedule_set
+
+    doc, path = _read_schedule_set(known.file)
     owner_key = f"{doc.metadata.project}/{doc.metadata.name}"
     try:
         resolved = resolve_schedule_set(doc, path.resolve().parent)
@@ -526,6 +532,104 @@ def _delete(argv: list[str]) -> dict[str, Any]:
     return {"schedule_id": known.id, "deleted": True}
 
 
+# Every action a plan row can carry, so each count is present whether or not it is zero.
+_PLAN_ACTIONS = ("CREATE", "ADOPT", "UPDATE", "UNCHANGED", "DISABLE", "ERROR")
+
+
+def _plan_counts(actions: list[str]) -> dict[str, int]:
+    return {action.lower(): actions.count(action) for action in _PLAN_ACTIONS}
+
+
+def _apply(argv: list[str]) -> dict[str, Any]:
+    """A ScheduleSet's plan against the store, and with no dry run the plan written.
+
+    A dry run and an apply answer in one shape: one row per member and per owned
+    row the set no longer declares, each naming the schedule row it concerns. A
+    row that exists already carries its id in both; a created row carries the id
+    the apply wrote, which a dry run cannot know yet and reports as null.
+
+    ``valid: false`` is an answer: a member that does not resolve, or a row the
+    set cannot take over, is reported and nothing is written. ``applied: true``
+    means the whole plan committed in one transaction. A row that changed between
+    planning and commit is a ``conflict`` refusal, and nothing was written.
+    """
+    known = _parse("apply", argv, unhonoured={"as_json": _AS_JSON_UNHONOURED})
+    if not known.dry_run:
+        # An applied set enables schedules the daemon then fires; a dry run writes nothing.
+        _refuse_inside_an_agent()
+    import asyncio
+
+    from lionhub.orchestration.schedule.declaration import (
+        ScheduleSetError,
+        apply_schedule_set,
+        build_plan,
+    )
+    from lionhub.state.db import StateDB
+
+    doc, path = _read_schedule_set(known.file)
+    owner_key = f"{doc.metadata.project}/{doc.metadata.name}"
+    manifest_dir = path.resolve().parent
+
+    async def _run():
+        async with StateDB() as db:
+            plan, _resolved = await build_plan(db, doc, manifest_dir, adopt=known.adopt)
+            if known.dry_run or any(e.action == "ERROR" for e in plan):
+                return plan, {}, False
+            try:
+                result = await apply_schedule_set(db, doc, manifest_dir, adopt=known.adopt)
+            except ScheduleSetError as exc:
+                raise MachineError(
+                    "conflict",
+                    "the store changed while this apply was planning; nothing was written",
+                    detail={"errors": [{"name": n, "message": m} for n, m in exc.errors]},
+                ) from exc
+            return result.plan, result.created_ids, True
+
+    try:
+        plan, created_ids, applied = asyncio.run(_run())
+    except ScheduleSetError as exc:
+        return {
+            "owner_key": owner_key,
+            "dry_run": bool(known.dry_run),
+            "applied": False,
+            "valid": False,
+            "errors": [{"name": name, "message": message} for name, message in exc.errors],
+            "plan": [],
+            "counts": _plan_counts([]),
+        }
+
+    rows = []
+    for entry in plan:
+        row: dict[str, Any] = {
+            "name": entry.qualified_name,
+            "action": entry.action,
+            "schedule_id": (
+                created_ids.get(entry.qualified_name)
+                if entry.action == "CREATE"
+                else entry.existing_id
+            ),
+            "detail": entry.detail,
+        }
+        if entry.adopted_from:
+            row["adopted_from"] = entry.adopted_from
+        if entry.model_change is not None:
+            row["model_change"] = {"from": entry.model_change[0], "to": entry.model_change[1]}
+        rows.append(row)
+    counts = _plan_counts([entry.action for entry in plan])
+    errors = [
+        {"name": e.qualified_name, "message": e.detail or ""} for e in plan if e.action == "ERROR"
+    ]
+    return {
+        "owner_key": owner_key,
+        "dry_run": bool(known.dry_run),
+        "applied": applied,
+        "valid": not errors,
+        "errors": errors,
+        "plan": rows,
+        "counts": counts,
+    }
+
+
 def _quote(value: str) -> str:
     from urllib.parse import quote
 
@@ -545,15 +649,12 @@ _SUBCOMMANDS = {
     "disable": _disable,
     "delete": _delete,
     "export": _export,
+    "apply": _apply,
 }
 
 # Named here rather than left to fall through, so asking for one says why it is
 # absent instead of "no such subcommand" — which would read as a typo.
 _WITHOUT_MACHINE_RESULT = {
-    "apply": (
-        "it writes a whole ScheduleSet atomically and reports a per-row plan; the plan's "
-        "shape has not been decided as a machine result yet"
-    ),
     "run": (
         "it reports one schedule run, which `li schedule runs` already returns in a machine result"
     ),

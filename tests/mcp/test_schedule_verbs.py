@@ -401,6 +401,100 @@ def test_export_returns_its_documents_inline(monkeypatch, tmp_path):
     assert data["ready_count"] == 0
 
 
+# ── apply: the plan, and with no dry run the plan written ──────────────────
+
+
+@pytest.fixture
+def store(declared, monkeypatch):
+    """An empty lifecycle store of this test's own, beside the declared set."""
+    tmp_path, write = declared
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home"))
+    return tmp_path, write
+
+
+def _rows(data: dict) -> list[tuple]:
+    return [(r["name"], r["action"], r["schedule_id"]) for r in data["plan"]]
+
+
+def test_apply_dry_run_reports_the_plan_and_writes_nothing(store):
+    tmp_path, write = store
+    path = write(_VALID_SET.format(cwd=tmp_path))
+    for _ in range(2):
+        data = result_of("schedule.apply", {"file": path, "dry_run": True})
+        assert (data["dry_run"], data["applied"], data["valid"]) == (True, False, True)
+        assert data["owner_key"] == "lionagi/demo"
+        # A row not yet written has no id; the second pass shows nothing was written.
+        assert _rows(data) == [("lionagi/nightly", "CREATE", None)]
+        assert data["counts"] == {
+            "create": 1,
+            "adopt": 0,
+            "update": 0,
+            "unchanged": 0,
+            "disable": 0,
+            "error": 0,
+        }
+
+
+def test_apply_names_the_row_it_wrote_and_later_plans_name_the_same_row(store):
+    tmp_path, write = store
+    path = write(_VALID_SET.format(cwd=tmp_path))
+    applied = result_of("schedule.apply", {"file": path})
+    assert (applied["dry_run"], applied["applied"], applied["valid"]) == (False, True, True)
+    [(name, action, schedule_id)] = _rows(applied)
+    assert (name, action) == ("lionagi/nightly", "CREATE")
+    assert isinstance(schedule_id, str) and schedule_id
+
+    again = result_of("schedule.apply", {"file": path, "dry_run": True})
+    assert _rows(again) == [("lionagi/nightly", "UNCHANGED", schedule_id)]
+
+    # The member dropped from the set is disabled under the id it was written with.
+    path = write(_VALID_SET.format(cwd=tmp_path).replace("  nightly:", "  weekly:"))
+    renamed = result_of("schedule.apply", {"file": path, "dry_run": True})
+    assert sorted(_rows(renamed), key=lambda r: r[0]) == [
+        ("lionagi/nightly", "DISABLE", schedule_id),
+        ("lionagi/weekly", "CREATE", None),
+    ]
+
+
+def test_apply_reports_an_unresolvable_set_as_an_answer_and_writes_nothing(store):
+    tmp_path, write = store
+    good = _VALID_SET.format(cwd=tmp_path)
+    data = result_of(
+        "schedule.apply",
+        {"file": write(good.replace('expression: "0 9 * * *"', 'expression: "nope"'))},
+    )
+    assert (data["applied"], data["valid"], data["plan"]) == (False, False, [])
+    assert [e["name"] for e in data["errors"]] == ["lionagi/nightly"]
+    assert "nope" in data["errors"][0]["message"]
+
+    replan = result_of("schedule.apply", {"file": write(good), "dry_run": True})
+    assert _rows(replan) == [("lionagi/nightly", "CREATE", None)]
+
+
+def test_apply_writes_nothing_when_a_row_belongs_to_another_set(store):
+    tmp_path, write = store
+    good = _VALID_SET.format(cwd=tmp_path)
+    [(_, _, schedule_id)] = _rows(result_of("schedule.apply", {"file": write(good)}))
+
+    # Same project and member, so the same qualified name, under another set.
+    other = result_of("schedule.apply", {"file": write(good.replace("name: demo", "name: other"))})
+    assert (other["applied"], other["valid"]) == (False, False)
+    assert [(r["name"], r["action"]) for r in other["plan"]] == [("lionagi/nightly", "ERROR")]
+    assert other["counts"]["error"] == 1
+    assert [e["name"] for e in other["errors"]] == ["lionagi/nightly"]
+    assert "lionagi/demo" in other["errors"][0]["message"]
+
+    replan = result_of("schedule.apply", {"file": write(good), "dry_run": True})
+    assert _rows(replan) == [("lionagi/nightly", "UNCHANGED", schedule_id)]
+
+
+def test_apply_refuses_a_relative_path(tmp_path):
+    entry = call("schedule.apply", {"file": "schedules.yaml", "dry_run": True})
+    assert entry["ok"] is False
+    assert entry["error"]["kind"] == "invalid_input"
+    assert "absolute" in entry["error"]["message"]
+
+
 # ── the closed surface ───────────────────────────────────────────────────────
 
 
@@ -413,6 +507,7 @@ def test_export_returns_its_documents_inline(monkeypatch, tmp_path):
         ("schedule.runs", {"id": "x", "as_json": True}),
         ("schedule.export", {"output": "/tmp/out.yaml"}),
         ("schedule.export", {"report": "/tmp/report.txt"}),
+        ("schedule.apply", {"file": "/tmp/s.yaml", "as_json": True}),
     ],
     ids=[
         "status-wait",
@@ -421,6 +516,7 @@ def test_export_returns_its_documents_inline(monkeypatch, tmp_path):
         "runs-json",
         "export-output",
         "export-report",
+        "apply-json",
     ],
 )
 def test_a_flag_the_machine_path_does_not_honour_is_not_admitted(op, args):
@@ -430,9 +526,8 @@ def test_a_flag_the_machine_path_does_not_honour_is_not_admitted(op, args):
     assert "unknown parameter" in entry["error"]["message"]
 
 
-@pytest.mark.parametrize("name", ["schedule.apply", "schedule.run"])
-def test_the_two_schedule_verbs_left_absent_say_why(name):
-    entry = call(name)
+def test_the_schedule_verb_left_absent_says_why():
+    entry = call("schedule.run")
     assert entry["ok"] is False
     assert entry["error"]["kind"] == "unavailable"
     assert entry["error"]["message"]

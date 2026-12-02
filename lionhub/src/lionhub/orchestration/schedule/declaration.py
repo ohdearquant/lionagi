@@ -1798,6 +1798,8 @@ class ApplyResult:
     unchanged: int
     disabled: int
     adopted: int = 0
+    # The id each CREATE row was written with, by qualified name.
+    created_ids: dict[str, str] = field(default_factory=dict)
 
 
 async def apply_schedule_set(
@@ -1912,4 +1914,5 @@ async def apply_schedule_set(
         unchanged=sum(1 for e in plan if e.action == "UNCHANGED"),
         disabled=sum(1 for e in plan if e.action == "DISABLE"),
         adopted=sum(1 for e in plan if e.action == "ADOPT"),
+        created_ids={row["name"]: row["id"] for row in creates},
     )

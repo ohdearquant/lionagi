@@ -94,7 +94,7 @@
   "available_path_count": 90,
   "catalog": {
     "verb_count": 74,
-    "available_count": 47,
+    "available_count": 48,
     "max_ops": 8,
     "verb_names": [
       "account.list",
@@ -197,6 +197,7 @@
       "profile.list",
       "profile.show",
       "runs",
+      "schedule.apply",
       "schedule.create",
       "schedule.delete",
       "schedule.disable",
@@ -229,7 +230,7 @@
           "summary",
           "verb"
         ],
-        27
+        26
       ],
       [
         [
@@ -247,7 +248,7 @@
           "summary",
           "verb"
         ],
-        24
+        25
       ],
       [
         [
@@ -3059,12 +3060,6 @@
       "cli_path": "plugin list"
     },
     {
-      "name": "schedule.apply",
-      "summary": "Reconcile a whole ScheduleSet file into the store, atomically.",
-      "reason": "it writes a whole ScheduleSet atomically and reports a per-row plan; the plan's shape has not been decided as a machine result yet",
-      "cli_path": "schedule apply"
-    },
-    {
       "name": "schedule.run",
       "summary": "One schedule run.",
       "reason": "it reports one schedule run, which schedule.runs already returns in a machine result",
@@ -3119,7 +3114,7 @@
       "cli_path": "studio start"
     }
   ],
-  "absent_verb_count": 27,
+  "absent_verb_count": 26,
   "errors": [
     {
       "input": "",
