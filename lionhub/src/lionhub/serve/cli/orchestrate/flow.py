@@ -844,6 +844,9 @@ def _flow_header_fn(w: dict, i: int, n: int) -> list[str]:
     deps = w.get("depends_on") or []
     dep_str = f"  deps: {', '.join(deps)}" if deps else ""
     tag = "  [spawned]" if w.get("spawned") else ""
+    status = w.get("status", "completed")
+    if status != "completed":
+        tag += f"  [{status}]"
     return [f"  {w['id']} ({w['name']}){tag}  [{w['model']}]{dep_str}"]
 
 
@@ -2734,6 +2737,15 @@ async def _execute_dag(
             agent_dir.mkdir(parents=True, exist_ok=True)
             (agent_dir / f"{result['id']}.md").write_text(result["response"])
 
+    def _result_status(nid: str) -> str:
+        # What the node's run came to. Only a completed node's response is output: a
+        # failed node's is its error and a skipped node's is the skip payload.
+        if nid in failed_op_ids:
+            return "failed"
+        if nid in skipped_op_ids:
+            return "skipped"
+        return "completed" if nid in observed_op_ids else "no_result"
+
     for i in range(len(assignments)):
         nid = node_ids[i]
         res = op_results.get(nid)
@@ -2745,6 +2757,7 @@ async def _execute_dag(
                 "model": worker_models[i],
                 "depends_on": final_deps.get(str(nid), deps_by_node[nid]),
                 "spawned": False,
+                "status": _result_status(str(nid)),
                 "response": str(res) if res is not None else "(no response)",
                 "time_ms": t_exec_elapsed * 1000,
             }
@@ -2815,6 +2828,7 @@ async def _execute_dag(
                 # the graph like every other node rather than reporting none.
                 "depends_on": final_deps.get(str(nid), []),
                 "spawned": True,
+                "status": _result_status(str(nid)),
                 "response": str(res) if res is not None else "(no response)",
                 "time_ms": t_exec_elapsed * 1000,
             }
@@ -2878,10 +2892,11 @@ async def _synthesize(
     dep_indices = plan_result.dep_indices
     node_ids = dag_state.node_ids
 
-    synth_spec = synthesis_model or model_spec
-    synth_label = str(parse_model_spec(synth_spec))
-    await _persist_session_phase(env, "synthesizing")
-    progress(f"Synthesis [{synth_label}]...")
+    # Only a worker that completed has output to synthesize: a failed worker's response is
+    # its error and a skipped worker's is the skip payload. Those are named to the
+    # synthesis as work not done and are never handed to it as output.
+    delivered = [r for r in agent_results if r.get("status", "completed") == "completed"]
+    not_delivered = [r for r in agent_results if r.get("status", "completed") != "completed"]
 
     # Leaf nodes = those nothing else depends on.
     depended: set[str] = set()
@@ -2890,10 +2905,38 @@ async def _synthesize(
             depended.add(node_ids[j])
     leaf_nodes = [n for n in node_ids if n not in depended] or list(node_ids)
 
-    artifacts = [f"[{r['id']} via {r['name']}]: {r['response']}" for r in agent_results]
+    # The synthesis node depends on the leaves and runs only through one that completed.
+    # With none, the executor would skip it and its skip payload would be written out as
+    # the synthesis, so no synthesis pass is made.
+    status_by_agent = {r["id"]: r.get("status", "completed") for r in agent_results}
+    leaf_set = set(leaf_nodes)
+    if not delivered or (
+        leaf_set
+        and not any(
+            status_by_agent.get(plan_result.agent_ids[i], "completed") == "completed"
+            for i in range(len(assignments))
+            if node_ids[i] in leaf_set
+        )
+    ):
+        progress("Synthesis not run: no final worker completed.")
+        return None
+
+    synth_spec = synthesis_model or model_spec
+    synth_label = str(parse_model_spec(synth_spec))
+    await _persist_session_phase(env, "synthesizing")
+    progress(f"Synthesis [{synth_label}]...")
+
+    artifacts = [f"[{r['id']} via {r['name']}]: {r['response']}" for r in delivered]
     # Derived from agent_results, not the plan-time agent_ids array, so
     # reactively spawned nodes' own artifact dirs aren't omitted here.
-    adirs = [str(env.run.agent_artifact_dir(r["agent_id"])) for r in agent_results]
+    adirs = [str(env.run.agent_artifact_dir(r["agent_id"])) for r in delivered]
+    not_done_note = ""
+    if not_delivered:
+        listed = ", ".join(f"{r['id']} ({r.get('status')})" for r in not_delivered)
+        not_done_note = (
+            f"\n\nNOT DONE: these ops produced no output, so their part of the task is not "
+            f"done: {listed}. Name it as a gap; do not present it as covered."
+        )
     team_synth_note = ""
     if env.team_data:
         team_synth_note = (
@@ -2915,6 +2958,7 @@ async def _synthesize(
             "reactively spawned follow-ups.\n"
             "4. RESUME: End with branch IDs so the user can follow up with any agent."
             f"\n\nARTIFACT CHAIN: Read ALL files in: {', '.join(adirs)}."
+            f"{not_done_note}"
             f"{team_synth_note}"
         ),
         context=artifacts,
@@ -2961,6 +3005,11 @@ async def _synthesize(
                 in_flight_exc=synth_exc,
             )
     t_synth_elapsed = time.monotonic() - t_synth
+    if str(synth_node) in {str(x) for x in synth_result_raw.get("skipped_operations", ())}:
+        # The executor skipped the synthesis node, as it does when a final worker is a gate
+        # that rejected: the skip payload it left is not a synthesis.
+        progress("Synthesis not run: the executor skipped it.")
+        return None
     synth_res = synth_result_raw.get("operation_results", {}).get(synth_node)
     if capture_response and synth_res is not None:
         reply = env.orc_branch.msgs.last_response

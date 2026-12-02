@@ -328,6 +328,40 @@ async def test_a_written_graph_with_a_failed_node_ends_failed(
     assert row["status_reason_summary"] == "1 operation(s) failed: a."
 
 
+@pytest.mark.asyncio
+async def test_a_written_graph_run_with_a_failed_node_returns_and_records_failed(
+    temp_db_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime
+):
+    from lionhub.state.db import StateDB
+
+    from .test_live_persist import _minimal_env
+
+    engine_env, seen, _ = _engine_env(tmp_path, monkeypatch, fail="a")
+    # The run's own environment type, carrying the engine wiring above.
+    env = _minimal_env()
+    for name, value in vars(engine_env).items():
+        setattr(env, name, value)
+    state_root = tmp_path / "state"
+    state_root.mkdir()
+    env.run.state_root = state_root
+    env.run.checkpoint_path = tmp_path / "checkpoint.json"
+    env.run.run_id = "written-graph-failed"
+    env.run.write_manifest = lambda data: None
+    source = _source(tmp_path, [_node("a"), _node("b", ["a"]), _node("c")])
+
+    with patch.object(flow_module, "setup_orchestration", AsyncMock(return_value=env)):
+        _, status = await flow_module._run_flow(
+            "codex/gpt-5.5", "", reactive_spec="off", graph_source=source
+        )
+
+    assert set(seen) == {"a", "c"}
+    assert status == "failed"
+    async with StateDB() as db:
+        row = await db.get_session(str(env.session.id))
+    assert row["status"] == "failed"
+    assert row["status_reason_summary"] == "1 operation(s) failed: a."
+
+
 _RUN_ID = "written-graph-run"
 
 
