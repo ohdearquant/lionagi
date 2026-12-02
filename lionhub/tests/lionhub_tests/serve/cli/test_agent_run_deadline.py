@@ -105,6 +105,29 @@ def _deadlines(records: dict[str, list[dict]]) -> list[dict | None]:
     return [written[-1].get("deadline") for written in records.values() if written]
 
 
+def _assert_shares(turn_timeouts: list[float | None], shares: list[float]) -> None:
+    """Each turn ran on what was left of its share: never more, and not much less."""
+    assert len(turn_timeouts) == len(shares), turn_timeouts
+    for got, share in zip(turn_timeouts, shares):
+        assert got is not None and share - 0.5 < got <= share, (turn_timeouts, shares)
+
+
+def _slow_once(monkeypatch, name: str, seconds: float) -> None:
+    """Make the agent module's *name* take *seconds* longer the first time it is called."""
+    import lionhub.serve.cli.agent as agent_mod
+
+    original = getattr(agent_mod, name)
+    calls: list[int] = []
+
+    def slow(*args, **kwargs):
+        if not calls:
+            time.sleep(seconds)
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(agent_mod, name, slow)
+
+
 @pytest.mark.asyncio
 async def test_a_profile_deadline_bounds_the_run_and_its_continuation(
     monkeypatch, tmp_path, caplog
@@ -117,7 +140,7 @@ async def test_a_profile_deadline_bounds_the_run_and_its_continuation(
     status, wall = await _timed_run(None)
 
     assert status == "timed_out"
-    assert turn_timeouts == [1.0, 1.0]
+    _assert_shares(turn_timeouts, [1.0, 1.0])
     assert wall <= 2 + _TOLERANCE_SECONDS, wall
     expected = {"seconds": 2, "origin": "profile", "legs": [1.0, 1.0]}
     assert _deadlines(records) == [expected, expected]
@@ -136,7 +159,7 @@ async def test_a_timeout_the_caller_gives_takes_the_same_rule(monkeypatch, tmp_p
     status, wall = await _timed_run(2)
 
     assert status == "timed_out"
-    assert turn_timeouts == [1.0, 1.0]
+    _assert_shares(turn_timeouts, [1.0, 1.0])
     assert wall <= 2 + _TOLERANCE_SECONDS, wall
     expected = {"seconds": 2, "origin": "explicit", "legs": [1.0, 1.0]}
     assert _deadlines(records) == [expected, expected]
@@ -158,7 +181,7 @@ async def test_the_continuation_runs_on_its_window_not_on_the_first_legs_share(
     status, wall = await _timed_run(None)
 
     assert status == "timed_out"
-    assert turn_timeouts == [1.5, 0.5]
+    _assert_shares(turn_timeouts, [1.5, 0.5])
     assert wall <= 2 + _TOLERANCE_SECONDS, wall
     expected = {"seconds": 2, "origin": "profile", "legs": [1.5, 0.5]}
     assert _deadlines(records) == [expected, expected]
@@ -172,6 +195,60 @@ async def test_without_a_continuation_the_one_leg_has_the_whole_deadline(monkeyp
     status, wall = await _timed_run(None)
 
     assert status == "timed_out"
-    assert turn_timeouts == [2]
+    _assert_shares(turn_timeouts, [2])
     assert wall <= 2 + _TOLERANCE_SECONDS, wall
     assert _deadlines(records) == [{"seconds": 2, "origin": "profile"}]
+
+
+def _two_second_run_with_a_continuation() -> AgentProfile:
+    return AgentProfile(
+        name="builder", model="claude_code/sonnet", timeout=2, resume_on_timeout=True
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_first_legs_setup_is_spent_from_its_share(monkeypatch, tmp_path):
+    turn_timeouts, _records = _wire_slow_turns(
+        monkeypatch, tmp_path, _two_second_run_with_a_continuation()
+    )
+    # Called while the first leg is set up, before its turn starts.
+    _slow_once(monkeypatch, "build_deadline_preamble", 0.4)
+
+    status, wall = await _timed_run(None)
+
+    assert status == "timed_out"
+    assert len(turn_timeouts) == 2, turn_timeouts
+    assert turn_timeouts[0] <= 1.0 - 0.4, turn_timeouts
+    assert wall <= 2 + _TOLERANCE_SECONDS, wall
+
+
+@pytest.mark.asyncio
+async def test_the_handoff_to_the_continuation_is_spent_from_its_window(monkeypatch, tmp_path):
+    turn_timeouts, _records = _wire_slow_turns(
+        monkeypatch, tmp_path, _two_second_run_with_a_continuation()
+    )
+    # Called after the first leg times out and before the continuation starts.
+    _slow_once(monkeypatch, "save_last_branch_pointer", 0.6)
+
+    status, wall = await _timed_run(None)
+
+    assert status == "timed_out"
+    assert len(turn_timeouts) == 2, turn_timeouts
+    assert turn_timeouts[1] <= 1.0 - 0.6, turn_timeouts
+    assert wall <= 2 + _TOLERANCE_SECONDS, wall
+
+
+@pytest.mark.asyncio
+async def test_a_continuation_whose_window_is_spent_ends_without_a_turn(monkeypatch, tmp_path):
+    """A spent window never reaches the provider, which reads a timeout of zero as none."""
+    turn_timeouts, records = _wire_slow_turns(
+        monkeypatch, tmp_path, _two_second_run_with_a_continuation()
+    )
+    _slow_once(monkeypatch, "save_last_branch_pointer", 1.2)
+
+    status, _wall = await _timed_run(None)
+
+    assert status == "timed_out"
+    _assert_shares(turn_timeouts, [1.0])
+    expected = {"seconds": 2, "origin": "profile", "legs": [1.0, 1.0]}
+    assert _deadlines(records) == [expected, expected]

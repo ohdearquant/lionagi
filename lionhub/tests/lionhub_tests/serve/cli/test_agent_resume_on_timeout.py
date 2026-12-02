@@ -255,7 +255,8 @@ async def test_auto_resume_fires_once_on_timeout(monkeypatch, tmp_path, caplog):
     assert len({run.state_root for run in call_count["runs"]}) == 2
     assert insts[1].endswith("continue and conclude the task")
     # The two legs share the one 30-second deadline; under two minutes it is halved.
-    assert timeouts == [15.0, 15.0]
+    assert timeouts == [pytest.approx(15.0, abs=1.0), pytest.approx(15.0, abs=1.0)]
+    assert all(t <= 15.0 for t in timeouts), timeouts
     warn_text = " ".join(rec.message for rec in caplog.records)
     assert "auto-resume" in warn_text
     assert "sess-timeout" in warn_text

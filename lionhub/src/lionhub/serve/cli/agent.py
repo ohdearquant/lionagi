@@ -2138,6 +2138,7 @@ async def _run_agent(
     _worker_spawn_continuation: object | None = None,
     _job_result_run: RunDir | None = None,
     _deadline_record: dict[str, Any] | None = None,
+    _run_ends_at: float | None = None,
 ) -> tuple[str, str, str, str, str | None]:
     """Execute one agent turn; returns (result, provider, branch_id, terminal_status, session_id).
 
@@ -2145,9 +2146,12 @@ async def _run_agent(
     run directory of its own while the job reads the first run's run.json, so the first run hands
     it *_parent_marker*, which records a signal persistence skip window on that run.json too, and
     *_lost_write_out*, where the leg leaves a terminal write its store refused. *_job_result_run*
-    names the original MCP run directory where the last leg publishes its final reply.
+    names the original MCP run directory where the last leg publishes its final reply, and
+    *_run_ends_at* the ``time.monotonic()`` instant the run's deadline ends.
     """
     async with AsyncExitStack() as _worker_spawn_bindings:
+        # The run's deadline is counted from here, so the setup below is spent from it.
+        _entered_at = time.monotonic()
         _worker_spawn_bindings.enter_context(_bind_cli_worker_recorder(None))
         if _auto_resumed and _worker_spawn_continuation is None:
             raise _WorkerSpawnAdmissionError("automatic continuation requires an execution handoff")
@@ -3156,10 +3160,11 @@ async def _run_agent(
         # The one deadline the caller or the profile set bounds the whole run. With an
         # automatic continuation armed, this leg ends early enough to leave the
         # continuation its share of that deadline. A continuation arrives with the
-        # first leg's record and its own share as *timeout*.
+        # first leg's record, its own share as *timeout* and the instant the run ends.
         _resume_window: float | None = None
         if timeout is not None and _deadline_record is None:
             _deadline_record = {"seconds": timeout, "origin": timeout_origin}
+            _run_ends_at = _entered_at + timeout
             if resume_on_timeout and not _auto_resumed:
                 timeout, _resume_window = split_run_deadline(timeout)
                 _deadline_record["legs"] = [timeout, _resume_window]
@@ -3580,7 +3585,32 @@ async def _run_agent(
         except RuntimeError:
             _heartbeat_task = None
 
-        _leg_deadline = (time.monotonic() + timeout) if timeout is not None else None
+        # A leg ends its share after it began, and never after the instant its part of the
+        # run's one clock ends: the first leg where the continuation's window begins, the
+        # continuation where the run ends. The time a leg spends before its turn starts,
+        # setup and the handoff between legs included, is spent from its share rather than
+        # added to the run, and a first leg that stopped early leaves the continuation no
+        # more than its window.
+        if timeout is None:
+            _leg_deadline = None
+        elif _run_ends_at is None:
+            _leg_deadline = _entered_at + timeout
+        else:
+            _leg_deadline = min(_entered_at + timeout, _run_ends_at - (_resume_window or 0.0))
+
+        def _leg_time_left() -> float | None:
+            """Seconds left of this leg's share, read as a turn starts.
+
+            A share already spent raises TimeoutError here: lionagi's run loop treats
+            a timeout of zero or below as no timeout at all, so it must never reach it.
+            """
+            if _leg_deadline is None:
+                return None
+            left = _leg_deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("the run's deadline passed before this leg's turn started")
+            return left
+
         _api_turn = None
         _api_fold = None
         if api_launch is not None:
@@ -3647,8 +3677,9 @@ async def _run_agent(
                 )
                 if _write_run_manifest is not None:
                     _write_run_manifest(run_manifest)
+                _first_turn_timeout = _leg_time_left()
                 try:
-                    res = await _api_turn(prompt, timeout)
+                    res = await _api_turn(prompt, _first_turn_timeout)
                 except Exception as refused:
                     # The router refused the run's first request before anything was sent, so
                     # the same model is asked on the subscription route, at most once. Every
@@ -3891,7 +3922,7 @@ async def _run_agent(
                     stream_persist=True,
                     persist_dir=str(run.stream_dir),
                     snapshot_dir=str(run.branches_dir),
-                    timeout=timeout,
+                    timeout=_leg_time_left(),
                     **_idle,
                     **({"images": images} if images else {}),
                     **({"repo": cwd} if cwd else {}),
@@ -4275,6 +4306,7 @@ async def _run_agent(
                     _lost_write_out=_resumed_lost,
                     _job_result_run=_job_result_run,
                     _deadline_record=_deadline_record,
+                    _run_ends_at=_run_ends_at,
                 )
             finally:
                 # The marker's own write runs on a daemon thread that can fail or not finish, and this
