@@ -17,7 +17,9 @@ deleting presets there, and the preset detail with its five newest sessions in E
 runs from `li engine run`. The backend keeps the engine catalog routes, the engine definition
 store and the `sessions.engine_preset_id` column with its index, so a store at schema version 10
 or later is unchanged and nothing migrates, and E3 still describes how a Studio engine launch
-records that column. Removing them is a separate decision. D1 to D6 are unchanged. What would
+records that column. Removing them is a separate decision. D3 is amended in one place: its list of
+Library kinds no longer includes engine, and `/engines` redirects to `/library` with no kind. D1,
+D2 and D4 to D6 are unchanged. What would
 falsify this amendment: a Studio view that lists blueprints or presets, or a Library tab for the
 engine kind.
 
