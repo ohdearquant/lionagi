@@ -48,8 +48,9 @@ _ACTOR_CONFIG = os.path.join(".khive", "config.toml")
 # Environment names that choose which namespace, config file or database a khive server
 # uses. A server entry's own values for them are dropped, so they cannot move the child to a
 # store or namespace its actor's config does not name. ``KHIVE_SOCKET`` and ``KHIVE_PID`` hand
-# the server to a khive process already running, which serves its own store; ``HOME`` holds the default
-# database and the last config file the server looks for.
+# the server to a khive process already running, which serves its own store; ``HOME`` holds
+# the default database and the last config file the server looks for. Only the entry's own env
+# changes: a value the server inherits from the process that starts it still reaches it.
 STORE_SELECTING_ENV = (
     "KHIVE_NAMESPACE",
     "KHIVE_CONFIG",
@@ -211,16 +212,18 @@ def attribute_khive_servers(
     Returns None for None. Otherwise returns a new mapping in which every server
     whose ``command`` basename is ``kkernel`` gets new ``args`` and ``env``. Any
     actor or namespace option is removed from the args, the names in
-    ``STORE_SELECTING_ENV`` are removed from the env, and ``KHIVE_ACTOR``
-    carries ``actor``. Omit ``--actor <actor>`` only when both the process and
-    the provider's ``cwd`` name the minted actor. The provider's directory
-    defaults to the process directory. Other entries are passed through.
+    ``STORE_SELECTING_ENV`` are removed from the entry's own env (the environment
+    the server inherits is not changed), and ``KHIVE_ACTOR`` carries ``actor``.
+    Omit ``--actor <actor>`` only when both the process and the provider's
+    ``cwd`` name the minted actor. The provider's directory defaults to the
+    process directory. Other entries are passed through.
 
     Raises:
-        ConfigurationError: a khive server's args pass ``--config`` or ``--db`` (or their
-            ``=`` forms), which would choose its store, and ``keep_store_args`` is false. The
-            store an agent profile names in ``khive_injection.mcp_config`` is the one server
-            attributed with ``keep_store_args=True``.
+        ConfigurationError: the args of a server whose command is ``kkernel`` pass
+            ``--config`` or ``--db`` (or their ``=`` forms), which would choose its store, and
+            ``keep_store_args`` is false. ``KhiveInjectionProvider`` passes
+            ``keep_store_args=True`` only for the server an agent profile names in
+            ``khive_injection.mcp_config``.
     """
     if servers is None:
         return None
