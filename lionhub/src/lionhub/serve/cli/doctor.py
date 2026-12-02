@@ -395,6 +395,64 @@ def _run_account_probe(name: str, *, json_output: bool) -> int:
     return 0 if result.cleared else 1
 
 
+def _describe_resolution(resolution: Any) -> str:
+    if resolution is None:
+        return "not resolved"
+    if resolution.reason is not None:
+        return f"rejected ({resolution.reason}); no notice is sent"
+    handler = resolution.handler
+    if handler is None:
+        return "nothing configured; no notice is sent"
+    if handler.argv is not None:
+        return f"runs {json.dumps(list(handler.argv))}"
+    return f"calls {handler.python_ref}"
+
+
+def _run_notify_settings(project_dir: str | None, *, json_output: bool) -> int:
+    """Print where notify.on_terminal comes from; 1 when a settings file cannot be read."""
+    from lionhub.state.lifecycle.notify_settings import explain_notify_settings
+
+    report = explain_notify_settings(project_dir)
+    if json_output:
+        print(json.dumps(asdict(report), indent=2, default=str))
+        return 1 if report.error else 0
+    exists = "exists" if report.global_file_exists else "absent"
+    print(f"global settings: {report.global_file} ({exists})")
+    if report.error is not None:
+        print(f"error: {report.error}")
+        return 1
+    if report.search_root is None:
+        print("project search root: none, so the search is unbounded")
+    else:
+        where = "inside it" if report.inside_search_root else "outside it, so no project settings"
+        print(f"project search root: {report.search_root}, run directory {where}")
+    project = report.project_file or "none found"
+    if report.project_file_resolved is not None:
+        project = f"{project} (a link to {report.project_file_resolved})"
+    print(f"project settings: {project}")
+    if report.on_terminal is None:
+        print("notify.on_terminal: not set")
+    else:
+        print(f"notify.on_terminal: {json.dumps(report.on_terminal, default=str)}")
+        for source in report.sources:
+            print(f"  {source.part}: {source.file}")
+    print(f"resolves to: {_describe_resolution(report.resolution)}")
+    durable = report.durable
+    if durable is not None:
+        project = (
+            f"declared, {_describe_resolution(durable.project_config)}"
+            if durable.project_declared
+            else "not declared"
+        )
+        print(
+            f"durable mode: global {_describe_resolution(durable.global_config)}; "
+            f"project subscription {project}"
+        )
+    for note in report.notes:
+        print(f"note: {note}")
+    return 0
+
+
 def add_doctor_subparser(subparsers: argparse._SubParsersAction) -> None:
     """Register `li doctor` with argparse."""
     p = subparsers.add_parser(
@@ -412,6 +470,21 @@ def add_doctor_subparser(subparsers: argparse._SubParsersAction) -> None:
         help="Emit JSON instead of plain text.",
     )
     p.add_argument(
+        "--notify-settings",
+        action="store_true",
+        help=(
+            "Name the settings files that supply the terminal callback (notify.on_terminal), "
+            "part by part, and how it resolves, without running it. Runs instead of the "
+            "ordinary environment checks."
+        ),
+    )
+    p.add_argument(
+        "--project-dir",
+        metavar="DIR",
+        default=None,
+        help="With --notify-settings: the run directory to read from (default: this one).",
+    )
+    p.add_argument(
         "--probe-anthropic-account",
         metavar="NAME",
         help=(
@@ -426,6 +499,10 @@ def add_doctor_subparser(subparsers: argparse._SubParsersAction) -> None:
     area="doctor", cli=CliDeclaration(seed="doctor", parser_factory=add_doctor_subparser)
 )
 def run_doctor(args: argparse.Namespace) -> int:
+    if getattr(args, "notify_settings", False):
+        return _run_notify_settings(
+            getattr(args, "project_dir", None), json_output=getattr(args, "json", False)
+        )
     account = getattr(args, "probe_anthropic_account", None)
     if account is not None:
         # The probe spends a billed request and may lift a block, so it is an

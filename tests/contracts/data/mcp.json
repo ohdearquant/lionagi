@@ -638,6 +638,17 @@
             "description": "Emit JSON instead of plain text.",
             "default": false,
             "x-flag": "--json"
+          },
+          "notify_settings": {
+            "type": "boolean",
+            "description": "Name the settings files that supply the terminal callback (notify.on_terminal), part by part, and how it resolves, without running it. Runs instead of the ordinary environment checks.",
+            "default": false,
+            "x-flag": "--notify-settings"
+          },
+          "project_dir": {
+            "type": "string",
+            "description": "With `notify_settings`: the run directory to read from (default: this one).",
+            "x-flag": "--project-dir"
           }
         },
         "additionalProperties": false,

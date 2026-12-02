@@ -52,9 +52,12 @@ __all__ = (
     "PayloadBuilder",
     "ResolvedNotifyHandler",
     "RunNotifyRecord",
+    "NotifySettingsExplanation",
+    "NotifySettingsSource",
     "build_handler",
     "check_correlation_id",
     "classify_notify_provenance",
+    "explain_notify_settings",
     "record_notify_outcome_to_run",
     "record_notify_rejection_to_run",
     "register_run_notify_outcome_scope",
@@ -288,6 +291,159 @@ def classify_notify_provenance(
         project_error=project_reason,
         run_declared=run_declared,
         run_config=run_config,
+    )
+
+
+@dataclass(frozen=True)
+class NotifySettingsSource:
+    """One part of the effective ``notify.on_terminal`` and the file that supplied it.
+
+    *part* is relative to ``notify.on_terminal``: ``on_terminal`` for a value with no
+    parts (a string), otherwise a dotted path such as ``adapter.kind``, with list
+    elements indexed (``adapter.argv[0]``) because the merge concatenates lists.
+    """
+
+    part: str
+    file: str
+
+
+@dataclass(frozen=True)
+class NotifySettingsExplanation:
+    """Where the effective ``notify.on_terminal`` comes from, read without running it."""
+
+    global_file: str
+    global_file_exists: bool
+    project_file: str | None
+    project_file_resolved: str | None
+    search_root: str | None
+    inside_search_root: bool | None
+    on_terminal: Any
+    sources: tuple[NotifySettingsSource, ...]
+    resolution: NotifyConfigResolution | None
+    durable: NotifyProvenance | None
+    notes: tuple[str, ...]
+    error: str | None = None
+
+
+_PER_RUN_NOTE = (
+    "a per-run --notify, or a notifier a program registers for one run, replaces this "
+    "value for that run"
+)
+_MCP_COMMAND_NOTE = (
+    "LIONAGI_MCP_NOTIFY_COMMAND is set and replaces the settings adapter for runs the MCP "
+    "server starts"
+)
+_UNBOUNDED_NOTE = (
+    "LIONAGI_PROJECT_SEARCH_ROOT is unset or empty, so the project-settings search is "
+    "unbounded: any parent directory's .lionagi/settings.yaml can supply this value"
+)
+
+
+def _flatten_sources(sources: Any, prefix: str = "") -> list[NotifySettingsSource]:
+    if isinstance(sources, dict):
+        found: list[NotifySettingsSource] = []
+        for key, item in sources.items():
+            found += _flatten_sources(item, f"{prefix}.{key}" if prefix else str(key))
+        return found
+    if isinstance(sources, list):
+        return [
+            NotifySettingsSource(part=f"{prefix or 'on_terminal'}[{index}]", file=file)
+            for index, file in enumerate(sources)
+        ]
+    return [NotifySettingsSource(part=prefix or "on_terminal", file=sources)]
+
+
+def explain_notify_settings(project_dir: str | Path | None = None) -> NotifySettingsExplanation:
+    """Name the files that supply the effective ``notify.on_terminal``, part by part.
+
+    Reads the settings layers through the search every run uses, and merges them with the
+    one merge :func:`lionagi._settings.load_settings` calls, which returns each part of the
+    value with the file it came from; nothing here works the files out a second time. The
+    result is resolved as :func:`resolve_notify_config` resolves it. Starts no process. A
+    layer that cannot be read, or a search root that cannot be applied, is reported in
+    ``error`` rather than raised.
+    """
+    import copy
+
+    from lionagi._settings import (
+        _merge_settings_layers,
+        _project_search_dirs,
+        _settings_layers,
+        project_search_root,
+        user_settings_path,
+    )
+
+    notes = [_PER_RUN_NOTE]
+    if os.environ.get("LIONAGI_MCP_NOTIFY_COMMAND"):
+        notes.append(_MCP_COMMAND_NOTE)
+    global_file = user_settings_path(check=False)
+    base = {
+        "global_file": str(global_file),
+        "global_file_exists": os.path.lexists(global_file),
+        "notes": tuple(notes),
+    }
+    try:
+        search_root = project_search_root()
+        layers = _settings_layers(project_dir, include_project=True)
+    except Exception as exc:  # noqa: BLE001
+        # Reported, not raised: the read names what it could not read.
+        return NotifySettingsExplanation(
+            **base,
+            project_file=None,
+            project_file_resolved=None,
+            search_root=None,
+            inside_search_root=None,
+            on_terminal=None,
+            sources=(),
+            resolution=None,
+            durable=None,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+    if search_root is None:
+        inside = None
+        base["notes"] = (*base["notes"], _UNBOUNDED_NOTE)
+    else:
+        # The walk examines nothing when the run's directory is outside the root.
+        inside = bool(_project_search_dirs(project_dir))
+
+    # The raw layers as read, for the durable classification: the merge below takes
+    # mappings from the layers and merges into them.
+    raw_layers = copy.deepcopy([layer for _path, layer in layers])
+    merged, sources = _merge_settings_layers(layers)
+    notify = merged.get("notify")
+    on_terminal = notify.get("on_terminal") if isinstance(notify, dict) else None
+    notify_sources = sources.get("notify")
+    terminal_sources = (
+        notify_sources.get("on_terminal")
+        if isinstance(notify_sources, dict) and on_terminal is not None
+        else None
+    )
+    project_file = layers[1][0] if len(layers) > 1 else None
+    resolved = None
+    if project_file is not None:
+        # Named only when the file, or its .lionagi directory, is a link. A link above the
+        # project's directory (macOS's /tmp, say) moves the whole path and is not the
+        # file's own, so the comparison resolves that part on both sides.
+        settings_dir = os.path.dirname(project_file)
+        unlinked = os.path.join(
+            os.path.realpath(os.path.dirname(settings_dir)),
+            os.path.basename(settings_dir),
+            os.path.basename(project_file),
+        )
+        if os.path.realpath(project_file) != unlinked:
+            resolved = os.path.realpath(project_file)
+    return NotifySettingsExplanation(
+        **base,
+        project_file=str(project_file) if project_file is not None else None,
+        project_file_resolved=resolved,
+        search_root=str(search_root) if search_root is not None else None,
+        inside_search_root=inside,
+        on_terminal=on_terminal,
+        sources=tuple(_flatten_sources(terminal_sources)) if terminal_sources is not None else (),
+        resolution=resolve_notify_config(settings=merged),
+        durable=classify_notify_provenance(
+            raw_layers[0], raw_layers[1] if len(raw_layers) > 1 else {}
+        ),
     )
 
 
