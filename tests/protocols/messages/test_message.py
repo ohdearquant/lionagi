@@ -6,6 +6,7 @@ from enum import Enum
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from lionagi.protocols.messages.base import (
     MESSAGE_FIELDS,
@@ -168,6 +169,31 @@ def test_roled_message_initialization_from_dict():
 
     assert message.content.text == "Hello"
     assert message.content.metadata["type"] == "greeting"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("template", "obsolete template"), ("unexpected", None)]
+)
+def test_message_restore_still_refuses_unknown_fields(key, value):
+    stored = _MockMessage(content="stored message").to_dict()
+    stored[key] = value
+
+    with pytest.raises(ValidationError) as refused:
+        _MockMessage.from_dict(stored)
+
+    (problem,) = refused.value.errors()
+    assert problem["loc"] == (key,)
+    assert problem["type"] == "extra_forbidden"
+
+
+def test_message_restore_preserves_declared_template_field():
+    class _MessageWithTemplate(_MockMessage):
+        template: str | None
+
+    original = _MessageWithTemplate(content="stored message", template=None)
+    restored = _MessageWithTemplate.from_dict(original.to_dict())
+    assert restored.template is None
+    assert "template" in restored.model_fields_set
 
 
 def test_roled_message_content_always_message_content():
