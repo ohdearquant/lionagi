@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from lionagi._errors import _find_cause
+from lionagi._errors import HookRefusedError, _find_cause
 from lionagi._paths import RUNS_ROOT, ensure_lionagi_dir
 from lionagi._provider_errors import (
     ProviderAuthError,
@@ -896,6 +896,10 @@ def resolve_run_reason(
             None,
         )
     if exception is not None:
+        # Its message is lionagi's own sentence, never the hook's output (see HookRefusedError).
+        refusal = _find_cause(exception, HookRefusedError)
+        if refusal is not None:
+            return RunReasons.FAILED_HOOK_REFUSED, str(refusal), None
         # iModel re-raises every stream failure as a ValueError, so a provider's typed
         # error (a CLI's quota refusal, say) reaches here as that error's cause.
         cause = _find_cause(exception, ProviderError)

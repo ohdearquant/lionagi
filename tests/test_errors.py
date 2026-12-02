@@ -14,6 +14,7 @@ from lionagi._errors import (
     ExecutionError,
     ExistsError,
     FailedRoundError,
+    HookRefusedError,
     InputTokenCapError,
     ItemExistsError,
     ItemNotFoundError,
@@ -41,6 +42,7 @@ _EXPECTED_ALL = (
     "ProviderStreamError",
     "ConfigurationError",
     "RequireHooksRefusedError",
+    "HookRefusedError",
     "CredentialMissingError",
     "ContainmentRefusedError",
     "TimeoutError",
@@ -51,6 +53,31 @@ _EXPECTED_ALL = (
     "ItemNotFoundError",
     "ItemExistsError",
 )
+
+
+class TestHookRefusedError:
+    def test_the_message_names_the_hook_and_carries_a_declared_reason(self):
+        error = HookRefusedError("UserPromptSubmit", "hygiene", "refused the prompt", "no keys")
+        assert str(error) == "UserPromptSubmit hook 'hygiene' refused the prompt: no keys"
+        assert isinstance(error, PermissionError)
+
+    def test_without_a_reason_the_message_ends_at_the_outcome(self):
+        error = HookRefusedError("UserPromptSubmit", "hygiene", "timed out")
+        assert str(error) == "UserPromptSubmit hook 'hygiene' timed out"
+
+    def test_it_survives_a_pickle_round_trip(self):
+        import pickle
+
+        error = HookRefusedError("UserPromptSubmit", "hygiene", "refused the prompt", "no keys")
+        copy = pickle.loads(pickle.dumps(error))
+        assert type(copy) is HookRefusedError
+        assert (copy.event, copy.hook, copy.outcome, copy.reason) == (
+            "UserPromptSubmit",
+            "hygiene",
+            "refused the prompt",
+            "no keys",
+        )
+        assert str(copy) == str(error)
 
 
 class TestLionError:

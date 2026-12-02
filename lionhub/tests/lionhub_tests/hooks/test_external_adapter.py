@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from lionagi._errors import HookRefusedError
 from lionagi.protocols.action.tool_hooks import ToolPostDecision, ToolPreDecision
 from lionhub.hooks.external import (
     ExternalHookConfigError,
@@ -621,6 +622,50 @@ async def test_user_prompt_submit_deny_raises_permission_error(monkeypatch):
     hook = external_hook_adapter(event="UserPromptSubmit", command=["hygiene"])
     with pytest.raises(PermissionError, match="hygiene check failed"):
         await hook(session_id="s-1", branch_id="b-1", prompt="do a thing")
+
+
+async def test_user_prompt_submit_refusal_carries_only_the_first_line_of_its_reason_redacted(
+    monkeypatch,
+):
+    """A refusal names the hook by its program name and carries the reason the hook
+    declared, redacted and cut to one line, so a run's status can show it."""
+    stderr = (
+        b"blocked: GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123 in /Users/someone/notes.txt\n"
+        b"second line of the hook's output"
+    )
+    monkeypatch.setattr(
+        asyncio, "create_subprocess_exec", AsyncMock(return_value=_mock_proc(2, stderr=stderr))
+    )
+    hook = external_hook_adapter(event="UserPromptSubmit", command=["/opt/hooks/hygiene"])
+    with pytest.raises(HookRefusedError) as raised:
+        await hook(session_id="s-1", branch_id="b-1", prompt="do a thing")
+
+    message = str(raised.value)
+    assert message.startswith("UserPromptSubmit hook 'hygiene' refused the prompt: blocked:")
+    assert "ghp_" not in message
+    assert "/Users/someone" not in message
+    assert "notes.txt" in message
+    assert "second line" not in message
+    assert "/opt/hooks" not in message
+
+
+async def test_user_prompt_submit_crash_output_stays_out_of_the_refusal(monkeypatch, caplog):
+    """A hook that fails instead of deciding is refused by what became of it alone; what it
+    printed goes to the log, redacted."""
+    stderr = b"Traceback: api_key=sk-live-0123456789abcdef"
+    monkeypatch.setattr(
+        asyncio, "create_subprocess_exec", AsyncMock(return_value=_mock_proc(17, stderr=stderr))
+    )
+    hook = external_hook_adapter(event="UserPromptSubmit", command=["hygiene"])
+    with caplog.at_level(logging.WARNING, logger="lionagi.hooks.external"):
+        with pytest.raises(HookRefusedError) as raised:
+            await hook(session_id="s-1", branch_id="b-1", prompt="do a thing")
+
+    assert str(raised.value) == "UserPromptSubmit hook 'hygiene' failed to run"
+    assert raised.value.reason == ""
+    logged = " ".join(record.getMessage() for record in caplog.records)
+    assert "Traceback" in logged
+    assert "sk-live" not in logged
 
 
 async def test_user_prompt_submit_allow_does_not_raise(monkeypatch):
