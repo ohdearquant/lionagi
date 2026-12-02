@@ -233,8 +233,9 @@ describe("messages — leaf-key parity across all 16 locales", () => {
   // Saved-workflow launch adds five labels.
   // The Studio workflow agent node kind adds one label.
   // Recorded workflow profiles add four labels.
-  it("en.json has 1159 leaves", () => {
-    expect(EN_LEAVES.size).toBe(1159);
+  // Removing the Library's Engine tab drops its 27 labels.
+  it("en.json has 1132 leaves", () => {
+    expect(EN_LEAVES.size).toBe(1132);
   });
 
   it.each(LOCALES.map((l) => l.code))(

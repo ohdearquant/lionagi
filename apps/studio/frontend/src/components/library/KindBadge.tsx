@@ -5,11 +5,10 @@ import {
   IconPlaybook,
   IconSkill,
   IconPlugin,
-  IconEngine,
   IconPort,
 } from "@/components/ui/icons";
 
-export type LibraryKind = "agent" | "workflow" | "playbook" | "skill" | "plugin" | "engine" | "mcp";
+export type LibraryKind = "agent" | "workflow" | "playbook" | "skill" | "plugin" | "mcp";
 
 const KIND_COLORS: Record<LibraryKind, string> = {
   agent: "var(--status-running)",
@@ -17,7 +16,6 @@ const KIND_COLORS: Record<LibraryKind, string> = {
   playbook: "var(--accent)",
   skill: "var(--status-success)",
   plugin: "#9B8AF5",
-  engine: "var(--content-muted)",
   mcp: "#E8A03C",
 };
 
@@ -27,7 +25,6 @@ const KIND_ICONS: Record<LibraryKind, React.ComponentType<{ className?: string }
   playbook: IconPlaybook,
   skill: IconSkill,
   plugin: IconPlugin,
-  engine: IconEngine,
   mcp: IconPort,
 };
 

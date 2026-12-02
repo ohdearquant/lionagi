@@ -107,7 +107,7 @@ launching an execution are separate actions.
 | Agent | A named worker profile with instructions, model and tool-related configuration. | Library agent browsing and profile controls. |
 | Playbook | A reusable YAML specification for a task or flow, including parameters and prompts. | Library shows bundled templates and installed playbooks; template detail exposes metadata, inputs, and prompt. |
 | Workflow | A stored graph design with nodes and edges. | Library shows saved graphs and lets you check their inputs and run them. |
-| Engine | A domain-specific execution pipeline and its configuration. | Browse blueprints and launch saved presets in the Library. System links to engine-run history. |
+| Engine | A domain-specific execution pipeline and its configuration. | A workflow engine node names a saved preset; the Library has no engine tab. System links to engine-run history. |
 | Skill | A named set of instructions and supporting resources for a capability. | Library inspects installed skills and their usage. |
 | Plugin | A package of related components, such as skills and agents. | Library inspects installed plugins and their contents. |
 
