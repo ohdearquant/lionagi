@@ -606,3 +606,116 @@ async def test_an_undegraded_run_gains_no_degradation_fields(monkeypatch, capsys
     assert completed and completed[0]["error"] is None
     assert not any("degraded" in w for w in warnings)
     assert rc == 0
+
+
+async def test_a_degraded_run_with_no_result_is_recorded_failed(monkeypatch, capsys):
+    """A budget that cancels every agent before it starts leaves a degraded,
+    empty result: none of the asked-for work was done, so the run fails and
+    exits non-zero instead of reading as a completed run.
+    """
+    import json as _json
+
+    result = _DegradedResult("", degraded=True, degrade_reason="budget", skipped=[])
+    rc, mock_db, warnings, out = await _run_engine_returning(monkeypatch, capsys, result)
+
+    payload = _json.loads(out)
+    assert payload["result"] == ""
+    assert payload["degraded"] is True
+    assert [c["status"] for c in mock_db.update_calls] == ["failed"]
+    error = mock_db.update_calls[0]["error"]
+    assert "degraded: budget" in error
+    assert "no result" in error
+    outcome = mock_db.outcome_calls[0]["outcome"]
+    assert outcome["status"] == "failed"
+    assert outcome["reason_code"] == "degraded_empty"
+    assert outcome["degraded"] is True
+    assert rc == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "degraded"),
+    [("partial verdict", True), ("", False), ("  \n", False)],
+    ids=["degraded-with-text", "empty-undegraded", "blank-undegraded"],
+)
+async def test_only_a_degraded_empty_result_fails_the_run(monkeypatch, capsys, text, degraded):
+    """The must-not-fire side: a degraded run that still produced text, and an
+    undegraded run whose text is empty, both stay completed with exit zero.
+    """
+    result = _DegradedResult(
+        text, degraded=degraded, degrade_reason="budget" if degraded else "", skipped=[]
+    )
+    rc, mock_db, _warnings, _out = await _run_engine_returning(monkeypatch, capsys, result)
+
+    assert [c["status"] for c in mock_db.update_calls] == ["completed"]
+    assert mock_db.update_calls[0]["error"] is None
+    assert mock_db.outcome_calls[0]["outcome"]["reason_code"] is None
+    assert rc == 0
+
+
+class _StatusDB:
+    """Records the session-row status write the engine CLI mirrors."""
+
+    def __init__(self):
+        self.status_calls: list[dict[str, Any]] = []
+
+    async def update_engine_run(self, run_id, **kwargs):
+        pass
+
+    async def update_status(self, entity_type, entity_id, *, new_status, reason_code, **kwargs):
+        self.status_calls.append(
+            {"entity": entity_type, "status": new_status, "reason_code": reason_code}
+        )
+
+    async def close(self):
+        pass
+
+
+@pytest.mark.parametrize(
+    ("status", "session_reason", "expected"),
+    [
+        ("failed", "run.failed.degraded_empty", "run.failed.degraded_empty"),
+        ("failed", None, "run.failed.exception"),
+        ("completed", None, "run.completed.ok"),
+    ],
+)
+async def test_the_session_row_carries_the_named_reason(status, session_reason, expected):
+    import lionhub.serve.cli.engine as engine_mod
+    from lionhub.state.reasons import VALID_REASON_CODES
+
+    db = _StatusDB()
+    await engine_mod._maybe_update_db(
+        db, "run-1", status, signal_session_id="sess-1", session_reason=session_reason
+    )
+    assert db.status_calls == [{"entity": "session", "status": status, "reason_code": expected}]
+    assert expected in VALID_REASON_CODES
+
+
+async def test_a_cancelled_finish_drops_the_failure_reason():
+    """Cancellation while owned workers drain turns the row cancelled, so the
+    reason named for a failed run must not ride along with it.
+    """
+    import asyncio
+
+    import lionhub.serve.cli.engine as engine_mod
+
+    class _CancellingOwner:
+        calls = 0
+
+        async def aclose(self):
+            type(self).calls += 1
+            if type(self).calls == 1:
+                raise asyncio.CancelledError()
+
+    db = _StatusDB()
+    with pytest.raises(asyncio.CancelledError):
+        await engine_mod._finish_engine_run(
+            db,
+            "run-1",
+            "failed",
+            signal_session_id="sess-1",
+            session_reason="run.failed.degraded_empty",
+            _worker_spawn_owner=_CancellingOwner(),
+        )
+    assert db.status_calls == [
+        {"entity": "session", "status": "cancelled", "reason_code": "run.cancelled.system"}
+    ]

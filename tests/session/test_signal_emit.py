@@ -154,6 +154,48 @@ async def test_operate_run_failed_on_exception(monkeypatch):
     assert len(s.observer.by_type(RunEnd)) == 0  # never completed
 
 
+async def test_operate_cancelled_while_it_starts_closes_the_operation_it_never_ran(monkeypatch):
+    # Cancelled while RunStart is delivered, the operation never runs; the coroutine
+    # prepared for it is closed instead of being left to be reported as never awaited.
+    import asyncio
+    import inspect
+
+    import pytest
+
+    s = Session()
+    entered = asyncio.Event()
+    ran = []
+    prepared = []
+
+    async def slow_start(sig, _):
+        entered.set()
+        await asyncio.Event().wait()
+
+    s.observe(RunStart, slow_start)
+
+    async def body(branch, **kw):
+        ran.append(True)
+
+    def fake_operate(branch, **kw):
+        prepared.append(body(branch, **kw))
+        return prepared[-1]
+
+    monkeypatch.setattr(op_mod, "operate", fake_operate)
+    monkeypatch.setattr(op_mod, "prepare_operate_kw", lambda branch, **kw: {})
+
+    task = asyncio.ensure_future(s.default_branch.operate(instruction="x"))
+    await entered.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    [coro] = prepared
+    try:
+        assert ran == []
+        assert inspect.getcoroutinestate(coro) == inspect.CORO_CLOSED
+    finally:
+        coro.close()
+
+
 async def test_standalone_branch_operate_no_emit(monkeypatch):
     # A branch with no session/observer must not raise and must not emit.
     from lionagi.session.branch import Branch

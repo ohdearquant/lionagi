@@ -84,6 +84,8 @@ class RunReasons:
     # unlike COMPLETED_FINALIZE_ERROR, a raised write failure is a real failure
     # (status -> failed); distinct from FAILED_MISSING_ARTIFACT's post-hoc gap
     FAILED_ARTIFACT_WRITE = "run.failed.artifact_write"
+    # a degraded engine run (budget or deadline) ended with no result text at all
+    FAILED_DEGRADED_EMPTY = "run.failed.degraded_empty"
     TIMED_OUT_DEADLINE = "run.timed_out.deadline"
     ABORTED_USER = "run.aborted.user"
     CANCELLED_SIGINT = "run.cancelled.sigint"
