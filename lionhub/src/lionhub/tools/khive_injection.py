@@ -10,12 +10,14 @@ import json
 import logging
 import os
 import re
+import shutil
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lionagi.ln import short_id
-from lionhub.agent.khive_actor import attribute_khive_servers
+from lionhub.agent.khive_actor import attribute_khive_servers, is_khive_server
 
 if TYPE_CHECKING:
     from lionagi.protocols.messages.instruction import Instruction
@@ -92,6 +94,51 @@ class KhiveInjectionPolicy:
             )
         if self.cadence not in _VALID_CADENCE:
             raise ValueError(f"cadence must be one of {_VALID_CADENCE}, got {self.cadence!r}")
+
+
+def _named_store_server(path: Any, *, profile: str) -> dict[str, Any]:
+    """The khive server that an agent profile's ``khive_injection.mcp_config`` names.
+
+    ``path`` is an absolute path, with a leading ``~`` expanded, to an MCP config file in the
+    ``{"mcpServers": {...}}`` form. The file must name exactly one khive server, a server whose
+    command is ``kkernel``, and that command must be found on this machine (an absolute path
+    to an executable file, or a name on this process's ``PATH``). Any other value raises
+    ValueError naming the profile, so an agent whose profile names a store it cannot reach
+    does not start, and its recall never falls back to the default store.
+    """
+    from lionhub.orchestration.mcp_config import McpConfigError, resolve_spawn_mcp_servers
+
+    setting = f"agent profile {profile!r}: khive_injection.mcp_config"
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError(f"{setting} must be the path of an MCP config file, got {path!r}")
+    file = Path(path).expanduser()
+    if not file.is_absolute():
+        raise ValueError(f"{setting} {path!r} is not an absolute path")
+    if not file.is_file():
+        raise ValueError(f"{setting} {path!r} is not a readable file")
+    try:
+        servers = resolve_spawn_mcp_servers(file, launch_dir=file.parent).servers or {}
+    except McpConfigError as exc:
+        raise ValueError(f"{setting}: {exc}") from None
+    khive = sorted(name for name, spec in servers.items() if is_khive_server(spec))
+    if len(khive) != 1:
+        found = (
+            "no khive server"
+            if not khive
+            else f"{len(khive)} khive servers ({', '.join(map(repr, khive))})"
+        )
+        raise ValueError(
+            f"{setting} {path!r} names {found}; it must name exactly one, "
+            "a server whose command is kkernel"
+        )
+    server = dict(servers[khive[0]])
+    command = server["command"]
+    if shutil.which(command) is None:
+        raise ValueError(
+            f"{setting} {path!r}: the command {command!r} of server {khive[0]!r} "
+            "is not found on this machine"
+        )
+    return server
 
 
 async def _call_khive(ops: str, mcp_config: dict) -> Any:

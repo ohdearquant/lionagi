@@ -1098,7 +1098,15 @@ def _register_providers(
         KhiveInjectionProvider,
         RecallPolicy,
         WritebackPolicy,
+        _named_store_server,
     )
+
+    # A store the setting names is checked here, outside the fail-open below: an agent whose
+    # profile names a store it cannot reach does not start, rather than recall from another.
+    store = None
+    if isinstance(configured, dict) and "mcp_config" in configured:
+        configured = dict(configured)
+        store = _named_store_server(configured.pop("mcp_config"), profile=spec.profile.role.name)
 
     # Provider construction can fail on a bad policy (e.g. an unsupported
     # snapshot_id) — that must degrade to "no injection this turn", matching
@@ -1133,7 +1141,7 @@ def _register_providers(
             raise TypeError(
                 "khive_injection must be None, a bool, a mapping, or a KhiveInjectionPolicy"
             )
-        provider = KhiveInjectionProvider(policy, actor=actor, cwd=cwd)
+        provider = KhiveInjectionProvider(policy, store, actor=actor, cwd=cwd)
     except Exception as exc:
         import logging
 
