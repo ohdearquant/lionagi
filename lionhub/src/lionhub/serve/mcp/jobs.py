@@ -663,19 +663,13 @@ def _read_run_manifest(run_id: str) -> dict[str, Any] | None:
 def _pid_alive(pid: int | None) -> bool:
     if not pid or pid <= 1:
         return False
-    # Reap first: an unreaped exited child is a zombie and `kill -0` would still
-    # report it alive. waitpid: (pid, _) just exited, (0, 0) still running,
-    # ChildProcessError if not our child (e.g. after an MCP-server restart).
-    try:
-        reaped, _ = os.waitpid(pid, os.WNOHANG)
-        if reaped == pid:
-            return False
-        if reaped == 0:
-            return True
-    except ChildProcessError:
-        pass
-    except OSError:
-        pass
+    # An exited child of this process is a zombie, and `kill -0` would still
+    # report it alive, so it reads as gone here. It is read, never reaped: the
+    # exit status belongs to whoever waits on that child (a job's own waiter, or
+    # other code in this process whose child now holds a recorded pid number),
+    # and reaping it here would leave that waiter with no status to read.
+    if _is_exited_own_child(pid):
+        return False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -683,6 +677,23 @@ def _pid_alive(pid: int | None) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def _is_exited_own_child(pid: int) -> bool:
+    """Whether *pid* is a child of this process that has exited and is not yet reaped.
+
+    Read from the process table, which leaves the exit status for the child's
+    waiter. A read that fails answers False, and the signal probe decides.
+    """
+    import psutil
+
+    try:
+        proc = psutil.Process(pid)
+        return proc.ppid() == os.getpid() and proc.status() == psutil.STATUS_ZOMBIE
+    except psutil.ZombieProcess as exc:
+        return exc.ppid == os.getpid()
+    except (psutil.Error, OSError):
+        return False
 
 
 def _askable_pid(value: object) -> int | None:
