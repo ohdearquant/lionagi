@@ -107,13 +107,19 @@ __all__ = (
 
 
 def _add_codex_account_integration_kwargs(
-    extra: dict, account_connectors: tuple[str, ...], contain: bool
+    extra: dict,
+    account_connectors: tuple[str, ...],
+    contain: bool,
+    containment_profile: str | None = None,
 ) -> None:
     # Connector grants remain explicit; containment is resolved at the launch layer.
     if account_connectors:
         extra["account_connectors"] = list(account_connectors)
     if contain:
         extra["contain_account_integrations"] = True
+        # The agent profile containment was read from, which a containment refusal names.
+        if containment_profile is not None:
+            extra["containment_profile"] = containment_profile
 
 
 def resolve_account_integrations(profile: Any | None) -> tuple[tuple[str, ...], bool]:
@@ -423,6 +429,7 @@ def build_imodel_from_spec(
     fast: bool = False,
     account_connectors: tuple[str, ...] = (),
     contain_account_integrations: bool = False,
+    containment_profile: str | None = None,
     workload: str = DEFAULT_WORKLOAD,
     ignore_user_config: bool = False,
     tool_settings: dict[str, Any] | None = None,
@@ -443,7 +450,8 @@ def build_imodel_from_spec(
     refused. ``env`` is the whole environment the CLI child gets (a subscription account's,
     ``resolve_leg_account``), and the codex config profile and default effort are read from
     the codex home it names; ``secret_fill_skip`` names variables the secret lookup must not
-    fill into that child.
+    fill into that child. ``containment_profile`` is the agent profile
+    ``contain_account_integrations`` was read from; a codex containment refusal names it.
     """
     ms, effort = _prepared_spec or _prepare_imodel_spec(spec, effort_override)
 
@@ -533,7 +541,10 @@ def build_imodel_from_spec(
             and EndpointRegistry.canonical_provider(endpoint.config.provider) == "codex"
         ):
             _add_codex_account_integration_kwargs(
-                endpoint.config.kwargs, account_connectors, contain_account_integrations
+                endpoint.config.kwargs,
+                account_connectors,
+                contain_account_integrations,
+                containment_profile,
             )
     if tool_settings:
         _add_claude_tool_kwargs(
@@ -579,6 +590,7 @@ def build_chat_model(
     mcp_exclusive: bool = False,
     account_connectors: tuple[str, ...] = (),
     contain_account_integrations: bool = False,
+    containment_profile: str | None = None,
     workload: str = DEFAULT_WORKLOAD,
     tool_settings: dict[str, Any] | None = None,
     env: Mapping[str, str] | None = None,
@@ -599,7 +611,9 @@ def build_chat_model(
     that the endpoint took it (``endpoint._runtime_state``), since an endpoint with no child
     process would leave it unread. ``secret_fill_skip`` is a set of variable names the
     configured secret lookup must not fill into that child; it travels on the request
-    the way ``env`` does, and the caller checks it the same way.
+    the way ``env`` does, and the caller checks it the same way. ``containment_profile`` is
+    the agent profile ``contain_account_integrations`` was read from; a codex containment
+    refusal names it.
     """
     from lionagi.service.connections.registry import EndpointRegistry
 
@@ -648,7 +662,7 @@ def build_chat_model(
         extra.update(PROVIDER_FAST_KWARGS.get(canonical, {}))
     if canonical == "codex":
         _add_codex_account_integration_kwargs(
-            extra, account_connectors, contain_account_integrations
+            extra, account_connectors, contain_account_integrations, containment_profile
         )
         if require_hooks:
             extra["require_hooks"] = True

@@ -171,3 +171,36 @@ def test_build_chat_model_hands_both_fields_to_codex(captor):
     kw = captor.captures[-1]
     assert kw["account_connectors"] == ["github"]
     assert kw["contain_account_integrations"] is True
+
+
+@pytest.mark.parametrize("contained", [True, False])
+def test_build_chat_model_names_the_containing_profile_only_when_contained(captor, contained):
+    model = build_chat_model(
+        "codex",
+        "gpt-5.5",
+        False,
+        False,
+        None,
+        contain_account_integrations=contained,
+        containment_profile="reviewer",
+    )
+    if contained:
+        assert captor.captures[-1]["containment_profile"] == "reviewer"
+    else:
+        # Nothing to hand codex: the model stays a spec string, which carries no settings.
+        assert model == "codex/gpt-5.5"
+        assert captor.captures == []
+
+
+def test_build_imodel_from_spec_names_the_containing_profile():
+    model = build_imodel_from_spec(
+        "codex/gpt-5.5", contain_account_integrations=True, containment_profile="reviewer"
+    )
+    assert model.endpoint.config.kwargs["containment_profile"] == "reviewer"
+
+
+def test_build_imodel_from_spec_names_no_profile_for_another_provider():
+    model = build_imodel_from_spec(
+        "claude_code/sonnet", contain_account_integrations=True, containment_profile="reviewer"
+    )
+    assert "containment_profile" not in model.endpoint.config.kwargs

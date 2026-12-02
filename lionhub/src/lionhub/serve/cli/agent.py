@@ -2254,6 +2254,8 @@ async def _run_agent(
             no_mcp_config = True
 
         account_connectors, contain_account_integrations = resolve_account_integrations(profile)
+        # The profile containment was read from, which a containment refusal names.
+        containment_profile = getattr(profile, "name", None)
         # A role's tool set is checked here, before any run is allocated; whether the agent's
         # model can take it is decided where the request is built.
         tool_settings = _profile_tool_settings(profile)
@@ -2564,6 +2566,7 @@ async def _run_agent(
                 mcp_exclusive=mcp_resolution.exclusive,
                 account_connectors=account_connectors,
                 contain_account_integrations=contain_account_integrations,
+                containment_profile=containment_profile,
                 workload=workload,
                 tool_settings=tool_settings,
                 env=leg_account.env if leg_account is not None else None,
@@ -2961,9 +2964,10 @@ async def _run_agent(
             # to the previous role, so both settings come from the current role.
             if canonical == "codex":
                 cfg.pop("contain_account_integrations", None)
+                cfg.pop("containment_profile", None)
                 if branch.chat_model.endpoint.is_cli:
                     _add_codex_account_integration_kwargs(
-                        cfg, account_connectors, contain_account_integrations
+                        cfg, account_connectors, contain_account_integrations, containment_profile
                     )
             # Like the connectors: the class belongs to this launch, not to the stored row.
             cfg.pop("workload", None)
@@ -3731,6 +3735,7 @@ async def _run_agent(
                         mcp_exclusive=True,
                         account_connectors=account_connectors,
                         contain_account_integrations=contain_account_integrations,
+                        containment_profile=containment_profile,
                         workload=workload,
                         # No user, project or local Claude Code settings are read, so their
                         # hooks, permission rules and plugins do not reach the switched leg, and

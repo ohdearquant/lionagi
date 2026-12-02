@@ -131,6 +131,23 @@ _CONTAINMENT_OPT_OUT = (
     " contain_account_integrations: false."
 )
 
+
+def _containment_opt_out(profile: str | None) -> str:
+    """The sentence a containment refusal ends with: how to run without containment.
+
+    ``profile`` is the agent profile the launch read its containment from
+    (``CodexCodeRequest.containment_profile``). Named, the sentence says what that profile set
+    and what to change in it; unnamed, it says how to launch through one.
+    """
+    if profile is None:
+        return _CONTAINMENT_OPT_OUT
+    return (
+        f" Agent profile {profile!r} contains this launch: it sets contain_account_integrations"
+        " to true, or leaves it unset and names no account_connectors. To run without"
+        " containment, set contain_account_integrations: false in that profile."
+    )
+
+
 _BOOL_ADAPTER = TypeAdapter(bool)
 
 
@@ -763,6 +780,7 @@ class _PlainRequest:
     workload: str
     profile_deny_read: tuple[str, ...] = ()
     scratch_dir: str | None = None
+    containment_profile: str | None = None
 
     def contains_account_integrations(self) -> bool:
         # A light request is contained whatever it set: its sandbox keeps the network out,
@@ -888,6 +906,7 @@ def _plain_request(
         workload=text("workload") or DEFAULT_WORKLOAD,
         profile_deny_read=tuple(texts("profile_deny_read")),
         scratch_dir=text("scratch_dir"),
+        containment_profile=text("containment_profile"),
     )
 
 
@@ -2194,6 +2213,15 @@ class CodexCodeRequest(BaseModel):
             "(the child sandbox off, or bypass_approvals) is refused."
         ),
     )
+    containment_profile: str | None = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "The agent profile this request's containment was read from. A containment "
+            "refusal names it and says what to change in it, in place of the advice to "
+            "launch through a profile. Changes nothing else."
+        ),
+    )
     workload: SubagentWorkload = Field(
         default=DEFAULT_WORKLOAD,
         exclude=True,
@@ -2297,7 +2325,7 @@ class CodexCodeRequest(BaseModel):
         if unresolved:
             raise ContainmentRefusedError(
                 "contain_account_integrations cannot use the working directory: it cannot be resolved."
-                + _CONTAINMENT_OPT_OUT
+                + self._containment_refusal_tail()
             ) from None
         unavailable = False
         try:
@@ -2307,12 +2335,12 @@ class CodexCodeRequest(BaseModel):
         if unavailable:
             raise ContainmentRefusedError(
                 "contain_account_integrations cannot use the working directory: it is unavailable."
-                + _CONTAINMENT_OPT_OUT
+                + self._containment_refusal_tail()
             ) from None
         if not os.access(self.repo, os.R_OK | os.X_OK):
             raise ContainmentRefusedError(
                 "contain_account_integrations cannot use the working directory: "
-                "this process cannot list and enter it." + _CONTAINMENT_OPT_OUT
+                "this process cannot list and enter it." + self._containment_refusal_tail()
             )
 
     @model_validator(mode="after")
@@ -2333,7 +2361,7 @@ class CodexCodeRequest(BaseModel):
         if value_refused:
             message = (
                 "contain_account_integrations cannot use the working directory: "
-                "it cannot be resolved." + _CONTAINMENT_OPT_OUT
+                "it cannot be resolved." + self._containment_refusal_tail()
             )
             raise CLIInputRefusedError(message) from ContainmentRefusedError(message)
         # Each path is read the way the snapshot reads it, `str.__str__(os.fspath(x))`, so
@@ -2668,6 +2696,10 @@ class CodexCodeRequest(BaseModel):
     def _contains_account_integrations(self) -> bool:
         return _plain_request(self).contains_account_integrations()
 
+    def _containment_refusal_tail(self) -> str:
+        """The sentence this request's containment refusals end with."""
+        return _containment_opt_out(_plain_request(self).containment_profile)
+
     def _argument_text_fields(self) -> list[tuple[str, str]]:
         """The fields ``as_cmd_args`` renders into an argument of their own, by name.
 
@@ -2697,7 +2729,8 @@ class CodexCodeRequest(BaseModel):
             raise ValueError(
                 f"contain_account_integrations cannot be combined with profile={plain.profile!r}: "
                 "codex before 0.135 applies a profile's features after --disable, so the "
-                "profile could turn apps or plugins back on." + _CONTAINMENT_OPT_OUT
+                "profile could turn apps or plugins back on."
+                + _containment_opt_out(plain.containment_profile)
             )
         for index, (key, _value) in enumerate(plain.overrides):
             # A key that holds '=' is refused by position where as_cmd_args renders the
@@ -2717,7 +2750,7 @@ class CodexCodeRequest(BaseModel):
                     "contain_account_integrations cannot be combined with the config "
                     f"override entry {index}: it selects or changes a profile, and codex "
                     "before 0.135 applies a profile's features after --disable."
-                    + _CONTAINMENT_OPT_OUT
+                    + _containment_opt_out(plain.containment_profile)
                 )
         if plain.profile is not None:
             # The profile lionagi writes is a file of its own, but codex before 0.135 reads `-p`
@@ -2728,7 +2761,8 @@ class CodexCodeRequest(BaseModel):
                 raise ValueError(
                     f"contain_account_integrations cannot be combined with profile={plain.profile!r} "
                     f"while {str(defined)!r} defines a profile of that name: codex before 0.135 "
-                    "applies its features after --disable." + _CONTAINMENT_OPT_OUT
+                    "applies its features after --disable."
+                    + _containment_opt_out(plain.containment_profile)
                 )
         else:
             sources = [("the codex config", configured_codex_profile(plain.env))]
@@ -2747,7 +2781,7 @@ class CodexCodeRequest(BaseModel):
                     f"contain_account_integrations cannot be combined with {named} in {where}: "
                     "with no -p, codex before 0.135 makes it the active profile and applies "
                     "its features after --disable (from 0.135 codex refuses the key itself)."
-                    + _CONTAINMENT_OPT_OUT
+                    + _containment_opt_out(plain.containment_profile)
                 )
 
     def _refuse_a_config_profile_for_light(self, plain: _PlainRequest, cwd: Path) -> None:
