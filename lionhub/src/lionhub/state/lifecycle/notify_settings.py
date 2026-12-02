@@ -377,16 +377,23 @@ def explain_notify_settings(project_dir: str | Path | None = None) -> NotifySett
         else None
     )
     project_file = layers[1][0] if len(layers) > 1 else None
-    resolved = os.path.realpath(project_file) if project_file is not None else None
+    resolved = None
+    if project_file is not None:
+        # Named only when the file, or its .lionagi directory, is a link. A link above the
+        # project's directory (macOS's /tmp, say) moves the whole path and is not the
+        # file's own, so the comparison resolves that part on both sides.
+        settings_dir = os.path.dirname(project_file)
+        unlinked = os.path.join(
+            os.path.realpath(os.path.dirname(settings_dir)),
+            os.path.basename(settings_dir),
+            os.path.basename(project_file),
+        )
+        if os.path.realpath(project_file) != unlinked:
+            resolved = os.path.realpath(project_file)
     return NotifySettingsExplanation(
         **base,
         project_file=str(project_file) if project_file is not None else None,
-        # Named only when it differs: the file, or its .lionagi directory, is a link.
-        project_file_resolved=(
-            resolved
-            if project_file is not None and resolved != os.path.abspath(project_file)
-            else None
-        ),
+        project_file_resolved=resolved,
         search_root=str(search_root) if search_root is not None else None,
         inside_search_root=inside,
         on_terminal=on_terminal,

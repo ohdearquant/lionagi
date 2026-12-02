@@ -466,3 +466,32 @@ def test_a_link_that_stays_inside_the_root_is_read(box, monkeypatch):
     report = explain_notify_settings(work)
     assert report.project_file == str(_settings_file(project))
     assert report.project_file_resolved == str(shared)
+
+
+def test_a_link_above_the_project_directory_is_not_reported_as_the_files_own(box):
+    """The read names where the file resolves only when the file or its .lionagi is a link."""
+    real = box / "real"
+    _write(_settings_file(real / "project"), _notifier(MARKER))
+    work = real / "project" / "work"
+    work.mkdir()
+    (box / "linked").symlink_to(real, target_is_directory=True)
+
+    report = explain_notify_settings(box / "linked" / "project" / "work")
+    assert report.project_file is not None
+    assert report.on_terminal["adapter"]["argv"] == [MARKER, "{run_id}"]
+    assert report.project_file_resolved is None
+
+
+def test_a_linked_settings_directory_is_reported_where_it_resolves(box):
+    """The control for the item above: a .lionagi that is itself a link is named."""
+    shared = box / "shared"
+    _write(shared / "settings.yaml", _notifier(MARKER))
+    project = box / "project"
+    project.mkdir()
+    os.symlink(shared, project / ".lionagi")
+    work = project / "work"
+    work.mkdir()
+
+    report = explain_notify_settings(work)
+    assert report.project_file == str(_settings_file(project))
+    assert report.project_file_resolved == str(shared / "settings.yaml")
