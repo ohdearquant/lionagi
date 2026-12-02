@@ -14,7 +14,7 @@ import json
 
 import pytest
 
-from lionagi._errors import RequireHooksRefusedError
+from lionagi._errors import HookRefusedError, RequireHooksRefusedError
 from lionagi._provider_errors import (
     ProviderAdapterError,
     ProviderAuthError,
@@ -418,6 +418,59 @@ class TestARequireHooksRefusalCarriesItsText:
         assert state["reason_detail"] == self.TEXT
         assert jobs._read_job(rid)["failure_cause"]["class"] == "RequireHooksRefusedError"
         assert [kw["reason_detail"] for kw in seen] == [self.TEXT]
+
+
+class TestAHookRefusalIsItsOwnOutcome:
+    """A prompt a hook refused ends the run with its own reason code, and the job record,
+    its status and the notice carry the refusal's sentence as the reason detail.
+    """
+
+    REFUSAL = HookRefusedError(
+        "UserPromptSubmit", "hygiene", "refused the prompt", "no keys in prompts"
+    )
+    TEXT = "UserPromptSubmit hook 'hygiene' refused the prompt: no keys in prompts"
+
+    def test_the_text_round_trips_as_detail(self, cause_file):
+        write_terminal_cause(self.REFUSAL)
+        assert read_terminal_cause(cause_file) == {
+            "class": "HookRefusedError",
+            "retryable": False,
+            "status_source": "absent",
+            "detail": self.TEXT,
+        }
+
+    def test_a_plain_permission_error_keeps_no_text(self, cause_file):
+        write_terminal_cause(PermissionError("raw hook output"))
+        assert read_terminal_cause(cause_file) == {
+            "class": UNKNOWN_CAUSE,
+            "retryable": False,
+            "status_source": "absent",
+        }
+
+    def test_the_record_status_and_notice_carry_the_code_and_the_text(self, monkeypatch, tmp_path):
+        rid = _job(monkeypatch, tmp_path)
+        monkeypatch.setenv(config.CAUSE_FILE_ENV_VAR, str(jobs.failure_cause_path(rid)))
+        monkeypatch.setenv(
+            "LIONAGI_NOTIFY_PAYLOAD", json.dumps({"reason_code": "run.failed.hook_refused"})
+        )
+        write_terminal_cause(self.REFUSAL)
+        seen: list[dict] = []
+
+        def deliver(run_id, job, status, **kw):
+            seen.append(kw)
+            return {"attempted": True, "ok": True, "exit_code": 0, "error": None, "command": "n"}
+
+        monkeypatch.setattr(_notify_hook, "deliver_terminal_notice", deliver)
+
+        assert _notify_hook.main(["--run-id", rid, "--status", "failed"]) == 0
+
+        state = jobs.status(rid)
+        assert state["status"] == "failed"
+        assert state["reason_detail"] == self.TEXT
+        assert jobs._read_job(rid)["reason_code"] == "run.failed.hook_refused"
+        assert [(kw["reason_code"], kw["reason_detail"]) for kw in seen] == [
+            ("run.failed.hook_refused", self.TEXT)
+        ]
 
 
 class TestTheProviderStatusDiscriminator:

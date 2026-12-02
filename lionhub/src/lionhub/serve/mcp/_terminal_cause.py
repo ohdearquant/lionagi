@@ -22,12 +22,14 @@ a file that gets read, quoted, and passed on by the observer verbs — would ope
 second one onto the same secret for no classification value: the class and the
 retry hint are the parts a caller branches on.
 
-Two classes are the exception. A ``ProviderEmptyTurnError`` has no provider message: its
+Three classes are the exception. A ``ProviderEmptyTurnError`` has no provider message: its
 text is this library's own sentence plus the end of the CLI's stderr, which passed the
 same credential redaction as every message the CLI subprocess layer logs or raises, and
 that stderr is the only evidence of why the turn was empty. A ``RequireHooksRefusedError``
 is a refusal lionagi writes before any provider is started, naming the profile and the
-hooks that would not run (ADR-0048 Amendment 2). Each one's text is carried as ``detail``,
+hooks that would not run (ADR-0048 Amendment 2). A ``HookRefusedError`` is lionagi's sentence
+naming the hook that refused a prompt, with only the reason that hook declared, redacted.
+Each one's text is carried as ``detail``,
 bounded to ``DETAIL_CHARS``, and the job record shows it as ``reason_detail``.
 """
 
@@ -39,7 +41,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from lionagi._errors import RequireHooksRefusedError, _find_cause
+from lionagi._errors import HookRefusedError, RequireHooksRefusedError, _find_cause
 from lionagi._provider_errors import (
     ProviderEmptyTurnError,
     ProviderError,
@@ -76,7 +78,13 @@ UNKNOWN_CAUSE = "unknown"
 DETAIL_CHARS = 2400
 
 # The classes whose text is carried; see the module docstring.
-_DETAIL_CLASSES = frozenset({ProviderEmptyTurnError.__name__, RequireHooksRefusedError.__name__})
+_DETAIL_CLASSES = frozenset(
+    {
+        ProviderEmptyTurnError.__name__,
+        RequireHooksRefusedError.__name__,
+        HookRefusedError.__name__,
+    }
+)
 
 # Bounds the read. The file this module writes is a few short fields and at most
 # DETAIL_CHARS of detail, six bytes a character at worst once JSON escapes it; a
@@ -99,7 +107,12 @@ def allowed_cause_classes() -> frozenset[str]:
             names |= walk(sub)
         return names
 
-    return frozenset(walk(ProviderError) | walk(RequireHooksRefusedError) | {UNKNOWN_CAUSE})
+    return frozenset(
+        walk(ProviderError)
+        | walk(RequireHooksRefusedError)
+        | walk(HookRefusedError)
+        | {UNKNOWN_CAUSE}
+    )
 
 
 def provider_status(exc: BaseException) -> tuple[str, int | None]:
@@ -135,7 +148,7 @@ def provider_status(exc: BaseException) -> tuple[str, int | None]:
 
 
 # The classes a cause is recorded under by name; anything else is UNKNOWN_CAUSE.
-_RECORDED = (ProviderError, RequireHooksRefusedError)
+_RECORDED = (ProviderError, RequireHooksRefusedError, HookRefusedError)
 
 
 def write_terminal_cause(exc: BaseException) -> None:
@@ -173,7 +186,7 @@ def write_terminal_cause(exc: BaseException) -> None:
             record["provider_status"] = code
         if isinstance(exc, ProviderQuotaExhaustedError) and exc.retry_after_seconds is not None:
             record["retry_after_seconds"] = exc.retry_after_seconds
-        if isinstance(exc, (ProviderEmptyTurnError, RequireHooksRefusedError)):
+        if isinstance(exc, (ProviderEmptyTurnError, RequireHooksRefusedError, HookRefusedError)):
             record["detail"] = str(exc)[:DETAIL_CHARS]
         Path(target).write_text(json.dumps(record))
     except Exception:  # noqa: BLE001, S110 — see docstring: this must not raise
