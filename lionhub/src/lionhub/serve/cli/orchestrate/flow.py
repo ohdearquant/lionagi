@@ -441,7 +441,8 @@ def _prior_artifact_dirs(
     The op's own recorded directory wins: a resume carries the entry over unchanged,
     so a chain of resumes still names the run that wrote the files. An entry from a
     checkpoint written before ops recorded their directory falls back to the run
-    being resumed.
+    being resumed; a resume whose run being resumed was itself a resume is refused
+    before this, by _refuse_an_unrecorded_resume_chain.
     """
     dirs: dict[str, Path] = {}
     for agent_id, entry in checkpoint_ops.items():
@@ -455,6 +456,67 @@ def _prior_artifact_dirs(
     return dirs
 
 
+async def _source_run_resumed_from(source_run: RunDir, session_id: object) -> str | None:
+    """The run or session that the run being resumed itself resumed, when a record names one.
+
+    run.json names the run for a resume made since runs recorded that link; before that,
+    only the session row's node_metadata named the session. A store that cannot be read
+    names nothing, and the resume goes on as it did before this check.
+    """
+    with contextlib.suppress(OSError, UnicodeError, json.JSONDecodeError, AttributeError):
+        recorded = source_run.read_manifest().get("resumed_from_run")
+        if isinstance(recorded, str) and recorded:
+            return recorded
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    from lionhub.state.db import StateDB, read_only_open_supported, state_db_known_absent
+
+    if state_db_known_absent():
+        return None
+    # An unreadable store names no earlier run.
+    try:
+        async with StateDB(readonly=read_only_open_supported()) as db:
+            row = await db.get_session(session_id)
+    except Exception:  # noqa: BLE001
+        return None
+    node_metadata = (row or {}).get("node_metadata")
+    earlier = node_metadata.get("resumed_from") if isinstance(node_metadata, dict) else None
+    return earlier if isinstance(earlier, str) and earlier else None
+
+
+async def _refuse_an_unrecorded_resume_chain(
+    checkpoint: dict[str, Any], source_run: RunDir | None
+) -> None:
+    """Refuse a resume that cannot tell which run holds a completed op's files.
+
+    A checkpoint entry with no recorded directory was written before ops recorded one,
+    and _prior_artifact_dirs then takes the run being resumed as the run that wrote the
+    op. When that run was itself a resume it carried the op over without running it,
+    so the op's files are in an earlier run and its own directory for the op holds
+    none of them. The workers downstream would read nothing, so the resume is refused.
+    """
+    if source_run is None:
+        return
+    ops = checkpoint.get("ops")
+    unrecorded = sorted(
+        agent_id
+        for agent_id, entry in (ops.items() if isinstance(ops, dict) else ())
+        if isinstance(entry, dict)
+        and entry.get("status") == "completed"
+        and not (isinstance(entry.get("artifact_dir"), str) and entry["artifact_dir"])
+    )
+    if not unrecorded:
+        return
+    earlier = await _source_run_resumed_from(source_run, checkpoint.get("session_id"))
+    if earlier is None:
+        return
+    raise FlowResumeError(
+        f"Resume refused: run {source_run.run_id} was itself a resume of {earlier}, and its "
+        f"checkpoint does not record where operation(s) {', '.join(unrecorded)} wrote their "
+        "files, which an earlier run holds. Start a fresh run."
+    )
+
+
 def _upstream_note(
     run,
     agent_ids: list[str],
@@ -465,8 +527,8 @@ def _upstream_note(
 ) -> str:
     """The upstream-deps pointer for one worker's artifact instructions.
 
-    An upstream op an earlier run completed is pointed at that run's directory and
-    marked read-only. When the worker will run and such a directory is gone, the
+    An upstream op an earlier run completed is pointed at that run's directory, named
+    read-only in the worker's prompt. When the worker will run and such a directory is gone, the
     resume is refused here, before any worker starts, rather than handing over a
     directory that holds nothing.
     """
@@ -4233,6 +4295,7 @@ async def _resume_flow(
     dry_run/show_graph/notify/notify_sender come from the current invocation (presentation
     overrides); every other _run_flow kwarg replays the persisted config."""
     _run_dir, checkpoint = await resolve_checkpoint_target(target)
+    await _refuse_an_unrecorded_resume_chain(checkpoint, _run_dir)
     config = dict(checkpoint.get("config") or {})
     # A written graph's run: its plan is replayed from the checkpoint, and the copy of the
     # graph in the run's directory must still hold the bytes the checkpoint recorded.

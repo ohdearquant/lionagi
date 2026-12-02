@@ -4,7 +4,8 @@
 
 An operation a checkpoint completed does not run again, so its files stay in the run
 that wrote them. A resumed run points the workers downstream of it at that run's
-directory, marks it read-only, and refuses to start when the directory is gone.
+directory, names it read-only in the worker's prompt, and refuses to start when the
+directory is gone or when it cannot tell which earlier run holds the files.
 """
 
 from __future__ import annotations
@@ -189,6 +190,67 @@ async def test_a_resume_refuses_before_any_worker_when_an_upstream_directory_is_
     assert workers.calls == []
     assert "operation b" in str(refused.value)
     assert str(first.agent_artifact_dir("b")) in str(refused.value)
+
+
+def _forget_recorded_directories(run: RunDir) -> None:
+    """Rewrite *run*'s checkpoint as a release from before ops recorded their directory."""
+    path = Path(run.state_root) / "checkpoint.json"
+    checkpoint = json.loads(path.read_text())
+    for entry in checkpoint["ops"].values():
+        entry.pop("artifact_dir", None)
+    path.write_text(json.dumps(checkpoint))
+
+
+def _forget_the_resume_link_in_run_json(run: RunDir) -> None:
+    """Leave the session record as the only place that says *run* was a resume."""
+    path = Path(run.state_root) / "run.json"
+    manifest = json.loads(path.read_text())
+    manifest.pop("resumed_from_run", None)
+    manifest.pop("resumed_from_session", None)
+    path.write_text(json.dumps(manifest))
+
+
+@pytest.mark.asyncio
+async def test_an_unrecorded_checkpoint_of_a_first_run_still_reads_that_runs_files(
+    tmp_path: Path, workers: _Workers
+):
+    first = await _interrupted(workers, _start(tmp_path), park={"c"})
+    _forget_recorded_directories(first)
+
+    await _finish(workers, first.run_id)
+
+    assert workers.calls == ["c"]
+    assert workers.upstream["c"] == {
+        "a": (str(first.agent_artifact_dir("a")), ["a.txt"]),
+        "b": (str(first.agent_artifact_dir("b")), ["b.txt"]),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["run.json", "session record"])
+async def test_a_resume_of_a_resume_with_an_unrecorded_checkpoint_refuses(
+    tmp_path: Path, workers: _Workers, link: str
+):
+    first = await _interrupted(workers, _start(tmp_path), park={"b"})
+    second = await _interrupted(workers, flow_module._resume_flow(first.run_id), park={"c"})
+    _forget_recorded_directories(second)
+    if link == "session record":
+        _forget_the_resume_link_in_run_json(second)
+        first_checkpoint = json.loads((Path(first.state_root) / "checkpoint.json").read_text())
+        earlier = first_checkpoint["session_id"]
+    else:
+        earlier = first.run_id
+    workers.park = set()
+    workers.calls.clear()
+
+    with pytest.raises(FlowResumeError) as refused:
+        await asyncio.wait_for(flow_module._resume_flow(second.run_id), timeout=60)
+
+    assert workers.calls == []
+    message = str(refused.value)
+    assert f"run {second.run_id} was itself a resume of {earlier}" in message
+    assert "operation(s) a, b" in message
+    assert "Start a fresh run" in message
 
 
 def _run_dir(tmp_path: Path, run_id: str) -> RunDir:
