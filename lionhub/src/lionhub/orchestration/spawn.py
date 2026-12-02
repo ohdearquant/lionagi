@@ -33,6 +33,7 @@ from lionagi.service.providers import (
 )
 from lionhub.orchestration._plugin_files import _resolve_plugin_file, _warn_if_shadowing_plugin_file
 from lionhub.orchestration._profile_mcp import MCP_NONE
+from lionhub.orchestration.arguments import BoundedString
 from lionhub.orchestration.frontmatter import _strip_frontmatter_prefix
 from lionhub.orchestration.frontmatter import parse_frontmatter as _parse_frontmatter
 from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, WORKLOADS
@@ -757,6 +758,8 @@ def add_common_cli_args(
     flag that appears in ``--help`` breaks callers whose invocations parse
     today, and instead say at parse time that it does nothing here.
     """
+    from lionhub.state.lifecycle.notify_settings import MAX_CORRELATION_ID_CHARS
+
     parser.add_argument(
         "--yolo",
         action="store_true",
@@ -821,6 +824,7 @@ def add_common_cli_args(
     parser.add_argument(
         "--correlation-id",
         metavar="ID",
+        type=BoundedString(MAX_CORRELATION_ID_CHARS),
         default=None,
         help=(
             "Your own value for matching this run to its terminal notice. It is "

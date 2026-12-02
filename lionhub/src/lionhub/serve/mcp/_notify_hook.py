@@ -40,7 +40,10 @@ from lionagi.ln import (
 )
 from lionagi.ln._proc import env_without_state_db_url
 from lionhub.state.lifecycle.callbacks import HANDLER_BUDGET_SECONDS, Correlation
-from lionhub.state.lifecycle.notify_settings import build_terminal_notice_payload
+from lionhub.state.lifecycle.notify_settings import (
+    MAX_CORRELATION_ID_CHARS,
+    build_terminal_notice_payload,
+)
 
 # The CLI runs this file's module by absolute interpreter path; lionagi is on
 # the path because that interpreter is the one lionagi is installed in.
@@ -349,7 +352,7 @@ def _terminal_reason_from_env() -> str | None:
 
 # An id longer than this is not one the run wrote, so it is dropped rather than
 # carried into the notice.
-_MAX_CORRELATION_VALUE_CHARS = 200
+_MAX_CORRELATION_VALUE_CHARS = MAX_CORRELATION_ID_CHARS
 
 
 def _correlation_value(value: Any) -> str | None:

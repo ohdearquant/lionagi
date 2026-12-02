@@ -17,7 +17,7 @@ import argparse
 import json
 from typing import Any
 
-__all__ = ("BoundedInt", "JsonArgument")
+__all__ = ("BoundedInt", "BoundedString", "JsonArgument")
 
 
 class BoundedInt:
@@ -47,6 +47,29 @@ class BoundedInt:
 
     def __repr__(self) -> str:  # pragma: no cover - diagnostics only
         return f"BoundedInt({self.minimum}, {self.maximum})"
+
+
+class BoundedString:
+    """A string of at most ``max_length`` characters, refused by the parser past it.
+
+    Declared on the argument so a reader of the parser can describe the limit:
+    the MCP projection advertises it as ``maxLength``.
+    """
+
+    def __init__(self, max_length: int) -> None:
+        self.max_length = max_length
+        # argparse prints `type.__name__` in its own error prose.
+        self.__name__ = "str"
+
+    def __call__(self, raw: str) -> str:
+        if len(raw) > self.max_length:
+            raise argparse.ArgumentTypeError(
+                f"must be at most {self.max_length} characters, not {len(raw)}"
+            )
+        return raw
+
+    def __repr__(self) -> str:  # pragma: no cover - diagnostics only
+        return f"BoundedString({self.max_length})"
 
 
 class JsonArgument:

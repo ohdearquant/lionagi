@@ -440,6 +440,7 @@
           },
           "correlation_id": {
             "type": "string",
+            "maxLength": 200,
             "description": "Your own value for matching this run to its terminal notice. It is returned unchanged as correlation_id in every notice the run sends.",
             "x-flag": "--correlation-id"
           },
@@ -1497,6 +1498,7 @@
           },
           "correlation_id": {
             "type": "string",
+            "maxLength": 200,
             "description": "Your own value for matching this run to its terminal notice. It is returned unchanged as correlation_id in every notice the run sends.",
             "x-flag": "--correlation-id"
           },
@@ -1740,6 +1742,7 @@
           },
           "correlation_id": {
             "type": "string",
+            "maxLength": 200,
             "description": "Your own value for matching this run to its terminal notice. It is returned unchanged as correlation_id in every notice the run sends.",
             "x-flag": "--correlation-id"
           },

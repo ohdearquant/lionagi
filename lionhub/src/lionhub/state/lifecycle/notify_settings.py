@@ -45,6 +45,7 @@ from .callbacks import (
 logger = logging.getLogger("lionagi.state.lifecycle.notify_settings")  # its name before the move
 
 __all__ = (
+    "MAX_CORRELATION_ID_CHARS",
     "NotifyConfigResolution",
     "NotifyProvenance",
     "DurableRunRecorder",
@@ -52,6 +53,7 @@ __all__ = (
     "ResolvedNotifyHandler",
     "RunNotifyRecord",
     "build_handler",
+    "check_correlation_id",
     "classify_notify_provenance",
     "record_notify_outcome_to_run",
     "record_notify_rejection_to_run",
@@ -582,6 +584,26 @@ async def _await_proc_dead(
 PayloadBuilder = Callable[[RunTerminalEnvelope], dict[str, Any]]
 ArgvBuilder = Callable[[tuple[str, ...], RunTerminalEnvelope], Sequence[str]]
 EnvBuilder = Callable[[RunTerminalEnvelope], Mapping[str, str]]
+
+# The longest correlation_id a caller may give. A longer one is refused where it
+# enters, at the --correlation-id flag and at an MCP submit, so no record, argv,
+# environment or notice ever holds one.
+MAX_CORRELATION_ID_CHARS = 200
+
+
+def check_correlation_id(value: object) -> str:
+    """Return *value* when a run can carry it as its caller's correlation_id.
+
+    Raises ``ValueError`` naming the rule when *value* is not a string or is
+    longer than ``MAX_CORRELATION_ID_CHARS`` characters.
+    """
+    if not isinstance(value, str):
+        raise ValueError(f"correlation_id must be a string, not {type(value).__name__}")
+    if len(value) > MAX_CORRELATION_ID_CHARS:
+        raise ValueError(
+            f"correlation_id is {len(value)} characters; the limit is {MAX_CORRELATION_ID_CHARS}"
+        )
+    return value
 
 
 @dataclass(frozen=True)

@@ -557,7 +557,7 @@ following fields. A nullable value is `null` when the producer lacks that fact.
 | `sender` | string or null | Sender label for routing. CLI `--notify-sender` is caller-supplied and carries no attestation. MCP submit retains its sender validation. |
 | `cwd` | string or null | The run's working directory. MCP may launch the notifier from a different directory for signing. |
 | `output_dir` | string or null | The known artifact root or recorded run output directory. |
-| `correlation_id` | string or null | The caller's own value, given as `--correlation-id` on `li agent`, `li o flow`, `li o fanout` and `li play`, or as `correlation_id` on an MCP submit. Returned unchanged; `null` when the caller gave none. |
+| `correlation_id` | string or null | The caller's own value, given as `--correlation-id` on `li agent`, `li o flow`, `li o fanout` and `li play`, or as `correlation_id` on an MCP submit. At most 200 characters: a longer value is refused at the flag and at submit, so the run never starts. Returned unchanged; `null` when the caller gave none. |
 | `correlation` | object | The run's lifecycle ids: `invocation_id`, `session_id`, `schedule_run_id` and `run_id`, each a string or `null`. |
 
 Three producers send a terminal notice. Each sends every field above, so one

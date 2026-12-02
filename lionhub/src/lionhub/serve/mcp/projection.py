@@ -30,7 +30,7 @@ from types import ModuleType
 from typing import Any
 
 from lionagi.ln import hash_file
-from lionhub.orchestration.arguments import BoundedInt, JsonArgument
+from lionhub.orchestration.arguments import BoundedInt, BoundedString, JsonArgument
 from lionhub.serve.cli.catalog import build_cli_parser, iter_cli_seeds, seed_for
 from lionhub.serve.cli.registration import CliSeed
 
@@ -291,6 +291,8 @@ def _project_action(
                 "minimum": action.type.minimum,
                 "maximum": action.type.maximum,
             }
+        elif isinstance(action.type, BoundedString):
+            item = {"type": "string", "maxLength": action.type.max_length}
         else:
             item = {"type": _scalar_type(path, action, label)}
         enum = _choices_enum(path, action, label)

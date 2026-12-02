@@ -10,6 +10,7 @@ ids under ``correlation`` at schema version 1, so one reader handles all three.
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -257,7 +258,12 @@ def test_the_mcp_notice_keeps_only_bounded_string_lifecycle_ids(monkeypatch, tmp
         monkeypatch,
         tmp_path,
         {},
-        {"session_id": "s" * 201, "run_id": 7, "invocation_id": "inv-1", "extra": "x"},
+        {
+            "session_id": "s" * (notify_settings.MAX_CORRELATION_ID_CHARS + 1),
+            "run_id": 7,
+            "invocation_id": "inv-1",
+            "extra": "x",
+        },
     )
 
     assert payload["correlation"] == {
@@ -298,3 +304,77 @@ def test_every_run_command_takes_the_same_flag_and_mcp_passes_it_through(path):
     assert dispatch.render_argv(schema, {"correlation_id": "caller-1"}) == [
         "--correlation-id=caller-1"
     ]
+
+
+def test_li_play_hands_the_flag_to_the_flow_it_runs():
+    from lionhub.serve.cli.main import _handle_play_shortcut
+
+    argv = _handle_play_shortcut(["play", "some-playbook", "--correlation-id", "caller-1"])
+
+    assert argv[:2] == ["o", "flow"]
+    args = build_parser_for("orchestrate flow").parse_args(argv[2:])
+    assert args.correlation_id == "caller-1"
+
+
+@pytest.mark.parametrize("path", ["agent", "orchestrate flow", "orchestrate fanout"])
+def test_the_flag_refuses_a_value_past_the_limit_and_names_it(path):
+    limit = notify_settings.MAX_CORRELATION_ID_CHARS
+    to_value = build_parser_for(path)._option_string_actions["--correlation-id"].type
+
+    assert to_value("c" * limit) == "c" * limit
+    with pytest.raises(argparse.ArgumentTypeError, match=f"at most {limit} characters"):
+        to_value("c" * (limit + 1))
+    assert project(path).schema["properties"]["correlation_id"]["maxLength"] == limit
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("c" * (notify_settings.MAX_CORRELATION_ID_CHARS + 1), "the limit is 200"),
+        (7, "must be a string"),
+    ],
+    ids=["too-long", "not-a-string"],
+)
+def test_an_mcp_submit_refuses_a_value_past_the_limit(tmp_path, value, message):
+    with pytest.raises(jobs.SubmitInputError, match=message):
+        jobs.submit("agent", [], prompt="hi", cwd=str(tmp_path), correlation_id=value)
+
+
+async def test_the_settings_notifier_for_a_cli_run_carries_the_callers_value(monkeypatch, tmp_path):
+    """A plain CLI run with only `notify.on_terminal` set returns the caller's value."""
+    stdin: list[dict[str, Any]] = []
+
+    async def spawn(argv, env, _marker):
+        async def communicate(data):
+            stdin.append(json.loads(data))
+            return b"", b""
+
+        return SimpleNamespace(communicate=communicate, returncode=0), None
+
+    monkeypatch.setattr(notify_settings, "_spawn_in_group", spawn)
+    monkeypatch.setattr(
+        notify_settings,
+        "resolve_notify_config",
+        lambda project_dir=None: notify_settings.NotifyConfigResolution(
+            handler=notify_settings.ResolvedNotifyHandler(argv=("settings-notify",))
+        ),
+    )
+    run = _run(tmp_path, "run-settings")
+    registry = TerminalCallbackRegistry()
+    name = notify_settings.register_run_notify_outcome_scope(
+        run,
+        entity_kind="session",
+        entity_id="sess-settings",
+        registry=registry,
+        notice_context=notice_context_for_run(
+            run, cwd="/repo", sender=None, correlation_id="caller-settings"
+        ),
+    )
+    assert name is not None
+    try:
+        await registry.emit(_envelope("sess-settings"))
+    finally:
+        notify_settings.unregister_run_notify_outcome_scope(name, registry)
+
+    (payload,) = stdin
+    assert read_notice(payload)[:2] == ("run-settings", "caller-settings")

@@ -20,6 +20,7 @@
       },
       "correlation_id": {
         "description": "Your own value for matching this run to its terminal notice. It is returned unchanged as correlation_id in every notice the run sends.",
+        "maxLength": 200,
         "type": "string",
         "x-flag": "--correlation-id"
       },
