@@ -1,4 +1,6 @@
-from unittest.mock import patch
+import inspect
+from importlib import import_module
+from unittest.mock import Mock, patch
 
 import pytest
 from pydantic import BaseModel
@@ -298,3 +300,61 @@ async def test_first_operate_call_receives_the_action_param():
     if action_param is None and len(first_call.args) > 3:
         action_param = first_call.args[3]
     assert action_param is not None, "the first turn was dispatched with no action param"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True], ids=["collected", "streamed"])
+async def test_branch_react_forwards_shared_options_and_owns_its_controls(monkeypatch, streaming):
+    module = import_module("lionagi.operations.ReAct.ReAct")
+    common = (
+        inspect.signature(Branch.ReActStream).parameters.keys()
+        & inspect.signature(module.prepare_react_kw).parameters.keys()
+    )
+    options = {name: object() for name in common}
+    options.update(interpret=False, tools=[], max_extensions=0, response_kwargs=None)
+    marker = object()
+    prepare = Mock(return_value={"instruction": "prepared", "chat_param": marker})
+    stream_calls = []
+
+    async def stream(*args, **kwargs):
+        stream_calls.append(kwargs)
+        yield marker
+
+    monkeypatch.setattr(module, "prepare_react_kw", prepare)
+    monkeypatch.setattr(module, "ReActStream", stream)
+    branch = Branch()
+    original = {"instruction": "old"}
+    merged = {"instruction": "new", "guidance": "", "context": []}
+    extras = {"provider_option": marker, "between_rounds": marker}
+    aliases = {"verbose_analysis": True, "verbose_action": True}
+    call_kw = {**merged, **extras, **aliases, **options}
+    if streaming:
+        results = [item async for item in branch.ReActStream(original, **call_kw)]
+    else:
+        results = await branch.ReAct(original, return_analysis=True, **call_kw)
+    expected = dict(
+        options, verbose_analysis=False, instruction_fallback=str(original if streaming else merged)
+    )
+    expected["imodel_kw"] = extras | aliases if streaming else extras
+    if not streaming:
+        expected["continue_after_failed_response"] = False
+    prepare.assert_called_once_with(branch, merged, **expected)
+    assert stream_calls[0].get("between_rounds") is (None if streaming else marker)
+    assert results == [marker]
+    assert original == {"instruction": "old"}
+
+
+@pytest.mark.asyncio
+async def test_react_collector_forwards_complete_stream_signature(monkeypatch):
+    module = import_module("lionagi.operations.ReAct.ReAct")
+    arguments = {name: object() for name in inspect.signature(module.ReActStream).parameters}
+    arguments["verbose_analysis"] = False
+    calls = []
+
+    async def stream(**kwargs):
+        calls.append(kwargs)
+        yield "final"
+
+    monkeypatch.setattr(module, "ReActStream", stream)
+    assert await module.ReAct_v1(**arguments, return_analysis=True) == ["final"]
+    assert calls == [arguments]

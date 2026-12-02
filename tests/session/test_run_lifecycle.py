@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import types
 from unittest.mock import AsyncMock, patch
 
@@ -590,3 +591,47 @@ async def test_run_observer_exception_on_run_end_preserves_run_outcome():
     msgs = await _drain(run(s.default_branch, "go", RunParam()))
     text_msgs = [m for m in msgs if isinstance(m, AssistantResponse)]
     assert len(text_msgs) >= 1, "run outcome not preserved after observer exception"
+
+
+@pytest.mark.parametrize(
+    ("method", "target"),
+    [
+        ("operate", "lionagi.operations.operate.operate.operate"),
+        ("communicate", "lionagi.operations.communicate.communicate.communicate"),
+        ("ReAct", "lionagi.operations.ReAct.ReAct.ReAct"),
+    ],
+)
+async def test_observed_operation_emits_one_lifecycle_pair(method, target):
+    session, events = Session(), []
+    session.observe(RunStart, lambda *_: events.append("start"))
+    session.observe(RunEnd, lambda *_: events.append("end"))
+    operation = getattr(session.default_branch, method)
+    with patch(target, new=AsyncMock(return_value="result")) as implementation:
+        assert await operation(instruction="test") == "result"
+    implementation.assert_awaited_once()
+    assert events == ["start", "end"]
+
+
+@pytest.mark.parametrize("failure", [TypeError("argument binding"), asyncio.CancelledError()])
+async def test_react_observes_failure_during_initial_call(monkeypatch, failure):
+    from lionagi.session._lifecycle_ctx import suppress_lifecycle_var
+
+    session, events = Session(), []
+    session.observe(RunStart, lambda sig, _: events.append(("start", suppress_lifecycle_var.get())))
+    session.observe(
+        RunFailed, lambda sig, _: events.append((sig.data, suppress_lifecycle_var.get()))
+    )
+
+    def fail(*args, **kwargs):
+        events.append(("call", suppress_lifecycle_var.get()))
+        raise failure
+
+    async def drain(self):
+        events.append(("drain", suppress_lifecycle_var.get()))
+
+    with patch("lionagi.operations.ReAct.ReAct.ReAct", new=fail):
+        monkeypatch.setattr(Branch, "drain_signals", drain)
+        with pytest.raises(type(failure)) as raised:
+            await session.default_branch.ReAct(instruction="test")
+    assert raised.value is failure
+    assert events == [("start", False), ("call", True), ("drain", False), (failure, False)]

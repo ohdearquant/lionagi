@@ -31,6 +31,32 @@ if TYPE_CHECKING:
 B = TypeVar("B", bound=type[BaseModel])
 
 
+def _react_options(arguments: dict[str, Any], *, verbose_analysis: bool) -> dict[str, Any]:
+    """Forward shared named options. The caller owns its instruction, model kwargs and result mode."""
+    names = (
+        "interpret",
+        "interpret_domain",
+        "interpret_style",
+        "interpret_sample",
+        "interpret_model",
+        "interpret_kwargs",
+        "tools",
+        "tool_schemas",
+        "response_format",
+        "intermediate_response_options",
+        "intermediate_listable",
+        "reasoning_effort",
+        "extension_allowed",
+        "max_extensions",
+        "response_kwargs",
+        "display_as",
+        "analysis_model",
+        "verbose_length",
+        "include_token_usage_to_model",
+    )
+    return {name: arguments[name] for name in names} | {"verbose_analysis": verbose_analysis}
+
+
 async def ReAct(  # noqa: N802  # public name is the ReAct acronym
     branch: "Branch",
     instruct: Instruct | dict[str, Any],
@@ -68,26 +94,7 @@ async def ReAct(  # noqa: N802  # public name is the ReAct acronym
         branch,
         instruct_dict,
         instruction_fallback=str(instruct),
-        interpret=interpret,
-        interpret_domain=interpret_domain,
-        interpret_style=interpret_style,
-        interpret_sample=interpret_sample,
-        interpret_model=interpret_model,
-        interpret_kwargs=interpret_kwargs,
-        tools=tools,
-        tool_schemas=tool_schemas,
-        response_format=response_format,
-        intermediate_response_options=intermediate_response_options,
-        intermediate_listable=intermediate_listable,
-        reasoning_effort=reasoning_effort,
-        extension_allowed=extension_allowed,
-        max_extensions=max_extensions,
-        response_kwargs=response_kwargs,
-        display_as=display_as,
-        analysis_model=analysis_model,
-        verbose_analysis=verbose_analysis,
-        verbose_length=verbose_length,
-        include_token_usage_to_model=include_token_usage_to_model,
+        **_react_options(locals(), verbose_analysis=verbose_analysis),
         continue_after_failed_response=continue_after_failed_response,
         imodel_kw=kwargs,
     )
@@ -230,33 +237,11 @@ async def ReAct_v1(  # noqa: N802  # public name preserves the ReAct acronym
     between_rounds: Callable[["Branch", int], Awaitable[str | None]] | None = None,
 ):
     """Collect all ReActStream outputs; return list of analyses when return_analysis=True, else the final result."""
+    # Every bound argument except the collection mode belongs to the streaming operation.
+    stream_args = locals().copy()
+    del stream_args["return_analysis"]
     outs = []
-
-    async for i in ReActStream(
-        branch=branch,
-        instruction=instruction,
-        chat_param=chat_param,
-        action_param=action_param,
-        parse_param=parse_param,
-        intp_param=intp_param,
-        resp_ctx=resp_ctx,
-        reasoning_effort=reasoning_effort,
-        reason=reason,
-        field_models=field_models,
-        handle_validation=handle_validation,
-        invoke_actions=invoke_actions,
-        clear_messages=clear_messages,
-        intermediate_response_options=intermediate_response_options,
-        intermediate_listable=intermediate_listable,
-        intermediate_nullable=intermediate_nullable,
-        max_extensions=max_extensions,
-        extension_allowed=extension_allowed,
-        verbose_analysis=verbose_analysis,
-        display_as=display_as,
-        verbose_length=verbose_length,
-        continue_after_failed_response=continue_after_failed_response,
-        between_rounds=between_rounds,
-    ):
+    async for i in ReActStream(**stream_args):
         if verbose_analysis:
             analysis, str_ = i
             as_readable(str_, md=True, display_str=True)
