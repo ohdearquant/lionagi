@@ -131,6 +131,7 @@ def test_the_rest_of_the_setting_still_shapes_the_policy(tmp_path):
 
 def test_a_leading_tilde_is_the_home_directory(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     command = str(_kkernel(tmp_path / "bin"))
     _store_config(tmp_path / "store.json", {"khive": {"command": command}})
     branch = Branch()

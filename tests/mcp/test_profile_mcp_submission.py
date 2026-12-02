@@ -199,6 +199,7 @@ def test_flow_contained_orchestrator_matches_cli_worker_servers(submission, monk
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     count = 0
 
     def allocate(save_dir=None, run_id=None):
@@ -262,6 +263,7 @@ def test_flow_default_contained_orchestrator_matches_cli(submission, monkeypatch
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     count = 0
 
     def allocate(save_dir=None, run_id=None):
@@ -370,6 +372,7 @@ def test_missing_default_profile_keeps_existing_submit_behavior(submission, monk
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     result = _submit("flow.submit", {"prompt": "work", "cwd": str(cwd)})
     assert result["ok"], result
     assert result["result"]["declared_mcp_servers"] == ["ambient"]
@@ -467,6 +470,7 @@ def test_submitted_worker_profile_distinguishes_named_and_snapshotted_config(
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     def allocate(save_dir=None, run_id=None):
         run = RunDir(

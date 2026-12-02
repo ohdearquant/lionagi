@@ -516,6 +516,7 @@ def test_a_tilde_deny_entry_expands_against_the_home_the_probe_child_gets(tmp_pa
     child_home = tmp_path / "child-home"
     child_home.mkdir()
     monkeypatch.setenv("HOME", str(child_home))
+    monkeypatch.setenv("LIONAGI_HOME", str(child_home / ".lionagi"))
     monkeypatch.setattr(
         child_sandbox, "_global_settings", lambda: {"child_sandbox": {"deny_read": ["~/vault"]}}
     )

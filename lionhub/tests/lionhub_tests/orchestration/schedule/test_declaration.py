@@ -1686,6 +1686,7 @@ def test_a_declared_agent_records_the_profile_its_execution_root_sees(tmp_path, 
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     apply_dir, root = tmp_path / "apply", tmp_path / "root"
     for directory, model, yolo in (
         (apply_dir, "anthropic/apply-model", "false"),

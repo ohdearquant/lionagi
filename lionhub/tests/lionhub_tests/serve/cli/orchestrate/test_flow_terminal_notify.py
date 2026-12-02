@@ -181,6 +181,7 @@ async def test_run_flow_fires_real_hook_with_settings_configured_command(
 ):
     """A configured executable receives the flow's own run facts and envelope."""
     monkeypatch.setenv("HOME", str(tmp_path / "isolated_home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "isolated_home" / ".lionagi"))
     env = _make_env(tmp_path)
     invocation_id = str(uuid4())
     await _make_invocation(temp_db_path, invocation_id)
@@ -267,6 +268,7 @@ async def test_run_flow_notify_flag_overrides_settings_handler_for_this_run_only
     still receives -- that is a different entity, not a double-fire of the
     invocation event the override targets."""
     monkeypatch.setenv("HOME", str(tmp_path / "isolated_home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "isolated_home" / ".lionagi"))
     env = _make_env(tmp_path)
     invocation_id = str(uuid4())
     await _make_invocation(temp_db_path, invocation_id)
@@ -392,6 +394,7 @@ async def test_run_flow_no_hook_configured_is_a_noop(
     temp_db_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setenv("HOME", str(tmp_path / "isolated_home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "isolated_home" / ".lionagi"))
     env = _make_env(tmp_path)
     invocation_id = str(uuid4())
     await _make_invocation(temp_db_path, invocation_id)

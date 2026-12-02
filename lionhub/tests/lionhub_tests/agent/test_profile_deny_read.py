@@ -52,6 +52,7 @@ def home(monkeypatch, tmp_path):
     (agents / "builder.md").write_text(f"---\nname: builder\ndeny_read:\n  - {VAULT}\n---\n")
     (agents / "plain.md").write_text("---\nname: plain\n---\n")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home / ".lionagi")
     monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", home / ".lionagi" / "state.db")

@@ -234,6 +234,7 @@ def _stubbed_claude(monkeypatch, tmp_path_factory):
     """As the child-sandbox tests do: a throwaway HOME, a Claude binary at the floor, no backend."""
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
     monkeypatch.setattr(claude_code, "resolve_claude_cli", lambda: "claude")
     monkeypatch.setattr(

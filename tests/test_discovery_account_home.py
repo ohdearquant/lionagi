@@ -226,10 +226,8 @@ def test_the_user_level_directory_follows_home_not_lionagi_home(layout, monkeypa
     monkeypatch.setenv("LIONAGI_HOME", str(_lionagi(layout.root / "runs")))
 
     monkeypatch.setenv("HOME", str(first.parent))
-    monkeypatch.setenv("LIONAGI_HOME", str(first.parent / ".lionagi"))
     assert _found(layout) == [first]
     monkeypatch.setenv("HOME", str(second.parent))
-    monkeypatch.setenv("LIONAGI_HOME", str(second.parent / ".lionagi"))
     assert _found(layout) == [second]
 
 

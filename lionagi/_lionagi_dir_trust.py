@@ -120,9 +120,15 @@ def gate_setting() -> str:
     :class:`LionagiDirTrustSettingError` rather than guessing, because guessing ``off`` would run
     files the person asked to have checked.
     """
+    from lionagi._settings import SettingsLocationError
     from lionagi.version import __version__
 
-    path = _user_settings_path()
+    try:
+        path = _user_settings_path()
+    except SettingsLocationError as exc:
+        raise LionagiDirTrustSettingError(
+            f"cannot read {GATE_SETTING}.gate (lionagi {__version__}): {exc}"
+        ) from exc
     try:
         settings = _read_user_settings(path)
     except (OSError, yaml.YAMLError) as exc:

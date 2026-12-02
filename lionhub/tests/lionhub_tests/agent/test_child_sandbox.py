@@ -337,6 +337,17 @@ def test_the_lionagi_home_configuration_denial_follows_lionagi_home(tmp_path, mo
     assert f"Edit(/{elsewhere}/hooks/**)" in rules
 
 
+def test_the_settings_file_is_denied_where_the_environment_names_lionagi_home(
+    tmp_path, monkeypatch
+):
+    # The home in lionagi._paths is fixed at import; the settings file is read, and a child
+    # inherits LIONAGI_HOME, from the environment as it stands, so that file is denied too.
+    later = tmp_path / "later"
+    monkeypatch.setenv("LIONAGI_HOME", str(later))
+    rules = claude_settings_for(resolve_child_sandbox(None, {}))["permissions"]["deny"]
+    assert f"Edit(/{later}/settings.yaml)" in rules
+
+
 def test_a_linked_lionagi_home_configuration_entry_is_also_denied_at_its_target(
     tmp_path, monkeypatch
 ):
@@ -1397,8 +1408,6 @@ _REFUSALS = {
 def test_a_launch_refusal_ends_with_the_opt_out_sentence(case, tmp_path, monkeypatch):
     with pytest.raises(ConfigurationError) as caught:
         _REFUSALS[case](tmp_path, monkeypatch)
-    from lionagi._settings import user_settings_path
-
     text = str(caught.value)
     assert text.endswith(f"{CHILD_SANDBOX_OPT_OUT}, {user_settings_path(check=False)}.")
     assert text.count(CHILD_SANDBOX_OPT_OUT) == 1

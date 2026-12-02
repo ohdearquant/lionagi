@@ -79,6 +79,7 @@ def test_the_shipped_fallback_dirs_are_the_intended_ones_in_order(monkeypatch, t
     order in the shipped value would leave an installed CLI undiscoverable
     while the whole file stayed green."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     assert sub.cli_fallback_bin_dirs() == (
         tmp_path / ".local" / "bin",
         Path("/usr/local/bin"),
@@ -172,6 +173,7 @@ def test_home_is_read_at_call_time_not_import_time(tmp_path, monkeypatch, empty_
     user_bin.mkdir(parents=True)
     binary = _make_executable(user_bin / "somecli")
     monkeypatch.setenv("HOME", str(late_home))
+    monkeypatch.setenv("LIONAGI_HOME", str(late_home / ".lionagi"))
 
     assert discover_cli("somecli") == (True, str(binary))
 

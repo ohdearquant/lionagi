@@ -41,6 +41,7 @@ def tmp_run(monkeypatch, tmp_path):
     test_home = tmp_path / "home"
     test_home.mkdir(exist_ok=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: test_home))
+    monkeypatch.setenv("LIONAGI_HOME", str(test_home / ".lionagi"))
     monkeypatch.chdir(launch_dir)
 
     def _load_profile(name):
@@ -622,6 +623,7 @@ def home_mcp_config(monkeypatch, tmp_path):
     (home / ".lionagi").mkdir(parents=True)
     (home / ".lionagi" / ".mcp.json").write_text(json.dumps({"mcpServers": _HOME_SERVER}))
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     discovered: list[str] = []
 

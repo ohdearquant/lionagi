@@ -142,6 +142,7 @@ def claude_stubs(monkeypatch, tmp_path):
     home = tmp_path.resolve() / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setattr(claude_code, "resolve_claude_cli", lambda: "claude")
     monkeypatch.setattr(
         child_sandbox, "_cli_version", lambda binary: child_sandbox.CLAUDE_CLI_FLOOR
@@ -242,6 +243,7 @@ def submitted(monkeypatch, tmp_path):
     (agents / "on-codex.md").write_text("---\nmodel: codex/gpt-5\n---\nWork.\n")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     spawned: list[list[str]] = []
     real_popen = jobs.subprocess.Popen
 

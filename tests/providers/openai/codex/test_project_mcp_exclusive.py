@@ -59,6 +59,7 @@ def fixture(tmp_path, monkeypatch):
     env = {"HOME": str(home), "CODEX_HOME": str(codex_home)}
     monkeypatch.setattr(project_layers, "_SYSTEM_CONFIG", tmp_path / "system-config.toml")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
     # Do not let a host-specific ancestor supply a project layer unnoticed.
     assert list(project_layers.project_layers(tmp_path, env)) == []

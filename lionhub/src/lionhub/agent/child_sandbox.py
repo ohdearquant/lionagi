@@ -434,6 +434,7 @@ def lionagi_home_config_paths() -> tuple[str, ...]:
     so the child cannot create it either.
     """
     from lionagi._paths import LIONAGI_HOME
+    from lionagi._settings import user_settings_path
 
     home = str(LIONAGI_HOME)
     paths: list[str] = []
@@ -442,6 +443,10 @@ def lionagi_home_config_paths() -> tuple[str, ...]:
         paths += _written_and_resolved(written)
         if name in _HOME_CONFIG_DIRS and os.path.isdir(written):
             paths += _link_targets_under(written)
+    # The settings file is read from LIONAGI_HOME as the environment names it when the file
+    # is read, and a child inherits that environment, which can differ from the home fixed
+    # when lionagi was imported. The file that would be read now is named as well.
+    paths += _written_and_resolved(str(user_settings_path(check=False)))
     return tuple(dict.fromkeys(paths))
 
 

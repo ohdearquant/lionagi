@@ -47,6 +47,7 @@ def _isolate(monkeypatch, tmp_path):
     """Nothing this suite runs may reach the real ~/.lionagi, and playbook
     discovery walks up from cwd as well as from home."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.chdir(tmp_path)
 
 

@@ -83,6 +83,16 @@ def test_an_unreadable_or_invalid_setting_raises_instead_of_guessing_off(world, 
         trust.gate_setting()
 
 
+def test_a_lionagi_home_without_the_settings_file_is_refused_as_a_setting_error(
+    world, monkeypatch, tmp_path
+):
+    home, _ = world
+    _user_settings(home, "lionagi_dir_trust:\n  gate: mcp\n")
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "chosen"))
+    with pytest.raises(trust.LionagiDirTrustSettingError, match="LIONAGI_HOME is set"):
+        trust.gate_setting()
+
+
 # Which processes check
 
 
