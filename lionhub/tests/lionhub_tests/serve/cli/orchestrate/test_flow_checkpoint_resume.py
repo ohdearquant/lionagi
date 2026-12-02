@@ -1349,7 +1349,12 @@ async def test_checkpoint_spawned_node_name_collision_does_not_overwrite_planned
     # The planned entry must still read "completed" -- not clobbered to
     # "failed" by the same-named spawned child that completed after it.
     assert data["ops"] == {
-        "critic": {"agent_id": "critic", "status": "completed", "response": None}
+        "critic": {
+            "agent_id": "critic",
+            "status": "completed",
+            "response": None,
+            "artifact_dir": str(env.run.agent_artifact_dir("critic")),
+        }
     }
     # op_id "spawned-node-xyz" isn't a real UUID (test shorthand), so the
     # live-graph-node lookup in _checkpoint_record can't resolve it and
@@ -2575,7 +2580,7 @@ async def test_a_resumed_flow_resolves_mcp_from_the_directory_it_was_launched_in
         patch.object(
             flow_module,
             "resolve_checkpoint_target",
-            AsyncMock(return_value=(SimpleNamespace(), checkpoint)),
+            AsyncMock(return_value=(SimpleNamespace(run_id="earlier-run"), checkpoint)),
         ),
         patch.object(flow_module, "setup_orchestration", resume_setup),
         patch.object(flow_module, "_run_flow_inner", AsyncMock(return_value="ok result")),

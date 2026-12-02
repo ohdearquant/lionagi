@@ -92,15 +92,22 @@ class CheckpointWriter:
         status: str,
         response: Any,
         flow_context: dict[str, Any] | None = None,
+        artifact_dir: str | None = None,
     ) -> None:
         """Record one planned op's outcome and persist the whole checkpoint atomically.
 
         flow_context, when given, replaces the writer's snapshot of the
         shared context workspace — latest wins, since it accumulates rather
-        than being per-op data.
+        than being per-op data. artifact_dir is the directory the op wrote its
+        files to; a resume hands it to the op's downstream workers, and carries
+        the entry over unchanged, so a resume of a resume still names the run
+        that holds the files.
         """
         async with self._lock:
-            self.ops[agent_id] = {"agent_id": agent_id, "status": status, "response": response}
+            entry: dict[str, Any] = {"agent_id": agent_id, "status": status, "response": response}
+            if artifact_dir is not None:
+                entry["artifact_dir"] = artifact_dir
+            self.ops[agent_id] = entry
             if flow_context is not None:
                 self.flow_context = flow_context
             await self._write_locked()

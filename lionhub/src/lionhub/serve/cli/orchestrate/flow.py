@@ -47,6 +47,7 @@ from lionhub.orchestration.flow.graph import (
     write_graph_copy,
 )
 from lionhub.orchestration.job import classify_exception
+from lionhub.orchestration.runs import RunDir
 from lionhub.orchestration.spawn import (
     _PROFILE_TOOL_FIELDS,
     _is_light_codex,
@@ -428,6 +429,69 @@ def _artifact_directive(run, node_id: str, leg_expected: list[dict]) -> str:
         note += (
             f" REQUIRED: write {required_paths} in that directory — the run "
             "is marked failed if it is missing at completion."
+        )
+    return note
+
+
+def _prior_artifact_dirs(
+    checkpoint_ops: dict[str, dict], source_run: RunDir | None
+) -> dict[str, Path]:
+    """Where each op a checkpoint completed keeps its files, keyed by agent id.
+
+    The op's own recorded directory wins: a resume carries the entry over unchanged,
+    so a chain of resumes still names the run that wrote the files. An entry from a
+    checkpoint written before ops recorded their directory falls back to the run
+    being resumed.
+    """
+    dirs: dict[str, Path] = {}
+    for agent_id, entry in checkpoint_ops.items():
+        if not isinstance(entry, dict) or entry.get("status") != "completed":
+            continue
+        recorded = entry.get("artifact_dir")
+        if isinstance(recorded, str) and recorded:
+            dirs[agent_id] = Path(recorded)
+        elif source_run is not None:
+            dirs[agent_id] = source_run.agent_artifact_dir(agent_id)
+    return dirs
+
+
+def _upstream_note(
+    run,
+    agent_ids: list[str],
+    deps: list[int],
+    prior_artifact_dirs: dict[str, Path],
+    *,
+    will_run: bool,
+) -> str:
+    """The upstream-deps pointer for one worker's artifact instructions.
+
+    An upstream op an earlier run completed is pointed at that run's directory and
+    marked read-only. When the worker will run and such a directory is gone, the
+    resume is refused here, before any worker starts, rather than handing over a
+    directory that holds nothing.
+    """
+    parts = []
+    earlier = False
+    for j in deps:
+        dep_id = agent_ids[j]
+        prior = prior_artifact_dirs.get(dep_id)
+        if prior is None:
+            parts.append(f"step {j + 1} ({dep_id}): {run.agent_artifact_dir(dep_id)}/")
+            continue
+        if will_run and not prior.is_dir():
+            raise FlowResumeError(
+                f"Resume refused: operation {dep_id} completed in an earlier run, but its "
+                f"artifact directory {prior} is missing, so the operations that read its "
+                "files cannot run. Restore that directory or start a fresh run."
+            )
+        earlier = True
+        parts.append(f"step {j + 1} ({dep_id}): {prior}/ (earlier run, read-only)")
+    note = f" Upstream deps: {'; '.join(parts)}."
+    if earlier:
+        note += (
+            " A directory marked earlier run holds files an earlier run of this flow wrote;"
+            " read them there and do not change them. Write your own files only in your"
+            " artifact directory."
         )
     return note
 
@@ -889,6 +953,9 @@ class _DagState:
     worker_branches: dict[str, object] = field(default_factory=dict)
     messenger_bound: dict[str, bool] = field(default_factory=dict)
     contained_worker_profiles: dict[str, str] = field(default_factory=dict)
+    # agent_id → the earlier run's directory for each op a resumed checkpoint
+    # completed; the op's checkpoint entry keeps naming it on every later resume.
+    prior_artifact_dirs: dict[str, Path] = field(default_factory=dict)
 
 
 @dataclass
@@ -962,8 +1029,16 @@ async def _build_dag(
     reactive_spec: str,
     max_spawn: int,
     checkpoint_plan: list[dict] | None = None,
+    prior_artifact_dirs: dict[str, Path] | None = None,
 ) -> _DagState:
-    """Wire worker branches into the operation graph builder and snapshot to Studio."""
+    """Wire worker branches into the operation graph builder and snapshot to Studio.
+
+    *prior_artifact_dirs* names, for each op a resumed checkpoint completed, the
+    directory an earlier run wrote its files to. A worker that will run is pointed
+    there for such an upstream op, and the resume is refused before any worker
+    starts when that directory is gone.
+    """
+    prior_artifact_dirs = prior_artifact_dirs or {}
     assignments = plan_result.assignments
     agent_ids = plan_result.agent_ids
     dep_indices = plan_result.dep_indices
@@ -1050,11 +1125,13 @@ async def _build_dag(
             ctx.append({"assignment_inputs": list(ta.inputs)})
         artifact_note = _artifact_directive(env.run, agent_ids[i], leg_expected)
         if dep_indices[i]:
-            ups = "; ".join(
-                f"step {j + 1} ({agent_ids[j]}): {env.run.agent_artifact_dir(agent_ids[j])}/"
-                for j in dep_indices[i]
+            artifact_note += _upstream_note(
+                env.run,
+                agent_ids,
+                dep_indices[i],
+                prior_artifact_dirs,
+                will_run=agent_ids[i] not in prior_artifact_dirs,
             )
-            artifact_note += f" Upstream deps: {ups}."
         ctx.append({"artifact_instructions": artifact_note})
         if env.team_data:
             ctx.append(
@@ -1163,6 +1240,7 @@ async def _build_dag(
         worker_branches=worker_branches,
         messenger_bound=worker_messenger_bound,
         contained_worker_profiles=contained_worker_profiles,
+        prior_artifact_dirs=prior_artifact_dirs,
     )
 
 
@@ -1920,7 +1998,15 @@ async def _execute_dag(
             _checkpoint_tasks.append(
                 _asyncio.ensure_future(
                     _checkpoint_writer.record(
-                        sig.name, status=status, response=response, flow_context=flow_ctx
+                        sig.name,
+                        status=status,
+                        response=response,
+                        flow_context=flow_ctx,
+                        # A pre-completed op's files stay in the run that wrote them.
+                        artifact_dir=str(
+                            dag_state.prior_artifact_dirs.get(sig.name)
+                            or env.run.agent_artifact_dir(sig.name)
+                        ),
                     )
                 )
             )
@@ -3239,6 +3325,7 @@ async def _run_flow(
     project: str | None = None,
     pack: str | None = None,
     resume_checkpoint: dict | None = None,
+    resume_source_run: RunDir | None = None,
     allow_degraded_context: bool = False,
     retry_failed: bool = False,
     notify: str | None = None,
@@ -3475,6 +3562,14 @@ async def _run_flow(
         }
         if resume_checkpoint is not None and resume_checkpoint.get("session_id"):
             _extra_node_metadata["resumed_from"] = resume_checkpoint["session_id"]
+        # run.json names the run and session a resumed run continues, so the link
+        # survives without the state database.
+        _resume_manifest: dict = {}
+        if resume_checkpoint is not None:
+            if resume_source_run is not None:
+                _resume_manifest["resumed_from_run"] = resume_source_run.run_id
+            if resume_checkpoint.get("session_id"):
+                _resume_manifest["resumed_from_session"] = resume_checkpoint["session_id"]
         # The playbook file that ran and, when it hid one, the user's global file of the
         # same name; a resume replays them from the checkpoint config.
         _extra_node_metadata.update(playbook_resolution or {})
@@ -3504,6 +3599,7 @@ async def _run_flow(
                 project=project,
                 artifact_contract=artifact_contract,
                 extra_node_metadata=_extra_node_metadata,
+                run_manifest_extra=_resume_manifest,
             )
 
             _worker_owner = (env._live_persist or {}).get("worker_spawn_owner")
@@ -3546,6 +3642,7 @@ async def _run_flow(
                 show_graph=show_graph,
                 reactive_spec=reactive_spec,
                 resume_checkpoint=resume_checkpoint,
+                resume_source_run=resume_source_run,
                 allow_degraded_context=allow_degraded_context,
                 retry_failed=retry_failed,
                 checkpoint_config=_checkpoint_config,
@@ -3788,6 +3885,7 @@ async def _run_flow_inner(
     retry_failed: bool = False,
     checkpoint_config: dict | None = None,
     graph_source: GraphSource | None = None,
+    resume_source_run: RunDir | None = None,
 ) -> str:
     """Sequence the flow phases: plan → [dry-run] → build → execute → synthesize → finalize.
 
@@ -4035,6 +4133,11 @@ async def _run_flow_inner(
         reactive_spec=reactive_spec,
         max_spawn=max_spawn,
         checkpoint_plan=plan_entries if resume_checkpoint is not None else None,
+        prior_artifact_dirs=(
+            _prior_artifact_dirs(resume_checkpoint.get("ops") or {}, resume_source_run)
+            if resume_checkpoint is not None
+            else None
+        ),
     )
 
     if resume_checkpoint is not None:
@@ -4236,6 +4339,7 @@ async def _resume_flow(
         return await _run_flow(
             prompt=checkpoint.get("prompt", ""),
             resume_checkpoint=checkpoint,
+            resume_source_run=_run_dir,
             allow_degraded_context=allow_degraded_context,
             retry_failed=retry_failed,
             **({"graph_source": graph_source} if graph_source is not None else {}),
