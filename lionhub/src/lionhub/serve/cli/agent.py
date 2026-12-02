@@ -2117,6 +2117,7 @@ async def _run_agent(
     workload: str | None = None,
     *,
     notify_sender: str | None = None,
+    correlation_id: str | None = None,
     mcp_submit_snapshot: str | None = None,
     hooks_from_snapshot: str | None = None,
     account: str | None = None,
@@ -3323,7 +3324,9 @@ async def _run_agent(
         from lionhub.serve.cli.orchestrate._notify import notice_context_for_run
         from lionhub.state.compat import StateCompatibilityRefused
 
-        notice_context = notice_context_for_run(run, cwd=cwd, sender=notify_sender)
+        notice_context = notice_context_for_run(
+            run, cwd=cwd, sender=notify_sender, correlation_id=correlation_id
+        )
         try:
             live = await setup_agent_persist(
                 branch,
@@ -3441,6 +3444,7 @@ async def _run_agent(
                 on_rejection=_notify_override_refused,
                 run=run,
                 final_response=lambda: final_response,
+                notice_context=notice_context,
             )
 
         # Bind this run into the notify.on_terminal handler at registration time so
@@ -3509,6 +3513,7 @@ async def _run_agent(
                         reason_code=_reason_code,
                         occurred_at=time.time(),
                         final_response=final_response,
+                        notice_context=notice_context,
                     )
                 except Exception as _notify_exc:  # noqa: BLE001 — a notifier failure must never affect the run
                     log_error(f"direct-path notify.on_terminal delivery failed: {_notify_exc!r}")
@@ -4217,6 +4222,7 @@ async def _run_agent(
                     workload=workload,
                     notify=notify,
                     notify_sender=notify_sender,
+                    correlation_id=correlation_id,
                     mcp_config=None if mcp_copy_written else mcp_config,
                     no_mcp_config=no_mcp_config,
                     **(
@@ -4611,6 +4617,7 @@ def run_agent(args: argparse.Namespace) -> int:
                 context_budget=getattr(args, "context_budget", None),
                 notify=getattr(args, "notify", None),
                 notify_sender=getattr(args, "notify_sender", None),
+                correlation_id=getattr(args, "correlation_id", None),
                 images=image_uris,
                 mcp_config=getattr(args, "mcp_config", None),
                 no_mcp_config=getattr(args, "no_mcp_config", False),

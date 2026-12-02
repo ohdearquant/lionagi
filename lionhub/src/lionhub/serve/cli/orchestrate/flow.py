@@ -3243,6 +3243,7 @@ async def _run_flow(
     retry_failed: bool = False,
     notify: str | None = None,
     notify_sender: str | None = None,
+    correlation_id: str | None = None,
     mcp_config: str | None = None,
     no_mcp_config: bool = False,
     mcp_submit_snapshot: str | None = None,
@@ -3398,7 +3399,9 @@ async def _run_flow(
         _notify_scope_name: str | None = None
         _notify_entity_kind = "invocation" if invocation_id else "session"
         _notify_entity_id = invocation_id if invocation_id else str(env.session.id)
-        notice_context = notice_context_for_run(env.run, cwd=cwd, sender=notify_sender)
+        notice_context = notice_context_for_run(
+            env.run, cwd=cwd, sender=notify_sender, correlation_id=correlation_id
+        )
         if notify:
             from lionhub.state.lifecycle.notify_settings import (
                 record_notify_rejection_to_run,
@@ -3423,6 +3426,7 @@ async def _run_flow(
                 on_rejection=_notify_override_refused,
                 run=env.run,
                 final_response=lambda: getattr(env, "_notify_final_response", None),
+                notice_context=notice_context,
             )
             env._capture_notify_response = _notify_scope_name is not None
 
@@ -4125,10 +4129,11 @@ async def _resume_flow(
     show_graph: bool = False,
     notify: str | None = None,
     notify_sender: str | None = None,
+    correlation_id: str | None = None,
 ) -> tuple[str, str]:
     """Resolve a checkpointed run/session id and replay it through _run_flow.
-    dry_run/show_graph/notify/notify_sender come from the current invocation (presentation
-    overrides); every other _run_flow kwarg replays the persisted config."""
+    dry_run/show_graph/notify/notify_sender/correlation_id come from the current invocation
+    (presentation overrides); every other _run_flow kwarg replays the persisted config."""
     _run_dir, checkpoint = await resolve_checkpoint_target(target)
     config = dict(checkpoint.get("config") or {})
     # A written graph's run: its plan is replayed from the checkpoint, and the copy of the
@@ -4232,6 +4237,7 @@ async def _resume_flow(
     if notify is not None:
         config["notify"] = notify
     config["notify_sender"] = notify_sender
+    config["correlation_id"] = correlation_id
     try:
         return await _run_flow(
             prompt=checkpoint.get("prompt", ""),

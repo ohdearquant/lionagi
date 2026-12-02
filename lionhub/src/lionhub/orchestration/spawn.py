@@ -819,6 +819,15 @@ def add_common_cli_args(
         help="Include this sender label in the configured terminal notice.",
     )
     parser.add_argument(
+        "--correlation-id",
+        metavar="ID",
+        default=None,
+        help=(
+            "Your own value for matching this run to its terminal notice. It is "
+            "returned unchanged as correlation_id in every notice the run sends."
+        ),
+    )
+    parser.add_argument(
         "--timeout",
         metavar="SECONDS",
         type=int,

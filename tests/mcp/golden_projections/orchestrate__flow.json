@@ -36,6 +36,11 @@
         "type": "boolean",
         "x-flag": "--bypass"
       },
+      "correlation_id": {
+        "description": "Your own value for matching this run to its terminal notice. It is returned unchanged as correlation_id in every notice the run sends.",
+        "type": "string",
+        "x-flag": "--correlation-id"
+      },
       "cwd": {
         "description": "Directory the agent's process runs in \u2014 the repo or worktree it acts on. Defaults to the current directory.",
         "type": "string",

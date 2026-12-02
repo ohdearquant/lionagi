@@ -78,6 +78,18 @@ async def test_registered_scope_fires_with_legacy_payload_shape(tmp_path: Path):
 
     payload = json.loads(out_file.read_text())
     assert payload == {
+        "schema_version": 1,
+        "run_id": None,
+        "label": None,
+        "sender": None,
+        "output_dir": None,
+        "correlation_id": None,
+        "correlation": {
+            "invocation_id": None,
+            "session_id": None,
+            "schedule_run_id": None,
+            "run_id": None,
+        },
         "invocation_id": "inv-123",
         "kind": "flow",
         "playbook": None,
@@ -159,12 +171,16 @@ async def test_final_response_matches_in_every_notify_transport(
         b'{"invocation_id": "inv-123", "kind": "flow", "playbook": null, '
         b'"status": "completed", "reason_code": "run.completed.ok", "save_dir": %s, '
         b'"cwd": "/repo", "exit_class": "success", "started_at": 1.0, "ended_at": 2.0, '
-        b'"final_response": %s, "final_response_truncated": %s, "final_response_path": %s}'
+        b'"final_response": %s, "final_response_truncated": %s, "final_response_path": %s, '
+        b'"schema_version": 1, "run_id": "notify-response", "label": null, "sender": null, '
+        b'"output_dir": %s, "correlation_id": null, "correlation": {"invocation_id": null, '
+        b'"session_id": null, "schedule_run_id": null, "run_id": null}}'
     ) % (
         json.dumps(str(run.artifact_root)).encode(),
         json.dumps(preview).encode(),
         b"true" if truncated else b"false",
         json.dumps(str(artifact)).encode(),
+        json.dumps(str(run.artifact_root)).encode(),
     )
     assert env_payload.encode() == legacy_payload
     communicate.assert_awaited_once_with(legacy_payload)

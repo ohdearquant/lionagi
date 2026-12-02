@@ -1037,7 +1037,10 @@ notify:
 
 Or per submit: `notify` overrides the delivery command for one run (a JSON argv
 list), `notify_seat` fills the `{target}` placeholder, and `notify_sender` fills
-`{sender}`, naming the actor signing the notice. A submission that names either
+`{sender}`, naming the actor signing the notice. `correlation_id` is a value of
+the caller's own: the job handle and every terminal notice for the run return it
+unchanged in the `correlation_id` field, the same field a CLI run started with
+`--correlation-id` uses. A submission that names `notify_seat` or `notify_sender`
 but has no delivery command from `notify`, the environment or the settings still
 runs, and its submit handle carries a `notify_warning` saying nothing will be
 sent. By default an explicit sender is

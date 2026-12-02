@@ -593,6 +593,7 @@ class TerminalNoticeContext:
     sender: str | None = None
     cwd: str | None = None
     output_dir: str | None = None
+    correlation_id: str | None = None
 
     def payload(self, envelope: RunTerminalEnvelope) -> dict[str, Any]:
         output_dir = self.output_dir or next(
@@ -612,6 +613,7 @@ class TerminalNoticeContext:
             sender=self.sender,
             cwd=self.cwd,
             output_dir=output_dir,
+            correlation_id=self.correlation_id,
             extensions=envelope.to_dict(),
         )
 
@@ -625,9 +627,14 @@ def build_terminal_notice_payload(
     sender: str | None = None,
     cwd: str | None = None,
     output_dir: str | None = None,
+    correlation_id: str | None = None,
     extensions: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build the common executable-notifier fields and retain existing extension fields."""
+    """Build the common executable-notifier fields and retain existing extension fields.
+
+    *correlation_id* is the caller's own value, given at submit, returned unchanged;
+    it is ``None`` when the caller gave none.
+    """
     payload = dict(extensions or {})
     payload.setdefault("schema_version", SCHEMA_VERSION)
     payload.update(
@@ -638,6 +645,7 @@ def build_terminal_notice_payload(
         sender=sender,
         cwd=cwd,
         output_dir=output_dir,
+        correlation_id=correlation_id,
     )
     return payload
 

@@ -1424,6 +1424,7 @@ def submit(
     notify_command: str | None = None,
     notify_target: str | None = None,
     notify_sender: str | None = None,
+    correlation_id: str | None = None,
     mcp_config: str | None = None,
     no_mcp_config: bool = False,
     exclude_mcp_servers: list[str] | None = None,
@@ -1816,6 +1817,10 @@ def submit(
         "notify_command": notify_command,
         "notify_target": notify_target,
         "notify_sender": notify_sender,
+        # The caller's own correlation value, already on the child's argv as
+        # --correlation-id; kept here so a notice sent for a run that never got
+        # that far still carries it.
+        "correlation_id": correlation_id,
         "notify_warning": notify_warning,
         # The actor a write-capable run signs as, the config minted for it, and
         # the submitting actor it was derived from. None for every other submit.
@@ -1919,6 +1924,7 @@ def submit(
         "excluded_mcp_servers": recorded_exclusions,
         "mcp_config_servers": declared_mcp_servers,
         "notify_sender": notify_sender,
+        "correlation_id": correlation_id,
         **({"notify_warning": notify_warning} if notify_warning else {}),
         "child_actor": minted.actor if minted else None,
         "child_actor_config": minted.config_path if minted else None,
