@@ -254,7 +254,8 @@ async def test_auto_resume_fires_once_on_timeout(monkeypatch, tmp_path, caplog):
     assert len({run.run_id for run in call_count["runs"]}) == 2
     assert len({run.state_root for run in call_count["runs"]}) == 2
     assert insts[1].endswith("continue and conclude the task")
-    assert timeouts == [30, 30]  # resumed leg gets the same timeout budget
+    # The two legs share the one 30-second deadline; under two minutes it is halved.
+    assert timeouts == [15.0, 15.0]
     warn_text = " ".join(rec.message for rec in caplog.records)
     assert "auto-resume" in warn_text
     assert "sess-timeout" in warn_text

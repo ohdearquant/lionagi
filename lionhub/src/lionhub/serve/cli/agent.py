@@ -125,6 +125,7 @@ from lionhub.orchestration.spawn import (
     normalize_effort,
     resolve_account_integrations,
     resolve_persisted_effort,
+    split_run_deadline,
 )
 from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
 from lionhub.providers._subagent_admission import (
@@ -2124,6 +2125,7 @@ async def _run_agent(
     _lost_write_out: dict[str, Any] | None = None,
     _worker_spawn_continuation: object | None = None,
     _job_result_run: RunDir | None = None,
+    _deadline_record: dict[str, Any] | None = None,
 ) -> tuple[str, str, str, str, str | None]:
     """Execute one agent turn; returns (result, provider, branch_id, terminal_status, session_id).
 
@@ -3139,6 +3141,16 @@ async def _run_agent(
         if profile and profile.system_prompt and not composed_via_create_agent:
             branch.msgs.add_message(system=profile.system_prompt)
 
+        # The one deadline the caller or the profile set bounds the whole run. With an
+        # automatic continuation armed, this leg ends early enough to leave the
+        # continuation its share of that deadline. A continuation arrives with the
+        # first leg's record and its own share as *timeout*.
+        _resume_window: float | None = None
+        if timeout is not None and _deadline_record is None:
+            _deadline_record = {"seconds": timeout, "origin": timeout_origin}
+            if resume_on_timeout and not _auto_resumed:
+                timeout, _resume_window = split_run_deadline(timeout)
+                _deadline_record["legs"] = [timeout, _resume_window]
         if timeout is not None:
             preamble = build_deadline_preamble(timeout)
             prompt = preamble + prompt
@@ -3298,10 +3310,11 @@ async def _run_agent(
             run_manifest["api_usage"] = _api_usage.snapshot()
         if context_from:
             run_manifest["context_from"] = list(context_from)
-        if timeout is not None:
-            # The deadline the run is held to, and whether the caller's timeout or the
-            # profile's set it, so a reader of the run need not re-derive the precedence.
-            run_manifest["deadline"] = {"seconds": timeout, "origin": timeout_origin}
+        if _deadline_record is not None:
+            # The deadline the run is held to, whether the caller's timeout or the
+            # profile's set it, and each leg's share when a continuation is armed, so a
+            # reader of the run need not re-derive the precedence or the split.
+            run_manifest["deadline"] = dict(_deadline_record)
         # A run whose own endpoint sends through the account router does not use the launcher's
         # account name: the router picks the account for each request and ignores the variable.
         # Its api_usage record names the account that paid.
@@ -4185,7 +4198,12 @@ async def _run_agent(
             # status rather than an interim one.
             warn(
                 f"[auto-resume] session {session_id or branch_id} timed out after "
-                f"{timeout}s — resuming once with 'continue and conclude the task'"
+                f"{timeout}s; resuming once with 'continue and conclude the task'"
+                + (
+                    f" for the last {_resume_window:g}s of the run's deadline"
+                    if _resume_window is not None
+                    else ""
+                )
             )
             # Carry the model forward explicitly — None would let the profile's
             # model silently re-apply on the resumed leg, switching models.
@@ -4213,7 +4231,9 @@ async def _run_agent(
                     effort=effort,
                     agent_name=agent_name,
                     cwd=cwd,
-                    timeout=timeout,
+                    # The continuation's share of the run's one deadline, never a
+                    # fresh copy of it.
+                    timeout=_resume_window if _resume_window is not None else timeout,
                     fast=fast,
                     invocation_id=invocation_id,
                     project=project,
@@ -4241,6 +4261,7 @@ async def _run_agent(
                     ),
                     _lost_write_out=_resumed_lost,
                     _job_result_run=_job_result_run,
+                    _deadline_record=_deadline_record,
                 )
             finally:
                 # The marker's own write runs on a daemon thread that can fail or not finish, and this

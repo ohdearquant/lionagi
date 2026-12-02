@@ -90,7 +90,7 @@ Available on `li agent`, `li o fanout`, `li o flow`. Source: `lionhub/src/lionhu
 | `--theme {light,dark}` | none | Terminal theme |
 | `--effort LEVEL` | none | Override effort; provider-specific limits are normalized or clamped. Gemini CLI folds effort into its resolved model tier; direct `gemini` API has no effort setting |
 | `--cwd DIR` | none | Working directory for CLI endpoint |
-| `--timeout SECONDS` | none | Hard wall-clock timeout; partial branches saved. Injects a `[DEADLINE]` preamble into the agent's first message so it can pace itself |
+| `--timeout SECONDS` | none | Hard wall-clock timeout for the whole run, an automatic continuation included; partial branches saved. Injects a `[DEADLINE]` preamble into the agent's first message so it can pace itself |
 | `--invocation ID` | none | Group the session under an ID from `li invoke start` |
 | `--project NAME` | auto | Override project detection from config/git metadata |
 
@@ -139,7 +139,7 @@ li agent [model] prompt [flags]
 | `--context-from REF` | none | Inject distilled context from a prior session id, branch id, run id, or file path into the new branch's first instruction (above the prompt). Repeatable — refs concatenate in argv order, sharing one budget. `cli/_context_from.py` |
 | `--context-budget N` | `8000` | Total token budget (~4 chars/token) for `--context-from` content, shared across all refs. |
 | `--idle-timeout SECONDS` | `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`) | Stop the run as stalled (`WorkerLivenessError`) when the worker emits nothing for this long after it has started answering. `1` to `2**53 - 1`; `0` is refused. A profile's `idle_timeout` sets it for a role, and the flag wins over the profile. Raise it for a model that thinks long between outputs. It watches a CLI worker's streamed output; an API-model leg's turn is bounded by `--timeout` instead. |
-| `--resume-on-timeout` | false | Resume a timed-out agent session once with a bounded continuation |
+| `--resume-on-timeout` | false | Resume a timed-out agent session once, within the last part of the run's deadline (see below) |
 | `--workload light\|heavy` | profile's `workload`, else `heavy` | How the leg counts against the machine-wide agent caps and how a CLI worker is confined; see [Agent caps and workload](#agent-caps-and-workload). |
 
 `-r` and `-c` are mutually exclusive. `--context-from` is rejected together with `-r` / `-c` (resume already carries the source context). Common flags apply.
@@ -150,6 +150,16 @@ and a new generation. A separate invocation cannot resume a session that is stil
 running. `--resume-on-timeout` continues that same execution once: it keeps the
 session and generation, waits for the parent's owned work and database close,
 and starts a new diagnostic run directory through a single-use in-process handoff.
+
+The deadline (`--timeout`, or the profile's `timeout`) bounds the whole run, the
+continuation included. With `--resume-on-timeout` the first attempt gets the
+deadline minus a continuation window, and the continuation gets the window. The
+window is 10% of the deadline, at least 60 seconds and never more than half of
+it: a 3600 s deadline splits 3240 s + 360 s, a 300 s deadline 240 s + 60 s, a
+100 s deadline 50 s + 50 s. Without it the first attempt has the whole deadline.
+The run's `deadline` record in `run.json` lists the two shares as `legs`. A
+timed-out run returns within 1 second of its deadline; stopping the provider's
+process after the cancel is not counted in that second.
 
 `--context-from` resolves the ref in order — session id, branch id, run id, then file path — erroring loudly on an unresolvable or ambiguous (2+ match) ref rather than spawning with silently-missing context. Distillation is mechanical (no LLM): a saved artifact/summary verbatim if it fits, else the initial instruction plus final assistant message, else a loudly-marked head/tail truncation.
 
@@ -1320,11 +1330,11 @@ All frontmatter fields are optional; matching CLI flags override them at invocat
 | `tools` | Claude Code only. List of the built-in tools the agent has at all, for example `[Read, Grep, Glob]`; it becomes `--tools`. Each entry is a non-empty string and the list must name at least one tool: an empty list is refused rather than read as "no tools" or "no restriction". The one other value is the word `none`, written with no list around it (`tools: none`): the agent has no built-in tool at all (`--tools ""`) and works only through the MCP servers it is handed, so a role that also names its servers with `--mcp-config` reads, writes and runs commands nowhere but through them. A list that names `none` as a tool is refused. Leave the field out to keep every built-in tool |
 | `allowed_tools` | Claude Code only. List of tools (or tool patterns such as `Bash(git status:*)`) the agent may use without asking; it becomes `--allowedTools`. Each entry is a non-empty string |
 | `disallowed_tools` | Claude Code only. List of tools the agent may not use; it becomes `--disallowedTools`. Each entry is a non-empty string. A `light` workload adds `Edit`, `Write` and `NotebookEdit` to this list |
-| `timeout` | Default hard timeout in seconds. `--timeout` (or the `timeout` a caller passes) wins over it. The run records the deadline it is held to as `deadline` in its `run.json`, with `seconds` and `origin` (`explicit` or `profile`), which `job.status` returns under `run`; a run past it ends as `timed_out` |
+| `timeout` | Default hard timeout in seconds. `--timeout` (or the `timeout` a caller passes) wins over it. The run records the deadline it is held to as `deadline` in its `run.json`, with `seconds` and `origin` (`explicit` or `profile`), plus `legs` (the first attempt's share and the continuation's) when `resume_on_timeout` splits it, which `job.status` returns under `run`; a run past it ends as `timed_out` |
 | `idle_timeout` | Seconds of silence from an answering worker before the run counts as stalled; defaults to `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`). `--idle-timeout` overrides it |
 | `workload` | `light` or `heavy` (default). Sets how the role's CLI workers count against the agent caps and how they are confined; see [Agent caps and workload](#agent-caps-and-workload). Any other value reads as `heavy` with a warning. `--workload` overrides it, and orchestration workers take their own profile's value |
 | `scratch` | `true` or `keep` gives each `li agent` run of the role a writable directory of its own, `scratch` in the run's state directory; see [Scratch directory](#scratch-directory). `false` or no key gives none, and any other value refuses the profile |
-| `resume_on_timeout` | Set to `once` for one bounded automatic continuation |
+| `resume_on_timeout` | Set to `once` for one automatic continuation inside the run's deadline; see [`li agent`](#li-agent) for how the deadline is split |
 | `lion_system` | Prepend `LION_SYSTEM_MESSAGE` to the body (default: `true`) |
 | `artifact_defaults` | Expected-artifact defaults; see [ADR-0064](adr/ADR-0064-cli-execution-outcome-and-completion-record.md) |
 
