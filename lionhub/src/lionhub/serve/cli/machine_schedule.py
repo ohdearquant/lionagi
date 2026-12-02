@@ -580,7 +580,8 @@ def _apply(argv: list[str]) -> dict[str, Any]:
             except ScheduleSetError as exc:
                 raise MachineError(
                     "conflict",
-                    "the store changed while this apply was planning; nothing was written",
+                    "the set or the store changed while this apply was planning; "
+                    "nothing was written",
                     detail={"errors": [{"name": n, "message": m} for n, m in exc.errors]},
                 ) from exc
             return result.plan, result.created_ids, True

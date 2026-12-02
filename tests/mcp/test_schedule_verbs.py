@@ -488,8 +488,16 @@ def test_apply_writes_nothing_when_a_row_belongs_to_another_set(store):
     assert _rows(replan) == [("lionagi/nightly", "UNCHANGED", schedule_id)]
 
 
-def test_apply_inside_an_agent_is_refused_and_writes_nothing(store, monkeypatch):
-    # The verb runs the command as a child, which inherits where this server runs.
+def test_apply_refuses_a_relative_path(tmp_path):
+    entry = call("schedule.apply", {"file": "schedules.yaml", "dry_run": True})
+    assert entry["ok"] is False
+    assert entry["error"]["kind"] == "invalid_input"
+    assert "absolute" in entry["error"]["message"]
+
+
+def test_apply_called_by_an_agent_is_refused_and_writes_nothing(store, monkeypatch):
+    # The server runs the command in a child that inherits its environment, so the agent
+    # depth of the agent that started the server reaches the command's own refusal.
     tmp_path, write = store
     path = write(_VALID_SET.format(cwd=tmp_path))
     monkeypatch.setenv("LIONAGI_AGENT_DEPTH", "1")
@@ -499,16 +507,32 @@ def test_apply_inside_an_agent_is_refused_and_writes_nothing(store, monkeypatch)
     assert entry["error"]["kind"] == "conflict"
     assert "nested agent refused" in entry["error"]["message"]
 
-    # A dry run stays open there, and shows the refused apply wrote nothing.
-    replan = result_of("schedule.apply", {"file": path, "dry_run": True})
-    assert _rows(replan) == [("lionagi/nightly", "CREATE", None)]
+    # A dry run writes nothing, so an agent may still ask for the plan, which shows no row.
+    data = result_of("schedule.apply", {"file": path, "dry_run": True})
+    assert _rows(data) == [("lionagi/nightly", "CREATE", None)]
 
 
-def test_apply_refuses_a_relative_path(tmp_path):
-    entry = call("schedule.apply", {"file": "schedules.yaml", "dry_run": True})
-    assert entry["ok"] is False
-    assert entry["error"]["kind"] == "invalid_input"
-    assert "absolute" in entry["error"]["message"]
+def test_apply_refuses_as_a_conflict_when_the_store_changes_before_the_commit(store, monkeypatch):
+    # In this process: a row changing between the plan and the commit cannot be timed
+    # from outside the child, so the commit's refusal is raised here instead.
+    from lionhub.orchestration.schedule import declaration
+    from lionhub.serve.cli.machine import MachineError
+    from lionhub.serve.cli.machine_schedule import _apply
+    from lionhub.state import db as db_mod
+
+    tmp_path, write = store
+    path = write(_VALID_SET.format(cwd=tmp_path))
+    monkeypatch.setattr(db_mod, "DEFAULT_DB_PATH", tmp_path / "home" / "state.db")
+    message = "schedule row x changed while this apply was planning"
+
+    async def changed(*args, **kwargs):
+        raise declaration.ScheduleSetError([("lionagi/nightly", message)])
+
+    monkeypatch.setattr(declaration, "apply_schedule_set", changed)
+    with pytest.raises(MachineError) as refused:
+        _apply([path])
+    assert refused.value.kind == "conflict"
+    assert refused.value.detail == {"errors": [{"name": "lionagi/nightly", "message": message}]}
 
 
 # ── the closed surface ───────────────────────────────────────────────────────
