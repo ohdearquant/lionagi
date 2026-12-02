@@ -97,19 +97,30 @@ class KhiveInjectionPolicy:
             raise ValueError(f"cadence must be one of {_VALID_CADENCE}, got {self.cadence!r}")
 
 
-def _named_store_server(path: Any, *, profile: str) -> dict[str, Any]:
+class _NamedStoreServer(dict):
+    """A khive server that ``_named_store_server`` read from an agent profile's store setting.
+
+    ``KhiveInjectionProvider`` keeps the store-selecting args (``--config``, ``--db``) of a
+    server of this type and refuses them on any other server whose command is ``kkernel``.
+    """
+
+
+def _named_store_server(path: Any, *, profile: str) -> _NamedStoreServer:
     """The khive server that an agent profile's ``khive_injection.mcp_config`` names.
 
     ``path`` is an absolute path, with a leading ``~`` expanded, to an MCP config file in the
     ``{"mcpServers": {...}}`` form. The file must name exactly one khive server, a server whose
     command is ``kkernel``, and that command must be found on this machine (an absolute path
     to an executable file, or a name on this process's ``PATH``). The server's env must not
-    set ``KHIVE_NAMESPACE``, ``KHIVE_CONFIG`` or ``KHIVE_DB``: an agent's khive servers never
-    keep them, so a store chosen that way would be lost. A database or config file is named in
-    the server's args instead; a namespace cannot be chosen there either, since attribution
-    removes a namespace option from the args. Any other value raises ValueError naming the profile, so an agent
-    whose profile names a store it cannot reach does not start, and its recall never falls
-    back to the default store.
+    set any name in ``STORE_SELECTING_ENV``: an agent's khive servers never keep them, so a
+    store chosen that way would be lost. A database or config file is named in the server's
+    args instead; a namespace cannot be chosen there either, since attribution removes a
+    namespace option from the args. Any other value raises ValueError naming the profile, so
+    an agent whose profile names a store it cannot reach does not start, and its recall never
+    falls back to the default store.
+
+    The server is returned as a ``_NamedStoreServer``, the one server whose ``--config`` and
+    ``--db`` options ``KhiveInjectionProvider`` keeps.
     """
     from lionhub.orchestration.mcp_config import McpConfigError, resolve_spawn_mcp_servers
 
@@ -142,7 +153,7 @@ def _named_store_server(path: Any, *, profile: str) -> dict[str, Any]:
             f"{setting} {path!r} names {found}; it must name exactly one, "
             "a server whose command is kkernel"
         )
-    server = dict(servers[khive[0]])
+    server = _NamedStoreServer(servers[khive[0]])
     env = server.get("env")
     chosen = [name for name in STORE_SELECTING_ENV if isinstance(env, Mapping) and name in env]
     if chosen:
@@ -433,7 +444,10 @@ class KhiveInjectionProvider:
 
     ``actor`` names the khive actor the spawned server runs as (for example
     ``agent:implementer``), so recall and writeback are attributed to it. When it is
-    None the server keeps the identity of the launching process.
+    None the server keeps the identity of the launching process. With ``actor`` set, a
+    server in ``mcp_config`` whose command is ``kkernel`` and whose args pass ``--config``
+    or ``--db`` raises ``ConfigurationError``, unless it is the server
+    ``_named_store_server`` returned for an agent profile's ``khive_injection.mcp_config``.
 
     ``cwd`` is the directory the agent's own khive servers start in. The spawned server
     starts there too, unless its config names a directory of its own, so it reads the
@@ -458,9 +472,14 @@ class KhiveInjectionProvider:
             )
         self.policy = policy
         self.name = f"khive_injection:{policy.profile_id}"
+        # Only the server _named_store_server returned may choose its store; on any other
+        # kkernel server, attribution refuses --config and --db.
+        named_store = isinstance(mcp_config, _NamedStoreServer)
         server = dict(mcp_config or _DEFAULT_MCP_CONFIG)
         if actor is not None:
-            server = attribute_khive_servers({"khive": server}, actor, cwd=cwd)["khive"]
+            server = attribute_khive_servers(
+                {"khive": server}, actor, cwd=cwd, keep_store_args=named_store
+            )["khive"]
         if cwd is not None:
             server.setdefault("cwd", os.fspath(cwd))
         self._mcp_config = server
