@@ -51,7 +51,9 @@ class AgenticEndpoint(Endpoint):
     # endpoint that sets this; any other endpoint is sent the whole conversation every turn. Each
     # call records which it was as ``metadata["continuation"]``: ``"native"`` (the request named a
     # session to continue), ``"replay"`` (it carried the whole conversation) or ``"resume_failed"``
-    # (the CLI refused the session the request named).
+    # (the CLI refused the session the request named). A streamed turn sent again with the whole
+    # conversation after such a refusal is marked ``"resume_failed"`` too, although its own
+    # request named no session.
     continues_natively: ClassVar[bool] = False
     # The request fields whose value makes a request continue a session rather than start one.
     continuation_fields: ClassVar[tuple[str, ...]] = ("resume",)

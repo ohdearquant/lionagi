@@ -4867,11 +4867,14 @@ class CodexCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
                 self.session_id = session.session_id
             empty = empty_turn_error(session)
             if empty is not None:
+                empty.provider_session_id = session.session_id or None
                 raise empty
-            raise classify_provider_error(
+            failure = classify_provider_error(
                 "\n".join(named or failures) or "Codex session failed",
                 status=session.error_status,
             )
+            failure.provider_session_id = session.session_id or None
+            raise failure
         if not session.result:
             texts = [c.content for c in session.chunks if c.type == "text" and c.content]
             session.result = "\n".join(texts)

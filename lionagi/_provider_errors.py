@@ -25,10 +25,15 @@ class ProviderError(RuntimeError):
     joined as a completed turn joins it, when the error ended a turn that had
     already produced text; ``None`` when nothing was delivered or the raiser did
     not collect it. ``run_and_collect`` sets it.
+
+    ``provider_session_id`` is the session or thread id the CLI reported for the call that failed,
+    when the raiser knew one; ``None`` otherwise. A CLI endpoint sets it, so the id a failed call
+    records is read from that call's own error, never from the endpoint every call shares.
     """
 
     retryable: ClassVar[bool] = False
     partial_text: str | None
+    provider_session_id: str | None
 
     def __init__(
         self,
@@ -41,6 +46,7 @@ class ProviderError(RuntimeError):
         self.stderr_tail: str = stderr_tail
         self.raw: str = raw or message
         self.partial_text = None
+        self.provider_session_id = None
 
 
 class _WorkerSpawnAdmissionError(ProviderError):

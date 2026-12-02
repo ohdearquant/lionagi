@@ -315,6 +315,24 @@ def _reported_session_id(chunk: Any) -> str | None:
     return session_id if isinstance(session_id, str) and session_id else None
 
 
+def _failed_call_session_id(error: Any) -> str | None:
+    """The session or thread id a failed call's own error carries, else None.
+
+    A CLI endpoint that fails after its CLI reported a session sets ``provider_session_id`` on the
+    error it raises; an error raised from that one is searched through its ``__cause__``. The id
+    the endpoint holds is never read here: another call on the same endpoint can set it while
+    this call runs.
+    """
+    seen: set[int] = set()
+    while isinstance(error, BaseException) and id(error) not in seen:
+        seen.add(id(error))
+        session_id = getattr(error, "provider_session_id", None)
+        if isinstance(session_id, str) and session_id:
+            return session_id
+        error = error.__cause__
+    return None
+
+
 _INPUT_KEYS = (
     "prompt_tokens",
     "input_tokens",
@@ -1031,9 +1049,6 @@ class iModel:  # noqa: N801
         try:
             restored_resume = None
             agentic = isinstance(self.endpoint, AgenticEndpoint)
-            # The id the endpoint holds as reported before this call, so an id the call reports
-            # without returning it (a failed call) is still told apart from an earlier call's.
-            reported_before = self.endpoint.reported_session_id if agentic else None
             if api_call is None:
                 kw.pop("stream", None)
                 # The id this call is about to resume, when it is one a snapshot restored that no
@@ -1105,16 +1120,12 @@ class iModel:  # noqa: N801
             ):
                 completed_call.metadata["continuation"] = "resume_failed"
             # The session or thread id the CLI reported for this call, returned with its
-            # response or, when it failed, left on the endpoint.
+            # response or, when it failed, carried by the call's own error.
             reported = (
                 response.get("session_id") if agentic and isinstance(response, dict) else None
             )
-            if (
-                not reported
-                and agentic
-                and self.endpoint.reported_session_id not in (None, reported_before)
-            ):
-                reported = self.endpoint.reported_session_id
+            if not reported and agentic and completed_call is not None:
+                reported = _failed_call_session_id(completed_call.execution.error)
             if reported and completed_call is not None:
                 completed_call.metadata["provider_session_id"] = reported
             if response:

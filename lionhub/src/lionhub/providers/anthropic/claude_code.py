@@ -1410,10 +1410,12 @@ class ClaudeCodeCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
             # below can name a different failure than the one that ended the run.
             if session.session_id:
                 self.session_id = session.session_id
-            raise classify_provider_error(
+            failure = classify_provider_error(
                 session.result or "Claude Code session failed",
                 status=session.error_status,
             )
+            failure.provider_session_id = session.session_id or None
+            raise failure
         texts = []
         for sc in session.chunks:
             if sc.type == "text" and sc.content is not None:

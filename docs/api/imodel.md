@@ -384,8 +384,11 @@ Codex and Pi start a new session for every request, so they are sent the whole c
 each time; the id each one reports is still kept as `provider_session_id` and is never sent
 back. Every CLI call records two keys in its metadata: `continuation`, which is `native` when
 the request continued a session the CLI holds, `replay` when it sent the whole conversation,
-and `resume_failed` when it named a session the CLI no longer holds; and
-`provider_session_id`, the session the CLI reported for that call. `branch.run` and
+and `resume_failed` when it named a session the CLI no longer holds. The answer a streamed turn
+keeps after such a refusal is also marked `resume_failed`, although its own request carried the
+whole conversation and named no session, so a saved branch shows which turns lost their session.
+The second key is `provider_session_id`, the session the CLI reported for that call, read from
+the call's own response or, when the call failed, from its own error. `branch.run` and
 `branch.chat` copy both onto the metadata of the `AssistantResponse` they add, so each turn of
 a saved branch says how it reached the model.
 

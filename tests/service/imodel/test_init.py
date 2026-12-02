@@ -10,6 +10,7 @@ from unittest.mock import patch
 import anyio
 import pytest
 
+from lionagi._provider_errors import ProviderError
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.service.connections.api_calling import APICalling
 from lionagi.service.hooks import HookRegistry
@@ -1177,27 +1178,41 @@ class TestiModel:
             assert earlier in sent[1].prompt
 
     @pytest.mark.asyncio
-    async def test_a_failed_codex_call_records_only_a_thread_it_reported_itself(self):
+    async def test_a_failed_codex_call_records_only_a_thread_its_own_error_carries(self):
         imodel = iModel(provider="codex", model="gpt-5.5")
         imodel.endpoint.session_id = "thread-1"
         message = [{"role": "user", "content": "Hello"}]
 
         async def reported_then_failed(request, cache_control=False, **kwargs):
-            # The endpoint keeps the thread the CLI reported before the failure.
+            # The endpoint keeps the thread the CLI reported, and the error carries it.
             imodel.endpoint.session_id = "thread-2"
-            raise RuntimeError("the CLI hit an unexpected error")
+            error = ProviderError("the CLI hit an unexpected error")
+            error.provider_session_id = "thread-2"
+            raise error
 
-        async def failed_at_once(request, cache_control=False, **kwargs):
+        async def wrapped(request, cache_control=False, **kwargs):
+            try:
+                await reported_then_failed(request)
+            except ProviderError as error:
+                raise RuntimeError("the call failed") from error
+
+        async def failed_while_another_call_reported(request, cache_control=False, **kwargs):
+            # Another call on the same endpoint reports a thread while this one fails
+            # without having reported any.
+            imodel.endpoint.session_id = "thread-3"
             raise RuntimeError("the CLI hit an unexpected error")
 
         with patch.object(imodel.endpoint, "call", side_effect=reported_then_failed):
             reported = await imodel.invoke(messages=message)
-        with patch.object(imodel.endpoint, "call", side_effect=failed_at_once):
+        with patch.object(imodel.endpoint, "call", side_effect=wrapped):
+            raised_from = await imodel.invoke(messages=message)
+        with patch.object(imodel.endpoint, "call", side_effect=failed_while_another_call_reported):
             silent = await imodel.invoke(messages=message)
 
-        assert (reported.status, silent.status) == (EventStatus.FAILED, EventStatus.FAILED)
+        assert {call.status for call in (reported, raised_from, silent)} == {EventStatus.FAILED}
         assert reported.metadata["provider_session_id"] == "thread-2"
-        # Not the thread an earlier call reported.
+        assert raised_from.metadata["provider_session_id"] == "thread-2"
+        # Not the thread another call left on the endpoint.
         assert "provider_session_id" not in silent.metadata
 
     @pytest.mark.asyncio

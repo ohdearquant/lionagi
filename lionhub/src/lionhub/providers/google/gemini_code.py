@@ -924,10 +924,12 @@ class GeminiCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
             said = list(dict.fromkeys(named or statuses or unreported))
             if session.session_id:
                 self.session_id = session.session_id
-            raise classify_provider_error(
+            failure = classify_provider_error(
                 "\n".join(said) or "Antigravity session failed",
                 status=session.error_status,
             )
+            failure.provider_session_id = session.session_id or None
+            raise failure
         if not session.result:
             texts = [c.content for c in session.chunks if c.type == "text" and c.content]
             session.result = "\n".join(texts)
