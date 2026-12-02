@@ -6,6 +6,345 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-02
+
+### Added
+
+- The daemon can list durable dispatch rows by status and their latest transition reason. Looking up a dispatch ID returns its delivery state and full transition history.
+
+- Mirrored Claude assistant text records its provider-reported model, including
+  model changes within a session. Identified source events can also retain
+  reported token counts on their first text fragment.
+
+- Studio's Operator API can store, retrieve and delete conversation-owned image uploads with
+  header validation, configurable quotas and automatic expiry for unused files.
+
+- Studio Library lists engine blueprints and saved presets. Inspect a blueprint's stages,
+  create and edit presets, launch them, and follow links to their recent Fleet sessions.
+  Preset links stay valid after a rename.
+
+- Fixed workflows can opt in to typed inputs, explicit engine input sources and named outputs with spec version 2. Studio preserves these declarations in YAML and TOML.
+
+- Playbooks warn about unresolved prompt arguments and can refuse them with `strict_args: true`.
+
+- `li profile show NAME` and MCP `profile.show` report the resolved Antigravity CLI model. Pass `--check-availability` to the CLI to check the model against the signed-in account.
+
+- Leg-host operators can configure an advisory lock for benchmark windows. The daemon
+  returns HTTP 503 before using a launch slot while a benchmark holds the lock.
+
+- A leg host refuses to start when a Codex configuration under the leg's default or registered homes names an MCP server, and a Codex request with an empty MCP grant is refused before spawn unless its final command keeps the server set empty.
+
+- Studio Library lists saved workflows in All and Workflows. Open a workflow to inspect its structure, supply run inputs and a base directory when needed, and open the resulting run in Fleet.
+
+- Studio checks the saved workflow and supplied arguments with the runtime compiler before enabling Run now. A workflow with unsaved edits, or one the check refuses, stays open in the editor with the reason beside Run now. A stored definition whose graph shape is invalid shows the reason in place of the graph.
+
+- Version 2 saved workflows can run a named agent profile on its own branch with a typed prompt. A gate requests a verdict and findings in one turn. Rejection, missing or invalid verdicts, and failed or cancelled gates stop downstream nodes even when another incoming edge succeeds.
+
+- A gate’s verdict remains available as a workflow output. A skipped node supplies a null optional output. A missing required output names the output and its source node.
+
+- Saved workflow readiness and run history now report the resolved profile for each agent and gate node. Studio checks the profile identity again at launch and asks for a new readiness check if the profile changes.
+
+- An agent profile can name the khive store its context injection uses: `khive_injection: {mcp_config: <path>}` takes an absolute path to an MCP config file that names one khive server, and recall and writeback call that server in place of the default. A named store whose file cannot be read, that names no khive server or more than one, or whose command is not found stops the agent from starting with an error that names the profile.
+
+- `li schedule apply --machine` and the `schedule.apply` MCP verb return a ScheduleSet's plan as a machine result, with or without `--dry-run`: one row per member and per owned row the set no longer declares, each with its action and the id of the schedule row it concerns (null for a row a dry run would create). A set that does not resolve, or a row another set owns, is reported as `valid: false` and nothing is written; a row that changes while the apply is planning is refused as a conflict, and nothing is written.
+
+- Each CLI call records `continuation` (`native`, `replay` or `resume_failed`) and the `provider_session_id` the CLI reported for that call in its metadata, and `branch.run` and `branch.chat` copy both onto the answer they add to the branch.
+
+- `ProviderError` has a `provider_session_id` attribute: the session or thread the CLI reported for the call that failed, set by the Claude Code, Codex, Gemini CLI and Pi endpoints. A failed call's `provider_session_id` is read from it, so a call never records a session another call on the same model reported.
+
+### Changed
+
+- Context folding reuses its temporary request view when clipping tool results. A
+  bounded result that reaches its minimum size uses the count already measured
+  for that request. Each distinct proposal still uses the full provider payload.
+
+- Tool loops reuse the YAML rendering of unchanged tool results on later requests, both with and without prompt-cache placement.
+
+- Simplify how the Anthropic provider orders prompt-cache marks inside and across content blocks. Request payloads and placement diagnostics retain their existing behavior.
+
+- Chat request preparation now returns prompt-cache placement coordinates alongside the compiled request. Token estimates can compile the same messages without collecting placement coordinates.
+
+- New and resumed API agent runs share effort selection. A model override is validated before changing the saved request settings.
+
+- Share the terminal-delivery capacity check across exact attempts and replay, and track when an interrupted attempt has started delivery or is waiting for acknowledgement.
+
+- Consolidated the offline process, signal and network guards used by CLI cleanup tests.
+
+- Flow checkpoint journals can store separated array insertions and deletions as compact edits. Existing records keep their wire format and replay in their recorded order.
+
+- Use `adapt_tool_hook` for security pre-hooks that return a verdict, rewritten arguments, or `None`. The old `adapt_legacy_hook` name remains available for one minor release and emits a deprecation warning when called.
+
+- Provider declarations now check names and endpoint kinds against their configuration. Repeated plugin activation failures retain the warning that identifies a conflicting alias.
+
+- Index the current account-routing, settlement and cancellation rules in ADR-0126, and identify the implemented and pending parts of its evidence and diagnostic contracts.
+
+- Claude worker profiles keep tool names separate through containment validation, and team-round refusals name the role profile.
+
+- Agent and flow resume now share validation of recorded MCP file choices while retaining their respective legacy checkpoint handling and diagnostics.
+
+- Studio explains that engines are launch-only when a schedule create or update requests an engine action.
+
+- Studio engine preset catalog pages and detail views keep oversized option values in the database
+  and spend less time checking the nesting of large options.
+
+- Updated six design records to point to the implemented rules for scheduled follow-ups and terminal writes.
+
+- Clarified which notifier cancellation tests verify the child process and which verify its process group.
+
+- State store schema version 10 adds an indexed preset ID to sessions. Run
+  `li state migrate` to upgrade a version 9 store. Sessions recorded before the migration
+  remain available in Fleet with no preset association.
+
+- Studio translations can retain shared wording independently of English edits or explicitly follow the English source. Full ICU catalogs can be exported and imported with the frontend's `messages` command.
+
+- The VS Code run detail and tree panels now share the same reconnect schedule and cancel pending retries when closed or pointed at another run.
+
+- The Claude Code and Codex request models now share the validation and serialization rules for their child environment, spawn callback and secret-fill exclusions.
+
+- Engine definitions and schedules now use the same optional model and identifier validators.
+  Worker matching and scheduler admission use the same decoder for stored capability lists.
+
+- The moved-module registry groups compatibility paths by their deprecation and removal releases.
+
+- Studio now uses one request builder to send JSON updates for projects, schedules, workflows, and other API resources.
+
+- Profiles warn when a nested `mcp` declaration leaves the MCP choice unset.
+  Agent launches, flow checkpoints and worker retries share the profile-origin record.
+
+- Profile loading reuses the declaration count for shared YAML merge mappings.
+
+- The dispatch list reads the newest outbox rows through a new index on `dispatch_outbox(created_at DESC, id)` instead of sorting the whole outbox on every request. Existing stores gain the index the next time they are opened for writing; the schema version is unchanged.
+
+- A profile whose only `mcp` key is nested inside another setting is refused when it loads,
+  instead of loading with a warning and no MCP choice.
+
+- The PostgreSQL migration that widens token columns to 64-bit now builds its statements from one
+  list, and a test requires every column declared BIGINT on PostgreSQL and INTEGER on SQLite to be
+  in it.
+
+- Studio: the run graph and the per-node statuses now come from one fold, `OperationGraphReducer` and `NodeStatusReducer` in `lib/operationGraph.ts`, whether they are built from a stored list of signal rows or kept up to date on the live signal stream. Lifecycle state, timestamps, names, causal edges and escalation-retry continuations follow the same rules on both paths. The live stream still drops replayed and out-of-order rows before they are folded.
+
+- Studio: what a run-canvas node is doing (tool, streaming text, counter, and the work and lifecycle clocks) is now read by one fold in `lib/nodeActivity.ts`, used both by the full-history `deriveNodeActivity` and by the live signal projection that feeds Run Detail's canvas. The live stream still refuses replayed and stale rows and still files rows that arrive before their node is named.
+
+- LNDL: the lexer reads the four declaration tags (`<lvar`, `<lact`, `</lvar>`, `</lact>`) from one table, and the parser reads `<lvar>` and `<lact>` declarations through one shared routine. Token positions, extracted bodies, the alias rules and every error message are unchanged.
+
+- Studio and daemon route registrations share their HTTP method and area declarations.
+
+- The scheduler’s startup missed-fire tests share their clock and dispatch fixtures. The nine existing cases retain their individual coverage for recovery, skipping and immediate ticks.
+
+- The Rust core now shares the wire-format implementation for rights, security levels, policy decisions and message states while preserving their public names, aliases and numeric codes.
+
+- The route registry tests now pin the area of every studio and daemon route module and every route whose OpenAPI tags differ from its area.
+
+- The scheduler tests now pin that a cron schedule due exactly at daemon start keeps its due fire instead of being moved to the next slot.
+
+- The scheduler's exactly-due startup recompute test now uses the shared startup test helpers instead of its own copy of the setup.
+
+- The Rust core crate no longer depends on `thiserror`, which it did not use.
+
+- Native CLI request fields share their flag metadata construction and retain their constructor and argument-rendering behavior.
+
+- Tests check that every literal field description declared on the Claude Code, Codex and Pi CLI request models reaches the built model's field.
+
+- The frozen CLI contract shares the parser expectations for three equivalent canonical and alias command pairs.
+
+- Mutable-model inventory tests share repeated source fixtures while retaining the individual cases and their inputs.
+
+- Studio workflow definitions retain immutable revisions. Run detail can open the exact graph used by a run after later edits or deletion, and concurrent saves against the same expected revision return a conflict.
+
+- A save's `message` and source fields are recorded only when the graph changes.
+
+- Run `li state migrate` before restarting Studio and daemon writers. Existing definitions keep their ids and become revision 1, including drafts with a null graph. Older workflow runs display their recorded definition as unpinned.
+
+- Tests cover falsy non-string Pi model values as validation errors on the model field.
+
+- The backup checkpoint gate test pins the 25 ms poll interval and the attempt count it implies.
+
+- The Studio Operator MCP tests share one helper that starts a running turn and points the MCP bridge at it.
+
+- Tests also check field descriptions written as f-strings and descriptions that the Claude Code and Codex CLI request models take from shared field types, and they fail when a request model carries a description its class body does not declare.
+
+- The MCP verb catalog declares its 31 uniform machine commands through one helper; every registration keeps its name, summary, command path and parameters in the same order.
+
+- The iModel hook registry contract tests pin that a stream handler registered for a chunk's concrete type is used once, ahead of one registered under the type's name.
+
+- Split the shared-memory delivery regression into independent checks for a late acknowledgement and an early lookup failure.
+
+- Share validation and state updates across copied and in-place kernel operations.
+
+- Reuse Studio's SVG icon frame across navigation and Fleet while retaining the existing icons
+  and accessibility attributes.
+
+- Studio's layout budget now measures and pins twelve- and thirteen-card fold chains.
+
+- CLI argument preparation and the engine judge read their request refusal classes from one registry (`lionhub._request_refusals`); the classes reconstructed from a redacted CLI diagnostic are unchanged.
+
+- Tests: the configured hook loader test covers both loader stages and a finder error, and the Studio workflow run test covers a profile that carries tool settings.
+
+- ADR-0041: Amendment 11 (configured Python tool hooks) is marked Accepted.
+
+- ReAct: the option names forwarded from `Branch.ReAct` and `ReAct_v1` are built in one helper, and `Branch.ReAct` runs through the same observed-run lifecycle as the other branch operations. No behaviour change.
+
+- Studio's browser tests now cover the engine catalog: loading, error recovery, preset listing and keyboard focus.
+
+- Provider packages share one lazy export binding; their exported names, targets and order are unchanged.
+  The private `__getattr__` and `__dir__` hooks now report `lionagi.ln._lazy_init`
+  as their module and cannot be pickled by their former package-level names.
+
+- A flow operation that fails no longer lets its dependents run on its error. A dependent with no
+  other open path is skipped with reason code `upstream_failed`, and its result and metadata name
+  the failed operations it traces back to. On a join that runs on any open path, a predecessor
+  whose sibling path is open is not required; a node with no open path is. A written graph
+  (`li o flow --graph`, `flow.submit(graph=...)`) follows the same rule, and a node it skips this
+  way is not written to the checkpoint.
+
+- A codex launch refused for account containment now names the agent profile that contained it and says to set `contain_account_integrations: false` in that profile. A launch made without an agent profile keeps the advice to launch through one. The profile name appears only in the refusal text; it never reaches the codex command line.
+
+- A CLI model sends its stored session id only to a CLI that continues sessions itself (Claude Code and Gemini CLI). Codex and Pi are no longer handed an id they cannot resume; they are sent the whole conversation each turn, as before, and the id each one reports is kept on the model as `provider_session_id`.
+
+- With `LIONAGI_HOME` set, lionagi reads its user settings from `settings.yaml` in that directory alone. When that file does not exist and `~/.lionagi/settings.yaml` does, lionagi now refuses with `SettingsLocationError`, naming both files, instead of running on default settings. Copy the file into `LIONAGI_HOME` or unset the variable. A `LIONAGI_HOME` that names `~/.lionagi` itself, directly or through a link, is never refused, so a first write there that races another one is not refused either.
+
+- `load_settings()` reads the user settings file as the global layer reader does: a `settings.yaml` entry that is there but is not a readable regular file, such as a dangling link or a directory, raises an error naming the path instead of being read as no settings.
+
+- Every message that names the user settings file names the one lionagi reads. A refusal of the `child_sandbox` settings or of the `lionagi_dir_trust.gate` setting also names the lionagi release that read the file, since an older release sharing it refuses a key a newer one added.
+
+- A sandboxed Claude Code child may not edit the user settings file under `LIONAGI_HOME`, as it may not edit the other configuration there.
+
+- `lionhub.agent.child_sandbox.CHILD_SANDBOX_OPT_OUT` now stops before the settings file: it ends with "in the lionagi settings file", and each refusal follows it with the path of the file lionagi reads. Code that showed the constant as a whole sentence should append that path.
+
+- A server whose command is `kkernel`, handed to a child agent as an MCP server, is refused when the agent is built if its args pass `--config` or `--db` (or `--config=`, `--db=`), with a `ConfigurationError` naming the server and the option. Either option would point the child at a store other than the one its own actor's config names, and a config file also names the namespaces its actor may read. `KhiveInjectionProvider` given an `actor` refuses such a server in the same way. The store an agent profile names with `khive_injection.mcp_config` is the one server that keeps these options; name a store there to give an agent one of its own.
+
+- A server whose command is `kkernel`, handed to a child agent, also no longer keeps `KHIVE_SOCKET`, `KHIVE_PID` or `HOME` from its server entry's `env`. The first two hand the server to a khive process that is already running and serves its own store, and `HOME` holds the default database and config file. Only the entry's own `env` changes: a value the server inherits from the process that starts it still reaches it. A store named with `khive_injection.mcp_config` whose server sets any of them in its env is refused, as one setting `KHIVE_DB` already is.
+
+### Fixed
+
+- Stdio MCP servers that ignore discovery can connect through a single initialize-only retry after the handshake deadline. Each attempt uses the configured timeout.
+
+- A GitHub schedule poll keeps the target generation it observed at the start, even if its schedule is refreshed before the poll finishes.
+
+- Queued GitHub poll batches and stored schedule edits now use the same target comparison. Changing only the page limit preserves pending events.
+
+- Copying an `AgentSpec` or using `dataclasses.replace` preserves model and effort precedence for unchanged settings. Use `AgentSpec.from_yaml(path, trust_origins=True)` to restore that precedence from a spec you saved.
+
+- Studio Operator now names the Session when a state-store error leaves its terminal status unconfirmed. A subsequent turn on the same conversation reports the running Session as a conflict and links to its run.
+
+- Corrected the credential ledger’s timing documentation. Each SQLite lock wait has its own busy timeout, so one ledger call can take longer than the five-second default, including after worker admission.
+
+- Studio workflow compilation now checks engine node options against the same registered
+  engine kind as preset creation and updates. Newly registered options pass compilation,
+  and options belonging to another kind produce an error naming the node.
+
+- Studio engine presets and workflows resolve export directories inside the daemon's configured export root.
+
+- Claude Code buffered calls with `auto_finish=True` can now resume the same saved session once
+  when the CLI returns a successful, explicitly empty text result. A failed or interrupted turn
+  still ends immediately.
+
+- PostgreSQL session pruning now allows delivery acknowledgments and consumer registrations to commit during archive writes. The prune rechecks archive contents and delivery debt before deletion, reports delivery lock time, and raises `PruneArchiveRetryExhaustedError` when three attempts cannot verify a stable chunk.
+
+- Batched message writes accept one-shot progression ID iterables and append messages to each requested progression in order. The batch checks each linked message ID once before writing. For a live write admitted in compatibility mode, a malformed message ID raises `ValueError` before the store checks whether the run created the target progression. The retry queue warns and drops that malformed event. A valid message ID targeting another run's progression raises `StateCompatibilityRefused`, which the queue propagates.
+
+- Studio Operator reports a required state store migration as a non-retryable store
+  refusal and gives the `li state migrate` command in the conversation.
+
+- External Claude Code, Codex, Antigravity CLI (`agy`) and Pi processes now start without
+  `LIONAGI_STATE_DB_URL` or `LIONAGI_STATE_AUTO_MIGRATE`. Managed `li` workers
+  keep the operator's store settings for run persistence.
+
+- Opening a pre-versioned SQLite state store that needs historical session end-time repair now reports the required migration before rebuilding tables or writing rebuild backups.
+
+- Studio Operator now asks for confirmation only after storing the full proposal. A proposal that exceeds the frame or turn limit returns a tool error immediately.
+
+- Studio Attention shows a play with unreadable metadata as unavailable. Its name links to Fleet, and confirmed gates keep their acknowledgement control.
+
+- An agent schedule with a missing, empty or whitespace prompt is refused at create, at an update
+  that sets the kind or the prompt, and in a schedule-set declaration. Rows already stored without
+  a prompt are left as they are and can still be renamed, described, disabled or removed.
+
+- The dispatch list now reads only the fields it displays and orders equally recent rows by ID. An empty PostgreSQL store returns an empty list and a 404 for an unknown dispatch. The daemon reuses its PostgreSQL read engine across requests.
+
+- On PostgreSQL, session token counts and schedule token budgets are stored as 64-bit integers,
+  as they already were on SQLite, so a value above 2,147,483,647 is no longer refused. An
+  existing PostgreSQL store is widened the next time it is opened for writing: that open
+  rewrites the `sessions` and `schedules` tables once, under an exclusive lock, and takes
+  longer the larger those tables are.
+
+- Anthropic account routing: when the ledger refuses the account block after a 401, a 403 or a billing rejection (busy or unavailable), the router now holds the block and writes it before its next reservation, and after a 401 or 403 the attempt's reason is still recorded. A refused block while the ledger clock gives no reading holds nothing and the caller receives `transport_error` (ADR-0126 Amendment 17).
+
+- Agent profile frontmatter now counts indentless YAML lists toward the existing 64-level written nesting limit during recovery from a missing closing delimiter.
+
+- State schema 8 enforces text engine preset IDs and kinds on SQLite, including the existing empty-string ID. Migration preserves valid records and refuses historical NULL IDs or non-text values with recovery guidance.
+
+- Overlapping SQLite migrations retry a busy backup checkpoint within the configured wait and skip a table rebuild once another migration completes it.
+
+- Agent profile loading now reports a configuration error before constructing a YAML mapping
+  whose merges exceed the 65,536-unit expansion budget or form a merge cycle. The budget
+  counts inherited source visits and copied mapping entries, including repeated uses.
+
+- The codex sandbox probe records each denied location it tried, with what the child's step showed: `refused`, the exit status it printed, or no output. A launch refused for the deny arm names the locations the sandbox did not refuse. The arm's count is described as locations tried, which is what it always counted.
+
+- The codex sandbox probe no longer reads a denied directory reached through a link as readable. It lists `<dir>/.` and opens one file under the link. Probe records move to format 8, so run the probe again after upgrading.
+
+- SQLite uses the same engine preset identity check to plan the backup and the schema 8
+  rebuild, so a legacy table with a nullable ID gets a backup before repair. A declaration
+  without a `kind` column, or whose first column is not a plain `id TEXT`, is refused before
+  anything changes.
+
+- The codex sandbox probe record names each denied linked directory under which it found no file
+  to open, in `links_without_a_file`, and names the file it opened under a link by the link and a
+  digest of its path instead of the file's own name.
+
+- The Studio show import route lists its OpenAPI tag once instead of twice.
+
+- The cleanup budget test starts its frozen clock on a whole second, so its exact wait comparison no longer fails on float round-off.
+
+- `PiCodeRequest` reports a non-string `model` as a validation error instead of raising `AttributeError`.
+
+- Building a Gemini, Pi, Codex or Claude Code CLI request from input that is not a mapping raises a validation error instead of an `AttributeError` or `TypeError`.
+
+- Building a Claude Code, Gemini, Pi or Codex CLI request from `messages` that are not a list of mappings with `role` and `content` raises a validation error instead of a `TypeError` or `KeyError`.
+
+- `li state migrate` backs up a SQLite store before the workflow revision migration only when that migration will rebuild `workflow_defs`. The decision now reads the table's columns rather than matching text in its stored declaration.
+
+- A CLI request whose `messages` is an empty iterator or generator is refused with the same validation error as an empty list. Claude Code and resumed Gemini requests raised a bare `IndexError` for it, and the other Gemini, Pi and Codex requests built an empty prompt.
+
+- A Gemini, Pi or Codex CLI request can be built from a read-only mapping such as `types.MappingProxyType`. It raised a `TypeError` because the derived prompt fields, and Pi's inferred provider, were written into the caller's input; they now go on a copy and the input is left unchanged.
+
+- Refuse explicit sensitive input declarations in historical workflows that run without typed inputs, before checking readiness or starting a run.
+
+- Agent construction now refuses a configured Python pre-tool hook whose module or callable is missing. Missing post-tool and error observers produce warnings. Errors raised by a hook module during initialization propagate in every phase.
+
+- Engine judges propagate deterministic refusals from CLI argument preparation and from callbacks reporting a denied expansion. CLI preparation reports the registered refusal class with a redacted diagnostic. Notification callbacks preserve the original refusal and cause.
+
+- The test runner registers the shared pytest hooks once across the core, hub and Studio test suites, including when per-test memory logging is enabled.
+
+- OpenRouter chat completions now record the cache-read and cache-write token counts the response reports, the same way OpenAI chat completions do. A response without them records no count, not zero.
+
+- An OpenRouter chat request now keeps its `provider` routing object (for example `provider={"order": [...]}`) and sends it to OpenRouter unchanged. Before, the field was dropped from the request.
+
+- `Branch.from_dict` loads the two recordings shipped with the cookbook again. Older message records carry an unused `template: null` entry; the message loader now ignores it when the message type declares no template field.
+
+- Two installs that read different codex sandbox probe record formats can share one
+  `LIONAGI_HOME`. The record's file name now carries its format, so a probe by one install no
+  longer replaces the record the other launches on, and each launches after probing once. A record
+  written before the name carried the format is still read when it is of the current format.
+
+- The Codex stream now reports completed MCP tool calls and web searches as paired tool-use and tool-result events, with the item's id, the qualified MCP tool name (or `web_search`) and a `completed` or `failed` outcome. The call's arguments and results are not copied into the session.
+
+- A flow resumed from a checkpoint keeps a rejected gate's veto. A gate restored as completed with a reject verdict skips its dependents again, and a node the gate had skipped keeps that reason, so the nodes after it name the same gate.
+
+- `li o flow` records whether each operation completed, failed, was skipped or left no result, and the run summary marks every operation that did not complete.
+
+- The synthesis pass reads only the output of operations that completed. Operations that failed or were skipped are named to it as work not done, and their error text is no longer handed to it as output. When no final operation completed, or the executor skips the synthesis step, no synthesis is written.
+
+- A khive MCP server handed to a child agent no longer keeps `KHIVE_NAMESPACE`, `KHIVE_CONFIG` or `KHIVE_DB` from its server entry. Those settings could point the child at another namespace, config file or database than its own actor's config names, including the per-run config a write-capable child is given. A store that a profile names with `khive_injection.mcp_config` and chooses through one of those variables is refused when the agent is built, naming the variable, rather than losing it and recalling from the directory's store; such a file names a database or config file in the server's args, where a namespace option is removed too.
+
+- Checking whether an MCP job is still running no longer reaps the process it checks. When a job's recorded pid had been reused by another child of the same process, the check took that child's exit status, and the code waiting on it read 255 (asyncio) or 0 (`subprocess`) instead of the real exit code. An exited child is now recognised from the process table, and its status is left for its own waiter.
+
+### Security
+
+- The Studio frontend lockfile moves `cross-spawn` to 7.1.2 (GHSA-ghv9-86vm-4v8m), `ws` to 8.23.1 (GHSA-37g9-w4hg-h9qr) and `zod` to 4.6.7 (GHSA-mrhx-c7xc-m3w5).
+
 ## [1.1.0] - 2026-11-29
 
 lionagi 1.1.0 moves the async PostgreSQL Node adapter into `lionhub` and changes four behaviors to check when upgrading from 1.0.0:
