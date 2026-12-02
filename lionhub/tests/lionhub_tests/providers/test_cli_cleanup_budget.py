@@ -7,6 +7,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -275,7 +276,9 @@ async def test_frozen_witness_is_in_result_and_logs_once_without_marker(
 
     proc = SimpleNamespace(pid=4242)
     spawned = cli.SpawnedProcess(4242, 4242, 1.0, "private-marker-must-not-appear")
-    lease = SimpleNamespace(slots=[SimpleNamespace(pool="fake")], release=lambda: None)
+    lease = SimpleNamespace(
+        slots=[SimpleNamespace(pool="fake")], release=Mock(), mark_cleanup_pending=Mock()
+    )
     expected = (
         cli._ChildGroupCleanup.CONFIRMED_EMPTY if confirmed else cli._ChildGroupCleanup.UNCONFIRMED
     )
@@ -300,6 +303,9 @@ async def test_frozen_witness_is_in_result_and_logs_once_without_marker(
     assert len(starts) == len(outcomes) == 1
     assert "((4242, 1.0),)" in starts[0] and "((4242, 1.0),)" in outcomes[0]
     assert "private-marker-must-not-appear" not in " ".join(messages)
+    # A confirmed end frees the slots; an unconfirmed one keeps them, marked pending cleanup.
+    assert lease.release.call_count == (1 if confirmed else 0)
+    assert lease.mark_cleanup_pending.call_count == (0 if confirmed else 1)
 
 
 @pytest.mark.asyncio
@@ -419,7 +425,9 @@ async def test_missing_witness_deadline_keeps_lease_and_reserves_group_cleanup(m
     release = threading.Event()
     deadlines, captures, received, released = [], [], [], []
     lease = SimpleNamespace(
-        slots=[SimpleNamespace(pool="fixture")], release=lambda: released.append(1)
+        slots=[SimpleNamespace(pool="fixture")],
+        release=lambda: released.append(1),
+        mark_cleanup_pending=Mock(),
     )
 
     def capture(_proc, _spawned):
@@ -458,6 +466,7 @@ async def test_missing_witness_deadline_keeps_lease_and_reserves_group_cleanup(m
         assert result.witnesses == ()
         assert cli._finish_bounded_lease(lease, result) is cli._ChildGroupCleanup.UNCONFIRMED
         assert not released
+        lease.mark_cleanup_pending.assert_called_once_with()
         assert "CLI cleanup witness capture exceeded its budget" in caplog.text
         assert "its subagent slots stay held until this process exits" in caplog.text
         assert deadlines == [2 * grace, grace]

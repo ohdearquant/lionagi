@@ -31,6 +31,7 @@ def fake_observer_boundary(offline_cli_teardown, monkeypatch):
 
         def __init__(self):
             self.released = 0
+            self.marked = 0
             self.recorded = []
 
         def record_child(self, pid, create_time):
@@ -38,6 +39,9 @@ def fake_observer_boundary(offline_cli_teardown, monkeypatch):
 
         def release(self):
             self.released += 1
+
+        def mark_cleanup_pending(self):
+            self.marked += 1
 
     process = FakeProcess()
     lease = FakeLease()

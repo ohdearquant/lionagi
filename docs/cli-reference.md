@@ -274,7 +274,10 @@ refuses every failed node, so a run in which one failed is re-run from scratch.
 
 `li monitor` prints the held slots per pool under its table, for example
 `subagents: all 3/30, heavy 1/6, codex 2/4`, using the caps in its own environment, and
-`li monitor --machine` carries the same data under `subagents`.
+`li monitor --machine` carries the same data under `subagents`. A slot whose agent has ended
+while the end of its process group could not be confirmed stays held until the process that
+started the agent exits; the line counts it, as in `all 3/30 (1 cleanup pending)`, and each pool
+under `subagents` reports `cleanup_pending` and `available`, the room the next admission finds.
 
 ---
 

@@ -104,6 +104,9 @@ async def scripted(monkeypatch):
             state.kept += 1
             raise AssertionError("unconfirmed groups must retain their holder locks")
 
+        def mark_cleanup_pending(self):
+            state.events.append("lease-cleanup-pending")
+
     state.lease = Lease()
 
     class Store:

@@ -135,6 +135,8 @@ async def test_status_reports_an_account_pool_with_the_cap_its_holders_read(home
     assert subagent_admission_status(WAIT_NONE)["pools"]["account.claude_code.alpha"] == {
         "cap": 0,
         "held": 0,
+        "cleanup_pending": 0,
+        "available": None,
         "holders": [],
     }
 
