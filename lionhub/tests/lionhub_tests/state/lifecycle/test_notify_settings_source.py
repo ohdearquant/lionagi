@@ -3,7 +3,7 @@
 """Which file a terminal callback comes from, and how far the project-settings search reaches.
 
 ADR-0095, the amendment that names the file behind a terminal callback and bounds the
-project search. Each test names the verify item it carries.
+project search. A `# Verify` comment names the verify items of the tests below it.
 """
 
 from __future__ import annotations
@@ -131,6 +131,26 @@ def test_without_a_search_root_the_parent_folders_callback_reaches_the_run(
     assert any("unbounded" in note for note in report.notes)
     assert _doctor(work) == 0
     assert "unbounded" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("relative", [".", os.path.join("a", "b")])
+def test_a_relative_run_directory_reaches_the_working_directorys_parents(
+    box, monkeypatch, capsys, relative
+):
+    parent = box / "parent"
+    _write(_settings_file(parent), _notifier(MARKER))
+    child = parent / "child"
+    (child / "a" / "b").mkdir(parents=True)
+    monkeypatch.chdir(child)
+
+    report = explain_notify_settings(relative)
+    assert report.error is None
+    assert report.project_file == str(_settings_file(parent))
+    assert report.on_terminal["adapter"]["argv"] == [MARKER, "{run_id}"]
+    # A run given the same relative directory reads the same file.
+    assert load_settings(project_dir=relative)["notify"]["on_terminal"] == report.on_terminal
+    assert _doctor(relative) == 0
+    assert f"project settings: {_settings_file(parent)}" in capsys.readouterr().out
 
 
 def test_in_the_isolated_mode_the_global_file_is_not_read_again_as_the_project_layer(
