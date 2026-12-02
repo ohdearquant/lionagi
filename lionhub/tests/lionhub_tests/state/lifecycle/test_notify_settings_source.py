@@ -9,6 +9,7 @@ project search. Each test names the verify item it carries.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import copy
 import os
 import subprocess
@@ -495,3 +496,53 @@ def test_a_linked_settings_directory_is_reported_where_it_resolves(box):
     report = explain_notify_settings(work)
     assert report.project_file == str(_settings_file(project))
     assert report.project_file_resolved == str(shared / "settings.yaml")
+
+
+# The settings read is a local operator tool. Over MCP, `doctor` takes no arguments,
+# so a caller cannot point the read at a directory of its choosing.
+
+
+@pytest.fixture
+def machine_calls(monkeypatch):
+    """Record each machine command the MCP server would run, without running it."""
+    from lionhub.serve.mcp import dispatch
+
+    calls = []
+
+    def record(verb, _schema, args):
+        calls.append((verb.name, dict(args)))
+        return {"recorded": True}
+
+    monkeypatch.setattr(dispatch, "_run_machine", record)
+    return calls
+
+
+def _mcp_op(op: str, args: dict) -> dict:
+    from lionhub.serve.mcp import dispatch
+
+    return asyncio.run(dispatch.request(ops=[{"op": op, "args": args}]))["ops"][0]
+
+
+def test_the_mcp_doctor_verb_serves_no_parameters():
+    from lionhub.serve.mcp import dispatch
+    from lionhub.serve.mcp.verbs import VERBS
+
+    schema = dispatch.verb_schema(VERBS["doctor"])
+    assert schema["properties"] == {}
+    assert schema["additionalProperties"] is False
+
+
+@pytest.mark.parametrize("name, value", [("notify_settings", True), ("project_dir", "/")])
+def test_the_settings_read_is_refused_over_mcp(machine_calls, name, value):
+    op = _mcp_op("doctor", {name: value})
+    assert op["ok"] is False
+    assert op["error"]["kind"] == "invalid_input"
+    assert op["error"]["detail"]["problems"] == [f"unknown parameter {name!r} for 'doctor'"]
+    assert machine_calls == []
+
+
+def test_a_verb_that_admits_a_parameter_passes_it_through(machine_calls):
+    """The control for the item above: the same path accepts what a verb admits."""
+    op = _mcp_op("runs", {"limit": 1})
+    assert op["ok"] is True
+    assert machine_calls == [("runs", {"limit": 1})]
