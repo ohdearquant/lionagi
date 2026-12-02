@@ -4141,7 +4141,12 @@ async def stream_codex_cli(
     on_tool_result: Callable[[dict[str, Any]], None] | None = None,
     on_final: Callable[[CLISession], None] | None = None,
 ) -> AsyncIterator[StreamChunk | CLISession]:
-    """Consume the JSONL stream from Codex CLI, yield StreamChunks and populate a CodexSession."""
+    """Normalize Codex CLI JSONL into StreamChunks and populate a CLI session.
+
+    Completed MCP calls and web searches emit paired tool-use and tool-result
+    events. They carry the native item ID, the qualified MCP name or
+    ``web_search``, and the outcome without including native tool payloads.
+    """
     if session is None:
         session = CLISession()
     theme = request.cli_display_theme or "light"
@@ -4159,9 +4164,8 @@ async def stream_codex_cli(
     # call-markup check reads only the last one, when a turn completes or the
     # stream ends. Code regions of that text are removed before matching.
     _last_agent_text: str | None = None
-    # Whether a completed item was a call or a call's result, of any type in
-    # `_CALL_ITEM_TYPES`: some (an MCP tool call, a web search) are not kept as tool uses,
-    # and a turn that made one is not an empty turn.
+    # A completed call or call result of any type in `_CALL_ITEM_TYPES` keeps
+    # the turn from being treated as empty.
     _made_call = False
     # Whether the stream had any item event, and whether the last turn.completed reported
     # usage whose every count is zero. Both together mean the prompt never reached the model.
@@ -4330,6 +4334,45 @@ async def stream_codex_cli(
                         tool_output=tr["content"],
                         is_error=is_error,
                         metadata=obj,
+                    )
+                    session.chunks.append(sc)
+                    yield sc
+
+                elif item_type in ("mcp_tool_call", "web_search"):
+                    native_id = item.get("id")
+                    item_id = native_id if isinstance(native_id, str) else ""
+                    name = item_type
+                    is_error = False
+                    if item_type == "mcp_tool_call":
+                        server, tool = item.get("server"), item.get("tool")
+                        if isinstance(server, str) and server and isinstance(tool, str) and tool:
+                            name = f"mcp__{server}__{tool}"
+                        is_error = item.get("status") == "failed" or item.get("error") is not None
+                    outcome = "failed" if is_error else "completed"
+
+                    tu = {"id": item_id, "name": name, "input": {}}
+                    session.tool_uses.append(tu)
+                    if on_tool_use:
+                        await maybe_await(on_tool_use(tu))
+                    if request.verbose_output:
+                        _pp_tool_use(tu, theme)
+                    sc = StreamChunk(
+                        type="tool_use", tool_name=name, tool_id=item_id, tool_input={}
+                    )
+                    session.chunks.append(sc)
+                    yield sc
+
+                    tr = {"tool_use_id": item_id, "content": outcome, "is_error": is_error}
+                    session.tool_results.append(tr)
+                    if on_tool_result:
+                        await maybe_await(on_tool_result(tr))
+                    if request.verbose_output:
+                        _pp_tool_result(tr, theme)
+                    sc = StreamChunk(
+                        type="tool_result",
+                        tool_id=item_id,
+                        tool_output=outcome,
+                        is_error=is_error,
                     )
                     session.chunks.append(sc)
                     yield sc
