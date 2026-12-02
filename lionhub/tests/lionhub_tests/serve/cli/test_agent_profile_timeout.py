@@ -70,7 +70,8 @@ async def test_profile_timeout_used_when_flag_absent(monkeypatch, tmp_path):
 
     await _run_agent(None, "hello", agent_name="reviewer", timeout=None)
 
-    assert timeouts == [999]
+    # What is left of the deadline when the turn starts, so a little under it.
+    assert timeouts == [pytest.approx(999, abs=1)] and timeouts[0] <= 999
 
 
 @pytest.mark.asyncio
@@ -82,7 +83,7 @@ async def test_explicit_timeout_beats_profile(monkeypatch, tmp_path):
 
     await _run_agent(None, "hello", agent_name="reviewer", timeout=42)
 
-    assert timeouts == [42]
+    assert timeouts == [pytest.approx(42, abs=1)] and timeouts[0] <= 42
 
 
 @pytest.mark.asyncio

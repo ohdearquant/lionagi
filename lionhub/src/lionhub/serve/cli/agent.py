@@ -125,6 +125,7 @@ from lionhub.orchestration.spawn import (
     normalize_effort,
     resolve_account_integrations,
     resolve_persisted_effort,
+    split_run_deadline,
 )
 from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
 from lionhub.providers._subagent_admission import (
@@ -2086,6 +2087,18 @@ def _bind_run_scratch(chat_model: Any, scratch: Any) -> None:
     state["scratch_dir"] = str(scratch.path)
 
 
+def _timed_out_after(timeout: float | None) -> str:
+    """Name the deadline a run hit, in whole seconds where it is whole.
+
+    A split deadline is a float, so ``f"{timeout}s"`` would print ``3240.0s``.
+    A timeout raised with no deadline set (a provider's own read timeout) has
+    nothing to name, and says so rather than printing ``Nones``.
+    """
+    if timeout is None:
+        return "timed out"
+    return f"timed out after {timeout:g}s"
+
+
 async def _run_agent(
     model_str: str | None,
     prompt: str,
@@ -2124,6 +2137,8 @@ async def _run_agent(
     _lost_write_out: dict[str, Any] | None = None,
     _worker_spawn_continuation: object | None = None,
     _job_result_run: RunDir | None = None,
+    _deadline_record: dict[str, Any] | None = None,
+    _run_ends_at: float | None = None,
 ) -> tuple[str, str, str, str, str | None]:
     """Execute one agent turn; returns (result, provider, branch_id, terminal_status, session_id).
 
@@ -2131,9 +2146,12 @@ async def _run_agent(
     run directory of its own while the job reads the first run's run.json, so the first run hands
     it *_parent_marker*, which records a signal persistence skip window on that run.json too, and
     *_lost_write_out*, where the leg leaves a terminal write its store refused. *_job_result_run*
-    names the original MCP run directory where the last leg publishes its final reply.
+    names the original MCP run directory where the last leg publishes its final reply, and
+    *_run_ends_at* the ``time.monotonic()`` instant the run's deadline ends.
     """
     async with AsyncExitStack() as _worker_spawn_bindings:
+        # The run's deadline is counted from here, so the setup below is spent from it.
+        _entered_at = time.monotonic()
         _worker_spawn_bindings.enter_context(_bind_cli_worker_recorder(None))
         if _auto_resumed and _worker_spawn_continuation is None:
             raise _WorkerSpawnAdmissionError("automatic continuation requires an execution handoff")
@@ -2234,6 +2252,13 @@ async def _run_agent(
                     "Operator applies only its own, from operator_hooks.json), so "
                     "those hooks are NOT active for this run"
                 )
+
+        # lionagi's run loop reads a timeout of zero or below as no timeout, so the run
+        # sets no deadline for one either. Such a timeout still outranks the profile's,
+        # as any timeout the caller gives does, so it is cleared only after that read.
+        if timeout is not None and timeout <= 0:
+            timeout = None
+            timeout_origin = None
 
         # The line's --account wins over the role's account or codex_home.
         if account is not None:
@@ -3139,6 +3164,17 @@ async def _run_agent(
         if profile and profile.system_prompt and not composed_via_create_agent:
             branch.msgs.add_message(system=profile.system_prompt)
 
+        # The one deadline the caller or the profile set bounds the whole run. With an
+        # automatic continuation armed, this leg ends early enough to leave the
+        # continuation its share of that deadline. A continuation arrives with the
+        # first leg's record, its own share as *timeout* and the instant the run ends.
+        _resume_window: float | None = None
+        if timeout is not None and _deadline_record is None:
+            _deadline_record = {"seconds": timeout, "origin": timeout_origin}
+            _run_ends_at = _entered_at + timeout
+            if resume_on_timeout and not _auto_resumed:
+                timeout, _resume_window = split_run_deadline(timeout)
+                _deadline_record["legs"] = [timeout, _resume_window]
         if timeout is not None:
             preamble = build_deadline_preamble(timeout)
             prompt = preamble + prompt
@@ -3298,10 +3334,11 @@ async def _run_agent(
             run_manifest["api_usage"] = _api_usage.snapshot()
         if context_from:
             run_manifest["context_from"] = list(context_from)
-        if timeout is not None:
-            # The deadline the run is held to, and whether the caller's timeout or the
-            # profile's set it, so a reader of the run need not re-derive the precedence.
-            run_manifest["deadline"] = {"seconds": timeout, "origin": timeout_origin}
+        if _deadline_record is not None:
+            # The deadline the run is held to, whether the caller's timeout or the
+            # profile's set it, and each leg's share when a continuation is armed, so a
+            # reader of the run need not re-derive the precedence or the split.
+            run_manifest["deadline"] = dict(_deadline_record)
         # A run whose own endpoint sends through the account router does not use the launcher's
         # account name: the router picks the account for each request and ignores the variable.
         # Its api_usage record names the account that paid.
@@ -3555,7 +3592,32 @@ async def _run_agent(
         except RuntimeError:
             _heartbeat_task = None
 
-        _leg_deadline = (time.monotonic() + timeout) if timeout is not None else None
+        # A leg ends its share after it began, and never after the instant its part of the
+        # run's one clock ends: the first leg where the continuation's window begins, the
+        # continuation where the run ends. The time a leg spends before its turn starts,
+        # setup and the handoff between legs included, is spent from its share rather than
+        # added to the run, and a first leg that stopped early leaves the continuation no
+        # more than its window.
+        if timeout is None:
+            _leg_deadline = None
+        elif _run_ends_at is None:
+            _leg_deadline = _entered_at + timeout
+        else:
+            _leg_deadline = min(_entered_at + timeout, _run_ends_at - (_resume_window or 0.0))
+
+        def _leg_time_left() -> float | None:
+            """Seconds left of this leg's share, read as a turn starts.
+
+            A share already spent raises TimeoutError here: lionagi's run loop treats
+            a timeout of zero or below as no timeout at all, so it must never reach it.
+            """
+            if _leg_deadline is None:
+                return None
+            left = _leg_deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("the run's deadline passed before this leg's turn started")
+            return left
+
         _api_turn = None
         _api_fold = None
         if api_launch is not None:
@@ -3622,8 +3684,9 @@ async def _run_agent(
                 )
                 if _write_run_manifest is not None:
                     _write_run_manifest(run_manifest)
+                _first_turn_timeout = _leg_time_left()
                 try:
-                    res = await _api_turn(prompt, timeout)
+                    res = await _api_turn(prompt, _first_turn_timeout)
                 except Exception as refused:
                     # The router refused the run's first request before anything was sent, so
                     # the same model is asked on the subscription route, at most once. Every
@@ -3866,7 +3929,7 @@ async def _run_agent(
                     stream_persist=True,
                     persist_dir=str(run.stream_dir),
                     snapshot_dir=str(run.branches_dir),
-                    timeout=timeout,
+                    timeout=_leg_time_left(),
                     **_idle,
                     **({"images": images} if images else {}),
                     **({"repo": cwd} if cwd else {}),
@@ -3904,7 +3967,7 @@ async def _run_agent(
             write_terminal_cause(exc)
             from lionhub.orchestration.console import warn
 
-            warn(f"agent timed out after {timeout}s")
+            warn(f"agent {_timed_out_after(timeout)}")
             last = branch.msgs.last_response
             res = (last.response if last else "") or None
         except BaseException as exc:
@@ -4184,8 +4247,14 @@ async def _run_agent(
             # The recursive call owns the notice, which is what makes it the final
             # status rather than an interim one.
             warn(
-                f"[auto-resume] session {session_id or branch_id} timed out after "
-                f"{timeout}s — resuming once with 'continue and conclude the task'"
+                f"[auto-resume] session {session_id or branch_id} "
+                f"{_timed_out_after(timeout)}; resuming once with "
+                "'continue and conclude the task'"
+                + (
+                    f" for the last {_resume_window:g}s of the run's deadline"
+                    if _resume_window is not None
+                    else ""
+                )
             )
             # Carry the model forward explicitly — None would let the profile's
             # model silently re-apply on the resumed leg, switching models.
@@ -4213,7 +4282,9 @@ async def _run_agent(
                     effort=effort,
                     agent_name=agent_name,
                     cwd=cwd,
-                    timeout=timeout,
+                    # The continuation's share of the run's one deadline, never a
+                    # fresh copy of it.
+                    timeout=_resume_window if _resume_window is not None else timeout,
                     fast=fast,
                     invocation_id=invocation_id,
                     project=project,
@@ -4241,6 +4312,8 @@ async def _run_agent(
                     ),
                     _lost_write_out=_resumed_lost,
                     _job_result_run=_job_result_run,
+                    _deadline_record=_deadline_record,
+                    _run_ends_at=_run_ends_at,
                 )
             finally:
                 # The marker's own write runs on a daemon thread that can fail or not finish, and this

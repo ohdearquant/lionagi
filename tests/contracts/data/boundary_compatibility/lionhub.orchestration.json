@@ -624,6 +624,7 @@
       "refuse_require_hooks_at_submit",
       "resolve_account_integrations",
       "resolve_persisted_effort",
+      "split_run_deadline",
       "strip_connector_grant"
     ],
     "lionhub/src/lionhub/orchestration/state_store.py": [

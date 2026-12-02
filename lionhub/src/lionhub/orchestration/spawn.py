@@ -901,7 +901,19 @@ def _validate_bare_name(name: str) -> None:
     validate_bare_name(name, label="agent profile name")
 
 
-def build_deadline_preamble(timeout_seconds: int) -> str:
+def split_run_deadline(total_seconds: float) -> tuple[float, float]:
+    """Divide one run deadline between a leg and its automatic continuation.
+
+    The continuation gets a tenth of the deadline, at least 60 seconds and never
+    more than half of it, so a short deadline still leaves the first leg the larger
+    share. The two shares add up to *total_seconds*, so the run as a whole ends
+    inside the deadline the caller or the profile set.
+    """
+    window = min(max(total_seconds / 10, 60), total_seconds / 2)
+    return total_seconds - window, window
+
+
+def build_deadline_preamble(timeout_seconds: float) -> str:
     """Build a [DEADLINE] preamble injected as the first user message when --timeout is set."""
     import time as _time
 
