@@ -54,6 +54,7 @@ UNLIMITED_CONCURRENCY = int(os.environ.get("LIONAGI_MAX_CONCURRENCY", "10000"))
 GATE_VERDICT_KEY = "gate_verdict"
 GATE_VERDICT_REJECT = "reject"
 SKIP_REASON_UPSTREAM_GATE_REJECT = "upstream_gate_reject"
+SKIP_REASON_UPSTREAM_FAILED = "upstream_failed"
 
 # Lifecycle status to announce for an operation that is already terminal when
 # the flow reaches it -- a resumed run replaying work an earlier attempt
@@ -207,6 +208,11 @@ class DependencyAwareExecutor:
         # rather than just "my parent was skipped".
         self._gate_rejections: dict[Any, dict[str, Any]] = {}
         self._skip_reasons: dict[Any, dict[str, Any]] = {}
+        # op_id of a node skipped because every path into it ran through a
+        # failed operation -> the failed operations it traces back to, as
+        # ``{"id", "name"}`` rows. Dependents inherit the rows, like
+        # ``_skip_reasons``.
+        self._failure_skip_origins: dict[Any, list[dict[str, str]]] = {}
         # emitter op id -> the escalation retry that stands in for it on every
         # downstream edge (ReactiveExecutor only; always empty otherwise). A
         # dependent's incoming edge is resolved once, up front, so a retry
@@ -630,6 +636,16 @@ class DependencyAwareExecutor:
                         "gate_id": gate_reason["gate_id"],
                         "gate_name": gate_reason["gate_name"],
                     }
+                elif (failed_origins := self._failure_skip_origins.get(operation.id)) is not None:
+                    operation.metadata["skip_reason_code"] = SKIP_REASON_UPSTREAM_FAILED
+                    operation.metadata["skip_reason_failed_operations"] = [
+                        origin["id"] for origin in failed_origins
+                    ]
+                    self.results[operation.id] = {
+                        "skipped": True,
+                        "reason_code": SKIP_REASON_UPSTREAM_FAILED,
+                        "failed_operations": [dict(origin) for origin in failed_origins],
+                    }
 
                 if self.verbose:
                     logger.debug(
@@ -811,7 +827,10 @@ class DependencyAwareExecutor:
         edges; False if all incoming edges failed. A transitive gate reject
         is an absolute veto on top of that (docs/internals/core.md), recorded
         in ``self._skip_reasons`` so it propagates to dependents via the
-        existing `skipped_operations` check below.
+        existing `skipped_operations` check below. A predecessor that failed,
+        in this run or restored already FAILED, opens no path; when that
+        leaves the node with none, the failed operations are recorded in
+        ``self._failure_skip_origins`` and inherited by its dependents.
         """
         # Snapshot before awaiting: iterating the live adjacency dict across
         # an await would raise RuntimeError if reactive injection attaches an
@@ -830,6 +849,7 @@ class DependencyAwareExecutor:
 
         has_valid_path = False
         gate_reason: dict[str, Any] | None = None
+        failed_origins: list[dict[str, str]] = []
 
         # Every incoming edge must be inspected before honoring a valid path:
         # the veto is "any incoming path through a rejected gate", not "the
@@ -866,7 +886,21 @@ class DependencyAwareExecutor:
                 gate_reason = gate_reason or upstream_reason
                 continue
 
-            if head_id in self.skipped_operations or head_id in self._preterminal_failed_operations:
+            if head_id in self.failed_operations:
+                # A failed operation opens no path, whether it failed in this
+                # run or was restored already FAILED.
+                origin = {
+                    "id": str(head_id),
+                    "name": self._display_name(self.graph.internal_nodes[head_id])[0],
+                }
+                if origin not in failed_origins:
+                    failed_origins.append(origin)
+                continue
+
+            if head_id in self.skipped_operations:
+                for origin in self._failure_skip_origins.get(head_id, ()):
+                    if origin not in failed_origins:
+                        failed_origins.append(origin)
                 continue
 
             if has_valid_path:
@@ -889,6 +923,8 @@ class DependencyAwareExecutor:
             self._skip_reasons[operation.id] = gate_reason
             return False
 
+        if not has_valid_path and failed_origins:
+            self._failure_skip_origins[operation.id] = failed_origins
         return has_valid_path
 
     async def _wait_for_dependencies(self, operation: Operation):
@@ -940,10 +976,7 @@ class DependencyAwareExecutor:
                     seen_predecessors.add(pred_id)
                     pred = self.graph.internal_nodes[pred_id]
 
-                if (
-                    pred.id in self.skipped_operations
-                    or pred.id in self._preterminal_failed_operations
-                ):
+                if pred.id in self.skipped_operations or pred.id in self.failed_operations:
                     continue
 
                 if pred.id in self.results:

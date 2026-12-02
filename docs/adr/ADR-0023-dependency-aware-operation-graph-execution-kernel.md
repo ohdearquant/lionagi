@@ -1,6 +1,6 @@
 # ADR-0023: Dependency-aware operation-graph execution kernel
 
-- **Status**: Accepted
+- **Status**: Accepted; Amendment 1 (2026-12-02) is Accepted (2026-12-02)
 - **Kind**: Retrospective
 - **Area**: operations
 - **Date**: 2026-07-09
@@ -588,6 +588,43 @@ execution. Synchronized mutation plus an immediate acyclicity check preserves th
 while a hard cap prevents unbounded self-expansion. The typed event makes completion-order streaming
 explicit and improves on the legacy aggregate result name, while retaining the defensive-error gap
 documented above.
+
+## Amendment 1 (2026-12-02): a failed predecessor opens no path
+
+**Status**: Accepted (2026-12-02).
+
+Serves #5209 row L01: "A dependent node stays unexecuted when any required predecessor fails. The
+terminal result names each skipped node and the failed predecessor." This amendment reads
+"required" by the join rule in its last bullet.
+
+A failure produced during the current execution now closes its edge, as a restored preterminal
+failure already did. This replaces the second and third sentences of the second rule under "Exact
+condition, context, and result semantics" ("A failure produced during the current execution
+contributes its error mapping and may still satisfy an unconditional edge for compatibility. A
+restored, preterminal failure never contributes its error mapping to a dependent."), and it
+reverses in part the alternative "Treat any predecessor failure as automatic downstream skip".
+
+- An edge whose predecessor is in `failed_operations`, whether it failed in this execution or was
+  restored `FAILED`, is ignored before its condition is evaluated, as an edge from a skipped
+  predecessor is. The node still runs when at least one remaining edge passes.
+- A failed predecessor contributes no result key to a dependent's context.
+- A node left with no passing path because of failed predecessors is marked `SKIPPED`. Its
+  metadata carries `skip_reason_code` set to `upstream_failed` and `skip_reason_failed_operations`
+  listing the failed operations' ids, and its result is
+  `{"skipped": True, "reason_code": "upstream_failed", "failed_operations": [{"id", "name"}, ...]}`.
+- A node skipped that way passes its failed origins on: a dependent it leaves with no path names
+  the same failed operations. A gate rejection keeps its own reason code and its veto over every
+  transitive dependent.
+- Which predecessors are required: on a join that runs on any open path, a predecessor whose
+  sibling path is open is not required; a node with no open path is. A fan-out or flow synthesis
+  that follows a partial worker failure therefore still runs, without the failed workers' results.
+
+What the replaced sentences guaranteed and where it stands now: a node with no passing path is
+still `SKIPPED` under the first rule; every predecessor still releases its completion event, so a
+failure cannot strand a dependent (P2); a restored failure still contributes nothing. What is
+withdrawn is the compatibility path: an operation that consumed an in-run predecessor's error
+mapping no longer receives it, and it runs only when another path is open. A failure produced
+during the current execution still appears in `completed_operations`; that alias is unchanged.
 
 ## Consequences
 

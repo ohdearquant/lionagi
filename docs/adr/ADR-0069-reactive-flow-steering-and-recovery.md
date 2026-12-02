@@ -2,7 +2,7 @@
 
 - **Status**: Accepted, amended 2026-10-16 (see Amendment 1); Amendment 2 (2026-10-26) is Proposed;
   Amendment 3 (2026-10-26, items 7 to 9 added 2026-11-29) is Accepted (2026-11-29); Amendment 4
-  (2026-11-23) is Accepted (2026-11-29)
+  (2026-11-23) is Accepted (2026-11-29); Amendment 5 (2026-12-02) is Accepted (2026-12-02)
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
@@ -1119,6 +1119,31 @@ The job record, `job.wait`, `job.output` and the terminal notice are flow's, unc
 - The run detail reader returns detail for a version 4 checkpoint with its `graph` field, not `unsupported_checkpoint_version`.
 - The import-time assertion fails when either writer value is outside the supported set.
 - An unknown key on a node, and at the top level, is refused.
+
+## Amendment 5 (2026-12-02): a written graph node waits on a node that completed
+
+**Status**: Accepted (2026-12-02).
+
+Serves #5209 row L01: "A dependent node stays unexecuted when any required predecessor fails. The
+terminal result names each skipped node and the failed predecessor."
+
+ADR-0023 Amendment 1 closes the edge from a failed predecessor in the executor that runs a written
+graph. This replaces the second and third sentences of the first G5 bullet ("It does not gate on
+success: ... a resume of an earlier failure") and the fifth G6 bullet.
+
+- `needs` orders nodes, passes results and gates on failure. A node runs when at least one node it
+  names completed, without the result of any named node that failed. A node none of whose named
+  nodes completed is skipped: its result has reason code `upstream_failed` and names the failed
+  nodes it traces back to, and it is not written to the checkpoint's `ops`. On a join that runs on
+  any open path, a predecessor whose sibling path is open is not required; a node with no open
+  path is.
+- The job's terminal status is the one G5 already gives: a graph in which one node failed ends
+  `completed`, with the failed node's status in the checkpoint's `ops`. A resume of that checkpoint
+  still refuses unless `--retry-failed` is passed (D5).
+- The fifth G6 bullet becomes: a node whose only named dependency failed during the run does not
+  run, is absent from the checkpoint's `ops` and is skipped with reason code `upstream_failed`
+  naming that dependency, and the job ends `completed` with the failed node's status in the
+  checkpoint.
 
 ## Consequences
 

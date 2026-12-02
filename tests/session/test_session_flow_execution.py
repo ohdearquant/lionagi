@@ -164,6 +164,7 @@ class TestEdgeCasesAndErrors:
         session = Session()
         branch = make_mock_branch()
         session.include_branches(branch)
+        session.change_default_branch(branch)
 
         op1 = Operation(operation="chat", parameters={"instruction": "First"})
         op2 = Operation(
@@ -179,6 +180,7 @@ class TestEdgeCasesAndErrors:
 
         result = await session.flow(graph, context={"initial": "context"}, parallel=False)
 
+        assert result["failed_operations"] == []
         assert op2.parameters.get("context") is not None
 
     @pytest.mark.asyncio
@@ -547,7 +549,7 @@ class TestSessionFlowAsyncEdgeCases:
         assert "Branch-specific error" in str(op_failing.execution.error)
 
     @pytest.mark.asyncio
-    async def test_flow_continues_after_operation_failure(self):
+    async def test_a_failure_skips_the_rest_of_its_chain(self):
         session = Session()
 
         # Create two branches - one will fail, one will succeed
@@ -590,13 +592,12 @@ class TestSessionFlowAsyncEdgeCases:
 
         result = await session.flow(graph, parallel=False, verbose=False)
 
-        # All operations should complete
-        assert len(result["completed_operations"]) == 3
-        # Verify first and third succeeded
         assert op1.execution.error is None
-        assert op3.execution.error is None
-        # Second should have failed
         assert op2.execution.error is not None
+        assert result["failed_operations"] == [op2.id]
+        # op3 has no other way in, so op2's failure skips it.
+        assert result["skipped_operations"] == [op3.id]
+        assert result["operation_results"][op3.id]["reason_code"] == "upstream_failed"
 
     @pytest.mark.asyncio
     async def test_concurrent_flow_with_mixed_timings(self):

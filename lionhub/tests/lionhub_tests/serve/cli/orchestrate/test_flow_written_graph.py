@@ -265,7 +265,7 @@ async def test_a_node_sees_the_output_of_the_nodes_it_needs_and_not_of_the_other
 
 
 @pytest.mark.asyncio
-async def test_a_failed_node_does_not_stop_the_nodes_that_need_it(
+async def test_a_failed_node_skips_the_nodes_that_need_it(
     tmp_path, monkeypatch: pytest.MonkeyPatch, runtime
 ):
     env, seen, flow_result = _engine_env(tmp_path, monkeypatch, fail="a")
@@ -285,12 +285,15 @@ async def test_a_failed_node_does_not_stop_the_nodes_that_need_it(
     checkpoint = json.loads(env.run.checkpoint_path.read_text())
     assert checkpoint["version"] == GRAPH_CHECKPOINT_VERSION == 4
     assert checkpoint["ops"]["a"]["status"] == "failed"
-    assert checkpoint["ops"]["b"]["status"] == "completed"
-    assert "b" in seen, "the node needing a failed node did not run"
-    assert "a output" not in json.dumps(seen["b"], default=str)
+    # A skipped node is not recorded, so a resume sees only a's failure.
+    assert "b" not in checkpoint["ops"]
+    assert "b" not in seen, "the node needing a failed node ran"
     nodes = list(env.builder.get_graph().internal_nodes)
     assert nodes[0].id in set(flow_result["failed_operations"])
-    assert nodes[1].id in set(flow_result["completed_operations"])
+    assert nodes[1].id in set(flow_result["skipped_operations"])
+    skipped = flow_result["operation_results"][nodes[1].id]
+    assert skipped["reason_code"] == "upstream_failed"
+    assert [origin["id"] for origin in skipped["failed_operations"]] == [str(nodes[0].id)]
 
 
 _RUN_ID = "written-graph-run"
