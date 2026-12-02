@@ -150,6 +150,7 @@ def test_core_reader_merges_only_the_nearest_project(tmp_path, monkeypatch, expl
     (project / ".lionagi" / "settings.yaml").write_text("items: [farther]\nfarther: true\n")
     (nested / ".lionagi" / "settings.yaml").write_text("items: [nearest]\nmode: project\n")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.chdir(work)
 
     actual = _settings.load_settings(work if explicit_project else None)
@@ -165,6 +166,7 @@ def test_core_reader_global_only_never_reads_malformed_project(tmp_path, monkeyp
     (home / ".lionagi" / "settings.yaml").write_text("user: true\n")
     (project / ".lionagi" / "settings.yaml").write_text("value: [\n")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     assert _settings.load_settings(project, include_project=False) == {"user": True}
 
@@ -178,6 +180,7 @@ def test_core_reader_keeps_yaml_errors_visible(tmp_path, monkeypatch, malformed_
     layer = home if malformed_layer == "global" else project
     (layer / ".lionagi" / "settings.yaml").write_text("value: [\n")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     with pytest.raises(yaml.YAMLError):
         _settings.load_settings(project)

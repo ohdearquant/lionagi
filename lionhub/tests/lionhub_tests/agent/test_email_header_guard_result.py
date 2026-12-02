@@ -25,6 +25,7 @@ async def _editor(variant, tmp_path, monkeypatch):
     # The standalone editor resolves its workspace at construction time.
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     if variant == "toolkit":
         spec = AgentSpec.coding(cwd=str(tmp_path))
         name = "editor"
@@ -72,6 +73,7 @@ async def test_directly_registered_guard_refuses_unbound_edit_and_checks_other_a
     from lionhub.agent.hooks import guard_email_in_headers
 
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     spec = AgentSpec.coding(secure=False, cwd=str(tmp_path))
     spec.pre("editor", guard_email_in_headers)
     branch = await create_agent(spec, load_settings=False)
@@ -308,6 +310,7 @@ async def test_standalone_guard_reads_the_editor_instance_root(tmp_path, monkeyp
     root.mkdir()
     monkeypatch.chdir(root)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     (tmp_path / "client.py").write_text("PLACEHOLDER")
     target = root / "client.py"
     original = 'headers = {"User-Agent": "PLACEHOLDER"}'
@@ -326,6 +329,7 @@ async def test_standalone_guard_reads_the_editor_instance_root(tmp_path, monkeyp
 async def test_rewritten_edit_is_rechecked_against_result(variant, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     target = tmp_path / "client.py"
     original = 'headers = {"User-Agent": "PLACEHOLDER"}'
     target.write_text(original)
@@ -355,6 +359,7 @@ async def test_wrapped_guard_keeps_wrapper_and_refuses_unbound_edit(
 ):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     settings = tmp_path / ".lionagi" / "settings.yaml"
     settings.parent.mkdir()
     settings.write_text("guards:\n  email_in_headers:\n    note: Deployment policy\n")
@@ -394,6 +399,7 @@ async def test_wrapped_guard_keeps_wrapper_and_refuses_unbound_edit(
 async def test_wildcard_registered_guard_binds_to_editor(variant, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     settings = tmp_path / ".lionagi" / "settings.yaml"
     settings.parent.mkdir()
     settings.write_text("guards:\n  email_in_headers:\n    note: Deployment policy\n")
@@ -422,6 +428,7 @@ async def test_two_toolkit_roots_stay_independent_during_interleaved_edits(tmp_p
     from lionagi.ln import concurrency
 
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     first_root, second_root = tmp_path / "first", tmp_path / "second"
     first_root.mkdir()
     second_root.mkdir()
@@ -454,6 +461,7 @@ async def test_two_toolkit_roots_stay_independent_during_interleaved_edits(tmp_p
 
 async def test_two_configured_editor_guards_keep_independent_policies(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     settings = tmp_path / ".lionagi" / "settings.yaml"
     settings.parent.mkdir()
     settings.write_text(
@@ -488,6 +496,7 @@ async def test_nested_editor_uses_its_own_binding_and_direct_guard_refuses(tmp_p
     from lionhub.agent.hooks import guard_email_in_headers
 
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     outer_root, inner_root = tmp_path / "outer", tmp_path / "inner"
     outer_root.mkdir()
     inner_root.mkdir()
@@ -541,6 +550,7 @@ def test_binding_leaves_nonfunction_callables_unchecked_and_unchanged(tmp_path):
 async def test_edit_guard_keeps_configured_allowlist_and_note(variant, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     settings = tmp_path / ".lionagi" / "settings.yaml"
     settings.parent.mkdir()
     settings.write_text(

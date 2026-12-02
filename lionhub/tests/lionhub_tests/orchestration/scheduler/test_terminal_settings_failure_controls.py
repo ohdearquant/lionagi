@@ -53,6 +53,7 @@ class Recorder:
 @pytest.mark.parametrize("which", ["file", "directory"])
 def test_broken_global_symlink_is_read_failure_and_missing_is_empty(tmp_path, monkeypatch, which):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     assert _settings.load_global_settings_layer() == {}
     directory = tmp_path / ".lionagi"
     if which == "directory":
@@ -260,6 +261,7 @@ async def test_global_missing_is_inapplicable_but_dangling_stays_owed(
     tmp_path, monkeypatch, dangling
 ):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     if dangling:
         directory = tmp_path / ".lionagi"
         directory.mkdir()
@@ -372,6 +374,7 @@ async def test_global_dot_lionagi_file_or_file_symlink_keeps_delivery_owed(
     tmp_path, monkeypatch, entry
 ):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     settings_dir = tmp_path / ".lionagi"
     if entry == "file":
         settings_dir.write_text("not a directory")

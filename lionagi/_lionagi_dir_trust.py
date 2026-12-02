@@ -8,8 +8,9 @@ submit and starts each job with ``LIONAGI_DIR_TRUST_GATE`` in its environment. A
 variable takes nothing from a project directory that ``li lionagi-dir trust`` has not recorded: it
 refuses, naming the file, and never skips the file to carry on without it.
 
-The record and the setting live in ``~/.lionagi/settings.yaml``, read through ``HOME``. Only the
-CLI's trust step writes the record. The user-level ``~/.lionagi`` is never gated.
+The record and the setting live in the user settings file, ``settings.yaml`` in ``LIONAGI_HOME``
+(``lionagi._settings.user_settings_path``). Only the CLI's trust step writes the record. The
+user-level ``~/.lionagi`` is never gated.
 """
 
 from __future__ import annotations
@@ -79,7 +80,9 @@ class LionagiDirTrustSettingError(ValueError):
 
 
 def _user_settings_path() -> Path:
-    return Path.home() / ".lionagi" / "settings.yaml"
+    from lionagi._settings import user_settings_path
+
+    return user_settings_path()
 
 
 def _read_user_settings(path: Path) -> dict[str, Any]:
@@ -117,19 +120,22 @@ def gate_setting() -> str:
     :class:`LionagiDirTrustSettingError` rather than guessing, because guessing ``off`` would run
     files the person asked to have checked.
     """
+    from lionagi.version import __version__
+
     path = _user_settings_path()
     try:
         settings = _read_user_settings(path)
     except (OSError, yaml.YAMLError) as exc:
         raise LionagiDirTrustSettingError(
-            f"cannot read {GATE_SETTING}.gate from {path}: {exc}"
+            f"cannot read {GATE_SETTING}.gate from {path} (lionagi {__version__}): {exc}"
         ) from exc
     block = settings.get(GATE_SETTING)
     if block is None:
         return "off"
     if not isinstance(block, dict):
         raise LionagiDirTrustSettingError(
-            f"{GATE_SETTING} in {path} must be a mapping with a gate key, got {block!r}"
+            f"{GATE_SETTING} in {path} must be a mapping with a gate key, got {block!r} "
+            f"(lionagi {__version__})"
         )
     gate = block.get("gate")
     # YAML 1.1 reads a bare `off` as false.
@@ -138,7 +144,7 @@ def gate_setting() -> str:
     if gate == "mcp":
         return "mcp"
     raise LionagiDirTrustSettingError(
-        f"{GATE_SETTING}.gate in {path} must be off or mcp, got {gate!r}"
+        f"{GATE_SETTING}.gate in {path} must be off or mcp, got {gate!r} (lionagi {__version__})"
     )
 
 

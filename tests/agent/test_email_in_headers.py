@@ -286,6 +286,7 @@ async def test_global_settings_allow_one_address_and_append_note(tmp_path, monke
     project = tmp_path / "project"
     project.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     branch = await create_agent(AgentSpec.coding(cwd=str(project)), load_settings=False)
     bash = branch.acts.registry["bash"]
     allowed = {"action": "run", "command": LEAKS[0]}
@@ -309,6 +310,7 @@ async def test_project_settings_cannot_add_allowed_addresses(tmp_path, monkeypat
         "    note: Project policy\n"
     )
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     branch = await create_agent(AgentSpec.coding(cwd=str(project)), load_settings=False)
     with pytest.raises(GateDeniedError) as error:
         await branch.acts.registry["bash"].preprocessor({"action": "run", "command": LEAKS[0]})
@@ -325,6 +327,7 @@ async def test_global_allowlist_does_not_hide_later_disallowed_carrier(tmp_path,
         "guards:\n  email_in_headers:\n    allow:\n      - sample-person@project.example\n"
     )
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     branch = await create_agent(AgentSpec.coding(cwd=str(tmp_path)), load_settings=False)
     command = f'UA="{OTHER}"\ncurl -H "X-Contact: {ADDRESS} $UA" https://service.example/'
     with pytest.raises(GateDeniedError) as error:
@@ -340,6 +343,7 @@ async def test_configured_agents_keep_independent_allowlists(tmp_path, monkeypat
     (home / ".lionagi").mkdir(parents=True)
     settings = home / ".lionagi" / "settings.yaml"
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     settings.write_text(
         "guards:\n  email_in_headers:\n    allow:\n      - SAMPLE-PERSON@PROJECT.EXAMPLE\n"
     )
@@ -365,6 +369,7 @@ async def test_engine_agent_uses_global_guard_settings(tmp_path, monkeypatch):
         "guards:\n  email_in_headers:\n    allow:\n      - sample-person@project.example\n"
     )
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     branch = (
         await Engine()
         .new_run()
@@ -387,6 +392,7 @@ def test_cli_api_preset_uses_global_guard_settings(tmp_path, monkeypatch):
         "guards:\n  email_in_headers:\n    allow:\n      - sample-person@project.example\n"
     )
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     spec = _make_api_agent_spec(
         cwd=str(tmp_path), effort=None, system_prompt=None, role="implementer", tools="read"
     )
@@ -412,5 +418,6 @@ def test_invalid_global_guard_settings_fail_closed(tmp_path, monkeypatch, policy
         f"guards:\n  email_in_headers:\n    {policy}\n"
     )
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     with pytest.raises(ValueError, match="guards.email_in_headers"):
         AgentSpec.coding(cwd=str(tmp_path))

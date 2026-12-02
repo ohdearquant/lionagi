@@ -3,7 +3,7 @@
 """Fill declared secrets into a spawned CLI child's environment.
 
 See docs/internals/providers.md#declared-secret-lookup for the design
-(``secrets.lookup`` in the global ``~/.lionagi/settings.yaml``, never the
+(``secrets.lookup`` in the global ``settings.yaml`` in ``LIONAGI_HOME``, never the
 project-local one).
 """
 
@@ -101,10 +101,14 @@ def resolve_secret_lookup_config(
     if settings is None:
         # Load settings only when the provider spawn path needs them. The core
         # reader avoids importing agent construction or hook wiring.
-        from lionagi._settings import load_settings
+        from lionagi._settings import SettingsLocationError, load_settings
 
         try:
             settings = load_settings(include_project=False)
+        except SettingsLocationError:
+            # Not a malformed file: the settings exist elsewhere, and resolving no lookup would
+            # run the spawn as if none were configured.
+            raise
         except Exception as exc:  # noqa: BLE001 -- malformed settings must never block a spawn
             logger.warning("secrets.lookup settings resolution failed: %s", exc)
             return _rejected("settings_load_failed")

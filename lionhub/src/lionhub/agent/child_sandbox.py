@@ -11,7 +11,7 @@ raises ``ConfigurationError`` so a child never starts unconfined because of a co
 mistake. A refusal raised while the settings are resolved ends with
 ``CHILD_SANDBOX_SETTINGS_FIX``: those checks run whether the sandbox is on or off, so switching
 it off would not lift them. Every other refusal raised here ends with the same sentence naming
-the opt-out, ``CHILD_SANDBOX_OPT_OUT``.
+the opt-out, ``CHILD_SANDBOX_OPT_OUT`` followed by the settings file lionagi reads.
 """
 
 from __future__ import annotations
@@ -68,10 +68,11 @@ logger = logging.getLogger(__name__)
 #: ignore unknown settings keys and would run the child unconfined.
 CLAUDE_CLI_FLOOR: tuple[int, int, int] = (2, 1, 323)
 
-#: The closing sentence of every refusal: the key and the one-line opt-out.
+#: The closing sentence of every refusal, the key and the one-line opt-out, up to the user
+#: settings file it names, which is resolved when the refusal is raised and follows it.
 CHILD_SANDBOX_OPT_OUT = (
     "To run Claude Code children without the sandbox, set "
-    "`child_sandbox: {enabled: false}` in ~/.lionagi/settings.yaml."
+    "`child_sandbox: {enabled: false}` in the lionagi settings file"
 )
 
 #: The closing sentence of a refusal raised while the settings are resolved. Those checks run
@@ -199,9 +200,18 @@ _LAYER_KEYS = frozenset({"deny_read", "allow_write", "deny_edit", "profiles"})
 _warned_project_files: set[str] = set()
 
 
+def _settings_file() -> Path:
+    """The user settings file lionagi reads, for a message that names it."""
+    from lionagi._settings import user_settings_path
+
+    return user_settings_path(check=False)
+
+
 def _refusal(message: str) -> ConfigurationError:
     """A ``ConfigurationError`` whose text ends with the one-sentence opt-out."""
-    return ConfigurationError(f"{message.rstrip().rstrip('.;:')}. {CHILD_SANDBOX_OPT_OUT}")
+    return ConfigurationError(
+        f"{message.rstrip().rstrip('.;:')}. {CHILD_SANDBOX_OPT_OUT}, {_settings_file()}."
+    )
 
 
 def _home_directories(env: Any = None) -> set[str]:
@@ -336,6 +346,8 @@ def run_state_paths() -> tuple[str, ...]:
 
 # Configuration under ``LIONAGI_HOME`` that later runs load: files, then directories.
 _HOME_CONFIG_FILES = (
+    # The user settings file, which configures this sandbox for every later launch.
+    "settings.yaml",
     "operator_hooks.json",
     "operator_hooks.settings.json",
     "operator_mcp.json",
@@ -588,7 +600,8 @@ def _mapping(label: str, value: Any) -> dict:
 def _reject_unknown(label: str, mapping: dict, allowed: frozenset[str] | set[str]) -> None:
     unknown = sorted(str(k) for k in mapping if k not in allowed)
     if unknown:
-        raise _refusal(f"child_sandbox: {label} has unknown keys {unknown}")
+        fields = ", ".join(f"{label}.{key}" for key in unknown)
+        raise _refusal(f"child_sandbox: {label} has unknown keys {unknown} ({fields})")
 
 
 def _layer(label: str, raw: dict) -> tuple[list[str], list[str], list[str], dict[str, list[str]]]:
@@ -700,8 +713,7 @@ def _sandbox_off_refusal(profile: str | None) -> ConfigurationError:
     named = f"agent profile {profile!r}" if profile else "the agent profile"
     return ConfigurationError(
         f"{named} declares deny_read, which only the child sandbox holds, and the sandbox is "
-        "switched off in ~/.lionagi/settings.yaml; turn it on or remove deny_read from the "
-        "profile"
+        f"switched off in {_settings_file()}; turn it on or remove deny_read from the profile"
     )
 
 
@@ -820,9 +832,9 @@ def warn_project_child_sandbox(project_dir: str | Path | None = None) -> None:
     if isinstance(layer, dict) and "child_sandbox" in layer:
         _warned_project_files.add(str(path))
         logger.warning(
-            "child_sandbox in %s is ignored: only the global settings file "
-            "(~/.lionagi/settings.yaml) is read for it",
+            "child_sandbox in %s is ignored: only the user settings file (%s) is read for it",
             path,
+            _settings_file(),
         )
 
 
@@ -853,10 +865,22 @@ def resolve_child_sandbox(profile: str | None, settings: dict | None = None) -> 
         return _resolve_child_sandbox(profile, settings)
     except ConfigurationError as exc:
         text = str(exc)
-        if not text.endswith(CHILD_SANDBOX_OPT_OUT):
+        cut = text.rfind(f". {CHILD_SANDBOX_OPT_OUT}, ")
+        if cut < 0:
             raise
-        text = text[: -len(CHILD_SANDBOX_OPT_OUT)].rstrip().rstrip(".;:")
+        text = text[:cut].rstrip().rstrip(".;:")
+        if settings is None:
+            # Read from the file, so name it and the release that read it: a key a newer
+            # release added is refused by an older one sharing the file.
+            text = f"{text} ({_settings_source()})"
         raise ConfigurationError(f"{text}. {CHILD_SANDBOX_SETTINGS_FIX}") from exc.__cause__
+
+
+def _settings_source() -> str:
+    """The user settings file and the lionagi release reading it, for a refusal."""
+    from lionagi.version import __version__
+
+    return f"settings file {_settings_file()}, lionagi {__version__}"
 
 
 def _resolve_child_sandbox(profile: str | None, settings: dict | None) -> ChildSandboxPolicy:
@@ -866,7 +890,7 @@ def _resolve_child_sandbox(profile: str | None, settings: dict | None) -> ChildS
         settings = _global_settings()
     raw = (settings or {}).get("child_sandbox")
     raw = _mapping("block", {} if raw is None else raw)
-    _reject_unknown("block", raw, _ROOT_KEYS)
+    _reject_unknown("child_sandbox", raw, _ROOT_KEYS)
     enabled = raw.get("enabled", True)
     if not isinstance(enabled, bool):
         raise _refusal("child_sandbox: enabled must be true or false")
@@ -1282,7 +1306,7 @@ def claude_settings_argument(
     if "sandbox" in base:
         raise _refusal(
             "child_sandbox: the settings handed to the child carry a sandbox block; configure "
-            "the sandbox through child_sandbox in ~/.lionagi/settings.yaml instead"
+            f"the sandbox through child_sandbox in {_settings_file()} instead"
         )
     ours = claude_settings_for(policy, workspace)
     if "disableAllHooks" in ours and base.get("disableAllHooks", False) is not False:

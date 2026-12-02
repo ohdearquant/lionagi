@@ -269,6 +269,7 @@ async def test_real_global_yaml_root_controls_ack(tmp_path, monkeypatch, source,
     settings_dir.mkdir(parents=True)
     (settings_dir / "settings.yaml").write_text(source)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     async with StateDB(tmp_path / "state.db") as db:
         await register_consumer(db, "settings-test", start="all")
         await seed_progression_session(

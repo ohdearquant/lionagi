@@ -31,6 +31,7 @@ from pathlib import Path
 import pytest
 
 from lionagi._errors import CLIInputRefusedError
+from lionagi._settings import user_settings_path
 from lionhub.providers.openai import codex_sandbox_probe as probe_module
 from lionhub.providers.openai._codex_permissions import (
     PERMISSION_PROFILE,
@@ -1284,7 +1285,7 @@ def test_a_refusal_because_nothing_denied_was_opened_names_what_to_add(tmp_path,
     text = str(refused.value)
     assert "did not pass: deny_canary" in text
     assert "tried none of the 2 denied location(s) present on this host" in text
-    assert "`child_sandbox.deny_read` in ~/.lionagi/settings.yaml" in text
+    assert f"`child_sandbox.deny_read` in {user_settings_path(check=False)}" in text
 
 
 def test_a_refusal_of_a_deny_arm_with_no_count_says_so(tmp_path, record_dir):

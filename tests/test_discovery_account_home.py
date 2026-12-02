@@ -55,6 +55,7 @@ def layout(tmp_path, monkeypatch):
     safe.mkdir()
     monkeypatch.setattr(_paths, "_account_home", lambda: acct)
     monkeypatch.setenv("HOME", str(safe))
+    monkeypatch.setenv("LIONAGI_HOME", str(safe / ".lionagi"))
     monkeypatch.chdir(repo)
     return SimpleNamespace(
         root=root,
@@ -154,6 +155,7 @@ def test_an_unidentified_account_home_excludes_nothing(layout, monkeypatch, fail
     # HOME names the account's directory, so HOME standing in for the failed lookup would show:
     # the account `.lionagi` would move behind top's, and its bare MCP file would go unread.
     monkeypatch.setenv("HOME", str(layout.acct))
+    monkeypatch.setenv("LIONAGI_HOME", str(layout.acct / ".lionagi"))
 
     assert _paths._account_home() is None
     assert _found(layout) == [acct_dir, top_dir]
@@ -224,13 +226,16 @@ def test_the_user_level_directory_follows_home_not_lionagi_home(layout, monkeypa
     monkeypatch.setenv("LIONAGI_HOME", str(_lionagi(layout.root / "runs")))
 
     monkeypatch.setenv("HOME", str(first.parent))
+    monkeypatch.setenv("LIONAGI_HOME", str(first.parent / ".lionagi"))
     assert _found(layout) == [first]
     monkeypatch.setenv("HOME", str(second.parent))
+    monkeypatch.setenv("LIONAGI_HOME", str(second.parent / ".lionagi"))
     assert _found(layout) == [second]
 
 
 def test_under_the_real_home_the_account_lionagi_comes_once_and_last(layout, monkeypatch):
     monkeypatch.setenv("HOME", str(layout.acct))
+    monkeypatch.setenv("LIONAGI_HOME", str(layout.acct / ".lionagi"))
     repo_dir = _lionagi(layout.repo)
     work_dir = _lionagi(layout.work)
     acct_dir = _lionagi(layout.acct)
@@ -248,6 +253,7 @@ def test_under_the_real_home_the_account_lionagi_comes_once_and_last(layout, mon
 def test_under_the_real_home_global_settings_are_loaded_once(layout, monkeypatch, opened_settings):
     account_dir = _lionagi(layout.acct, settings="items:\n  - x\n")
     monkeypatch.setenv("HOME", str(layout.acct))
+    monkeypatch.setenv("LIONAGI_HOME", str(layout.acct / ".lionagi"))
 
     assert load_settings(include_project=True) == {"items": ["x"]}
     assert opened_settings == [account_dir / "settings.yaml"]

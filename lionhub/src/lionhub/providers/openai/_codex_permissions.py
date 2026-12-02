@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from lionagi._errors import CLIInputRefusedError, ConfigurationError
+from lionagi._settings import user_settings_path
 
 __all__ = (
     "PERMISSION_PROFILE",
@@ -533,7 +534,7 @@ def refuse_a_second_sandbox_setting(
             "enabled, and nothing else may set its sandbox; "
             + "; ".join(reasons)
             + ". To run codex children without it, set `child_sandbox: {enabled: false}` in "
-            "~/.lionagi/settings.yaml."
+            f"{user_settings_path(check=False)}."
         )
     return user_mode
 
@@ -817,7 +818,7 @@ def _deny_remedy(arm: object) -> str:
         f"; its deny arm tried none of the {of} denied location(s) present on this host, so "
         "nothing showed the sandbox refusing a read. Add a file or directory that exists on "
         "this host and that this account can read to `child_sandbox.deny_read` in "
-        "~/.lionagi/settings.yaml, then probe again"
+        f"{user_settings_path(check=False)}, then probe again"
     )
 
 
@@ -927,6 +928,6 @@ def require_passing_probe_record(
             "a codex child runs under lionagi's permission profile while the child sandbox is "
             f"enabled, and only on a codex binary shown to enforce it; {problem}. Run "
             f"`{PROBE_COMMAND}` to probe this binary, or set `child_sandbox: {{enabled: false}}` "
-            "in ~/.lionagi/settings.yaml."
+            f"in {user_settings_path(check=False)}."
         )
     return path

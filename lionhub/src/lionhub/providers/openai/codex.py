@@ -42,6 +42,7 @@ from lionagi._errors import (
     _ExclusiveMcpSelectionError,
 )
 from lionagi._provider_errors import classify_provider_error
+from lionagi._settings import user_settings_path
 from lionagi.libs.path_safety import check_add_dirs_safe as check_add_dir_entries_safe
 from lionagi.libs.path_safety import check_path_safe, check_paths_safe
 from lionagi.libs.path_safety import contain_paths_in_root as contain_paths_in_repo
@@ -1191,7 +1192,7 @@ def _refuse_sandbox_off_while_confined(plain: _PlainRequest, cwd: Path) -> None:
             "a codex child runs in its sandbox while the child sandbox is enabled; "
             + "; ".join(reasons)
             + ". To run codex children without it, set `child_sandbox: {enabled: false}` in "
-            "~/.lionagi/settings.yaml."
+            f"{user_settings_path(check=False)}."
         )
 
 
@@ -1268,8 +1269,8 @@ def _heavy_writable_roots(
     The user config's ``[sandbox_workspace_write] writable_roots`` reach every
     workspace-write session, and a user config that lists a home or projects directory
     there lets any heavy agent delete files across it. A heavy agent instead gets the child
-    sandbox's ``allow_write`` list (toolchain caches by default, extended in
-    ``~/.lionagi/settings.yaml``), beside its working directory, ``add_dir`` and its
+    sandbox's ``allow_write`` list (toolchain caches by default, extended in the user
+    settings file), beside its working directory, ``add_dir`` and its
     linked worktree's git directory, which codex takes from ``--add-dir``. ``None`` leaves
     the setting alone: when the run's own overrides set ``writable_roots`` (the caller
     chose them), or when ``child_sandbox`` is switched off. ``expand`` expands a leading ``~``
@@ -1589,7 +1590,7 @@ def _profiled_scratch(plain: _PlainRequest, policy: ChildSandboxPolicy | None) -
         raise ConfigurationError(
             "the child sandbox is switched off, so a codex child has no permission profile to "
             "add the run's scratch directory to; enable child_sandbox in "
-            "~/.lionagi/settings.yaml or remove scratch from the agent profile"
+            f"{user_settings_path(check=False)} or remove scratch from the agent profile"
         )
     return _scratch_root(plain)
 

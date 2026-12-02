@@ -12,15 +12,58 @@ from typing import Any
 
 import yaml
 
+from lionagi._errors import ConfigurationError
 from lionagi._paths import is_account_lionagi_dir
 from lionagi.libs.nested import deep_merge as _deep_merge_impl
 
 __all__ = (
+    "SettingsLocationError",
     "find_project_settings_file",
     "load_global_settings_layer",
     "load_project_settings_layer",
     "load_settings",
+    "user_settings_path",
 )
+
+
+class SettingsLocationError(ConfigurationError):
+    """``LIONAGI_HOME`` names a home with no settings file while ``~/.lionagi`` has one.
+
+    Raised instead of reading no settings at all: the file under ``HOME`` is not read while
+    ``LIONAGI_HOME`` is set, so carrying on would run every launch on default settings.
+    """
+
+    def __init__(self, path: Path, home_path: Path) -> None:
+        self.path = path
+        self.home_path = home_path
+        super().__init__(
+            f"LIONAGI_HOME is set, and the settings file it names, {path}, does not exist, but "
+            f"{home_path} does. lionagi reads its user settings from {path} alone while "
+            f"LIONAGI_HOME is set, so it refuses rather than run without them. Copy {home_path} "
+            f"to {path}, or unset LIONAGI_HOME."
+        )
+
+
+def user_settings_path(*, check: bool = True) -> Path:
+    """The user-level settings file: ``settings.yaml`` in ``LIONAGI_HOME``.
+
+    ``LIONAGI_HOME`` is read when this is called and defaults to ``~/.lionagi``, so without it
+    this is ``~/.lionagi/settings.yaml``. A home chosen with ``LIONAGI_HOME`` keeps its own
+    settings, as it keeps its own store and runs. A message that names the settings file names
+    this path, read with ``check=False`` so that naming it never raises.
+
+    Raises:
+        SettingsLocationError: ``check`` is true, ``LIONAGI_HOME`` is set, its ``settings.yaml``
+            does not exist and ``~/.lionagi/settings.yaml`` does.
+    """
+    home_path = Path.home() / ".lionagi" / "settings.yaml"
+    configured = os.environ.get("LIONAGI_HOME")
+    if not configured:
+        return home_path
+    path = Path(configured).expanduser() / "settings.yaml"
+    if check and not os.path.lexists(path) and os.path.lexists(home_path):
+        raise SettingsLocationError(path, home_path)
+    return path
 
 
 def _layer_entry_present(path: Path) -> bool:
@@ -75,7 +118,7 @@ def _read_layer(path: Path) -> Any:
 
 def load_global_settings_layer() -> Any:
     """Read the raw global layer without merging or hiding malformed roots."""
-    return _read_layer(Path.home() / ".lionagi" / "settings.yaml")
+    return _read_layer(user_settings_path())
 
 
 def find_project_settings_file(project_dir: str | Path | None = None) -> Path | None:
@@ -105,10 +148,13 @@ def load_settings(
     *,
     include_project: bool = True,
 ) -> dict[str, Any]:
-    """Load and merge ~/.lionagi/settings.yaml with project-local override; auto-detects cwd."""
+    """Load and merge the user settings file with project-local override; auto-detects cwd.
+
+    The user settings file is ``user_settings_path()``, ``settings.yaml`` in ``LIONAGI_HOME``.
+    """
     merged: dict[str, Any] = {}
 
-    global_path = Path.home() / ".lionagi" / "settings.yaml"
+    global_path = user_settings_path()
     if global_path.is_file():
         with open(global_path) as f:
             global_settings = yaml.safe_load(f) or {}
@@ -122,7 +168,7 @@ def load_settings(
         candidate = parent / ".lionagi" / "settings.yaml"
         if candidate.is_file():
             # The account home's own file is the global layer, read above through
-            # HOME or not at all. As the nearest file it still ends the search, so
+            # LIONAGI_HOME or not at all. As the nearest file it still ends the search, so
             # excluding it never promotes a farther one.
             if not is_account_lionagi_dir(candidate.parent):
                 # A run the MCP server started takes this layer only from a trusted

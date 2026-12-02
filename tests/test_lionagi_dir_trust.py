@@ -24,6 +24,7 @@ def world(monkeypatch, tmp_path: Path):
     (project / ".lionagi").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.delenv(trust.GATE_ENV_VAR, raising=False)
     monkeypatch.chdir(project)
     return home, project
