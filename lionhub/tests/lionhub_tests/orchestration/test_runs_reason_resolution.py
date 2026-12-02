@@ -112,6 +112,31 @@ class TestTeardownReasonResolution:
             _resolve_run_reason(status="failed", exception=plain)[0] == RunReasons.FAILED_EXCEPTION
         )
 
+    def test_a_hook_refusal_has_its_own_reason_and_only_its_own_sentence(self):
+        """A prompt a hook refused ends the run as run.failed.hook_refused. The summary is
+        the refusal's sentence, never the output that rides as its cause."""
+        from lionagi._errors import HookRefusedError
+        from lionhub.orchestration.runs import resolve_run_reason as _resolve_run_reason
+
+        try:
+            try:
+                raise HookRefusedError(
+                    "UserPromptSubmit", "hygiene", "refused the prompt", "no keys in prompts"
+                ) from RuntimeError("raw hook output")
+            except HookRefusedError as refusal:
+                raise ValueError("turn failed") from refusal
+        except ValueError as wrapped:
+            code, summary, _ = _resolve_run_reason(status="failed", exception=wrapped)
+
+        assert code == RunReasons.FAILED_HOOK_REFUSED == "run.failed.hook_refused"
+        assert code in VALID_REASON_CODES
+        assert summary == "UserPromptSubmit hook 'hygiene' refused the prompt: no keys in prompts"
+
+        plain = PermissionError("a guard said no")
+        assert (
+            _resolve_run_reason(status="failed", exception=plain)[0] == RunReasons.FAILED_EXCEPTION
+        )
+
 
 @pytest.mark.parametrize(
     ("message", "error_name", "code", "delay"),

@@ -45,14 +45,14 @@
     "o": "orchestrate",
     "orchestrate": "orchestrate",
     "plugin": "plugin",
+    "profile": "profile",
     "remote": "remote",
     "runs": "runs",
     "schedule": "schedule",
     "state": "state",
     "stats": "stats",
     "studio": "studio",
-    "team": "team",
-    "profile": "profile"
+    "team": "team"
   },
   "name_map_count": 26,
   "top_level": [
@@ -438,6 +438,17 @@
           },
           {
             "option_strings": [
+              "--correlation-id"
+            ],
+            "dest": "correlation_id",
+            "required": false,
+            "nargs": null,
+            "default": null,
+            "choices": null,
+            "help": "Your own value for matching this run to its terminal notice. It is returned unchanged as correlation_id in every notice the run sends."
+          },
+          {
+            "option_strings": [
               "--timeout"
             ],
             "dest": "timeout",
@@ -489,7 +500,7 @@
             "nargs": null,
             "default": null,
             "choices": null,
-            "help": "Shell command template run once this run reaches its terminal status. Overrides .lionagi/settings.yaml notify.on_terminal. Substitutes {payload} (full JSON), {status}, {invocation_id}."
+            "help": "Command run once this run reaches its terminal status, split into arguments with no shell. Overrides .lionagi/settings.yaml notify.on_terminal. The JSON payload arrives on stdin and in LIONAGI_NOTIFY_PAYLOAD. {status} is substituted into arguments; {payload} and {invocation_id} are refused there."
           }
         ],
         "subparsers": {}
@@ -905,6 +916,17 @@
           },
           {
             "option_strings": [
+              "--correlation-id"
+            ],
+            "dest": "correlation_id",
+            "required": false,
+            "nargs": null,
+            "default": null,
+            "choices": null,
+            "help": "Your own value for matching this run to its terminal notice. It is returned unchanged as correlation_id in every notice the run sends."
+          },
+          {
+            "option_strings": [
               "--timeout"
             ],
             "dest": "timeout",
@@ -956,7 +978,7 @@
             "nargs": null,
             "default": null,
             "choices": null,
-            "help": "Shell command template run once this run reaches its terminal status. Overrides .lionagi/settings.yaml notify.on_terminal. Substitutes {payload} (full JSON), {status}, {invocation_id}."
+            "help": "Command run once this run reaches its terminal status, split into arguments with no shell. Overrides .lionagi/settings.yaml notify.on_terminal. The JSON payload arrives on stdin and in LIONAGI_NOTIFY_PAYLOAD. {status} is substituted into arguments; {payload} and {invocation_id} are refused there."
           }
         ],
         "subparsers": {}
@@ -1434,6 +1456,17 @@
         },
         {
           "option_strings": [
+            "--correlation-id"
+          ],
+          "dest": "correlation_id",
+          "required": false,
+          "nargs": null,
+          "default": null,
+          "choices": null,
+          "help": "Your own value for matching this run to its terminal notice. It is returned unchanged as correlation_id in every notice the run sends."
+        },
+        {
+          "option_strings": [
             "--timeout"
           ],
           "dest": "timeout",
@@ -1485,7 +1518,7 @@
           "nargs": null,
           "default": null,
           "choices": null,
-          "help": "Shell command template run once this run reaches its terminal status. Overrides .lionagi/settings.yaml notify.on_terminal. Substitutes {payload} (full JSON), {status}, {invocation_id}."
+          "help": "Command run once this run reaches its terminal status, split into arguments with no shell. Overrides .lionagi/settings.yaml notify.on_terminal. The JSON payload arrives on stdin and in LIONAGI_NOTIFY_PAYLOAD. {status} is substituted into arguments; {payload} and {invocation_id} are refused there."
         }
       ],
       "subparsers": {}
@@ -1541,6 +1574,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -1549,8 +1583,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "engine": {
@@ -1759,6 +1792,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -1767,8 +1801,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "team": {
@@ -1956,6 +1989,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -1964,8 +1998,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "studio": {
@@ -2216,6 +2249,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -2224,8 +2258,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "schedule": {
@@ -3397,6 +3430,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -3405,8 +3439,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "invoke": {
@@ -3589,6 +3622,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -3597,8 +3631,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "kill": {
@@ -3722,6 +3755,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -3730,8 +3764,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "mirror": {
@@ -3846,6 +3879,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -3854,8 +3888,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "monitor": {
@@ -3883,6 +3916,7 @@
         "monitor": "@fixture/monitor-parser-detail",
         "mon": "@fixture/monitor-parser-detail",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -3891,8 +3925,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "dispatch": {
@@ -4077,6 +4110,7 @@
             }
           }
         },
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -4085,8 +4119,53 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
+      }
+    },
+    "profile": {
+      "prog": "li profile",
+      "actions": [
+        "@fixture/help-option",
+        {
+          "option_strings": [],
+          "dest": "profile_command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "show"
+          ],
+          "help": null
+        }
+      ],
+      "subparsers": {
+        "show": {
+          "prog": "li profile show",
+          "actions": [
+            "@fixture/help-option",
+            {
+              "option_strings": [],
+              "dest": "name",
+              "required": true,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Agent profile name."
+            },
+            {
+              "option_strings": [
+                "--check-availability"
+              ],
+              "dest": "check_availability",
+              "required": false,
+              "nargs": 0,
+              "default": false,
+              "choices": null,
+              "help": "Ask the signed-in Antigravity CLI whether its account lists the resolved model."
+            }
+          ],
+          "subparsers": {}
+        }
       }
     },
     "doctor": {
@@ -4114,6 +4193,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": {
           "prog": "li doctor",
           "actions": [
@@ -4128,6 +4208,28 @@
               "default": false,
               "choices": null,
               "help": "Emit JSON instead of plain text."
+            },
+            {
+              "option_strings": [
+                "--notify-settings"
+              ],
+              "dest": "notify_settings",
+              "required": false,
+              "nargs": 0,
+              "default": false,
+              "choices": null,
+              "help": "Name the settings files that supply the terminal callback (notify.on_terminal), part by part, and how it resolves, without running it. Runs instead of the ordinary environment checks."
+            },
+            {
+              "option_strings": [
+                "--project-dir"
+              ],
+              "dest": "project_dir",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "With --notify-settings: the run directory to read from (default: this one)."
             },
             {
               "option_strings": [
@@ -4150,8 +4252,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "stats": {
@@ -4179,6 +4280,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": {
           "prog": "li stats",
@@ -4245,8 +4347,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "plugin": {
@@ -4274,6 +4375,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": {
@@ -4386,8 +4488,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "hooks": {
@@ -4415,6 +4516,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -4535,8 +4637,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "lionagi-dir": {
@@ -4564,6 +4665,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -4642,8 +4744,7 @@
         "handshake": "@fixture/handshake-parser-stub",
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "handshake": {
@@ -4671,6 +4772,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -4696,8 +4798,7 @@
         },
         "runs": "@fixture/runs-parser-stub",
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "runs": {
@@ -4725,6 +4826,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -4761,8 +4863,7 @@
           "subparsers": {}
         },
         "lifecycle": "@fixture/lifecycle-parser-stub",
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "lifecycle": {
@@ -4790,6 +4891,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -4824,8 +4926,7 @@
           ],
           "subparsers": {}
         },
-        "mcp": "@fixture/mcp-parser-stub",
-        "profile": "@fixture/profile-parser-stub"
+        "mcp": "@fixture/mcp-parser-stub"
       }
     },
     "mcp": {
@@ -4853,6 +4954,7 @@
         "monitor": "@fixture/monitor-parser-stub",
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
+        "profile": "@fixture/profile-parser-stub",
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -4875,53 +4977,6 @@
                 "serve"
               ],
               "help": "What to do: 'serve' (the default and only value) runs the server on stdin/stdout until the client disconnects."
-            }
-          ],
-          "subparsers": {}
-        },
-        "profile": "@fixture/profile-parser-stub"
-      }
-    },
-    "profile": {
-      "prog": "li profile",
-      "actions": [
-        "@fixture/help-option",
-        {
-          "option_strings": [],
-          "dest": "profile_command",
-          "required": true,
-          "nargs": "A...",
-          "default": null,
-          "choices": [
-            "show"
-          ],
-          "help": null
-        }
-      ],
-      "subparsers": {
-        "show": {
-          "prog": "li profile show",
-          "actions": [
-            "@fixture/help-option",
-            {
-              "option_strings": [],
-              "dest": "name",
-              "required": true,
-              "nargs": null,
-              "default": null,
-              "choices": null,
-              "help": "Agent profile name."
-            },
-            {
-              "option_strings": [
-                "--check-availability"
-              ],
-              "dest": "check_availability",
-              "required": false,
-              "nargs": 0,
-              "default": false,
-              "choices": null,
-              "help": "Ask the signed-in Antigravity CLI whether its account lists the resolved model."
             }
           ],
           "subparsers": {}

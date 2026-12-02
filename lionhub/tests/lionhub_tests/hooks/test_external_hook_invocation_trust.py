@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from lionagi._errors import HookRefusedError
 from lionagi.plugins._user_settings import write_user_settings
 from lionagi.protocols.action.tool_hooks import ToolPreDecision
 from lionhub.hooks.external import compute_trust_record, external_hook_adapter
@@ -205,7 +206,7 @@ async def test_unapproved_imported_user_prompt_submit_denial_raises_permission_e
 
     with pytest.raises(PermissionError) as raised:
         await hook(session_id="s-1", prompt="do a thing")
-    assert type(raised.value) is PermissionError
+    assert type(raised.value) is HookRefusedError
     assert "untrusted" in str(raised.value)
     assert "not found" not in str(raised.value)
     spawn.assert_not_called()

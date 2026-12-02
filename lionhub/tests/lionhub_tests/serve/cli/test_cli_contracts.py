@@ -106,6 +106,7 @@ AGENT_HELP_FLAGS = [
     "--context-budget",
     "--context-from",
     "--continue-last",
+    "--correlation-id",
     "--cwd",
     "--debug",
     "--effort",

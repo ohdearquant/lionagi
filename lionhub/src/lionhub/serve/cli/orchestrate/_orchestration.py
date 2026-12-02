@@ -2547,6 +2547,7 @@ async def start_live_persist(
     effort: str | None = None,
     project: str | None = None,
     extra_node_metadata: dict | None = None,
+    run_manifest_extra: dict | None = None,
 ) -> None:
     env._run_manifest = {
         "branch_id": str(env.orc_branch.id),
@@ -2557,6 +2558,7 @@ async def start_live_persist(
         "status": "running",
         "started_at": time.time(),
         "ended_at": None,
+        **(run_manifest_extra or {}),
     }
     # The orchestrator's account, recorded as an `li agent` run records its own.
     orc_metadata = getattr(env.orc_branch, "metadata", None) or {}

@@ -90,7 +90,7 @@ Available on `li agent`, `li o fanout`, `li o flow`. Source: `lionhub/src/lionhu
 | `--theme {light,dark}` | none | Terminal theme |
 | `--effort LEVEL` | none | Override effort; provider-specific limits are normalized or clamped. Gemini CLI folds effort into its resolved model tier; direct `gemini` API has no effort setting |
 | `--cwd DIR` | none | Working directory for CLI endpoint |
-| `--timeout SECONDS` | none | Hard wall-clock timeout; partial branches saved. Injects a `[DEADLINE]` preamble into the agent's first message so it can pace itself |
+| `--timeout SECONDS` | none | Hard wall-clock timeout for the whole run, an automatic continuation included; partial branches saved. Injects a `[DEADLINE]` preamble into the agent's first message so it can pace itself |
 | `--invocation ID` | none | Group the session under an ID from `li invoke start` |
 | `--project NAME` | auto | Override project detection from config/git metadata |
 
@@ -139,7 +139,7 @@ li agent [model] prompt [flags]
 | `--context-from REF` | none | Inject distilled context from a prior session id, branch id, run id, or file path into the new branch's first instruction (above the prompt). Repeatable — refs concatenate in argv order, sharing one budget. `cli/_context_from.py` |
 | `--context-budget N` | `8000` | Total token budget (~4 chars/token) for `--context-from` content, shared across all refs. |
 | `--idle-timeout SECONDS` | `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`) | Stop the run as stalled (`WorkerLivenessError`) when the worker emits nothing for this long after it has started answering. `1` to `2**53 - 1`; `0` is refused. A profile's `idle_timeout` sets it for a role, and the flag wins over the profile. Raise it for a model that thinks long between outputs. It watches a CLI worker's streamed output; an API-model leg's turn is bounded by `--timeout` instead. |
-| `--resume-on-timeout` | false | Resume a timed-out agent session once with a bounded continuation |
+| `--resume-on-timeout` | false | Resume a timed-out agent session once, within the last part of the run's deadline (see below) |
 | `--workload light\|heavy` | profile's `workload`, else `heavy` | How the leg counts against the machine-wide agent caps and how a CLI worker is confined; see [Agent caps and workload](#agent-caps-and-workload). |
 
 `-r` and `-c` are mutually exclusive. `--context-from` is rejected together with `-r` / `-c` (resume already carries the source context). Common flags apply.
@@ -150,6 +150,16 @@ and a new generation. A separate invocation cannot resume a session that is stil
 running. `--resume-on-timeout` continues that same execution once: it keeps the
 session and generation, waits for the parent's owned work and database close,
 and starts a new diagnostic run directory through a single-use in-process handoff.
+
+The deadline (`--timeout`, or the profile's `timeout`) bounds the whole run, the
+continuation included. With `--resume-on-timeout` the first attempt gets the
+deadline minus a continuation window, and the continuation gets the window. The
+window is 10% of the deadline, at least 60 seconds and never more than half of
+it: a 3600 s deadline splits 3240 s + 360 s, a 300 s deadline 240 s + 60 s, a
+100 s deadline 50 s + 50 s. Without it the first attempt has the whole deadline.
+The run's `deadline` record in `run.json` lists the two shares as `legs`. A
+timed-out run returns within 1 second of its deadline; stopping the provider's
+process after the cancel is not counted in that second.
 
 `--context-from` resolves the ref in order — session id, branch id, run id, then file path — erroring loudly on an unresolvable or ambiguous (2+ match) ref rather than spawning with silently-missing context. Distillation is mechanical (no LLM): a saved artifact/summary verbatim if it fits, else the initial instruction plus final assistant message, else a loudly-marked head/tail truncation.
 
@@ -264,7 +274,10 @@ refuses every failed node, so a run in which one failed is re-run from scratch.
 
 `li monitor` prints the held slots per pool under its table, for example
 `subagents: all 3/30, heavy 1/6, codex 2/4`, using the caps in its own environment, and
-`li monitor --machine` carries the same data under `subagents`.
+`li monitor --machine` carries the same data under `subagents`. A slot whose agent has ended
+while the end of its process group could not be confirmed stays held until the process that
+started the agent exits; the line counts it, as in `all 3/30 (1 cleanup pending)`, and each pool
+under `subagents` reports `cleanup_pending` and `available`, the room the next admission finds.
 
 ---
 
@@ -1018,11 +1031,14 @@ When a background run finishes, the server records its terminal status and, if a
 delivery command is configured, runs it — on **every** terminal state, including
 failure and kill. Nothing is configured out of the box, so the default is no
 notice. The command is an argv list run directly (never through a shell); the
-placeholders `{run_id}`, `{status}`, `{label}`, and `{target}` are substituted
-into its arguments, and the same fields are offered as a JSON object on stdin.
-`{sender}` names the actor signing the notice, `{reason_code}` carries the
-run's terminal reason when one was recorded, and `{reason_detail}` its finer
-detail; a reason placeholder with no value becomes empty.
+placeholders `{run_id}`, `{status}` and `{target}` are substituted into its
+arguments, `{sender}` names the actor signing the notice, and `{reason_code}`
+carries the run's terminal reason when one was recorded (empty when none was).
+Every field is also offered as one JSON object on stdin, together with the run's
+`label` and the finer `reason_detail`. Those two are text the server did not
+choose, so they reach the command on stdin only: a command whose arguments name
+`{label}` or `{reason_detail}` is not run, and its outcome records
+`delivery_command_takes_free_text_in_argv` with the placeholders it named.
 
 Configure the command once via lionagi's own `notify.on_terminal` setting
 (`~/.lionagi/settings.yaml` or a project `.lionagi/settings.yaml`):
@@ -1035,10 +1051,21 @@ notify:
       argv: ["/usr/local/bin/notify-run", "{run_id}", "{status}", "{target}"]
 ```
 
-Or per submit: `notify` overrides the delivery command for one run (a JSON argv
-list), `notify_seat` fills the `{target}` placeholder, and `notify_sender` fills
-`{sender}`, naming the actor signing the notice. A submission that names either
-but has no delivery command from `notify`, the environment or the settings still
+Or per submit: `notify_command` overrides the delivery command for one run (a
+JSON argv list), `notify_seat` fills the `{target}` placeholder, and
+`notify_sender` fills `{sender}`, naming the actor signing the notice. A
+`notify_seat` must be one plain argument: no whitespace, control or format
+character, quote, backtick or backslash, and not starting with `-`; any other
+value is refused at submit. An empty `notify_seat` means no target, as an absent
+one does. The delivery command runs with no shell, so a
+notifier that passes the value on to a shell must quote it. `correlation_id` is a value of
+the caller's own: the job handle and every terminal notice for the run return it
+unchanged in the `correlation_id` field, the same field a CLI run started with
+`--correlation-id` uses. It is at most 200 characters and never empty, and a
+resumed flow keeps it unless the resume passes its own. It carries no attestation
+and is stored in the job record, on the child's argv and in the notice
+environment, so it must not hold a secret. A submission that names `notify_seat` or `notify_sender`
+but has no delivery command from `notify_command`, the environment or the settings still
 runs, and its submit handle carries a `notify_warning` saying nothing will be
 sent. By default an explicit sender is
 checked against the submitting directory, as before. A deployment that wants
@@ -1067,6 +1094,40 @@ result was interrupted or it was stopped for running past its deadline, or
 `none` when no notifier was configured — so a run whose notice never went out
 is spotted while scanning runs, not only when one is looked up. The full `job.status.notify_delivery`
 object is null only for a non-terminal run.
+
+### Where a terminal callback comes from
+
+`li doctor --notify-settings` names the settings files that supply
+`notify.on_terminal` and how it resolves, without running it. It runs in place of
+the ordinary `li doctor` checks. `--project-dir DIR` reads as a run started in
+`DIR` would (default: the current directory), and `--json` prints the same report
+as JSON. For each part of the value (the whole value when it is a string, otherwise
+`enabled`, `adapter.kind`, `adapter.ref` and each element of a list such as
+`adapter.argv`) it names the file that supplied it, so a list built from the global
+and the project file shows which elements came from which. It also prints the
+project file it found and where that file resolves when it is a link, the search
+root in force, and how durable mode classifies the two files. It exits 0 whatever
+it finds, and 1 when a settings file cannot be read or
+`LIONAGI_PROJECT_SEARCH_ROOT` is invalid. Values are printed as the files hold
+them, arguments included, so a notifier keeps a secret in its environment rather
+than in its arguments.
+
+The project file is the nearest `.lionagi/settings.yaml` at or above the run's
+directory. A nearest entry that is not a readable file, a dangling link included,
+is a read failure; the search does not pass over it to a farther file. Without a
+bound the search reaches every parent directory, so a run started in a scratch
+directory takes whatever project settings sit above it.
+`LIONAGI_PROJECT_SEARCH_ROOT`, an absolute path to an existing directory, stops the
+search at that directory. A run whose directory, with its links resolved, is not
+inside it has no project settings, and a settings file inside it that is a link
+leading out of it is a read failure naming both paths. The bound applies to every
+setting the project layer carries, and child processes inherit it. To run fully
+apart from the account's settings, point `HOME`, `LIONAGI_HOME` and
+`LIONAGI_PROJECT_SEARCH_ROOT` into one scratch directory. The search ends with no
+project file when it reaches the account home's own `.lionagi` (the home the
+password database names, not `HOME`) or the global settings file itself, each
+compared as the same directory or file rather than by spelling, so in that mode
+the global file is not read a second time as the project file.
 
 ### Spawning and the MCP server set
 
@@ -1241,6 +1302,11 @@ Provider workers belong to the engine's persisted signal-session row; a supplied
 `--session-id` remains a parent association. Owned worker work drains before the
 engine/session is terminalized and its database closes.
 
+The command exits 1 and records the run `failed` when every sub-agent fails, and
+when the run degrades (budget or deadline) without producing any result text. A
+degraded run that still produced text is recorded `completed` and exits 0, with
+the degradation in its JSON and outcome.
+
 ```bash
 li engine run research 'What are the latest advances in GQA?'
 li engine run review   'See artifact.py' --model claude/sonnet
@@ -1320,11 +1386,11 @@ All frontmatter fields are optional; matching CLI flags override them at invocat
 | `tools` | Claude Code only. List of the built-in tools the agent has at all, for example `[Read, Grep, Glob]`; it becomes `--tools`. Each entry is a non-empty string and the list must name at least one tool: an empty list is refused rather than read as "no tools" or "no restriction". The one other value is the word `none`, written with no list around it (`tools: none`): the agent has no built-in tool at all (`--tools ""`) and works only through the MCP servers it is handed, so a role that also names its servers with `--mcp-config` reads, writes and runs commands nowhere but through them. A list that names `none` as a tool is refused. Leave the field out to keep every built-in tool |
 | `allowed_tools` | Claude Code only. List of tools (or tool patterns such as `Bash(git status:*)`) the agent may use without asking; it becomes `--allowedTools`. Each entry is a non-empty string |
 | `disallowed_tools` | Claude Code only. List of tools the agent may not use; it becomes `--disallowedTools`. Each entry is a non-empty string. A `light` workload adds `Edit`, `Write` and `NotebookEdit` to this list |
-| `timeout` | Default hard timeout in seconds |
+| `timeout` | Default hard timeout in seconds. `--timeout` (or the `timeout` a caller passes) wins over it. The run records the deadline it is held to as `deadline` in its `run.json`, with `seconds` and `origin` (`explicit` or `profile`), plus `legs` (the first attempt's share and the continuation's) when `resume_on_timeout` splits it, which `job.status` returns under `run`; a run past it ends as `timed_out` |
 | `idle_timeout` | Seconds of silence from an answering worker before the run counts as stalled; defaults to `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`). `--idle-timeout` overrides it |
 | `workload` | `light` or `heavy` (default). Sets how the role's CLI workers count against the agent caps and how they are confined; see [Agent caps and workload](#agent-caps-and-workload). Any other value reads as `heavy` with a warning. `--workload` overrides it, and orchestration workers take their own profile's value |
 | `scratch` | `true` or `keep` gives each `li agent` run of the role a writable directory of its own, `scratch` in the run's state directory; see [Scratch directory](#scratch-directory). `false` or no key gives none, and any other value refuses the profile |
-| `resume_on_timeout` | Set to `once` for one bounded automatic continuation |
+| `resume_on_timeout` | Set to `once` for one automatic continuation inside the run's deadline; see [`li agent`](#li-agent) for how the deadline is split |
 | `lion_system` | Prepend `LION_SYSTEM_MESSAGE` to the body (default: `true`) |
 | `artifact_defaults` | Expected-artifact defaults; see [ADR-0064](adr/ADR-0064-cli-execution-outcome-and-completion-record.md) |
 
@@ -1499,6 +1565,7 @@ li agent -c "continue most recent"
 |----------|---------|--------|
 | `LIONAGI_RUN_ID` | When explicitly set for a task-producing child process, reuse the supplied run ID | `lionhub/src/lionhub/orchestration/runs.py` |
 | `LIONAGI_HOME` | Override `~/.lionagi/` base dir | `lionagi/utils.py` |
+| `LIONAGI_PROJECT_SEARCH_ROOT` | Stops the project-settings search at this directory (an absolute path to an existing directory); unset or empty, the search reaches every parent. See [Where a terminal callback comes from](#where-a-terminal-callback-comes-from) | `lionagi/_settings.py` |
 | `LIONAGI_WORKER_LIVENESS_TIMEOUT` | Seconds `run()` waits for a CLI worker's first stream chunk before retrying once, then raising `WorkerLivenessError`; default `120`, `0` disables. Applied by default only to endpoints that stream output early (`claude_code`, `codex`) — buffered endpoints (`gemini-cli`, `pi`) are unaffected unless `liveness_timeout` is passed explicitly to `run()` | `lionagi/operations/run/run.py` |
 | `LIONAGI_WORKER_IDLE_TIMEOUT` | Maximum silence between chunks from an early-streaming CLI worker; resets per chunk, defaults to `600`, and `0` disables. A miss after partial output raises `WorkerLivenessError` (`worker.stream_idle`) without retry. Buffered endpoints are unaffected unless `idle_timeout` is passed explicitly to `run()` | `lionagi/operations/run/run.py` |
 | `LIONAGI_MAX_SUBAGENTS`, `LIONAGI_MAX_SUBAGENTS_HEAVY`, `LIONAGI_MAX_SUBAGENTS_<ENGINE>` | Machine-wide caps on CLI workers; unset or `0` means no cap. See [Agent caps and workload](#agent-caps-and-workload) | `lionhub/src/lionhub/providers/_subagent_admission.py` |

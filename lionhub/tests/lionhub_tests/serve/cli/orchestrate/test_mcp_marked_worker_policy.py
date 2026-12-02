@@ -138,7 +138,7 @@ async def test_resume_named_marked_file_contains_workers(
     monkeypatch.setattr(
         _checkpoint,
         "_find_run_dir_by_id",
-        lambda _: SimpleNamespace(checkpoint_path=checkpoint_path),
+        lambda _: SimpleNamespace(run_id="recorded-run", checkpoint_path=checkpoint_path),
     )
     await flow._resume_flow("recorded-run")
     assert len(seen) == 2

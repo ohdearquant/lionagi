@@ -4,7 +4,8 @@
       "os.environ.get:\"LIONAGI_HOME\""
     ],
     "lionagi/_settings.py": [
-      "os.environ.get:\"LIONAGI_HOME\""
+      "os.environ.get:\"LIONAGI_HOME\"",
+      "os.environ.get:\"LIONAGI_PROJECT_SEARCH_ROOT\""
     ]
   },
   "package_exports": {
@@ -25,7 +26,7 @@
       "_LAZY = (\n    \"its module is imported and may supply the name through a module-level \"\n    \"__getattr__, which is called only for a module under an allowed prefix; allow \"\n    \"its package with lionagi.ln.register_type_prefix(), giving its prefix with the \"\n    'trailing dot (\"mypkg.\")'\n)"
     ],
     "lionagi/_errors.py": [
-      "__all__ = (\n    \"LionError\",\n    \"ValidationError\",\n    \"NotFoundError\",\n    \"ExistsError\",\n    \"ObservationError\",\n    \"ResourceError\",\n    \"RateLimitError\",\n    \"RelationError\",\n    \"OperationError\",\n    \"ExecutionError\",\n    \"ProviderStreamError\",\n    \"ConfigurationError\",\n    \"RequireHooksRefusedError\",\n    \"CredentialMissingError\",\n    \"ContainmentRefusedError\",\n    \"TimeoutError\",\n    \"EmptyOutgoingContentError\",\n    \"CLIInputRefusedError\",\n    \"InputTokenCapError\",\n    \"FailedRoundError\",\n    \"ItemNotFoundError\",\n    \"ItemExistsError\",\n)"
+      "__all__ = (\n    \"LionError\",\n    \"ValidationError\",\n    \"NotFoundError\",\n    \"ExistsError\",\n    \"ObservationError\",\n    \"ResourceError\",\n    \"RateLimitError\",\n    \"RelationError\",\n    \"OperationError\",\n    \"ExecutionError\",\n    \"ProviderStreamError\",\n    \"ConfigurationError\",\n    \"RequireHooksRefusedError\",\n    \"HookRefusedError\",\n    \"CredentialMissingError\",\n    \"ContainmentRefusedError\",\n    \"TimeoutError\",\n    \"EmptyOutgoingContentError\",\n    \"CLIInputRefusedError\",\n    \"InputTokenCapError\",\n    \"FailedRoundError\",\n    \"ItemNotFoundError\",\n    \"ItemExistsError\",\n)"
     ],
     "lionagi/_lionagi_dir_trust.py": [
       "__all__ = (\n    \"GATE_ENV_VAR\",\n    \"GATE_SETTING\",\n    \"RECORD_KEY\",\n    \"LionagiDirTrustSettingError\",\n    \"UntrustedLionagiDirError\",\n    \"check_lionagi_dir\",\n    \"enforced\",\n    \"gate_active\",\n    \"gate_setting\",\n    \"is_trusted\",\n    \"trust_step_refusal\",\n    \"trusted_lionagi_dirs\",\n)"
@@ -38,7 +39,7 @@
       "__all__ = (\n    \"AmbiguousProfileNameError\",\n    \"LIONAGI_HOME\",\n    \"RUNS_ROOT\",\n    \"ensure_lionagi_dir\",\n    \"find_lionagi_dirs\",\n    \"is_account_home\",\n    \"is_account_lionagi_dir\",\n    \"is_user_lionagi_dir\",\n)"
     ],
     "lionagi/_settings.py": [
-      "__all__ = (\n    \"SettingsLocationError\",\n    \"find_project_settings_file\",\n    \"load_global_settings_layer\",\n    \"load_project_settings_layer\",\n    \"load_settings\",\n    \"user_settings_path\",\n)"
+      "__all__ = (\n    \"SettingsLocationError\",\n    \"find_project_settings_file\",\n    \"load_global_settings_layer\",\n    \"load_project_settings_layer\",\n    \"load_settings\",\n    \"project_search_root\",\n    \"user_settings_path\",\n)"
     ],
     "lionagi/_state_refusal.py": [
       "__all__ = (\n    \"StateCompatibilityRefused\",\n    \"refusal_in\",\n)"
@@ -64,6 +65,7 @@
       "ExecutionError",
       "ExistsError",
       "FailedRoundError",
+      "HookRefusedError",
       "InputTokenCapError",
       "LionError",
       "NotFoundError",
@@ -137,6 +139,7 @@
       "load_global_settings_layer",
       "load_project_settings_layer",
       "load_settings",
+      "project_search_root",
       "user_settings_path"
     ],
     "lionagi/_state_refusal.py": [

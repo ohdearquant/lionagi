@@ -130,7 +130,10 @@ _NOTIFY_COMMAND = {
     "description": (
         "Delivery command as a JSON argv list, run once this run reaches a "
         "terminal status, overriding the configured default. Placeholders: "
-        "{payload}, {status}, {invocation_id}, {target}. The CLI's own --notify "
+        "{run_id}, {status}, {target}, {sender}, {reason_code}. Every field, the "
+        "run's label and reason detail included, is also given to the command as "
+        "JSON on stdin; a command that names {label} or {reason_detail} in its "
+        "argv is not run, and the job records why. The CLI's own --notify "
         "flag is not available: the server wires it to its own terminal hook so "
         "the job record gets a reliable finished status."
     ),
@@ -140,7 +143,12 @@ _NOTIFY_COMMAND = {
 _NOTIFY_SEAT = {
     "type": "string",
     "description": (
-        "Fills the {target} placeholder in the delivery command. Without a "
+        "Fills the {target} placeholder in the delivery command, so it must be "
+        "one plain argument: no whitespace, control or format character, quote, "
+        "backtick or backslash, and not starting with '-'. An empty value means "
+        "no target. "
+        "The command runs with no shell; a notifier that passes the value to a "
+        "shell must quote it. Without a "
         "delivery command (notify_command, LIONAGI_MCP_NOTIFY_COMMAND or the "
         "notify.on_terminal setting) nothing is sent, and the submit handle "
         "says so in notify_warning."

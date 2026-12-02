@@ -1,6 +1,7 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
+import inspect
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Literal, overload
@@ -487,8 +488,24 @@ class Branch(Element, Relational):
         await _gather(*tasks, return_exceptions=True)
 
     async def _observed_run(self, coro: Any) -> Any:
-        """Observe an operation whose caller already prepared its awaitable."""
-        return await self._observe_call(lambda: coro)
+        """Observe an operation whose caller already prepared its awaitable.
+
+        When observation ends before the awaitable is awaited, as when the task is
+        cancelled while the start signal is delivered, the operation never ran and its
+        coroutine is closed, so it is not reported as never awaited.
+        """
+        awaited = False
+
+        def call() -> Any:
+            nonlocal awaited
+            awaited = True
+            return coro
+
+        try:
+            return await self._observe_call(call)
+        finally:
+            if not awaited and inspect.iscoroutine(coro):
+                coro.close()
 
     async def _observe_call(self, call: Callable[[], Awaitable[Any]]) -> Any:
         """Start observation before invoking the operation; drain signals after restoring task state."""

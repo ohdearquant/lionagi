@@ -286,6 +286,12 @@
         "type": "object",
         "title": "agent",
         "properties": {
+          "debug": {
+            "type": "boolean",
+            "description": "Show tracebacks for classified provider failures.",
+            "default": false,
+            "x-flag": "--debug"
+          },
           "query": {
             "type": "array",
             "items": {
@@ -432,6 +438,13 @@
             "description": "Include this sender label in the configured terminal notice.",
             "x-flag": "--notify-sender"
           },
+          "correlation_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "description": "Your own value for matching this run to its terminal notice. It is returned unchanged as correlation_id in every notice the run sends.",
+            "x-flag": "--correlation-id"
+          },
           "timeout": "@fixture/run-timeout",
           "invocation": "@fixture/run-invocation",
           "project": "@fixture/run-project",
@@ -443,14 +456,8 @@
           },
           "notify": {
             "type": "string",
-            "description": "Shell command template run once this run reaches its terminal status. Overrides .lionagi/settings.yaml notify.on_terminal. Substitutes {payload} (full JSON), {status}, {invocation_id}.",
+            "description": "Command run once this run reaches its terminal status, split into arguments with no shell. Overrides .lionagi/settings.yaml notify.on_terminal. The JSON payload arrives on stdin and in LIONAGI_NOTIFY_PAYLOAD. {status} is substituted into arguments; {payload} and {invocation_id} are refused there.",
             "x-flag": "--notify"
-          },
-          "debug": {
-            "type": "boolean",
-            "description": "Show tracebacks for classified provider failures.",
-            "default": false,
-            "x-flag": "--debug"
           }
         },
         "additionalProperties": false,
@@ -631,6 +638,17 @@
             "description": "Emit JSON instead of plain text.",
             "default": false,
             "x-flag": "--json"
+          },
+          "notify_settings": {
+            "type": "boolean",
+            "description": "Name the settings files that supply the terminal callback (notify.on_terminal), part by part, and how it resolves, without running it. Runs instead of the ordinary environment checks.",
+            "default": false,
+            "x-flag": "--notify-settings"
+          },
+          "project_dir": {
+            "type": "string",
+            "description": "With `notify_settings`: the run directory to read from (default: this one).",
+            "x-flag": "--project-dir"
           }
         },
         "additionalProperties": false,
@@ -1490,6 +1508,13 @@
             "description": "Include this sender label in the configured terminal notice.",
             "x-flag": "--notify-sender"
           },
+          "correlation_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "description": "Your own value for matching this run to its terminal notice. It is returned unchanged as correlation_id in every notice the run sends.",
+            "x-flag": "--correlation-id"
+          },
           "timeout": "@fixture/run-timeout",
           "invocation": "@fixture/run-invocation",
           "project": "@fixture/run-project",
@@ -1501,7 +1526,7 @@
           },
           "notify": {
             "type": "string",
-            "description": "Shell command template run once this run reaches its terminal status. Overrides .lionagi/settings.yaml notify.on_terminal. Substitutes {payload} (full JSON), {status}, {invocation_id}.",
+            "description": "Command run once this run reaches its terminal status, split into arguments with no shell. Overrides .lionagi/settings.yaml notify.on_terminal. The JSON payload arrives on stdin and in LIONAGI_NOTIFY_PAYLOAD. {status} is substituted into arguments; {payload} and {invocation_id} are refused there.",
             "x-flag": "--notify"
           }
         },
@@ -1728,6 +1753,13 @@
             "description": "Include this sender label in the configured terminal notice.",
             "x-flag": "--notify-sender"
           },
+          "correlation_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "description": "Your own value for matching this run to its terminal notice. It is returned unchanged as correlation_id in every notice the run sends.",
+            "x-flag": "--correlation-id"
+          },
           "timeout": "@fixture/run-timeout",
           "invocation": "@fixture/run-invocation",
           "project": "@fixture/run-project",
@@ -1739,7 +1771,7 @@
           },
           "notify": {
             "type": "string",
-            "description": "Shell command template run once this run reaches its terminal status. Overrides .lionagi/settings.yaml notify.on_terminal. Substitutes {payload} (full JSON), {status}, {invocation_id}.",
+            "description": "Command run once this run reaches its terminal status, split into arguments with no shell. Overrides .lionagi/settings.yaml notify.on_terminal. The JSON payload arrives on stdin and in LIONAGI_NOTIFY_PAYLOAD. {status} is substituted into arguments; {payload} and {invocation_id} are refused there.",
             "x-flag": "--notify"
           }
         },
@@ -1856,6 +1888,34 @@
         },
         "additionalProperties": false,
         "description": "Renders the plugin's full inventory \u2014 every tool target, hook command argv, agent/playbook/pack file, and provider module \u2014 then records a sha256 of each in the user settings file. Any later change to any of these reverts the plugin to 'changed' until re-trusted. Use `yes` to skip the confirmation prompt.",
+        "required": [
+          "name"
+        ],
+        "x-positional-order": [
+          "name"
+        ]
+      }
+    },
+    "profile show": {
+      "path": "profile show",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "profile show",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Agent profile name.",
+            "x-positional": true
+          },
+          "check_availability": {
+            "type": "boolean",
+            "description": "Ask the signed-in Antigravity CLI whether its account lists the resolved model.",
+            "default": false,
+            "x-flag": "--check-availability"
+          }
+        },
+        "additionalProperties": false,
         "required": [
           "name"
         ],
@@ -2817,34 +2877,6 @@
           "team"
         ]
       }
-    },
-    "profile show": {
-      "path": "profile show",
-      "stage": "static",
-      "schema": {
-        "type": "object",
-        "title": "profile show",
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "Agent profile name.",
-            "x-positional": true
-          },
-          "check_availability": {
-            "type": "boolean",
-            "description": "Ask the signed-in Antigravity CLI whether its account lists the resolved model.",
-            "default": false,
-            "x-flag": "--check-availability"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "name"
-        ],
-        "x-positional-order": [
-          "name"
-        ]
-      }
     }
   },
   "projection_count": 69,
@@ -2893,6 +2925,11 @@
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
       "message": "cannot project 'plugin' action 'plugin_command': path stops at an unresolved subcommand; name one of ['disable', 'enable', 'info', 'list', 'trust']"
+    },
+    "profile": {
+      "kind": "SchemaProjectionError",
+      "class": "unresolved_subcommand",
+      "message": "cannot project 'profile' action 'profile_command': path stops at an unresolved subcommand; name one of ['show']"
     },
     "remote": {
       "kind": "SchemaProjectionError",
@@ -2948,11 +2985,6 @@
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
       "message": "cannot project 'team' action 'team_command': path stops at an unresolved subcommand; name one of ['create', 'list', 'ls', 'receive', 'recv', 'send', 'show']"
-    },
-    "profile": {
-      "kind": "SchemaProjectionError",
-      "class": "unresolved_subcommand",
-      "message": "cannot project 'profile' action 'profile_command': path stops at an unresolved subcommand; name one of ['show']"
     }
   },
   "projection_error_count": 21,

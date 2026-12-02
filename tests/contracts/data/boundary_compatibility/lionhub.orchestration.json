@@ -60,7 +60,7 @@
       "def __getattr__(name: str) -> object:\n    if name not in __all__ and name not in {\"patterns\", \"prompts\"}:\n        raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")\n\n    from importlib import import_module\n\n    if name == \"prompts\":\n        module = import_module(\".prompts\", __name__)\n        globals()[name] = module\n        return module\n\n    module = import_module(\".patterns\", __name__)\n    # Take one snapshot, retaining any explicit replacements on the parent.\n    exports = {export: getattr(module, export) for export in __all__}\n    namespace = globals()\n    for export, value in exports.items():\n        namespace.setdefault(export, value)\n    namespace[\"patterns\"] = module\n    return module if name == \"patterns\" else namespace[name]"
     ],
     "lionhub/src/lionhub/orchestration/arguments.py": [
-      "__all__ = (\"BoundedInt\", \"JsonArgument\")"
+      "__all__ = (\"BoundedInt\", \"BoundedString\", \"JsonArgument\")"
     ],
     "lionhub/src/lionhub/orchestration/console.py": [
       "__all__ = (\n    \"configure_cli_logging\",\n    \"progress\",\n    \"hint\",\n    \"warn\",\n    \"log_error\",\n)"
@@ -186,6 +186,7 @@
     ],
     "lionhub/src/lionhub/orchestration/arguments.py": [
       "BoundedInt",
+      "BoundedString",
       "JsonArgument"
     ],
     "lionhub/src/lionhub/orchestration/console.py": [
@@ -624,6 +625,7 @@
       "refuse_require_hooks_at_submit",
       "resolve_account_integrations",
       "resolve_persisted_effort",
+      "split_run_deadline",
       "strip_connector_grant"
     ],
     "lionhub/src/lionhub/orchestration/state_store.py": [

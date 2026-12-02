@@ -51,18 +51,23 @@ logger = logging.getLogger("lionagi.cli.orchestrate._notify")
 _PAYLOAD_ENV = "LIONAGI_NOTIFY_PAYLOAD"
 _STATUS_ENV = "LIONAGI_NOTIFY_STATUS"
 _INVOCATION_ID_ENV = "LIONAGI_NOTIFY_INVOCATION_ID"
-_ARG_PLACEHOLDER = re.compile(r"\{(?:payload|status|invocation_id)\}")
+_STATUS_PLACEHOLDER = re.compile(r"\{status\}")
 _FINAL_RESPONSE_MAX_BYTES = 4096
 
 
 def notice_context_for_run(
-    run: RunDir, *, cwd: str | None, sender: str | None
+    run: RunDir,
+    *,
+    cwd: str | None,
+    sender: str | None,
+    correlation_id: str | None = None,
 ) -> TerminalNoticeContext:
     return TerminalNoticeContext(
         run_id=run.run_id,
         sender=sender,
         cwd=os.path.abspath(os.path.expanduser(cwd or os.getcwd())),
         output_dir=str(run.artifact_root),
+        correlation_id=correlation_id,
     )
 
 
@@ -75,6 +80,11 @@ def _legacy_payload_builder(
     cwd: str,
     started_at: float,
     response_fields: ContextVar[tuple[str | None, bool, str | None]],
+    run_id: str | None = None,
+    label: str | None = None,
+    sender: str | None = None,
+    output_dir: str | None = None,
+    correlation_id: str | None = None,
 ):
     def _build(envelope: RunTerminalEnvelope) -> dict:
         _, exit_class, _ = _classify("invocation", envelope.terminal_status)
@@ -93,28 +103,32 @@ def _legacy_payload_builder(
             "final_response": preview,
             "final_response_truncated": truncated,
             "final_response_path": response_path,
+            # The common notice fields a reader of the other notice shapes keys
+            # on. Added after the legacy keys, none of which changes or moves.
+            "schema_version": envelope.schema_version,
+            "run_id": run_id,
+            "label": label,
+            "sender": sender,
+            "output_dir": output_dir,
+            "correlation_id": correlation_id,
+            "correlation": envelope.correlation.to_dict(),
         }
 
     return _build
 
 
 def _legacy_argv_env_builders(payload_fn, *, invocation_id: str | None):
-    """The `{payload}`/`{status}`/`{invocation_id}` argv substitution and the
-    matching env vars, shared by every caller that launches the legacy
-    `--notify` adapter (registered or delivered directly)."""
+    """The `{status}` argv substitution and the payload, status and invocation
+    id env vars, shared by every caller that launches the legacy `--notify`
+    adapter (registered or delivered directly).
+
+    `{payload}` and `{invocation_id}` never reach here: resolving the notify
+    config refuses a template that puts either in argv, because their values
+    come from outside the config."""
 
     def _argv_fn(argv: tuple[str, ...], envelope: RunTerminalEnvelope) -> list[str]:
-        # Other local users can read a process's arguments, but not its stdin
-        # or environment, so the response text stays out of argv. The path
-        # and truncation flag still tell the notifier where to read it.
-        argv_payload = payload_fn(envelope)
-        argv_payload.pop("final_response", None)
-        values = {
-            "{payload}": json.dumps(argv_payload),
-            "{status}": envelope.terminal_status,
-            "{invocation_id}": invocation_id or "",
-        }
-        return [_ARG_PLACEHOLDER.sub(lambda match: values[match[0]], tok) for tok in argv]
+        status = envelope.terminal_status
+        return [_STATUS_PLACEHOLDER.sub(lambda _match: status, tok) for tok in argv]
 
     def _env_fn(envelope: RunTerminalEnvelope) -> dict[str, str]:
         return {
@@ -150,12 +164,14 @@ def _build_legacy_handler(
     final_response: Callable[[], str | None] | None,
     on_rejection: Callable[[str], None],
     outcome_fn: OutcomeFn | None = None,
+    notice_context: TerminalNoticeContext | None = None,
 ) -> Callable[[RunTerminalEnvelope], Awaitable[None]] | None:
     # One snapshot per delivery, shared by stdin, argv and env. Concurrent
     # dispatches have separate context, and Python handlers keep their envelope.
     response_fields: ContextVar[tuple[str | None, bool, str | None]] = ContextVar(
         "notify_response_fields"
     )
+    context = notice_context or TerminalNoticeContext()
     payload_fn = _legacy_payload_builder(
         invocation_id=invocation_id,
         kind=kind,
@@ -164,6 +180,11 @@ def _build_legacy_handler(
         cwd=cwd,
         started_at=started_at,
         response_fields=response_fields,
+        run_id=context.run_id or (run.run_id if run is not None else None),
+        label=context.label,
+        sender=context.sender,
+        output_dir=context.output_dir or (str(run.artifact_root) if run is not None else None),
+        correlation_id=context.correlation_id,
     )
     argv_fn, env_fn = _legacy_argv_env_builders(payload_fn, invocation_id=invocation_id)
     handler = build_handler(
@@ -222,11 +243,15 @@ def register_flow_notify_scope(
     on_rejection: Callable[[str], None] | None = None,
     run: RunDir | None = None,
     final_response: Callable[[], str | None] | None = None,
+    notice_context: TerminalNoticeContext | None = None,
 ) -> str | None:
     """Register the `--notify` legacy-payload adapter scoped to this run's
     own terminal entity. Returns the registration name (pass to
     ``unregister_flow_notify_scope`` in a ``finally`` block), or ``None`` if
     *override* resolved to disabled (never raised).
+
+    *notice_context* supplies the run id, sender and caller correlation the
+    payload carries beside its legacy fields; without it they are ``None``.
 
     *on_rejection*, if given, is called with a stable reason when an override
     was asked for and refused, whether the spec itself was rejected or the
@@ -264,6 +289,7 @@ def register_flow_notify_scope(
         run=run,
         final_response=final_response,
         on_rejection=_report,
+        notice_context=notice_context,
     )
     if handler is None:
         return None
@@ -302,6 +328,7 @@ async def deliver_flow_notify_now(
     reason_code: str,
     occurred_at: float,
     final_response: str | None = None,
+    notice_context: TerminalNoticeContext | None = None,
 ) -> None:
     """Deliver this run's `--notify` adapter directly, at process end, for a
     run that never got a session entity to fire the registered callback path
@@ -353,6 +380,7 @@ async def deliver_flow_notify_now(
         final_response=lambda: final_response,
         outcome_fn=_outcome_fn,
         on_rejection=_report,
+        notice_context=notice_context,
     )
     if handler is None:
         return

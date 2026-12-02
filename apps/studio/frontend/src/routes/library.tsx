@@ -1,7 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "use-intl";
-import { EngineDetails, EnginePresetForm } from "@/components/library/EngineCatalog";
 import { AgentDetail } from "@/components/library/AgentDetail";
 import { CreateAgentPanel } from "@/components/library/CreateAgentPanel";
 import { WorkflowDetail, CreateWorkflowPanel } from "@/components/library/WorkflowDetail";
@@ -24,14 +23,12 @@ import {
   listWorkflowDefs,
   listSkills,
   listPlugins,
-  listEnginePresets,
-  listEngineBlueprints,
   listBuiltinPlaybooks,
   listPlaybooks,
   listMcpServers,
 } from "@/lib/api";
 import type { AgentProfileSummary } from "@/lib/types";
-import type { CreatedWorkflowDef, EngineBlueprint, EngineCatalogPreset } from "@/lib/api";
+import type { CreatedWorkflowDef } from "@/lib/api";
 
 // Kinds with no creation flow at all — the toolbar's "+ New" button and the
 // empty-state's create CTA are both meaningless here (skills come from
@@ -46,7 +43,6 @@ const LIBRARY_TABS = [
   "playbook",
   "skill",
   "plugin",
-  "engine",
   "mcp",
   "hooks",
 ] as const;
@@ -91,8 +87,6 @@ type CatalogSource =
   | "workflows"
   | "skills"
   | "plugins"
-  | "engineBlueprints"
-  | "engines"
   | "mcpServers";
 
 const KIND_SOURCES: Record<LibraryKind, CatalogSource[]> = {
@@ -101,18 +95,13 @@ const KIND_SOURCES: Record<LibraryKind, CatalogSource[]> = {
   workflow: ["workflows"],
   skill: ["skills"],
   plugin: ["plugins"],
-  engine: ["engineBlueprints", "engines"],
   mcp: ["mcpServers"],
 };
 
-// Rows one source contributes, plus the detail lookups a routed pane reads
-// (agent profiles, engine defs).
+// Rows one source contributes, plus the agent profiles a routed pane reads.
 interface SourceData {
   items: LibraryItem[];
   agents?: AgentProfileSummary[];
-  engines?: EngineCatalogPreset[];
-  blueprints?: EngineBlueprint[];
-  stopReason?: string;
 }
 
 // A source's settled result, held for the page's life so revisiting a tab
@@ -214,32 +203,6 @@ const SOURCE_REQUESTS: Record<CatalogSource, () => Promise<SourceData>> = {
       });
     }
     return { items };
-  },
-  engineBlueprints: async () => {
-    const { items: blueprints } = await listEngineBlueprints();
-    return {
-      blueprints,
-      items: blueprints.map((bp) => ({
-        key: `engine-blueprint:${bp.kind}`,
-        kind: "engine",
-        name: bp.kind,
-        description: bp.input.help,
-      })),
-    };
-  },
-  engines: async () => {
-    const { items: engines, stopReason } = await listEnginePresets();
-    return {
-      engines,
-      stopReason,
-      items: engines.map((preset) => ({
-        key: `engine-preset:${preset.id}`,
-        kind: "engine",
-        name: preset.name ?? preset.id,
-        description: preset.description ?? undefined,
-        meta: preset.kind ?? undefined,
-      })),
-    };
   },
   mcpServers: async () => {
     const value = await listMcpServers();
@@ -374,18 +337,11 @@ function useLibraryData(
   }
 
   const agentsEntry = wants("agent") ? cache["agents"] : undefined;
-  const enginesEntry = wants("engine") ? cache["engines"] : undefined;
-  const blueprintEntry = wants("engine") ? cache.engineBlueprints : undefined;
   return {
     items,
-    engineStopReason:
-      enginesEntry && enginesEntry !== "failed" ? enginesEntry.stopReason : undefined,
-    blueprints:
-      blueprintEntry && blueprintEntry !== "failed" ? (blueprintEntry.blueprints ?? []) : [],
     loading: wantedSources.some((source) => cache[source] === undefined),
     error: wantedKinds.some((kind) => kindStatus[kind] === "failed") ? "degraded" : null,
     allAgents: agentsEntry && agentsEntry !== "failed" ? (agentsEntry.agents ?? []) : [],
-    allEngines: enginesEntry && enginesEntry !== "failed" ? (enginesEntry.engines ?? []) : [],
     kindStatus,
     writtenVersion,
     requestedVersion,
@@ -393,15 +349,7 @@ function useLibraryData(
 }
 
 const PLAYBOOK_SUB_KINDS: PlaybookSubKind[] = ["builtin", "custom"];
-const LIBRARY_KINDS: LibraryKind[] = [
-  "agent",
-  "workflow",
-  "playbook",
-  "skill",
-  "plugin",
-  "engine",
-  "mcp",
-];
+const LIBRARY_KINDS: LibraryKind[] = ["agent", "workflow", "playbook", "skill", "plugin", "mcp"];
 
 /**
  * Parse a ?sel param into kind + name (+ subKind for "playbook" items, which
@@ -411,17 +359,12 @@ function parseSel(sel: string | undefined): {
   kind: LibraryKind;
   name: string;
   subKind?: PlaybookSubKind;
-  engineSelection?: "preset" | "blueprint";
 } | null {
   if (!sel) return null;
   const colon = sel.indexOf(":");
   if (colon === -1) return null;
   const kind = sel.slice(0, colon) as LibraryKind;
   const rest = sel.slice(colon + 1);
-  if (sel.startsWith("engine-preset:"))
-    return { kind: "engine", name: rest, engineSelection: "preset" };
-  if (sel.startsWith("engine-blueprint:") && rest)
-    return { kind: "engine", name: rest, engineSelection: "blueprint" };
   if (!LIBRARY_KINDS.includes(kind) || !rest) return null;
 
   if (kind === "playbook") {
@@ -461,7 +404,7 @@ function parseSel(sel: string | undefined): {
 }
 
 function itemSelection(item: LibraryItem): string {
-  return item.kind === "engine" ? item.key : encodeSel(item.kind, item.name, item.subKind);
+  return encodeSel(item.kind, item.name, item.subKind);
 }
 
 function encodeSel(kind: LibraryKind, name: string, subKind?: PlaybookSubKind): string {
@@ -502,7 +445,7 @@ function LibraryPage() {
   const selectedHiddenKind =
     kindFilter !== "hooks" &&
     parsedSel &&
-    (parsedSel.kind === "workflow" || parsedSel.kind === "engine") &&
+    parsedSel.kind === "workflow" &&
     kindFilter !== "all" &&
     kindFilter !== parsedSel.kind
       ? parsedSel.kind
@@ -543,8 +486,6 @@ function LibraryPage() {
   });
   const items = [...visible.items, ...hidden.items];
   const { loading, allAgents } = visible;
-  const engineSource = selectedHiddenKind === "engine" ? hidden : visible;
-  const { allEngines, blueprints } = engineSource;
   const error = visible.error;
   const kindStatus = { ...visible.kindStatus };
   if (selectedHiddenKind) kindStatus[selectedHiddenKind] = hidden.kindStatus[selectedHiddenKind];
@@ -635,7 +576,6 @@ function LibraryPage() {
     { value: "playbook", label: t("filterPlaybook") },
     { value: "skill", label: t("filterSkill") },
     { value: "plugin", label: t("filterPlugin") },
-    { value: "engine", label: t("filterEngine") },
     { value: "mcp", label: t("filterMcp") },
     { value: "hooks", label: t("filterHooks") },
   ];
@@ -682,9 +622,7 @@ function LibraryPage() {
       ? hidden.loading ||
         hidden.kindStatus[selectedHiddenKind] === "failed" ||
         kindStatus[parsedSel.kind] === "failed" ||
-        !!linkedWorkflowId ||
-        // The engine detail renders a not-found state with its Back control.
-        parsedSel.kind === "engine"
+        !!linkedWorkflowId
       : !!linkedWorkflowId ||
         scopedItems.some(
           (item) =>
@@ -692,7 +630,6 @@ function LibraryPage() {
             item.name === parsedSel.name &&
             (parsedSel.kind !== "playbook" || item.subKind === parsedSel.subKind),
         ) ||
-        (parsedSel.kind === "engine" && (kindFilter === "all" || kindFilter === "engine")) ||
         kindStatus[parsedSel.kind] === "failed" ||
         ((kindFilter === "all" || parsedSel.kind === kindFilter) &&
           kindStatus[parsedSel.kind] === undefined) ||
@@ -706,12 +643,8 @@ function LibraryPage() {
   const fallbackParsed =
     !urlSelection && fallbackItem ? parseSel(itemSelection(fallbackItem)) : null;
 
-  const restoreFocus = useRef<string | null>(null);
-  const masterRef = useRef<HTMLDivElement>(null);
-  const pageRef = useRef<HTMLDivElement>(null);
   const selectItem = useCallback(
     (item: LibraryItem) => {
-      restoreFocus.current = item.kind === "engine" ? item.key : null;
       setShowCreate(false);
       void navigate({
         search: (prev) => ({ ...prev, sel: itemSelection(item) }),
@@ -726,7 +659,7 @@ function LibraryPage() {
   const parsed = urlSelection ?? fallbackParsed;
   const selectedWorkflowId = parsed?.kind === "workflow" && workflowId(parsed.name);
 
-  // Resolve the agent/engine objects from the selection.
+  // Resolve the agent object from the selection.
   const selectedAgent =
     parsed?.kind === "agent"
       ? (allAgents.find((a) => a.name === parsed.name) ?? {
@@ -735,32 +668,6 @@ function LibraryPage() {
           model: "",
         })
       : null;
-
-  const selectedEngine =
-    parsed?.kind === "engine"
-      ? allEngines.find((e) =>
-          parsed.engineSelection === "preset" ? e.id === parsed.name : e.name === parsed.name,
-        )
-      : undefined;
-  useEffect(() => {
-    if (showCreate) return;
-    if (sel) {
-      if (restoreFocus.current === sel && !masterRef.current)
-        pageRef.current?.querySelector<HTMLButtonElement>("[data-engine-back]")?.focus();
-      return;
-    }
-    if (!restoreFocus.current) return;
-    const key = restoreFocus.current;
-    restoreFocus.current = null;
-    if (key === "new-engine-preset") {
-      masterRef.current?.querySelector<HTMLButtonElement>("[data-create]")?.focus();
-      return;
-    }
-    const rows = masterRef.current?.querySelectorAll<HTMLTableRowElement>("tr[data-selection]");
-    Array.from(rows ?? [])
-      .find((row) => row.dataset.selection === key)
-      ?.focus();
-  }, [sel, showCreate]);
 
   const isEmpty = !loading && filtered.length === 0;
   // A search is only responsible for an empty result when clearing it would
@@ -791,9 +698,7 @@ function LibraryPage() {
       ? t("newMcpServer")
       : kindFilter === "agent"
         ? t("newAgent")
-        : kindFilter === "engine"
-          ? t("engineCatalog.newPreset")
-          : t("newWorkflow");
+        : t("newWorkflow");
 
   // Only the URL, a click, or a create form asks for detail; the row the
   // catalog fills in on its own does not. A pane opens only with a detail that
@@ -804,7 +709,7 @@ function LibraryPage() {
   // ── Master pane ────────────────────────────────────────────────────────────
 
   const masterPane = (
-    <div ref={masterRef} className="flex h-full flex-col bg-surface-raised">
+    <div className="flex h-full flex-col bg-surface-raised">
       {/* Toolbar */}
       <div className="flex shrink-0 items-center gap-3 border-b border-edge px-3 py-2">
         <input
@@ -816,13 +721,7 @@ function LibraryPage() {
           className="min-w-0 flex-1 rounded border border-edge bg-surface-overlay px-2 py-1 font-ui text-[length:var(--t-sm)] text-content-primary focus:outline-none"
         />
         {!NO_CREATE_KINDS.has(kindFilter as LibraryKind) && (
-          <Button
-            size="sm"
-            variant="primary"
-            data-create
-            disabled={kindFilter === "engine" && !blueprints.length}
-            onClick={openCreate}
-          >
+          <Button size="sm" variant="primary" data-create onClick={openCreate}>
             + {createLabel}
           </Button>
         )}
@@ -846,18 +745,6 @@ function LibraryPage() {
         </div>
       )}
 
-      {visible.engineStopReason && (
-        <p role="status" className="px-3 py-2">
-          {t("engineCatalog.incomplete")}
-        </p>
-      )}
-      {kindFilter === "engine" &&
-        !loading &&
-        !kindLoadFailed &&
-        blueprints.length > 0 &&
-        allEngines.length === 0 && (
-          <p className="px-3 py-2 text-content-muted">{t("engineCatalog.noPresets")}</p>
-        )}
       {/* Catalog */}
       <div className="flex-1 overflow-y-auto">
         {loading ? (
@@ -903,9 +790,7 @@ function LibraryPage() {
                   : t("empty.allPluginHint")
                 : isFiltered
                   ? t("empty.filteredHint")
-                  : kindFilter === "engine"
-                    ? t("engineCatalog.noPresets")
-                    : t("empty.allHint")
+                  : t("empty.allHint")
             }
             action={
               isFiltered ? (
@@ -913,13 +798,7 @@ function LibraryPage() {
                   {t("empty.clearFilters")}
                 </Button>
               ) : !NO_CREATE_KINDS.has(kindFilter as LibraryKind) ? (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  data-create
-                  disabled={kindFilter === "engine" && !blueprints.length}
-                  onClick={openCreate}
-                >
+                <Button size="sm" variant="primary" data-create onClick={openCreate}>
                   + {createLabel}
                 </Button>
               ) : undefined
@@ -942,9 +821,7 @@ function LibraryPage() {
                 const isSelected =
                   !showCreate &&
                   parsed?.kind === item.kind &&
-                  (item.kind === "engine" && parsed.engineSelection
-                    ? (sel ?? (fallbackItem && itemSelection(fallbackItem))) === item.key
-                    : parsed.name === item.name) &&
+                  parsed.name === item.name &&
                   (item.kind !== "playbook" || parsed.subKind === item.subKind);
                 return (
                   <tr
@@ -979,16 +856,6 @@ function LibraryPage() {
                     <td className="px-2 py-2.5">
                       <div className="font-data text-[length:var(--t-base)] font-medium leading-snug text-content-primary">
                         {item.name}
-                        {item.kind === "engine" && (
-                          <span className="ml-2 text-content-muted text-xs">
-                            {" "}
-                            {t(
-                              item.key.startsWith("engine-blueprint:")
-                                ? "engineCatalog.blueprint"
-                                : "engineCatalog.preset",
-                            )}
-                          </span>
-                        )}
                       </div>
                       {(item.description || item.meta) && (
                         <div
@@ -1019,12 +886,6 @@ function LibraryPage() {
   // Leaving the detail pane drops its selection as well as its state: a URL
   // still naming the row would reopen the pane.
   function handleBack() {
-    if (showCreate && kindFilter === "engine") restoreFocus.current = "new-engine-preset";
-    else if (parsed?.kind === "engine")
-      restoreFocus.current =
-        selectedEngine && !parsed.engineSelection
-          ? `engine-preset:${selectedEngine.id}`
-          : (sel ?? null);
     setShowCreate(false);
     void navigate({
       search: (prev) => {
@@ -1038,25 +899,7 @@ function LibraryPage() {
 
   let detailPane: ReactNode;
 
-  if (showCreate && kindFilter === "engine") {
-    detailPane = (
-      <EnginePresetForm
-        blueprints={blueprints}
-        onCancel={handleBack}
-        onSaved={(id) => {
-          if (!mounted.current) return;
-          const open = formOpen(createSession);
-          if (open) setShowCreate(false);
-          invalidate("engine");
-          reload();
-          void navigate({
-            search: (prev) =>
-              open && prev.tab === "engine" ? { ...prev, sel: `engine-preset:${id}` } : prev,
-          });
-        }}
-      />
-    );
-  } else if (showCreate && kindFilter === "mcp") {
+  if (showCreate && kindFilter === "mcp") {
     detailPane = (
       <div className="flex h-full flex-col overflow-hidden">
         <CreateMcpServerPanel
@@ -1128,20 +971,11 @@ function LibraryPage() {
       </div>
     );
   } else if (
-    (selectedHiddenKind &&
-      !selectedWorkflowId &&
-      (hidden.loading || hidden.kindStatus[selectedHiddenKind] === "failed") &&
-      parsed?.engineSelection !== "preset") ||
-    (parsed?.kind === "engine" &&
-      !parsed.engineSelection &&
-      !selectedEngine &&
-      (engineSource.loading || engineSource.kindStatus.engine === "failed")) ||
-    (parsed?.engineSelection === "blueprint" &&
-      !blueprints.some((b) => b.kind === parsed.name) &&
-      (engineSource.loading || engineSource.kindStatus.engine === "failed"))
+    selectedHiddenKind &&
+    !selectedWorkflowId &&
+    (hidden.loading || hidden.kindStatus[selectedHiddenKind] === "failed")
   ) {
-    const source = selectedHiddenKind ? hidden : visible;
-    const failed = !source.loading && source.kindStatus[parsed!.kind] === "failed";
+    const failed = !hidden.loading && hidden.kindStatus[selectedHiddenKind] === "failed";
     detailPane = (
       <div className="flex h-full flex-col overflow-hidden">
         <DrawerBackButton onClick={handleBack}>{t("drawer.back")}</DrawerBackButton>
@@ -1152,11 +986,7 @@ function LibraryPage() {
         <div className="flex items-center gap-3 p-4" role={failed ? "alert" : "status"}>
           <span>{t(failed ? "loadError" : "loading")}</span>
           {failed && (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={selectedHiddenKind ? retryHidden : retryVisible}
-            >
+            <Button size="sm" variant="secondary" onClick={retryHidden}>
               {tDaemon("retry")}
             </Button>
           )}
@@ -1264,27 +1094,6 @@ function LibraryPage() {
     detailPane = <SkillDetail name={parsed.name} onBack={handleBack} />;
   } else if (parsed?.kind === "plugin") {
     detailPane = <PluginDetail name={parsed.name} onBack={handleBack} />;
-  } else if (parsed?.kind === "engine") {
-    detailPane = (
-      <EngineDetails
-        key={sel ?? (fallbackItem && itemSelection(fallbackItem))}
-        selection={parsed}
-        blueprints={blueprints}
-        preset={selectedEngine}
-        onBack={handleBack}
-        reloadCatalog={(id) => {
-          if (!mounted.current) return;
-          invalidate("engine");
-          reload();
-          if (sel && !parsed.engineSelection) {
-            void navigate({
-              replace: true,
-              search: (prev) => (prev.sel === sel ? { ...prev, sel: `engine-preset:${id}` } : prev),
-            });
-          }
-        }}
-      />
-    );
   } else {
     detailPane = (
       <EmptyState
@@ -1297,7 +1106,7 @@ function LibraryPage() {
   }
 
   return (
-    <div ref={pageRef} className="flex h-full flex-col bg-surface-base">
+    <div className="flex h-full flex-col bg-surface-base">
       {/* Kind tabs */}
       <div className="shrink-0 px-4 pt-3">
         <TabBar

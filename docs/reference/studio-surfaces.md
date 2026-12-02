@@ -107,7 +107,7 @@ choose a kind tab, search by name, and select an item for its detail. The
 describes the navigation and its implementation boundaries.
 
 The kind tabs read **Agent**, **Workflow**, **Playbook**, **Skill**, **Plugin**,
-**Engine**, **MCP Server**, and **Hooks**.
+**MCP Server**, and **Hooks**.
 
 - **Agent**: named profiles. Inspect their configuration and use the creation
   and editing controls for profiles that are not protected.
@@ -124,15 +124,12 @@ The kind tabs read **Agent**, **Workflow**, **Playbook**, **Skill**, **Plugin**,
 
 ### Engine blueprints and presets
 
-The Engines tab and the combined Library list show code-owned blueprints and saved presets.
-A blueprint describes its protocol, input, supported options and defaults. Its topology is
-read-only. A preset's detail link uses its immutable ID and continues to work after a rename.
-Choose **New engine preset** to select a blueprint and configure its supported options.
-Launch a saved preset with its required input, then open the engine session in Fleet.
-The detail lists up to five recent sessions by creation time. The launch records the
-resolved preset ID and its canonical engine session retains that ID. Historical sessions
-without this association have no preset history entry. State schema 10 adds the nullable
-column and lookup index. Upgrade an existing writable store with `li state migrate`.
+The Library has no engine tab: it does not list engine blueprints or presets. A workflow
+engine node names a saved preset, and presets are stored through `/api/engine-defs/`. An
+engine launch records the resolved preset ID and its canonical engine session retains that
+ID. Historical sessions without this association have no preset history entry. State
+schema 10 adds the nullable column and lookup index. Upgrade an existing writable store with
+`li state migrate`.
 
 The engine catalog provides the following reads.
 
