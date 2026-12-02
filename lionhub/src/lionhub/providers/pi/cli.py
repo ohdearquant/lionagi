@@ -766,10 +766,12 @@ class PiCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
             said = list(dict.fromkeys(named or reasons))
             if session.session_id:
                 self.session_id = session.session_id
-            raise classify_provider_error(
+            failure = classify_provider_error(
                 "\n".join(said) or "Pi session failed",
                 status=session.error_status,
             )
+            failure.provider_session_id = session.session_id or None
+            raise failure
         if not session.result:
             texts = [c.text for c in session.chunks if c.text is not None]
             session.result = "\n".join(texts)

@@ -824,6 +824,9 @@ class GeminiCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     _handler_kwarg = "gemini_handlers"
     _request_model = GeminiCodeRequest
     _filter_model_fields = False
+    # --conversation <id> continues the conversation agy reported.
+    continues_natively = True
+    continuation_fields = ("resume", "continue_recent")
     # streams_first_output_early stays False: agy's json mode yields only after
     # the whole result arrives, so a first-chunk watchdog can't tell it from a hang.
 
@@ -921,10 +924,12 @@ class GeminiCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
             said = list(dict.fromkeys(named or statuses or unreported))
             if session.session_id:
                 self.session_id = session.session_id
-            raise classify_provider_error(
+            failure = classify_provider_error(
                 "\n".join(said) or "Antigravity session failed",
                 status=session.error_status,
             )
+            failure.provider_session_id = session.session_id or None
+            raise failure
         if not session.result:
             texts = [c.content for c in session.chunks if c.type == "text" and c.content]
             session.result = "\n".join(texts)

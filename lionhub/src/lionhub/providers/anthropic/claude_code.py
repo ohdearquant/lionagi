@@ -1314,6 +1314,9 @@ class ClaudeCodeCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     # well before the run completes — see stream_cc_cli() above.
     streams_first_output_early = True
     restores_session_id = True
+    # --resume <id> continues the session, so a resumed request sends only the new message.
+    continues_natively = True
+    continuation_fields = ("resume", "continue_conversation")
     # The request field a model name's effort suffix ("sonnet-high") sets; iModel reads it.
     effort_kwarg = "effort"
 
@@ -1407,10 +1410,12 @@ class ClaudeCodeCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
             # below can name a different failure than the one that ended the run.
             if session.session_id:
                 self.session_id = session.session_id
-            raise classify_provider_error(
+            failure = classify_provider_error(
                 session.result or "Claude Code session failed",
                 status=session.error_status,
             )
+            failure.provider_session_id = session.session_id or None
+            raise failure
         texts = []
         for sc in session.chunks:
             if sc.type == "text" and sc.content is not None:
