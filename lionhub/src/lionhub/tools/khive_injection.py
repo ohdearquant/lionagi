@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lionagi.ln import short_id
-from lionhub.agent.khive_actor import attribute_khive_servers, is_khive_server
+from lionhub.agent.khive_actor import STORE_SELECTING_ENV, attribute_khive_servers, is_khive_server
 
 if TYPE_CHECKING:
     from lionagi.protocols.messages.instruction import Instruction
@@ -102,9 +102,12 @@ def _named_store_server(path: Any, *, profile: str) -> dict[str, Any]:
     ``path`` is an absolute path, with a leading ``~`` expanded, to an MCP config file in the
     ``{"mcpServers": {...}}`` form. The file must name exactly one khive server, a server whose
     command is ``kkernel``, and that command must be found on this machine (an absolute path
-    to an executable file, or a name on this process's ``PATH``). Any other value raises
-    ValueError naming the profile, so an agent whose profile names a store it cannot reach
-    does not start, and its recall never falls back to the default store.
+    to an executable file, or a name on this process's ``PATH``). The server's env must not
+    set ``KHIVE_NAMESPACE``, ``KHIVE_CONFIG`` or ``KHIVE_DB``: an agent's khive servers never
+    keep them, so a store chosen that way would be lost, and the store is named in the
+    server's args instead. Any other value raises ValueError naming the profile, so an agent
+    whose profile names a store it cannot reach does not start, and its recall never falls
+    back to the default store.
     """
     from lionhub.orchestration.mcp_config import McpConfigError, resolve_spawn_mcp_servers
 
@@ -138,6 +141,13 @@ def _named_store_server(path: Any, *, profile: str) -> dict[str, Any]:
             "a server whose command is kkernel"
         )
     server = dict(servers[khive[0]])
+    env = server.get("env")
+    chosen = [name for name in STORE_SELECTING_ENV if isinstance(env, dict) and name in env]
+    if chosen:
+        raise ValueError(
+            f"{setting} {path!r}: server {khive[0]!r} sets {', '.join(chosen)} in its env, "
+            "which an agent's khive server does not keep; name the store in its args"
+        )
     command = server["command"]
     if shutil.which(command) is None:
         raise ValueError(

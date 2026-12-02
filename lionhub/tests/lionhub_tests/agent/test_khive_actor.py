@@ -117,6 +117,14 @@ def test_an_existing_actor_is_replaced():
     assert env["OTHER"] == "kept"
 
 
+@pytest.mark.parametrize("name", ["KHIVE_NAMESPACE", "KHIVE_CONFIG", "KHIVE_DB"])
+def test_an_entry_cannot_choose_the_namespace_config_or_database(name):
+    servers = {"khive": _khive({name: "/elsewhere", "KHIVE_PACKS": "kg"})}
+    result = attribute_khive_servers(servers, "agent:x")
+    assert result["khive"]["env"] == {"KHIVE_ACTOR": "agent:x", "KHIVE_PACKS": "kg"}
+    assert servers["khive"]["env"][name] == "/elsewhere"
+
+
 def test_absent_packs_stay_absent():
     servers = {"khive": _khive({"KHIVE_ACTOR": "lion"})}
     result = attribute_khive_servers(servers, "agent:x")
@@ -335,11 +343,15 @@ def test_a_variable_the_directory_config_does_not_confirm_is_ignored(
 
 def test_the_minted_actor_gets_no_flag_so_the_directory_config_decides(minted_dir, monkeypatch):
     monkeypatch.setenv(MINTED_CHILD_ACTOR_ENV, "agent:lead:worker")
-    server = _khive(args=["mcp", "--actor", "agent:launcher", "--namespace=x"])
+    server = _khive(
+        {"KHIVE_NAMESPACE": "x", "KHIVE_CONFIG": "/other/config.toml", "KHIVE_DB": "/other.db"},
+        args=["mcp", "--actor", "agent:launcher", "--namespace=x"],
+    )
 
     result = attribute_khive_servers({"khive": server}, run_khive_actor("implementer"))["khive"]
 
     assert result["args"] == ["mcp"]
+    # No store-selecting variable of the entry's env reaches the server.
     assert result["env"] == {"KHIVE_ACTOR": "agent:lead:worker"}
 
 
