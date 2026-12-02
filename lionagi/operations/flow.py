@@ -600,6 +600,21 @@ class DependencyAwareExecutor:
                 origins.append(origin)
         return origins
 
+    def _restored_gate_reason(self, operation: Operation) -> dict[str, Any] | None:
+        """The gate veto a node restored already ``SKIPPED`` carried.
+
+        Read from the ``skip_reason_*`` keys its skip left in its metadata; None for a node
+        skipped for any other reason.
+        """
+        metadata = operation.metadata
+        if metadata.get("skip_reason_code") != SKIP_REASON_UPSTREAM_GATE_REJECT:
+            return None
+        return {
+            "reason_code": SKIP_REASON_UPSTREAM_GATE_REJECT,
+            "gate_id": metadata.get("skip_reason_gate_id"),
+            "gate_name": metadata.get("skip_reason_gate_name"),
+        }
+
     async def _execute_operation(self, operation: Operation, limiter: CapacityLimiter):
         if operation.execution.status in Event._TERMINAL_STATUSES:
             if operation.execution.status == EventStatus.FAILED:
@@ -613,6 +628,17 @@ class DependencyAwareExecutor:
                 origins = self._restored_failure_origins(operation)
                 if origins:
                     self._failure_skip_origins[operation.id] = origins
+                # A node a rejected gate skipped keeps that veto on every path through
+                # it, as in the run that skipped it, and its dependents name the same gate.
+                gate_reason = self._restored_gate_reason(operation)
+                if gate_reason is not None:
+                    self._skip_reasons[operation.id] = gate_reason
+            elif operation.execution.status == EventStatus.COMPLETED and operation.metadata.get(
+                "is_gate"
+            ):
+                # A gate restored completed with a REJECT verdict vetoes its dependents
+                # as it did when it ran.
+                self._record_gate_verdict(operation)
             if self.verbose:
                 logger.debug(
                     "Skipping %s operation: %s",
