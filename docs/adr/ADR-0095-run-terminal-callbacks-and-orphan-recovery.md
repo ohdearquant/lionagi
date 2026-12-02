@@ -1560,8 +1560,13 @@ settings is only true if it walks the way the run walks.
    included, is the project file. `find_project_settings_file` returns that path and does not
    raise; `load_settings` and `load_project_settings_layer` both raise the read failure. None
    of the three reads a farther file. So `load_settings` raises where it now reads the
-   parent's file. The stop at the account home and the trust check of ADR-0088 Amendment 2
-   are unchanged.
+   parent's file. The walk still ends with no project file at the account home's own
+   `.lionagi`; the account home is the one the password database names for the process's
+   user, never `HOME`, and the two are compared as one directory, so a link or another
+   spelling of it is resolved. The walk also ends with no project file at the global
+   settings file `user_settings_path()` names, compared as one file in the same way, so with
+   `HOME` and `LIONAGI_HOME` inside the run's directory the global file is not read a second
+   time as the project layer. The trust check of ADR-0088 Amendment 2 is unchanged.
 2. **A search root.** When `LIONAGI_PROJECT_SEARCH_ROOT` names a directory, the walk examines
    the run's directory and its parents up to and including that directory, and nothing above
    it. A `.lionagi/settings.yaml` inside the root is read as today, so a test can still place
@@ -1635,16 +1640,17 @@ settings is only true if it walks the way the run walks.
   `LIONAGI_PROJECT_SEARCH_ROOT`. Without it such a run still takes whatever project settings
   sit above its scratch directory, and the read says the search is unbounded.
 - `load_settings` raises where it used to pass over an unreadable nearest project file to a
-  farther one: a dangling link, and under a root a link that leads out of it. The error
-  names the file, so the fix is to repair or remove that link.
+  farther one: a dangling link, a directory at that path, and under a root a link that
+  leads out of it. The error names the file, so the fix is to repair or remove that entry.
 
 ### Verify by
 
 1. A marker command in `parent/.lionagi/settings.yaml`, and a run in a scratch directory below
    `parent` with `HOME`, `LIONAGI_HOME` and `LIONAGI_PROJECT_SEARCH_ROOT` in that scratch
-   directory and `LIONAGI_MCP_NOTIFY_COMMAND` unset: the run ends and the marker never fires, through the CLI handler and through
-   the MCP server's terminal hook. `explain_notify_settings` names no project file and says
-   the walk stopped at the root.
+   directory and `LIONAGI_MCP_NOTIFY_COMMAND` unset: the run ends and the marker never
+   fires, through the CLI handler and through the MCP server's terminal hook.
+   `explain_notify_settings` names no project file, names the root in force and says the
+   run's directory was inside it.
 2. Control: the same run without `LIONAGI_PROJECT_SEARCH_ROOT` fires the marker once, and
    `explain_notify_settings` names `parent/.lionagi/settings.yaml` as the source of
    `notify.on_terminal` and says the search is unbounded.
@@ -1671,3 +1677,8 @@ settings is only true if it walks the way the run walks.
 10. A `.lionagi/settings.yaml` inside the root that links to a file outside it carrying a
     marker command: the marker never fires, `load_settings` raises naming both paths, and
     no farther file is read.
+11. The isolated mode with the run's directory inside the scratch directory, and a marker
+    command in the global file there: no project file is found, the merged `argv` holds
+    the marker once, and the CLI handler and the MCP server's terminal hook each resolve
+    it once. Control: a project file below the scratch directory that is not the global
+    file is still read.
