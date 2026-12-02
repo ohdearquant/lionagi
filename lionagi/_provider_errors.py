@@ -246,6 +246,11 @@ _RESET_DURATION = re.compile(
     r"(?:([0-9]{1,6})m)?(?:([0-9]{1,6})s)?(?=[.,\s]|$)",
     re.IGNORECASE,
 )
+# A spend or billing limit: Codex's "Quota exceeded. Check your plan and billing details." and
+# the OpenAI API's "You exceeded your current quota, please check your plan and billing details."
+# Waiting does not clear either one and neither names a reset, so the allocation is exhausted
+# with no retry time.
+_BILLING_QUOTA = re.compile(r"check\s+your\s+plan\s+and\s+billing\s+details", re.IGNORECASE)
 _INVALID_MODEL_PATTERNS = [re.compile(r"\binvalid model selection\s*\(", re.IGNORECASE)]
 
 _AUTH_PATTERNS: list[re.Pattern[str]] = [
@@ -335,6 +340,8 @@ def classify_provider_error(
                 for value, unit in zip(reset.groups(), (86400, 3600, 60, 1), strict=True)
             )
         return exhausted
+    if status in (None, 429) and _BILLING_QUOTA.search(combined):
+        return ProviderQuotaExhaustedError(content, stderr_tail=stderr_tail)
     if status == 429 or (status is None and any(p.search(combined) for p in _QUOTA_PATTERNS)):
         return ProviderQuotaError(content, stderr_tail=stderr_tail)
 

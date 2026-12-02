@@ -35,7 +35,7 @@ worker.
 | `li casts [NAME]` | Inspect built-in roles or modes |
 | `li skill {NAME,list,show}` | Read installed static skill instructions |
 | `li plugin {list,info,trust,enable,disable}` | Inspect and activate trusted plugin bundles |
-| `li hooks {import,trust}` | Import Claude Code / Codex hook configs and trust the imported commands |
+| `li hooks {import,trust}` | Import Claude Code / Codex hook configs and trust the imported commands. Over MCP, `agent.submit` carries one leg's hook file instead: `hooks_from`, `hooks_from_format` and `hooks_from_carry` (ADR-0048 Amendment 1) |
 | `li lionagi-dir {trust,untrust,list}` | Trust a project's `.lionagi` directory for runs the MCP server starts |
 | `li invoke {start,end,list}` | Group sessions under one higher-level invocation |
 | `li studio [start]` | Start the Studio backend and selected frontend mode |
