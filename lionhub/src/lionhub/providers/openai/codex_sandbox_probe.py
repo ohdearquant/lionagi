@@ -1189,7 +1189,9 @@ def probe(
 
 
 def write_record(binary: str, arms: Mapping[str, Mapping[str, Any]]) -> Path:
-    """Write the record ``probe_record`` reads for ``binary``, replacing any earlier one."""
+    """Write the record ``probe_record`` reads for ``binary``, replacing any earlier one of the
+    same format. A record of another format, written by an install that reads that format, is
+    left alone."""
     resolved = os.path.realpath(binary)
     version = codex_binary_version(binary)
     if version is None:
