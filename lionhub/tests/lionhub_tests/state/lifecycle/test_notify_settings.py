@@ -81,6 +81,11 @@ def test_executable_notice_and_lifecycle_envelope_share_a_schema_version():
             "exec_adapter_argv_not_a_list_of_strings",
         ),
         ({"adapter": {"kind": "exec", "argv": []}}, "on_terminal_command_is_empty"),
+        ("notify-run --payload={payload}", "on_terminal_payload_inside_token"),
+        (
+            {"adapter": {"kind": "exec", "argv": ["sh", "-c", "notify {payload}"]}},
+            "on_terminal_payload_inside_token",
+        ),
         ({"adapter": {"kind": "python", "ref": "unqualified"}}, "python_adapter_ref_invalid"),
         ({"adapter": {"kind": "unsupported"}}, "adapter_kind_unsupported"),
     ],
@@ -125,6 +130,61 @@ def test_durable_resolution_reports_only_scope_and_reason(scope, caplog):
     assert [record.getMessage() for record in caplog.records] == [
         f"notify.on_terminal {scope} configuration rejected: {outcome.reason}"
     ]
+
+
+@pytest.mark.parametrize(
+    ("source", "token"),
+    [
+        ("notify-run --payload={payload}", "--payload={payload}"),
+        # Quoting keeps the script one token, so the shell check passes it.
+        ("sh -c 'notify {payload}'", "notify {payload}"),
+        ({"adapter": {"kind": "exec", "argv": ["notify", "x{payload}"]}}, "x{payload}"),
+    ],
+)
+def test_payload_inside_a_larger_argument_is_refused_naming_the_token(source, token, caplog):
+    with caplog.at_level(logging.WARNING, logger=notify_settings.__name__):
+        resolution = resolve_notify_config(override=source)
+
+    assert resolution.handler is None
+    assert resolution.reason == "on_terminal_payload_inside_token"
+    [record] = caplog.records
+    assert repr(token) in record.getMessage()
+    assert "LIONAGI_NOTIFY_PAYLOAD" in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    ("source", "argv"),
+    [
+        ("notify-run {payload}", ("notify-run", "{payload}")),
+        ("notify-run '{payload}'", ("notify-run", "{payload}")),
+        # Only {payload} carries caller-supplied fields; the others stay usable in a token.
+        ("notify-run --status={status} --id={invocation_id}", None),
+        ("sh -c 'notify \"$1\"' sh {payload}", ("sh", "-c", 'notify "$1"', "sh", "{payload}")),
+        (
+            {"adapter": {"kind": "exec", "argv": ["notify-run", "{payload}"]}},
+            ("notify-run", "{payload}"),
+        ),
+    ],
+)
+def test_payload_as_a_whole_argument_still_resolves(source, argv):
+    resolution = resolve_notify_config(override=source)
+
+    assert resolution.reason is None
+    assert resolution.handler is not None
+    if argv is not None:
+        assert resolution.handler.argv == argv
+
+
+def test_a_shell_given_the_payload_as_a_positional_argument_does_not_interpret_it(tmp_path):
+    resolution = resolve_notify_config(override="sh -c 'printf %s \"$1\"' sh {payload}")
+    assert resolution.handler is not None
+    payload = json.dumps({"label": "$(touch pwned); `touch pwned`"})
+    argv = [payload if token == "{payload}" else token for token in resolution.handler.argv]
+
+    done = subprocess.run(argv, cwd=tmp_path, capture_output=True, text=True, check=True)
+
+    assert done.stdout == payload
+    assert not (tmp_path / "pwned").exists()
 
 
 def test_legacy_resolution_keeps_diagnostic_and_disabled_config_is_silent(caplog):

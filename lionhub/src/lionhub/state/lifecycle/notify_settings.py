@@ -73,6 +73,33 @@ def _looks_like_shell(command: str) -> bool:
     return bool(_SHELL_FEATURE_RE.search(unquoted))
 
 
+# The `--notify` adapter replaces {payload} wherever it appears in a token. Inside a
+# larger argument it would put caller-supplied JSON into a string the configured
+# program may interpret (``sh -c 'notify {payload}'``), so it is accepted only as a
+# whole argv element; stdin and LIONAGI_NOTIFY_PAYLOAD carry the same payload.
+_PAYLOAD_PLACEHOLDER = "{payload}"
+
+
+def _payload_inside_token(argv: Sequence[str]) -> str | None:
+    """Return the first token that embeds ``{payload}`` in a larger argument."""
+    for token in argv:
+        if _PAYLOAD_PLACEHOLDER in token and token != _PAYLOAD_PLACEHOLDER:
+            return token
+    return None
+
+
+def _reject_payload_inside_token(
+    token: str, reporter: _ResolutionReporter
+) -> NotifyConfigResolution:
+    return reporter.reject(
+        "on_terminal_payload_inside_token",
+        "argv token %r embeds {payload} inside a larger argument; {payload} is "
+        "accepted only as a whole argv element. Read the payload from stdin or "
+        "LIONAGI_NOTIFY_PAYLOAD instead. Resolving to disabled.",
+        token,
+    )
+
+
 @dataclass(frozen=True)
 class ResolvedNotifyHandler:
     """A validated, launchable adapter -- exactly one of argv/python_ref is set."""
@@ -322,6 +349,9 @@ def _resolve_string(command: str, *, reporter: _ResolutionReporter) -> NotifyCon
         )
     if not argv:
         return _reject_empty_argv(reporter)
+    embedded = _payload_inside_token(argv)
+    if embedded is not None:
+        return _reject_payload_inside_token(embedded, reporter)
     return NotifyConfigResolution(handler=ResolvedNotifyHandler(argv=tuple(argv)))
 
 
@@ -414,6 +444,9 @@ def _resolve_mapping(
             )
         if not argv:
             return _reject_empty_argv(reporter)
+        embedded = _payload_inside_token(argv)
+        if embedded is not None:
+            return _reject_payload_inside_token(embedded, reporter)
         return NotifyConfigResolution(
             handler=ResolvedNotifyHandler(
                 argv=tuple(argv), filter_kinds=filter_kinds, filter_ids=filter_ids

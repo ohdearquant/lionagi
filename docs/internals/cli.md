@@ -206,10 +206,17 @@ compatibility with the documented `{payload}`/`{status}`/`{invocation_id}`
 command-template placeholders and the legacy `LIONAGI_NOTIFY_PAYLOAD`/
 `LIONAGI_NOTIFY_STATUS`/`LIONAGI_NOTIFY_INVOCATION_ID` environment
 variables, both are populated: placeholders are substituted into each
-parsed argv token directly (no shell is ever constructed, so a literal
-`{payload}` inside a quoted argument stays exactly one argv element), and
-the same three values are set as environment variables on the child
-process. There is no longer a direct teardown call into a notify hook: the
+parsed argv token directly (no shell is ever constructed), and the same
+three values are set as environment variables on the child process.
+`{payload}` is accepted only as a whole argv element. A template that embeds
+it in a larger argument, such as `--payload={payload}` or the script of
+`sh -c 'notify {payload}'`, is refused when the notify config is resolved,
+with reason `on_terminal_payload_inside_token` and a warning that names the
+token, because the payload carries caller-supplied fields and a program
+named by the template may interpret that argument. A notifier reads the
+payload from stdin or from `LIONAGI_NOTIFY_PAYLOAD`; a shell script takes it
+as a positional argument (`sh -c 'notify "$1"' sh {payload}`). `{status}`
+and `{invocation_id}` may still appear inside a larger argument. There is no longer a direct teardown call into a notify hook: the
 terminal event now comes from the guarded lifecycle transition itself
 (`db.update_status()` on the run's session/invocation), so registering here
 and letting the registry's own post-commit push fire it is what prevents

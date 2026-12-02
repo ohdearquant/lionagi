@@ -562,6 +562,7 @@ async def test_no_shell_ever_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         ("   ", "on_terminal_command_is_empty"),
         ("echo hi && rm -rf /", "on_terminal_command_requires_shell_features"),
         ('echo "unbalanced', "on_terminal_command_not_parseable"),
+        ("notify-run --payload={payload}", "on_terminal_payload_inside_token"),
     ],
 )
 def test_a_refused_override_reports_why_it_was_refused(override, expected_reason):
