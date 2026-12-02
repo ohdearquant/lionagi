@@ -2253,6 +2253,13 @@ async def _run_agent(
                     "those hooks are NOT active for this run"
                 )
 
+        # lionagi's run loop reads a timeout of zero or below as no timeout, so the run
+        # sets no deadline for one either. Such a timeout still outranks the profile's,
+        # as any timeout the caller gives does, so it is cleared only after that read.
+        if timeout is not None and timeout <= 0:
+            timeout = None
+            timeout_origin = None
+
         # The line's --account wins over the role's account or codex_home.
         if account is not None:
             requested_account: dict[str, str] | None = {"account": account}

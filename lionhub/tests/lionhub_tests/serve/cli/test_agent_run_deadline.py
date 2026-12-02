@@ -239,6 +239,38 @@ async def test_the_handoff_to_the_continuation_is_spent_from_its_window(monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("timeout", [0, -5])
+async def test_a_timeout_of_zero_or_below_sets_no_deadline(monkeypatch, tmp_path, timeout):
+    """The run loop reads such a timeout as none, so the run has no deadline at all.
+
+    It still outranks the profile's own timeout, as any timeout the caller gives does.
+    """
+    from lionagi import Branch
+
+    _turn_timeouts, records = _wire_slow_turns(
+        monkeypatch, tmp_path, _two_second_run_with_a_continuation()
+    )
+    turns: list[tuple[str, float | None]] = []
+
+    async def quick_operate(self, instruction=None, **kw):
+        snapshot_dir = kw.get("snapshot_dir")
+        if snapshot_dir is not None:
+            Path(snapshot_dir).mkdir(parents=True, exist_ok=True)
+            (Path(snapshot_dir) / f"{self.id}.json").write_text(json.dumps(self.to_dict()))
+        turns.append((str(instruction), kw.get("timeout")))
+        return "done"
+
+    monkeypatch.setattr(Branch, "operate", quick_operate)
+
+    status, _wall = await _timed_run(timeout)
+
+    assert status == "completed"
+    assert [turn_timeout for _instruction, turn_timeout in turns] == [None]
+    assert "[DEADLINE]" not in turns[0][0]
+    assert _deadlines(records) == [None]
+
+
+@pytest.mark.asyncio
 async def test_a_continuation_whose_window_is_spent_ends_without_a_turn(monkeypatch, tmp_path):
     """A spent window never reaches the provider, which reads a timeout of zero as none."""
     turn_timeouts, records = _wire_slow_turns(
