@@ -212,6 +212,7 @@ async def test_migration_columns_constant_is_importable():
         "attention_disposition_history",  # sequence append-order column
         "approvals",  # who granted or denied
         "approval_evidence",  # who granted or denied, on the evidence row
+        "schedule_result_heads",  # settled_at, when a head's completed result was found
     }
     assert set(MIGRATION_COLUMNS.keys()) == expected_tables
 

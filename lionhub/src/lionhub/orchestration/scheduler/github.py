@@ -513,8 +513,10 @@ async def github_pull_head(repo: str, pr_number: int) -> tuple[str, str | None] 
     """One pull request's state (``open`` or ``closed``) and head commit, or None if unread.
 
     None means the answer could not be read: an invalid repository, no token, a network error,
-    or any status but 200. The caller then treats the pull request as unknown and asks again
-    later, so a failed read never stands in for a closed pull request.
+    any status but 200, a body that is not JSON, or an open pull request whose head commit is
+    missing. The caller then treats the pull request as unknown and asks again later, so a
+    failed read never stands in for a closed pull request or a moved head. The head of a
+    closed pull request is not needed and may be None.
     """
     try:
         validate_github_repo(repo)
@@ -545,9 +547,18 @@ async def github_pull_head(repo: str, pr_number: int) -> tuple[str, str | None] 
     if resp.status_code != 200:
         _log.warning("GitHub API returned %d for %s#%s", resp.status_code, repo, pr_number)
         return None
-    pr = resp.json()
+    try:
+        pr = resp.json()
+    except ValueError:
+        _log.warning("GitHub API returned an unreadable body for %s#%s", repo, pr_number)
+        return None
     state = pr.get("state") if isinstance(pr, dict) else None
     if state not in ("open", "closed"):
         return None
-    head = (pr.get("head") or {}).get("sha")
-    return state, head if isinstance(head, str) else None
+    head_ref = pr.get("head")
+    head = head_ref.get("sha") if isinstance(head_ref, dict) else None
+    if not isinstance(head, str) or not head:
+        head = None
+    if state == "open" and head is None:
+        return None
+    return state, head

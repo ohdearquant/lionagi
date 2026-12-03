@@ -267,6 +267,11 @@ MIGRATION_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("decision_origin", "TEXT"),
         ("decision_scope", "TEXT"),
     ],
+    # When a result_within head was found to have its completed result, so the deadline
+    # pass reads it no more. NULL on rows written before the column and on unsettled heads.
+    "schedule_result_heads": [
+        ("settled_at", "REAL"),
+    ],
 }
 
 # metadata.create_all() skips indexes when their table already exists, so

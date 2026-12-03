@@ -7,9 +7,9 @@ The notice goes through the delivery command the rest of lionagi's terminal noti
 schedule's own ``notify_command`` when it has one, else the ``notify.on_terminal`` setting. The
 command is run by argv, never through a shell, with ``{target}``, ``{run_id}`` and ``{status}``
 substituted into its arguments and the notice's fields offered as JSON on standard input. Every
-way the notice can fail to go out comes back as a reason, so a caller can record it: no command
-configured, a command that cannot be used, one that failed to start, ran past its time or exited
-non-zero.
+way the notice can fail to go out comes back as a reason, so a caller can record it: a target
+that may not reach the command, no command configured, a command that cannot be used, one that
+failed to start, ran past its time or exited non-zero.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from lionhub.orchestration.schedule.validation import is_valid_notify_target
 from lionhub.orchestration.scheduler.result_file import ResultTarget
 from lionhub.state.lifecycle.callbacks import Correlation, EntityRef, RunTerminalEnvelope
 from lionhub.state.lifecycle.notify_settings import (
@@ -181,7 +182,14 @@ async def _deliver(
     notify_command: Any,
     project_dir: str | None,
 ) -> NoticeOutcome:
-    """Run the delivery command once with *payload* on standard input; every failure a reason."""
+    """Run the delivery command once with *payload* on standard input; every failure a reason.
+
+    *target* is checked again here, as the schedule's own was when it was saved, because a
+    stored schedule can predate that check or be written around it: a target the check refuses
+    is never substituted into the command (``notify_target_refused``).
+    """
+    if not is_valid_notify_target(target):
+        return NoticeOutcome(delivered=False, reason="notify_target_refused")
     argv, reason = resolve_delivery_command(notify_command, project_dir=project_dir)
     if argv is None:
         return NoticeOutcome(delivered=False, reason=reason)
