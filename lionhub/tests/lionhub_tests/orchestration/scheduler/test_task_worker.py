@@ -231,10 +231,16 @@ async def test_third_lease_expiry_fails_terminal_not_requeued(db: StateDB) -> No
             assert counts == {"requeued": 0, "failed": 1}
 
     row = await db.fetch_one(
-        "SELECT status, lease_attempts FROM schedule_runs WHERE id = ?", (run_id,)
+        "SELECT status, lease_attempts, ended_at, exit_code, error_detail "
+        "FROM schedule_runs WHERE id = ?",
+        (run_id,),
     )
     assert row["status"] == "failed"
     assert row["lease_attempts"] == MAX_LEASE_ATTEMPTS
+    # The reaper's terminal write records the outcome too: no process exited.
+    assert row["ended_at"] == now
+    assert row["exit_code"] is None
+    assert row["error_detail"] == f"lease expired {MAX_LEASE_ATTEMPTS} time(s); bound (3) reached"
 
     # A subsequent reap pass leaves the terminal row alone (not "running").
     counts = await reap_expired_leases(db, now=now)
@@ -642,6 +648,65 @@ async def test_a_renewal_that_raises_is_tried_again(db: StateDB, monkeypatch) ->
     assert reaped == [{"requeued": 0, "failed": 0}]
     row = await db.fetch_one("SELECT status FROM schedule_runs WHERE id = ?", (run_id,))
     assert row["status"] == "completed"
+
+
+async def test_a_renewal_that_commits_and_then_raises_keeps_the_claim(
+    db: StateDB, monkeypatch
+) -> None:
+    """A renewal whose UPDATE lands but whose caller sees an error leaves the new
+    expiry on the row; the worker reads it back, so later renewals and the
+    terminal write still match the row."""
+    from lionhub.orchestration.scheduler import worker as worker_mod
+
+    run_id = await _submit_host_task(db)
+    real_renew = worker_mod._renew_lease
+    calls = 0
+
+    async def _commit_then_raise(db_, run_id_, lease, **kwargs) -> bool:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            held = lease.expires_at
+            assert await real_renew(db_, run_id_, lease, **kwargs) is True
+            lease.expires_at = held  # the caller never learned the new expiry
+            raise RuntimeError("connection reset after commit")
+        return await real_renew(db_, run_id_, lease, **kwargs)
+
+    monkeypatch.setattr(worker_mod, "_renew_lease", _commit_then_raise)
+    reaped: list[dict[str, int]] = []
+
+    async def _long_execute(row: dict) -> tuple[int, str]:
+        await _sleep_then_reap(db, 1.6, reaped)
+        return 0, ""
+
+    await claim_and_execute(db, worker_id="w1", execute=_long_execute, lease_ttl=1.0)
+
+    assert calls >= 3
+    assert reaped == [{"requeued": 0, "failed": 0}]
+    row = await db.fetch_one("SELECT status, ended_at FROM schedule_runs WHERE id = ?", (run_id,))
+    assert row["status"] == "completed" and row["ended_at"] is not None
+
+
+async def test_a_run_past_its_execution_deadline_loses_its_lease(db: StateDB, monkeypatch) -> None:
+    """Renewal stops one lease after the execution deadline, so a run that never
+    returns is reclaimed by the reaper as it was before renewal existed."""
+    from lionhub.orchestration.scheduler import worker as worker_mod
+
+    monkeypatch.setattr(worker_mod, "_execution_deadline", lambda action_kind: 0.3)
+    run_id = await _submit_host_task(db)
+    reaped: list[dict[str, int]] = []
+
+    async def _hung_execute(row: dict) -> tuple[int, str]:
+        await _sleep_then_reap(db, 2.0, reaped)
+        return 0, ""
+
+    await claim_and_execute(db, worker_id="w1", execute=_hung_execute, lease_ttl=0.6)
+
+    # Renewals stop at 0.9 s, so the lease has lapsed by the reap at 2.0 s and the
+    # late terminal write is dropped by its guard.
+    assert reaped == [{"requeued": 1, "failed": 0}]
+    row = await db.fetch_one("SELECT status, leased_by FROM schedule_runs WHERE id = ?", (run_id,))
+    assert row["status"] == "queued" and row["leased_by"] is None
 
 
 async def test_a_lost_lease_is_never_renewed_back(db: StateDB) -> None:

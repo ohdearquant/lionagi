@@ -97,10 +97,21 @@ _LEASE_RENEW_FRACTION = 1 / 3
 # Moves the expiry only while the row still holds the lease this worker last
 # wrote: a reaped or reclaimed row matches nothing, and the renewal reports the
 # loss instead of taking the row back.
+#
+# A renewal is written here and not through transition(): it moves no status,
+# so it is no edge of the schedule-run graph transition() guards and has no
+# transition fact to record. Its WHERE clause is the guard instead, on the
+# columns the claim wrote and the terminal write's guard names (status,
+# leased_by, lease_expires_at), and it writes no other column.
 _RENEW_LEASE_SQL = """
     UPDATE schedule_runs SET lease_expires_at = :new_expiry, updated_at = :now
     WHERE id = :id AND status = 'running'
       AND leased_by = :leased_by AND lease_expires_at = :held_expiry
+"""
+
+_LEASE_HOLDER_SQL = """
+    SELECT status, leased_by, lease_expires_at, lease_attempts
+    FROM schedule_runs WHERE id = :id
 """
 
 # CLAIM CANDIDATES (D4): non-workflow, ad-hoc (schedule_id IS NULL) queued
@@ -267,13 +278,18 @@ async def default_execute(row: dict[str, Any]) -> tuple[int, str]:
 
 
 class _Lease:
-    """The lease this worker holds on one claimed row, as the row last recorded it."""
+    """The lease this worker holds on one claimed row, as the row last recorded it.
 
-    __slots__ = ("expires_at", "worker_id")
+    *attempts* is the row's ``lease_attempts`` as this claim set it, which tells this
+    claim from a later claim of the same row by the same worker.
+    """
 
-    def __init__(self, worker_id: str, expires_at: float) -> None:
+    __slots__ = ("attempts", "expires_at", "worker_id")
+
+    def __init__(self, worker_id: str, expires_at: float, attempts: int) -> None:
         self.worker_id = worker_id
         self.expires_at = expires_at
+        self.attempts = attempts
 
     def guard(self) -> dict[str, Any]:
         """The terminal write's guard: it applies only while this lease is the row's."""
@@ -301,15 +317,58 @@ async def _renew_lease(db: StateDB, run_id: str, lease: _Lease, *, lease_ttl: fl
     return True
 
 
+async def _reread_lease(db: StateDB, run_id: str, lease: _Lease) -> None:
+    """Take the expiry the row holds into *lease* while the row is still this claim's.
+
+    A renewal can commit its UPDATE and still raise to its caller. The expiry it
+    wrote is then on the row and not in *lease*, so the next renewal and the
+    terminal write's guard would name a value the row no longer holds.
+    """
+    async with db._read() as conn:
+        row = (await conn.execute(text(_LEASE_HOLDER_SQL), {"id": run_id})).mappings().first()
+    if (
+        row is not None
+        and row["status"] == "running"
+        and row["leased_by"] == lease.worker_id
+        and row["lease_attempts"] == lease.attempts
+        and row["lease_expires_at"] is not None
+    ):
+        lease.expires_at = row["lease_expires_at"]
+
+
+def _execution_deadline(action_kind: str | None) -> float:
+    """The execution deadline ``default_execute`` gives a run of *action_kind*."""
+    from lionhub.orchestration.scheduler.settings import (
+        INVOCATION_DEADLINE_SECONDS,
+        invocation_deadline_seconds,
+    )
+
+    try:
+        return invocation_deadline_seconds(action_kind)
+    except ValueError:
+        # A malformed per-kind override fails the run at spawn; the renewal
+        # limit still needs a bound, so it takes the global one.
+        return INVOCATION_DEADLINE_SECONDS
+
+
 async def _keep_lease(
-    db: StateDB, run_id: str, lease: _Lease, *, lease_ttl: float, stop: asyncio.Event
+    db: StateDB,
+    run_id: str,
+    lease: _Lease,
+    *,
+    lease_ttl: float,
+    renew_until: float,
+    stop: asyncio.Event,
 ) -> None:
     """Renew *lease* every ``lease_ttl * _LEASE_RENEW_FRACTION`` seconds until *stop* is set.
 
-    A renewal that raises is logged and tried again at the next interval, while
-    the lease still has time left. A renewal that finds the lease gone ends the
-    loop: the row belongs to the reaper or to another worker now, and this
-    worker's terminal write will be dropped by its guard.
+    A renewal that raises is logged, the row's expiry is read back in case the
+    renewal committed, and renewal is tried again at the next interval. A renewal
+    that finds the lease gone ends the loop: the row belongs to the reaper or to
+    another worker now, and this worker's terminal write will be dropped by its
+    guard. No renewal starts at or after *renew_until*: a run still executing
+    then has outlived its execution deadline, and its lease lapses so the reaper
+    requeues or fails the row as it did before renewal existed.
     """
     interval = lease_ttl * _LEASE_RENEW_FRACTION
     while True:
@@ -319,10 +378,21 @@ async def _keep_lease(
             pass
         else:
             return
+        if time.time() >= renew_until:
+            _log.warning(
+                "schedule_run %s is still running past its execution deadline; "
+                "its lease is no longer renewed",
+                run_id,
+            )
+            return
         try:
             renewed = await _renew_lease(db, run_id, lease, lease_ttl=lease_ttl)
         except Exception:
             _log.exception("lease renewal for schedule_run %s failed; trying again", run_id)
+            try:
+                await _reread_lease(db, run_id, lease)
+            except Exception:
+                _log.exception("schedule_run %s: the lease could not be read back", run_id)
             continue
         if not renewed:
             _log.warning("schedule_run %s: this worker no longer holds its lease", run_id)
@@ -344,6 +414,10 @@ async def reap_expired_leases(db: StateDB, *, now: float | None = None) -> dict[
     for row in rows:
         run_id = row["id"]
         if row["lease_attempts"] >= MAX_LEASE_ATTEMPTS:
+            summary = (
+                f"lease expired {row['lease_attempts']} time(s); "
+                f"bound ({MAX_LEASE_ATTEMPTS}) reached"
+            )
             result = await transition(
                 db,
                 TransitionRequest(
@@ -352,16 +426,14 @@ async def reap_expired_leases(db: StateDB, *, now: float | None = None) -> dict[
                     from_state="running",
                     to_state="failed",
                     reason=StateReason(
-                        code=RunReasons.FAILED_LEASE_ATTEMPTS_EXHAUSTED,
-                        summary=(
-                            f"lease expired {row['lease_attempts']} time(s); "
-                            f"bound ({MAX_LEASE_ATTEMPTS}) reached"
-                        ),
+                        code=RunReasons.FAILED_LEASE_ATTEMPTS_EXHAUSTED, summary=summary
                     ),
                     actor=Actor(type="system", id="task_worker_reaper"),
                     idempotency_key=f"lease_exhausted:{run_id}:{row['lease_attempts']}",
                 ),
                 guard={"lease_expires_at": row["lease_expires_at"]},
+                # No process reported an exit, so the row records no exit code.
+                patch={"ended_at": now, "exit_code": None, "error_detail": summary},
             )
             if result.applied:
                 counts["failed"] += 1
@@ -547,7 +619,7 @@ async def claim_and_execute(
             # mid-run and the reaper reassigns the row, this write's guard
             # mismatches and is dropped instead of clobbering the live lease.
             # Renewals move the expiry that guard names.
-            lease = _Lease(worker_id, now + lease_ttl)
+            lease = _Lease(worker_id, now + lease_ttl, row["lease_attempts"] + 1)
             await _execute_claimed(db, run_id, row, execute, lease, lease_ttl=lease_ttl)
         finally:
             if release_slot is not None:
@@ -648,7 +720,12 @@ async def _execute_claimed(
         task_row["action_args"] = json.loads(action_args) if action_args else {}
 
     stop = asyncio.Event()
-    keeper = asyncio.create_task(_keep_lease(db, run_id, lease, lease_ttl=lease_ttl, stop=stop))
+    # Renewal stops one lease after the deadline default_execute enforces, so a
+    # run whose execution never returns still loses its lease.
+    renew_until = time.time() + _execution_deadline(task_row.get("action_kind")) + lease_ttl
+    keeper = asyncio.create_task(
+        _keep_lease(db, run_id, lease, lease_ttl=lease_ttl, renew_until=renew_until, stop=stop)
+    )
     try:
         to_state, code, summary, exit_code, error_detail = await _run_claimed(execute, task_row)
     finally:
@@ -656,6 +733,12 @@ async def _execute_claimed(
         # A renewal already in flight lands first, so the guard below names the
         # expiry the row holds. Cancelled here, the keeper still ends by itself.
         await asyncio.wait({keeper})
+
+    # A last renewal that raised may still have committed.
+    try:
+        await _reread_lease(db, run_id, lease)
+    except Exception:
+        _log.exception("schedule_run %s: the lease could not be read back", run_id)
 
     completion_time = time.time()
     # The outcome columns ride the terminal transition, so the status, its
