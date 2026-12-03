@@ -1847,6 +1847,20 @@ class SchedulerEngine:
             if not polled:
                 return False
 
+            # With once_per_head, a PR whose head commit this schedule already ran on is passed over
+            # like a filtered-out PR: a comment, label or title edit moves updated_at and lists the
+            # PR again, but there is nothing new to run on. Read once per poll, before any dispatch.
+            fired_heads: set[tuple[int, str]] = set()
+            if (schedule.get("github_filter") or {}).get("once_per_head") is True:
+                fired_heads = await self._svc.dispatched_github_heads(
+                    sid,
+                    [
+                        (item.event.get("pr_number"), item.event.get("head_sha"))
+                        for item in polled
+                        if item.dispatchable
+                    ],
+                )
+
             cursor = schedule.get("github_cursor")
             drop_reason: str | None = None
             dropped_prs: list[Any] = []
@@ -1869,6 +1883,17 @@ class SchedulerEngine:
                 if not item.dispatchable:
                     # Filtered-out PRs consume no budget, and the cursor can always advance past
                     # them so they are not re-listed forever.
+                    cursor = item.cursor
+                    continue
+                if (item.event.get("pr_number"), item.event.get("head_sha")) in fired_heads:
+                    _log.debug(
+                        "Schedule %s (%s): PR %s head %s already ran (once_per_head); "
+                        "advancing the cursor past it",
+                        schedule.get("name"),
+                        sid,
+                        item.event.get("pr_number"),
+                        item.event.get("head_sha"),
+                    )
                     cursor = item.cursor
                     continue
 

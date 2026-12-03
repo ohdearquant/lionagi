@@ -149,7 +149,7 @@ li schedule create agent pr-review \
 Read the full diff, then post one review comment: verdict, the head SHA you
 reviewed, and any findings with file:line anchors.' \
   --github myorg/myrepo \
-  --github-filter '{"draft": false, "same_repo_only": true}'
+  --github-filter '{"draft": false, "same_repo_only": true, "once_per_head": true}'
 ```
 
 Two filter notes that are really safety notes:
@@ -159,6 +159,19 @@ Two filter notes that are really safety notes:
   agent — so keep automated agents off them and route fork PRs to a human instead.
 - `"draft": false` skips drafts, so authors can push work-in-progress without
   burning review runs.
+
+`"once_per_head": true` fires once per head commit instead of once per change.
+Without it, anything that moves a PR's `updated_at` (a comment, a label, a title
+edit, an approval) lists the PR again and runs the action a second time on
+a commit it already read. With it, only a head the schedule has not run on fires,
+so a force-push back to an earlier head does not fire again either. A run that
+started and then failed still counts, and its head is not retried: watch the
+schedule's failed runs. A run refused before its process started does not count,
+and its head is offered again on the PR's next change. The match reads the
+schedule's run history, which retention prunes: terminal runs older than
+`LIONAGI_STUDIO_PRUNE_KEEP_DAYS` (30 days by default) are deleted, and a head
+whose runs were all pruned can fire again. The key is refused together with
+`"event": "pr_merged"`, which already fires once per merge.
 
 Pinning the reviewed `head_sha` into the review output is what makes automated
 reviews trustworthy: a verdict is only meaningful for the exact commit it read,

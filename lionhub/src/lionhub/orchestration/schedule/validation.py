@@ -204,9 +204,18 @@ def _svc_validate_github_repo(repo: str | None) -> None:
 
 # github_filter's known keys. Only "pr_merged" has real dispatch semantics in
 # github_poll() today; "pr_opened"/"pr_updated"/"pr_closed" are accepted (the
-# frontend ships all four) but currently inert server-side.
+# frontend ships all four) but currently inert server-side. "once_per_head" fires a
+# schedule that is not in merged mode at most once per (PR, head commit).
 _GITHUB_FILTER_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {"state", "base", "draft", "event", "same_repo_only", "merged_page_limit"}
+    {
+        "state",
+        "base",
+        "draft",
+        "event",
+        "same_repo_only",
+        "merged_page_limit",
+        "once_per_head",
+    }
 )
 _GITHUB_FILTER_ALLOWED_EVENTS: frozenset[str] = frozenset(
     {"pr_merged", "pr_opened", "pr_updated", "pr_closed"}
@@ -241,6 +250,18 @@ def _svc_validate_github_filter(github_filter: Any) -> None:
             raise ValueError(
                 "github_filter.same_repo_only must be a boolean, got "
                 f"{type(same_repo_only).__name__!r}"
+            )
+    if "once_per_head" in github_filter:
+        once_per_head = github_filter["once_per_head"]
+        if not isinstance(once_per_head, bool):
+            raise ValueError(
+                "github_filter.once_per_head must be a boolean, got "
+                f"{type(once_per_head).__name__!r}"
+            )
+        if once_per_head and event == "pr_merged":
+            raise ValueError(
+                "github_filter.once_per_head does not apply to event 'pr_merged': "
+                "a merged PR already fires once, keyed on its merge"
             )
 
 
