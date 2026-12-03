@@ -29,10 +29,12 @@ Three things are decided here:
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -1034,28 +1036,39 @@ def probe_record_report(
     )
 
 
+#: A probe record is a few kilobytes; a larger entry under a record's name is not read.
+_OTHER_RECORD_MAX_BYTES = 1 << 20
+
+
 def _other_records(
     path: Path, resolved: str, version: str | None, sha256: str | None
 ) -> tuple[tuple[str, object], ...]:
     """The record files for the same binary besides ``path``, each with the format it states
-    (None when the file cannot be read as a record)."""
+    (None when the file cannot be read as a record).
+
+    Only a regular file of at most ``_OTHER_RECORD_MAX_BYTES`` is opened, so an entry such as
+    a named pipe cannot block the read; any other entry is listed with format None.
+    """
     if version is None or sha256 is None:
         return ()
     stem = _record_stem(resolved, version, sha256)
     directory = probe_record_dir()
     try:
-        candidates = sorted(directory.glob(f"{stem}.format-*.json"))
+        candidates = sorted(directory.glob(f"{glob.escape(stem)}.format-*.json"))
     except OSError:
         return ()
     unkeyed = _unkeyed_probe_record_path(resolved, version, sha256)
-    if unkeyed.exists():
+    if os.path.lexists(unkeyed):
         candidates.append(unkeyed)
     found = []
     for candidate in candidates:
         if candidate == path:
             continue
+        data = None
         try:
-            data = json.loads(candidate.read_text(encoding="utf-8"))
+            info = candidate.stat()
+            if stat.S_ISREG(info.st_mode) and info.st_size <= _OTHER_RECORD_MAX_BYTES:
+                data = json.loads(candidate.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError):
             data = None
         found.append((str(candidate), data.get("format") if isinstance(data, dict) else None))

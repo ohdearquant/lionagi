@@ -129,6 +129,29 @@ def test_the_report_refuses_exactly_the_launches_the_gate_refuses(codex_binary, 
             assert launch not in refused
 
 
+def test_a_named_pipe_under_a_record_name_is_listed_without_being_opened(codex_binary, sandbox_on):
+    path = probe_module.write_record(str(codex_binary), _arms())
+    pipe = path.with_name(path.name.replace(".format-8.json", ".format-9.json"))
+    os.mkfifo(pipe)
+    # Opening the pipe for reading would block this call until a writer appears.
+    result = _check_codex_probe_record({})
+    assert result["status"] == "ok"
+    assert f"another record for this binary: {pipe} (format None)" in result["detail"]
+
+
+def test_a_sandbox_settings_read_that_raises_is_unknown(codex_binary, monkeypatch):
+    from lionhub.agent import child_sandbox
+
+    def _broken(profile, settings=None):
+        raise PermissionError(13, "Permission denied", "settings.yaml")
+
+    monkeypatch.setattr(child_sandbox, "resolve_child_sandbox", _broken)
+    result = _check_codex_probe_record({})
+    assert result["status"] == "unknown"
+    assert "the child sandbox settings cannot be read" in result["detail"]
+    assert "PermissionError" in result["detail"]
+
+
 def test_with_the_child_sandbox_off_no_launch_reads_the_record(codex_binary):
     result = _check_codex_probe_record({})
     assert result["status"] == "ok"

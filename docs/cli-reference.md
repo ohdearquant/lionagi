@@ -63,7 +63,8 @@ are absent from the result.
 While the child sandbox is on, a codex launch runs only on a codex binary whose probe
 record shows that it enforces lionagi's permission profile. The `codex_probe_record`
 check of `li doctor` reads the record of the codex binary a launch would run, the way a
-launch reads it, and probes nothing. It warns when the record is missing, is of a format
+launch reads it, and probes nothing: the only process it starts is `codex --version`,
+which a launch also runs to find the record. It warns when the record is missing, is of a format
 this release does not read, or was made for other bytes of the binary: every codex launch
 is refused at spawn until `python -m lionhub.providers.openai.codex_sandbox_probe` writes
 a new one. For a present record it names each kind of launch the record refuses (a run

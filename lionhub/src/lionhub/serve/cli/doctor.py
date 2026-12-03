@@ -358,7 +358,8 @@ def _check_codex_probe_record(environ: Mapping[str, str] | None = None) -> dict[
     While the child sandbox is on, a codex launch runs only on a binary whose record shows it
     enforces lionagi's permission profile, so a binary with no record of the format this
     release reads, or with an arm that did not pass, refuses launches at spawn. The record is
-    read as a launch reads it; nothing is probed here.
+    read as a launch reads it; nothing is probed here. Like a launch, the lookup runs
+    ``codex --version`` to name the record.
     """
     from lionagi._errors import ConfigurationError
     from lionhub.agent.child_sandbox import resolve_child_sandbox
@@ -370,11 +371,12 @@ def _check_codex_probe_record(environ: Mapping[str, str] | None = None) -> dict[
         return _result("ok", "codex is not installed, so no launch needs a probe record")
     try:
         enabled = resolve_child_sandbox(None).enabled
-    except ConfigurationError as exc:
+    except Exception as exc:  # noqa: BLE001 -- an unanswerable check is unknown, not ok
+        reason = str(exc) if isinstance(exc, ConfigurationError) else f"{type(exc).__name__}: {exc}"
         return _result(
             "unknown",
             f"the child sandbox settings cannot be read, so whether a codex launch reads a "
-            f"probe record is unknown: {exc}",
+            f"probe record is unknown: {reason}",
         )
     try:
         report = probe_record_report(codex.CODEX_CLI, environ)
