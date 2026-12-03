@@ -39,7 +39,10 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, NoReturn, TextIO
+from typing import TYPE_CHECKING, Any, BinaryIO, NoReturn, TextIO
+
+if TYPE_CHECKING:
+    from lionhub.agent.refusal_rules import Refusal, RefusalRules
 
 try:
     import fcntl as _fcntl
@@ -341,7 +344,12 @@ async def _dispatch(
         named = f" ({cwd})" if cwd else ""
         raise _DispatchError(f"the project directory is not a directory{named}")
 
-    entries, notes = _load_entries(project_dir)
+    entries, notes, rules = _load_entries(project_dir, with_rules=event == "PreToolUse")
+    if rules:
+        # The refusal rules of the settings answer before any entry runs (issue #5290).
+        refusal = await asyncio.to_thread(_check_rules, rules, envelope, project_dir)
+        if refusal is not None:
+            return _refuse(event, f"{_PREFIX}: {refusal.message}", notes)
     selected = _select(entries, event, envelope)
 
     windows: _Windows | None
@@ -454,16 +462,66 @@ def _select(entries: list[_Entry], event: str, envelope: dict[str, Any]) -> list
         raise _DispatchError(f"a matcher is not a valid pattern: {exc}") from exc
 
 
-def _load_entries(project_dir: str) -> tuple[list[_Entry], list[str]]:
-    """The registry's entries in merge order, global then project, and the notes for stderr.
+def _check_rules(
+    rules: RefusalRules, envelope: Mapping[str, Any], project_dir: str
+) -> Refusal | None:
+    """The refusal the settings' rules make for a ``PreToolUse`` envelope, or None.
+
+    ``tool_input.command`` is the command (an argv list is joined the way a shell would read
+    it) and runs in ``tool_input.workdir`` when given, else in the project directory. Every
+    other text in ``tool_input`` is scanned too, except an edit's ``old_string`` and a patch's
+    removed and context lines: text being removed is never refused.
+    """
+    tool_input = envelope.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return None
+    command = tool_input.get("command")
+    if isinstance(command, list) and command and all(isinstance(word, str) for word in command):
+        command = shlex.join(command)
+    elif not isinstance(command, str):
+        command = None
+    workdir = tool_input.get("workdir")
+    cwd = (
+        os.path.join(project_dir, workdir) if isinstance(workdir, str) and workdir else project_dir
+    )
+    return rules.check(
+        command=command, texts=list(_texts(tool_input)), cwd=cwd, env=dict(os.environ)
+    )
+
+
+def _texts(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            if key not in _UNSCANNED_INPUT_KEYS:
+                yield from _texts(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _texts(item)
+
+
+_UNSCANNED_INPUT_KEYS = frozenset({"command", "workdir", "old_string"})
+
+
+def _load_entries(
+    project_dir: str, *, with_rules: bool = False
+) -> tuple[list[_Entry], list[str], RefusalRules | None]:
+    """The registry's entries in merge order, global then project, the notes for stderr, and,
+    when *with_rules*, the refusal rules of the settings.
 
     The project layer contributes only under a trust record that names its resolved path and
-    the SHA-256 of its content. Otherwise it is left out whole and named once.
+    the SHA-256 of its content. Otherwise it is left out whole and named once, its ``guards``
+    included. A trusted layer's ``guards`` can add refusals and never loosen the user's own.
     """
     import yaml
 
     from lionagi._errors import ConfigurationError
-    from lionagi._settings import find_project_settings_file, load_global_settings_layer
+    from lionagi._settings import (
+        find_project_settings_file,
+        load_global_settings_layer,
+        user_settings_path,
+    )
     from lionhub.hooks.external import ExternalHookConfigError
 
     try:
@@ -476,6 +534,7 @@ def _load_entries(project_dir: str) -> tuple[list[_Entry], list[str]]:
         raise _DispatchError(f"the hook settings could not be read: {exc}") from exc
 
     notes: list[str] = []
+    project_guards: Any = None
     if candidate is not None:
         layer, note = _trusted_project_layer(candidate, global_layer.get("trusted_hook_settings"))
         if note:
@@ -487,7 +546,21 @@ def _load_entries(project_dir: str) -> tuple[list[_Entry], list[str]]:
                 raise _DispatchError(
                     f"the trusted project settings {candidate} could not be read: {exc}"
                 ) from exc
-    return entries, notes
+            project_guards = layer.get("guards")
+    rules: RefusalRules | None = None
+    if with_rules:
+        from lionhub.agent.refusal_rules import parse_refusal_rules
+
+        try:
+            rules = parse_refusal_rules(
+                global_layer.get("guards"),
+                project_guards,
+                global_file=str(user_settings_path(check=False)),
+                project_file=None if candidate is None else str(candidate),
+            )
+        except ConfigurationError as exc:
+            raise _DispatchError(f"the refusal rules could not be read: {exc}") from exc
+    return entries, notes, rules
 
 
 def _entries_in(layer: Mapping[str, Any]) -> list[_Entry]:

@@ -1,7 +1,7 @@
 # ADR-0048: Interoperable external hooks (Claude Code / Codex hook contract)
 
 - **Status**: Accepted, amended 2026-11-23 (Amendment 1), 2026-11-24 (Amendment 2) and 2026-12-03
-  (Amendment 3)
+  (Amendments 3 and 4)
 - **Kind**: Aspirational
 - **Implementation-status**: partial
 - **Area**: hooks
@@ -16,7 +16,8 @@
   checked at submit and at spawn for codex and API-model legs and refused for other
   providers until ADR-0134; ADR-0088 Amendment 2 makes D7's `li hooks trust`
   refuse inside a run the MCP server started with the `.lionagi` trust gate on; Amendment 3 adds
-  `li hooks run`, which dispatches the `hooks_external` entries for a Claude Code or Codex session
+  `li hooks run`, which dispatches the `hooks_external` entries for a Claude Code or Codex session;
+  Amendment 4 has `li hooks run` apply the refusal rules of ADR-0086 Amendment 2
 
 ## Amendment note (2026-08-16)
 
@@ -647,6 +648,36 @@ Refusal rules read from the settings (issue #5290) are added to this command sep
   stderr, for an allowed run and for a failing one.
 - The window flag is first, then not first, first again after a `compact` `SessionStart`, and first
   again after the entry failed. Two concurrent runs for one session claim once.
+
+## Amendment 4 (2026-12-03): the dispatcher applies the refusal rules of the settings
+
+**Status**: Accepted (2026-12-03).
+
+This is the addition P8 of Amendment 3 leaves out. On `PreToolUse`, `li hooks run` applies the
+refusal rules of ADR-0086 Amendment 2 before any entry runs.
+
+- The command is `tool_input.command`; an argv list is joined the way a shell would read it. It
+  runs in `tool_input.workdir` when the envelope gives one, else in the project directory. Every
+  other string in `tool_input` is read as text, except an edit's `old_string` and the removed and
+  context lines of a patch (ADR-0086 Amendment 2, R2): text being removed is never refused.
+- A refusal is answered as P6 answers an entry's deny, naming the rule, and no entry runs.
+- The rules come from the user settings and from the project layer when P3's trust record names
+  it. An untrusted project layer adds no rule, as it adds no entry. The project layer can add
+  refusals and cannot loosen the user's (ADR-0086 Amendment 2, R5).
+- Rules that cannot be read (a malformed `guards:` block, or a key the project layer may not set)
+  are the dispatcher's own failure under P5: a deny, or no decision under
+  `LIONAGI_HOOKS_DISPATCH_FAIL_OPEN=1`.
+- On other events the rules are not read, so a malformed `guards:` block never stops a `Stop` or
+  `UserPromptSubmit` entry.
+- `commit_author` asks git for the identity inside the dispatch, at most 10 seconds per call, and
+  that time counts against `--deadline`.
+
+Tests in `test_dispatch.py`: a refusal answers before an entry runs, for a Claude command, a Codex
+argv list and a file write; an edit or a Codex patch that removes a secret is not refused, and a
+patch that adds one is; the rules are not read on `UserPromptSubmit`; a trusted project layer adds
+a rule, an untrusted one adds none, and one that sets `commit_author` is the dispatcher's own
+failure, named with its file; rules that cannot be read deny, and
+answer no decision under the fail-open variable.
 
 ## Context
 
@@ -1323,6 +1354,9 @@ external-hook capability now exists and is tested.
   in this direction, the project trust record, the nesting mark, the import rejection, and
   the window record, including a home that cannot be written. The answers have not been
   checked against a live Codex session.
+- **Amendment 4, refusal rules.** `_check_rules` in `lionhub/src/lionhub/hooks/dispatch.py`
+  applies `lionhub/src/lionhub/agent/refusal_rules.py` on `PreToolUse` before the entries, with
+  the tests Amendment 4 lists.
 
 **Residual work and corrected boundaries:**
 

@@ -1,11 +1,13 @@
 # ADR-0086: Local tool controls and session authorization observation
 
-- **Status**: Accepted
+- **Status**: Accepted, amended 2026-08-16 and 2026-12-03 (Amendment 2)
 - **Kind**: Retrospective
 - **Area**: governance
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0068, v0-0069, v0-0070; revisited by ADR-0120
-  (authorization/observation separation) and ADR-0121 (authoritative action execution)
+  (authorization/observation separation) and ADR-0121 (authoritative action execution);
+  Amendment 2 adds refusal rules read from the settings, which `li hooks run` also applies
+  (ADR-0048 Amendment 4)
 
 ## Amendment (2026-08-16)
 
@@ -18,6 +20,135 @@ The observer is also weaker than D5's wording suggests: the same gate is applied
 subscribers, so it can suppress StateDB/audit delivery as well as authorize an operation.
 ADR-0120 separates authorization from observation. Historical text below remains useful as the
 compatibility record but does not authorize reusing that coupling.
+
+## Amendment 2 (2026-12-03): refusal rules read from the settings
+
+**Status**: Accepted (2026-12-03).
+
+Issue #5290 asks for simple refusals kept in the settings rather than in hook scripts. The
+`guards:` block of `.lionagi/settings.yaml` already holds `email_in_headers`. This amendment adds
+four keys beside it. The kinds of rule are defined in lionagi, and every value (the commands, the
+times, the identity hash, the addresses) stays in the user's own settings. The code is
+`lionhub/src/lionhub/agent/refusal_rules.py`.
+
+### R1. Keys
+
+- `command_windows`: a list of windows, each with `name`, `commands`, `days` (`mon` to `sun`),
+  `start`, `end`, `timezone` and an optional `note`. A command is refused when one of its segments
+  (R3) begins with a listed command, on a listed day, from `start` up to but not including `end`,
+  in that time zone. `start` must be before `end`, so a window never crosses midnight; two windows
+  express one that would. Times are quoted `"HH:MM"` strings. YAML reads an unquoted `17:00` as
+  the number 1020, and the settings are refused with that number named.
+- `commit_author`: `email_sha256` and an optional `note`. A command that writes a commit
+  (`git commit`, `merge`, `cherry-pick`, `revert`, `rebase`, `am`, `commit-tree` and `pull`) is
+  refused unless the author email and the committer email both hash to `email_sha256`, the SHA-256
+  of the lowercased address. Each email is what `git var GIT_AUTHOR_IDENT` and
+  `git var GIT_COMMITTER_IDENT` answer where the commit runs: git's own `-C`, `--git-dir` and
+  `--work-tree` options are passed to `git var`, a literal `cd` or `pushd` earlier in the command
+  moves the directory it runs in, and so does `env -C` or `sudo -D` on the commit itself. A move
+  to a directory that is not written out (a variable, a glob, `cd -`, a bare `cd`, `popd`)
+  refuses, as do a directory that does not exist and a `git var` that fails or times out (10
+  seconds a call). A command that sets an identity itself refuses wherever in the command it does
+  so: an assignment or `export` of `GIT_AUTHOR_*`, `GIT_COMMITTER_*`, `GIT_CONFIG*` or `EMAIL`, a
+  `git -c` of an email or name key of `user`, `author` or `committer`, `--author` on a
+  commit-writing command, and `git config` of one of those keys. A command that moves the
+  repository by an assignment or `export` of `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR`
+  (leading the commit, earlier in the command, or through `env`) refuses the same way, without
+  asking git. Not covered: commits that `git stash`, `git notes` and `git tag -a` write; any commit
+  made by a program the command starts rather than by the command itself; an assignment of `HOME`
+  or `XDG_CONFIG_HOME` before the command, which changes the global configuration git reads; and
+  `sudo` running the command as another user, whose configuration git then reads.
+- `secrets`: an optional `note`. Text holding a secret-shaped value is refused. Each pattern
+  needs a boundary on its left and a minimum length: `sk-ant-` and `sk-` keys (20 characters or
+  more after the prefix), GitHub keys (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` and `github_pat_`,
+  30 or more), Slack keys (`xoxa-`, `xoxb-`, `xoxp-`, `xoxr-` and `xoxs-`, 10 or more), AWS
+  access key ids (`AKIA` or `ASIA` and 16 more), Google API keys (`AIza` and 35 more), and a PEM
+  private key header. A public key or certificate header, `AKIA` alone, and words such as
+  `task-force` or `risk-adjusted` do not match.
+- `addresses`: `allow` and an optional `note`. Text holding an email address is refused unless
+  `allow` names that address exactly, or its domain as `@domain` (that domain only, not its
+  subdomains). An scp-style remote (`git@host:path`) and the user part of a URL are not addresses.
+
+A rule is on when its key is written. `destructive` is not a key: the destructive-command guard is
+always on for a secure agent, and settings that name it are refused. Any other unknown key is
+refused too, and the error names the key and the settings file it was read from.
+
+### R2. What is read
+
+A bash command is read as a command (R3) and also as text. The content of an editor write and the
+`new_string` of an editor edit are read as text. Text an edit removes is never refused, so a
+leaked value can be taken out. A patch in the `*** Begin Patch` form, in any text or command, is
+read for what it adds: its added lines, and the file names after `*** Add File:` and
+`*** Move to:`. Its removed lines are left out for the same reason as an edit's removed text, and
+so are its context lines: they hold text the file already has and the patch leaves unchanged, and
+a patch that takes a leaked value out carries the lines around it as context, so reading them
+would refuse the removal itself. Other patch forms, such as a unified diff given to `git apply`,
+are read whole. `secrets` and `addresses` read text; `command_windows` and `commit_author` read
+commands.
+
+### R3. Reading a command
+
+A command is split the way a shell would split it, erring toward a refusal. `;`, `&`, `|`,
+parentheses, redirections, newlines, `$(` and backticks separate segments, so a grouped or
+substituted command is read as one of its own. A substitution inside double quotes, or in a
+here-document whose delimiter is not quoted, is read as a segment too. A comment, a quoted string
+over several lines and the body of a here-document are not commands and are not read as segments
+(they are still read as text, R2), unless the here-document is given to a shell as its script.
+`{`, `}`, `!` and leading assignments are taken off. The wrappers `command`, `builtin`, `exec`,
+`nohup`, `time`, `sudo`, `env` and `xargs` are taken off with their options. `sh`, `bash`, `zsh`,
+`dash` and `ksh` with `-c`, and `eval`, are read one level deep, and so is the body of a
+here-document given to one of those shells with no script file (bare, with `-s`, or with
+`/dev/stdin`, `/dev/fd/0` or `/proc/self/fd/0` as the script), since that body is the script
+the shell runs. A program is compared by its file name, so `/usr/bin/git` is
+`git`, and git's global options never hide its subcommand. A command that cannot be split (an
+unclosed quote, substitution or here-document, or a trailing backslash) refuses while a window is
+open only when each word of one of that window's listed commands stands as a word in its text, and
+under `commit_author` only when it mentions git.
+
+### R4. A guard against a mistake, not a boundary
+
+Like D1's policy, these rules are local preprocessing. They stop an agent or a person from doing
+a listed thing by mistake. An alias, a shell function, a script file, an interpreter's own call
+(`python -c`), a command name held in a variable, or an API call that does the same thing is out
+of their reach, and nothing here claims otherwise.
+
+### R5. Where the rules apply
+
+- A secure agent (`_wire_secure_guards`) registers the rules in its `security_pre` bucket on
+  `bash` and `editor` when any rule is on. It reads the user's own settings only: an agent's
+  working directory is not a trust decision, so a project layer adds no rule there. A refusal is
+  a `PermissionError`, which the gate reports as a denial.
+- `li hooks run` applies them on `PreToolUse` (ADR-0048 Amendment 4). There, a project layer that
+  P3 of that amendment trusts may add `command_windows` and switch `secrets` or `addresses` on,
+  with its own note. `commit_author` and the `allow` list are read from the user's settings only,
+  and a project layer that sets them is refused. A project can tighten the rules and never loosen
+  them.
+
+### R6. Nothing logged
+
+A refusal names the rule, what matched and the rule's note. A matched secret or address is masked
+to its first four characters and its length. Nothing from a tool input is logged or recorded.
+
+### R7. Settings that cannot be read
+
+A malformed key raises `ConfigurationError` naming the key and the settings file it was read from,
+and no rule applies. A secure agent is then not built. In `li hooks run` it is the dispatcher's own failure (ADR-0048 Amendment 3, P5).
+
+### R8. Tests
+
+`lionhub/tests/lionhub_tests/agent/test_refusal_rules.py` covers each key. It checks commands
+refused however they are written, and commands that only mention a listed one. It checks the
+window's start, end and days, the midnight refusal, and the unquoted time. It covers identity
+resolution through `cd`, `-C`, `--git-dir` and `--work-tree` against a stand-in for git, every
+commit-writing command, every way of setting an identity, and an identity that cannot be
+resolved. It covers each secret pattern and the must-not-match texts, the allow list and the
+remotes that are not addresses, a project layer that tries to loosen, and the absence of any log
+record. It covers substitutions in double quotes and here-documents, comments, here-document
+bodies (commands when a shell runs them, text always) and quoted strings over several lines, an unsplit command with and without a listed
+command's name, a repository moved by `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR`, a commit
+moved by `env -C` or `sudo -D`, a patch's removed, context and added lines, and an error that
+names its settings file. A secure agent's editor write of a secret is refused, and a stray key
+stops a secure agent with the file named.
 
 ## Context
 

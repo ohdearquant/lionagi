@@ -1084,6 +1084,44 @@ guards:
 Project settings cannot add allowed addresses or change this note.
 The global settings file is not protected from the agent's own commands.
 
+### `agent/refusal_rules.py`
+
+`parse_refusal_rules()` reads four more keys of the same `guards:` block, and `refusal_guard()`
+applies them to a secure agent's `bash` and `editor` calls (ADR-0086 Amendment 2). `li hooks run`
+applies the same rules on `PreToolUse` (ADR-0048 Amendment 4). A rule is on when its key is
+written:
+
+```yaml
+guards:
+  command_windows:
+    - name: office
+      commands: ["git push", "gh pr merge"]
+      days: [mon, tue, wed, thu, fri]
+      start: "09:00"   # quoted: YAML reads 09:00 unquoted as a number
+      end: "17:00"     # start must be before end; write two windows to cross midnight
+      timezone: America/New_York
+      note: Push after five.
+  commit_author:
+    email_sha256: <SHA-256 of the lowercased address>
+    note: Commit with the work identity.
+  secrets:
+    note: Read keys from the keychain.
+  addresses:
+    allow: [contact@project.example, "@project.example"]
+```
+
+The rules guard against a mistake and are not a boundary: an alias, a script file, an
+interpreter call or an API call that does the same thing is out of their reach. A command is split
+the way a shell would split it, wrappers such as `env`, `sudo` and `bash -c` included; comments
+and here-document bodies are not read as commands, and a command that cannot be split refuses
+while a window is open only when it names a listed command. A `*** Begin Patch` patch is read for
+the lines it adds. `commit_author` asks `git var` for
+the author and committer where the commit would run. A secure agent reads these keys from the
+global settings only; `li hooks run` also reads them from a trusted project layer, which can add
+refusals and cannot loosen them. A refusal masks a matched secret or address to its first four
+characters and its length, and nothing from a tool input is logged. `destructive` is not a key:
+that guard is always on.
+
 ### `agent/nudge.py`
 
 `NudgeEngine.evaluate()`/`_merge()` — firing bookkeeping (once/cooldown state) is committed

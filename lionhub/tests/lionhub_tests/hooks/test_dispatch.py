@@ -708,6 +708,112 @@ def test_a_trusted_project_layer_runs_until_it_changes(env: Env) -> None:
     assert "left out" in result.stderr
 
 
+# --- Refusal rules of the settings ---------------------------------------------------------
+
+# Built at run time so the file holds no secret-shaped value.
+SECRET = "sk-" + "ant-" + "a1B2" * 8
+
+
+def test_the_refusal_rules_answer_before_any_entry_runs(env: Env) -> None:
+    marker = env.path("ran")
+    entry = env.script(touch(marker) + permission("allow", "entry"))
+    env.settings(
+        {"PreToolUse": [group(hook(entry))]}, guards={"secrets": {"note": "Use the keychain."}}
+    )
+
+    refused = env.run(
+        "PreToolUse", {"tool_name": "Bash", "tool_input": {"command": f"echo {SECRET}"}}
+    )
+    specific = answer(refused)["hookSpecificOutput"]
+    assert (refused.exit_code, specific["permissionDecision"]) == (0, "deny")
+    assert "guards.secrets" in specific["permissionDecisionReason"]
+    assert specific["permissionDecisionReason"].endswith("Use the keychain.")
+    assert SECRET not in refused.stdout + refused.stderr
+    assert not marker.exists()
+
+    codex = env.run(
+        "PreToolUse",
+        {"tool_name": "Bash", "tool_input": {"command": ["bash", "-lc", f"echo {SECRET}"]}},
+        harness="codex",
+    )
+    assert answer(codex)["hookSpecificOutput"]["permissionDecision"] == "deny"
+    write = env.run("PreToolUse", {"tool_name": "Write", "tool_input": {"content": SECRET}})
+    assert answer(write)["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert not marker.exists()
+
+    # Text an edit removes is not refused; the entry then answers as usual.
+    removal = {"file_path": "a.py", "old_string": SECRET, "new_string": "KEY = env()"}
+    allowed = env.run("PreToolUse", {"tool_name": "Edit", "tool_input": removal})
+    assert answer(allowed)["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert marker.exists()
+
+    # A patch is read for the lines it adds, so a patch can take the value out.
+    head = "*** Begin Patch\n*** Update File: a.py\n@@\n"
+    taken_out = f"{head}-KEY = '{SECRET}'\n+KEY = env()\n*** End Patch"
+    put_in = f"{head}-KEY = env()\n+KEY = '{SECRET}'\n*** End Patch"
+    for patch, decision in ((taken_out, "allow"), (put_in, "deny")):
+        call = {"tool_name": "apply_patch", "tool_input": {"input": patch}}
+        result = env.run("PreToolUse", call, harness="codex")
+        assert answer(result)["hookSpecificOutput"]["permissionDecision"] == decision
+
+
+def test_the_rules_are_read_on_tool_calls_only(env: Env) -> None:
+    marker = env.path("ran")
+    entry = env.script(touch(marker))
+    env.settings(
+        {"UserPromptSubmit": [group(hook(entry))]}, guards={"secrets": None, "bogus": True}
+    )
+
+    result = env.run("UserPromptSubmit", {"prompt": SECRET})
+
+    assert (result.exit_code, result.stdout) == (0, "")
+    assert marker.exists()
+
+
+def test_a_trusted_project_layer_adds_rules_and_an_untrusted_one_adds_none(env: Env) -> None:
+    path = env.project / ".lionagi" / "settings.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump({"guards": {"secrets": None}}))
+    call = {"tool_name": "Bash", "tool_input": {"command": f"echo {SECRET}"}}
+    env.settings({})
+
+    untrusted = env.run("PreToolUse", call)
+    assert (untrusted.exit_code, untrusted.stdout) == (0, "")
+    assert "left out" in untrusted.stderr
+
+    env.settings({}, trusted_hook_settings=[project_settings_record(path)])
+    trusted = env.run("PreToolUse", call)
+    assert answer(trusted)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    path.write_text(yaml.safe_dump({"guards": {"commit_author": {"email_sha256": "0" * 64}}}))
+    env.settings({}, trusted_hook_settings=[project_settings_record(path)])
+    loosening = env.run("PreToolUse", call)
+    assert answer(loosening)["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "user's own settings only" in loosening.stderr
+    assert str(path) in loosening.stderr
+
+
+def test_rules_that_cannot_be_read_are_the_dispatchers_own_failure(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = env.path("ran")
+    entry = env.script(touch(marker))
+    env.settings({"PreToolUse": [group(hook(entry))]}, guards={"destructive": False})
+
+    denied = env.run("PreToolUse", TOOL)
+    specific = answer(denied)["hookSpecificOutput"]
+    assert specific["permissionDecision"] == "deny"
+    assert "refusal rules could not be read" in denied.stderr
+    assert "always on" in denied.stderr
+    assert not marker.exists()
+
+    monkeypatch.setenv(FAIL_OPEN_ENV, "1")
+    open_ = env.run("PreToolUse", TOOL)
+    assert (open_.exit_code, open_.stdout) == (0, "")
+    assert "refusal rules could not be read" in open_.stderr
+    assert not marker.exists()
+
+
 def test_trust_project_records_the_file_and_replaces_an_older_record(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:

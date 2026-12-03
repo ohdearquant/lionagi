@@ -122,6 +122,7 @@ _PRELOAD_MODULES = (
     "lionhub.agent.hooks",
     "lionhub.agent.nudge",
     "lionhub.agent.permissions",
+    "lionhub.agent.refusal_rules",
     "lionhub.agent.settings",
     "lionhub.agent.subscription_accounts",
     "lionhub.hooks.external",

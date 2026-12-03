@@ -50,18 +50,30 @@ def _wire_secure_guards(obj: HooksMixin, cwd: str | None) -> None:
     Uses the security_pre bucket (not user pre) so these guards participate
     in the security -> user -> security recheck (ADR-0086 delta row 1).
     """
+    from lionagi._settings import user_settings_path
     from lionhub.agent.hooks import (
         _email_header_guard_from_settings,
         guard_destructive,
         guard_paths,
     )
+    from lionhub.agent.refusal_rules import parse_refusal_rules, refusal_guard
     from lionhub.agent.settings import load_settings
 
     obj.security_pre("bash", guard_destructive)
-    email_guard = _email_header_guard_from_settings(load_settings(include_project=False))
+    settings = load_settings(include_project=False)
+    email_guard = _email_header_guard_from_settings(settings)
     obj.security_pre("bash", email_guard)
     obj.security_pre("editor", email_guard)
     workspace_root = str(Path(cwd) if cwd else Path.cwd())
+    # The refusal rules read the user's own settings only: an agent's working directory is
+    # not a trust decision, so a project layer adds none here.
+    rules = parse_refusal_rules(
+        settings.get("guards"), global_file=str(user_settings_path(check=False))
+    )
+    if rules:
+        rules_guard = refusal_guard(rules, workspace_root)
+        obj.security_pre("bash", rules_guard)
+        obj.security_pre("editor", rules_guard)
     path_guard = guard_paths(allowed_paths=[workspace_root])
     obj.security_pre("reader", path_guard)
     obj.security_pre("editor", path_guard)
