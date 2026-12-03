@@ -866,7 +866,7 @@ Limits added by this amendment:
 
 ## Amendment: the network-on socket rule under the proxy
 
-Status: Proposed
+Status: Accepted
 
 Why it matters: codex's network proxy refuses every unix-socket connect its table does not list,
 and the table of a network-on launch lists none, so a network-on run's control connect is refused
