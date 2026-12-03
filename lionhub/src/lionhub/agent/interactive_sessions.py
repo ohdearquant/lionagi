@@ -31,6 +31,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -262,16 +263,21 @@ def _is_pid(value: object) -> bool:
 
 def _process_alive(pid: object, started: object) -> bool | None:
     """True when *pid* is still the process that started at *started*; False when it is gone
-    or names another process; None when the process table could not be read."""
+    or names another process; None when that cannot be told: the process table could not be
+    read, or a pid that exists has no start time recorded to compare with."""
     from lionagi.ln._proc import process_create_time, start_time_matches
 
-    if not _is_pid(pid) or not isinstance(started, (int, float)) or isinstance(started, bool):
+    if not _is_pid(pid):
         return False
     state, observed = process_create_time(pid)  # type: ignore[arg-type]
     if state == "unknown":
         return None
     if state == "gone" or observed is None:
         return False
+    if not isinstance(started, (int, float)) or isinstance(started, bool):
+        # The start time could not be read when the row was written: the pid exists, and
+        # whether it is still that process cannot be checked (D4).
+        return None
     return start_time_matches(observed, float(started))
 
 
@@ -458,9 +464,31 @@ def _holder_identity() -> tuple[int, float | None]:
     return os.getpid(), started if state == "found" else None
 
 
+def _rollout_start(meta: Mapping[str, Any], info: os.stat_result) -> float | None:
+    """When a rollout's conversation started: its ``session_meta`` timestamp, else the file's
+    creation time where the platform records one; None when neither is known."""
+    stamp = meta.get("timestamp")
+    if isinstance(stamp, str) and stamp:
+        try:
+            parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=UTC)
+            return parsed.timestamp()
+    born = getattr(info, "st_birthtime", None)
+    return float(born) if isinstance(born, (int, float)) and born > 0 else None
+
+
 def _codex_thread(home: str, cwd: str, since: float, taken: set[str]) -> str | None:
     """The thread a Codex child started in *cwd* after *since*, read from the rollout it
-    wrote under *home*; None while there is none, or more than one candidate."""
+    wrote under *home*; None while there is none, or more than one candidate.
+
+    A rollout is a candidate by its own start (D2), never by when it was last written: an older
+    conversation still being written in the same directory is not the one this launch began.
+    A rollout whose start cannot be read is never a candidate.
+    """
     from lionhub.state.codex_mirror import session_meta
 
     sessions = Path(home) / "sessions"
@@ -472,7 +500,9 @@ def _codex_thread(home: str, cwd: str, since: float, taken: set[str]) -> str | N
         return None
     for path in paths:
         try:
-            if path.stat().st_mtime < since - 1:
+            info = path.stat()
+            # A file not written since the launch cannot hold a conversation it began.
+            if info.st_mtime < since - 1:
                 continue
             with path.open(encoding="utf-8") as handle:
                 first = handle.readline(1 << 20)
@@ -480,6 +510,9 @@ def _codex_thread(home: str, cwd: str, since: float, taken: set[str]) -> str | N
         except (OSError, ValueError):
             continue
         if not meta or not meta.get("cwd"):
+            continue
+        started = _rollout_start(meta, info)
+        if started is None or started < since - 1:
             continue
         if os.path.realpath(meta["cwd"]) != real_cwd:
             continue
@@ -517,12 +550,16 @@ async def _run_launch(
     try:
         child = popen(argv, cwd=cwd, env=launch.env)
     except OSError as exc:
-        async with store() as db:
-            await db.execute(
-                f"UPDATE {_TABLE} SET ended_at = :now, end_reason = 'failed_to_start', "  # noqa: S608
-                "updated_at = :now WHERE id = :id AND launch = :launch AND ended_at IS NULL",
-                {"now": time.time(), "id": row_id, "launch": launch_no},
-            )
+        try:
+            async with store() as db:
+                await db.execute(
+                    f"UPDATE {_TABLE} SET ended_at = :now, end_reason = 'failed_to_start', "  # noqa: S608
+                    "updated_at = :now WHERE id = :id AND launch = :launch AND ended_at IS NULL",
+                    {"now": time.time(), "id": row_id, "launch": launch_no},
+                )
+        finally:
+            # Nothing runs under the slot, so it is given back whether or not the row closes.
+            lease.release()
         raise InteractiveSessionError(
             "unavailable", f"{argv[0]} could not be started ({type(exc).__name__})."
         ) from None
@@ -573,7 +610,11 @@ async def _run_launch(
             )
         return code
     finally:
-        lease.release()
+        # The slot is held while the child lives (D3). After a failed write or a cancellation
+        # with the child still running it is left to ADR-0133's cleanup, which the child
+        # recorded on the lease keeps from freeing it while that child runs.
+        if child.poll() is not None:
+            lease.release()
         for signum, handler in previous.items():
             signal.signal(signum, handler)
 
@@ -583,13 +624,19 @@ async def _record_codex_thread(
 ) -> str | None:
     async with store() as db:
         thread = _codex_thread(home, cwd, since, await _codex_threads_taken(db))
-        if thread is not None:
-            await db.execute(
-                f"UPDATE {_TABLE} SET provider_session_id = :thread, updated_at = :now "  # noqa: S608
-                "WHERE id = :id AND provider_session_id IS NULL",
-                {"thread": thread, "now": time.time(), "id": row_id},
-            )
-    return thread
+        if thread is None:
+            return None
+        # One statement writes the id only while no other row holds it, so two sessions that
+        # found the same rollout leave it on one of them.
+        changed = await _write(
+            db,
+            f"UPDATE {_TABLE} SET provider_session_id = :thread, updated_at = :now "  # noqa: S608
+            "WHERE id = :id AND provider_session_id IS NULL AND NOT EXISTS ("
+            f"SELECT 1 FROM {_TABLE} AS other WHERE other.provider = 'codex' "
+            "AND other.provider_session_id = :thread)",
+            {"thread": thread, "now": time.time(), "id": row_id},
+        )
+    return thread if changed == 1 else None
 
 
 def _store_factory(store: Callable[[], Any] | None) -> Callable[[], Any]:

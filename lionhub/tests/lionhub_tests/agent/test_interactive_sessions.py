@@ -31,7 +31,7 @@ TOKEN = "tok-not-a-real-token-0123456789"
 OTHER_TOKEN = "tok-not-a-real-token-9876543210"
 
 _FAKE = """#!{python}
-import json, os, sys, time
+import datetime, json, os, sys, time
 record = {{"argv": sys.argv[1:], "env": dict(os.environ), "cwd": os.getcwd()}}
 with open(os.environ["FAKE_RECORD"], "a") as handle:
     handle.write(json.dumps(record) + "\\n")
@@ -39,7 +39,9 @@ thread = os.environ.get("FAKE_THREAD")
 if thread and sys.argv[1:2] != ["resume"]:
     day = os.path.join(os.environ["CODEX_HOME"], "sessions", "2026", "12", "03")
     os.makedirs(day, exist_ok=True)
-    meta = {{"type": "session_meta", "payload": {{"id": thread, "cwd": os.getcwd()}}}}
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    payload = {{"id": thread, "cwd": os.getcwd(), "timestamp": now}}
+    meta = {{"type": "session_meta", "payload": payload}}
     with open(os.path.join(day, "rollout-2026-12-03T00-00-00-" + thread + ".jsonl"), "w") as f:
         f.write(json.dumps(meta) + "\\n")
 time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
@@ -689,6 +691,174 @@ def test_a_thread_another_session_recorded_is_not_taken_again(env, monkeypatch):
     rows = {row["name"]: row for row in _run(_rows(env))}
     assert rows["work"]["provider_session_id"] == "0199-thread-c"
     assert rows["other"]["provider_session_id"] is None
+
+
+def _rollout(home: Path, thread: str, cwd: Path, *, started: float) -> Path:
+    """A rollout for *thread* in *cwd* whose conversation started at *started*, written now."""
+    from datetime import UTC, datetime
+
+    day = home / "sessions" / "2026" / "12" / "03"
+    day.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.fromtimestamp(started, UTC).isoformat().replace("+00:00", "Z")
+    meta = {"type": "session_meta", "payload": {"id": thread, "cwd": str(cwd), "timestamp": stamp}}
+    path = day / f"rollout-2026-12-03T00-00-00-{thread}.jsonl"
+    path.write_text(json.dumps(meta) + "\n")
+    return path
+
+
+def test_an_older_rollout_written_during_the_launch_is_never_claimed(env):
+    home, since = env.codex["one"], time.time()
+    # Begun an hour ago and written to just now, as a conversation still running would be.
+    _rollout(home, "0199-older", env.work, started=since - 3600)
+    assert sessions._codex_thread(str(home), str(env.work), since, set()) is None
+    _rollout(home, "0199-this-launch", env.work, started=since + 0.5)
+    assert sessions._codex_thread(str(home), str(env.work), since, set()) == "0199-this-launch"
+
+
+def test_two_sessions_that_find_the_same_rollout_leave_it_on_one_row(env, monkeypatch):
+    since = time.time() - 1
+    _run(sessions_ensure_table(env))
+    first = _run(_insert(env, name="a", terminal="/dev/ttys001", provider="codex"))
+    second = _run(_insert(env, name="b", terminal="/dev/ttys002", provider="codex"))
+    _rollout(env.codex["one"], "0199-shared", env.work, started=time.time())
+
+    # Both launchers read what is taken before either writes.
+    async def nothing_taken(db):
+        return set()
+
+    monkeypatch.setattr(sessions, "_codex_threads_taken", nothing_taken)
+    home, cwd = str(env.codex["one"]), str(env.work)
+    claimed = [
+        _run(sessions._record_codex_thread(env.store, row, home, cwd, since))
+        for row in (first, second)
+    ]
+
+    assert claimed == ["0199-shared", None]
+    rows = {row["name"]: row["provider_session_id"] for row in _run(_rows(env))}
+    assert rows == {"a": "0199-shared", "b": None}
+
+
+# ---- a start time that could not be read -------------------------------------------------
+
+
+def _sleeper() -> subprocess.Popen:
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+
+
+async def _judged(env, name="work") -> dict:
+    async with env.store() as db:
+        return await sessions.get_session(db, name)
+
+
+@pytest.mark.parametrize("launcher", ["live", "gone"])
+def test_a_launcher_with_no_recorded_start_time_cannot_be_judged_dead(env, launcher):
+    """The launcher's start time was not readable when its row was written. Its pid exists:
+    this process while it runs, or a later process holding the pid once it is gone. Which of
+    the two cannot be told, so the row stays open."""
+    other = _sleeper() if launcher == "gone" else None
+    try:
+        holder = os.getpid() if other is None else other.pid
+        _run(sessions_ensure_table(env))
+        _run(_insert(env, holder_pid=holder, holder_started=None))
+
+        assert _run(_judged(env))["state"] == "starting"
+        assert _run(_rows(env))[0]["ended_at"] is None
+    finally:
+        if other is not None:
+            other.kill()
+            other.wait()
+
+
+def test_a_launcher_with_no_start_time_and_no_process_is_dead(env):
+    pid, _ = _dead_process()
+    _run(sessions_ensure_table(env))
+    _run(_insert(env, holder_pid=pid, holder_started=None))
+
+    row = _run(_judged(env))
+
+    assert (row["state"], row["end_reason"]) == ("ended", "found_dead")
+
+
+def test_a_child_with_no_recorded_start_time_reads_live_and_ends_unchecked(env, monkeypatch):
+    holder, holder_started = _live_holder()
+    child = _sleeper()
+    signalled: list[tuple[int, int]] = []
+    monkeypatch.setattr(sessions, "_signal", lambda pid, signum: signalled.append((pid, signum)))
+    try:
+        _run(sessions_ensure_table(env))
+        _run(
+            _insert(
+                env,
+                holder_pid=holder,
+                holder_started=holder_started,
+                pid=child.pid,
+                pid_started=None,
+            )
+        )
+
+        assert _run(_judged(env))["state"] == "live"
+        result = _run(sessions.end_session("work", store=env.store, grace=0.2))
+
+        assert (result["ended"], result["outcome"]) == (True, "closed_unchecked")
+        assert signalled == []
+        assert child.poll() is None
+    finally:
+        child.kill()
+        child.wait()
+
+
+# ---- the slot around the launch ----------------------------------------------------------
+
+
+def test_a_program_that_cannot_be_started_gives_its_slot_back(env):
+    env.profile("worker", model="claude_code/sonnet", account="alpha")
+    _cap(env, "alpha", 1)
+
+    def cannot_start(*args, **kwargs):
+        raise OSError("no such program")
+
+    with pytest.raises(InteractiveSessionError) as caught:
+        _run(_start(env, popen=cannot_start))
+    assert caught.value.kind == "unavailable"
+
+    # The first caller, this process, is still alive; its slot is free all the same.
+    assert _run(_start(env, "second", terminal="/dev/ttys002")) == 0
+    reasons = {row["name"]: row["end_reason"] for row in _run(_rows(env))}
+    assert reasons == {"work": "failed_to_start", "second": "exited"}
+
+
+def test_a_store_failure_after_the_spawn_keeps_the_slot_while_the_program_runs(env, monkeypatch):
+    (env.logins / accounts.ACCOUNTS_FILE).write_text(
+        f'[codex.alpha]\nhome = "{env.codex["one"]}"\nmax_concurrent = 1\n'
+    )
+    env.profile("worker", model="codex/gpt-5.5", account="alpha")
+    monkeypatch.setenv("FAKE_SLEEP", "30")
+    opened = {"n": 0}
+
+    def failing_store():
+        # Clearing, the insert and the pid write succeed; the first look for the Codex
+        # thread, with the child running, finds the store gone.
+        opened["n"] += 1
+        if opened["n"] == 4:
+            raise RuntimeError("the store went away")
+        return StateDB(env.db_path)
+
+    with pytest.raises(RuntimeError, match="the store went away"):
+        _run(
+            sessions.start_session(
+                "work", profile="worker", terminal="/dev/ttys001", cwd=env.work, store=failing_store
+            )
+        )
+    (row,) = _run(_rows(env))
+    child = row["pid"]
+    try:
+        os.kill(child, 0)  # still running
+        monkeypatch.setenv("FAKE_SLEEP", "0")
+        with pytest.raises(InteractiveSessionError) as caught:
+            _run(_start(env, "second", terminal="/dev/ttys002"))
+        assert caught.value.kind == "conflict"
+    finally:
+        os.kill(child, signal.SIGKILL)
 
 
 # ---- argv shapes -------------------------------------------------------------------------
