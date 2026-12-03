@@ -11,7 +11,7 @@ import os
 import time
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
 from lionagi.ln import short_id
@@ -19,7 +19,7 @@ from lionagi.ln.concurrency.errors import shield_quietly
 from lionhub.orchestration.schedule.execution_root import _is_usable_execution_root
 from lionhub.orchestration.scheduler import settings as config
 from lionhub.orchestration.scheduler.subprocess import build_argv, resolve_li_executable
-from lionhub.serve.daemon import leg_host
+from lionhub.serve.daemon import leg_files, leg_host
 from lionhub.serve.daemon.routes import studio_route
 from lionhub.serve.daemon.services import engine_lookup
 from lionhub.serve.daemon.services.engine_lookup import is_registered_engine_kind
@@ -80,10 +80,13 @@ def _validate_request(data: dict[str, Any]) -> None:
     """Raise ValueError if *data* fails security or structural checks."""
     if leg_host.enabled():
         leg_host.validate_launch(data)
-    elif data.get("action_repo") or data.get("action_head") or data.get("action_account"):
+    elif any(
+        data.get(field)
+        for field in ("action_repo", "action_head", "action_account", "action_inputs")
+    ):
         raise ValueError(
-            "action_repo, action_head and action_account are served only by a Studio daemon in "
-            "leg-host mode"
+            "action_repo, action_head, action_account and action_inputs are served only by a "
+            "Studio daemon in leg-host mode"
         )
     kind = data.get("action_kind") or ""
     if kind not in _LAUNCH_VALID_KINDS:
@@ -190,28 +193,39 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
         )
 
     leg = leg_host.validate_launch(data) if leg_host.enabled() else None
-    if leg is not None:
-        # The leg reaches no MCP server: none is configured on a leg host, and this
-        # turns off the search for one from the worktree upward.
-        metadata = {"repo": leg.repo.name, "head": leg.head}
-        flags = ["--no-mcp-config"]
-        if leg.account is not None:
-            flags += ["--account", leg.account]
-        separator = argv.index("--")
-        argv[separator:separator] = flags
-        # A worktree a crash or restart left behind goes before another is made.
-        await leg_host.sweep_worktrees(leg.repo, live=_live_invocation_ids())
-    inv_id = await launch_detached_argv(
-        argv,
-        skill=f"launch:{data['action_kind']}",
-        plugin="studio_launch",
-        prompt=data.get("action_prompt") or data.get("action_playbook"),
-        tmp_path=tmp_path,
-        action_kind=data["action_kind"],
-        node_metadata=metadata or None,
-        cwd=cwd,
-        leg=leg,
-    )
+    digests = [item.sha256 for item in leg.inputs] if leg is not None else []
+    # Pinned before anything awaits, so no sweep can remove an input between the check that
+    # it is stored and its placement; the launched task releases the pins when it ends.
+    leg_files.pin_blobs(digests)
+    try:
+        if leg is not None:
+            # The leg reaches no MCP server: none is configured on a leg host, and this
+            # turns off the search for one from the worktree upward.
+            metadata = {"repo": leg.repo.name, "head": leg.head}
+            if leg.inputs:
+                metadata["inputs"] = _input_refs(leg)
+            flags = ["--no-mcp-config"]
+            if leg.account is not None:
+                flags += ["--account", leg.account]
+            separator = argv.index("--")
+            argv[separator:separator] = flags
+            # A worktree a crash or restart left behind goes before another is made.
+            await leg_host.sweep_worktrees(leg.repo, live=_live_invocation_ids())
+            leg_files.sweep_blobs()
+        inv_id = await launch_detached_argv(
+            argv,
+            skill=f"launch:{data['action_kind']}",
+            plugin="studio_launch",
+            prompt=data.get("action_prompt") or data.get("action_playbook"),
+            tmp_path=tmp_path,
+            action_kind=data["action_kind"],
+            node_metadata=metadata or None,
+            cwd=cwd,
+            leg=leg,
+        )
+    except BaseException:
+        leg_files.unpin_blobs(digests)
+        raise
 
     response = {"invocation_id": inv_id, "action_kind": data["action_kind"]}
     if leg is not None:
@@ -220,7 +234,13 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
             # Echoed so a caller can tell a host that ran the account from one that dropped
             # the field and ran the role's own.
             response["action_account"] = leg.account
+        if leg.inputs:
+            response["action_inputs"] = _input_refs(leg)
     return response
+
+
+def _input_refs(leg: leg_host.LegLaunch) -> list[dict[str, str]]:
+    return [{"path": item.path, "sha256": item.sha256} for item in leg.inputs]
 
 
 def _with_action_kind(
@@ -295,6 +315,9 @@ async def launch_detached_argv(
         raise
 
     task.add_done_callback(lambda _t: sem.release())
+    if leg is not None and leg.inputs:
+        # The pins launch() took for this leg's inputs end with the leg.
+        task.add_done_callback(lambda _t: leg_files.unpin_blobs(i.sha256 for i in leg.inputs))
     _detached_tasks.add(task)
     task.add_done_callback(_detached_tasks.discard)
     return inv_id
@@ -381,6 +404,8 @@ async def _spawn_detached(
     try:
         if leg is not None:
             worktree = await leg_host.make_worktree(leg, inv_id)
+            # Placed before the configuration check, so that check sees the placed files.
+            await asyncio.to_thread(leg_files.place_inputs, worktree, leg.inputs)
             refusal = leg_host.worktree_refusal(worktree)
             if refusal is not None:
                 raise leg_host.LegSetupError(refusal)
@@ -448,7 +473,7 @@ async def _spawn_detached(
     except SubprocessDeadlineExceededError as exc:
         status, reason = "timed_out", RunReasons.TIMED_OUT_DEADLINE
         output_tail = str(exc)
-    except leg_host.LegSetupError as exc:
+    except (leg_host.LegSetupError, leg_files.LegFileError) as exc:
         status, reason = "failed", RunReasons.FAILED_EXCEPTION
         output_tail = str(exc)
     except Exception:
@@ -504,6 +529,7 @@ class LaunchRequest(BaseModel):
     action_repo: str | None = None
     action_head: str | None = None
     action_account: str | None = None
+    action_inputs: list[dict[str, Any]] | None = None
 
 
 @studio_route("/launches/", method="POST", area="launches", status_code=202)
@@ -526,6 +552,49 @@ async def launch_run(body: LaunchRequest) -> dict[str, Any]:
 async def launch_capabilities() -> dict[str, Any]:
     """What this daemon launches: a client of a leg host refuses a daemon that is not one."""
     return leg_host.capabilities()
+
+
+@studio_route("/leg-blobs/{digest}", method="PUT", area="launches")
+async def put_leg_blob(digest: str, request: Request) -> dict[str, Any]:
+    """Store a file a leg launch can name as an input, under its SHA-256.
+
+    The body is the file's bytes, with a required Content-Length (411 without one). A body
+    whose length or digest differs from what it declares is refused 422 and nothing is
+    stored; one over the size of a blob is refused 413, and one that would take the store
+    past its total is refused 507. A digest already stored is kept, marked used, and its body
+    is not read. Only a leg host stores blobs; any other daemon answers 404.
+    """
+    if not leg_host.enabled():
+        raise HTTPException(status_code=404, detail="Only a leg host stores leg inputs")
+    raw_length = request.headers.get("content-length") or ""
+    if not raw_length.isdigit():
+        raise HTTPException(
+            status_code=411, detail="A leg input upload must declare its Content-Length"
+        )
+    try:
+        leg_files.sweep_blobs()
+        stored = await leg_files.store_blob(digest, request.stream(), length=int(raw_length))
+    except leg_files.BlobTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except leg_files.StoreFullError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"sha256": digest, "size": leg_files.blob_size(digest), "stored": stored}
+
+
+@studio_route("/leg-blobs/{digest}/stat", method="GET", area="launches")
+async def leg_blob_stat(digest: str) -> dict[str, Any]:
+    """Whether a leg host holds blob *digest*, and its size. A blob found is marked used."""
+    if not leg_host.enabled():
+        raise HTTPException(status_code=404, detail="Only a leg host stores leg inputs")
+    try:
+        size = leg_files.blob_size(digest)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if size is not None:
+        leg_files.refresh_blob(digest)
+    return {"sha256": digest, "present": size is not None, "size": size}
 
 
 @studio_route("/launches/{invocation_id}/result", method="GET", area="launches")

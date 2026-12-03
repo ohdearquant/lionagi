@@ -41,6 +41,9 @@
       "os.getenv:\"LIONAGI_STUDIO_HOST\"",
       "os.getenv:\"LIONAGI_STUDIO_HOST\""
     ],
+    "lionhub/src/lionhub/serve/daemon/leg_files.py": [
+      "os.environ.get:name"
+    ],
     "lionhub/src/lionhub/serve/daemon/leg_host.py": [
       "os.environ.get:_HOLD_LOCK_ENV",
       "os.environ.get:_MAX_LAUNCHES_ENV",
@@ -207,6 +210,9 @@
     ],
     "lionhub/src/lionhub/serve/daemon/launch_access.py": [
       "__all__ = (\n    \"DECISION_CAPABILITY_TTL_S\",\n    \"DECISION_SCOPE\",\n    \"DECISION_TOKEN_HEADER\",\n    \"DecisionPrincipal\",\n    \"PAIRING_CODE_TTL_S\",\n    \"PAIRING_REDEEM_PATH\",\n    \"begin_serving\",\n    \"daemon_epoch\",\n    \"is_launch_origin\",\n    \"launch_bearer\",\n    \"mint_decision_capability\",\n    \"mint_pairing_code\",\n    \"redeem_pairing_code\",\n    \"redeem_pairing_grant\",\n    \"reset_launch_access\",\n    \"resolve_decision_capability\",\n    \"revoke_decision_capability\",\n)"
+    ],
+    "lionhub/src/lionhub/serve/daemon/leg_files.py": [
+      "__all__ = (\n    \"BLOB_RETENTION_SECONDS\",\n    \"MAX_INPUTS\",\n    \"MAX_TOTAL_INPUT_BYTES\",\n    \"BlobTooLargeError\",\n    \"LegFileError\",\n    \"LegInput\",\n    \"StoreFullError\",\n    \"blob_path\",\n    \"blob_size\",\n    \"max_blob_bytes\",\n    \"max_store_bytes\",\n    \"parse_inputs\",\n    \"pin_blobs\",\n    \"place_inputs\",\n    \"refresh_blob\",\n    \"store_blob\",\n    \"sweep_blobs\",\n    \"unpin_blobs\",\n    \"validate_leg_path\",\n)"
     ],
     "lionhub/src/lionhub/serve/daemon/leg_host.py": [
       "__all__ = (\n    \"LEG_HOST_ENV\",\n    \"LegLaunch\",\n    \"LegSetupError\",\n    \"LegRepo\",\n    \"capabilities\",\n    \"enabled\",\n    \"leg_env\",\n    \"load_repos\",\n    \"make_worktree\",\n    \"max_launches\",\n    \"read_result\",\n    \"remove_worktree\",\n    \"result_path\",\n    \"startup_refusals\",\n    \"sweep_worktrees\",\n    \"validate_launch\",\n    \"worktree_refusal\",\n    \"write_result\",\n)"
@@ -642,6 +648,24 @@
       "resolve_decision_capability",
       "revoke_decision_capability"
     ],
+    "lionhub/src/lionhub/serve/daemon/leg_files.py": [
+      "BlobTooLargeError",
+      "LegFileError",
+      "LegInput",
+      "StoreFullError",
+      "blob_path",
+      "blob_size",
+      "max_blob_bytes",
+      "max_store_bytes",
+      "parse_inputs",
+      "pin_blobs",
+      "place_inputs",
+      "refresh_blob",
+      "store_blob",
+      "sweep_blobs",
+      "unpin_blobs",
+      "validate_leg_path"
+    ],
     "lionhub/src/lionhub/serve/daemon/leg_host.py": [
       "LegLaunch",
       "LegRepo",
@@ -768,6 +792,8 @@
       "launch_detached_argv",
       "launch_result",
       "launch_run",
+      "leg_blob_stat",
+      "put_leg_blob",
       "shutdown_launches"
     ],
     "lionhub/src/lionhub/serve/daemon/services/pairing.py": [

@@ -96,6 +96,7 @@ _GOLDEN_ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", "/api/invocations/{invocation_id}"),
     ("GET", "/api/launches/capabilities"),
     ("GET", "/api/launches/{invocation_id}/result"),
+    ("GET", "/api/leg-blobs/{digest}/stat"),
     ("GET", "/api/mcp/servers/"),
     ("GET", "/api/mcp/servers/{name}"),
     ("GET", "/api/operator/conversations"),
@@ -210,6 +211,7 @@ _GOLDEN_ROUTES: tuple[tuple[str, str], ...] = (
     ("PUT", "/api/attention/dispositions/{item_id}"),
     ("PUT", "/api/engine-defs/{def_id}"),
     ("PUT", "/api/hooks/library/{name}"),
+    ("PUT", "/api/leg-blobs/{digest}"),
     ("PUT", "/api/mcp/servers/{name}"),
     ("PUT", "/api/operator/hooks"),
     ("PUT", "/api/playbooks/{name}"),
@@ -294,7 +296,7 @@ def test_golden_route_table_matches_pinned_snapshot():
 
 
 def test_golden_route_count_pinned():
-    assert len(_GOLDEN_ROUTES) == 155
+    assert len(_GOLDEN_ROUTES) == 157
 
 
 def _compiled_match_shape(path_template: str) -> str:

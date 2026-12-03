@@ -104,6 +104,10 @@ class _FakeLegHost(BaseHTTPRequestHandler):
     cancel_fails = False
     redirect = False
     statuses: list[str] = []
+    takes_inputs = True
+    echo_inputs = True
+    held: set[str] = set()
+    uploads: list[tuple[str, bytes, str | None]] = []
 
     def _send(self, status: int, body: object) -> None:
         raw = json.dumps(body).encode()
@@ -128,7 +132,12 @@ class _FakeLegHost(BaseHTTPRequestHandler):
             caps = {"leg_host": self.leg_host, "pinned_head": self.leg_host, "max_concurrent": 2}
             if self.named_account:
                 caps["named_account"] = self.leg_host
+            if self.takes_inputs:
+                caps.update(inputs=True, max_inputs=64, max_blob_bytes=1024)
             self._send(200, caps)
+        elif self.path.startswith("/api/leg-blobs/") and self.path.endswith("/stat"):
+            digest = self.path.split("/")[3]
+            self._send(200, {"sha256": digest, "present": digest in self.held, "size": None})
         elif self.path == f"/api/invocations/{INV}":
             self._send(
                 200, {"id": INV, "status": self.statuses.pop(0) if self.statuses else "completed"}
@@ -152,11 +161,22 @@ class _FakeLegHost(BaseHTTPRequestHandler):
                 reply["action_head"] = body.get("action_head")
             if self.echo_account and "action_account" in body:
                 reply["action_account"] = body["action_account"]
+            if self.echo_inputs and "action_inputs" in body:
+                reply["action_inputs"] = body["action_inputs"]
             self._send(202, reply)
         elif self.cancel_fails:
             self._send(500, {"detail": "cancel failed"})
         else:
             self._send(202, {"invocation_id": INV, "status": "cancelling"})
+
+    def do_PUT(self) -> None:  # noqa: N802 (stdlib handler API)
+        self._record()
+        length = int(self.headers.get("Content-Length") or 0)
+        data = self.rfile.read(length)
+        digest = self.path.rsplit("/", 1)[-1]
+        self.uploads.append((digest, data, self.headers.get("Content-Type")))
+        self.held.add(digest)
+        self._send(200, {"sha256": digest, "size": len(data), "stored": True})
 
     def log_message(self, *args: object) -> None:
         pass
@@ -168,6 +188,8 @@ def fake_host(remotes):
     _FakeLegHost.leg_host, _FakeLegHost.echo_head, _FakeLegHost.redirect = True, True, False
     _FakeLegHost.named_account, _FakeLegHost.echo_account = True, True
     _FakeLegHost.cancel_fails = False
+    _FakeLegHost.takes_inputs, _FakeLegHost.echo_inputs = True, True
+    _FakeLegHost.held, _FakeLegHost.uploads = set(), []
     server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeLegHost)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -312,6 +334,92 @@ def test_an_empty_account_is_refused_before_anything_is_sent() -> None:
         ]
     )
     assert args.account == "alpha"
+
+
+def _input_file(tmp_path: Path, data: bytes = b"input file") -> tuple[Path, str]:
+    import hashlib
+
+    path = tmp_path / "spec.md"
+    path.write_bytes(data)
+    return path, hashlib.sha256(data).hexdigest()
+
+
+def test_an_input_is_uploaded_once_then_named_in_the_launch(
+    fake_host, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(remote_cli, "_refused_inside_an_agent", lambda: False)
+    local, digest = _input_file(tmp_path)
+    args = _run_args(inputs=[[str(local), "inputs/spec.md"]])
+
+    assert remote_cli.run_remote(args) == 0
+    assert _FakeLegHost.uploads == [(digest, b"input file", "application/octet-stream")]
+    assert _FakeLegHost.bodies[0]["action_inputs"] == [{"path": "inputs/spec.md", "sha256": digest}]
+    paths = [(m, p) for m, p, _a, _h in _FakeLegHost.seen]
+    assert paths[:4] == [
+        ("GET", "/api/launches/capabilities"),
+        ("GET", f"/api/leg-blobs/{digest}/stat"),
+        ("PUT", f"/api/leg-blobs/{digest}"),
+        ("POST", "/api/launches/"),
+    ]
+    assert {auth for _m, _p, auth, _h in _FakeLegHost.seen} == {f"Bearer {TOKEN}"}
+
+
+def test_an_input_the_host_holds_is_not_sent_again(fake_host, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(remote_cli, "_refused_inside_an_agent", lambda: False)
+    local, digest = _input_file(tmp_path)
+    _FakeLegHost.held = {digest}
+
+    assert remote_cli.run_remote(_run_args(inputs=[[str(local), "spec.md"]])) == 0
+    assert _FakeLegHost.uploads == []
+    assert _FakeLegHost.bodies[0]["action_inputs"] == [{"path": "spec.md", "sha256": digest}]
+
+
+def test_a_host_that_takes_no_inputs_gets_no_upload_and_no_launch(
+    fake_host, tmp_path, capsys, monkeypatch
+) -> None:
+    """A host without the field would drop it and run the leg without its files."""
+    monkeypatch.setattr(remote_cli, "_refused_inside_an_agent", lambda: False)
+    local, _digest = _input_file(tmp_path)
+    _FakeLegHost.takes_inputs = False
+
+    assert remote_cli.run_remote(_run_args(inputs=[[str(local), "spec.md"]])) == 1
+    assert "does not take input files" in capsys.readouterr().err
+    assert [p for _m, p, _a, _h in _FakeLegHost.seen] == ["/api/launches/capabilities"]
+
+
+def test_a_launch_that_does_not_confirm_its_inputs_is_cancelled(
+    fake_host, tmp_path, capsys, monkeypatch
+) -> None:
+    monkeypatch.setattr(remote_cli, "_refused_inside_an_agent", lambda: False)
+    local, _digest = _input_file(tmp_path)
+    _FakeLegHost.echo_inputs = False
+
+    assert remote_cli.run_remote(_run_args(inputs=[[str(local), "spec.md"]])) == 1
+    assert "did not confirm the inputs" in capsys.readouterr().err
+    assert _FakeLegHost.seen[-1][:2] == ("POST", f"/api/invocations/{INV}/cancel")
+
+
+def test_an_input_that_is_missing_or_too_big_is_refused_before_anything_is_sent(
+    fake_host, tmp_path, capsys, monkeypatch
+) -> None:
+    monkeypatch.setattr(remote_cli, "_refused_inside_an_agent", lambda: False)
+    missing = tmp_path / "absent.md"
+    assert remote_cli.run_remote(_run_args(inputs=[[str(missing), "a.md"]])) == 1
+    big, _digest = _input_file(tmp_path, b"x" * 1025)
+    assert remote_cli.run_remote(_run_args(inputs=[[str(big), "a.md"]])) == 1
+    assert "takes at most 1024" in capsys.readouterr().err
+    assert _FakeLegHost.uploads == [] and _FakeLegHost.bodies == []
+
+
+def test_the_input_flag_takes_a_local_file_and_its_path_in_the_tree() -> None:
+    parser = argparse.ArgumentParser()
+    remote_cli.add_remote_subparser(parser.add_subparsers())
+    base = ["remote", "run", "legbox", "-a", "reviewer", "--repo", "lionagi", "--head", HEAD]
+    args = parser.parse_args(
+        [*base, "--input", "a.md", "in/a.md", "--input", "b.md", "b.md", "review"]
+    )
+    assert args.inputs == [["a.md", "in/a.md"], ["b.md", "b.md"]]
+    assert parser.parse_args([*base, "review"]).inputs is None
 
 
 def test_a_redirect_is_not_followed(fake_host, capsys, monkeypatch) -> None:

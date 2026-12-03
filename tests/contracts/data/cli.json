@@ -3013,6 +3013,17 @@
             },
             {
               "option_strings": [
+                "--input"
+              ],
+              "dest": "inputs",
+              "required": false,
+              "nargs": 2,
+              "default": null,
+              "choices": null,
+              "help": "Hand the leg the file LOCAL, read-only at PATH in its worktree. The file is uploaded once by its SHA-256 and checked on arrival. Repeat for more files."
+            },
+            {
+              "option_strings": [
                 "--poll"
               ],
               "dest": "poll",
