@@ -780,7 +780,7 @@ D6's status gains two keys per pool and one per holder: `cleanup_pending` counts
 
 ## Amendment: a network-on codex child runs under codex's network proxy
 
-Status: Proposed
+Status: Accepted
 
 Why it matters: on codex 0.162.1 and 0.173.0 a child of a run with the network on connects to a
 unix socket inside a denied directory, so `unix_socket_refused_network_on` fails there and every
