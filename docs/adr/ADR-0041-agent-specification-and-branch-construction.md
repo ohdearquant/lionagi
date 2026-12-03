@@ -32,7 +32,11 @@ Decision:
 
 - **D1, the blob store.** One store per host, `~/.lionagi/leg_blobs/<sha256>` under the host's
   account, its directory mode 0700. It is outside every worktree and outside every path the child
-  sandbox lets a leg write. Two routes serve it, on a leg host only and behind the bearer:
+  sandbox lets a leg write. The sandbox does not deny a leg reads of it: no default `deny_read`
+  entry names `~/.lionagi/leg_blobs`, so every leg on the host can read every blob there unless
+  the host's settings add that directory to `child_sandbox.deny_read`. That is the single-bearer
+  boundary D4 states for `GET /api/leg-blobs/{sha256}`: in worktree mode one bearer launches every
+  leg. Two routes serve it, on a leg host only and behind the bearer:
   `PUT /api/leg-blobs/{sha256}` and `GET /api/leg-blobs/{sha256}/stat`. The leg host's refusal of
   other writes admits the PUT and no other method on that path.
   - An upload carries `Content-Length` (411 without it) and `Content-Type: application/octet-stream`

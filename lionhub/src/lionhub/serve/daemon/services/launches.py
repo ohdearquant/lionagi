@@ -9,7 +9,7 @@ import contextlib
 import logging
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Awaitable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,6 @@ from pydantic import BaseModel
 from starlette.responses import StreamingResponse
 
 from lionagi.ln import short_id
-from lionagi.ln.concurrency.errors import shield_quietly
 from lionhub.orchestration.schedule.execution_root import _is_usable_execution_root
 from lionhub.orchestration.scheduler import settings as config
 from lionhub.orchestration.scheduler.subprocess import (
@@ -385,25 +384,52 @@ def _failure_reason_summary(status: str, output_tail: str) -> str:
     return tail
 
 
+async def _run_to_end(work: Awaitable[None]) -> None:
+    """Await *work* until it ends, even when the caller is cancelled meanwhile, then raise the cancel.
+
+    A shield keeps the work running but hands the caller its cancel at once, so a caller that goes
+    on to its next step runs that step beside the work still in flight: a worktree removed while
+    its outputs are still being read. Here the caller waits the work out and sees the cancel only
+    after it. *work* logs its own failures, so a cancel never hides one.
+    """
+    inner = asyncio.ensure_future(work)
+    cancel: asyncio.CancelledError | None = None
+    while not inner.done():
+        try:
+            await asyncio.wait({inner})
+        except asyncio.CancelledError as exc:
+            cancel = exc
+    if cancel is not None:
+        raise cancel
+    inner.result()
+
+
 async def _remove_leg_worktree(leg: leg_host.LegLaunch | None, inv_id: str) -> None:
-    """Remove a leg's worktree, shielded so a second cancel cannot leave it half removed."""
+    """Remove a leg's worktree; a cancel waits for the removal to end, so it is never half done."""
     if leg is None:
         return
-    try:
-        if not await shield_quietly(leg_host.remove_worktree(leg.repo, inv_id)):
-            _log.warning("Leg worktree for invocation %s was not removed", inv_id)
-    except Exception:
-        _log.exception("Removing the leg worktree for invocation %s failed", inv_id)
+
+    async def _remove() -> None:
+        try:
+            if not await leg_host.remove_worktree(leg.repo, inv_id):
+                _log.warning("Leg worktree for invocation %s was not removed", inv_id)
+        except Exception:
+            _log.exception("Removing the leg worktree for invocation %s failed", inv_id)
+
+    await _run_to_end(_remove())
 
 
 def _collect_and_record(
     leg: leg_host.LegLaunch, inv_id: str, worktree: Path | None, group_end: GroupEnd
 ) -> None:
-    if worktree is None or not group_end.spawned:
-        outputs = [{"path": path, "error": "not_run"} for path in leg.outputs]
-    else:
-        outputs = leg_files.collect_outputs(worktree, leg.outputs, group_gone=group_end.gone)
-    leg_host.write_outputs(inv_id, outputs)
+    try:
+        if worktree is None or not group_end.spawned:
+            outputs = [{"path": path, "error": "not_run"} for path in leg.outputs]
+        else:
+            outputs = leg_files.collect_outputs(worktree, leg.outputs, group_gone=group_end.gone)
+        leg_host.write_outputs(inv_id, outputs)
+    except Exception:
+        _log.exception("Keeping the outputs of invocation %s failed", inv_id)
 
 
 async def _collect_leg_outputs(
@@ -414,17 +440,49 @@ async def _collect_leg_outputs(
 ) -> None:
     """Keep the files a leg named as outputs and record them, before its worktree goes.
 
-    Collection and the record are one shielded step in a worker thread, so a second cancel
-    cannot leave files kept and no record naming them.
+    Collection and the record are one step in a worker thread, and a cancel waits for that step
+    to end: it cannot leave files kept and no record naming them, nor let the worktree be removed
+    while the files are still being read.
     """
     if leg is None or not leg.outputs or group_end is None:
         return
     try:
-        await shield_quietly(
-            asyncio.to_thread(_collect_and_record, leg, inv_id, worktree, group_end)
-        )
+        await _run_to_end(asyncio.to_thread(_collect_and_record, leg, inv_id, worktree, group_end))
     except Exception:
         _log.exception("Keeping the outputs of invocation %s failed", inv_id)
+
+
+async def _write_exit(inv_id: str, status: str, reason: str, output_tail: str) -> None:
+    """Move a launch's row from running to the terminal *status* it ended with."""
+    try:
+        async with StateDB() as db:
+            exit_written = await db.update_status(
+                "invocation",
+                inv_id,
+                new_status=status,
+                reason_code=reason,
+                reason_summary=(
+                    output_tail
+                    if status == "timed_out"
+                    else _failure_reason_summary(status, output_tail)
+                ),
+                evidence_refs=[],
+                source="executor",
+                actor=inv_id,
+                metadata={},
+                expected_statuses={"running"},
+                extra_fields={"ended_at": time.time()},
+            )
+            if not exit_written:
+                stored = await db.get_invocation(inv_id)
+                _log.info(
+                    "Refused exit write for launch invocation %s: stored status %s refused %s.",
+                    inv_id,
+                    (stored or {}).get("status"),
+                    status,
+                )
+    except Exception:
+        _log.exception("Failed to update invocation %s after detached launch", inv_id)
 
 
 def _live_invocation_ids() -> set[str]:
@@ -486,6 +544,13 @@ async def _spawn_detached(
         else:
             status, reason = "failed", RunReasons.FAILED_EXIT_NONZERO
     except asyncio.CancelledError:
+        # Outputs are kept and the worktree removed before the row reads cancelled, in the order
+        # of every other way out, so a caller that reads the terminal status reads the outputs'
+        # record with it.
+        with contextlib.suppress(asyncio.CancelledError):
+            await _collect_leg_outputs(leg, inv_id, worktree, group_end)
+        with contextlib.suppress(asyncio.CancelledError):
+            await _remove_leg_worktree(leg, inv_id)
         # Write a terminal row before propagating; distinguish user vs shutdown.
         is_user = inv_id in _user_cancelled
         _user_cancelled.discard(inv_id)
@@ -525,10 +590,6 @@ async def _spawn_detached(
                 "Failed to record cancellation for launch invocation %s",
                 inv_id,
             )
-        with contextlib.suppress(asyncio.CancelledError):
-            await _collect_leg_outputs(leg, inv_id, worktree, group_end)
-        with contextlib.suppress(asyncio.CancelledError):
-            await _remove_leg_worktree(leg, inv_id)
         raise
     except SubprocessDeadlineExceededError as exc:
         status, reason = "timed_out", RunReasons.TIMED_OUT_DEADLINE
@@ -539,38 +600,28 @@ async def _spawn_detached(
     except Exception:
         _log.exception("Detached launch failed for invocation %s", inv_id)
         status, reason = "failed", RunReasons.FAILED_EXCEPTION
-    await _collect_leg_outputs(leg, inv_id, worktree, group_end)
-    await _remove_leg_worktree(leg, inv_id)
 
+    # The leg's process has ended, so the status set above is the one it earned: its exit code,
+    # its deadline or its setup failure. A cancel that lands from here on finds nothing left to
+    # stop and does not change that status. Each step below runs to its end, the row is written
+    # terminal, and only then is the cancel raised again.
+    tail_cancel: asyncio.CancelledError | None = None
     try:
-        async with StateDB() as db:
-            exit_written = await db.update_status(
-                "invocation",
-                inv_id,
-                new_status=status,
-                reason_code=reason,
-                reason_summary=(
-                    output_tail
-                    if status == "timed_out"
-                    else _failure_reason_summary(status, output_tail)
-                ),
-                evidence_refs=[],
-                source="executor",
-                actor=inv_id,
-                metadata={},
-                expected_statuses={"running"},
-                extra_fields={"ended_at": time.time()},
-            )
-            if not exit_written:
-                stored = await db.get_invocation(inv_id)
-                _log.info(
-                    "Refused exit write for launch invocation %s: stored status %s refused %s.",
-                    inv_id,
-                    (stored or {}).get("status"),
-                    status,
-                )
-    except Exception:
-        _log.exception("Failed to update invocation %s after detached launch", inv_id)
+        await _collect_leg_outputs(leg, inv_id, worktree, group_end)
+    except asyncio.CancelledError as exc:
+        tail_cancel = exc
+    try:
+        await _remove_leg_worktree(leg, inv_id)
+    except asyncio.CancelledError as exc:
+        tail_cancel = tail_cancel or exc
+    try:
+        await _run_to_end(_write_exit(inv_id, status, reason, output_tail))
+    except asyncio.CancelledError as exc:
+        tail_cancel = tail_cancel or exc
+    if tail_cancel is not None:
+        # A user's cancel arriving now leaves a mark nothing else would clear.
+        _user_cancelled.discard(inv_id)
+        raise tail_cancel
 
 
 class LaunchRequest(BaseModel):

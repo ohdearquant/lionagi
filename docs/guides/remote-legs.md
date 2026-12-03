@@ -237,13 +237,13 @@ when it exits, fails or is cancelled.
   `GET /api/launches/{id}/result`, with `truncated` set when more was written.
 - **The outputs it was launched with.** When the leg ends, whether it completed, failed, timed out
   or was cancelled, and before its worktree is removed, the host keeps each named path in the blob
-  store by its SHA-256. It does so only once every process the leg started has ended. After the
-  leg's own process is reaped, the host asks whether anything is left in its process group. If
-  something is, and a process there carries the marker the host put in the leg's environment, the
-  whole group is sent SIGTERM and then SIGKILL. A group whose remaining processes carry no marker
-  the host can read is never signalled, and its outputs are not read. A process that moved
-  itself out of the group is not seen by this check, which is why each file is also checked as
-  it is opened.
+  store by its SHA-256. It does so only once every process in the leg's process group has ended.
+  After the leg's own process is reaped, the host asks whether anything is left in its process
+  group. If something is, and a process there carries the marker the host put in the leg's
+  environment, the whole group is sent SIGTERM and then SIGKILL. A group whose remaining processes
+  carry no marker the host can read is never signalled, and its outputs are not read. A process
+  that left the group with `setsid` is not seen by this check, and the checks on each file below
+  are what hold against it.
 
   Each path is entered without following a symbolic link, as inputs are, and must be a regular
   file with one link on the worktree's own device. Its size must be within the per-blob limit and

@@ -1066,6 +1066,121 @@ def test_a_cancelled_legs_outputs_are_still_kept(
     assert row is not None and row["status"] == "cancelled"
 
 
+def test_a_cancelled_legs_outputs_are_recorded_before_its_row_reads_cancelled(
+    host: Path, store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller that reads the terminal status at once finds the outputs' record beside it."""
+    from lionhub.state.db import StateDB
+
+    status_at_record: list[str | None] = []
+    write_outputs = leg_host.write_outputs
+
+    def _write(inv_id: str, outputs: list) -> None:
+        async def _status() -> str | None:
+            async with StateDB() as db:
+                return ((await db.get_invocation(inv_id)) or {}).get("status")
+
+        status_at_record.append(asyncio.run(_status()))
+        write_outputs(inv_id, outputs)
+
+    monkeypatch.setattr(leg_host, "write_outputs", _write)
+    _record, row, _tree_path = _run_output_leg(
+        tmp_path, monkeypatch, ("report.md",), leaves={"report.md": b"partial"}, cancelled=True
+    )
+    assert status_at_record == ["running"]
+    assert row is not None and row["status"] == "cancelled"
+
+
+def test_a_cancel_during_a_finished_legs_collection_still_ends_it(
+    host: Path, store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel landing while a finished leg's outputs are read waits for them, then ends the leg.
+
+    The worktree is removed only after the outputs are recorded, the row is written with the
+    status the leg earned, and the cancel is raised after that.
+    """
+    import threading
+
+    import lionhub.orchestration.scheduler.subprocess as subprocess_mod
+    import lionhub.serve.daemon.services.launches as svc
+    import lionhub.state.db as state_db_mod
+    from lionhub.state.db import StateDB
+
+    monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", tmp_path / "state.db")
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    collecting = threading.Event()
+    release = threading.Event()
+    at_removal: list[dict | None] = []
+    collect_outputs = leg_files.collect_outputs
+
+    def _slow_collect(*args, **kwargs):
+        collecting.set()
+        release.wait(10)
+        return collect_outputs(*args, **kwargs)
+
+    async def _make(launch, inv_id):
+        return tree
+
+    async def _remove(repo, inv_id):
+        at_removal.append(leg_host.read_result(inv_id))
+        return True
+
+    async def _spawn(argv, inv_id, **kwargs):
+        end = kwargs["group_end"]
+        end.spawned = True
+        (Path(kwargs["cwd"]) / "report.md").write_bytes(b"done")
+        end.gone = True
+        return 0, ""
+
+    monkeypatch.setattr(leg_files, "collect_outputs", _slow_collect)
+    monkeypatch.setattr(leg_host, "make_worktree", _make)
+    monkeypatch.setattr(leg_host, "remove_worktree", _remove)
+    monkeypatch.setattr(subprocess_mod, "spawn_and_wait", _spawn)
+    leg = leg_host.LegLaunch(
+        repo=leg_host.load_repos()["lionagi"], head=HEAD, agent="reviewer", outputs=("report.md",)
+    )
+
+    async def _go():
+        async with StateDB() as db:
+            await db.create_invocation(
+                {
+                    "id": INV,
+                    "skill": "launch:agent",
+                    "plugin": "studio_launch",
+                    "prompt": "review",
+                    "started_at": time.time(),
+                    "status": "running",
+                    "node_metadata": None,
+                }
+            )
+        task = asyncio.ensure_future(
+            svc._spawn_detached(["li"], INV, tmp_path=None, action_kind="agent", leg=leg)
+        )
+        assert await asyncio.to_thread(collecting.wait, 10)
+        svc._user_cancelled.add(INV)
+        task.cancel()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        async with StateDB() as db:
+            return await db.get_invocation(INV)
+
+    row = asyncio.run(_go())
+    assert at_removal == [
+        {
+            "result": None,
+            "truncated": False,
+            "outputs": [{"path": "report.md", "sha256": _digest(b"done"), "size": 4}],
+        }
+    ]
+    assert row is not None and row["status"] == "completed"
+    assert INV not in svc._user_cancelled
+
+
 def test_a_leg_that_never_started_reports_its_outputs_not_run(
     host: Path, store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
