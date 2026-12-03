@@ -378,6 +378,47 @@ async def test_the_newest_report_of_this_run_is_taken():
     assert _newest_rate_limit(branch, late_start) is None
 
 
+@pytest.mark.asyncio
+async def test_a_streamed_report_reaches_the_reply_the_run_record_reads():
+    """The whole path from the stream: run() stamps the result chunk's metadata on the reply,
+    and the run record's reader finds the report there."""
+    import types
+    from unittest.mock import AsyncMock
+
+    from lionagi import Branch
+    from lionagi.operations.run.run import RunParam, run
+    from lionagi.service.imodel import iModel
+    from lionhub.serve.cli.agent import _newest_rate_limit
+
+    started = datetime.now(UTC).timestamp()
+    chunks, _session = await _stream(_events(CLAUDE_INFO))
+    model = iModel(provider="anthropic", model="claude-3-5-sonnet-20241022", api_key="test_key")
+    model.endpoint = types.SimpleNamespace(
+        is_cli=True, session_id=None, to_dict=lambda: {"type": "fake_cli"}
+    )
+    model.streaming_process_func = None
+
+    async def create_event(**kw):
+        return object()
+
+    async def stream(api_call=None):
+        for chunk in chunks:
+            yield chunk
+
+    model.create_event = create_event
+    model.executor = types.SimpleNamespace(append=AsyncMock(), config={})
+    model.stream = stream
+    branch = Branch()
+    branch.chat_model = model
+
+    async for _ in run(branch, "hi", RunParam()):
+        pass
+
+    report = _newest_rate_limit(branch, started)
+    assert report is not None
+    assert report["info"] == CLAUDE_INFO
+
+
 @pytest.fixture
 def logins(tmp_path, monkeypatch):
     directory = tmp_path / "logins"
