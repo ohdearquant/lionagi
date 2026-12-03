@@ -76,6 +76,36 @@ def test_a_remote_that_could_leak_its_token_is_refused(remotes, entry: dict, nam
         load_remote("legbox")
 
 
+@pytest.mark.parametrize(
+    "token",
+    ["value\r\nX-Injected: 1", "value\n", "tab\there", "with space", "caf\u00e9", "del\x7f"],
+)
+def test_a_token_outside_visible_ascii_is_refused_and_never_echoed(
+    remotes, monkeypatch, capsys, token: str
+) -> None:
+    monkeypatch.setenv("LIONAGI_REMOTE_LEGBOX_TOKEN", token)
+    with pytest.raises(RemoteError, match="visible ASCII") as refused:
+        load_remote("legbox")
+    assert "LIONAGI_REMOTE_LEGBOX_TOKEN" in str(refused.value)
+    assert token not in str(refused.value)
+
+    opened: list[object] = []
+    monkeypatch.setattr(remote_cli.http.client, "HTTPConnection", lambda *a, **k: opened.append(a))
+    monkeypatch.setattr(remote_cli.http.client, "HTTPSConnection", lambda *a, **k: opened.append(a))
+    monkeypatch.setattr(remote_cli, "_refused_inside_an_agent", lambda: False)
+    assert remote_cli.run_remote(_run_args()) == 1
+    captured = capsys.readouterr()
+    assert "visible ASCII" in captured.err
+    assert token not in captured.out + captured.err
+    assert opened == []
+
+
+@pytest.mark.parametrize("token", ["abc+/=", "A-z_0.9~!", "x" * 512])
+def test_a_token_of_visible_ascii_is_read(remotes, monkeypatch, token: str) -> None:
+    monkeypatch.setenv("LIONAGI_REMOTE_LEGBOX_TOKEN", token)
+    assert load_remote("legbox").token == token
+
+
 def test_a_remote_never_gets_this_machines_studio_token(remotes, monkeypatch) -> None:
     monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
     with pytest.raises(RemoteError, match="same token"):
