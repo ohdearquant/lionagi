@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from typing import Any, Protocol
 
@@ -96,6 +96,10 @@ class SchedulerStateService(Protocol):
     ) -> bool: ...
 
     async def schedule_run_exists_since(self, schedule_id: str, since: float) -> bool: ...
+
+    async def dispatched_github_heads(
+        self, schedule_id: str, heads: Iterable[tuple[Any, Any]]
+    ) -> set[tuple[int, str]]: ...
 
     async def create_failed_schedule_run_and_advance(
         self,
@@ -355,6 +359,12 @@ class _DBSchedulerStateService:
     async def schedule_run_exists_since(self, schedule_id: str, since: float) -> bool:
         async with self._db_context() as db:
             return await db.schedule_run_exists_since(schedule_id, since)
+
+    async def dispatched_github_heads(
+        self, schedule_id: str, heads: Iterable[tuple[Any, Any]]
+    ) -> set[tuple[int, str]]:
+        async with self._db_context() as db:
+            return await db.dispatched_github_heads(schedule_id, heads)
 
     async def list_undispatched_schedule_runs(self) -> list[dict[str, Any]]:
         async with self._db_context() as db:

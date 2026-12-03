@@ -499,7 +499,12 @@ commands run under the same home directory.
   `pr_opened`/`pr_updated`/`pr_closed` are accepted because the frontend's
   create-schedule form ships all four, but are currently inert server-side.
   `same_repo_only` excludes fork-origin PRs (head repo ≠ polled repo), whose
-  diffs are attacker-controlled input.
+  diffs are attacker-controlled input. `once_per_head` (a boolean) passes over a
+  PR whose `(pr_number, head_sha)` already sits in one of the schedule's run rows
+  (`StateDB.dispatched_github_heads`; a row refused before dispatch does not
+  count, a dispatched row that failed does) and advances the cursor past it. The
+  match is bounded by schedule_runs retention (`LIONAGI_STUDIO_PRUNE_KEEP_DAYS`):
+  a head whose rows were pruned can fire again. Refused with `event: pr_merged`.
 - **`_svc_validate_prompt`** — Rejects `action_prompt == '--'`: that literal
   end-of-options token is silently consumed by argparse and never reaches the
   runner as prompt text. All other content, including leading `-`, is safe
