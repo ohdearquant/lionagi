@@ -603,7 +603,7 @@ def _cmd_run(remote: Remote, args: argparse.Namespace) -> int:
     return code
 
 
-# How long the sweep of earlier runs may take altogether, its reads of the remote included.
+# How long the sweep of earlier runs goes on starting reads of the remote.
 _SWEEP_SECONDS = 5.0
 
 
@@ -661,9 +661,10 @@ def _settle_orphans(remote: Remote) -> None:
 
     A row whose caller is alive, or cannot be judged from here, is left to that caller. A
     remote run that is still going is left running; one the remote has no record of any
-    more is closed failed. The remote run itself is never cancelled here. The sweep takes at
-    most ``_SWEEP_SECONDS`` altogether, each read bounded by the time left; the rows it has not
-    read by then are left for the next command.
+    more is closed failed. The remote run itself is never cancelled here. No read starts once
+    ``_SWEEP_SECONDS`` have passed, and each read is given the time left as its timeout, which
+    bounds the connection and each wait on the socket; the rows not read by then are left for
+    the next command.
     """
     from lionagi.ln.concurrency import run_async
 
