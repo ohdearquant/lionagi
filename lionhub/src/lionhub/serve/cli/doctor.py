@@ -401,6 +401,12 @@ def _check_codex_probe_record(environ: Mapping[str, str] | None = None) -> dict[
         if enabled:
             detail += f"; every codex launch is refused until `{PROBE_COMMAND}` writes one"
         return _result("warn" if enabled else "ok", detail + others)
+    # An arm the probe could not measure on its host refuses nothing, and is named as unknown.
+    unknown = (
+        f"; not measured on this host, so unknown: {', '.join(report.unmeasured)}"
+        if report.unmeasured
+        else ""
+    )
     if report.refused:
         refused = "; ".join(
             f"{launch} (did not pass: {', '.join(arms)})" for launch, arms in report.refused
@@ -410,11 +416,12 @@ def _check_codex_probe_record(environ: Mapping[str, str] | None = None) -> dict[
         )
         return _result(
             "warn" if enabled else "ok",
-            f"{off}{where}: the record {report.path} refuses {refused}{admitted}{others}",
+            f"{off}{where}: the record {report.path} refuses {refused}{admitted}{unknown}{others}",
         )
     return _result(
         "ok",
-        f"{off}{where}: the record {report.path} admits every launch it is read against{others}",
+        f"{off}{where}: the record {report.path} admits every launch it is read against"
+        f"{unknown}{others}",
     )
 
 

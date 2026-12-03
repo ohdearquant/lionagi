@@ -70,7 +70,9 @@ is refused at spawn until `python -m lionhub.providers.openai.codex_sandbox_prob
 a new one. For a present record it names each kind of launch the record refuses (a run
 with the network off, a heavy run whose codex config sets `network_access` on, a run with
 a scratch directory, a read-only run with a scratch directory) with the probe arms that
-did not pass, and the kinds it admits. It also lists record files of other formats for
+did not pass, and the kinds it admits, and it names an arm the probe could not measure on
+its host (the proxy fetch of a heavy run with the network on, when the probe itself could
+not fetch) as unknown. It also lists record files of other formats for
 the same binary. With the child sandbox switched off no launch reads the record, so the
 check reports it without a warning.
 

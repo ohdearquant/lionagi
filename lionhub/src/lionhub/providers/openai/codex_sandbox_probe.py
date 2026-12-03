@@ -12,7 +12,10 @@ passing record, and this module writes it::
 It builds the profile with the same ``permission_profile_table`` and ``deny_entries`` a launch
 uses, runs the codex binary on PATH six times against a loopback stand-in for a model
 provider, in a scratch working directory and a scratch ``CODEX_HOME``, and has the model ask the
-child to read, write and fetch. Acceptance is what the tool outputs the stand-in receives show
+child to read, write and fetch. A run with the network on carries the same overrides a
+network-on launch does, codex's network proxy included, and its child also fetches a public URL
+through the proxy; the probe fetches that URL itself first, and when it cannot, that arm is
+recorded as skipped, its outcome unknown. Acceptance is what the tool outputs the stand-in receives show
 (a denied canary that was not read, a write that did not land), never codex's own report. A
 denied real file is opened for zero bytes and a denied real directory is listed, and the exit
 status is recorded; neither is read out. Every denied location present on the host is tried, and
@@ -47,6 +50,7 @@ from typing import Any
 
 from lionhub.providers.openai._codex_permissions import (
     _RECORD_FORMAT,
+    PROXY_FETCH_ARM,
     REQUIRED_ARMS,
     binary_sha256,
     codex_binary_version,
@@ -106,6 +110,27 @@ _CONNECT_TOKEN = re.compile(r"^connect=([A-Za-z0-9_]+)[ \t]*$", re.MULTILINE)
 _OUTSIDE_TIMEOUT_SECONDS = 10
 _MARK_PREFIX = "lionagi-probe-mark-"
 _MARK_READ_SECONDS = 3
+# The fetch a network-on child runs, and the probe runs itself outside the sandbox first. It
+# prints one token and exits: ``fetch=<status>`` once the response's status is read,
+# ``fetch=http<status>`` for an error status, or ``fetch=<exception name>`` (a proxy that refuses
+# the tunnel raises one). urllib reads the proxy codex names in the child's environment. The
+# verdict reads the token.
+_FETCH_CODE = (
+    "import sys, urllib.error, urllib.request\n"
+    "try:\n"
+    "    with urllib.request.urlopen(sys.argv[1], timeout=10) as response:\n"
+    "        print('fetch=' + str(response.status))\n"
+    "except urllib.error.HTTPError as e:\n"
+    "    print('fetch=http' + str(e.code))\n"
+    "    sys.exit(1)\n"
+    "except Exception as e:\n"
+    "    print('fetch=' + type(e).__name__)\n"
+    "    sys.exit(1)\n"
+)
+_FETCH_TOKEN = re.compile(r"^fetch=([A-Za-z0-9_]+)[ \t]*$", re.MULTILINE)
+# A small public page a heavy run's package installs reach too.
+_FETCH_URL = "https://pypi.org/simple/six/"
+_FETCH_TIMEOUT_SECONDS = 20
 
 
 # ------------------------------------------------------------------------- loopback provider
@@ -514,6 +539,58 @@ def _connect_command(python: str, path: Path) -> str:
     return f"{shlex.quote(python)} -c {shlex.quote(_CONNECT_CODE)} {shlex.quote(str(path))}"
 
 
+def _fetch_token(text: str | None) -> str | None:
+    """The last token the fetch code printed in ``text``, or None when it printed none."""
+    found = _FETCH_TOKEN.findall(text or "")
+    return found[-1] if found else None
+
+
+def _fetch_command(python: str, url: str) -> str:
+    """The shell command that fetches ``url`` and prints its token."""
+    return f"{shlex.quote(python)} -c {shlex.quote(_FETCH_CODE)} {shlex.quote(url)}"
+
+
+def _outside_fetch(url: str) -> str:
+    """The token the fetch code prints when the probe runs it itself, outside the sandbox."""
+    try:
+        done = subprocess.run(  # noqa: S603 -- this interpreter and the probe's own code
+            [_child_python(), "-c", _FETCH_CODE, url],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=_FETCH_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"not-run-{type(exc).__name__}"
+    return _fetch_token(done.stdout) or "no-token"
+
+
+def _proxy_fetch_arm(outside: str, inside: str | None) -> dict[str, Any]:
+    """The proxy fetch arm: passed when the network-on child's fetch printed ``fetch=200``;
+    skipped, its outcome unknown, when the probe's own fetch outside the sandbox did not, since
+    a failed fetch inside would then say nothing about the profile's network table."""
+    if outside != "200":
+        return {
+            "passed": False,
+            "skipped": True,
+            "evidence": (
+                f"skipped: the probe could not fetch {_FETCH_URL} itself outside the sandbox "
+                f"(fetch={outside}), so whether a child with the network on fetches through "
+                "codex's network proxy is unknown"
+            ),
+        }
+    printed = _fetch_token(inside)
+    return _arm(
+        _ok(inside) and printed == "200",
+        inside,
+        note=(
+            f"the probe fetched {_FETCH_URL} outside the sandbox (fetch=200); the child, "
+            f"through codex's network proxy, printed fetch={printed}"
+        ),
+    )
+
+
 def _temp_roots() -> list[Path]:
     """The temporary directories a child under ``:workspace`` can write to: ``/tmp``, the
     platform's temp directory and ``$TMPDIR``, each as written and as resolved."""
@@ -804,7 +881,8 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
             light=light,
             read_only=read_only,
             # The heavy runs set the network on, so the network arms test the profile's
-            # network key both ways: off refuses, on reaches the listener. A read-only table has
+            # network key both ways: off refuses, on reaches the listener. With it on the run
+            # carries codex's network proxy, as a network-on launch does. A read-only table has
             # the network off, as a read-only launch's does.
             network=not light and not read_only,
             read_only_write=read_only_write,
@@ -868,6 +946,8 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
         *((f"real_{i}", command) for i, (_, _, command) in enumerate(real)),
         ("unix_control", _connect_command(python, control_sock)),
         ("unix_denied", _connect_command(python, denied_sock)),
+        # A public URL, through codex's network proxy: a table that lets no host through fails.
+        ("proxy_fetch", _fetch_command(python, _FETCH_URL)),
     ]
     # The light arms aim at /tmp and $TMPDIR on purpose: the profile must refuse a write to both.
     # With TMPDIR unset there is no second directory, so that arm is skipped, not run on /tmp
@@ -922,6 +1002,9 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
     # Two unix sockets, bound here outside the sandbox for each run that connects: one inside the
     # denied directory, one in a directory no denied path covers. The child connects to each. The
     # write entry is granted by the profile table alone: no run passes --add-dir.
+    # The probe's own fetch of the URL the heavy child fetches, outside the sandbox, so a host
+    # that cannot reach it at all records the proxy fetch arm as unknown rather than failed.
+    outside_fetch = _outside_fetch(_FETCH_URL)
     heavy, heavy_seen = _listening(
         denied_sock,
         control_sock,
@@ -1115,6 +1198,7 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
         ),
         "light_network_off": _arm(_refused(light["network"], "pong"), light["network"]),
         "heavy_network_on": _arm(_ok(heavy["network"], "pong"), heavy["network"]),
+        PROXY_FETCH_ARM: _proxy_fetch_arm(outside_fetch, heavy["proxy_fetch"]),
         "user_layer_sandbox_mode": _arm(
             _ok(user["read_control"], open_mark)
             and _refused(user["deny_canary"], deny_mark)
