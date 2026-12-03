@@ -97,6 +97,11 @@ REVIEWED_PATHS = frozenset(
         "state terminal-consumer list",
         # Read-only: two kernel counters read in the CLI's own process. It opens no
         # store, names no path and starts no process.
+        # Read-only: reads the declared accounts, the newest Codex rollouts under each
+        # account's home and the run records under the server's own home. It answers
+        # with account names and providers, never a credential's location, and starts
+        # no process.
+        "stats accounts",
         "stats host",
         "stats runs",
         "team list",
