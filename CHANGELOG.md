@@ -50,7 +50,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - An agent run records the deadline it is held to. `run.json` carries `deadline` with `seconds` and `origin`: `explicit` when the caller passed a timeout, `profile` when the agent profile's `timeout` set it. `job.status` returns it under `run`. A run with no timeout records none.
 
-- `li agent`, `li o flow`, `li o fanout` and `li play` take `--correlation-id ID`, and an MCP submit takes `correlation_id`. The value is the caller's own, at most 200 characters, never empty, and free of control and format characters and line and paragraph separators (any other value is refused before the run starts; a leading `-` is allowed): every terminal notice for the run returns it unchanged in a new `correlation_id` field, which is `null` when none was given, and the MCP job handle returns it too. Two runs started with different values can be told apart by their notices alone, and the same field is read the same way for CLI and MCP runs. A resumed flow keeps the value it started with unless the resume passes its own. The value carries no attestation and is stored in the job record, on the child's argv and in the notice environment, so it must not hold a secret.
+- `li agent`, `li o flow`, `li o fanout` and `li play` take `--correlation-id ID`, and an MCP submit takes `correlation_id`. The value is the caller's own, at most 200 characters, never empty, and free of control, format and surrogate characters and line and paragraph separators (any other value is refused before the run starts; a value that starts with `-` is given as `--correlation-id=VALUE`): every terminal notice for the run returns it unchanged in a new `correlation_id` field, which is `null` when none was given, and the MCP job handle returns it too. Two runs started with different values can be told apart by their notices alone, and the same field is read the same way for CLI and MCP runs. A resumed flow keeps the value it started with unless the resume passes its own. The value carries no attestation and is stored in the job record, on the child's argv and in the notice environment, so it must not hold a secret.
 
 - Every terminal notice now carries the same common fields at `schema_version` 1, including `correlation` with the run's lifecycle ids. The `--notify` override adds `schema_version`, `run_id`, `label`, `sender`, `output_dir`, `correlation_id` and `correlation` beside its existing keys, none of which changes, and the MCP job notice adds `correlation`. `docs/internals/runtime.md` lists the fields each producer sends.
 
@@ -119,8 +119,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - Studio now uses one request builder to send JSON updates for projects, schedules, workflows, and other API resources.
 
-- Profiles warn when a nested `mcp` declaration leaves the MCP choice unset.
-  Agent launches, flow checkpoints and worker retries share the profile-origin record.
+- Agent launches, flow checkpoints and worker retries share the profile-origin record.
 
 - Profile loading reuses the declaration count for shared YAML merge mappings.
 
