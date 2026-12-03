@@ -100,7 +100,7 @@
       "__all__ = (\n    \"PRESSURE_LEVELS\",\n    \"REASON_UNRECOGNIZED\",\n    \"REASON_UNSUPPORTED_PLATFORM\",\n    \"host_load\",\n    \"load_average\",\n    \"memory_pressure\",\n)"
     ],
     "lionhub/src/lionhub/serve/cli/_remote_record.py": [
-      "__all__ = (\n    \"REMOTE_SKILL\",\n    \"RemoteRecord\",\n    \"caller_gone\",\n    \"close_manifest\",\n    \"close_row\",\n    \"create_row\",\n    \"note_manifest\",\n    \"reason_for\",\n    \"running_rows\",\n    \"start_run\",\n)"
+      "__all__ = (\n    \"RemoteRecord\",\n    \"caller_gone\",\n    \"close_manifest\",\n    \"close_row\",\n    \"create_row\",\n    \"note_manifest\",\n    \"reason_for\",\n    \"running_rows\",\n    \"start_run\",\n)"
     ],
     "lionhub/src/lionhub/serve/cli/catalog.py": [
       "__all__ = (\n    \"build_cli_parser\",\n    \"command_exists\",\n    \"iter_cli_seeds\",\n    \"load_cli_command\",\n    \"seed_for\",\n)"

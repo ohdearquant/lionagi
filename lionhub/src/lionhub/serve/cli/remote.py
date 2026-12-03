@@ -30,6 +30,8 @@ from typing import Any
 
 import yaml
 
+from lionhub.orchestration._remote_names import KILL_ACTOR
+from lionhub.orchestration._remote_names import REMOTE_ACTOR as _ACTOR
 from lionhub.orchestration.console import _refused_inside_an_agent, log_error, warn
 from lionhub.serve.cli import _remote_record as record
 from lionhub.serve.cli.registration import CliDeclaration, auto_register
@@ -59,7 +61,6 @@ _TAILNET_NETS = (
 _TIMEOUT_SECONDS = 30.0
 # How long `li kill` and an interrupted `li remote run` wait for a cancelled run to end.
 _CANCEL_WAIT_SECONDS = 60.0
-_ACTOR = "li_remote"
 
 
 class RemoteError(Exception):
@@ -686,7 +687,7 @@ async def kill_remote_row(
         db,
         row,
         status,
-        actor="li_kill",
+        actor=KILL_ACTOR,
         reason_code=RunReasons.CANCELLED_MANUAL_KILL if status == "cancelled" else None,
         summary=f"li kill: the remote run ended {status}. {user_reason}".strip(),
     )
