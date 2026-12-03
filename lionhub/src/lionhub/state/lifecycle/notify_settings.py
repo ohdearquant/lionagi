@@ -793,19 +793,21 @@ EnvBuilder = Callable[[RunTerminalEnvelope], Mapping[str, str]]
 # environment or notice ever holds one.
 MAX_CORRELATION_ID_CHARS = 200
 
-# Unicode categories a correlation_id may not hold: control (Cc) and format (Cf)
-# characters, and the line (Zl) and paragraph (Zp) separators. The value rides the
-# run's argv and environment and comes back in every notice, where any of these can
-# end or split a line a reader parses.
-_CORRELATION_ID_REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+# Unicode categories a correlation_id may not hold: control (Cc), format (Cf) and
+# surrogate (Cs) characters, and the line (Zl) and paragraph (Zp) separators. The value
+# rides the run's argv and environment and comes back in every notice, where a control,
+# format or separator character can end or split a line a reader parses. A lone
+# surrogate, which is what a byte that is not UTF-8 becomes in a POSIX argument, has no
+# UTF-8 form, so a notice or record written as UTF-8 cannot carry it.
+_CORRELATION_ID_REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
 
 
 def check_correlation_id(value: object) -> str:
     """Return *value* when a run can carry it as its caller's correlation_id.
 
     Raises ``ValueError`` naming the rule when *value* is not a string, is empty,
-    is longer than ``MAX_CORRELATION_ID_CHARS`` characters, or holds a control or
-    format character or a line or paragraph separator. A leading '-' is allowed:
+    is longer than ``MAX_CORRELATION_ID_CHARS`` characters, or holds a control,
+    format or surrogate character or a line or paragraph separator. A leading '-' is allowed:
     the value reaches a child's argv bound to its flag as one ``--correlation-id=``
     token. A caller with no value leaves the field out, and the notice then reads
     ``null``.
@@ -821,8 +823,8 @@ def check_correlation_id(value: object) -> str:
     for ch in value:
         if unicodedata.category(ch) in _CORRELATION_ID_REFUSED_CATEGORIES:
             raise ValueError(
-                f"correlation_id holds {ch!r}; it takes no control or format character "
-                "and no line or paragraph separator"
+                f"correlation_id holds {ch!r}; it takes no control, format or surrogate "
+                "character and no line or paragraph separator"
             )
     return value
 

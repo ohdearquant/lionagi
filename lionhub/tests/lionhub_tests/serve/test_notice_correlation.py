@@ -362,7 +362,7 @@ _REFUSED_CHARACTERS = {
 @pytest.mark.parametrize("ch", list(_REFUSED_CHARACTERS.values()), ids=list(_REFUSED_CHARACTERS))
 def test_a_control_or_format_character_is_refused_at_every_entry_point(tmp_path, ch):
     value = f"caller{ch}1"
-    rule = "takes no control or format character"
+    rule = "takes no control, format or surrogate character"
 
     with pytest.raises(ValueError, match=rule):
         notify_settings.check_correlation_id(value)
@@ -370,6 +370,30 @@ def test_a_control_or_format_character_is_refused_at_every_entry_point(tmp_path,
         jobs.submit("agent", [], prompt="hi", cwd=str(tmp_path), correlation_id=value)
     for path in ("agent", "orchestrate flow", "orchestrate fanout"):
         to_value = build_parser_for(path)._option_string_actions["--correlation-id"].type
+        with pytest.raises(argparse.ArgumentTypeError, match=rule):
+            to_value(value)
+
+
+# A lone surrogate has no UTF-8 form. '\udcff' is what the byte 0xff becomes in a POSIX
+# argument, so a command line can hand one to the parser.
+_SURROGATES = {"lone-high-surrogate": "\ud800", "undecodable-argv-byte": "\udcff"}
+_ENTRY_POINTS = ("library", "mcp submit", "agent", "orchestrate flow", "orchestrate fanout")
+
+
+@pytest.mark.parametrize("ch", list(_SURROGATES.values()), ids=list(_SURROGATES))
+@pytest.mark.parametrize("entry_point", _ENTRY_POINTS)
+def test_a_lone_surrogate_is_refused_at_each_entry_point(tmp_path, entry_point, ch):
+    value = f"caller{ch}1"
+    rule = "takes no control, format or surrogate character"
+
+    if entry_point == "library":
+        with pytest.raises(ValueError, match=rule):
+            notify_settings.check_correlation_id(value)
+    elif entry_point == "mcp submit":
+        with pytest.raises(jobs.SubmitInputError, match=rule):
+            jobs.submit("agent", [], prompt="hi", cwd=str(tmp_path), correlation_id=value)
+    else:
+        to_value = build_parser_for(entry_point)._option_string_actions["--correlation-id"].type
         with pytest.raises(argparse.ArgumentTypeError, match=rule):
             to_value(value)
 

@@ -225,7 +225,11 @@ async def test_cancelling_the_listing_reaps_the_child(profile, agy):
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-    assert not psutil.pid_exists(pid)
+    # A cancel that lands while the spawn is still being registered returns at once,
+    # and a retained cleanup task kills and reaps the child within five seconds.
+    async with asyncio.timeout(10):
+        while psutil.pid_exists(pid):
+            await asyncio.sleep(0.02)
 
 
 def test_incomplete_stdout_after_leader_exit_cannot_confirm_absence(

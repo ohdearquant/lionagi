@@ -1579,8 +1579,9 @@ settings is only true if it walks the way the run walks.
    directory, is a read failure that names both paths. It is not skipped: as with the
    dangling link of Decision 1, it ends the search and nothing farther is read. Without a
    root the walk is today's, over the run's directory made absolute with its links kept as
-   written: a relative path such as `.` starts from the working directory, and a `..` is
-   dropped. The value must be an absolute path to an existing directory. Any other value
+   written: a relative path such as `.` starts from the working directory, and a `..`
+   removes the name before it as text, without reading the filesystem, so `link/..` is the
+   directory that holds `link` wherever `link` points. The value must be an absolute path to an existing directory. Any other value
    raises a `ConfigurationError` naming the variable and the value at the first settings
    read, instead of falling back to an unbounded walk.
    Unset or empty means today's walk.
