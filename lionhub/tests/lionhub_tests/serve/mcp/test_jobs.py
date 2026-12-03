@@ -309,18 +309,35 @@ def _wait_until_exited_unreaped(pid: int, timeout: float = 10.0) -> bool:
     return False
 
 
-def test_pid_alive_reaps_zombie_child():
-    """A detached child that exited must not read as alive via kill -0 (zombie)."""
-    import subprocess
+def test_pid_alive_reads_an_exited_child_as_gone_and_leaves_its_exit_status():
+    """An exited child reads as not alive, and its own waiter still gets its exit code.
 
-    p = subprocess.Popen(["sleep", "0.05"], start_new_session=True)
+    ``kill -0`` answers yes for a zombie, so the probe has to recognise one. A
+    recorded pid can also name a child that other code in this process spawned
+    and waits on, once the number has been handed on, so the probe must not
+    consume the exit status: ``Popen.wait()`` reports 0 for a child whose status
+    something else already read, which is why the child exits 7 here. A running
+    child read the same way is the control.
+    """
+    import subprocess
+    import sys
+
+    running = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True
+    )
+    try:
+        assert jobs._pid_alive(running.pid) is True
+    finally:
+        running.kill()
+        running.wait()
+
+    p = subprocess.Popen([sys.executable, "-c", "raise SystemExit(7)"], start_new_session=True)
     if not _wait_until_exited_unreaped(p.pid):
         p.kill()
         p.wait()
         raise AssertionError("child did not exit before the deadline")
     assert jobs._pid_alive(p.pid) is False
-    with pytest.raises(ChildProcessError):
-        os.waitpid(p.pid, os.WNOHANG)
+    assert p.wait(timeout=5) == 7
 
 
 def test_submit_reaps_the_child_it_spawns(sandbox, monkeypatch):
@@ -966,10 +983,11 @@ def test_a_process_that_exited_reports_gone_even_with_no_identity_to_compare(
 def test_a_process_that_exited_under_another_parent_does_not_read_as_alive(sandbox):
     """The same case with a real process instead of a double.
 
-    The liveness probe reaps only its own children, so it can only settle the
-    question for a job it spawned itself. Every other server sharing the job
-    store is in the position this test is in: the exited process here is a
-    grandchild, so nothing this test does can reap it, and ``kill -0`` keeps
+    The liveness probe recognises an exited process only when it is its own
+    child, so it can only settle the question for a job it spawned itself.
+    Every other server sharing the job store is in the position this test is
+    in: the exited process here is a grandchild, so nothing this test does can
+    reap it, and ``kill -0`` keeps
     answering yes for as long as it sits there. A live control runs through the
     same assertions in the same invocation, so a probe that had simply stopped
     working could not produce this result.
@@ -2955,15 +2973,16 @@ def test_an_ordinary_prompt_is_not_caught_by_the_size_guard(tmp_path, monkeypatc
 # the same code path answering differently when the probe succeeds.
 
 
-def test_a_waitpid_failure_that_is_not_a_missing_child_does_not_decide_liveness(monkeypatch):
-    """waitpid can fail for reasons that say nothing about the process.
+def test_a_process_table_read_that_fails_does_not_decide_liveness(monkeypatch):
+    """The exited-child read can fail for reasons that say nothing about the process.
 
-    Only ChildProcessError carries information here: it means the pid is not
-    ours to reap, so the direct probe is authoritative. Any other failure of
-    waitpid is a failed measurement, and a failed measurement must not become
-    the answer. The direct probe still decides, in both directions.
+    A failed read is a failed measurement, and a failed measurement must not
+    become the answer. The direct probe still decides, in both directions.
     """
-    monkeypatch.setattr(jobs.os, "waitpid", _raise(OSError(5, "I/O error")))
+    import psutil
+
+    monkeypatch.setattr(psutil, "Process", _raise(psutil.AccessDenied(4242)))
+    assert jobs._is_exited_own_child(4242) is False
 
     monkeypatch.setattr(jobs.os, "kill", lambda pid, sig: None)
     assert jobs._pid_alive(4242) is True
@@ -2979,7 +2998,7 @@ def test_a_process_we_may_not_signal_is_alive_rather_than_absent(monkeypatch):
     error, which is a positive answer to the only question being asked. Reading
     it as absence would report a live run as finished.
     """
-    monkeypatch.setattr(jobs.os, "waitpid", _raise(ChildProcessError()))
+    monkeypatch.setattr(jobs, "_is_exited_own_child", lambda pid: False)
 
     monkeypatch.setattr(jobs.os, "kill", _raise(PermissionError(1, "not permitted")))
     assert jobs._pid_alive(4242) is True

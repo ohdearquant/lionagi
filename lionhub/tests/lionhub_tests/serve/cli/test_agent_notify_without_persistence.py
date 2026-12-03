@@ -163,7 +163,7 @@ async def test_agent_notice_carries_the_last_assistant_message(
         return "formatted result"
 
     monkeypatch.setattr(Branch, "operate", operate)
-    await agent_mod._run_agent("codex/model", "try the command", notify="capture-notify {payload}")
+    await agent_mod._run_agent("codex/model", "try the command", notify="capture-notify")
 
     [payload] = captured_notify
     artifact = run.state_root / "notify-final-response.txt"
@@ -274,7 +274,7 @@ async def test_failed_resume_notice_omits_the_previous_assistant_reply(
             "codex/model",
             "continue the work",
             resume="resumed-branch",
-            notify="capture-notify {payload}",
+            notify="capture-notify",
         )
 
     [payload] = captured_notify

@@ -6,6 +6,9 @@
     "lionhub/src/lionhub/state/engine.py": [
       "os.environ.get:\"LIONAGI_SQLITE_BUSY_TIMEOUT_MS\"",
       "os.environ.get:\"LIONAGI_SQLITE_BUSY_TIMEOUT_MS\""
+    ],
+    "lionhub/src/lionhub/state/lifecycle/notify_settings.py": [
+      "os.environ.get:\"LIONAGI_MCP_NOTIFY_COMMAND\""
     ]
   },
   "package_exports": {
@@ -55,7 +58,7 @@
       "__all__ = (\n    \"ConsumerAlreadyActiveError\",\n    \"ConsumerAlreadyRetiredError\",\n    \"ConsumerChange\",\n    \"ConsumerCompatibilityError\",\n    \"ConsumerNotRegisteredError\",\n    \"ConsumerRegistration\",\n    \"ConsumerRetiredError\",\n    \"ConsumerSchemaError\",\n    \"EligibilityCounts\",\n    \"ack_delivery\",\n    \"change_consumer\",\n    \"eligibility_counts\",\n    \"get_owed_transition\",\n    \"is_acknowledged\",\n    \"reconcile_unacknowledged\",\n    \"register_consumer\",\n    \"retire_consumer\",\n)"
     ],
     "lionhub/src/lionhub/state/lifecycle/notify_settings.py": [
-      "__all__ = (\n    \"NotifyConfigResolution\",\n    \"NotifyProvenance\",\n    \"DurableRunRecorder\",\n    \"PayloadBuilder\",\n    \"ResolvedNotifyHandler\",\n    \"RunNotifyRecord\",\n    \"build_handler\",\n    \"classify_notify_provenance\",\n    \"record_notify_outcome_to_run\",\n    \"record_notify_rejection_to_run\",\n    \"register_run_notify_outcome_scope\",\n    \"register_settings_terminal_callback\",\n    \"resolve_notify_config\",\n    \"resolve_durable_global_config\",\n    \"unregister_run_notify_outcome_scope\",\n)"
+      "__all__ = (\n    \"MAX_CORRELATION_ID_CHARS\",\n    \"NotifyConfigResolution\",\n    \"NotifyProvenance\",\n    \"DurableRunRecorder\",\n    \"PayloadBuilder\",\n    \"ResolvedNotifyHandler\",\n    \"RunNotifyRecord\",\n    \"NotifySettingsExplanation\",\n    \"NotifySettingsSource\",\n    \"build_handler\",\n    \"check_correlation_id\",\n    \"classify_notify_provenance\",\n    \"explain_notify_settings\",\n    \"record_notify_outcome_to_run\",\n    \"record_notify_rejection_to_run\",\n    \"register_run_notify_outcome_scope\",\n    \"register_settings_terminal_callback\",\n    \"resolve_notify_config\",\n    \"resolve_durable_global_config\",\n    \"unregister_run_notify_outcome_scope\",\n)"
     ],
     "lionhub/src/lionhub/state/lifecycle/schedules.py": [
       "__all__ = (\"ScheduleLifecycleAdapter\",)"
@@ -255,13 +258,17 @@
       "DurableRunRecorder",
       "NotifyConfigResolution",
       "NotifyProvenance",
+      "NotifySettingsExplanation",
+      "NotifySettingsSource",
       "ResolvedNotifyHandler",
       "RunNotifyRecord",
       "TerminalNoticeContext",
       "bind_terminal_notice_context",
       "build_handler",
       "build_terminal_notice_payload",
+      "check_correlation_id",
       "classify_notify_provenance",
+      "explain_notify_settings",
       "record_notify_outcome_to_run",
       "record_notify_rejection_to_run",
       "register_run_notify_outcome_scope",

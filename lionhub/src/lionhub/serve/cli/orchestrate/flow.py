@@ -47,12 +47,14 @@ from lionhub.orchestration.flow.graph import (
     write_graph_copy,
 )
 from lionhub.orchestration.job import classify_exception
+from lionhub.orchestration.runs import RunDir
 from lionhub.orchestration.spawn import (
     _PROFILE_TOOL_FIELDS,
     _is_light_codex,
     parse_model_spec,
     strip_connector_grant,
 )
+from lionhub.state.lifecycle.notify_settings import check_correlation_id
 from lionhub.tools.communication.messenger import LionMessenger
 
 from .._agent_depth import stamp_worker_depth
@@ -428,6 +430,155 @@ def _artifact_directive(run, node_id: str, leg_expected: list[dict]) -> str:
         note += (
             f" REQUIRED: write {required_paths} in that directory — the run "
             "is marked failed if it is missing at completion."
+        )
+    return note
+
+
+def _prior_artifact_dirs(
+    checkpoint_ops: dict[str, dict], source_run: RunDir | None
+) -> dict[str, Path]:
+    """Where each op a checkpoint completed keeps its files, keyed by agent id.
+
+    The op's own recorded directory wins: a resume carries the entry over unchanged,
+    so a chain of resumes still names the run that wrote the files. An entry from a
+    checkpoint written before ops recorded their directory falls back to the run
+    being resumed; a resume whose run being resumed was itself a resume is refused
+    before this, by _refuse_an_unrecorded_resume_chain.
+    """
+    dirs: dict[str, Path] = {}
+    for agent_id, entry in checkpoint_ops.items():
+        if not isinstance(entry, dict) or entry.get("status") != "completed":
+            continue
+        recorded = entry.get("artifact_dir")
+        if isinstance(recorded, str) and recorded:
+            dirs[agent_id] = Path(recorded)
+        elif source_run is not None:
+            dirs[agent_id] = source_run.agent_artifact_dir(agent_id)
+    return dirs
+
+
+class _ResumeLinkUnknownError(Exception):
+    """The records cannot say whether the run being resumed was itself a resume."""
+
+
+async def _source_run_resumed_from(source_run: RunDir, session_id: object) -> str | None:
+    """The run or session that the run being resumed itself resumed, or None when it resumed none.
+
+    run.json names the run for a resume made since runs recorded that link; before that,
+    only the session row's node_metadata named the session.
+
+    Raises:
+        _ResumeLinkUnknownError: run.json does not name the link and the session row cannot
+            answer: the checkpoint names no session, there is no state store, the store
+            cannot be read, or it holds no row for the session. None of these says the
+            run was not a resume.
+    """
+    with contextlib.suppress(OSError, UnicodeError, json.JSONDecodeError, AttributeError):
+        recorded = source_run.read_manifest().get("resumed_from_run")
+        if isinstance(recorded, str) and recorded:
+            return recorded
+    if not isinstance(session_id, str) or not session_id:
+        raise _ResumeLinkUnknownError("its checkpoint names no session")
+    from lionhub.state.db import StateDB, read_only_open_supported, state_db_known_absent
+
+    if state_db_known_absent():
+        raise _ResumeLinkUnknownError("there is no state store to read its session record from")
+    try:
+        async with StateDB(readonly=read_only_open_supported()) as db:
+            row = await db.get_session(session_id)
+    except Exception as exc:  # noqa: BLE001 - any failure leaves the question open
+        raise _ResumeLinkUnknownError(
+            f"its session record could not be read from the state store "
+            f"({type(exc).__name__}: {exc})"
+        ) from exc
+    if row is None:
+        raise _ResumeLinkUnknownError(
+            f"the state store holds no record of its session {session_id}"
+        )
+    node_metadata = row.get("node_metadata")
+    earlier = node_metadata.get("resumed_from") if isinstance(node_metadata, dict) else None
+    return earlier if isinstance(earlier, str) and earlier else None
+
+
+async def _refuse_an_unrecorded_resume_chain(
+    checkpoint: dict[str, Any], source_run: RunDir | None
+) -> None:
+    """Refuse a resume that cannot tell which run holds a completed op's files.
+
+    A checkpoint entry with no recorded directory was written before ops recorded one,
+    and _prior_artifact_dirs then takes the run being resumed as the run that wrote the
+    op. When that run was itself a resume it carried the op over without running it,
+    so the op's files are in an earlier run and its own directory for the op holds
+    none of them. The workers downstream would read nothing, so the resume is refused.
+    It is refused too when the records cannot say whether that run was a resume.
+    """
+    if source_run is None:
+        return
+    ops = checkpoint.get("ops")
+    unrecorded = sorted(
+        agent_id
+        for agent_id, entry in (ops.items() if isinstance(ops, dict) else ())
+        if isinstance(entry, dict)
+        and entry.get("status") == "completed"
+        and not (isinstance(entry.get("artifact_dir"), str) and entry["artifact_dir"])
+    )
+    if not unrecorded:
+        return
+    try:
+        earlier = await _source_run_resumed_from(source_run, checkpoint.get("session_id"))
+    except _ResumeLinkUnknownError as unknown:
+        raise FlowResumeError(
+            f"Resume refused: the checkpoint of run {source_run.run_id} does not record where "
+            f"operation(s) {', '.join(unrecorded)} wrote their files, and whether that run was "
+            f"itself a resume cannot be told: {unknown}. If it was, an earlier run holds those "
+            "files. Start a fresh run."
+        ) from unknown
+    if earlier is None:
+        return
+    raise FlowResumeError(
+        f"Resume refused: run {source_run.run_id} was itself a resume of {earlier}, and its "
+        f"checkpoint does not record where operation(s) {', '.join(unrecorded)} wrote their "
+        "files, which an earlier run holds. Start a fresh run."
+    )
+
+
+def _upstream_note(
+    run,
+    agent_ids: list[str],
+    deps: list[int],
+    prior_artifact_dirs: dict[str, Path],
+    *,
+    will_run: bool,
+) -> str:
+    """The upstream-deps pointer for one worker's artifact instructions.
+
+    An upstream op an earlier run completed is pointed at that run's directory, named
+    read-only in the worker's prompt. When the worker will run and such a directory is gone, the
+    resume is refused here, before any worker starts, rather than handing over a
+    directory that holds nothing.
+    """
+    parts = []
+    earlier = False
+    for j in deps:
+        dep_id = agent_ids[j]
+        prior = prior_artifact_dirs.get(dep_id)
+        if prior is None:
+            parts.append(f"step {j + 1} ({dep_id}): {run.agent_artifact_dir(dep_id)}/")
+            continue
+        if will_run and not prior.is_dir():
+            raise FlowResumeError(
+                f"Resume refused: operation {dep_id} completed in an earlier run, but its "
+                f"artifact directory {prior} is missing, so the operations that read its "
+                "files cannot run. Restore that directory or start a fresh run."
+            )
+        earlier = True
+        parts.append(f"step {j + 1} ({dep_id}): {prior}/ (earlier run, read-only)")
+    note = f" Upstream deps: {'; '.join(parts)}."
+    if earlier:
+        note += (
+            " A directory marked earlier run holds files an earlier run of this flow wrote;"
+            " read them there and do not change them. Write your own files only in your"
+            " artifact directory."
         )
     return note
 
@@ -889,6 +1040,9 @@ class _DagState:
     worker_branches: dict[str, object] = field(default_factory=dict)
     messenger_bound: dict[str, bool] = field(default_factory=dict)
     contained_worker_profiles: dict[str, str] = field(default_factory=dict)
+    # agent_id → the earlier run's directory for each op a resumed checkpoint
+    # completed; the op's checkpoint entry keeps naming it on every later resume.
+    prior_artifact_dirs: dict[str, Path] = field(default_factory=dict)
 
 
 @dataclass
@@ -962,8 +1116,16 @@ async def _build_dag(
     reactive_spec: str,
     max_spawn: int,
     checkpoint_plan: list[dict] | None = None,
+    prior_artifact_dirs: dict[str, Path] | None = None,
 ) -> _DagState:
-    """Wire worker branches into the operation graph builder and snapshot to Studio."""
+    """Wire worker branches into the operation graph builder and snapshot to Studio.
+
+    *prior_artifact_dirs* names, for each op a resumed checkpoint completed, the
+    directory an earlier run wrote its files to. A worker that will run is pointed
+    there for such an upstream op, and the resume is refused before any worker
+    starts when that directory is gone.
+    """
+    prior_artifact_dirs = prior_artifact_dirs or {}
     assignments = plan_result.assignments
     agent_ids = plan_result.agent_ids
     dep_indices = plan_result.dep_indices
@@ -1050,11 +1212,13 @@ async def _build_dag(
             ctx.append({"assignment_inputs": list(ta.inputs)})
         artifact_note = _artifact_directive(env.run, agent_ids[i], leg_expected)
         if dep_indices[i]:
-            ups = "; ".join(
-                f"step {j + 1} ({agent_ids[j]}): {env.run.agent_artifact_dir(agent_ids[j])}/"
-                for j in dep_indices[i]
+            artifact_note += _upstream_note(
+                env.run,
+                agent_ids,
+                dep_indices[i],
+                prior_artifact_dirs,
+                will_run=agent_ids[i] not in prior_artifact_dirs,
             )
-            artifact_note += f" Upstream deps: {ups}."
         ctx.append({"artifact_instructions": artifact_note})
         if env.team_data:
             ctx.append(
@@ -1163,6 +1327,7 @@ async def _build_dag(
         worker_branches=worker_branches,
         messenger_bound=worker_messenger_bound,
         contained_worker_profiles=contained_worker_profiles,
+        prior_artifact_dirs=prior_artifact_dirs,
     )
 
 
@@ -1920,7 +2085,15 @@ async def _execute_dag(
             _checkpoint_tasks.append(
                 _asyncio.ensure_future(
                     _checkpoint_writer.record(
-                        sig.name, status=status, response=response, flow_context=flow_ctx
+                        sig.name,
+                        status=status,
+                        response=response,
+                        flow_context=flow_ctx,
+                        # A pre-completed op's files stay in the run that wrote them.
+                        artifact_dir=str(
+                            dag_state.prior_artifact_dirs.get(sig.name)
+                            or env.run.agent_artifact_dir(sig.name)
+                        ),
                     )
                 )
             )
@@ -3239,10 +3412,12 @@ async def _run_flow(
     project: str | None = None,
     pack: str | None = None,
     resume_checkpoint: dict | None = None,
+    resume_source_run: RunDir | None = None,
     allow_degraded_context: bool = False,
     retry_failed: bool = False,
     notify: str | None = None,
     notify_sender: str | None = None,
+    correlation_id: str | None = None,
     mcp_config: str | None = None,
     no_mcp_config: bool = False,
     mcp_submit_snapshot: str | None = None,
@@ -3319,6 +3494,7 @@ async def _run_flow(
             "mcp_config": _canonical_mcp_config(mcp_config, base=mcp_launch_dir),
             "no_mcp_config": no_mcp_config,
             "mcp_launch_dir": mcp_launch_dir,
+            "correlation_id": correlation_id,
         }
         if no_mcp_config_source is not None:
             _checkpoint_config["no_mcp_config_source"] = no_mcp_config_source
@@ -3398,7 +3574,9 @@ async def _run_flow(
         _notify_scope_name: str | None = None
         _notify_entity_kind = "invocation" if invocation_id else "session"
         _notify_entity_id = invocation_id if invocation_id else str(env.session.id)
-        notice_context = notice_context_for_run(env.run, cwd=cwd, sender=notify_sender)
+        notice_context = notice_context_for_run(
+            env.run, cwd=cwd, sender=notify_sender, correlation_id=correlation_id
+        )
         if notify:
             from lionhub.state.lifecycle.notify_settings import (
                 record_notify_rejection_to_run,
@@ -3423,6 +3601,7 @@ async def _run_flow(
                 on_rejection=_notify_override_refused,
                 run=env.run,
                 final_response=lambda: getattr(env, "_notify_final_response", None),
+                notice_context=notice_context,
             )
             env._capture_notify_response = _notify_scope_name is not None
 
@@ -3475,6 +3654,14 @@ async def _run_flow(
         }
         if resume_checkpoint is not None and resume_checkpoint.get("session_id"):
             _extra_node_metadata["resumed_from"] = resume_checkpoint["session_id"]
+        # run.json names the run and session a resumed run continues, so the link
+        # survives without the state database.
+        _resume_manifest: dict = {}
+        if resume_checkpoint is not None:
+            if resume_source_run is not None:
+                _resume_manifest["resumed_from_run"] = resume_source_run.run_id
+            if resume_checkpoint.get("session_id"):
+                _resume_manifest["resumed_from_session"] = resume_checkpoint["session_id"]
         # The playbook file that ran and, when it hid one, the user's global file of the
         # same name; a resume replays them from the checkpoint config.
         _extra_node_metadata.update(playbook_resolution or {})
@@ -3504,6 +3691,7 @@ async def _run_flow(
                 project=project,
                 artifact_contract=artifact_contract,
                 extra_node_metadata=_extra_node_metadata,
+                run_manifest_extra=_resume_manifest,
             )
 
             _worker_owner = (env._live_persist or {}).get("worker_spawn_owner")
@@ -3546,6 +3734,7 @@ async def _run_flow(
                 show_graph=show_graph,
                 reactive_spec=reactive_spec,
                 resume_checkpoint=resume_checkpoint,
+                resume_source_run=resume_source_run,
                 allow_degraded_context=allow_degraded_context,
                 retry_failed=retry_failed,
                 checkpoint_config=_checkpoint_config,
@@ -3788,6 +3977,7 @@ async def _run_flow_inner(
     retry_failed: bool = False,
     checkpoint_config: dict | None = None,
     graph_source: GraphSource | None = None,
+    resume_source_run: RunDir | None = None,
 ) -> str:
     """Sequence the flow phases: plan → [dry-run] → build → execute → synthesize → finalize.
 
@@ -4035,6 +4225,11 @@ async def _run_flow_inner(
         reactive_spec=reactive_spec,
         max_spawn=max_spawn,
         checkpoint_plan=plan_entries if resume_checkpoint is not None else None,
+        prior_artifact_dirs=(
+            _prior_artifact_dirs(resume_checkpoint.get("ops") or {}, resume_source_run)
+            if resume_checkpoint is not None
+            else None
+        ),
     )
 
     if resume_checkpoint is not None:
@@ -4125,11 +4320,14 @@ async def _resume_flow(
     show_graph: bool = False,
     notify: str | None = None,
     notify_sender: str | None = None,
+    correlation_id: str | None = None,
 ) -> tuple[str, str]:
     """Resolve a checkpointed run/session id and replay it through _run_flow.
     dry_run/show_graph/notify/notify_sender come from the current invocation (presentation
-    overrides); every other _run_flow kwarg replays the persisted config."""
+    overrides). correlation_id replays the checkpointed value unless this invocation passes
+    its own, which replaces it. Every other _run_flow kwarg replays the persisted config."""
     _run_dir, checkpoint = await resolve_checkpoint_target(target)
+    await _refuse_an_unrecorded_resume_chain(checkpoint, _run_dir)
     config = dict(checkpoint.get("config") or {})
     # A written graph's run: its plan is replayed from the checkpoint, and the copy of the
     # graph in the run's directory must still hold the bytes the checkpoint recorded.
@@ -4232,10 +4430,22 @@ async def _resume_flow(
     if notify is not None:
         config["notify"] = notify
     config["notify_sender"] = notify_sender
+    # The caller's id belongs to the run, so a resume without one keeps the id the
+    # run started with; the checkpoint is a file, so its value is checked again.
+    if correlation_id is not None:
+        config["correlation_id"] = correlation_id
+    elif config.get("correlation_id") is not None:
+        try:
+            config["correlation_id"] = check_correlation_id(config["correlation_id"])
+        except ValueError as exc:
+            raise FlowResumeError(
+                f"The recorded correlation_id is unusable ({exc}); pass --correlation-id to replace it."
+            ) from None
     try:
         return await _run_flow(
             prompt=checkpoint.get("prompt", ""),
             resume_checkpoint=checkpoint,
+            resume_source_run=_run_dir,
             allow_degraded_context=allow_degraded_context,
             retry_failed=retry_failed,
             **({"graph_source": graph_source} if graph_source is not None else {}),

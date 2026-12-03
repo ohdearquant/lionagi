@@ -234,6 +234,36 @@ async def test_the_raised_sign_in_failure_carries_the_same_hint(monkeypatch, set
 
 
 @pytest.mark.asyncio
+async def test_a_deadline_that_ends_the_call_is_a_timeout_not_a_sign_in_failure(monkeypatch):
+    """The sign-in hint answers only agy's own refusal. When lionagi's deadline ends the call
+    first, under the sandbox with the keychain left out, the call ends in a timeout and nothing
+    it raises names the keychain, so a slow turn is never reported as a sign-in to repair."""
+    import asyncio
+
+    from lionhub.providers.google.gemini_code import GeminiCLIEndpoint
+
+    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
+    started = asyncio.Event()
+
+    async def slow_turn(_request):
+        started.set()
+        await asyncio.sleep(60)
+        yield _success_obj()
+
+    with patch(
+        "lionhub.providers.google.gemini_code.stream_gemini_cli_events", side_effect=slow_turn
+    ):
+        with pytest.raises(asyncio.TimeoutError) as info:
+            await asyncio.wait_for(
+                GeminiCLIEndpoint()._call({"request": _make_request()}, {}), timeout=0.2
+            )
+    assert started.is_set()
+    assert "keychain" not in repr(info.value)
+    assert not isinstance(info.value, ProviderAuthError)
+
+
+@pytest.mark.asyncio
 async def test_another_failed_status_does_not_name_the_keychain():
     chunks = await _run_chunks([_success_obj(status="ERROR", response="", error="quota exceeded")])
     errors = [c for c in chunks if c.type == "error"]

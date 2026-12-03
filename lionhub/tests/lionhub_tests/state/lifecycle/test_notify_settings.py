@@ -81,6 +81,16 @@ def test_executable_notice_and_lifecycle_envelope_share_a_schema_version():
             "exec_adapter_argv_not_a_list_of_strings",
         ),
         ({"adapter": {"kind": "exec", "argv": []}}, "on_terminal_command_is_empty"),
+        ("notify-run --payload={payload}", "on_terminal_placeholder_in_argv"),
+        ("notify-run {payload}", "on_terminal_placeholder_in_argv"),
+        (
+            {"adapter": {"kind": "exec", "argv": ["sh", "-c", "notify {payload}"]}},
+            "on_terminal_placeholder_in_argv",
+        ),
+        (
+            {"adapter": {"kind": "exec", "argv": ["notify-run", "{invocation_id}"]}},
+            "on_terminal_placeholder_in_argv",
+        ),
         ({"adapter": {"kind": "python", "ref": "unqualified"}}, "python_adapter_ref_invalid"),
         ({"adapter": {"kind": "unsupported"}}, "adapter_kind_unsupported"),
     ],
@@ -125,6 +135,75 @@ def test_durable_resolution_reports_only_scope_and_reason(scope, caplog):
     assert [record.getMessage() for record in caplog.records] == [
         f"notify.on_terminal {scope} configuration rejected: {outcome.reason}"
     ]
+
+
+_PAYLOAD_ENV = "LIONAGI_NOTIFY_PAYLOAD"
+_INVOCATION_ID_ENV = "LIONAGI_NOTIFY_INVOCATION_ID"
+
+
+@pytest.mark.parametrize(
+    ("source", "token", "env_var"),
+    [
+        ("notify-run --payload={payload}", "--payload={payload}", _PAYLOAD_ENV),
+        # Quoting keeps the script one token, so the shell check passes it.
+        ("sh -c 'notify {payload}'", "notify {payload}", _PAYLOAD_ENV),
+        (
+            {"adapter": {"kind": "exec", "argv": ["notify", "x{payload}"]}},
+            "x{payload}",
+            _PAYLOAD_ENV,
+        ),
+        # A whole argument is refused too: the program it is handed to may evaluate it.
+        ("notify-run {payload}", "{payload}", _PAYLOAD_ENV),
+        ("notify-run '{payload}'", "{payload}", _PAYLOAD_ENV),
+        ("sh -c {payload}", "{payload}", _PAYLOAD_ENV),
+        (
+            {"adapter": {"kind": "exec", "argv": ["/bin/sh", "-c", "{payload}"]}},
+            "{payload}",
+            _PAYLOAD_ENV,
+        ),
+        # The payload as the program itself.
+        ("{payload}", "{payload}", _PAYLOAD_ENV),
+        ({"adapter": {"kind": "exec", "argv": ["{payload}"]}}, "{payload}", _PAYLOAD_ENV),
+        ("notify-run --id={invocation_id}", "--id={invocation_id}", _INVOCATION_ID_ENV),
+        (
+            {"adapter": {"kind": "exec", "argv": ["notify-run", "{invocation_id}"]}},
+            "{invocation_id}",
+            _INVOCATION_ID_ENV,
+        ),
+    ],
+)
+def test_a_placeholder_carrying_outside_text_is_refused_anywhere_in_argv(
+    source, token, env_var, caplog
+):
+    with caplog.at_level(logging.WARNING, logger=notify_settings.__name__):
+        resolution = resolve_notify_config(override=source)
+
+    assert resolution.handler is None
+    assert resolution.reason == "on_terminal_placeholder_in_argv"
+    [record] = caplog.records
+    assert repr(token) in record.getMessage()
+    assert env_var in record.getMessage()
+    assert "stdin" in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    ("source", "argv"),
+    [
+        ("notify-run --status={status}", ("notify-run", "--status={status}")),
+        ("notify-run {status}", ("notify-run", "{status}")),
+        ("notify-run", ("notify-run",)),
+        (
+            {"adapter": {"kind": "exec", "argv": ["notify-run", "{status}"]}},
+            ("notify-run", "{status}"),
+        ),
+    ],
+)
+def test_a_template_without_those_placeholders_still_resolves(source, argv):
+    resolution = resolve_notify_config(override=source)
+
+    assert resolution.reason is None
+    assert resolution.handler is not None
+    assert resolution.handler.argv == argv
 
 
 def test_legacy_resolution_keeps_diagnostic_and_disabled_config_is_silent(caplog):

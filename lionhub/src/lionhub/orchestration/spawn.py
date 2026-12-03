@@ -33,6 +33,7 @@ from lionagi.service.providers import (
 )
 from lionhub.orchestration._plugin_files import _resolve_plugin_file, _warn_if_shadowing_plugin_file
 from lionhub.orchestration._profile_mcp import MCP_NONE
+from lionhub.orchestration.arguments import BoundedString
 from lionhub.orchestration.frontmatter import _strip_frontmatter_prefix
 from lionhub.orchestration.frontmatter import parse_frontmatter as _parse_frontmatter
 from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, WORKLOADS
@@ -745,6 +746,23 @@ def resolve_persisted_effort(
 # ── CLI common args ───────────────────────────────────────────────────────
 
 
+class _CorrelationIdArgument(BoundedString):
+    """The ``--correlation-id`` value, refused by the parser where an MCP submit refuses it.
+
+    The length limits stay on the argument, where the MCP projection reads them; the
+    rest of the rule is ``check_correlation_id``, so the two entry points agree.
+    """
+
+    def __call__(self, raw: str) -> str:
+        from lionhub.state.lifecycle.notify_settings import check_correlation_id
+
+        value = super().__call__(raw)
+        try:
+            return check_correlation_id(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def add_common_cli_args(
     parser: argparse.ArgumentParser,
     *,
@@ -757,6 +775,8 @@ def add_common_cli_args(
     flag that appears in ``--help`` breaks callers whose invocations parse
     today, and instead say at parse time that it does nothing here.
     """
+    from lionhub.state.lifecycle.notify_settings import MAX_CORRELATION_ID_CHARS
+
     parser.add_argument(
         "--yolo",
         action="store_true",
@@ -817,6 +837,16 @@ def add_common_cli_args(
         "--notify-sender",
         metavar="LABEL",
         help="Include this sender label in the configured terminal notice.",
+    )
+    parser.add_argument(
+        "--correlation-id",
+        metavar="ID",
+        type=_CorrelationIdArgument(MAX_CORRELATION_ID_CHARS, allow_empty=False),
+        default=None,
+        help=(
+            "Your own value for matching this run to its terminal notice. It is "
+            "returned unchanged as correlation_id in every notice the run sends."
+        ),
     )
     parser.add_argument(
         "--timeout",
@@ -887,9 +917,11 @@ def add_common_cli_args(
         metavar="CMD",
         default=None,
         help=(
-            "Shell command template run once this run reaches its terminal "
-            "status. Overrides .lionagi/settings.yaml notify.on_terminal. "
-            "Substitutes {payload} (full JSON), {status}, {invocation_id}."
+            "Command run once this run reaches its terminal status, split into "
+            "arguments with no shell. Overrides .lionagi/settings.yaml "
+            "notify.on_terminal. The JSON payload arrives on stdin and in "
+            "LIONAGI_NOTIFY_PAYLOAD. {status} is substituted into arguments; "
+            "{payload} and {invocation_id} are refused there."
         ),
     )
 
@@ -901,7 +933,19 @@ def _validate_bare_name(name: str) -> None:
     validate_bare_name(name, label="agent profile name")
 
 
-def build_deadline_preamble(timeout_seconds: int) -> str:
+def split_run_deadline(total_seconds: float) -> tuple[float, float]:
+    """Divide one run deadline between a leg and its automatic continuation.
+
+    The continuation gets a tenth of the deadline, at least 60 seconds and never
+    more than half of it, so a short deadline still leaves the first leg the larger
+    share. The two shares add up to *total_seconds*, so the run as a whole ends
+    inside the deadline the caller or the profile set.
+    """
+    window = min(max(total_seconds / 10, 60), total_seconds / 2)
+    return total_seconds - window, window
+
+
+def build_deadline_preamble(timeout_seconds: float) -> str:
     """Build a [DEADLINE] preamble injected as the first user message when --timeout is set."""
     import time as _time
 

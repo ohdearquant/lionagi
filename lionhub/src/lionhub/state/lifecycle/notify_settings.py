@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import shlex
+import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -45,14 +46,19 @@ from .callbacks import (
 logger = logging.getLogger("lionagi.state.lifecycle.notify_settings")  # its name before the move
 
 __all__ = (
+    "MAX_CORRELATION_ID_CHARS",
     "NotifyConfigResolution",
     "NotifyProvenance",
     "DurableRunRecorder",
     "PayloadBuilder",
     "ResolvedNotifyHandler",
     "RunNotifyRecord",
+    "NotifySettingsExplanation",
+    "NotifySettingsSource",
     "build_handler",
+    "check_correlation_id",
     "classify_notify_provenance",
+    "explain_notify_settings",
     "record_notify_outcome_to_run",
     "record_notify_rejection_to_run",
     "register_run_notify_outcome_scope",
@@ -71,6 +77,46 @@ _SHELL_FEATURE_RE = re.compile(r"\|\||&&|[|<>;&`]|\$\(|\$\{|\$[A-Za-z_]")
 def _looks_like_shell(command: str) -> bool:
     unquoted = _QUOTED_SPAN_RE.sub("", command)
     return bool(_SHELL_FEATURE_RE.search(unquoted))
+
+
+# Placeholders that would put text from outside the notify config into argv, with
+# the environment variable that carries the same value. The payload holds the run's
+# cwd, save directory and playbook name. The invocation id is whatever `li agent
+# --invocation` or LIONAGI_INVOCATION_ID was given: that path never checks it
+# against the recorded invocations. Any argument, a whole one included, may be
+# interpreted by the program the template names (`sh -c {payload}`), so neither is
+# accepted anywhere in argv. The JSON on stdin carries both values as well.
+# {status} stays: its value is one of the runtime's terminal statuses.
+_CALLER_TEXT_PLACEHOLDERS = (
+    ("{payload}", "LIONAGI_NOTIFY_PAYLOAD"),
+    ("{invocation_id}", "LIONAGI_NOTIFY_INVOCATION_ID"),
+)
+
+
+def _caller_text_placeholder(argv: Sequence[str]) -> tuple[str, str, str] | None:
+    """Return ``(token, placeholder, env var)`` for the first token that uses a
+    placeholder carrying text from outside the config, or None."""
+    for token in argv:
+        for placeholder, env_var in _CALLER_TEXT_PLACEHOLDERS:
+            if placeholder in token:
+                return token, placeholder, env_var
+    return None
+
+
+def _reject_caller_text_placeholder(
+    found: tuple[str, str, str], reporter: _ResolutionReporter
+) -> NotifyConfigResolution:
+    token, placeholder, env_var = found
+    return reporter.reject(
+        "on_terminal_placeholder_in_argv",
+        "argv token %r uses %s, which is refused anywhere in argv because its value "
+        "comes from outside the notify config and the program the template names "
+        "may interpret its arguments. Read it from the JSON on stdin or from %s "
+        "instead. Resolving to disabled.",
+        token,
+        placeholder,
+        env_var,
+    )
 
 
 @dataclass(frozen=True)
@@ -249,6 +295,159 @@ def classify_notify_provenance(
     )
 
 
+@dataclass(frozen=True)
+class NotifySettingsSource:
+    """One part of the effective ``notify.on_terminal`` and the file that supplied it.
+
+    *part* is relative to ``notify.on_terminal``: ``on_terminal`` for a value with no
+    parts (a string), otherwise a dotted path such as ``adapter.kind``, with list
+    elements indexed (``adapter.argv[0]``) because the merge concatenates lists.
+    """
+
+    part: str
+    file: str
+
+
+@dataclass(frozen=True)
+class NotifySettingsExplanation:
+    """Where the effective ``notify.on_terminal`` comes from, read without running it."""
+
+    global_file: str
+    global_file_exists: bool
+    project_file: str | None
+    project_file_resolved: str | None
+    search_root: str | None
+    inside_search_root: bool | None
+    on_terminal: Any
+    sources: tuple[NotifySettingsSource, ...]
+    resolution: NotifyConfigResolution | None
+    durable: NotifyProvenance | None
+    notes: tuple[str, ...]
+    error: str | None = None
+
+
+_PER_RUN_NOTE = (
+    "a per-run --notify, or a notifier a program registers for one run, replaces this "
+    "value for that run"
+)
+_MCP_COMMAND_NOTE = (
+    "LIONAGI_MCP_NOTIFY_COMMAND is set and replaces the settings adapter for runs the MCP "
+    "server starts"
+)
+_UNBOUNDED_NOTE = (
+    "LIONAGI_PROJECT_SEARCH_ROOT is unset or empty, so the project-settings search is "
+    "unbounded: any parent directory's .lionagi/settings.yaml can supply this value"
+)
+
+
+def _flatten_sources(sources: Any, prefix: str = "") -> list[NotifySettingsSource]:
+    if isinstance(sources, dict):
+        found: list[NotifySettingsSource] = []
+        for key, item in sources.items():
+            found += _flatten_sources(item, f"{prefix}.{key}" if prefix else str(key))
+        return found
+    if isinstance(sources, list):
+        return [
+            NotifySettingsSource(part=f"{prefix or 'on_terminal'}[{index}]", file=file)
+            for index, file in enumerate(sources)
+        ]
+    return [NotifySettingsSource(part=prefix or "on_terminal", file=sources)]
+
+
+def explain_notify_settings(project_dir: str | Path | None = None) -> NotifySettingsExplanation:
+    """Name the files that supply the effective ``notify.on_terminal``, part by part.
+
+    Reads the settings layers through the search every run uses, and merges them with the
+    one merge :func:`lionagi._settings.load_settings` calls, which returns each part of the
+    value with the file it came from; nothing here works the files out a second time. The
+    result is resolved as :func:`resolve_notify_config` resolves it. Starts no process. A
+    layer that cannot be read, or a search root that cannot be applied, is reported in
+    ``error`` rather than raised.
+    """
+    import copy
+
+    from lionagi._settings import (
+        _merge_settings_layers,
+        _project_search_dirs,
+        _settings_layers,
+        project_search_root,
+        user_settings_path,
+    )
+
+    notes = [_PER_RUN_NOTE]
+    if os.environ.get("LIONAGI_MCP_NOTIFY_COMMAND"):
+        notes.append(_MCP_COMMAND_NOTE)
+    global_file = user_settings_path(check=False)
+    base = {
+        "global_file": str(global_file),
+        "global_file_exists": os.path.lexists(global_file),
+        "notes": tuple(notes),
+    }
+    try:
+        search_root = project_search_root()
+        layers = _settings_layers(project_dir, include_project=True)
+    except Exception as exc:  # noqa: BLE001
+        # Reported, not raised: the read names what it could not read.
+        return NotifySettingsExplanation(
+            **base,
+            project_file=None,
+            project_file_resolved=None,
+            search_root=None,
+            inside_search_root=None,
+            on_terminal=None,
+            sources=(),
+            resolution=None,
+            durable=None,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+    if search_root is None:
+        inside = None
+        base["notes"] = (*base["notes"], _UNBOUNDED_NOTE)
+    else:
+        # The walk examines nothing when the run's directory is outside the root.
+        inside = bool(_project_search_dirs(project_dir))
+
+    # The raw layers as read, for the durable classification: the merge below takes
+    # mappings from the layers and merges into them.
+    raw_layers = copy.deepcopy([layer for _path, layer in layers])
+    merged, sources = _merge_settings_layers(layers)
+    notify = merged.get("notify")
+    on_terminal = notify.get("on_terminal") if isinstance(notify, dict) else None
+    notify_sources = sources.get("notify")
+    terminal_sources = (
+        notify_sources.get("on_terminal")
+        if isinstance(notify_sources, dict) and on_terminal is not None
+        else None
+    )
+    project_file = layers[1][0] if len(layers) > 1 else None
+    resolved = None
+    if project_file is not None:
+        # Named only when the file, or its .lionagi directory, is a link. A link above the
+        # project's directory (macOS's /tmp, say) moves the whole path and is not the
+        # file's own, so the comparison resolves that part on both sides.
+        settings_dir = os.path.dirname(project_file)
+        unlinked = os.path.join(
+            os.path.realpath(os.path.dirname(settings_dir)),
+            os.path.basename(settings_dir),
+            os.path.basename(project_file),
+        )
+        if os.path.realpath(project_file) != unlinked:
+            resolved = os.path.realpath(project_file)
+    return NotifySettingsExplanation(
+        **base,
+        project_file=str(project_file) if project_file is not None else None,
+        project_file_resolved=resolved,
+        search_root=str(search_root) if search_root is not None else None,
+        inside_search_root=inside,
+        on_terminal=on_terminal,
+        sources=tuple(_flatten_sources(terminal_sources)) if terminal_sources is not None else (),
+        resolution=resolve_notify_config(settings=merged),
+        durable=classify_notify_provenance(
+            raw_layers[0], raw_layers[1] if len(raw_layers) > 1 else {}
+        ),
+    )
+
+
 def resolve_notify_config(
     *,
     settings: dict[str, Any] | None = None,
@@ -322,6 +521,9 @@ def _resolve_string(command: str, *, reporter: _ResolutionReporter) -> NotifyCon
         )
     if not argv:
         return _reject_empty_argv(reporter)
+    found = _caller_text_placeholder(argv)
+    if found is not None:
+        return _reject_caller_text_placeholder(found, reporter)
     return NotifyConfigResolution(handler=ResolvedNotifyHandler(argv=tuple(argv)))
 
 
@@ -414,6 +616,9 @@ def _resolve_mapping(
             )
         if not argv:
             return _reject_empty_argv(reporter)
+        found = _caller_text_placeholder(argv)
+        if found is not None:
+            return _reject_caller_text_placeholder(found, reporter)
         return NotifyConfigResolution(
             handler=ResolvedNotifyHandler(
                 argv=tuple(argv), filter_kinds=filter_kinds, filter_ids=filter_ids
@@ -583,6 +788,44 @@ PayloadBuilder = Callable[[RunTerminalEnvelope], dict[str, Any]]
 ArgvBuilder = Callable[[tuple[str, ...], RunTerminalEnvelope], Sequence[str]]
 EnvBuilder = Callable[[RunTerminalEnvelope], Mapping[str, str]]
 
+# The longest correlation_id a caller may give. A longer one is refused where it
+# enters, at the --correlation-id flag and at an MCP submit, so no record, argv,
+# environment or notice ever holds one.
+MAX_CORRELATION_ID_CHARS = 200
+
+# Unicode categories a correlation_id may not hold: control (Cc) and format (Cf)
+# characters, and the line (Zl) and paragraph (Zp) separators. The value rides the
+# run's argv and environment and comes back in every notice, where any of these can
+# end or split a line a reader parses.
+_CORRELATION_ID_REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+
+def check_correlation_id(value: object) -> str:
+    """Return *value* when a run can carry it as its caller's correlation_id.
+
+    Raises ``ValueError`` naming the rule when *value* is not a string, is empty,
+    is longer than ``MAX_CORRELATION_ID_CHARS`` characters, or holds a control or
+    format character or a line or paragraph separator. A leading '-' is allowed:
+    the value reaches a child's argv bound to its flag as one ``--correlation-id=``
+    token. A caller with no value leaves the field out, and the notice then reads
+    ``null``.
+    """
+    if not isinstance(value, str):
+        raise ValueError(f"correlation_id must be a string, not {type(value).__name__}")
+    if not value:
+        raise ValueError("correlation_id must not be empty; leave it out to send null")
+    if len(value) > MAX_CORRELATION_ID_CHARS:
+        raise ValueError(
+            f"correlation_id is {len(value)} characters; the limit is {MAX_CORRELATION_ID_CHARS}"
+        )
+    for ch in value:
+        if unicodedata.category(ch) in _CORRELATION_ID_REFUSED_CATEGORIES:
+            raise ValueError(
+                f"correlation_id holds {ch!r}; it takes no control or format character "
+                "and no line or paragraph separator"
+            )
+    return value
+
 
 @dataclass(frozen=True)
 class TerminalNoticeContext:
@@ -593,6 +836,7 @@ class TerminalNoticeContext:
     sender: str | None = None
     cwd: str | None = None
     output_dir: str | None = None
+    correlation_id: str | None = None
 
     def payload(self, envelope: RunTerminalEnvelope) -> dict[str, Any]:
         output_dir = self.output_dir or next(
@@ -612,6 +856,7 @@ class TerminalNoticeContext:
             sender=self.sender,
             cwd=self.cwd,
             output_dir=output_dir,
+            correlation_id=self.correlation_id,
             extensions=envelope.to_dict(),
         )
 
@@ -625,9 +870,14 @@ def build_terminal_notice_payload(
     sender: str | None = None,
     cwd: str | None = None,
     output_dir: str | None = None,
+    correlation_id: str | None = None,
     extensions: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build the common executable-notifier fields and retain existing extension fields."""
+    """Build the common executable-notifier fields and retain existing extension fields.
+
+    *correlation_id* is the caller's own value, given at submit, returned unchanged;
+    it is ``None`` when the caller gave none.
+    """
     payload = dict(extensions or {})
     payload.setdefault("schema_version", SCHEMA_VERSION)
     payload.update(
@@ -638,6 +888,7 @@ def build_terminal_notice_payload(
         sender=sender,
         cwd=cwd,
         output_dir=output_dir,
+        correlation_id=correlation_id,
     )
     return payload
 

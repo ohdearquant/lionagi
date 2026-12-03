@@ -136,7 +136,7 @@ describe("library URL sel param — encoding scheme", () => {
   // Mirror parseSel and encodeSel inline to validate the contract without importing
   // the route module (which has router side-effects).
 
-  type LibraryKind = "agent" | "workflow" | "playbook" | "skill" | "plugin" | "engine";
+  type LibraryKind = "agent" | "workflow" | "playbook" | "skill" | "plugin";
 
   function encodeSel(kind: LibraryKind, name: string): string {
     return `${kind}:${name}`;
@@ -148,7 +148,7 @@ describe("library URL sel param — encoding scheme", () => {
     if (colon === -1) return null;
     const kind = sel.slice(0, colon) as LibraryKind;
     const name = sel.slice(colon + 1);
-    const valid: LibraryKind[] = ["agent", "workflow", "playbook", "skill", "plugin", "engine"];
+    const valid: LibraryKind[] = ["agent", "workflow", "playbook", "skill", "plugin"];
     if (!valid.includes(kind) || !name) return null;
     return { kind, name };
   }
@@ -188,7 +188,7 @@ describe("library URL sel param — encoding scheme", () => {
   });
 
   it("all valid kinds parse correctly", () => {
-    const kinds: LibraryKind[] = ["agent", "workflow", "playbook", "skill", "plugin", "engine"];
+    const kinds: LibraryKind[] = ["agent", "workflow", "playbook", "skill", "plugin"];
     for (const kind of kinds) {
       const result = parseSel(encodeSel(kind, "test-name"));
       expect(result).toEqual({ kind, name: "test-name" });
@@ -347,17 +347,10 @@ describe("library URL sel param — playbook subKind encoding", () => {
   // builtin/custom split, plus backward-compat for pre-split
   // workflow:<subKind>:<name> bookmarks.
 
-  type LibraryKind = "agent" | "workflow" | "playbook" | "skill" | "plugin" | "engine";
+  type LibraryKind = "agent" | "workflow" | "playbook" | "skill" | "plugin";
   type PlaybookSubKind = "builtin" | "custom";
   const PLAYBOOK_SUB_KINDS: PlaybookSubKind[] = ["builtin", "custom"];
-  const LIBRARY_KINDS: LibraryKind[] = [
-    "agent",
-    "workflow",
-    "playbook",
-    "skill",
-    "plugin",
-    "engine",
-  ];
+  const LIBRARY_KINDS: LibraryKind[] = ["agent", "workflow", "playbook", "skill", "plugin"];
 
   function encodeSel(kind: LibraryKind, name: string, subKind?: PlaybookSubKind): string {
     if (kind === "playbook") {

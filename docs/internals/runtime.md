@@ -557,11 +557,24 @@ following fields. A nullable value is `null` when the producer lacks that fact.
 | `sender` | string or null | Sender label for routing. CLI `--notify-sender` is caller-supplied and carries no attestation. MCP submit retains its sender validation. |
 | `cwd` | string or null | The run's working directory. MCP may launch the notifier from a different directory for signing. |
 | `output_dir` | string or null | The known artifact root or recorded run output directory. |
+| `correlation_id` | string or null | The caller's own value, given as `--correlation-id` on `li agent`, `li o flow`, `li o fanout` and `li play`, or as `correlation_id` on an MCP submit. At most 200 characters and never empty: any other value is refused at the flag and at submit, so the run never starts; a caller with no value leaves it out. Returned unchanged; `null` when the caller gave none. A resumed flow keeps the value it started with unless the resume passes its own, which replaces it. Like `sender`, it is caller-supplied and carries no attestation. It is stored in the job record, on the child's argv and in the notice environment, so it must not hold a secret. |
+| `correlation` | object | The run's lifecycle ids: `invocation_id`, `session_id`, `schedule_run_id` and `run_id`, each a string or `null`. |
 
-Existing payload fields remain available as extensions, including `entity`,
-`correlation` and `artifacts` on lifecycle notices, and `target` on MCP
-notices. The explicit flow/play `--notify` override keeps its legacy payload.
-Python callbacks receive the existing `RunTerminalEnvelope`.
+Three producers send a terminal notice. Each sends every field above, so one
+reader handles all three; they differ only in the fields they add beside them.
+
+| Producer | Sent when | Fields added beside the common ones |
+| --- | --- | --- |
+| `notify.on_terminal` executable in settings | A CLI run ends, or a durable notice is replayed | `schema`, `event_id`, `durable`, `entity`, `previous_status`, `terminal_status`, `occurred_at`, `artifacts` |
+| MCP job notice | An MCP job completes or is reaped | `target`, `reason_detail` when one was recorded, `resume_id` for agent jobs |
+| `--notify` override on `li agent`, `li o flow`, `li o fanout` and `li play` | That run ends | `invocation_id`, `kind`, `playbook`, `save_dir`, `exit_class`, `started_at`, `ended_at`, `final_response`, `final_response_truncated`, `final_response_path` |
+
+On an MCP notice `output_dir` is the run's recorded artifact root when that is an
+absolute path, and the `correlation` ids are kept only when each is a string of
+at most 200 characters. The `--notify` override keeps every key it sent before
+the common fields joined it. Engine notices do not take `--correlation-id`, so
+their `correlation_id` is `null`. Python callbacks receive the existing
+`RunTerminalEnvelope`.
 
 ### `state/artifact_verifier.py`
 
@@ -585,6 +598,11 @@ Python callbacks receive the existing `RunTerminalEnvelope`.
   `refused_spawn` evidence distinguish it from a run that never requested more
   work. The same reason is preserved when child sessions roll up to an
   invocation.
+- `RunReasons.FAILED_DEGRADED_EMPTY`: an engine run degraded (budget or
+  deadline) and ended with no result text at all. `li engine run` records it
+  `failed`, names it `degraded_empty` in the outcome envelope, and exits 1, as
+  it does when every agent fails. A degraded run that still produced text stays
+  `completed`.
 - `ScheduleReasons` — the `schedule.skipped.` prefix is **not** the full set of
   reasons a skipped `schedule_run` can carry. `DEFERRED_CAPACITY` and
   `BUDGET_EXHAUSTED` land on skipped rows without that prefix, and a third
@@ -1668,6 +1686,22 @@ records `run.failed.provider_auth`. An exhausted individual quota records
 `run.failed.provider_quota_exhausted`. Each is terminal for the current request. If agy gives
 a reset duration, the run manifest and MCP failure cause include `retry_after_seconds`.
 Other rate limits and temporary capacity failures retain their retry classification.
+
+A Codex or OpenAI refusal that asks the caller to check the plan and billing details is a spend
+or billing limit. It also records `run.failed.provider_quota_exhausted`, with no
+`retry_after_seconds`, because the provider names no reset.
+
+Retry eligibility by class, as the run reason and the MCP job record's `failure_cause.retryable`
+report it:
+
+| Class | Run reason | Retry |
+|-------|------------|-------|
+| `ProviderQuotaExhaustedError` | `run.failed.provider_quota_exhausted` | No. `retry_after_seconds` says when, if the provider gave a reset |
+| `ProviderQuotaError` | `run.failed.provider_retryable` | Yes, after the limit resets. A Codex limit's reset time, in the provider's words, is `last_limit` in `account.list` |
+| `ProviderAuthError` | `run.failed.provider_auth` | No. Sign in again first |
+| `ProviderInvalidModelError` | `run.failed.provider_invalid_model` | No. Name a model the provider knows |
+| `ProviderUnsupportedModelError`, `ProviderContextError`, `ProviderSafetyError`, `ProviderPermissionError` | `run.failed.provider_nonretryable` | No |
+| `ProviderCapacityError`, `ProviderStreamDisconnectError`, `ProviderTeardownError`, `ProviderAdapterError` | `run.failed.provider_retryable` | Yes |
 
 `li agent` prints the classified provider's first diagnostic line and run reason code once.
 Use `li agent --debug` to include the traceback. A turn that delivered partial text keeps its

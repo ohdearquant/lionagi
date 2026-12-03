@@ -90,6 +90,9 @@ async def suspended_cli(monkeypatch):
         def release(self):
             state.released += 1
 
+        def mark_cleanup_pending(self):
+            pass
+
     state.lease = Lease()
     state.slot_refs = tuple(state.lease.slots)
 
