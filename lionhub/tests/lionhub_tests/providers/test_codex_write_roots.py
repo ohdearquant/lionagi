@@ -188,7 +188,7 @@ def test_a_heavy_profile_takes_the_network_setting_the_user_config_gives(tmp_pat
         f"network_access = {str(granted).lower()}",
     )
     table = _table(_codex(_project(tmp_path), env=env))
-    assert table["network"] == {"enabled": granted}
+    assert table["network"]["enabled"] is granted
     assert table == _expected(env, write=_legacy_roots(), network=granted)
 
 

@@ -81,11 +81,14 @@ from lionhub.providers._empty_turn import empty_turn_chunk, empty_turn_error, is
 from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, SubagentWorkload
 
 from ._codex_permissions import (
+    NETWORK_PROXY_FEATURE,
     PERMISSION_PROFILE,
     _child_home,
     _expand_home,
+    _network_on,
     deny_entries,
     permission_profile_table,
+    refuse_a_second_network_proxy_setting,
     refuse_a_second_sandbox_setting,
     refuse_write_roots_on_denied_paths,
     refuse_write_roots_on_probe_record_dir,
@@ -1655,8 +1658,8 @@ def _permission_profile_args(
     carried: Any,
     scratch: str | None = None,
 ) -> list[str]:
-    """The two ``-c`` overrides that put a codex child under the permission profile
-    ``_permission_profile_launch_table`` renders."""
+    """The ``-c`` overrides that put a codex child under the permission profile
+    ``_permission_profile_launch_table`` renders (``_permission_profile_overrides``)."""
     return _permission_profile_overrides(
         _permission_profile_launch_table(plain, cwd, env, policy, carried, scratch)
     )
@@ -1738,19 +1741,26 @@ def _permission_profile_launch_table(
 
 
 def _permission_profile_overrides(table: Mapping[str, Any]) -> list[str]:
-    """The ``-c`` pair that defines the permission profile ``table`` and selects it.
+    """The ``-c`` pair that defines the permission profile ``table`` and selects it, and, for a
+    table with the network on, the ``-c`` that turns on codex's network proxy.
 
     The one rendering of the profile onto a command line: a launch and the sandbox probe both
     emit it through here, so a probe record vouches for the overrides a launch really carries.
+    With the network on and no proxy, a sandboxed child connects to a unix socket inside a
+    denied directory; under the proxy the sandbox refuses that connect, and the table's
+    ``network`` entry is the proxy's policy (``_network_table``).
     """
     name = _rendered_override_value(PERMISSION_PROFILE, "The permission profile name")
     rendered = _rendered_override_value(table, "The permission profile")
-    return [
+    overrides = [
         "-c",
         f"default_permissions={name}",
         "-c",
         f"permissions.{PERMISSION_PROFILE}={rendered}",
     ]
+    if _network_on(table):
+        overrides += ["-c", f"features.{NETWORK_PROXY_FEATURE}=true"]
+    return overrides
 
 
 def _gate_a_profiled_launch(
@@ -1766,7 +1776,9 @@ def _gate_a_profiled_launch(
     directory, or None. The probe record is read against the table the launch renders, so the
     socket arm asked for is the one of the launch's own network state (ADR-0133, "the socket
     arm per network state"), and a launch with a scratch directory needs the arm that measured
-    its delivery (ADR-0041 Amendment 6). When the user config sets a root
+    its delivery (ADR-0041 Amendment 6). A launch whose table has the network on runs under
+    codex's network proxy, and is refused when another layer sets that feature
+    (``refuse_a_second_network_proxy_setting``). When the user config sets a root
     ``sandbox_mode`` the profile governs over it; one line in the log says so, naming the config
     and the probe record the binary's check rests on.
     """
@@ -1783,6 +1795,15 @@ def _gate_a_profiled_launch(
     if policy is not None:
         carried = _ignored_user_config_carry(plain, cwd) if plain.ignore_user_config else None
         table = _permission_profile_launch_table(plain, cwd, env, policy, carried, scratch)
+        if _network_on(table):
+            refuse_a_second_network_proxy_setting(
+                flags=_command_line_layer(plain),
+                decoded_flags=_command_line_layer_decoded(plain),
+                env=env,
+                profile=plain.profile,
+                ignore_user_config=plain.ignore_user_config,
+                disable_features=plain.disable_features,
+            )
     # With no policy there is no table, and the record is then asked for every arm.
     record = require_passing_probe_record(
         CODEX_CLI, env=env, cwd=cwd, table=table, scratch=scratch is not None
@@ -3268,7 +3289,9 @@ def _command_line_layer(plain: _PlainRequest) -> dict[str, Any]:
     """The table codex builds from the run's `-c` overrides, as its loader builds it: the
     key trimmed and split at every `.`, quotes included, and a later override replacing
     whatever an earlier one left at its key. (Codex merges instead at a few
-    `features.<name>` keys; nothing read from this table is one.) Codex reads any key
+    `features.<name>` keys; the one read from this table, `features.network_proxy`, is read
+    only for a launch with the network on, and refused there whenever it is set, so how its
+    values merge decides nothing.) Codex reads any key
     this way, one TOML cannot read included, such as `projects./home/u/repo.trust_level`,
     so none is refused here."""
     root: dict[str, Any] = {}
