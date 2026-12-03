@@ -320,6 +320,59 @@ def test_closing_a_row_writes_the_outputs_and_error_it_is_given_to_the_run_json(
     assert manifest["outputs"] == outputs and manifest["error"] == "exit 3"
 
 
+def test_a_row_another_path_closed_still_has_its_run_json_closed_with_the_outputs(
+    home: Path,
+) -> None:
+    rec = record.start_run({"remote": "otherbox", "remote_invocation_id": INV})
+    _remote_row("aaaa0001aaaa0001", INV, caller=current_pid_markers())
+    # Another path closes the row first, through a row that names no run directory.
+    earlier = _row("aaaa0001aaaa0001")
+    row = {**earlier, "node_metadata": {**_metadata(earlier), "run_id": rec.run_id}}
+    outputs = [{"path": "a.md"}]
+
+    async def _close(target: dict[str, Any], status: str, **given: Any) -> bool:
+        async with StateDB() as db:
+            return await record.close_row(db, target, status, actor="test", **given)
+
+    assert asyncio.run(_close(earlier, "cancelled")) is True
+    assert _manifest(home, rec.run_id)["status"] == "running"
+
+    assert asyncio.run(_close(row, "completed", outputs=outputs, error="exit 3")) is False
+    assert _row("aaaa0001aaaa0001")["status"] == "cancelled"
+    manifest = _manifest(home, rec.run_id)
+    assert manifest["status"] == "completed"
+    assert manifest["outputs"] == outputs and manifest["error"] == "exit 3"
+
+
+@pytest.mark.parametrize(
+    ("given", "warned"),
+    [({"outputs": [{"path": "a.md"}]}, True), ({"error": "exit 3"}, True), ({}, False)],
+)
+def test_a_run_json_that_cannot_be_closed_is_named_when_it_was_to_carry_outputs_or_error(
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    given: dict[str, Any],
+    warned: bool,
+) -> None:
+    _remote_row("aaaa0001aaaa0001", INV, caller=current_pid_markers())
+    row = _row("aaaa0001aaaa0001")
+    row["node_metadata"] = {**_metadata(row), "run_id": "no-such-run"}
+
+    def _unwritable(run_id: str, status: str, **kwargs: Any) -> bool:
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(record, "close_manifest", _unwritable)
+
+    async def _close() -> bool:
+        async with StateDB() as db:
+            return await record.close_row(db, row, "failed", actor="test", **given)
+
+    assert asyncio.run(_close()) is True
+    assert _row("aaaa0001aaaa0001")["status"] == "failed"
+    assert ("run no-such-run: run.json was not closed" in caplog.text) is warned
+
+
 class _AnsweringConnection:
     """Stands in for http.client.HTTPConnection: each request is answered 400 with ``detail``."""
 

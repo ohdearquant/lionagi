@@ -544,9 +544,9 @@ def _close(
 ) -> None:
     """Record that the run of *rec* ended *status*, in its row and in its run.json.
 
-    A run with a row is closed through the row, which writes its run.json. The run.json is
-    written here only for a run that has no row, or whose row could not be closed, so that it
-    still carries *outputs* and *error*.
+    A run with a row is closed through the row, which writes its run.json whether or not the
+    row moved. The run.json is written here only for a run that has no row, or whose row close
+    raised before it reached the run.json, so that it still carries *outputs* and *error*.
     """
     from lionagi.ln.concurrency import run_async
 
