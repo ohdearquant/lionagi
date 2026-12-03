@@ -779,7 +779,7 @@ async def test_version_eleven_adds_the_run_notice_and_the_result_heads(store_url
         assert await _snapshot(store_url) == before
         await _migrate(store_url)
         async with engine.connect() as conn:
-            assert await conn.scalar(text(_VERSION)) == "12"
+            assert await conn.scalar(text(_VERSION)) == "11"
             columns = await conn.run_sync(
                 lambda c: {
                     column["name"]: column["nullable"]
@@ -807,33 +807,15 @@ async def test_version_eleven_adds_the_run_notice_and_the_result_heads(store_url
         await engine.dispose()
 
 
-async def test_version_twelve_adds_the_settled_time_of_a_result_head(store_url):
-    """An explicit upgrade from 11 adds an empty settled time to the result heads table, and a
-    settled head then leaves the due heads."""
+async def test_a_result_heads_table_gains_its_settled_time_on_the_next_open(store_url):
+    """A version 11 store whose result heads table predates settled_at gains the column on its
+    next writable open, without an explicit migration, and a settled head then leaves the due
+    heads."""
     await _seed(store_url, "11")
     engine = create_async_engine(store_url)
     try:
         async with engine.begin() as conn:
             await conn.exec_driver_sql("ALTER TABLE schedule_result_heads DROP COLUMN settled_at")
-        before = await _snapshot(store_url)
-        assert before[0] == "11"
-        refused = StateDB(url=store_url)
-        try:
-            with pytest.raises(state.SchemaMigrationRequiredError, match="li state migrate"):
-                await refused.open()
-        finally:
-            await refused.close()
-        assert await _snapshot(store_url) == before
-        await _migrate(store_url)
-        async with engine.connect() as conn:
-            assert await conn.scalar(text(_VERSION)) == "12"
-            columns = await conn.run_sync(
-                lambda c: {
-                    column["name"]: column["nullable"]
-                    for column in inspect(c).get_columns("schedule_result_heads")
-                }
-            )
-            assert columns["settled_at"] is True
         head = "a" * 40
         async with StateDB(url=store_url) as store:
             await store.create_schedule(
@@ -854,5 +836,14 @@ async def test_version_twelve_adds_the_settled_time_of_a_result_head(store_url):
                 "poll", "owner/repo", 7, head, settled_at=3.0
             )
             assert await store.due_github_result_heads("poll", seen_before=4.0) == []
+        async with engine.connect() as conn:
+            assert await conn.scalar(text(_VERSION)) == "11"
+            columns = await conn.run_sync(
+                lambda c: {
+                    column["name"]: column["nullable"]
+                    for column in inspect(c).get_columns("schedule_result_heads")
+                }
+            )
+            assert columns["settled_at"] is True
     finally:
         await engine.dispose()

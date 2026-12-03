@@ -225,8 +225,7 @@ the file names another status), `first_seen_at`, `result_within_seconds`, `resul
 alerted about, and a new head starts its own clock. A head found with its completed result is
 not checked again. One check asks GitHub about at most 10 pull requests; the rest wait for the
 next poll. A pull request GitHub did not answer for is asked again after a minute, then after
-twice as long each time it fails again, up to an hour. This needs state store schema version
-12: run `li state migrate` on a store from an earlier version. The alert goes out at most once per head
+twice as long each time it fails again, up to an hour. The alert goes out at most once per head
 within the run retention period: once retention removes the record of an alert, a pull
 request still open on the same head is noted again and can be alerted about again after a
 fresh `result_within`. A head that has not yet fallen due is never removed by retention.

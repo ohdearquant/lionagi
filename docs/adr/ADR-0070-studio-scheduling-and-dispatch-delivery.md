@@ -67,8 +67,8 @@ are generic, because the scheduler does not know what the action does.
 - One small table, `schedule_result_heads`, holds `first_seen_at` (when a poll first saw the
   head), `alerted_at` and `settled_at` (when its completed result was found) per schedule,
   repository, pull request and head. The head's commit date is not used. Schema version 11
-  creates the table with the run row's `notice` column; schema version 12 adds `settled_at`.
-  A store at version 11 is upgraded by `li state migrate` before a writable open.
+  creates the table with the run row's `notice` column, so this key needs no version of its
+  own. `settled_at` is nullable and is added to an existing table on its next writable open.
 - Each poll turn notes every head the filter admits, whether it runs now or already ran; a
   head the filter excludes is owed no result and is not noted. After the turn, once the fire
   slot the turn held is released, each head whose `result_within` has passed since it was
