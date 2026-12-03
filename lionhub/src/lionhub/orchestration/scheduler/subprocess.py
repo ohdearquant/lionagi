@@ -569,8 +569,9 @@ async def _run_to_end(
     Ending a child or its group sends SIGTERM, waits out a grace period and only then sends
     SIGKILL. A cancel landing in that wait would skip the SIGKILL and leave a member that
     ignores SIGTERM running, so the caller waits the work out and sees the cancel only after
-    it. A shield would not do: it hands the caller its cancel at once, and a work left running
-    on its own is cancelled in turn when the loop shuts down. *work* bounds its own time, since
+    it. A shield would not do: it hands the caller its cancel at once, so a caller that goes on
+    to its next step runs that step beside the work still in flight, and a work left running on
+    its own is cancelled in turn when the loop shuts down. *work* bounds its own time, since
     nothing here can stop it.
 
     *cancel* is a cancel the caller caught before the work began; it is raised after the work
@@ -587,7 +588,7 @@ async def _run_to_end(
         inner.result()
         return
     if not inner.cancelled() and (failure := inner.exception()) is not None:
-        _log.error("Ending a child after a cancel failed", exc_info=failure)
+        _log.error("Work run to its end after a cancel failed", exc_info=failure)
     raise cancel
 
 
