@@ -4293,6 +4293,7 @@
               "nargs": "A...",
               "default": null,
               "choices": [
+                "accounts",
                 "host",
                 "runs"
               ],
@@ -4354,6 +4355,24 @@
                   "default": false,
                   "choices": null,
                   "help": "Emit one JSON object instead of aligned lines."
+                }
+              ],
+              "subparsers": {}
+            },
+            "accounts": {
+              "prog": "li stats accounts",
+              "actions": [
+                "@fixture/help-option",
+                {
+                  "option_strings": [
+                    "--json"
+                  ],
+                  "dest": "json",
+                  "required": false,
+                  "nargs": 0,
+                  "default": false,
+                  "choices": null,
+                  "help": "Emit one JSON object instead of lines."
                 }
               ],
               "subparsers": {}

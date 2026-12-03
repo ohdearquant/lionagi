@@ -81,6 +81,7 @@
     "state vacuum",
     "state version",
     "stats",
+    "stats accounts",
     "stats host",
     "stats runs",
     "studio",
@@ -92,10 +93,10 @@
     "team send",
     "team show"
   ],
-  "available_path_count": 91,
+  "available_path_count": 92,
   "catalog": {
-    "verb_count": 75,
-    "available_count": 49,
+    "verb_count": 76,
+    "available_count": 50,
     "max_ops": 8,
     "verb_names": [
       "account.list",
@@ -165,6 +166,7 @@
       "state.terminal-consumer.list",
       "state.vacuum",
       "state.version",
+      "stats.accounts",
       "stats.host",
       "stats.runs",
       "studio.start",
@@ -217,6 +219,7 @@
       "state.stats",
       "state.terminal-consumer.list",
       "state.version",
+      "stats.accounts",
       "stats.host",
       "stats.runs",
       "team.create",
@@ -277,7 +280,7 @@
           "summary",
           "verb"
         ],
-        20
+        21
       ]
     ]
   },
@@ -2631,6 +2634,24 @@
         "additionalProperties": false
       }
     },
+    "stats accounts": {
+      "path": "stats accounts",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "stats accounts",
+        "properties": {
+          "json": {
+            "type": "boolean",
+            "description": "Emit one JSON object instead of lines.",
+            "default": false,
+            "x-flag": "--json"
+          }
+        },
+        "additionalProperties": false,
+        "description": "For each declared subscription account, the usage windows its provider last reported: for Codex, the newest token_count record in the rollouts under the account's home; for Claude Code, the rate-limit report an agent run on the account recorded. Read-only: no provider is asked and no other process is started."
+      }
+    },
     "stats host": {
       "path": "stats host",
       "stage": "static",
@@ -2900,7 +2921,7 @@
       }
     }
   },
-  "projection_count": 70,
+  "projection_count": 71,
   "projection_errors": {
     "dispatch": {
       "kind": "SchemaProjectionError",
@@ -2995,7 +3016,7 @@
     "stats": {
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
-      "message": "cannot project 'stats' action 'stats_command': path stops at an unresolved subcommand; name one of ['host', 'runs']"
+      "message": "cannot project 'stats' action 'stats_command': path stops at an unresolved subcommand; name one of ['accounts', 'host', 'runs']"
     },
     "studio": {
       "kind": "SchemaProjectionError",

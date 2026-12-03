@@ -66,6 +66,7 @@ CANDIDATE_VERBS = (
     "state ls",
     "state stats",
     "state version",
+    "stats accounts",
     "stats host",
     "stats runs",
     "team create",

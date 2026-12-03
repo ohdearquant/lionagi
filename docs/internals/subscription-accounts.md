@@ -105,6 +105,15 @@ For a codex agent, `create_agent(agent_env={"CODEX_HOME": ...})` follows the sam
 
 No token is recorded.
 
+### Usage windows
+
+`li stats accounts`, and the MCP read verb `stats.accounts`, show for each declared account the usage windows its provider last reported. Neither asks a provider anything: each figure is a report the provider already wrote down.
+
+- **Codex.** The newest `token_count` record that carries `rate_limits`, in the newest 16 rollouts (`sessions/**/rollout-*.jsonl`) under the account's home, read from the last MiB of each. Each window is named by its length in `window_minutes`, as the record names it: which of `primary` and `secondary` holds the shorter window is not fixed, and either may be null. A window shows `used_percent` and its reset time.
+- **Claude Code.** Its stream reports the account's windows in a `rate_limit_event`. An agent run records the newest report it received during the run in its `run.json` as `rate_limit`: `{"observed_at": <when it was read>, "info": <the report as sent>}`. The view takes the newest such report across the newest 500 run directories for each account. Window names (`seven_day`, `five_hour`, ...) are the stream's own and are shown as they come. The scale of `utilization` has not been established, so each window says `utilization_scale: "unknown"`; read it beside the window's `status`.
+
+An account with no report says so (`not_found`), as does one whose report could not be read (`unreadable`) or is in a shape the view does not know (`malformed`); none of these reads as zero use. A row names the account and its provider, never where its credential or home is.
+
 A background job submitted through the MCP server records, in its job record and in `job.status` and `job.list`, the `account` and `account_provider` its submission asked for: the `account` argument, else the profile's `account`, with the account table its model's provider uses. A profile `codex_home` with no name records `account_provider` `codex` and no `account`. A resumed submission that names no model records no provider, because the branch decides it. What the run then resolved is in its `run.json`, as above. The MCP verb `account.list` reads both: one row per declared account with its source kind, `max_concurrent`, the slots its admission pool holds, and the running jobs, the jobs ended in the last 24 hours and the last usage-limit refusal recorded on it, never where its credential is kept. Job records written before jobs carried an account count for none.
 
 A resume runs on the account the branch last ran on.

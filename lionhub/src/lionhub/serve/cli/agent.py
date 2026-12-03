@@ -1185,6 +1185,33 @@ def _new_assistant_replies(branch: Branch, before: set) -> list[AssistantRespons
     ]
 
 
+def _newest_rate_limit(branch: Branch, started_at: float) -> dict[str, Any] | None:
+    """The newest usage-window report a provider gave during this run, or None.
+
+    A Claude Code stream's report rides the terminal metadata of the reply it ended
+    (``model_response["rate_limit"]``). A report observed before ``started_at`` came from
+    an earlier run of the branch, which may have been on another account, so it is not
+    this run's.
+    """
+    from datetime import datetime
+
+    newest: tuple[float, dict[str, Any]] | None = None
+    for message in branch.msgs.messages:
+        if not isinstance(message, AssistantResponse):
+            continue
+        response = message.metadata.get("model_response")
+        report = response.get("rate_limit") if isinstance(response, dict) else None
+        if not isinstance(report, dict):
+            continue
+        try:
+            observed = datetime.fromisoformat(report.get("observed_at")).timestamp()
+        except (TypeError, ValueError):
+            continue
+        if observed >= started_at and (newest is None or observed >= newest[0]):
+            newest = (observed, report)
+    return newest[1] if newest is not None else None
+
+
 def _pass_responses(branch, before: set) -> list:
     """The raw provider responses a pass ended on: the last two it added, the round that ended
     the loop and the answer turn after it. ``before`` holds the ids of the branch's messages
@@ -4146,6 +4173,11 @@ async def _run_agent(
                     # Every fold of the leg's context: what was folded, the estimate before and
                     # after, the cap. Empty when nothing was folded or the leg has no cap.
                     run_manifest["context_folds"] = list(_api_fold.records) if _api_fold else []
+                # The account's usage windows as the provider last reported them in this run,
+                # read by `li stats accounts`. Absent when the provider sent no report.
+                _rate_limit = _newest_rate_limit(branch, run_manifest["started_at"])
+                if _rate_limit is not None:
+                    run_manifest["rate_limit"] = _rate_limit
                 if live and "signal_persist_dropped" in live:
                     # Signals this run's persistence could not confirm it wrote, 0 included; the field is
                     # absent when teardown had no session of this run to unbind.

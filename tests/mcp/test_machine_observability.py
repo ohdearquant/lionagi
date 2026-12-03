@@ -26,6 +26,7 @@ from lionhub.state.db import SCHEMA_VERSION
 # call covers the whole set the same way a caller would reach it.
 NO_ARGUMENT_VERBS = (
     "monitor",
+    "stats.accounts",
     "stats.host",
     "stats.runs",
     "invoke.list",
@@ -39,6 +40,7 @@ NO_ARGUMENT_VERBS = (
 # can be asserted on without a second list of names to keep in step.
 AVAILABILITY_KEY = {
     "monitor": "entities",
+    "stats.accounts": "accounts",
     "stats.host": "load_average",
     "stats.runs": "groups",
     "invoke.list": "invocations",
@@ -446,6 +448,7 @@ def test_a_subcommand_nobody_has_is_bad_input_not_an_absent_seam(home):
         ("team", "list", "--machine"),
         ("stats", "runs", "--machine"),
         ("stats", "host", "--machine"),
+        ("stats", "accounts", "--machine"),
     ],
 )
 def test_stdout_carries_exactly_one_json_object(home, argv):
