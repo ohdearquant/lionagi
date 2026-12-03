@@ -275,6 +275,57 @@ def _reserved(root: Path, name: str, length: int, *, what: str) -> Iterator[None
             _in_flight.pop(name, None)
 
 
+class _PartWriter:
+    """A temporary file of the store being filled: every byte written is also hashed."""
+
+    def __init__(self, handle: BinaryIO) -> None:
+        self._handle = handle
+        self._hasher = hashlib.sha256()
+        self.written = 0
+        #: Set once the file is kept: True when its digest was new to the store.
+        self.new = False
+
+    def write(self, chunk: bytes) -> None:
+        self._hasher.update(chunk)
+        self._handle.write(chunk)
+        self.written += len(chunk)
+
+    def hexdigest(self) -> str:
+        return self._hasher.hexdigest()
+
+
+@contextlib.contextmanager
+def _part_file(tag: str, length: int, *, what: str) -> Iterator[_PartWriter]:
+    """Fill a temporary file in the store, then keep it named by the digest of what it holds.
+
+    *length* bytes of the store are held for the file while the block runs (StoreFullError
+    when there is no room). The file is created with mode 0600 and never through a link.
+    When the block ends without raising, the file is closed and renamed to its digest; a
+    digest the store already holds is kept as it is and marked used, and the file removed.
+    When the block raises, the file is removed. No partial file ever carries a digest's name.
+    """
+    root = _blobs_root()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    part = root / f".{tag}.{secrets.token_hex(8)}.part"
+    with _reserved(root, part.name, length, what=what):
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                writer = _PartWriter(handle)
+                yield writer
+            digest = writer.hexdigest()
+            if blob_size(digest) is None:
+                os.replace(part, blob_path(digest))
+                writer.new = True
+            else:
+                os.unlink(part)
+                refresh_blob(digest)
+        except BaseException:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(part)
+            raise
+
+
 def sweep_blobs(*, now: float | None = None) -> list[str]:
     """Remove blobs unused for :data:`BLOB_RETENTION_SECONDS`, and abandoned uploads.
 
@@ -315,42 +366,27 @@ async def store_blob(digest: str, chunks: AsyncIterator[bytes], *, length: int) 
     store and renamed to its digest only once it checks out, so no partial blob ever carries
     a digest's name.
     """
-    path = blob_path(digest)
+    _check_digest(digest)
     cap = max_blob_bytes()
     if length > cap:
         raise BlobTooLargeError(f"a blob is at most {cap} bytes; this upload declares {length}")
     if blob_size(digest) is not None:
         refresh_blob(digest)
         return False
-    root = path.parent
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    part = root / f".{digest}.{secrets.token_hex(8)}.part"
     # The declared length is held for the whole upload, so uploads running at once are
     # checked against the store together and not each against what the others have sent.
-    with _reserved(root, part.name, length, what="this upload"):
-        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        hasher = hashlib.sha256()
-        received = 0
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                async for chunk in chunks:
-                    received += len(chunk)
-                    # The declared length is within the cap, so stopping here also holds the
-                    # bytes received to the cap, whatever the body goes on to send.
-                    if received > length:
-                        raise ValueError(f"the body is longer than its declared {length} bytes")
-                    hasher.update(chunk)
-                    handle.write(chunk)
-            if received != length:
-                raise ValueError(f"the body is {received} bytes, not its declared {length}")
-            if hasher.hexdigest() != digest:
-                raise ValueError(f"the body hashes to {hasher.hexdigest()}, not {digest}")
-            os.replace(part, path)
-        except BaseException:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(part)
-            raise
-    return True
+    with _part_file(digest, length, what="this upload") as part:
+        async for chunk in chunks:
+            # The declared length is within the cap, so stopping here also holds the bytes
+            # received to the cap, whatever the body goes on to send.
+            if part.written + len(chunk) > length:
+                raise ValueError(f"the body is longer than its declared {length} bytes")
+            part.write(chunk)
+        if part.written != length:
+            raise ValueError(f"the body is {part.written} bytes, not its declared {length}")
+        if part.hexdigest() != digest:
+            raise ValueError(f"the body hashes to {part.hexdigest()}, not {digest}")
+    return part.new
 
 
 def _collides(folded: str, other: str) -> bool:
@@ -565,39 +601,19 @@ def _store_output(fd: int, root_dev: int, budget: int) -> tuple[str, int]:
     size = st.st_size
     if size > max_blob_bytes() or size > budget:
         raise _OutputRefusedError("too_large")
-    root = _blobs_root()
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    part = root / f".out.{secrets.token_hex(8)}.part"
     try:
-        with _reserved(root, part.name, size, what="this output"):
-            out = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            hasher = hashlib.sha256()
-            copied = 0
-            try:
-                with os.fdopen(out, "wb") as dst:
-                    while copied < size:
-                        chunk = os.read(fd, min(_CHUNK, size - copied))
-                        if not chunk:
-                            break
-                        hasher.update(chunk)
-                        dst.write(chunk)
-                        copied += len(chunk)
-                after = os.fstat(fd)
-                if copied != size or after.st_size != size or after.st_mtime_ns != st.st_mtime_ns:
-                    raise _OutputRefusedError("changed")
-                digest = hasher.hexdigest()
-                if blob_size(digest) is None:
-                    os.replace(part, blob_path(digest))
-                else:
-                    os.unlink(part)
-                    refresh_blob(digest)
-            except BaseException:
-                with contextlib.suppress(FileNotFoundError):
-                    os.unlink(part)
-                raise
+        with _part_file("out", size, what="this output") as part:
+            while part.written < size:
+                chunk = os.read(fd, min(_CHUNK, size - part.written))
+                if not chunk:
+                    break
+                part.write(chunk)
+            after = os.fstat(fd)
+            if part.written != size or after.st_size != size or after.st_mtime_ns != st.st_mtime_ns:
+                raise _OutputRefusedError("changed")
     except StoreFullError:
         raise _OutputRefusedError("store_full") from None
-    return digest, size
+    return part.hexdigest(), size
 
 
 def collect_outputs(

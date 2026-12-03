@@ -59,6 +59,9 @@
       "__all__ = (\n    \"spawn_roles\",\n    \"plan\",\n    \"fanout\",\n    \"build_fanout_graph\",\n    \"build_dag_graph\",\n    \"role_node_builder\",\n    \"grant_spawn\",\n    \"normalize_dep_indices\",\n)",
       "def __getattr__(name: str) -> object:\n    if name not in __all__ and name not in {\"patterns\", \"prompts\"}:\n        raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")\n\n    from importlib import import_module\n\n    if name == \"prompts\":\n        module = import_module(\".prompts\", __name__)\n        globals()[name] = module\n        return module\n\n    module = import_module(\".patterns\", __name__)\n    # Take one snapshot, retaining any explicit replacements on the parent.\n    exports = {export: getattr(module, export) for export in __all__}\n    namespace = globals()\n    for export, value in exports.items():\n        namespace.setdefault(export, value)\n    namespace[\"patterns\"] = module\n    return module if name == \"patterns\" else namespace[name]"
     ],
+    "lionhub/src/lionhub/orchestration/_remote_names.py": [
+      "__all__ = (\"KILL_ACTOR\", \"REMOTE_ACTOR\", \"REMOTE_SKILL\")"
+    ],
     "lionhub/src/lionhub/orchestration/arguments.py": [
       "__all__ = (\"BoundedInt\", \"BoundedString\", \"JsonArgument\")"
     ],

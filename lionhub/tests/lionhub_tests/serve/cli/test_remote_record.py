@@ -11,6 +11,8 @@ import asyncio
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +21,7 @@ from typing import Any
 import pytest
 
 from lionagi.ln._proc import current_pid_markers
+from lionhub.orchestration._remote_names import REMOTE_SKILL
 from lionhub.orchestration.scheduler import lifecycle
 from lionhub.serve.cli import _remote_record as record
 from lionhub.serve.cli import kill as kill_cli
@@ -195,7 +198,7 @@ def test_a_run_is_recorded_while_it_runs_and_closed_from_the_remotes_status(
 
     (row,) = during[0]
     metadata = _metadata(row)
-    assert row["skill"] == record.REMOTE_SKILL
+    assert row["skill"] == REMOTE_SKILL
     assert metadata["remote"] == "legbox" and metadata["remote_invocation_id"] == INV
     assert metadata["head"] == HEAD and metadata["repo"] == "lionagi"
     assert metadata["caller"]["pid"] == os.getpid()
@@ -207,7 +210,7 @@ def test_a_run_is_recorded_while_it_runs_and_closed_from_the_remotes_status(
     assert closed["status_reason_code"] == RunReasons.COMPLETED_OK
     assert closed["ended_at"] is not None
     manifest = _manifest(home, metadata["run_id"])
-    assert manifest["kind"] == record.REMOTE_SKILL
+    assert manifest["kind"] == REMOTE_SKILL
     assert manifest["status"] == "completed" and manifest["remote_invocation_id"] == INV
 
 
@@ -484,8 +487,24 @@ def test_a_callers_end_is_judged_by_its_pid_and_its_start_time(
 # -- the local sweeps leave a remote row alone ------------------------------------------------
 
 
+def test_li_kill_loads_the_remote_record_only_on_the_remote_path() -> None:
+    """Importing `li kill` leaves the remote-run record, and what it imports, unloaded."""
+    probe = (
+        "import sys\n"
+        "import lionhub.serve.cli.kill\n"
+        "import lionhub.orchestration.scheduler.lifecycle\n"
+        "loaded = 'lionhub.serve.cli._remote_record' in sys.modules\n"
+        "names = 'lionhub.orchestration._remote_names' in sys.modules\n"
+        "print(loaded, names)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ["False", "True"]
+
+
 def test_the_lifecycle_reaper_leaves_a_remote_row_alone(home: Path) -> None:
-    assert lifecycle._REMOTE_SKILL == record.REMOTE_SKILL
     long_ago = time.time() - 10_000
     _remote_row("aaaa0001aaaa0001", "bbbb0001", caller=_dead_caller(), started_at=long_ago)
     # The control: the same row under another skill is reaped.

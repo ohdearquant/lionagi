@@ -26,11 +26,11 @@ from lionagi.ln._proc import (
     process_create_time,
     start_time_matches,
 )
+from lionhub.orchestration._remote_names import REMOTE_SKILL
 from lionhub.state.log_channels import warn
 from lionhub.state.reasons import RunReasons
 
 __all__ = (
-    "REMOTE_SKILL",
     "RemoteRecord",
     "caller_gone",
     "close_manifest",
@@ -41,8 +41,6 @@ __all__ = (
     "running_rows",
     "start_run",
 )
-
-REMOTE_SKILL = "remote"
 
 _REASONS = {
     "completed": RunReasons.COMPLETED_OK,
