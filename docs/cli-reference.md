@@ -47,7 +47,7 @@ worker.
 | `li mirror` | Mirror Claude Code transcripts into StateDB/Studio |
 | `li mcp` | Serve an MCP server that submits `li` runs as background jobs ([details](#li-mcp)) |
 | `li profile show NAME [--check-availability]` | Inspect the configured agent model and its resolved Antigravity CLI name. Add `--machine` for the profile record. |
-| `li doctor` | Check installation, dependencies, Studio reachability, and writable state |
+| `li doctor` | Check installation, dependencies, Studio reachability, writable state, and the codex sandbox probe record ([details](#codex-sandbox-probe-record)) |
 | `li doctor --probe-anthropic-account NAME` | Send one billed request on a named account blocked for low credit or its spend limit and clear its block only on a 2xx response; runs only from an interactive terminal |
 
 For a Gemini CLI profile, ordinary inspection reports `cli_model.name` and
@@ -57,6 +57,22 @@ the model is listed, `unavailable` when the CLI returns a complete recognized li
 omits it, and `unknown` when the CLI is missing, refuses the probe, times out, or produces
 an inconclusive response. Inspection sends no prompt. The model list and account credentials
 are absent from the result.
+
+### Codex sandbox probe record
+
+While the child sandbox is on, a codex launch runs only on a codex binary whose probe
+record shows that it enforces lionagi's permission profile. The `codex_probe_record`
+check of `li doctor` reads the record of the codex binary a launch would run, the way a
+launch reads it, and probes nothing: the only process it starts is `codex --version`,
+which a launch also runs to find the record. It warns when the record is missing, is of a format
+this release does not read, or was made for other bytes of the binary: every codex launch
+is refused at spawn until `python -m lionhub.providers.openai.codex_sandbox_probe` writes
+a new one. For a present record it names each kind of launch the record refuses (a run
+with the network off, a heavy run whose codex config sets `network_access` on, a run with
+a scratch directory, a read-only run with a scratch directory) with the probe arms that
+did not pass, and the kinds it admits. It also lists record files of other formats for
+the same binary. With the child sandbox switched off no launch reads the record, so the
+check reports it without a warning.
 
 `play`, `skill`, and `wait` are compatibility-friendly top-level conveniences handled
 before the normal argparse registry, so they may not appear in the command list printed

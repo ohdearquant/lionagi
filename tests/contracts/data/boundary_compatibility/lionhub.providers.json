@@ -257,7 +257,7 @@
       "__all__ = (\n    \"DISABLED\",\n    \"EVENT_LABELS\",\n    \"HASH_CONFIRMED\",\n    \"MODIFIED\",\n    \"REFUSED_STATUSES\",\n    \"TRUSTED\",\n    \"UNCONFIRMED\",\n    \"UNREADABLE\",\n    \"UNTRUSTED\",\n    \"DeclaredHook\",\n    \"HookTrust\",\n    \"HookTrustReport\",\n    \"hook_hash\",\n    \"hook_identity\",\n    \"hook_trust_for_env\",\n    \"hook_trust_report\",\n)"
     ],
     "lionhub/src/lionhub/providers/openai/_codex_permissions.py": [
-      "__all__ = (\n    \"PERMISSION_PROFILE\",\n    \"PROBE_COMMAND\",\n    \"codex_binary_version\",\n    \"permission_profile_table\",\n    \"probe_record\",\n    \"probe_record_dir\",\n    \"probe_record_path\",\n    \"refuse_a_second_sandbox_setting\",\n    \"require_passing_probe_record\",\n    \"user_layer_tables\",\n)"
+      "__all__ = (\n    \"PERMISSION_PROFILE\",\n    \"PROBE_COMMAND\",\n    \"REPORT_LAUNCHES\",\n    \"ProbeRecordReport\",\n    \"codex_binary_version\",\n    \"permission_profile_table\",\n    \"probe_record\",\n    \"probe_record_dir\",\n    \"probe_record_path\",\n    \"probe_record_report\",\n    \"refuse_a_second_sandbox_setting\",\n    \"require_passing_probe_record\",\n    \"user_layer_tables\",\n)"
     ],
     "lionhub/src/lionhub/providers/openai/_codex_profile.py": [
       "__all__ = (\n    \"CODEX_MCP_PROFILE_PREFIX\",\n    \"codex_config_defining_profile\",\n    \"codex_config_setting_default_permissions\",\n    \"codex_home_for_env\",\n    \"configured_codex_profile\",\n    \"global_codex_reasoning_effort\",\n    \"is_generated_codex_profile\",\n    \"project_codex_profile\",\n    \"refuse_codex_profile_run_settings\",\n    \"refuse_non_absolute_codex_home\",\n    \"resolve_codex_config_profile\",\n)"
@@ -662,6 +662,7 @@
       "hook_trust_report"
     ],
     "lionhub/src/lionhub/providers/openai/_codex_permissions.py": [
+      "ProbeRecordReport",
       "binary_sha256",
       "codex_binary_version",
       "deny_entries",
@@ -670,6 +671,7 @@
       "probe_record",
       "probe_record_dir",
       "probe_record_path",
+      "probe_record_report",
       "refuse_a_second_sandbox_setting",
       "refuse_write_roots_on_denied_paths",
       "refuse_write_roots_on_probe_record_dir",

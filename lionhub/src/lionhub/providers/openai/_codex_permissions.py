@@ -29,12 +29,15 @@ Three things are decided here:
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -44,11 +47,14 @@ from lionagi._settings import user_settings_path
 __all__ = (
     "PERMISSION_PROFILE",
     "PROBE_COMMAND",
+    "REPORT_LAUNCHES",
+    "ProbeRecordReport",
     "codex_binary_version",
     "permission_profile_table",
     "probe_record",
     "probe_record_dir",
     "probe_record_path",
+    "probe_record_report",
     "refuse_a_second_sandbox_setting",
     "require_passing_probe_record",
     "user_layer_tables",
@@ -885,23 +891,8 @@ def require_passing_probe_record(
     launch_env = os.environ if env is None else env
     binary = _launch_binary(binary, launch_env, cwd)
     path, record, resolved, version, sha256 = _probe_record(binary)
-    problem = None
-    if version is None:
-        problem = f"the version of {binary!r} cannot be read"
-    elif record is None:
-        problem = f"there is no probe record for codex {version} at {resolved!r} ({str(path)!r})"
-    elif record.get("format") != _RECORD_FORMAT:
-        problem = (
-            f"the probe record {str(path)!r} is of format {record.get('format')!r}, and a launch "
-            f"reads format {_RECORD_FORMAT} only"
-        )
-    elif (
-        record.get("binary") != resolved
-        or record.get("version") != version
-        or record.get("sha256") != sha256
-    ):
-        problem = f"the probe record {str(path)!r} is not for codex {version} at {resolved!r}"
-    else:
+    problem = _record_problem(binary, path, record, resolved, version, sha256)
+    if problem is None:
         failed = _failed_arms(record, launch_env, table, scratch=scratch)
         sockets = [name for name in failed if name in SOCKET_ARMS.values()]
         if failed and len(sockets) == len(failed) == 1:
@@ -931,3 +922,154 @@ def require_passing_probe_record(
             f"in {user_settings_path(check=False)}."
         )
     return path
+
+
+def _record_problem(
+    binary: str,
+    path: Path,
+    record: Mapping[str, Any] | None,
+    resolved: str,
+    version: str | None,
+    sha256: str | None,
+) -> str | None:
+    """Why no launch reads ``record`` at all, before any arm is looked at, or None when the
+    record is of the current format and names the binary a launch would run."""
+    if version is None:
+        return f"the version of {binary!r} cannot be read"
+    if record is None:
+        return f"there is no probe record for codex {version} at {resolved!r} ({str(path)!r})"
+    if record.get("format") != _RECORD_FORMAT:
+        return (
+            f"the probe record {str(path)!r} is of format {record.get('format')!r}, and a launch "
+            f"reads format {_RECORD_FORMAT} only"
+        )
+    if (
+        record.get("binary") != resolved
+        or record.get("version") != version
+        or record.get("sha256") != sha256
+    ):
+        return f"the probe record {str(path)!r} is not for codex {version} at {resolved!r}"
+    return None
+
+
+#: The launches a report reads a probe record against: what a person calls the launch, the
+#: permission profile table it renders as far as ``launch_arms`` reads one, and whether it hands
+#: its child a scratch directory. Between them they need every arm of ``REQUIRED_ARMS``, so an
+#: arm that did not pass refuses at least one of them.
+REPORT_LAUNCHES: tuple[tuple[str, Mapping[str, Any], bool], ...] = (
+    (
+        "a run with the network off (every light run, and a heavy run whose codex config "
+        "leaves network_access off)",
+        {"extends": ":workspace", "filesystem": {}, "network": {"enabled": False}},
+        False,
+    ),
+    (
+        "a heavy run whose codex config sets network_access on",
+        {"extends": ":workspace", "filesystem": {}, "network": {"enabled": True}},
+        False,
+    ),
+    (
+        "a run with a scratch directory and the network off",
+        {"extends": ":workspace", "filesystem": {}, "network": {"enabled": False}},
+        True,
+    ),
+    (
+        "a read-only run with a scratch directory",
+        {
+            "extends": ":read-only",
+            "filesystem": {"<scratch>": "write"},
+            "network": {"enabled": False},
+        },
+        True,
+    ),
+)
+
+
+@dataclass(frozen=True)
+class ProbeRecordReport:
+    """What the probe record of one codex binary admits, read the way a launch reads it.
+
+    ``problem`` says why no launch reads the record at all (none written, another format, made
+    for other bytes, or the version unreadable), and is None when it is read. ``refused`` pairs
+    each launch of ``REPORT_LAUNCHES`` the record refuses with the arms it lacks, and
+    ``admitted`` names the rest. ``other_records`` lists the other record files for the same
+    binary, each with the format it states, which installs reading another format keep.
+    """
+
+    binary: str
+    version: str | None
+    path: str
+    problem: str | None
+    refused: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    admitted: tuple[str, ...] = ()
+    other_records: tuple[tuple[str, object], ...] = ()
+
+
+def probe_record_report(
+    binary: str,
+    env: Mapping[str, str] | None = None,
+    cwd: str | os.PathLike[str] | None = None,
+) -> ProbeRecordReport:
+    """Read the probe record for ``binary`` against each launch of ``REPORT_LAUNCHES``.
+
+    The binary is resolved and the record found and checked as ``require_passing_probe_record``
+    does, with the same arms asked of each launch, so a launch the report admits is one that
+    function admits for the same environment. Nothing is written and no codex child is run.
+    """
+    launch_env = os.environ if env is None else env
+    binary = _launch_binary(binary, launch_env, cwd)
+    path, record, resolved, version, sha256 = _probe_record(binary)
+    others = _other_records(path, resolved, version, sha256)
+    problem = _record_problem(binary, path, record, resolved, version, sha256)
+    if problem is not None:
+        return ProbeRecordReport(resolved, version, str(path), problem, other_records=others)
+    refused: list[tuple[str, tuple[str, ...]]] = []
+    admitted: list[str] = []
+    for launch, table, scratch in REPORT_LAUNCHES:
+        failed = _failed_arms(record, launch_env, table, scratch=scratch)
+        if failed:
+            refused.append((launch, tuple(failed)))
+        else:
+            admitted.append(launch)
+    return ProbeRecordReport(
+        resolved, version, str(path), None, tuple(refused), tuple(admitted), others
+    )
+
+
+#: A probe record is a few kilobytes; a larger entry under a record's name is not read.
+_OTHER_RECORD_MAX_BYTES = 1 << 20
+
+
+def _other_records(
+    path: Path, resolved: str, version: str | None, sha256: str | None
+) -> tuple[tuple[str, object], ...]:
+    """The record files for the same binary besides ``path``, each with the format it states
+    (None when the file cannot be read as a record).
+
+    Only a regular file of at most ``_OTHER_RECORD_MAX_BYTES`` is opened, so an entry such as
+    a named pipe cannot block the read; any other entry is listed with format None.
+    """
+    if version is None or sha256 is None:
+        return ()
+    stem = _record_stem(resolved, version, sha256)
+    directory = probe_record_dir()
+    try:
+        candidates = sorted(directory.glob(f"{glob.escape(stem)}.format-*.json"))
+    except OSError:
+        return ()
+    unkeyed = _unkeyed_probe_record_path(resolved, version, sha256)
+    if os.path.lexists(unkeyed):
+        candidates.append(unkeyed)
+    found = []
+    for candidate in candidates:
+        if candidate == path:
+            continue
+        data = None
+        try:
+            info = candidate.stat()
+            if stat.S_ISREG(info.st_mode) and info.st_size <= _OTHER_RECORD_MAX_BYTES:
+                data = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            data = None
+        found.append((str(candidate), data.get("format") if isinstance(data, dict) else None))
+    return tuple(found)
