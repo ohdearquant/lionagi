@@ -128,8 +128,9 @@ _UNKNOWN_WHEN_SKIPPED: frozenset[str] = frozenset({PROXY_FETCH_ARM})
 
 #: The codex feature a launch with the network on turns on, as `-c features.network_proxy=true`.
 #: With the network on and no proxy, a sandboxed child connects to a unix socket inside a denied
-#: directory; with codex's managed network proxy on, the sandbox refuses that connect, and the
-#: child's traffic to other hosts leaves through the proxy, which lets through what the profile's
+#: directory; with codex's managed network proxy on, the sandbox refuses that connect and every
+#: other unix-socket connect the table does not list, which is all of them, and the child's
+#: traffic to other hosts leaves through the proxy, which lets through what the profile's
 #: ``network`` table allows. Measured on the codex versions in ``PROXY_MEASURED_VERSIONS``.
 NETWORK_PROXY_FEATURE = "network_proxy"
 
