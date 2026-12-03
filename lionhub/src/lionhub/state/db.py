@@ -7040,8 +7040,9 @@ class StateDB:
 
         A pair counts once one of the schedule's run rows carries it in
         ``trigger_context.github_events``, unless that row was refused before any
-        process started (``dispatched_at`` null with status ``failed``, ``skipped`` or
-        ``cancelled``), since nothing ran on that head. A pair whose number is not an
+        process started (``dispatched_at`` null with status ``failed``, ``skipped``,
+        ``cancelled`` or ``timed_out``, the last when the stale-run reaper ended a row that
+        never launched), since nothing ran on that head. A pair whose number is not an
         int or whose sha is not a lowercase hex commit id is never matched, so the
         text prefilter below binds only hex.
         """
@@ -7068,7 +7069,7 @@ class StateDB:
                 "SELECT trigger_context FROM schedule_runs "  # noqa: S608
                 "WHERE schedule_id = :schedule_id "
                 "AND NOT (dispatched_at IS NULL "
-                "AND status IN ('failed', 'skipped', 'cancelled')) "
+                "AND status IN ('failed', 'skipped', 'cancelled', 'timed_out')) "
                 f"AND ({matches})",
                 params,
             )

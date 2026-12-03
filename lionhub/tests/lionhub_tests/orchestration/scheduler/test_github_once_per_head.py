@@ -253,10 +253,23 @@ async def test_dispatched_github_heads_reads_this_schedules_started_runs(db, mon
     await _run(db, "skipped", 4, _A, status="skipped", dispatched=False)
     await _run(db, "cancelled", 5, _C, status="cancelled", dispatched=False)
     await _run(db, "launching", 6, _B, status="running", dispatched=False)
+    await _run(db, "reaped", 7, _A, status="timed_out", dispatched=False)
+    await _run(db, "timed-out-after-start", 10, _B, status="timed_out")
     await _run(db, "elsewhere", 9, _C, schedule_id="other")
 
-    asked = [(1, _A), (2, _B), (3, _C), (4, _A), (5, _C), (6, _B), (9, _C), (1, _B)]
-    expected = {(1, _A), (2, _B), (6, _B)}
+    asked = [
+        (1, _A),
+        (2, _B),
+        (3, _C),
+        (4, _A),
+        (5, _C),
+        (6, _B),
+        (7, _A),
+        (10, _B),
+        (9, _C),
+        (1, _B),
+    ]
+    expected = {(1, _A), (2, _B), (6, _B), (10, _B)}
     assert await db.dispatched_github_heads("poll", asked) == expected
     assert await db.dispatched_github_heads("other", asked) == {(9, _C)}
     # The same commit under another pull request is another head.
