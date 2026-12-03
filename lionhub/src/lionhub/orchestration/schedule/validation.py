@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -205,7 +206,8 @@ def _svc_validate_github_repo(repo: str | None) -> None:
 # github_filter's known keys. Only "pr_merged" has real dispatch semantics in
 # github_poll() today; "pr_opened"/"pr_updated"/"pr_closed" are accepted (the
 # frontend ships all four) but currently inert server-side. "once_per_head" fires a
-# schedule that is not in merged mode at most once per (PR, head commit).
+# schedule that is not in merged mode at most once per (PR, head commit). "result_dir" names the
+# absolute directory the scheduler keeps each head's result file in; it requires once_per_head.
 _GITHUB_FILTER_ALLOWED_KEYS: frozenset[str] = frozenset(
     {
         "state",
@@ -215,6 +217,7 @@ _GITHUB_FILTER_ALLOWED_KEYS: frozenset[str] = frozenset(
         "same_repo_only",
         "merged_page_limit",
         "once_per_head",
+        "result_dir",
     }
 )
 _GITHUB_FILTER_ALLOWED_EVENTS: frozenset[str] = frozenset(
@@ -262,6 +265,17 @@ def _svc_validate_github_filter(github_filter: Any) -> None:
             raise ValueError(
                 "github_filter.once_per_head does not apply to event 'pr_merged': "
                 "a merged PR already fires once, keyed on its merge"
+            )
+    if "result_dir" in github_filter:
+        result_dir = github_filter["result_dir"]
+        if not isinstance(result_dir, str) or "\x00" in result_dir or not os.path.isabs(result_dir):
+            raise ValueError(
+                f"github_filter.result_dir must be an absolute path, got {result_dir!r}"
+            )
+        if github_filter.get("once_per_head") is not True:
+            raise ValueError(
+                "github_filter.result_dir requires once_per_head: true; the result file is "
+                "kept per pull request head, so the schedule has to run once per head"
             )
 
 

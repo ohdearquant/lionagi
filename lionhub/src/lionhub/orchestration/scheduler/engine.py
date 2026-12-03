@@ -39,6 +39,7 @@ from lionhub.orchestration.schedule.timing import (
     resolve_schedule_timezone,
 )
 from lionhub.orchestration.schedule.validation import validate_rate_limit
+from lionhub.orchestration.scheduler import result_file as _result_file
 from lionhub.orchestration.scheduler import subprocess as _subprocess
 from lionhub.orchestration.scheduler import threshold as _threshold
 from lionhub.orchestration.scheduler.scheduler_state import (
@@ -124,6 +125,34 @@ _SCHEDULE_RUN_STATUS_FROM_INVOCATION: dict[str, str] = {
     "cancelled": "cancelled",
     "aborted": "cancelled",
 }
+
+
+def _result_target(
+    schedule: dict, run_id: str, trigger_context: dict, chain_depth: int
+) -> _result_file.ResultTarget | None:
+    """Where this fire's result file goes, or None when the schedule keeps none.
+
+    Only a top-level fire of a schedule whose ``github_filter`` names ``result_dir`` keeps one: a
+    chained follow-up carries its parent's event and would overwrite the parent's result. A fire
+    whose event cannot name a safe path is logged and runs without one.
+    """
+    result_dir = (schedule.get("github_filter") or {}).get("result_dir")
+    if result_dir is None or chain_depth != 0:
+        return None
+    events = trigger_context.get("github_events") or []
+    event = events[0] if len(events) == 1 and isinstance(events[0], dict) else {}
+    try:
+        return _result_file.ResultTarget.build(
+            result_dir, trigger_context.get("repo"), event.get("pr_number"), event.get("head_sha")
+        )
+    except ValueError as exc:
+        _log.error(
+            "Schedule %s (run %s) keeps no result file for this fire: %s",
+            schedule.get("name"),
+            run_id,
+            exc,
+        )
+        return None
 
 
 def _register_schedule_notify(
@@ -2624,6 +2653,36 @@ class SchedulerEngine:
             )
         return written
 
+    async def _write_result_file(
+        self,
+        target: _result_file.ResultTarget | None,
+        *,
+        run_id: str,
+        status: str,
+        ended_at: float,
+        output: bytes | None = None,
+        total: int = 0,
+    ) -> None:
+        """Write the run's result file, called only after this fire wrote the terminal status.
+
+        When another finalizer wrote it first, the outcome is not this fire's to report and no
+        file is written. A failure to write is logged and never changes the run's outcome.
+        """
+        if target is None:
+            return
+        try:
+            await asyncio.to_thread(
+                _result_file.write_result_file,
+                target,
+                run_id=run_id,
+                status=status,
+                ended_at=ended_at,
+                output=output,
+                total=total,
+            )
+        except Exception:
+            _log.exception("Could not write the result file %s for run %s", target.path, run_id)
+
     async def _write_fired_invocation(
         self,
         invocation_id: str,
@@ -2909,6 +2968,8 @@ class SchedulerEngine:
         dispatched = False  # set by on_launched once the OS process is confirmed to exist
         occurrence_committed = False  # set once the occurrence transaction commits
         _tmp_path: str | None = None
+        # Set just before the launch when the schedule keeps a result file for this fire.
+        result_target: _result_file.ResultTarget | None = None
 
         inv_id = short_id(12)
         # Registered before the invocation can reach a terminal status and unregistered on every
@@ -3216,6 +3277,13 @@ class SchedulerEngine:
                 if action_kind == "command"
                 else {}
             )
+            result_target = _result_target(schedule, run_id, trigger_context, chain_depth)
+            result_output: list[tuple[bytes, int]] = []
+            if result_target is not None:
+                # Keeps the end of standard output for the result file, written once the run's
+                # terminal status is.
+                spawn_options["stdout_sink"] = lambda out, total: result_output.append((out, total))
+                spawn_options["stdout_sink_bytes"] = _result_file.RESULT_CAP_BYTES
             self._github_pass_clock(pass_sid, running=False)
             try:
                 exit_code, stderr_tail = await _subprocess.spawn_and_wait(
@@ -3300,6 +3368,15 @@ class SchedulerEngine:
                         ),
                     )
                 )
+                output, total = result_output[0] if result_output else (None, 0)
+                await self._write_result_file(
+                    result_target,
+                    run_id=run_id,
+                    status=status,
+                    ended_at=end_time,
+                    output=output,
+                    total=total,
+                )
             if inv_written is None:
                 inv_written, _ = await self._write_fired_invocation(
                     inv_id, invocation_outcome, ended_at=end_time
@@ -3375,6 +3452,9 @@ class SchedulerEngine:
                             chain_depth=chain_depth,
                             trigger_context=trigger_context,
                         )
+                    )
+                    await self._write_result_file(
+                        result_target, run_id=run_id, status="cancelled", ended_at=_end_time
                     )
                 inv_status, inv_rc, inv_rs, inv_ev, inv_meta = await resolve_invocation_terminal(
                     self._svc, inv_id, fallback_status="cancelled"
@@ -3499,6 +3579,15 @@ class SchedulerEngine:
                         error_detail=error_detail or "",
                     )
                 )
+                if dispatched:
+                    # A run refused before its process started writes nothing, the line
+                    # once_per_head draws: that head is offered again.
+                    await self._write_result_file(
+                        result_target,
+                        run_id=run_id,
+                        status=_fire_terminal_status,
+                        ended_at=_end_time,
+                    )
             if inv_written is None:
                 invocation_outcome = await resolve_invocation_terminal(
                     self._svc,
