@@ -351,6 +351,71 @@ def _check_codex_hooks(environ: Mapping[str, str] | None = None) -> dict[str, di
     return results
 
 
+def _check_codex_probe_record(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Whether the codex binary a launch would run has a probe record of the current format,
+    and which launches a present record refuses, with the arms each lacks.
+
+    While the child sandbox is on, a codex launch runs only on a binary whose record shows it
+    enforces lionagi's permission profile, so a binary with no record of the format this
+    release reads, or with an arm that did not pass, refuses launches at spawn. The record is
+    read as a launch reads it; nothing is probed here.
+    """
+    from lionagi._errors import ConfigurationError
+    from lionhub.agent.child_sandbox import resolve_child_sandbox
+    from lionhub.providers.openai import codex
+    from lionhub.providers.openai._codex_permissions import PROBE_COMMAND, probe_record_report
+
+    environ = os.environ if environ is None else environ
+    if not codex.CODEX_CLI:
+        return _result("ok", "codex is not installed, so no launch needs a probe record")
+    try:
+        enabled = resolve_child_sandbox(None).enabled
+    except ConfigurationError as exc:
+        return _result(
+            "unknown",
+            f"the child sandbox settings cannot be read, so whether a codex launch reads a "
+            f"probe record is unknown: {exc}",
+        )
+    try:
+        report = probe_record_report(codex.CODEX_CLI, environ)
+    except Exception as exc:  # noqa: BLE001 -- an unanswerable check is unknown, not ok
+        return _result(
+            "unknown", f"the codex probe record could not be read: {type(exc).__name__}: {exc}"
+        )
+    off = (
+        ""
+        if enabled
+        else "the child sandbox is switched off, so no codex launch reads this record now; "
+    )
+    others = "".join(
+        f"; another record for this binary: {path} (format {fmt!r})"
+        for path, fmt in report.other_records
+    )
+    if report.version is None:
+        return _result("unknown" if enabled else "ok", f"{off}{report.problem}{others}")
+    where = f"codex {report.version} at {report.binary}"
+    if report.problem is not None:
+        detail = f"{off}{where}: {report.problem}"
+        if enabled:
+            detail += f"; every codex launch is refused until `{PROBE_COMMAND}` writes one"
+        return _result("warn" if enabled else "ok", detail + others)
+    if report.refused:
+        refused = "; ".join(
+            f"{launch} (did not pass: {', '.join(arms)})" for launch, arms in report.refused
+        )
+        admitted = (
+            "; it admits " + "; ".join(report.admitted) if report.admitted else "; it admits none"
+        )
+        return _result(
+            "warn" if enabled else "ok",
+            f"{off}{where}: the record {report.path} refuses {refused}{admitted}{others}",
+        )
+    return _result(
+        "ok",
+        f"{off}{where}: the record {report.path} admits every launch it is read against{others}",
+    )
+
+
 def collect_checks() -> dict[str, dict[str, str]]:
     """Run every check and return a flat name -> {status, detail} mapping."""
     checks: dict[str, dict[str, str]] = {}
@@ -365,6 +430,7 @@ def collect_checks() -> dict[str, dict[str, str]]:
     checks["studio_daemon"] = _check_studio_daemon()
     checks["lionagi_home"] = _check_lionagi_home()
     checks.update(_check_codex_hooks())
+    checks["codex_probe_record"] = _check_codex_probe_record()
     return checks
 
 
@@ -461,7 +527,8 @@ def add_doctor_subparser(subparsers: argparse._SubParsersAction) -> None:
         description=(
             "Environment preflight: install location + editability, Python/venv, "
             "the import chain `li --version` traverses, core dependency "
-            "importability, Studio daemon reachability, and ~/.lionagi writability."
+            "importability, Studio daemon reachability, ~/.lionagi writability, codex hook "
+            "trust, and the codex sandbox probe record a codex launch would read."
         ),
     )
     p.add_argument(
