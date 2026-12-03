@@ -2818,21 +2818,15 @@ class SchedulerEngine:
         ended_at: float,
         output: bytes | None = None,
         total: int = 0,
-        notice: _result_notice.NoticeRoute | None = None,
-    ) -> None:
+    ) -> bool | None:
         """Write the run's result file, called only after this fire wrote the terminal status.
 
         When another finalizer wrote it first, the outcome is not this fire's to report and no
-        file is written. A failure to write is logged and never changes the run's outcome.
-
-        With *notice*, the delivery command is then told where the file is, and the run row's
-        ``notice`` records the target, whether the notice went out, and why not when it did not.
-        A file that could not be written is recorded as an undelivered notice. Neither changes
-        the run's outcome.
+        file is written. Returns None when the run keeps no result file, else whether the file
+        was written. A failure to write is logged and never changes the run's outcome.
         """
         if target is None:
-            return
-        written = False
+            return None
         try:
             await asyncio.to_thread(
                 _result_file.write_result_file,
@@ -2843,25 +2837,66 @@ class SchedulerEngine:
                 output=output,
                 total=total,
             )
-            written = True
         except Exception:
             _log.exception("Could not write the result file %s for run %s", target.path, run_id)
-        if notice is None:
+            return False
+        return True
+
+    async def _finish_result_notice(
+        self,
+        notice: _result_notice.NoticeRoute | None,
+        target: _result_file.ResultTarget | None,
+        *,
+        file_written: bool | None,
+        run_id: str,
+        status: str,
+        ended_at: float,
+        shutting_down: bool = False,
+    ) -> None:
+        """Send the run's result notice and record on the run row how it went.
+
+        Called once the run's invocation is written, so a slow delivery command never holds
+        up the run's own records. The row's ``notice`` keeps the target, whether the notice
+        went out, and why not when it did not. A file that could not be written is recorded as
+        ``result_file_not_written``. A run ended by scheduler shutdown, or a delivery cut short
+        by it, is recorded as ``scheduler_shutdown``, and shutdown never waits on the delivery
+        command. None of this changes the run's outcome.
+        """
+        if notice is None or target is None or file_written is None:
             return
-        if written:
-            outcome = await _result_notice.send_result_notice(
-                notice.target,
-                target,
-                run_id=run_id,
-                status=status,
-                ended_at=ended_at,
-                notify_command=notice.notify_command,
-                project_dir=notice.project_dir,
-            )
-        else:
+        if not file_written:
             outcome = _result_notice.NoticeOutcome(
                 delivered=False, reason="result_file_not_written"
             )
+        elif shutting_down:
+            outcome = _result_notice.NoticeOutcome(delivered=False, reason="scheduler_shutdown")
+        else:
+            try:
+                outcome = await _result_notice.send_result_notice(
+                    notice.target,
+                    target,
+                    run_id=run_id,
+                    status=status,
+                    ended_at=ended_at,
+                    notify_command=notice.notify_command,
+                    project_dir=notice.project_dir,
+                )
+            except asyncio.CancelledError:
+                await self._record_result_notice(
+                    notice,
+                    _result_notice.NoticeOutcome(delivered=False, reason="scheduler_shutdown"),
+                    run_id,
+                )
+                raise
+        await self._record_result_notice(notice, outcome, run_id)
+
+    async def _record_result_notice(
+        self,
+        notice: _result_notice.NoticeRoute,
+        outcome: _result_notice.NoticeOutcome,
+        run_id: str,
+    ) -> None:
+        """Keep *outcome* as the run row's ``notice``; a failure to keep it is logged."""
         if not outcome.delivered:
             _log.warning(
                 "The result notice for run %s was not delivered: %s", run_id, outcome.reason
@@ -3481,7 +3516,8 @@ class SchedulerEngine:
             result_output: list[tuple[bytes, int]] = []
             if result_target is not None:
                 # Keeps the end of standard output for the result file, written once the run's
-                # terminal status is.
+                # terminal status is. The sink is called at most once, after a normal exit, so
+                # the list holds one (tail, total) pair or none.
                 spawn_options["stdout_sink"] = lambda out, total: result_output.append((out, total))
                 spawn_options["stdout_sink_bytes"] = _result_file.RESULT_CAP_BYTES
             self._github_pass_clock(pass_sid, running=False)
@@ -3553,6 +3589,7 @@ class SchedulerEngine:
                 },
                 record_chain_decision=True,
             )
+            file_written: bool | None = None
             if written:
                 await self._dispatch_signal(
                     build_schedule_run_signal(
@@ -3569,14 +3606,13 @@ class SchedulerEngine:
                     )
                 )
                 output, total = result_output[0] if result_output else (None, 0)
-                await self._write_result_file(
+                file_written = await self._write_result_file(
                     result_target,
                     run_id=run_id,
                     status=status,
                     ended_at=end_time,
                     output=output,
                     total=total,
-                    notice=result_notice,
                 )
             if inv_written is None:
                 inv_written, _ = await self._write_fired_invocation(
@@ -3591,6 +3627,14 @@ class SchedulerEngine:
                 # happens here, but a schedule_run signal was still minted. Drop its counters rather
                 # than leaving them in the bus's per-run_id map forever.
                 self._signal_bus.pop_run_counters(run_id)
+            await self._finish_result_notice(
+                result_notice,
+                result_target,
+                file_written=file_written,
+                run_id=run_id,
+                status=status,
+                ended_at=end_time,
+            )
             await self._check_max_runs(schedule, chain_depth)
 
             if written and chain_action is not None:
@@ -3654,12 +3698,17 @@ class SchedulerEngine:
                             trigger_context=trigger_context,
                         )
                     )
-                    await self._write_result_file(
+                    file_written = await self._write_result_file(
+                        result_target, run_id=run_id, status="cancelled", ended_at=_end_time
+                    )
+                    await self._finish_result_notice(
+                        result_notice,
                         result_target,
+                        file_written=file_written,
                         run_id=run_id,
                         status="cancelled",
                         ended_at=_end_time,
-                        notice=result_notice,
+                        shutting_down=True,
                     )
                 inv_status, inv_rc, inv_rs, inv_ev, inv_meta = await resolve_invocation_terminal(
                     self._svc, inv_id, fallback_status="cancelled"
@@ -3737,6 +3786,7 @@ class SchedulerEngine:
                     )
             _end_time = time.time()
             inv_written = None
+            file_written = None
             if schedule.get("action_kind") == "command":
                 invocation_outcome = await resolve_invocation_terminal(
                     self._svc,
@@ -3787,12 +3837,11 @@ class SchedulerEngine:
                 if dispatched:
                     # A run refused before its process started writes nothing, the line
                     # once_per_head draws: that head is offered again.
-                    await self._write_result_file(
+                    file_written = await self._write_result_file(
                         result_target,
                         run_id=run_id,
                         status=_fire_terminal_status,
                         ended_at=_end_time,
-                        notice=result_notice,
                     )
             if inv_written is None:
                 invocation_outcome = await resolve_invocation_terminal(
@@ -3813,6 +3862,14 @@ class SchedulerEngine:
                 # happens here, but a schedule_run signal was still minted. Drop its counters rather
                 # than leaving them in the bus's per-run_id map forever.
                 self._signal_bus.pop_run_counters(run_id)
+            await self._finish_result_notice(
+                result_notice,
+                result_target,
+                file_written=file_written,
+                run_id=run_id,
+                status=_fire_terminal_status,
+                ended_at=_end_time,
+            )
             await self._check_max_runs(schedule, chain_depth)
             return dispatched
         finally:
