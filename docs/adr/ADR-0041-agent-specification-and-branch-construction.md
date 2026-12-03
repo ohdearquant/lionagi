@@ -88,7 +88,10 @@ Decision:
   `outputs` and `max_outputs`. A daemon that is not a leg host refuses the field (422).
   - They are collected on every end, completed, failed, timed out or cancelled, once the leg's
     whole process group is confirmed gone and before the worktree is removed. A collection error is
-    reported for its path and never changes the leg's status.
+    reported for its path and never changes the leg's status. The end of a leg waits for the
+    collection and the worktree's removal even when the launch is cancelled meanwhile, so the
+    removal is bounded: `git worktree remove` is killed after 120 seconds, and a worktree left
+    behind is removed when the host next starts.
   - The end of the group. The leg is started in a process group of its own, with a marker in its
     environment that is unique to the launch. After the group leader has been reaped, the host
     asks whether the group still has members. If it does, and a live member's environment carries the
@@ -124,9 +127,26 @@ Decision:
   schema does not change. `li kill` on that row cancels the remote leg and says so, or refuses and
   says the remote leg was not stopped; a row never goes terminal locally while its leg runs on.
   Neither the bearer nor any credential in the remote's URL enters `run.json` or `node_metadata`.
+  - The row names the `li remote run` process under `caller` (its pid, start time and host),
+    never under the keys the local kill and reaper paths signal, so no local path signals it. The
+    stale-invocation reaper skips rows of skill `remote`, and `li kill --all-stale` lists them as
+    skipped.
+  - `li kill` on the row asks the remote to cancel the leg and waits up to 60 seconds for it to
+    end, then closes the row with the status the remote reports (`run.cancelled.manual_kill` when
+    it reports cancelled). When the remote cannot be reached or refuses, or the leg has not ended
+    in time, the row stays running and the command exits non-zero saying the leg was not stopped.
+    `li kill --dry-run` names what it would ask and signals nothing. Ctrl-C on `li remote run`
+    cancels and waits the same way, and records `run.cancelled.sigint`.
+  - The sweep for a caller that died. Before each `li remote` command against a remote, every row
+    of that remote still running whose caller has ended (its pid is gone, or now names a process
+    started at another time, on this host) is read against the remote. A leg the remote reports
+    ended closes the row with that status, and a leg the remote has no record of (404) closes it
+    failed. A leg still running is left running, and so is a row whose caller is alive or cannot be
+    judged from this machine. The sweep never cancels a remote leg: a leg whose caller died runs to
+    its own end on the host, and its row closes at the first `li remote` command after that.
+  - `--output-dir` defaults to the local run's artifacts directory.
 
-D1 to D4 are implemented. D5 follows in a later change, which adds to this amendment which sweep
-closes a row whose caller has died and what then happens to its remote leg.
+D1 to D5 are implemented.
 
 ## Amendment 10 (2026-11-29) — a coding sub-agent keeps its parent's command grant only under the parent's confinement
 

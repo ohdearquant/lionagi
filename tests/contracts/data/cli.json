@@ -3042,7 +3042,7 @@
               "nargs": null,
               "default": null,
               "choices": null,
-              "help": "Where --output files are written (default ./remote-outputs/<invocation id>)."
+              "help": "Where --output files are written (default: the local run's artifacts directory)."
             },
             {
               "option_strings": [

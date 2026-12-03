@@ -7436,7 +7436,8 @@ class StateDB:
             raise ValueError("after_started_at and after_id must be provided together")
 
         query = (
-            "SELECT inv.id, inv.started_at, inv.updated_at, inv.session_count, inv.ended_at, "
+            "SELECT inv.id, inv.skill, inv.started_at, inv.updated_at, inv.session_count, "
+            "  inv.ended_at, "
             "  ( SELECT sr.action_kind FROM schedule_runs sr "
             "    WHERE sr.invocation_id = inv.id "
             "    ORDER BY COALESCE(sr.created_at, 0) DESC, sr.id DESC LIMIT 1 "

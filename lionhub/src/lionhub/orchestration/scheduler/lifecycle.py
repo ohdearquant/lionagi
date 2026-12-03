@@ -42,6 +42,11 @@ _REAPABLE_PLAY_STATUSES = frozenset({"running", "running_complete", "prepared", 
 # The wall-clock deadline still applies to them; only this heuristic is off.
 _SESSIONLESS_ACTION_KINDS = frozenset({"command"})
 _INVOCATION_REAPER_PAGE_SIZE = 500
+# The skill of the row `li remote run` keeps for a run on another machine
+# (lionhub.serve.cli._remote_record.REMOTE_SKILL). No process of it runs here and its
+# end is read from the remote, so neither condition below can judge it; `li remote`
+# closes it from the remote's own record.
+_REMOTE_SKILL = "remote"
 
 
 def _deadline_for_kind(action_kind: str | None, global_default: float | int) -> float:
@@ -108,6 +113,8 @@ async def reap_stale_invocations(
         async with StateDB() as db:
             async for inv in _running_invocations_for_reaping(db):
                 inv_id = inv["id"]
+                if inv.get("skill") == _REMOTE_SKILL:
+                    continue
                 started_at = inv.get("started_at") or now
                 updated_at = inv.get("updated_at") or started_at
                 session_count = inv.get("session_count") or 0

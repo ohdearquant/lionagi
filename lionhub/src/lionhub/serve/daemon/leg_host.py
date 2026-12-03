@@ -121,6 +121,11 @@ _ALLOWED_FIELDS = frozenset(
 #: Files in a worktree that would configure the leg from the tree under review.
 _TREE_CONFIG_NAMES = (".lionagi", ".mcp.json", ".claude")
 
+#: Seconds ``git worktree remove`` may take before it is killed. A leg's end waits for the
+#: removal even across a cancel, so this bound is what keeps a hung removal from holding the
+#: host's shutdown. A worktree left behind is removed when the host next starts.
+_REMOVE_TIMEOUT_S = 120.0
+
 
 class LegSetupError(RuntimeError):
     """A leg could not be given its worktree; the launch fails with this message."""
@@ -515,7 +520,8 @@ def _worktree_path(repo: LegRepo, invocation_id: str) -> Path:
     return path
 
 
-async def _git(*args: str) -> tuple[int, str]:
+async def _git(*args: str, timeout: float | None = None) -> tuple[int, str]:
+    """Run git with *args*. Past *timeout* seconds the process is killed and the run fails."""
     proc = await asyncio.create_subprocess_exec(
         "git",
         *args,
@@ -523,7 +529,13 @@ async def _git(*args: str) -> tuple[int, str]:
         stderr=asyncio.subprocess.STDOUT,
         env=leg_env(os.environ),
     )
-    out, _ = await proc.communicate()
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        await proc.wait()
+        return 1, f"git {' '.join(args)} did not finish within {timeout:g}s and was killed"
     return proc.returncode or 0, out.decode(errors="replace")[-2000:]
 
 
@@ -569,7 +581,9 @@ async def remove_worktree(repo: LegRepo, invocation_id: str) -> bool:
         path = _worktree_path(repo, invocation_id)
     except ValueError:
         return False
-    rc, _out = await _git("-C", str(repo.clone), "worktree", "remove", "--force", str(path))
+    rc, _out = await _git(
+        "-C", str(repo.clone), "worktree", "remove", "--force", str(path), timeout=_REMOVE_TIMEOUT_S
+    )
     return rc == 0
 
 

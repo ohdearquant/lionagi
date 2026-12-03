@@ -52,6 +52,7 @@ from lionhub.orchestration.kill import (
     read_pid_from_entity,
     unaddressable_pid_reason,
 )
+from lionhub.serve.cli._remote_record import REMOTE_SKILL
 from lionhub.serve.cli.registration import CliDeclaration, auto_register
 from lionhub.state._quarantine_identity import (
     QuarantineProbeError,
@@ -283,6 +284,12 @@ async def _do_kill(
                 f"{current_status!r} — nothing to kill"
             )
             return 1
+
+        if entity_type == "invocation" and row.get("skill") == REMOTE_SKILL:
+            # The run is on another machine: no process of it here to signal.
+            from lionhub.serve.cli.remote import kill_remote_row
+
+            return await kill_remote_row(db, row, user_reason=user_reason)
 
         results = []
         blocked = []
@@ -576,6 +583,11 @@ async def _do_kill_preview(id_or_short: str, *, recursive: bool, grace_seconds: 
             )
             return 1
 
+        if kind == "invocation" and row.get("skill") == REMOTE_SKILL:
+            from lionhub.serve.cli.remote import preview_remote_kill
+
+            return preview_remote_kill(row)
+
         children = await _kill_children(db, kind, row["id"], recursive=recursive)
         refused = 0
         for _, child_kind, child in children:
@@ -637,6 +649,7 @@ async def _do_kill_all_stale(
     skipped_unverifiable = 0
     skipped_unjudgeable = 0
     skipped_unlinked_plays = 0
+    skipped_remote = 0
     unverifiable_tracked = 0
     unknown_reasons = {
         "start_mismatch": 0,
@@ -740,6 +753,13 @@ async def _do_kill_all_stale(
 
             for row_dict in (db._row_to_dict(r) for r in rows):
                 entity_id = row_dict["id"]
+                if entity_type == "invocation" and row_dict.get("skill") == REMOTE_SKILL:
+                    # Its process is on another machine: the row closes from that
+                    # machine's record, never from a process check here.
+                    skipped_remote += 1
+                    if verbose:
+                        print(f"  skip invocation {entity_id[:12]}: a run on a remote host")
+                    continue
                 if label := _quarantine_status_label(row_dict):
                     warn(f"{entity_type} {entity_id[:12]}: {label}")
 
@@ -1087,6 +1107,12 @@ async def _do_kill_all_stale(
             "plays created by live runs record no link to the sessions they started, "
             "so their worker state cannot be determined. Sweep the worker session ids instead "
             "(`li monitor` lists them)."
+        )
+    if skipped_remote:
+        warn(
+            f"{skipped_remote} running remote run row(s) were not swept: each closes from its "
+            "remote host's own record when a `li remote` command for that host next runs, "
+            "and `li kill <id>` cancels one there."
         )
     return 0
 

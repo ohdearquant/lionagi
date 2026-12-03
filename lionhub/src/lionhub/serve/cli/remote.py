@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import hashlib
 import http.client
 import ipaddress
@@ -29,14 +30,18 @@ from typing import Any
 
 import yaml
 
-from lionhub.orchestration.console import _refused_inside_an_agent
+from lionhub.orchestration.console import _refused_inside_an_agent, log_error, warn
+from lionhub.serve.cli import _remote_record as record
 from lionhub.serve.cli.registration import CliDeclaration, auto_register
 from lionhub.serve.cli.studio_client import STUDIO_TOKEN_ENV
+from lionhub.state.reasons import RunReasons
 
 __all__ = (
     "RemoteError",
     "add_remote_subparser",
+    "kill_remote_row",
     "load_remote",
+    "preview_remote_kill",
     "run_remote",
 )
 
@@ -52,10 +57,21 @@ _TAILNET_NETS = (
     ipaddress.ip_network("fd7a:115c:a1e0::/48"),
 )
 _TIMEOUT_SECONDS = 30.0
+# How long `li kill` and an interrupted `li remote run` wait for a cancelled run to end.
+_CANCEL_WAIT_SECONDS = 60.0
+_ACTOR = "li_remote"
 
 
 class RemoteError(Exception):
-    """A remote leg could not be configured, reached, or run; the message says which."""
+    """A remote leg could not be configured, reached, or run; the message says which.
+
+    ``status`` is the HTTP status of a remote that answered 400 or above, and None when the
+    remote was not reached or answered otherwise.
+    """
+
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -191,7 +207,9 @@ def _call(
     if 300 <= status < 400:
         raise RemoteError(f"remote {remote.name!r} answered a redirect ({status}); not followed")
     if status == 401:
-        raise RemoteError(f"remote {remote.name!r} refused the token in {remote.token_env}")
+        raise RemoteError(
+            f"remote {remote.name!r} refused the token in {remote.token_env}", status=status
+        )
     try:
         data = json.loads(raw) if raw else None
     except ValueError:
@@ -200,7 +218,7 @@ def _call(
         detail = (
             data.get("detail") if isinstance(data, dict) else raw[:500].decode(errors="replace")
         )
-        raise RemoteError(f"remote {remote.name!r} answered HTTP {status}: {detail}")
+        raise RemoteError(f"remote {remote.name!r} answered HTTP {status}: {detail}", status=status)
     return data
 
 
@@ -357,6 +375,19 @@ def _wait(remote: Remote, inv_id: str, poll: float) -> str:
         time.sleep(poll)
 
 
+def _wait_ended(remote: Remote, inv_id: str, poll: float, seconds: float) -> str | None:
+    """Read *inv_id* until it ends or *seconds* pass; its terminal status, or None."""
+    deadline = time.monotonic() + seconds
+    while True:
+        row = _call(remote, "GET", f"/api/invocations/{inv_id}")
+        status = row.get("status") if isinstance(row, dict) else None
+        if status in _TERMINAL:
+            return status
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(poll)
+
+
 def _fetch_outputs(remote: Remote, entries: Any, requested: list[str], out_dir: Path) -> bool:
     """Download each output the leg left into *out_dir*, checked by digest and size.
 
@@ -414,38 +445,269 @@ def _show_result(remote: Remote, inv_id: str) -> tuple[int, dict[str, Any]]:
     return 0, stored
 
 
+def _open_row(rec: record.RemoteRecord, prompt: str) -> record.RemoteRecord:
+    """Open the state database row of a started remote run; warn, never fail, if it cannot."""
+    from lionagi.ln.concurrency import run_async
+
+    try:
+        return run_async(record.create_row(rec, prompt=prompt))
+    except Exception as exc:
+        warn(
+            f"remote leg {rec.fields['remote_invocation_id']} has no row in the state database "
+            f"({exc}): li kill cannot reach it, li remote cancel can"
+        )
+        return rec
+
+
+async def _close_row(
+    rec: record.RemoteRecord, status: str, *, reason_code: str | None, summary: str
+) -> None:
+    from lionhub.state.db import StateDB
+
+    row = {"id": rec.invocation_id, "node_metadata": {"run_id": rec.run_id, **rec.fields}}
+    async with StateDB() as db:
+        await record.close_row(
+            db, row, status, actor=_ACTOR, reason_code=reason_code, summary=summary
+        )
+
+
+def _close(
+    rec: record.RemoteRecord,
+    status: str,
+    *,
+    reason_code: str | None = None,
+    summary: str = "",
+    outputs: Any = None,
+    error: str | None = None,
+) -> None:
+    """Record that the run of *rec* ended *status*, in its run.json and in its row."""
+    from lionagi.ln.concurrency import run_async
+
+    try:
+        record.close_manifest(rec.run_id, status, outputs=outputs, error=error)
+    except (OSError, ValueError) as exc:
+        warn(f"run {rec.run_id}: run.json was not closed ({exc})")
+    if rec.invocation_id is None:
+        return
+    try:
+        run_async(_close_row(rec, status, reason_code=reason_code, summary=summary))
+    except Exception as exc:
+        warn(
+            f"row {rec.invocation_id[:12]} was not closed ({exc}); the next li remote command "
+            f"for {rec.fields['remote']} closes it"
+        )
+
+
+def _interrupted(remote: Remote, rec: record.RemoteRecord, poll: float) -> int:
+    """Cancel the run of an interrupted `li remote run` and record how it ended."""
+    inv_id = rec.fields["remote_invocation_id"]
+    try:
+        _call(remote, "POST", f"/api/invocations/{inv_id}/cancel")
+    except RemoteError as exc:
+        print(f"cancelling remote leg {inv_id} failed, it may still run: {exc}", file=sys.stderr)
+        return 130
+    print(f"cancelled remote leg {inv_id}", file=sys.stderr)
+    try:
+        status = _wait_ended(remote, inv_id, poll, _CANCEL_WAIT_SECONDS)
+    except (RemoteError, KeyboardInterrupt):
+        status = None
+    if status is None:
+        print(
+            f"remote leg {inv_id} has not ended yet; its row closes when li remote next finds "
+            "it ended",
+            file=sys.stderr,
+        )
+        return 130
+    reason = RunReasons.CANCELLED_SIGINT if status == "cancelled" else None
+    _close(rec, status, reason_code=reason, summary=f"interrupted; the remote run ended {status}")
+    return 130
+
+
 def _cmd_run(remote: Remote, args: argparse.Namespace) -> int:
     if _refused_inside_an_agent():
         return 1
-    inv_id = _launch(remote, args)
-    print(f"remote leg {inv_id} started on {remote.name} at {args.head}", file=sys.stderr)
+    _settle_orphans(remote)
+    fields = {
+        "remote": remote.name,
+        "repo": args.repo,
+        "head": args.head,
+        "agent": args.agent,
+        "account": args.account,
+    }
     try:
-        _wait(remote, inv_id, args.poll)
+        rec = record.start_run(fields)
+    except (OSError, ValueError) as exc:
+        raise RemoteError(
+            f"the run could not be recorded on this machine, so none was started: {exc}"
+        ) from exc
+    try:
+        inv_id = _launch(remote, args)
+    except BaseException as exc:
+        _close(rec, "failed", error=str(exc) or type(exc).__name__)
+        raise
+    try:
+        record.note_manifest(rec.run_id, remote_invocation_id=inv_id)
+    except (OSError, ValueError) as exc:
+        warn(f"run {rec.run_id}: run.json does not name remote leg {inv_id} ({exc})")
+    rec = dataclasses.replace(rec, fields={**rec.fields, "remote_invocation_id": inv_id})
+    print(f"remote leg {inv_id} started on {remote.name} at {args.head}", file=sys.stderr)
+    print(f"local run {rec.run_id}", file=sys.stderr)
+    rec = _open_row(rec, args.prompt)
+    try:
+        status = _wait(remote, inv_id, args.poll)
     except KeyboardInterrupt:
-        _call(remote, "POST", f"/api/invocations/{inv_id}/cancel")
-        print(f"cancelled remote leg {inv_id}", file=sys.stderr)
-        return 130
+        return _interrupted(remote, rec, args.poll)
     code, stored = _show_result(remote, inv_id)
     outputs = getattr(args, "outputs", None) or []
     if outputs:
         named_dir = getattr(args, "output_dir", None)
-        out_dir = Path(named_dir) if named_dir else Path("remote-outputs") / inv_id
+        out_dir = Path(named_dir) if named_dir else rec.artifact_root
         if not _fetch_outputs(remote, stored.get("outputs"), outputs, out_dir):
             code = code or 1
+    _close(rec, status, outputs=stored.get("outputs"))
     return code
 
 
+async def _settle_orphans_of(remote: Remote) -> list[str]:
+    from lionhub.state.db import StateDB, state_db_known_absent
+
+    if state_db_known_absent():
+        return []
+    notes: list[str] = []
+    async with StateDB() as db:
+        for row in await record.running_rows(db, remote.name):
+            metadata = row["node_metadata"]
+            remote_id = metadata.get("remote_invocation_id")
+            if not (isinstance(remote_id, str) and _INVOCATION_ID.fullmatch(remote_id)):
+                continue
+            if record.caller_gone(metadata) is not True:
+                continue
+            try:
+                found = _call(remote, "GET", f"/api/invocations/{remote_id}")
+            except RemoteError as exc:
+                if exc.status is None:
+                    break  # not reached: the next row would not be either
+                if exc.status == 404 and await record.close_row(
+                    db,
+                    row,
+                    "failed",
+                    actor=_ACTOR,
+                    reason_code=RunReasons.FAILED_EXCEPTION,
+                    summary=f"remote {remote.name!r} has no record of run {remote_id}",
+                ):
+                    notes.append(
+                        f"remote leg {remote_id}: closed failed, {remote.name} has no record of it"
+                    )
+                continue
+            status = found.get("status") if isinstance(found, dict) else None
+            if status in _TERMINAL and await record.close_row(
+                db,
+                row,
+                status,
+                actor=_ACTOR,
+                summary=f"remote run ended {status}; the li remote run that started it had exited",
+            ):
+                notes.append(
+                    f"remote leg {remote_id}: closed {status}, as {remote.name} recorded it"
+                )
+    return notes
+
+
+def _settle_orphans(remote: Remote) -> None:
+    """Close this remote's rows whose `li remote run` has exited, from the remote's own record.
+
+    A row whose caller is alive, or cannot be judged from here, is left to that caller. A
+    remote run that is still going is left running; one the remote has no record of any
+    more is closed failed. The remote run itself is never cancelled here.
+    """
+    from lionagi.ln.concurrency import run_async
+
+    try:
+        notes = run_async(_settle_orphans_of(remote))
+    except Exception as exc:
+        warn(f"earlier runs on {remote.name!r} were not checked: {exc}")
+        return
+    for note in notes:
+        print(note, file=sys.stderr)
+
+
+def preview_remote_kill(row: dict[str, Any]) -> int:
+    """Print what `li kill` would do to remote *row*, touching nothing."""
+    metadata = row.get("node_metadata") if isinstance(row.get("node_metadata"), dict) else {}
+    print(
+        f"(dry-run) remote run {row['id'][:12]}: would ask remote {metadata.get('remote')!r} to "
+        f"cancel {metadata.get('remote_invocation_id')}, then wait up to "
+        f"{_CANCEL_WAIT_SECONDS:g}s for it to end; no process on this machine is signalled"
+    )
+    return 0
+
+
+async def kill_remote_row(
+    db: Any,
+    row: dict[str, Any],
+    *,
+    user_reason: str = "",
+    wait_seconds: float = _CANCEL_WAIT_SECONDS,
+    poll: float = 2.0,
+) -> int:
+    """Stop the remote run of *row* for `li kill`, or refuse and leave the row running.
+
+    The run is cancelled on its remote and the row is closed once the remote reports it
+    ended. Without the remote's token, or with the remote unreachable, nothing is stopped
+    and the command says so.
+    """
+    metadata = row.get("node_metadata") if isinstance(row.get("node_metadata"), dict) else {}
+    name = metadata.get("remote")
+    remote_id = metadata.get("remote_invocation_id")
+    label = f"remote run {row['id'][:12]}"
+    if not isinstance(name, str) or not (
+        isinstance(remote_id, str) and _INVOCATION_ID.fullmatch(remote_id)
+    ):
+        log_error(f"{label} names no remote run, so it was not stopped")
+        return 1
+    try:
+        remote = load_remote(name)
+        _call(remote, "POST", f"/api/invocations/{remote_id}/cancel")
+    except RemoteError as exc:
+        log_error(f"{label} on {name!r} was not stopped: {exc}")
+        return 1
+    try:
+        status = _wait_ended(remote, remote_id, poll, wait_seconds)
+    except RemoteError as exc:
+        log_error(f"{label}: cancel sent to {name!r}, but its status could not be read: {exc}")
+        return 1
+    if status is None:
+        log_error(
+            f"{label}: cancel sent to {name!r}, but {remote_id} had not ended after "
+            f"{wait_seconds:g}s; the row stays running until it does"
+        )
+        return 1
+    await record.close_row(
+        db,
+        row,
+        status,
+        actor="li_kill",
+        reason_code=RunReasons.CANCELLED_MANUAL_KILL if status == "cancelled" else None,
+        summary=f"li kill: the remote run ended {status}. {user_reason}".strip(),
+    )
+    print(f"killed {label} on {name} (remote {remote_id} ended {status})")
+    return 0
+
+
 def _cmd_status(remote: Remote, args: argparse.Namespace) -> int:
+    _settle_orphans(remote)
     row = _call(remote, "GET", f"/api/invocations/{args.invocation_id}")
     print(json.dumps({k: row.get(k) for k in ("id", "status", "status_reason_summary")}))
     return 0
 
 
 def _cmd_output(remote: Remote, args: argparse.Namespace) -> int:
+    _settle_orphans(remote)
     return _print_result(remote, args.invocation_id)
 
 
 def _cmd_cancel(remote: Remote, args: argparse.Namespace) -> int:
+    _settle_orphans(remote)
     _call(remote, "POST", f"/api/invocations/{args.invocation_id}/cancel")
     print(f"cancelling remote leg {args.invocation_id}", file=sys.stderr)
     return 0
@@ -506,7 +768,7 @@ def add_remote_subparser(subparsers: argparse._SubParsersAction) -> argparse.Arg
         "--output-dir",
         default=None,
         metavar="DIR",
-        help="Where --output files are written (default ./remote-outputs/<invocation id>).",
+        help="Where --output files are written (default: the local run's artifacts directory).",
     )
     run.add_argument("--poll", type=float, default=5.0, help="Seconds between status reads.")
     run.add_argument("prompt", help="The leg's prompt.")
