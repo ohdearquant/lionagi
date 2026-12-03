@@ -73,6 +73,8 @@ _GUARD_PATCH_COLUMNS: dict[str, frozenset[str]] = {
             "ended_at",
             "exit_code",
             "error_detail",
+            # As a patch, a mapping of the keys it sets inside the stored value.
+            "trigger_context",
         }
     ),
 }
@@ -97,6 +99,8 @@ async def transition(
 
     if any(value is None for value in guard.values()):
         raise ValueError("transition(): guard values cannot be None")
+    if "trigger_context" in guard:
+        raise ValueError("transition(): trigger_context is a patch field only, never a guard")
 
     allowed_columns = _GUARD_PATCH_COLUMNS.get(request.entity_type, frozenset())
     for label, cols in (("guard", guard), ("patch", patch)):

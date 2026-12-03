@@ -196,6 +196,9 @@
     "lionhub/src/lionhub/serve/cli/studio_client.py": [
       "__all__ = (\n    \"STUDIO_TOKEN_ENV\",\n    \"STUDIO_UNAUTHORIZED_HINT\",\n    \"studio_request\",\n    \"with_unauthorized_hint\",\n)"
     ],
+    "lionhub/src/lionhub/serve/cli/task.py": [
+      "__all__ = (\"add_task_subparser\", \"machine_result\", \"run_task\")"
+    ],
     "lionhub/src/lionhub/serve/cli/wait.py": [
       "__all__ = (\n    \"wait_for_terminal\",\n    \"run_wait\",\n)"
     ],
@@ -251,7 +254,10 @@
       "__all__ = (\"get_signals_after\",)"
     ],
     "lionhub/src/lionhub/serve/daemon/services/task_applications.py": [
-      "__all__ = (\"AdmissionRejectedError\", \"TaskApplication\", \"cancel_task\", \"submit_task\")"
+      "__all__ = (\n    \"AdmissionRejectedError\",\n    \"TaskApplication\",\n    \"TaskRequest\",\n    \"TaskRequestConflictError\",\n    \"TaskRequestNotFoundError\",\n    \"TaskRequestRefusedError\",\n    \"cancel_request\",\n    \"cancel_task\",\n    \"list_tasks\",\n    \"post_task\",\n    \"retry_task\",\n    \"show_task\",\n    \"submit_task\",\n)"
+    ],
+    "lionhub/src/lionhub/serve/daemon/services/tasks.py": [
+      "__all__ = (\"TaskPostBody\",)"
     ],
     "lionhub/src/lionhub/serve/daemon/settings.py": [
       "__all__ = (\n    \"CORS_ORIGINS\",\n    \"HOST\",\n    \"MIRROR_CLAUDE_ENABLED\",\n    \"MIRROR_CLAUDE_INTERVAL\",\n    \"MIRROR_CLAUDE_ROOT\",\n    \"MIRROR_CLAUDE_SINCE\",\n    \"MIRROR_CODEX_ROOT\",\n    \"MIRROR_IMPORT_AMBIENT\",\n    \"MIRROR_SOURCE\",\n    \"STUDIO_PORT\",\n)"
@@ -606,6 +612,11 @@
       "studio_request",
       "with_unauthorized_hint"
     ],
+    "lionhub/src/lionhub/serve/cli/task.py": [
+      "add_task_subparser",
+      "machine_result",
+      "run_task"
+    ],
     "lionhub/src/lionhub/serve/cli/team.py": [
       "QuiescenceState",
       "add_team_subparser",
@@ -935,8 +946,25 @@
     "lionhub/src/lionhub/serve/daemon/services/task_applications.py": [
       "AdmissionRejectedError",
       "TaskApplication",
+      "TaskRequest",
+      "TaskRequestConflictError",
+      "TaskRequestNotFoundError",
+      "TaskRequestRefusedError",
+      "cancel_request",
       "cancel_task",
+      "list_tasks",
+      "post_task",
+      "retry_task",
+      "show_task",
       "submit_task"
+    ],
+    "lionhub/src/lionhub/serve/daemon/services/tasks.py": [
+      "TaskPostBody",
+      "cancel_task_route",
+      "list_tasks_route",
+      "post_task_route",
+      "retry_task_route",
+      "show_task_route"
     ],
     "lionhub/src/lionhub/serve/diagnostics.py": [
       "code_identity",

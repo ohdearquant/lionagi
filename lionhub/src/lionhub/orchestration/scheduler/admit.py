@@ -235,21 +235,9 @@ async def admit(
     now = now if now is not None else time.time()
     action_args = normalize_action_args(row.get("action_args"))
 
-    # 4. Duration guard: unconditional and static (independent of concurrency
-    # state), so it is checked first regardless of whether the row is also
-    # capability- or concurrency-blocked.
-    max_duration = declared_max_duration_seconds(action_args)
-    if max_duration is not None and max_duration >= worker.lease_ttl:
-        return AdmissionDecision(
-            admitted=False,
-            terminal=True,
-            reason_code=RunReasons.SKIPPED_DURATION_EXCEEDS_LEASE,
-            reason_summary=(
-                f"declared max_duration_seconds={max_duration} >= lease TTL "
-                f"({worker.lease_ttl}s); lease renewal is not yet shipped "
-                "(ADR-0071 delta #5)"
-            ),
-        )
+    # A declared max_duration_seconds no longer gates admission: the worker
+    # renews a running row's lease and the reaper keeps a live run's row, so a
+    # run longer than the lease TTL cannot lose it (ADR-0071 Amendment 1).
 
     # 1. Capability match -- unchanged D4 behavior, deferred not terminal.
     required = capabilities.matching_tokens(_normalize_json_list(row.get("required_capabilities")))

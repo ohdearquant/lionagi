@@ -48,9 +48,7 @@ async def _insert_raw_queued_row(
     required_capabilities: list[str] | None = None,
 ) -> str:
     """Insert a ``queued`` row directly, bypassing ``submit_task()``'s
-    synchronous admission pre-check (ADR-0071 D3) -- for fixture rows
-    that deliberately violate the duration guard, so the CLAIM-TIME path
-    (rather than the submit-time short-circuit) is what gets exercised."""
+    synchronous admission pre-check (ADR-0071 D3), with no concurrency key."""
     run_id = str(uuid.uuid4())
     now = time.time()
     async with db._tx() as conn:
@@ -86,6 +84,24 @@ async def _never_completes_execute(row: dict) -> tuple[int, str]:
     # execute lets the pass move straight to evaluating the remaining
     # candidates without racing a real subprocess).
     return 0, ""
+
+
+async def _hold_running(db: StateDB, holder_id: str) -> None:
+    """Claim *holder_id* directly so it stays ``running``, as an in-flight run would."""
+    result = await transition(
+        db,
+        TransitionRequest(
+            entity_type="schedule_run",
+            entity_id=holder_id,
+            from_state="queued",
+            to_state="running",
+            reason=StateReason(code=RunReasons.STARTED_OK, summary="held"),
+            actor=Actor(type="system", id="test-holder"),
+            idempotency_key=f"claim:{holder_id}",
+        ),
+        patch={"leased_by": "test-holder", "lease_expires_at": None, "lease_attempts": 1},
+    )
+    assert result.applied is True
 
 
 async def _status_of(db: StateDB, run_id: str) -> dict:
@@ -177,33 +193,13 @@ async def test_concurrency_block_holds_across_a_fresh_pass_via_db_state(db: Stat
     assert (await _status_of(db, waiter_2))["status"] == "queued"
 
 
-async def test_duration_invalid_waiter_does_not_consume_cap_after_affinity_sort(
-    db: StateDB,
-) -> None:
+async def test_affinity_order_decides_which_waiter_takes_the_cap(db: StateDB) -> None:
+    """With one waiter slot behind a running holder, the waiter queued first
+    keeps its place and the later one is rejected, whatever their affinity."""
     holder_id = await _submit(db)
-    result = await transition(
-        db,
-        TransitionRequest(
-            entity_type="schedule_run",
-            entity_id=holder_id,
-            from_state="queued",
-            to_state="running",
-            reason=StateReason(code=RunReasons.STARTED_OK, summary="held"),
-            actor=Actor(type="system", id="test-holder"),
-            idempotency_key=f"claim:{holder_id}",
-        ),
-        patch={"leased_by": "test-holder", "lease_expires_at": None, "lease_attempts": 1},
-    )
-    assert result.applied is True
-
-    invalid_id = await _submit(
-        db,
-        args={"admission": {"max_duration_seconds": 120}},
-    )
-    valid_id = await _submit(
-        db,
-        required_capabilities=["gpu-exclusive", "warmed-cache"],
-    )
+    await _hold_running(db, holder_id)
+    first_id = await _submit(db)
+    preferred_id = await _submit(db, required_capabilities=["gpu-exclusive", "warmed-cache"])
 
     claimed = await claim_and_execute(
         db,
@@ -215,10 +211,10 @@ async def test_duration_invalid_waiter_does_not_consume_cap_after_affinity_sort(
     )
 
     assert claimed == 0
-    invalid_row = await _status_of(db, invalid_id)
-    assert invalid_row["status"] == "skipped"
-    assert invalid_row["status_reason_code"] == RunReasons.SKIPPED_DURATION_EXCEEDS_LEASE
-    assert (await _status_of(db, valid_id))["status"] == "queued"
+    assert (await _status_of(db, first_id))["status"] == "queued"
+    preferred_row = await _status_of(db, preferred_id)
+    assert preferred_row["status"] == "skipped"
+    assert preferred_row["status_reason_code"] == RunReasons.SKIPPED_WAITER_CAP_EXCEEDED
 
 
 # Claim-time rejection surfaces observably
@@ -310,63 +306,29 @@ async def test_no_notify_request_means_no_outbox_row_on_rejection(db: StateDB) -
     assert [d for d in dispatches if d["schedule_run_id"] == rejected_id] == []
 
 
-async def test_duration_guard_rejection_at_claim_time_is_never_leased(db: StateDB) -> None:
-    """A duration-guard violation is caught even for a row with no
-    concurrency contention at all -- the guard is unconditional. Raw-insert
-    (bypassing submit_task()'s own synchronous pre-check, covered separately
-    in test_task_applications.py) so this exercises admit()'s claim-time
-    evaluation specifically. The rejection reason lands on the row's own
-    columns, same as the waiter-cap path."""
+async def test_a_declared_duration_over_the_lease_ttl_is_claimed_and_run(db: StateDB) -> None:
+    """A declared max_duration_seconds no longer gates the claim (ADR-0071
+    Amendment 1): the row is leased, run and completed."""
     run_id = await _insert_raw_queued_row(
         db, action_args={"admission": {"max_duration_seconds": 99999}}
     )
 
     claimed = await claim_and_execute(db, worker_id="w1", execute=_never_completes_execute)
 
-    assert claimed == 0
-    row = await _status_of(db, run_id)
-    assert row["status"] == "skipped"
-    assert row["status_reason_code"] == RunReasons.SKIPPED_DURATION_EXCEEDS_LEASE
-    assert row["status_reason_summary"]
-    history = await _reason_history(db, run_id)
-    assert history[-1]["reason_code"] == RunReasons.SKIPPED_DURATION_EXCEEDS_LEASE
+    assert claimed == 1
+    assert (await _status_of(db, run_id))["status"] == "completed"
 
 
-async def test_notify_carrying_submission_produces_outbox_row_on_duration_guard_rejection(
-    db: StateDB,
-) -> None:
-    """The duration-guard path fires a dispatch_outbox notify row too, not
-    only the waiter-cap path -- both terminal-rejection routes share the
-    same _reject_claim() surfacing, but each is exercised independently."""
-    run_id = await _insert_raw_queued_row(
-        db,
-        action_args={
-            "admission": {
-                "max_duration_seconds": 99999,
-                "notify": {"deliver_to": "notify-target", "dedup_key": "duration-guard-dedup"},
-            }
-        },
-    )
-
-    await claim_and_execute(db, worker_id="w1", execute=_never_completes_execute)
-
-    row = await _status_of(db, run_id)
-    assert row["status"] == "skipped"
-    assert row["status_reason_code"] == RunReasons.SKIPPED_DURATION_EXCEEDS_LEASE
-
-    dispatches = await list_dispatches(db)
-    matching = [d for d in dispatches if d["schedule_run_id"] == run_id]
-    assert len(matching) == 1
-    dispatch = matching[0]
-    assert dispatch["deliver_to"] == "notify-target"
-    assert dispatch["kind"] == "terminal_notify"
-    assert dispatch["dedup_key"] == "duration-guard-dedup"
-    payload = dispatch["payload"]
-    if isinstance(payload, str):
-        payload = json.loads(payload)
-    body = payload["body"] if "body" in payload else payload
-    assert body["schedule_run_id"] == run_id
-    assert body["reason_code"] == RunReasons.SKIPPED_DURATION_EXCEEDS_LEASE
+async def _waiter_cap_rejection_setup(db: StateDB, notify: dict) -> tuple[str, str, str]:
+    """A running holder, one waiter within a cap of one, a notify-carrying row
+    beyond it, and an unrelated claimable row. Returns (waiter, rejected,
+    claimable)."""
+    holder_id = await _submit(db)
+    await _hold_running(db, holder_id)
+    waiter_id = await _submit(db)
+    rejected_id = await _submit(db, args={"admission": {"notify": notify}})
+    claimable_id = await _insert_raw_queued_row(db)
+    return waiter_id, rejected_id, claimable_id
 
 
 async def test_malformed_notify_does_not_abort_claim_pass(db: StateDB) -> None:
@@ -374,22 +336,20 @@ async def test_malformed_notify_does_not_abort_claim_pass(db: StateDB) -> None:
     ``deliver_to``) on a claim-time-rejected row must not raise -- the row
     is still skipped, no dispatch_outbox row is emitted, and a later
     candidate in the same pass is still claimed."""
-    rejected_id = await _insert_raw_queued_row(
+    waiter_id, rejected_id, claimable_id = await _waiter_cap_rejection_setup(db, {"deliver_to": 1})
+
+    claimed = await claim_and_execute(
         db,
-        action_args={
-            "admission": {
-                "max_duration_seconds": 99999,
-                "notify": {"deliver_to": 1},
-            }
-        },
+        worker_id="w1",
+        execute=_never_completes_execute,
+        advertised_capabilities=["gpu-exclusive"],
+        waiter_cap_multiplier=1,
     )
-    claimable_id = await _insert_raw_queued_row(db)
 
-    claimed = await claim_and_execute(db, worker_id="w1", execute=_never_completes_execute)
-
+    assert (await _status_of(db, waiter_id))["status"] == "queued"
     rejected_row = await _status_of(db, rejected_id)
     assert rejected_row["status"] == "skipped"
-    assert rejected_row["status_reason_code"] == RunReasons.SKIPPED_DURATION_EXCEEDS_LEASE
+    assert rejected_row["status_reason_code"] == RunReasons.SKIPPED_WAITER_CAP_EXCEEDED
 
     dispatches = await list_dispatches(db)
     assert [d for d in dispatches if d["schedule_run_id"] == rejected_id] == []
@@ -415,22 +375,21 @@ async def test_enqueue_dispatch_failure_does_not_abort_claim_pass(
 
     monkeypatch.setattr(worker_module, "enqueue_dispatch", _boom)
 
-    rejected_id = await _insert_raw_queued_row(
-        db,
-        action_args={
-            "admission": {
-                "max_duration_seconds": 99999,
-                "notify": {"deliver_to": "notify-target"},
-            }
-        },
+    _waiter_id, rejected_id, claimable_id = await _waiter_cap_rejection_setup(
+        db, {"deliver_to": "notify-target"}
     )
-    claimable_id = await _insert_raw_queued_row(db)
 
-    claimed = await claim_and_execute(db, worker_id="w1", execute=_never_completes_execute)
+    claimed = await claim_and_execute(
+        db,
+        worker_id="w1",
+        execute=_never_completes_execute,
+        advertised_capabilities=["gpu-exclusive"],
+        waiter_cap_multiplier=1,
+    )
 
     rejected_row = await _status_of(db, rejected_id)
     assert rejected_row["status"] == "skipped"
-    assert rejected_row["status_reason_code"] == RunReasons.SKIPPED_DURATION_EXCEEDS_LEASE
+    assert rejected_row["status_reason_code"] == RunReasons.SKIPPED_WAITER_CAP_EXCEEDED
 
     assert claimed == 1
     claimable_row = await db.fetch_one(

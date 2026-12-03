@@ -651,7 +651,8 @@ async def test_a_lost_lease_is_never_renewed_back(db: StateDB) -> None:
     t0 = time.time()
 
     async def _hijacked_execute(row: dict) -> tuple[int, str]:
-        assert await reap_expired_leases(db, now=t0 + 60) == {"requeued": 1, "failed": 0}
+        # Past the grace a run with no recorded process gets before it counts as gone.
+        assert await reap_expired_leases(db, now=t0 + 600) == {"requeued": 1, "failed": 0}
         result = await transition(
             db,
             TransitionRequest(

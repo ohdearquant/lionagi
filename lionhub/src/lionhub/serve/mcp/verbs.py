@@ -710,6 +710,41 @@ _REGISTERED: tuple[Verb, ...] = (
         "Convert schedule rows into ScheduleSet documents, returned inline.",
         admits=("legacy",),
     ),
+    _machine(
+        "task post",
+        "Post a task request that an agent profile or a schedule's action serves. Reports "
+        "the request id the daemon queued, never that a run started.",
+        admits=(
+            "handler",
+            "payload",
+            "capabilities",
+            "target",
+            "notify_seat",
+            "notify_sender",
+            "notify_command",
+        ),
+    ),
+    _machine(
+        "task list",
+        "Task requests, newest first, filtered by status and by handler.",
+        admits=("status", "handler", "limit"),
+    ),
+    _machine(
+        "task show",
+        "One task request with its handler, the runs that served it, its notice and retry_of.",
+        admits=("id",),
+    ),
+    _machine(
+        "task cancel",
+        "Cancel a queued or running task request. A running one whose process cannot be "
+        "reached yet reports cancel_requested and is finished by the reaper.",
+        admits=("id",),
+    ),
+    _machine(
+        "task retry",
+        "Post an ended task request again as a new request that names it in retry_of.",
+        admits=("id",),
+    ),
     # ── observability reads ──────────────────────────────────────────────────
     Verb(
         name="monitor",

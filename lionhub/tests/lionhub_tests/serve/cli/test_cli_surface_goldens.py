@@ -150,6 +150,7 @@ TOP_LEVEL_COMMANDS = [
     "state",
     "stats",
     "studio",
+    "task",
     "team",
 ]
 

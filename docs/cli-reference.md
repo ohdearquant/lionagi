@@ -40,6 +40,7 @@ worker.
 | `li invoke {start,end,list}` | Group sessions under one higher-level invocation |
 | `li studio [start]` | Start the Studio backend and selected frontend mode |
 | `li schedule {list,get,limits,create,enable,disable,trigger,delete,runs}` | Manage schedules through the Studio API |
+| `li task {post,list,show,cancel,retry}` | Post a task request that an agent profile or a schedule's action serves, follow its runs, and cancel or retry it, through the Studio API |
 | `li remote {run,status,output,cancel}` | Run agent legs on a remote leg host ([guide](guides/remote-legs.md)) |
 | `li state {import,import-teams,ls,stats,checkpoint,vacuum,prune,doctor,migrate}` | Inspect and maintain StateDB |
 | `li dispatch {ls,show,ack,retry,purge}` | Operate the durable dispatch outbox |
@@ -260,8 +261,9 @@ agent starts with an environment of its own choosing, such as the MCP servers co
 only the variables its config names. `li o flow --background` and the lion MCP server's agent,
 flow, fan-out and play submits check in the process that is asked, before anything detaches: a
 detached run checks again, but once its launcher has exited it no longer runs under the agent
-that asked. For the same reason `li schedule create`, `enable`, `trigger` and `apply`, the MCP
-server's schedule create, trigger and enable verbs, and `li studio` refuse inside an agent before
+that asked. For the same reason `li schedule create`, `enable`, `trigger` and `apply`, `li task
+post` and `retry`, the MCP server's schedule create, trigger and enable verbs and its task post and
+retry verbs, and `li studio` refuse inside an agent before
 the Studio daemon is asked or started, since the daemon starts its runs outside the agent's
 process tree.
 The refusal is `NestedAgentRefusedError`, a provider error that is not retryable; `li agent` and

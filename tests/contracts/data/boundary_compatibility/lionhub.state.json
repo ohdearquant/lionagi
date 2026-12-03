@@ -36,6 +36,9 @@
     "lionhub/src/lionhub/state/content_pruned.py": [
       "__all__ = [\n    \"CONTENT_PRUNED_KEY\",\n    \"pruned_content_sql\",\n    \"content_was_pruned\",\n]"
     ],
+    "lionhub/src/lionhub/state/json_keys.py": [
+      "__all__ = (\"append_sql\", \"set_paths_sql\")"
+    ],
     "lionhub/src/lionhub/state/lifecycle/__init__.py": [
       "from __future__ import annotations",
       "from typing import Protocol",
@@ -196,6 +199,10 @@
       "SessionHealth",
       "classify_session_health",
       "worst_health"
+    ],
+    "lionhub/src/lionhub/state/json_keys.py": [
+      "append_sql",
+      "set_paths_sql"
     ],
     "lionhub/src/lionhub/state/lifecycle/__init__.py": [
       "LifecycleError",

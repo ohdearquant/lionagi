@@ -41,6 +41,7 @@ _CLI_SEEDS: tuple[CliSeed, ...] = (
     _cli_seed("team", "Team messaging — send/receive between named agents."),
     _cli_seed("studio", "Lion Studio server"),
     _cli_seed("schedule", "Manage lionagi Studio schedules."),
+    _cli_seed("task", "Post task requests to the Studio daemon and follow them."),
     _cli_seed("remote", "Run agent legs on a remote leg host."),
     _cli_seed("state", "Inspect and migrate lionagi state.db."),
     _cli_seed("invoke", "Track a skill-level orchestration."),

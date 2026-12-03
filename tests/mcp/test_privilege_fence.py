@@ -104,6 +104,15 @@ REVIEWED_PATHS = frozenset(
         # store, names no path and starts no process.
         "stats host",
         "stats runs",
+        # Task requests. Reviewed together: each calls one /api/tasks route of the
+        # daemon, which validates and records the request, so nothing here opens the
+        # store. `post` and `retry` start runs and are refused inside an agent like
+        # `schedule trigger`; `cancel` ends only the named request's own run.
+        "task post",
+        "task list",
+        "task show",
+        "task cancel",
+        "task retry",
         "team list",
         # Team coordination read/write. Reviewed together: all four act only on
         # the team store under the server's own home, take a closed argument

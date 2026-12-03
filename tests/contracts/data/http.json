@@ -1,5 +1,5 @@
 {
-  "count": 162,
+  "count": 167,
   "routes": [
     {
       "ordinal": 0,
@@ -6122,6 +6122,261 @@
     },
     {
       "ordinal": 161,
+      "path": "/api/tasks/",
+      "methods": [
+        "POST"
+      ],
+      "name": "post_task",
+      "response_model": "builtins.dict",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "201": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Response Post Task Api Tasks  Post"
+              }
+            }
+          }
+        },
+        "400": {
+          "description": "The request cannot be served as sent"
+        },
+        "404": {
+          "description": "No task request has this id"
+        },
+        "409": {
+          "description": "The request changed while it was being written; send it again"
+        },
+        "429": {
+          "description": "The waiter cap for the request's capabilities is full"
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": 201,
+      "tags": [
+        "tasks"
+      ],
+      "summary": null,
+      "description": "Post a task request. It is queued as an ad-hoc run that its handler serves.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionhub.serve.daemon.services.tasks",
+        "qualname": "post_task_route"
+      }
+    },
+    {
+      "ordinal": 162,
+      "path": "/api/tasks/",
+      "methods": [
+        "GET"
+      ],
+      "name": "list_tasks",
+      "response_model": "builtins.dict",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Response List Tasks Api Tasks  Get"
+              }
+            }
+          }
+        },
+        "400": {
+          "description": "The request cannot be served as sent"
+        },
+        "404": {
+          "description": "No task request has this id"
+        },
+        "409": {
+          "description": "The request changed while it was being written; send it again"
+        },
+        "429": {
+          "description": "The waiter cap for the request's capabilities is full"
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": null,
+      "tags": [
+        "tasks"
+      ],
+      "summary": null,
+      "description": "List task requests, newest first, by status and by handler.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionhub.serve.daemon.services.tasks",
+        "qualname": "list_tasks_route"
+      }
+    },
+    {
+      "ordinal": 163,
+      "path": "/api/tasks/{id}",
+      "methods": [
+        "GET"
+      ],
+      "name": "show_task",
+      "response_model": "builtins.dict",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Response Show Task Api Tasks  Id  Get"
+              }
+            }
+          }
+        },
+        "400": {
+          "description": "The request cannot be served as sent"
+        },
+        "404": {
+          "description": "No task request has this id"
+        },
+        "409": {
+          "description": "The request changed while it was being written; send it again"
+        },
+        "429": {
+          "description": "The waiter cap for the request's capabilities is full"
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": null,
+      "tags": [
+        "tasks"
+      ],
+      "summary": null,
+      "description": "Read one task request with its handler, runs, notice and retry_of.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionhub.serve.daemon.services.tasks",
+        "qualname": "show_task_route"
+      }
+    },
+    {
+      "ordinal": 164,
+      "path": "/api/tasks/{id}/cancel",
+      "methods": [
+        "POST"
+      ],
+      "name": "cancel_task_request",
+      "response_model": "builtins.dict",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Response Cancel Task Request Api Tasks  Id  Cancel Post"
+              }
+            }
+          }
+        },
+        "400": {
+          "description": "The request cannot be served as sent"
+        },
+        "404": {
+          "description": "No task request has this id"
+        },
+        "409": {
+          "description": "The request changed while it was being written; send it again"
+        },
+        "429": {
+          "description": "The waiter cap for the request's capabilities is full"
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": null,
+      "tags": [
+        "tasks"
+      ],
+      "summary": null,
+      "description": "Cancel a queued or running task request. A running one whose process cannot be reached yet answers outcome cancel_requested and is finished by the reaper.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionhub.serve.daemon.services.tasks",
+        "qualname": "cancel_task_route"
+      }
+    },
+    {
+      "ordinal": 165,
+      "path": "/api/tasks/{id}/retry",
+      "methods": [
+        "POST"
+      ],
+      "name": "retry_task",
+      "response_model": "builtins.dict",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "201": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Response Retry Task Api Tasks  Id  Retry Post"
+              }
+            }
+          }
+        },
+        "400": {
+          "description": "The request cannot be served as sent"
+        },
+        "404": {
+          "description": "No task request has this id"
+        },
+        "409": {
+          "description": "The request changed while it was being written; send it again"
+        },
+        "429": {
+          "description": "The waiter cap for the request's capabilities is full"
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": 201,
+      "tags": [
+        "tasks"
+      ],
+      "summary": null,
+      "description": "Post an ended task request again as a new request naming it in retry_of.",
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionhub.serve.daemon.services.tasks",
+        "qualname": "retry_task_route"
+      }
+    },
+    {
+      "ordinal": 166,
       "path": "/health",
       "methods": [
         "GET"
@@ -11436,6 +11691,273 @@
           }
         }
       },
+      "/api/tasks/": {
+        "get": {
+          "tags": [
+            "tasks"
+          ],
+          "summary": "List Tasks",
+          "description": "List task requests, newest first, by status and by handler.",
+          "parameters": [
+            {
+              "name": "handler",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Handler"
+              }
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "integer",
+                "maximum": 500,
+                "minimum": 1,
+                "default": 50,
+                "title": "Limit"
+              }
+            },
+            {
+              "name": "status",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Status"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "title": "Response List Tasks Api Tasks  Get"
+                  }
+                }
+              }
+            },
+            "400": {
+              "description": "The request cannot be served as sent"
+            },
+            "404": {
+              "description": "No task request has this id"
+            },
+            "409": {
+              "description": "The request changed while it was being written; send it again"
+            },
+            "429": {
+              "description": "The waiter cap for the request's capabilities is full"
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        },
+        "post": {
+          "tags": [
+            "tasks"
+          ],
+          "summary": "Post Task",
+          "description": "Post a task request. It is queued as an ad-hoc run that its handler serves.",
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskPostBody"
+                }
+              }
+            }
+          },
+          "responses": {
+            "201": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "title": "Response Post Task Api Tasks  Post"
+                  }
+                }
+              }
+            },
+            "400": {
+              "description": "The request cannot be served as sent"
+            },
+            "404": {
+              "description": "No task request has this id"
+            },
+            "409": {
+              "description": "The request changed while it was being written; send it again"
+            },
+            "429": {
+              "description": "The waiter cap for the request's capabilities is full"
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        }
+      },
+      "/api/tasks/{id}": {
+        "get": {
+          "tags": [
+            "tasks"
+          ],
+          "summary": "Show Task",
+          "description": "Read one task request with its handler, runs, notice and retry_of.",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Id"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "title": "Response Show Task Api Tasks  Id  Get"
+                  }
+                }
+              }
+            },
+            "400": {
+              "description": "The request cannot be served as sent"
+            },
+            "404": {
+              "description": "No task request has this id"
+            },
+            "409": {
+              "description": "The request changed while it was being written; send it again"
+            },
+            "429": {
+              "description": "The waiter cap for the request's capabilities is full"
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        }
+      },
+      "/api/tasks/{id}/cancel": {
+        "post": {
+          "tags": [
+            "tasks"
+          ],
+          "summary": "Cancel Task Request",
+          "description": "Cancel a queued or running task request. A running one whose process cannot be reached yet answers outcome cancel_requested and is finished by the reaper.",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Id"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "title": "Response Cancel Task Request Api Tasks  Id  Cancel Post"
+                  }
+                }
+              }
+            },
+            "400": {
+              "description": "The request cannot be served as sent"
+            },
+            "404": {
+              "description": "No task request has this id"
+            },
+            "409": {
+              "description": "The request changed while it was being written; send it again"
+            },
+            "429": {
+              "description": "The waiter cap for the request's capabilities is full"
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        }
+      },
+      "/api/tasks/{id}/retry": {
+        "post": {
+          "tags": [
+            "tasks"
+          ],
+          "summary": "Retry Task",
+          "description": "Post an ended task request again as a new request naming it in retry_of.",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "title": "Id"
+              }
+            }
+          ],
+          "responses": {
+            "201": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "title": "Response Retry Task Api Tasks  Id  Retry Post"
+                  }
+                }
+              }
+            },
+            "400": {
+              "description": "The request cannot be served as sent"
+            },
+            "404": {
+              "description": "No task request has this id"
+            },
+            "409": {
+              "description": "The request changed while it was being written; send it again"
+            },
+            "429": {
+              "description": "The waiter cap for the request's capabilities is full"
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        }
+      },
       "/api/teams/": {
         "get": {
           "tags": [
@@ -11820,7 +12342,7 @@
         }
       }
     },
-    "path_count": 126,
+    "path_count": 130,
     "schemas": {
       "AcknowledgeEffectRequest": {
         "properties": {
@@ -13769,6 +14291,80 @@
         ],
         "title": "TagBody"
       },
+      "TaskPostBody": {
+        "properties": {
+          "handler": {
+            "type": "string",
+            "title": "Handler"
+          },
+          "payload": {
+            "title": "Payload"
+          },
+          "required_capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Required Capabilities"
+          },
+          "execution_target": {
+            "type": "string",
+            "title": "Execution Target",
+            "default": "host"
+          },
+          "notify_seat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notify Seat"
+          },
+          "notify_sender": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notify Sender"
+          },
+          "notify_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notify Command"
+          },
+          "submit_cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submit Cwd"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "handler"
+        ],
+        "title": "TaskPostBody",
+        "description": "The body of ``POST /api/tasks/``: the fields of a task request."
+      },
       "TransitionBody": {
         "properties": {
           "session_ids": {
@@ -14571,6 +15167,6 @@
         "title": "_DispositionBody"
       }
     },
-    "schema_count": 45
+    "schema_count": 46
   }
 }

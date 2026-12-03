@@ -143,6 +143,8 @@ _GOLDEN_ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", "/api/stats/activity"),
     ("GET", "/api/stats/spend"),
     ("GET", "/api/stats/spend/rollup"),
+    ("GET", "/api/tasks/"),
+    ("GET", "/api/tasks/{id}"),
     ("GET", "/api/teams/"),
     ("GET", "/api/teams/{team_id}"),
     ("GET", "/api/workflow-defs/"),
@@ -205,6 +207,9 @@ _GOLDEN_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", "/api/studio/disconnect"),
     ("POST", "/api/studio/pair"),
     ("POST", "/api/studio/pairing-codes"),
+    ("POST", "/api/tasks/"),
+    ("POST", "/api/tasks/{id}/cancel"),
+    ("POST", "/api/tasks/{id}/retry"),
     ("POST", "/api/workflow-defs/"),
     ("POST", "/api/workflow-defs/{def_id}/check-run"),
     ("POST", "/api/workflow-defs/{def_id}/run"),
@@ -297,7 +302,7 @@ def test_golden_route_table_matches_pinned_snapshot():
 
 
 def test_golden_route_count_pinned():
-    assert len(_GOLDEN_ROUTES) == 158
+    assert len(_GOLDEN_ROUTES) == 163
 
 
 def _compiled_match_shape(path_template: str) -> str:

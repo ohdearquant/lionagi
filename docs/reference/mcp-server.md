@@ -168,7 +168,7 @@ file.
 
 ## The catalog
 
-50 verbs are reachable. Both tables in this section are checked against the
+55 verbs are reachable. Both tables in this section are checked against the
 registry by the test suite, so a verb added or withdrawn without updating them
 fails a test rather than going unnoticed. The registry is the authority; ask it
 directly with:
@@ -226,6 +226,11 @@ python -c "from lionhub.serve.mcp import verbs as v; print(len(v.VERBS)); [print
 | `stats.accounts` | Each subscription account's usage windows, as its provider last reported them. |
 | `stats.host` | Load average and memory pressure level of the machine this server runs on. |
 | `stats.runs` | Run counts and first/last timestamps, grouped by project/kind/agent/model/status. |
+| `task.cancel` | Cancel a queued or running task request. A running one whose process cannot be reached yet reports cancel_requested and is finished by the reaper. |
+| `task.list` | Task requests, newest first, filtered by status and by handler. |
+| `task.post` | Post a task request that an agent profile or a schedule's action serves. Reports the request id the daemon queued, never that a run started. |
+| `task.retry` | Post an ended task request again as a new request that names it in retry_of. |
+| `task.show` | One task request with its handler, the runs that served it, its notice and retry_of. |
 | `team.create` | Create a new team with named members. |
 | `team.list` | Teams on disk with their members and message counts. |
 | `team.receive` | Read inbox messages. |

@@ -88,9 +88,9 @@ def specialized_cases(_specialized_snapshot):
     return deepcopy(_specialized_snapshot)
 
 
-def test_http_route_count_is_162():
+def test_http_route_count_is_167():
     live = _capture.capture_http()
-    assert live["count"] == 162
+    assert live["count"] == 167
 
 
 def _routes_by_key(payload: dict) -> dict[str, dict]:
@@ -176,10 +176,10 @@ def test_http_openapi_has_full_operations_and_schemas():
     assert isinstance(sample_schema, dict) and sample_schema, "expected full schema definitions"
 
 
-def test_cli_registry_has_24_commands():
+def test_cli_registry_has_25_commands():
     live = _capture.capture_cli()
-    assert live["registry_count"] == 24
-    assert live["name_map_count"] == 26
+    assert live["registry_count"] == 25
+    assert live["name_map_count"] == 27
 
 
 def test_kill_quarantine_surface_counts_are_locked_by_hand():
@@ -372,7 +372,7 @@ def test_mcp_catalog_matches_baseline():
 def test_mcp_catalog_entry_shapes_are_locked_by_hand():
     """Second, independent lock on the shape of a catalog entry.
 
-    Every caller reads this listing, so a field added to or dropped from all 75
+    Every caller reads this listing, so a field added to or dropped from all 81
     entries changes what the whole surface says while leaving verb names and
     counts identical. Hand-typed rather than derived from the JSON, so the
     baseline and this test have to be wrong the same way to pass together.
@@ -387,9 +387,9 @@ def test_mcp_catalog_entry_shapes_are_locked_by_hand():
         # reason is one targeted help call away, not in every read of the listing
         ("available", "cli_path", "summary", "verb"): 26,
         # a runnable verb with required parameters names them and nothing else
-        ("required", "summary", "verb"): 25,
+        ("required", "summary", "verb"): 29,
         # a runnable verb with no required parameters carries neither key
-        ("summary", "verb"): 21,
+        ("summary", "verb"): 22,
         # spawn verbs additionally publish what their fingerprint covers
         ("required_unenforced", "schema_fingerprint", "summary", "verb"): 2,
         ("required", "required_unenforced", "schema_fingerprint_varies_with", "summary", "verb"): 1,
@@ -401,7 +401,7 @@ def test_mcp_catalog_entry_shapes_are_locked_by_hand():
             "verb",
         ): 1,
     }
-    assert sum(shapes.values()) == 76
+    assert sum(shapes.values()) == 81
     # No shape pairs cli_path with an inline reason. A verb whose schema failed
     # to build is the one entry that does carry a reason inline, and it has no
     # cli_path — that path reports a defect in this server and must stay
@@ -420,9 +420,9 @@ def test_mcp_projections_match_baseline():
 def test_mcp_projects_every_available_path():
     live = _capture.capture_mcp()
     assert live["projection_count"] + live["projection_error_count"] == live["available_path_count"]
-    assert live["available_path_count"] == 92
-    assert live["projection_count"] == 71
-    assert live["projection_error_count"] == 21
+    assert live["available_path_count"] == 98
+    assert live["projection_count"] == 76
+    assert live["projection_error_count"] == 22
 
 
 def test_mcp_terminal_consumer_exposes_only_list():
@@ -577,11 +577,11 @@ _KNOWN_CROSS_SEED_IMPORTS: dict[str, tuple[str, ...]] = {
 }
 
 
-def test_import_laziness_traces_all_24_seeds_cleanly():
+def test_import_laziness_traces_all_25_seeds_cleanly():
     live = _capture.capture_imports()
     trace = live["import_laziness"]
-    assert trace["seed_count"] == 24
-    assert len(trace["seed_names"]) == 24
+    assert trace["seed_count"] == 25
+    assert len(trace["seed_names"]) == 25
     for name, result in trace["traces"].items():
         assert not result.get("_error"), f"{name}: subprocess trace failed: {result.get('_error')}"
         assert not result["http_registry_realized"], (

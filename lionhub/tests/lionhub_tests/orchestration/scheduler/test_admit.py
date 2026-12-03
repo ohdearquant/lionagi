@@ -254,13 +254,10 @@ async def test_waiter_cap_exceeded_but_opted_into_deferred_stays_deferred(db: St
     assert "opted into deferred" in decision.reason_summary
 
 
-# Duration guard -> terminal, unconditional
+# A declared duration does not gate admission (ADR-0071 Amendment 1)
 
 
-async def test_duration_guard_rejects_when_at_or_above_lease_ttl(db: StateDB) -> None:
-    # submit_task() itself already synchronously rejects this (see
-    # test_task_applications.py); raw-insert so admit()'s own claim-time
-    # evaluation of the condition is tested in isolation.
+async def test_a_declared_duration_at_or_above_the_lease_ttl_is_admitted(db: StateDB) -> None:
     run_id = await _insert_raw_queued_row(
         db, action_args={"admission": {"max_duration_seconds": 300}}
     )
@@ -269,10 +266,7 @@ async def test_duration_guard_rejects_when_at_or_above_lease_ttl(db: StateDB) ->
 
     decision = await admit(row, worker, db)
 
-    assert decision.admitted is False
-    assert decision.terminal is True
-    assert decision.reason_code == RunReasons.SKIPPED_DURATION_EXCEEDS_LEASE
-    assert "300" in decision.reason_summary
+    assert decision == AdmissionDecision(admitted=True)
 
 
 async def test_duration_guard_allows_when_below_lease_ttl(db: StateDB) -> None:
@@ -298,9 +292,9 @@ async def test_duration_guard_absent_declaration_admits(db: StateDB) -> None:
     assert decision == AdmissionDecision(admitted=True)
 
 
-async def test_duration_guard_takes_priority_over_capability_mismatch(db: StateDB) -> None:
-    """The duration guard is unconditional:
-    it is checked regardless of whether the row is also capability-blocked."""
+async def test_a_long_declared_duration_with_a_capability_mismatch_is_only_deferred(
+    db: StateDB,
+) -> None:
     run_id = await _insert_raw_queued_row(
         db,
         required_capabilities=["lean-toolchain"],
@@ -311,8 +305,9 @@ async def test_duration_guard_takes_priority_over_capability_mismatch(db: StateD
 
     decision = await admit(row, worker, db)
 
-    assert decision.terminal is True
-    assert decision.reason_code == RunReasons.SKIPPED_DURATION_EXCEEDS_LEASE
+    assert decision.admitted is False
+    assert decision.terminal is False
+    assert decision.reason_code is None
 
 
 # Pure helper functions

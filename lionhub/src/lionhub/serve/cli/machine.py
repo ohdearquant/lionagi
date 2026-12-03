@@ -731,6 +731,7 @@ _MACHINE_MODULES: dict[str, str] = {
     "stats": ".stats",
     "invoke": ".invoke",
     "dispatch": ".dispatch",
+    "task": ".task",
     "state": ".state",
     "team": ".team",
     "plugin": ".plugin",

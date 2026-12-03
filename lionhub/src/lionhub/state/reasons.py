@@ -109,6 +109,18 @@ class RunReasons:
     # ADR-0071 D3: admit() seam claim-time terminal rejections
     SKIPPED_WAITER_CAP_EXCEEDED = "run.skipped.waiter_cap_exceeded"
     SKIPPED_DURATION_EXCEEDS_LEASE = "run.skipped.duration_exceeds_lease"
+    # ADR-0071 Amendment 1: task requests. A profile handler that no longer
+    # resolves when a run starts ends the request failed.
+    FAILED_HANDLER_PROFILE_MISSING = "run.failed.handler_profile_missing"
+    # The reaper found the run's process gone and took the end its run.json recorded.
+    COMPLETED_RECORDED_END = "run.completed.recorded_end"
+    FAILED_RECORDED_END = "run.failed.recorded_end"
+    TIMED_OUT_RECORDED_END = "run.timed_out.recorded_end"
+    CANCELLED_RECORDED_END = "run.cancelled.recorded_end"
+    # A cancel of a running request ended its process group.
+    CANCELLED_REQUEST = "run.cancelled.request"
+    # A canceller took a running request's lease (running -> running) before ending its run.
+    RUNNING_CANCEL_REQUESTED = "run.running.cancel_requested"
 
 
 class SessionReasons:

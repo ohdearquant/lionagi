@@ -324,6 +324,7 @@ def build_default_registry() -> PolicyRegistry:
                     "leased_by",
                     "lease_expires_at",
                     "lease_attempts",
+                    "trigger_context",
                 }
             ),
             reason_prefixes=frozenset({"run", "schedule"}),

@@ -86,6 +86,12 @@
     "stats runs",
     "studio",
     "studio start",
+    "task",
+    "task cancel",
+    "task list",
+    "task post",
+    "task retry",
+    "task show",
     "team",
     "team create",
     "team list",
@@ -93,10 +99,10 @@
     "team send",
     "team show"
   ],
-  "available_path_count": 92,
+  "available_path_count": 98,
   "catalog": {
-    "verb_count": 76,
-    "available_count": 50,
+    "verb_count": 81,
+    "available_count": 55,
     "max_ops": 8,
     "verb_names": [
       "account.list",
@@ -170,6 +176,11 @@
       "stats.host",
       "stats.runs",
       "studio.start",
+      "task.cancel",
+      "task.list",
+      "task.post",
+      "task.retry",
+      "task.show",
       "team.create",
       "team.list",
       "team.receive",
@@ -222,6 +233,11 @@
       "stats.accounts",
       "stats.host",
       "stats.runs",
+      "task.cancel",
+      "task.list",
+      "task.post",
+      "task.retry",
+      "task.show",
       "team.create",
       "team.list",
       "team.receive",
@@ -254,7 +270,7 @@
           "summary",
           "verb"
         ],
-        25
+        29
       ],
       [
         [
@@ -280,7 +296,7 @@
           "summary",
           "verb"
         ],
-        21
+        22
       ]
     ]
   },
@@ -2767,6 +2783,169 @@
         ]
       }
     },
+    "task cancel": {
+      "path": "task cancel",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "task cancel",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The request id, as `li task post` or `li task list` gives it.",
+            "x-positional": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "x-positional-order": [
+          "id"
+        ]
+      }
+    },
+    "task list": {
+      "path": "task list",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "task list",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Only requests in this status.",
+            "x-flag": "--status"
+          },
+          "handler": {
+            "type": "string",
+            "description": "Only requests with this handler, as profile:<name>.",
+            "x-flag": "--handler"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many requests, newest first (default 50).",
+            "default": 50,
+            "x-flag": "--limit"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "task post": {
+      "path": "task post",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "task post",
+        "properties": {
+          "handler": {
+            "type": "string",
+            "description": "What serves the request: profile:<name> runs that agent profile on the payload as its prompt; schedule:<name> runs that schedule's action with the payload's keys filling its {{key}} templates.",
+            "x-positional": true
+          },
+          "payload": {
+            "type": "string",
+            "description": "For a profile handler, the prompt text. For a schedule handler, a JSON object with string keys.",
+            "x-flag": "--payload"
+          },
+          "payload_file": {
+            "type": "string",
+            "description": "Read `payload` from this file instead; '-' reads standard input.",
+            "x-flag": "--payload-file"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A capability the serving worker must hold. Repeat for several.",
+            "x-flag": "--capability"
+          },
+          "target": {
+            "type": "string",
+            "description": "Where the run executes (default host).",
+            "default": "host",
+            "x-flag": "--target"
+          },
+          "notify_seat": {
+            "type": "string",
+            "description": "The actor whose inbox receives the outcome when the request ends.",
+            "x-flag": "--notify-seat"
+          },
+          "notify_sender": {
+            "type": "string",
+            "description": "The actor the outcome notice is sent as; checked against this directory.",
+            "x-flag": "--notify-sender"
+          },
+          "notify_command": {
+            "type": "string",
+            "description": "A JSON argv list run once when the request ends. Its argv placeholders are {run_id} {status} {target} {sender} {reason_code}; the request id is in the JSON on its standard input.",
+            "x-flag": "--notify-command"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "handler"
+        ],
+        "x-positional-order": [
+          "handler"
+        ],
+        "x-mutually-exclusive": [
+          {
+            "parameters": [
+              "payload",
+              "payload_file"
+            ],
+            "required": false
+          }
+        ]
+      }
+    },
+    "task retry": {
+      "path": "task retry",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "task retry",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The request id, as `li task post` or `li task list` gives it.",
+            "x-positional": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "x-positional-order": [
+          "id"
+        ]
+      }
+    },
+    "task show": {
+      "path": "task show",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "task show",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The request id, as `li task post` or `li task list` gives it.",
+            "x-positional": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "x-positional-order": [
+          "id"
+        ]
+      }
+    },
     "team create": {
       "path": "team create",
       "stage": "static",
@@ -2921,7 +3100,7 @@
       }
     }
   },
-  "projection_count": 71,
+  "projection_count": 76,
   "projection_errors": {
     "dispatch": {
       "kind": "SchemaProjectionError",
@@ -3023,13 +3202,18 @@
       "class": "unresolved_subcommand",
       "message": "cannot project 'studio' action 'studio_action': path stops at an unresolved subcommand; name one of ['start']"
     },
+    "task": {
+      "kind": "SchemaProjectionError",
+      "class": "unresolved_subcommand",
+      "message": "cannot project 'task' action 'task_action': path stops at an unresolved subcommand; name one of ['cancel', 'list', 'post', 'retry', 'show']"
+    },
     "team": {
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
       "message": "cannot project 'team' action 'team_command': path stops at an unresolved subcommand; name one of ['create', 'list', 'ls', 'receive', 'recv', 'send', 'show']"
     }
   },
-  "projection_error_count": 21,
+  "projection_error_count": 22,
   "absent_verbs": [
     {
       "name": "casts",

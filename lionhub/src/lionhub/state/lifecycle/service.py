@@ -27,6 +27,7 @@ from lionhub.state._quarantine_identity import (
 )
 
 from ..compat import _quote
+from ..json_keys import set_paths_sql
 from ..reasons import VALID_REASON_CODES, RunReasons, validate_reason_code
 from ..terminal_eligibility import (
     HistoryWriteKind,
@@ -1219,6 +1220,27 @@ class SQLAlchemyLifecycleService:
                 params[key] = expected
         for col, value in command.patch.items():
             key = f"patch_{col}"
+            if col == "trigger_context" and table == "schedule_runs":
+                # A run's trigger_context has several writers, each owning its own keys, so
+                # the patch sets the keys it names inside the stored value instead of
+                # replacing the value (ADR-0071 Amendment 1).
+                if not isinstance(value, Mapping) or not value:
+                    raise LifecycleValidationError(
+                        "transition(): a trigger_context patch is a non-empty mapping of the "
+                        "keys it sets"
+                    )
+                try:
+                    expr, key_params = set_paths_sql(
+                        self._db.dialect,
+                        col,
+                        {(name,): item for name, item in value.items()},
+                        prefix=key,
+                    )
+                except ValueError as exc:
+                    raise LifecycleValidationError(f"transition(): {exc}") from exc
+                set_clauses.append(f"{col} = {expr}")
+                params.update(key_params)
+                continue
             if observed_cancel and col == "ended_at":
                 set_clauses.append(f"{col} = COALESCE({col}, :{key})")
             else:

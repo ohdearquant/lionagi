@@ -1,0 +1,70 @@
+{
+  "path": "task post",
+  "schema": {
+    "additionalProperties": false,
+    "properties": {
+      "capabilities": {
+        "description": "A capability the serving worker must hold. Repeat for several.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array",
+        "x-flag": "--capability"
+      },
+      "handler": {
+        "description": "What serves the request: profile:<name> runs that agent profile on the payload as its prompt; schedule:<name> runs that schedule's action with the payload's keys filling its {{key}} templates.",
+        "type": "string",
+        "x-positional": true
+      },
+      "notify_command": {
+        "description": "A JSON argv list run once when the request ends. Its argv placeholders are {run_id} {status} {target} {sender} {reason_code}; the request id is in the JSON on its standard input.",
+        "type": "string",
+        "x-flag": "--notify-command"
+      },
+      "notify_seat": {
+        "description": "The actor whose inbox receives the outcome when the request ends.",
+        "type": "string",
+        "x-flag": "--notify-seat"
+      },
+      "notify_sender": {
+        "description": "The actor the outcome notice is sent as; checked against this directory.",
+        "type": "string",
+        "x-flag": "--notify-sender"
+      },
+      "payload": {
+        "description": "For a profile handler, the prompt text. For a schedule handler, a JSON object with string keys.",
+        "type": "string",
+        "x-flag": "--payload"
+      },
+      "payload_file": {
+        "description": "Read `payload` from this file instead; '-' reads standard input.",
+        "type": "string",
+        "x-flag": "--payload-file"
+      },
+      "target": {
+        "default": "host",
+        "description": "Where the run executes (default host).",
+        "type": "string",
+        "x-flag": "--target"
+      }
+    },
+    "required": [
+      "handler"
+    ],
+    "title": "task post",
+    "type": "object",
+    "x-mutually-exclusive": [
+      {
+        "parameters": [
+          "payload",
+          "payload_file"
+        ],
+        "required": false
+      }
+    ],
+    "x-positional-order": [
+      "handler"
+    ]
+  },
+  "stage": "static"
+}

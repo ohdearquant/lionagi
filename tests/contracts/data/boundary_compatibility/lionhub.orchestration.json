@@ -162,8 +162,14 @@
     "lionhub/src/lionhub/orchestration/scheduler/signals.py": [
       "__all__ = (\n    \"ScheduleRunSucceeded\",\n    \"ScheduleRunFailed\",\n    \"ScheduleRunCancelled\",\n    \"SchedulerHandlerCancelled\",\n    \"SchedulerSignalBus\",\n    \"Handler\",\n    \"Predicate\",\n    \"build_schedule_run_signal\",\n    \"register_default_handlers\",\n    \"record_handler_failure\",\n)"
     ],
+    "lionhub/src/lionhub/orchestration/scheduler/task_notice.py": [
+      "__all__ = (\"NOTICE_CLAIM_TIMEOUT_SECONDS\", \"claim_notice\", \"deliver_notices\", \"record_notice\")"
+    ],
+    "lionhub/src/lionhub/orchestration/scheduler/task_runs.py": [
+      "__all__ = (\n    \"RUN_RECORD_GRACE_SECONDS\",\n    \"RecordedEnd\",\n    \"RunObservation\",\n    \"append_run_entry\",\n    \"extend_lease\",\n    \"last_run\",\n    \"observe_run\",\n    \"outcome_for_end\",\n    \"read_run_manifest\",\n    \"record_run_process\",\n    \"recorded_end\",\n    \"trigger_context\",\n)"
+    ],
     "lionhub/src/lionhub/orchestration/scheduler/worker.py": [
-      "__all__ = (\n    \"DEFAULT_HEARTBEAT_TTL_SECONDS\",\n    \"DEFAULT_KEY_CONCURRENCY\",\n    \"DEFAULT_LEASE_TTL_SECONDS\",\n    \"DEFAULT_WAITER_CAP_MULTIPLIER\",\n    \"MAX_LEASE_ATTEMPTS\",\n    \"TASK_WORKER_ENABLED\",\n    \"claim_and_execute\",\n    \"default_execute\",\n    \"reap_expired_leases\",\n    \"register_heartbeat\",\n    \"worker_tick\",\n)"
+      "__all__ = (\n    \"DEFAULT_HEARTBEAT_TTL_SECONDS\",\n    \"DEFAULT_KEY_CONCURRENCY\",\n    \"DEFAULT_LEASE_TTL_SECONDS\",\n    \"DEFAULT_WAITER_CAP_MULTIPLIER\",\n    \"MAX_LEASE_ATTEMPTS\",\n    \"TASK_WORKER_ENABLED\",\n    \"HandlerProfileMissingError\",\n    \"claim_and_execute\",\n    \"default_execute\",\n    \"reap_expired_leases\",\n    \"register_heartbeat\",\n    \"worker_tick\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/spawn.py": [
       "__all__ = (\n    \"BACKENDS\",\n    \"CLI_PROVIDERS\",\n    \"EFFORT_LEVELS\",\n    \"MAX_TIMEOUT_SECONDS\",\n    \"ModelSpec\",\n    \"PROVIDER_BYPASS_KWARGS\",\n    \"PROVIDER_EFFORT_KWARG\",\n    \"PROVIDER_FAST_KWARGS\",\n    \"PROVIDER_TO_ALIAS\",\n    \"PROVIDER_YOLO_KWARGS\",\n    \"PROVIDERS_EFFORT_VIA_MODEL_NAME\",\n    \"PROVIDERS_NO_EFFORT\",\n    \"normalize_effort\",\n    \"add_common_cli_args\",\n    \"build_chat_model\",\n    \"build_imodel_from_spec\",\n    \"chat_model_ignores_user_config\",\n    \"parse_model_spec\",\n    \"refuse_require_hooks\",\n    \"refuse_require_hooks_at_submit\",\n    \"resolve_account_integrations\",\n    \"resolve_codex_config_profile\",\n    \"resolve_persisted_effort\",\n    \"strip_connector_grant\",\n    \"AgentProfile\",\n    \"AgentProfileNotFoundError\",\n    \"AmbiguousProfileNameError\",\n    \"build_agent_profile_catalog\",\n    \"build_deadline_preamble\",\n    \"list_agents\",\n    \"load_agent_profile\",\n    \"profile_config\",\n    \"_parse_profile\",\n    \"_resolve_profile_path\",\n    \"_validate_bare_name\",\n)"
@@ -367,7 +373,9 @@
       "CancelTargetResult",
       "cancel_targets",
       "check_pid_identity",
+      "end_recorded_group",
       "imported_degraded_process_is_live",
+      "inspect_recorded_group",
       "kill_one",
       "list_running_children",
       "read_pid_from_entity",
@@ -616,6 +624,24 @@
       "spawn_and_wait",
       "unfilled_template_vars"
     ],
+    "lionhub/src/lionhub/orchestration/scheduler/task_notice.py": [
+      "claim_notice",
+      "deliver_notices",
+      "record_notice"
+    ],
+    "lionhub/src/lionhub/orchestration/scheduler/task_runs.py": [
+      "RecordedEnd",
+      "RunObservation",
+      "append_run_entry",
+      "extend_lease",
+      "last_run",
+      "observe_run",
+      "outcome_for_end",
+      "read_run_manifest",
+      "record_run_process",
+      "recorded_end",
+      "trigger_context"
+    ],
     "lionhub/src/lionhub/orchestration/scheduler/terminal_reconciliation.py": [
       "observe_global_context_after_ack",
       "prepare_global_settings_delivery",
@@ -626,6 +652,7 @@
       "validate_threshold_config"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/worker.py": [
+      "HandlerProfileMissingError",
       "claim_and_execute",
       "default_execute",
       "reap_expired_leases",

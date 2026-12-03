@@ -13,7 +13,7 @@ import json
 import os
 import signal
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -387,7 +387,17 @@ def _inspect_cancel_command_group(
         or meta.get("action_kind") != "command"
     ):
         return None
+    return inspect_recorded_group(meta)
 
+
+def inspect_recorded_group(meta: Mapping[str, Any]) -> _CommandGroupInspection:
+    """Observe a recorded process group without signalling it.
+
+    ``meta`` carries the keys :func:`lionagi.ln.current_pid_markers` writes plus
+    ``pgid``. The outcome is ``verified`` (the witness may be signalled),
+    ``already_dead`` (the leader is gone and the group is empty), ``no_pid``,
+    or a refusal reason when the evidence cannot establish authority.
+    """
     pid = meta.get("pid")
     pgid = meta.get("pgid")
     if pid is None and pgid is None and meta.get("pid_create_time") is None:
@@ -413,6 +423,20 @@ def _inspect_cancel_command_group(
     else:
         outcome = admission.reason
     return _CommandGroupInspection(outcome, pid, pgid)
+
+
+def end_recorded_group(inspection: _CommandGroupInspection, *, grace_seconds: float = 5.0) -> str:
+    """End a group that :func:`inspect_recorded_group` verified.
+
+    Returns ``sigterm``, ``sigkill``, ``already_dead`` or the refusal reason.
+    An unverified inspection is returned as its own outcome and nothing is
+    signalled.
+    """
+    if inspection.outcome != "verified" or inspection.witness is None:
+        return inspection.outcome
+    witness = inspection.witness
+    target = _TerminationTarget(witness.identity.pid, None, group=witness)
+    return _terminate_target(target, [], grace_seconds=grace_seconds)
 
 
 def _signal_command_group(

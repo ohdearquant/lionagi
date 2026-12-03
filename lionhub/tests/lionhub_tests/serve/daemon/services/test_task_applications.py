@@ -202,20 +202,18 @@ async def test_submit_task_rejects_idempotency_key_until_dedup_exists(db: StateD
 # ADR-0071 D3: submit-time AdmissionRejectedError pre-check
 
 
-async def test_submit_task_rejects_duration_at_or_above_lease_ttl(db: StateDB) -> None:
-    """A declared max_duration_seconds >= the worker lease TTL is rejected
-    immediately (D-Reject's "typed error to the caller"), never enqueued."""
+async def test_submit_task_accepts_a_duration_at_or_above_the_lease_ttl(db: StateDB) -> None:
+    """A declared max_duration_seconds no longer gates submission: the worker
+    renews a running row's lease (ADR-0071 Amendment 1)."""
     app = TaskApplication(
         action_kind="agent",
         args={"admission": {"max_duration_seconds": 300}},
         execution_target="host",
     )
-    with pytest.raises(AdmissionRejectedError, match="max_duration_seconds") as exc_info:
-        await submit_task(db, app)
+    run_id = await submit_task(db, app)
 
-    assert exc_info.value.reason_code == RunReasons.SKIPPED_DURATION_EXCEEDS_LEASE
-    row = await db.fetch_one("SELECT COUNT(*) AS n FROM schedule_runs")
-    assert row["n"] == 0
+    row = await db.fetch_one("SELECT status FROM schedule_runs WHERE id = ?", (run_id,))
+    assert row["status"] == "queued"
 
 
 async def test_submit_task_allows_duration_below_lease_ttl(db: StateDB) -> None:

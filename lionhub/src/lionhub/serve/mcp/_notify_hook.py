@@ -647,8 +647,12 @@ def deliver_terminal_notice(
     reason_detail: str | None = None,
     timeout: float = _DELIVERY_TIMEOUT_S,
     correlation: dict[str, Any] | None = None,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """Attempt this run's configured terminal notice and report what came of it.
+
+    *request_id* names the task request a run served (ADR-0071 Amendment 1, A5); when
+    given, the notice carries it as ``request_id`` beside the run's own id.
 
     Has two callers (the dying run's own hook, and the job observer for runs
     whose process never got this far) that must resolve identically; see
@@ -712,6 +716,8 @@ def deliver_terminal_notice(
             fields["reason_code"] = reason_code
         if reason_detail:
             fields["reason_detail"] = reason_detail
+        if request_id:
+            fields["request_id"] = request_id
         # The run manifest records the CLI's actual artifact root, including a
         # custom save directory. The subprocess still signs from delivery_cwd.
         manifest = jobs._read_run_json_bounded(run_id) or {}

@@ -76,6 +76,9 @@ PERSISTENCE_DEGRADED_REASON_FIELD = "persistence_degraded_reason"
 TERMINAL_WRITE_LOST_FIELD = "terminal_write_lost"
 # When the run's signal persistence first stopped waiting on a store that refused the writer lock
 SIGNAL_PERSISTENCE_DEGRADED_AT_FIELD = "signal_persistence_degraded_at"
+# The task request a run serves: its id and the identity of the process serving it
+REQUEST_FIELD = "request"
+_REQUEST_ID_ENV_VAR = "LIONAGI_REQUEST_ID"
 _SETUP_RECOVERY_TIMEOUT_SECONDS = 2.0
 
 
@@ -346,6 +349,10 @@ class RunDir:
         # another invocation sharing its run id erases or moves it.
         if isinstance(existing, dict):
             _carry_earliest_time(payload, existing.get(SIGNAL_PERSISTENCE_DEGRADED_AT_FIELD))
+            # The task request this run serves, and the process serving it, are written once
+            # at allocation (ADR-0071 Amendment 1) and kept by every later whole-file write.
+            if REQUEST_FIELD not in data and isinstance(existing.get(REQUEST_FIELD), dict):
+                payload[REQUEST_FIELD] = existing[REQUEST_FIELD]
         _atomic_write_json(self.manifest_path, payload)
 
     def read_manifest(self) -> dict:
@@ -659,6 +666,8 @@ def allocate_run(
     global _ALLOCATED_RUN_ID
 
     inherited_run_id = os.environ.pop(_RUN_ID_ENV_VAR, None) or None
+    # Read once and removed, like the run id: a process this run starts serves no request.
+    request_id = os.environ.pop(_REQUEST_ID_ENV_VAR, None) or None
     if run_id:
         rid, source = run_id, "run_id argument"
     elif inherited_run_id is not None:
@@ -693,14 +702,39 @@ def allocate_run(
     # environment. Marked here rather than at the call sites so every caller,
     # including ones added later, is covered.
     mark_run_allocated()
-    run.write_manifest(
-        {
-            "status": "running",
-            "started_at": time.time(),
-            "ended_at": None,
-        }
-    )
+    placeholder: dict[str, Any] = {"status": "running", "started_at": time.time(), "ended_at": None}
+    if request_id is not None and source == _RUN_ID_ENV_VAR:
+        placeholder[REQUEST_FIELD] = _request_record(request_id)
+    run.write_manifest(placeholder)
     return run
+
+
+def _request_record(request_id: str) -> dict[str, Any]:
+    """The task request a run serves and the process serving it, for run.json.
+
+    The worker that started this process records the same identity on the request, but a worker
+    that stopped before it could leaves the request without one; the reaper then reads it here
+    (ADR-0071 Amendment 1, A4).
+    """
+    record: dict[str, Any] = {"id": request_id}
+    try:
+        from lionagi.ln._proc import current_pid_markers, process_create_time
+
+        markers = current_pid_markers()
+        # The worker starts the handler in a session of its own, so the group's leader is the
+        # process it launched, and a launcher such as `uv run` can sit between that leader and
+        # this process. The leader is what the worker records and what a cancel signals.
+        leader = os.getpgrp()
+        created = markers["pid_create_time"]
+        if leader != markers["pid"]:
+            state, created = process_create_time(leader)
+            if state != "found":
+                return record
+        record.update(markers)
+        record.update(pid=leader, pgid=leader, pid_create_time=created)
+    except Exception as exc:  # noqa: BLE001 -- the run goes on; the reaper reads no process
+        _log.warning("run for request %s could not record its process: %r", request_id, exc)
+    return record
 
 
 def _branch_dirs() -> list[tuple[str | None, Path, str]]:

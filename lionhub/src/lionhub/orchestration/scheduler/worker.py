@@ -25,16 +25,19 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.types import JSON
 
 from lionagi.ln import short_id
+from lionhub.orchestration import runs as _runs
 from lionhub.orchestration.dispatch.outbox import enqueue_dispatch
-from lionhub.orchestration.scheduler import capabilities
+from lionhub.orchestration.kill import end_recorded_group
+from lionhub.orchestration.scheduler import capabilities, task_notice, task_runs
 from lionhub.orchestration.scheduler import subprocess as _subprocess
 from lionhub.orchestration.scheduler.admit import (
     DEFAULT_KEY_CONCURRENCY,
@@ -43,7 +46,6 @@ from lionhub.orchestration.scheduler.admit import (
     WorkerCaps,
     _normalize_json_list,
     admit,
-    declared_max_duration_seconds,
     normalize_action_args,
     notify_request,
 )
@@ -60,6 +62,7 @@ __all__ = (
     "DEFAULT_WAITER_CAP_MULTIPLIER",
     "MAX_LEASE_ATTEMPTS",
     "TASK_WORKER_ENABLED",
+    "HandlerProfileMissingError",
     "claim_and_execute",
     "default_execute",
     "reap_expired_leases",
@@ -114,7 +117,7 @@ _RENEW_LEASE_SQL = """
 # ":cursor IS NULL OR ..." bind can't be typed by asyncpg on Postgres.
 _CLAIM_FIRST_PAGE_SQL = """
     SELECT id, action_kind, action_args, lease_attempts, required_capabilities,
-           execution_target, concurrency_key, queued_at
+           execution_target, concurrency_key, queued_at, trigger_context
     FROM schedule_runs
     WHERE status = 'queued'
       AND schedule_id IS NULL
@@ -125,7 +128,7 @@ _CLAIM_FIRST_PAGE_SQL = """
 
 _CLAIM_NEXT_PAGE_SQL = """
     SELECT id, action_kind, action_args, lease_attempts, required_capabilities,
-           execution_target, concurrency_key, queued_at
+           execution_target, concurrency_key, queued_at, trigger_context
     FROM schedule_runs
     WHERE status = 'queued'
       AND schedule_id IS NULL
@@ -155,11 +158,16 @@ _RUNNING_CONCURRENCY_KEYS_SQL = """
 """
 
 _REAP_SELECT_SQL = """
-    SELECT id, lease_attempts, lease_expires_at
+    SELECT id, lease_attempts, lease_expires_at, trigger_context
     FROM schedule_runs
     WHERE status = 'running'
       AND lease_expires_at IS NOT NULL
       AND lease_expires_at < :now
+"""
+
+_LEASE_STATE_SQL = """
+    SELECT status, leased_by, lease_expires_at, trigger_context
+    FROM schedule_runs WHERE id = :id
 """
 
 _WORKER_HEARTBEAT_SQL = "SELECT last_heartbeat_at FROM workers WHERE worker_id = :worker_id"
@@ -243,12 +251,46 @@ async def _worker_is_stale(
     return (now - row["last_heartbeat_at"]) > heartbeat_ttl
 
 
+class HandlerProfileMissingError(LookupError):
+    """A request's profile handler no longer resolves when its run starts (ADR-0071 Amendment 1, A2)."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(f"profile {name!r} no longer resolves")
+
+
+def _require_profile(name: Any) -> None:
+    from lionhub.orchestration.spawn import AgentProfileNotFoundError, load_agent_profile
+
+    if not isinstance(name, str) or not name:
+        raise HandlerProfileMissingError(str(name))
+    try:
+        load_agent_profile(name)
+    except AgentProfileNotFoundError as exc:
+        raise HandlerProfileMissingError(name) from exc
+
+
 async def default_execute(row: dict[str, Any]) -> tuple[int, str]:
     """Resolve *row*'s action_kind through the existing subprocess launcher. The
     task's ``action_args`` payload carries the same ``action_*``-named keys a
-    schedule dict would (``action_model``/``action_prompt``/``action_agent``/...)."""
+    schedule dict would (``action_model``/``action_prompt``/``action_agent``/...).
+
+    The worker adds what it knows about the run it started: ``run_id`` (minted for
+    this run), ``request_id`` (the row's id), ``handler`` and ``payload`` (from the
+    row's ``trigger_context``), and ``publish_process``, which records the
+    launched child's identity on the request. A ``profile`` handler is resolved
+    again here and raises :class:`HandlerProfileMissingError` when it no longer
+    resolves. A ``schedule`` handler's templates render from ``payload``. A child
+    other than a command receives the run id and the request id in its
+    environment.
+    """
     action_args = row.get("action_args") or {}
     schedule_like = {"action_kind": row["action_kind"], **action_args}
+    handler = row.get("handler")
+    if isinstance(handler, Mapping) and handler.get("kind") == "profile":
+        _require_profile(handler.get("name"))
+    payload = row.get("payload")
+    rendering_context = dict(payload) if isinstance(payload, Mapping) else {}
     # kind='command' spawns an allow-listed executable directly, never
     # through `li` -- resolving the `li` executable is unnecessary.
     li_prefix: list[str] | None = None
@@ -257,48 +299,101 @@ async def default_execute(row: dict[str, Any]) -> tuple[int, str]:
         if li_prefix is None:
             return 1, f"cannot resolve li executable: {li_resolve_error}"
     try:
-        argv, tmp_path = _subprocess.build_argv(schedule_like, {}, executable_prefix=li_prefix)
+        argv, tmp_path = _subprocess.build_argv(
+            schedule_like, rendering_context, executable_prefix=li_prefix
+        )
     except Exception as exc:  # noqa: BLE001
         return 1, f"{type(exc).__name__}: {exc}"
+    env: dict[str, str] | None = None
+    run_id, request_id = row.get("run_id"), row.get("request_id")
+    if schedule_like["action_kind"] != "command" and run_id and request_id:
+        # A command is any program and may start its own `li`, which would take these as its
+        # own; only an `li` child records the run and the request it serves.
+        env = {
+            **os.environ,
+            _runs._RUN_ID_ENV_VAR: run_id,
+            _runs._REQUEST_ID_ENV_VAR: request_id,
+        }
     invocation_id = short_id(12)
     return await _subprocess.spawn_and_wait(
-        argv, invocation_id, tmp_path=tmp_path, action_kind=schedule_like.get("action_kind")
+        argv,
+        invocation_id,
+        tmp_path=tmp_path,
+        action_kind=schedule_like.get("action_kind"),
+        env=env,
+        publish_command_process=row.get("publish_process"),
     )
 
 
 class _Lease:
     """The lease this worker holds on one claimed row, as the row last recorded it."""
 
-    __slots__ = ("expires_at", "worker_id")
+    __slots__ = ("expires_at", "lock", "run_id", "worker_id")
 
     def __init__(self, worker_id: str, expires_at: float) -> None:
         self.worker_id = worker_id
         self.expires_at = expires_at
+        # The run this lease serves, once its entry is on the row.
+        self.run_id: str | None = None
+        # Serializes this worker's own lease-guarded writes, so none reads an expiry another
+        # is about to move.
+        self.lock = asyncio.Lock()
 
     def guard(self) -> dict[str, Any]:
         """The terminal write's guard: it applies only while this lease is the row's."""
         return {"leased_by": self.worker_id, "lease_expires_at": self.expires_at}
 
 
+async def _adopt_lease(db: StateDB, run_id: str, lease: _Lease) -> bool:
+    """Take up an expiry the reaper moved while this worker's run was still going.
+
+    The reaper extends a lapsed lease whose run is alive (ADR-0071 Amendment 1, A4(a)),
+    which leaves this worker naming an expiry the row no longer holds. The row is still
+    this worker's when it names this worker, is ``running``, carries no cancel, and its
+    newest run is the one this lease serves; then the stored expiry becomes the lease's.
+    """
+    if lease.run_id is None:
+        return False
+    async with db._read() as conn:
+        row = (await conn.execute(text(_LEASE_STATE_SQL), {"id": run_id})).mappings().first()
+    if row is None or row["status"] != "running" or row["leased_by"] != lease.worker_id:
+        return False
+    context = task_runs.trigger_context(row["trigger_context"])
+    if context.get("cancel_requested_at") is not None:
+        return False
+    newest = task_runs.last_run(context)
+    if newest is None or newest[1].get("run_id") != lease.run_id:
+        return False
+    expiry = row["lease_expires_at"]
+    if expiry is None or expiry == lease.expires_at:
+        return False
+    lease.expires_at = expiry
+    return True
+
+
 async def _renew_lease(db: StateDB, run_id: str, lease: _Lease, *, lease_ttl: float) -> bool:
     """Move *lease* to *lease_ttl* seconds from now; False when the row no longer holds it."""
-    now = time.time()
-    new_expiry = now + lease_ttl
-    async with db._tx() as conn:
-        result = await conn.execute(
-            text(_RENEW_LEASE_SQL),
-            {
-                "new_expiry": new_expiry,
-                "now": now,
-                "id": run_id,
-                "leased_by": lease.worker_id,
-                "held_expiry": lease.expires_at,
-            },
-        )
-    if result.rowcount != 1:
+    async with lease.lock:
+        for _ in range(2):
+            now = time.time()
+            new_expiry = now + lease_ttl
+            async with db._tx() as conn:
+                result = await conn.execute(
+                    text(_RENEW_LEASE_SQL),
+                    {
+                        "new_expiry": new_expiry,
+                        "now": now,
+                        "id": run_id,
+                        "leased_by": lease.worker_id,
+                        "held_expiry": lease.expires_at,
+                    },
+                )
+            if result.rowcount == 1:
+                lease.expires_at = new_expiry
+                return True
+            if not await _adopt_lease(db, run_id, lease):
+                return False
         return False
-    lease.expires_at = new_expiry
-    return True
 
 
 async def _keep_lease(
@@ -329,12 +424,20 @@ async def _keep_lease(
             return
 
 
-async def reap_expired_leases(db: StateDB, *, now: float | None = None) -> dict[str, int]:
-    """Recover or fail rows whose lease has lapsed. A row under
-    ``MAX_LEASE_ATTEMPTS`` goes back to ``queued`` (lease columns cleared); at
-    or beyond the bound it goes to ``failed`` (terminal). A live (unexpired)
-    lease is never touched — the guard on ``lease_expires_at`` closes the race
-    between this pass's read and its own guarded write."""
+async def reap_expired_leases(
+    db: StateDB, *, now: float | None = None, lease_ttl: float = DEFAULT_LEASE_TTL_SECONDS
+) -> dict[str, int]:
+    """Recover, extend or close rows whose lease has lapsed.
+
+    A row with no run recorded keeps the D4 rule: under ``MAX_LEASE_ATTEMPTS`` it
+    goes back to ``queued`` (lease columns cleared), at or beyond the bound it goes
+    to ``failed``; one that carries a cancel closes ``cancelled`` instead. A row whose ``trigger_context.runs`` names a run is read through
+    its newest run first (ADR-0071 Amendment 1, A4; see :func:`_reap_request`). A
+    live (unexpired) lease is never touched, and every write is guarded on the
+    expiry this pass read, so a lease renewed or taken meanwhile is left alone.
+
+    The counts are the rows requeued and the rows failed at the attempt bound.
+    """
     now = now if now is not None else time.time()
     counts = {"requeued": 0, "failed": 0}
 
@@ -342,51 +445,194 @@ async def reap_expired_leases(db: StateDB, *, now: float | None = None) -> dict[
         rows = (await conn.execute(text(_REAP_SELECT_SQL), {"now": now})).mappings().all()
 
     for row in rows:
-        run_id = row["id"]
-        if row["lease_attempts"] >= MAX_LEASE_ATTEMPTS:
-            result = await transition(
+        context = task_runs.trigger_context(row["trigger_context"])
+        newest = task_runs.last_run(context)
+        if newest is None and context.get("cancel_requested_at") is not None:
+            # Cancelled before a run was recorded, and none can be added now: never requeued.
+            await _close_request(
                 db,
-                TransitionRequest(
-                    entity_type="schedule_run",
-                    entity_id=run_id,
-                    from_state="running",
-                    to_state="failed",
-                    reason=StateReason(
-                        code=RunReasons.FAILED_LEASE_ATTEMPTS_EXHAUSTED,
-                        summary=(
-                            f"lease expired {row['lease_attempts']} time(s); "
-                            f"bound ({MAX_LEASE_ATTEMPTS}) reached"
-                        ),
-                    ),
-                    actor=Actor(type="system", id="task_worker_reaper"),
-                    idempotency_key=f"lease_exhausted:{run_id}:{row['lease_attempts']}",
-                ),
-                guard={"lease_expires_at": row["lease_expires_at"]},
+                row,
+                "cancelled",
+                RunReasons.CANCELLED_REQUEST,
+                "request cancelled before its first run started",
+                error_detail=None,
+                now=now,
             )
-            if result.applied:
-                counts["failed"] += 1
+            outcome = None
+        elif newest is None:
+            outcome = await _requeue_or_fail(db, row)
         else:
-            result = await transition(
-                db,
-                TransitionRequest(
-                    entity_type="schedule_run",
-                    entity_id=run_id,
-                    from_state="running",
-                    to_state="queued",
-                    reason=StateReason(
-                        code=RunReasons.QUEUED_LEASE_EXPIRED,
-                        summary="lease expired before completion; recovered for re-claim",
-                    ),
-                    actor=Actor(type="system", id="task_worker_reaper"),
-                    idempotency_key=f"lease_expired:{run_id}:{row['lease_attempts']}",
-                ),
-                guard={"lease_expires_at": row["lease_expires_at"]},
-                patch={"leased_by": None, "lease_expires_at": None},
-            )
-            if result.applied:
-                counts["requeued"] += 1
+            outcome = await _reap_request(db, row, context, newest[1], now=now, lease_ttl=lease_ttl)
+        if outcome is not None:
+            counts[outcome] += 1
 
     return counts
+
+
+async def _close_request(
+    db: StateDB,
+    row: Any,
+    to_state: str,
+    code: str,
+    summary: str,
+    *,
+    error_detail: str | None,
+    now: float,
+) -> bool:
+    result = await transition(
+        db,
+        TransitionRequest(
+            entity_type="schedule_run",
+            entity_id=row["id"],
+            from_state="running",
+            to_state=to_state,
+            reason=StateReason(code=code, summary=summary[:500]),
+            actor=Actor(type="system", id="task_worker_reaper"),
+            idempotency_key=f"reaped:{to_state}:{row['id']}:{row['lease_expires_at']}",
+        ),
+        guard={"lease_expires_at": row["lease_expires_at"]},
+        patch={"ended_at": now, "exit_code": None, "error_detail": error_detail},
+    )
+    return result.applied
+
+
+async def _reap_request(
+    db: StateDB,
+    row: Any,
+    context: dict[str, Any],
+    entry: dict[str, Any],
+    *,
+    now: float,
+    lease_ttl: float,
+) -> str | None:
+    """Act on a lapsed request through its newest run (ADR-0071 Amendment 1, A4).
+
+    A cancel is looked at first, and a cancelled request is never requeued: a live
+    run of one has its process group ended and then closes ``cancelled``; a gone run
+    of one keeps an end it recorded before the cancel and otherwise closes
+    ``cancelled``. Without a cancel, a live run, a run still starting, or a run whose
+    process cannot be judged keeps the row ``running`` with its lease extended. A
+    gone run takes the end its run.json recorded. A gone run that recorded nothing
+    is requeued within the attempt bound, unless its run.json exists while the
+    request never recorded the process, which keeps it out of the queue.
+    """
+    request_id = row["id"]
+    observed = row["lease_expires_at"]
+    cancel_at = context.get("cancel_requested_at")
+    cancelled = cancel_at is not None
+    seen = await asyncio.to_thread(task_runs.observe_run, entry, now=now)
+
+    if seen.state == "alive" and cancelled:
+        ended = await asyncio.to_thread(end_recorded_group, seen.inspection)
+        if ended in ("sigterm", "sigkill", "already_dead"):
+            await _close_request(
+                db,
+                row,
+                "cancelled",
+                RunReasons.CANCELLED_REQUEST,
+                "request cancelled; its process group was ended",
+                error_detail=None,
+                now=now,
+            )
+            return None
+        _log.warning(
+            "schedule_run %s: cancelled, but its process group could not be ended (%s)",
+            request_id,
+            ended,
+        )
+    if seen.state != "gone":
+        extended = await task_runs.extend_lease(
+            db, request_id, observed_expiry=observed, new_expiry=now + lease_ttl
+        )
+        if extended and seen.state == "unknown":
+            _log.warning(
+                "schedule_run %s: run %s could not be judged live or gone (%s); lease extended",
+                request_id,
+                entry.get("run_id"),
+                seen.detail,
+            )
+        return None
+
+    if seen.end is not None:
+        to_state, code, detail = task_runs.outcome_for_end(seen.end, cancel_requested_at=cancel_at)
+        await _close_request(
+            db,
+            row,
+            to_state,
+            code,
+            f"run {entry.get('run_id')} ended {seen.end.word}",
+            error_detail=detail,
+            now=now,
+        )
+        return None
+    if cancelled:
+        await _close_request(
+            db,
+            row,
+            "cancelled",
+            RunReasons.CANCELLED_REQUEST,
+            "request cancelled; its run had ended without recording an end",
+            error_detail=None,
+            now=now,
+        )
+        return None
+    if entry.get("pid") is None and seen.manifest is not None:
+        detail = f"run {entry.get('run_id')} started and ended without recording an end"
+        await _close_request(
+            db,
+            row,
+            "failed",
+            RunReasons.FAILED_RECORDED_END,
+            detail,
+            error_detail=detail,
+            now=now,
+        )
+        return None
+    return await _requeue_or_fail(db, row)
+
+
+async def _requeue_or_fail(db: StateDB, row: Any) -> str | None:
+    """D4: requeue a lapsed row under the attempt bound, fail it at the bound."""
+    run_id = row["id"]
+    if row["lease_attempts"] >= MAX_LEASE_ATTEMPTS:
+        result = await transition(
+            db,
+            TransitionRequest(
+                entity_type="schedule_run",
+                entity_id=run_id,
+                from_state="running",
+                to_state="failed",
+                reason=StateReason(
+                    code=RunReasons.FAILED_LEASE_ATTEMPTS_EXHAUSTED,
+                    summary=(
+                        f"lease expired {row['lease_attempts']} time(s); "
+                        f"bound ({MAX_LEASE_ATTEMPTS}) reached"
+                    ),
+                ),
+                actor=Actor(type="system", id="task_worker_reaper"),
+                idempotency_key=f"lease_exhausted:{run_id}:{row['lease_attempts']}",
+            ),
+            guard={"lease_expires_at": row["lease_expires_at"]},
+        )
+        return "failed" if result.applied else None
+    result = await transition(
+        db,
+        TransitionRequest(
+            entity_type="schedule_run",
+            entity_id=run_id,
+            from_state="running",
+            to_state="queued",
+            reason=StateReason(
+                code=RunReasons.QUEUED_LEASE_EXPIRED,
+                summary="lease expired before completion; recovered for re-claim",
+            ),
+            actor=Actor(type="system", id="task_worker_reaper"),
+            idempotency_key=f"lease_expired:{run_id}:{row['lease_attempts']}",
+        ),
+        guard={"lease_expires_at": row["lease_expires_at"]},
+        patch={"leased_by": None, "lease_expires_at": None},
+    )
+    return "requeued" if result.applied else None
 
 
 async def claim_and_execute(
@@ -408,8 +654,7 @@ async def claim_and_execute(
     """Claim every eligible queued row this worker can serve, then execute each.
 
     Each candidate routes through ``lionhub.orchestration.scheduler.admit.admit()``
-    (capability match, concurrency-key block, per-key waiter cap, duration
-    guard). A deferred decision is left ``queued`` for the next tick; a
+    (capability match, concurrency-key block, per-key waiter cap). A deferred decision is left ``queued`` for the next tick; a
     terminal decision transitions to ``skipped`` (see ``_reject_claim``). See
     docs/internals/studio.md#lionhubsrclionhuborchestrationschedulerworkerpy for the paging,
     staleness, and return-count contract.
@@ -466,19 +711,9 @@ async def claim_and_execute(
             if len(page) < _CLAIM_PAGE_SIZE:
                 break  # queue exhausted
 
-    # Static duration-invalid rows must be terminalized before waiter-cap
-    # decisions: otherwise an affinity-preferred valid row can count an older
-    # invalid row as a waiter and be rejected before that invalid row is
-    # removed. Within each duration class, preserve affinity-first ordering
-    # and the SQL's queued_at order for ties.
-    def candidate_order(item: tuple[Any, list[str]]) -> tuple[bool, int]:
-        row, required = item
-        max_duration = declared_max_duration_seconds(normalize_action_args(row["action_args"]))
-        duration_valid = max_duration is None or max_duration < lease_ttl
-        return duration_valid, -capabilities.affinity_score(required, advertised)
-
-    candidates.sort(key=candidate_order)
-    # `limit` caps claim attempts, applied after duration/affinity reordering.
+    # Affinity first; the sort is stable, so ties keep the SQL's queued_at order.
+    candidates.sort(key=lambda item: -capabilities.affinity_score(item[1], advertised))
+    # `limit` caps claim attempts, applied after affinity reordering.
     candidates = candidates[:limit]
 
     # `running_keys` seeds admit()'s pass-local `claimed_keys`: a key claimed
@@ -625,6 +860,9 @@ async def _run_claimed(
         exit_code, error_detail = await execute(task_row)
     except _subprocess.SubprocessDeadlineExceededError as exc:
         return "timed_out", RunReasons.TIMED_OUT_DEADLINE, str(exc), None, str(exc)
+    except HandlerProfileMissingError as exc:
+        detail = f"profile handler {exc.name!r} no longer resolves"
+        return "failed", RunReasons.FAILED_HANDLER_PROFILE_MISSING, detail, None, detail
     except Exception as exc:  # noqa: BLE001
         exit_code, error_detail = 1, f"{type(exc).__name__}: {exc}"
     if exit_code == 0:
@@ -647,6 +885,51 @@ async def _execute_claimed(
     if isinstance(action_args, str):
         task_row["action_args"] = json.loads(action_args) if action_args else {}
 
+    # ADR-0071 Amendment 1, A3: the run's entry is on the row before the launch, and the
+    # child's identity is written into it once the child exists. The row is leased to this
+    # worker, so no other writer appends a run between the claim read and this append.
+    context = task_runs.trigger_context(task_row.get("trigger_context"))
+    recorded = context.get("runs")
+    index = len(recorded) if isinstance(recorded, list) else 0
+    child_run_id = _runs._new_run_id()
+    async with lease.lock:
+        appended = await task_runs.append_run_entry(
+            db,
+            run_id,
+            leased_by=lease.worker_id,
+            held_expiry=lease.expires_at,
+            run_id=child_run_id,
+            started_at=time.time(),
+        )
+    if not appended:
+        _log.warning("schedule_run %s: lease lost before its run could start", run_id)
+        return
+    lease.run_id = child_run_id
+
+    async def publish_process(identity: Any) -> bool:
+        async with lease.lock:
+            for _ in range(2):
+                if await task_runs.record_run_process(
+                    db,
+                    run_id,
+                    leased_by=lease.worker_id,
+                    held_expiry=lease.expires_at,
+                    index=index,
+                    identity=identity,
+                ):
+                    return True
+                if not await _adopt_lease(db, run_id, lease):
+                    return False
+            return False
+
+    task_row.update(
+        run_id=child_run_id,
+        request_id=run_id,
+        handler=context.get("handler"),
+        payload=context.get("payload"),
+        publish_process=publish_process,
+    )
+
     stop = asyncio.Event()
     keeper = asyncio.create_task(_keep_lease(db, run_id, lease, lease_ttl=lease_ttl, stop=stop))
     try:
@@ -660,21 +943,31 @@ async def _execute_claimed(
     completion_time = time.time()
     # The outcome columns ride the terminal transition, so the status, its
     # transition fact and the outcome cannot disagree after a crash (ADR-0071
-    # delta 6).
-    await transition(
-        db,
-        TransitionRequest(
-            entity_type="schedule_run",
-            entity_id=run_id,
-            from_state="running",
-            to_state=to_state,
-            reason=StateReason(code=code, summary=summary[:500]),
-            actor=Actor(type="system", id="task_worker"),
-            idempotency_key=f"{to_state}:{run_id}:{completion_time}",
-        ),
-        guard=lease.guard(),
-        patch={"ended_at": completion_time, "exit_code": exit_code, "error_detail": error_detail},
-    )
+    # delta 6). A guard that misses because the reaper extended this lease is
+    # taken up and tried again; one that misses because the row is no longer
+    # this worker's is dropped.
+    for attempt in range(3):
+        async with lease.lock:
+            result = await transition(
+                db,
+                TransitionRequest(
+                    entity_type="schedule_run",
+                    entity_id=run_id,
+                    from_state="running",
+                    to_state=to_state,
+                    reason=StateReason(code=code, summary=summary[:500]),
+                    actor=Actor(type="system", id="task_worker"),
+                    idempotency_key=f"{to_state}:{run_id}:{completion_time}:{attempt}",
+                ),
+                guard=lease.guard(),
+                patch={
+                    "ended_at": completion_time,
+                    "exit_code": exit_code,
+                    "error_detail": error_detail,
+                },
+            )
+        if result.applied or not await _adopt_lease(db, run_id, lease):
+            return
 
 
 async def worker_tick(
@@ -692,7 +985,8 @@ async def worker_tick(
     reserve_slot: ReserveSlotFn | None = None,
     release_slot: ReleaseSlotFn | None = None,
 ) -> dict[str, int]:
-    """One worker tick: heartbeat, then reaper pass, then claim pass. Split from
+    """One worker tick: heartbeat, reaper pass, claim pass, then the notices of ended
+    task requests (:mod:`task_notice`). Split from
     any sleep loop so tests (and the Studio daemon's own tick) can drive a
     single pass directly without a timer.
 
@@ -706,7 +1000,7 @@ async def worker_tick(
         execution_targets=execution_targets,
         now=now,
     )
-    reaped = await reap_expired_leases(db, now=now)
+    reaped = await reap_expired_leases(db, now=now, lease_ttl=lease_ttl)
     claimed = await claim_and_execute(
         db,
         worker_id=worker_id,
@@ -721,4 +1015,8 @@ async def worker_tick(
         reserve_slot=reserve_slot,
         release_slot=release_slot,
     )
+    try:
+        await task_notice.deliver_notices(db, now=now)
+    except Exception:  # noqa: BLE001 -- a notice pass never stops the worker
+        _log.exception("task request notices: delivery pass failed")
     return {**reaped, "claimed": claimed}

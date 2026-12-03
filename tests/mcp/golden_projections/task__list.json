@@ -1,0 +1,27 @@
+{
+  "path": "task list",
+  "schema": {
+    "additionalProperties": false,
+    "properties": {
+      "handler": {
+        "description": "Only requests with this handler, as profile:<name>.",
+        "type": "string",
+        "x-flag": "--handler"
+      },
+      "limit": {
+        "default": 50,
+        "description": "How many requests, newest first (default 50).",
+        "type": "integer",
+        "x-flag": "--limit"
+      },
+      "status": {
+        "description": "Only requests in this status.",
+        "type": "string",
+        "x-flag": "--status"
+      }
+    },
+    "title": "task list",
+    "type": "object"
+  },
+  "stage": "static"
+}

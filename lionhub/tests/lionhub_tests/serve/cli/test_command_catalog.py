@@ -35,6 +35,7 @@ _EXPECTED_CLI_SEEDS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("team", (), "lionhub.serve.cli.team"),
     ("studio", (), "lionhub.serve.cli.studio"),
     ("schedule", (), "lionhub.serve.cli.schedule"),
+    ("task", (), "lionhub.serve.cli.task"),
     ("remote", (), "lionhub.serve.cli.remote"),
     ("state", (), "lionhub.serve.cli.state"),
     ("invoke", (), "lionhub.serve.cli.invoke"),

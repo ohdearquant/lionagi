@@ -1062,9 +1062,9 @@ in that zone), and the next plan reports `UNCHANGED`.
   (`transitions.py`'s ADR-0071 vocab gate rejects any other move, e.g. out
   from a leased/running row).
 - **Admission pre-check (D3)** — `submit_task()` adds a synchronous
-  admission pre-check for the two conditions cheaply checkable at
-  submission time: the duration guard (D6) and the waiter cap (D-Cap) when
-  a holder is already running for the derived `concurrency_key`. A
+  admission pre-check for the condition cheaply checkable at submission
+  time: the waiter cap (D-Cap) when a holder is already running for the
+  derived `concurrency_key`. A
   violation raises `AdmissionRejectedError` immediately (D-Reject's "typed
   error to the caller"), giving a submitter fast, observable feedback
   instead of a silent later vanish. This is best-effort early rejection
@@ -1072,6 +1072,72 @@ in that zone), and the next plan reports `UNCHANGED`.
   inside the worker claim loop with whatever concurrency configuration the
   worker actually uses, which is why claim-time rejections must also
   surface observably (`worker._reject_claim`).
+- **Task requests (ADR-0071 Amendment 1).** `post_task` validates a
+  `TaskRequest` and writes it as an ordinary `queued` row. A `profile:<name>`
+  handler is checked when posted and stored by name. A `schedule:<name>`
+  handler copies the schedule's action fields into `action_args`, and the post
+  refuses a disabled schedule, a template key the payload lacks and a command
+  argument that renders to a flag. `list_tasks` (at most 500 rows),
+  `show_task`, `retry_task` and `cancel_request` are the other four; each
+  `/api/tasks` route, `li task` command and `task.*` MCP verb ends in one of
+  them.
+- **`cancel_request`.** A queued request takes `queued -> cancelled`. A
+  running one is taken from its worker by a `running -> running` transition
+  guarded on the lease it read, which records `cancel_requested_at`; the
+  canceller then ends the run's process group through the `li kill` path and
+  closes the row. A lost guard raises `TaskRequestConflictError` (HTTP 409, a
+  `conflict` on the machine channel), and the cancel may be repeated. A run
+  whose process cannot be reached yet answers `cancel_requested`, and the
+  reaper finishes it.
+
+## lionhub/src/lionhub/serve/daemon/services/tasks.py
+
+The `/api/tasks` routes (ADR-0071 Amendment 1, A1). `POST /api/tasks/` posts a
+request (201, `{id, status: "queued"}`); `GET /api/tasks/` lists them
+(`status`, `handler`, `limit` from 1 to 500, an empty list before the state
+database exists); `GET /api/tasks/{id}` shows one; `POST /api/tasks/{id}/cancel`
+cancels; `POST /api/tasks/{id}/retry` posts the retry (201, with `retry_of`).
+Each route calls one `task_applications` function. A refusal is 400 (a body the
+model rejects is 422), an unknown id 404, a lost lease guard 409, and an
+admission rejection 429 whose detail carries `reason_code` and
+`reason_summary`. The routes pass the daemon's bearer gate like every `/api/*`
+route, and a daemon in leg-host mode answers their writes with 403. `li task`
+(`lionhub/src/lionhub/serve/cli/task.py`) and the `task.*` MCP verbs reach them
+through the Studio client and never write the state database themselves.
+
+## lionhub/src/lionhub/orchestration/scheduler/task_runs.py
+
+A request's runs (ADR-0071 Amendment 1, A3 and A4). Before the worker launches
+a request's handler it appends `{run_id, started_at}` to
+`trigger_context.runs`; once the child exists it writes the child's pid,
+process group, creation time and host markers into that entry. Each is one
+UPDATE guarded on the row's id, its `running` status and the lease the worker
+holds, and each sets its own key (`json_set` on SQLite, `jsonb_set` on
+PostgreSQL, through `lionhub.state.json_keys`), so a cancel written between the
+two survives both. The child records the request id and its own process in the
+`request` block of its `run.json`.
+
+`observe_run` reads the newest run for the reaper and the canceller. It takes
+the process from the entry, or from `run.json` when the entry names none. With
+neither, the run is `starting` until `RUN_RECORD_GRACE_SECONDS` (60) after the
+entry's start and `gone` after that. A recorded group that verifies is
+`alive`; a dead pid, a reused one or one from before a reboot is `gone`;
+anything else is `unknown`. `outcome_for_end` maps an end written in
+`run.json` to the row's status: `completed`, `failed` and `timed_out` carry
+over, `cancelled` carries over only for a cancelled request, and any other
+word is `failed` naming it. An end at or after the cancel, or one with no time,
+is `cancelled`.
+
+## lionhub/src/lionhub/orchestration/scheduler/task_notice.py
+
+The notice of a request that carries notice fields (ADR-0071 Amendment 1, A5).
+Its state is the key `trigger_context.notice`. A claim sets it to `delivering`
+with a fresh claim id, guarded on a terminal status and the key's absence, so
+one of two deliverers wins; the outcome write requires the claim id. A claim
+left `delivering` for more than `NOTICE_CLAIM_TIMEOUT_SECONDS` (120, past the
+delivery's own 30-second timeout) is taken back under the claim id and time it
+was read with. Each scheduler pass delivers up to five notices. Delivery is at
+least once: a crash between the send and the outcome write sends it again.
 
 ## lionhub/src/lionhub/orchestration/scheduler/db_maintenance.py — retention lineage cleanup
 
@@ -1540,18 +1606,19 @@ independent CLI processes claiming from a shared `schedule_runs` table.
 
 Conditions evaluated, in this order:
 
-1. Duration guard (D6) — a job declaring `max_duration_seconds` at or above
-   the worker's lease TTL is terminal-rejected. The guard predates lease
-   renewal (ADR-0071 delta #5): a claimed run now keeps its lease while it
-   executes, so the guard only holds declared durations under the TTL.
-2. Capability match (`capabilities.worker_can_serve`) — a mismatch defers
+1. Capability match (`capabilities.worker_can_serve`): a mismatch defers
    (row left `queued`, never faked).
-3. Concurrency-key block — a matching key currently `running` (this pass or
+2. Concurrency-key block: a matching key currently `running` (this pass or
    a prior one) defers the row to the next tick.
-4. Waiter cap (D-Cap) — per `concurrency_key`, at most `key_concurrency *
+3. Waiter cap (D-Cap): per `concurrency_key`, at most `key_concurrency *
    waiter_cap_multiplier` rows may sit `queued`/`retry_wait` behind a
    running holder. Over cap is a terminal rejection unless the submission
    opted into deferred/parked semantics (D-Reject).
+
+A declared `max_duration_seconds` no longer gates admission (ADR-0071
+Amendment 1 removes that check): the worker renews a running row's lease and
+the reaper keeps the row of a run that is still alive, so a run longer than
+the lease TTL keeps its claim.
 
 GPU/bench-window locks are never consulted here: `admit()` only ever reads
 StateDB. Machine-local lock acquisition and arbitration stay a worker-side
@@ -1562,7 +1629,7 @@ existing free-form `args`/`action_args` dict, no schema change):
 
 ```text
 {
-    "max_duration_seconds": <float>,       # duration guard input
+    "max_duration_seconds": <float>,       # declared only; gates nothing
     "allow_deferred_over_cap": <bool>,     # opt out of terminal rejection
                                             # when the waiter cap is hit
     "notify": {
@@ -1699,6 +1766,19 @@ before the lease lapses. The keeper is stopped, and a renewal in flight
 lands, before the terminal write reads the expiry it guards. That write
 patches `ended_at`, `exit_code` and `error_detail` with the status; a run
 cut off at its deadline records no exit code.
+
+For a lapsed task request, `reap_expired_leases` follows ADR-0071 Amendment 1
+A4 through `_reap_request`. A cancel is looked at first and never requeued. A
+run that is alive, still starting or cannot be judged keeps the row, its lease
+extended by `task_runs.extend_lease` under the expiry the pass read. A gone run
+takes the end its `run.json` recorded. A gone run that recorded nothing is
+requeued within `MAX_LEASE_ATTEMPTS`, unless its entry never named a process
+while its `run.json` exists, which closes the row `failed`. A worker whose
+renewal finds its expiry moved by that extension takes the new expiry up
+(`_adopt_lease`) while the row still names it, carries no cancel and its newest
+run is the one the lease serves. A profile handler is resolved again at each
+run start; a profile gone by then ends the request `failed` with
+`run.failed.handler_profile_missing`.
 
 ## lionhub/src/lionhub/orchestration/scheduler/signals.py
 

@@ -246,6 +246,7 @@ _MIGRATED_AREAS = {
     "admin",
     "schedules",
     "dispatch",
+    "tasks",
     "stats",
     "attention",
     "hooks",
@@ -307,6 +308,7 @@ _MODULE_AREAS = {
     "lionhub.serve.daemon.services.runs": "runs",
     "lionhub.serve.daemon.services.schedules": "schedules",
     "lionhub.serve.daemon.services.sessions": "sessions",
+    "lionhub.serve.daemon.services.tasks": "tasks",
 }
 
 # Every route whose tags differ from the default (area,).
