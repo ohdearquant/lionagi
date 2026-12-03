@@ -11,7 +11,12 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from lionagi.ln import parse_duration
 from lionhub.orchestration.flow.spec import normalize_flow_spec_keys, validate_flow_spec_fields
+
+# The longest github_filter.result_within accepted: a pull request head left without a result
+# for longer than this is not a deadline any reader is waiting on.
+RESULT_WITHIN_MAX_SECONDS = 30 * 86400
 
 
 def validate_rate_limit(value: Any) -> tuple[int, int] | None:
@@ -141,7 +146,9 @@ __all__ = (
     "_svc_validate_github_filter",
     "_svc_validate_github_repo",
     "_validate_flow_yaml_spec",
+    "RESULT_WITHIN_MAX_SECONDS",
     "merged_page_limit",
+    "result_within_seconds",
     "validate_rate_limit",
 )
 
@@ -209,7 +216,8 @@ def _svc_validate_github_repo(repo: str | None) -> None:
 # schedule that is not in merged mode at most once per (PR, head commit). "result_dir" names the
 # absolute directory the scheduler keeps each head's result file in; it requires once_per_head.
 # "notify" names the target the delivery command is handed once a head's result file is written;
-# it requires result_dir.
+# it requires result_dir. "result_within" is how long a head may go without a completed result
+# before the notify target is told; it requires notify.
 _GITHUB_FILTER_ALLOWED_KEYS: frozenset[str] = frozenset(
     {
         "state",
@@ -221,6 +229,7 @@ _GITHUB_FILTER_ALLOWED_KEYS: frozenset[str] = frozenset(
         "once_per_head",
         "result_dir",
         "notify",
+        "result_within",
     }
 )
 _GITHUB_FILTER_ALLOWED_EVENTS: frozenset[str] = frozenset(
@@ -296,6 +305,28 @@ def _svc_validate_github_filter(github_filter: Any) -> None:
                 "github_filter.notify requires result_dir; the notice points at the head's "
                 "result file"
             )
+    if "result_within" in github_filter:
+        result_within_seconds(github_filter["result_within"])
+        if "notify" not in github_filter:
+            raise ValueError(
+                "github_filter.result_within requires notify; the missing-result alert goes "
+                "to the notify target"
+            )
+
+
+def result_within_seconds(value: Any) -> float:
+    """The seconds a ``github_filter.result_within`` duration names.
+
+    The duration is an integer with a lowercase unit (``s``, ``m``, ``h`` or ``d``), positive
+    and at most :data:`RESULT_WITHIN_MAX_SECONDS`. Raises ValueError otherwise.
+    """
+    try:
+        return parse_duration(value, max_seconds=RESULT_WITHIN_MAX_SECONDS)
+    except ValueError as exc:
+        raise ValueError(
+            "github_filter.result_within must be a duration such as '30m', '2h' or '1d', "
+            f"at most 30d, got {value!r}"
+        ) from exc
 
 
 def _validate_flow_yaml_spec(yaml_text: str) -> str | None:

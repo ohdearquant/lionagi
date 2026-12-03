@@ -506,3 +506,47 @@ async def github_poll(schedule: dict) -> GithubPollResult:
     # so events sharing a second advance in a defined order too.
     items.sort(key=lambda it: it.cursor)
     return GithubPollResult(items=items, scan_complete=scan_complete, poll_status=poll_status)
+
+
+async def github_pull_head(repo: str, pr_number: int) -> tuple[str, str | None] | None:
+    """One pull request's state (``open`` or ``closed``) and head commit, or None if unread.
+
+    None means the answer could not be read: an invalid repository, no token, a network error,
+    or any status but 200. The caller then treats the pull request as unknown and asks again
+    later, so a failed read never stands in for a closed pull request.
+    """
+    try:
+        _validate_github_repo(repo)
+    except ValueError:
+        return None
+    if isinstance(pr_number, bool) or not isinstance(pr_number, int) or pr_number < 1:
+        return None
+
+    global _cached_token
+    token = _cached_token or await _get_gh_token()
+    if not token:
+        _log.warning("No GitHub token available to read %s#%s", repo, pr_number)
+        return None
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    try:
+        resp = await _get_client().get(
+            f"https://api.github.com/repos/{repo}/pulls/{pr_number}", headers=headers
+        )
+    except httpx.HTTPError:
+        _log.warning("GitHub API request for %s#%s failed", repo, pr_number)
+        return None
+    if resp.status_code in (401, 403):
+        _cached_token = None
+    if resp.status_code != 200:
+        _log.warning("GitHub API returned %d for %s#%s", resp.status_code, repo, pr_number)
+        return None
+    pr = resp.json()
+    state = pr.get("state") if isinstance(pr, dict) else None
+    if state not in ("open", "closed"):
+        return None
+    head = (pr.get("head") or {}).get("sha")
+    return state, head if isinstance(head, str) else None

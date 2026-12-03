@@ -208,6 +208,20 @@ configured, `delivery_command_exited_<code>` for a non-zero exit and `result_fil
 when the file could not be written. A notice that does not go out is logged and never changes
 the run's outcome.
 
+`"result_within": "30m"` (requires `notify`) says when a head has waited too long for its
+result. The value is a whole number with `s`, `m`, `h` or `d`, at most `30d`. Each poll notes
+when it first saw every head the filter admits. Once that much time has passed and the head's
+result file is missing or names a status other than `completed`, the scheduler reads the pull
+request from GitHub: if it is still open on that head, the delivery command runs with
+`{status}` replaced by `result_missing` and `{run_id}` by an empty string, and reads JSON
+carrying `repo`, `pr`, `head`, `status`, `case` (`none` when there is no file, `failed` when
+the file names another status), `first_seen_at`, `result_within_seconds`, `result_path` and
+`target`. A pull request that was closed or merged, or that moved to a new head, is not
+alerted about, and a new head starts its own clock. The alert goes out at most once per head
+within the run retention period: once retention removes the record of an alert, a pull
+request still open on the same head is noted again and can be alerted about again after a
+fresh `result_within`. A head that has not yet fallen due is never removed by retention.
+
 Pinning the reviewed `head_sha` into the review output is what makes automated
 reviews trustworthy: a verdict is only meaningful for the exact commit it read,
 and the next push fires a fresh run with a fresh SHA.

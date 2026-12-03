@@ -8,8 +8,7 @@
 
 ## Amendment 1 (2026-12-03): per-head result files, result notices and missing-result alerts
 
-**Status**: Accepted 2026-12-03. `result_dir` and `notify` are built; `result_within` is part of the
-same contract and is marked not yet built until its change lands.
+**Status**: Accepted 2026-12-03. `result_dir`, `notify` and `result_within` are built.
 
 A github-triggered schedule with `once_per_head` runs once per (pull request, head). Three
 `github_filter` keys carry that run's outcome to a reader that does not parse logs. The names
@@ -52,23 +51,39 @@ are generic, because the scheduler does not know what the action does.
   (`result_file_not_written`), the row records that the notice was not delivered. The notice
   is never silent and never fails the run.
 - The column is part of state store schema version 11, which also creates the
-  `result_within` table below ahead of its reader.
+  `result_within` table below.
 
-### `result_within` (not yet built)
+### `result_within` (built)
 
-- `github_filter.result_within` is a duration and requires `notify`.
+- `github_filter.result_within` is a duration, a whole number with a lowercase unit (`s`, `m`,
+  `h` or `d`), positive and at most 30 days. It requires `notify`.
 - One small table, `schedule_result_heads`, holds `first_seen_at` (when a poll first saw the
   head) and `alerted_at` per schedule, repository, pull request and head. The head's commit
-  date is not used. Schema version 11 creates the table with the run row's `notice` column, so this key
-  needs no version of its own. Rows go when the pull request is no longer open, or with run
-  retention.
-- The alert fires when an open pull request's current head has no result file with status
-  `completed` once `result_within` has passed since that head was first seen. It goes through
-  `notify`, says which case it is (`none` for no file, `failed` for a file whose status is not
-  `completed`), and fires at most once per head; a new head starts its own clock.
+  date is not used. Schema version 11 creates the table with the run row's `notice` column, so
+  this key needs no version of its own.
+- Each poll turn notes every head the filter admits, whether it runs now or already ran; a
+  head the filter excludes is owed no result and is not noted. After the turn, each head whose
+  `result_within` has passed since it was first seen is checked. A result file with status
+  `completed` means nothing is owed. Otherwise the pull request is read from GitHub: one no
+  longer open takes its rows with it, a head it has moved past takes its own row, and a pull
+  request that could not be read is asked again on the next turn. The result file is read a
+  second time after that answer, so a run that finished meanwhile is not alerted about.
+- The alert goes through `notify`'s delivery command with `{status}` replaced by
+  `result_missing` and `{run_id}` by an empty string. Its JSON carries `repo`, `pr`, `head`,
+  `status`, `case`, `first_seen_at`, `result_within_seconds`, `result_path` and `target`;
+  `case` is `none` for no file and `failed` for a file whose status is not `completed`. The
+  row is claimed before the command runs, so an alert the command fails to deliver is logged
+  and not sent again.
+- The alert fires at most once per head within the run retention period; a new head starts
+  its own clock. Run retention deletes an alerted row once its alert is older than the
+  retention period, and an unalerted row once its first sighting is older than the retention
+  period plus 30 days, so no row is deleted before it could fall due. A pull request still
+  open on the same head after its row is gone is noted again by the next poll that lists it,
+  and can be alerted about again once its new clock runs out.
 - Tested with a clock the test controls: before the duration no alert; after it exactly one
   across repeated polls; a new head starts its own clock; a completed result inside the window
-  means no alert.
+  means no alert; a row not yet due survives a retention pass shorter than its duration, and an
+  alerted row older than the retention period is deleted.
 
 ## Context
 

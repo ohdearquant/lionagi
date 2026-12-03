@@ -101,6 +101,38 @@ class SchedulerStateService(Protocol):
         self, schedule_id: str, heads: Iterable[tuple[Any, Any]]
     ) -> set[tuple[int, str]]: ...
 
+    async def record_github_result_heads(
+        self,
+        schedule_id: str,
+        repo: str,
+        heads: Iterable[tuple[Any, Any]],
+        *,
+        seen_at: float,
+    ) -> None: ...
+
+    async def due_github_result_heads(
+        self, schedule_id: str, *, seen_before: float
+    ) -> list[dict[str, Any]]: ...
+
+    async def claim_github_result_alert(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        head_sha: str,
+        *,
+        alerted_at: float,
+    ) -> bool: ...
+
+    async def delete_github_result_heads(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        *,
+        head_sha: str | None = None,
+    ) -> int: ...
+
     async def create_failed_schedule_run_and_advance(
         self,
         run: dict[str, Any],
@@ -365,6 +397,50 @@ class _DBSchedulerStateService:
     ) -> set[tuple[int, str]]:
         async with self._db_context() as db:
             return await db.dispatched_github_heads(schedule_id, heads)
+
+    async def record_github_result_heads(
+        self,
+        schedule_id: str,
+        repo: str,
+        heads: Iterable[tuple[Any, Any]],
+        *,
+        seen_at: float,
+    ) -> None:
+        async with self._db_context() as db:
+            await db.record_github_result_heads(schedule_id, repo, heads, seen_at=seen_at)
+
+    async def due_github_result_heads(
+        self, schedule_id: str, *, seen_before: float
+    ) -> list[dict[str, Any]]:
+        async with self._db_context() as db:
+            return await db.due_github_result_heads(schedule_id, seen_before=seen_before)
+
+    async def claim_github_result_alert(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        head_sha: str,
+        *,
+        alerted_at: float,
+    ) -> bool:
+        async with self._db_context() as db:
+            return await db.claim_github_result_alert(
+                schedule_id, repo, pr_number, head_sha, alerted_at=alerted_at
+            )
+
+    async def delete_github_result_heads(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        *,
+        head_sha: str | None = None,
+    ) -> int:
+        async with self._db_context() as db:
+            return await db.delete_github_result_heads(
+                schedule_id, repo, pr_number, head_sha=head_sha
+            )
 
     async def list_undispatched_schedule_runs(self) -> list[dict[str, Any]]:
         async with self._db_context() as db:
