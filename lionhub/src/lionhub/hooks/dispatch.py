@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import errno
 import hashlib
 import json
 import math
@@ -101,6 +102,12 @@ _PERMISSION_DECISIONS = frozenset({"allow", "ask", "deny"})
 _TRUST_REFUSING_EVENTS = frozenset({"PreToolUse", "UserPromptSubmit"})
 # The program names and module paths ``li`` runs as, followed by ``hooks run``.
 _DISPATCHER_PROGRAMS = frozenset({"li", "lionhub.serve.cli", "lionhub.serve.cli.main"})
+# The options of ``li hooks run`` that take a value.
+_VALUE_OPTIONS = ("--harness", "--cwd", "--deadline")
+# How long a dispatch waits for the lock on a session's window record: a short share of the time
+# left, so a lock held elsewhere costs the record (P7) and never the answer.
+_LOCK_WAIT_SECONDS = 1.0
+_LOCK_POLL_SECONDS = 0.01
 
 
 class _DispatchError(Exception):
@@ -140,8 +147,13 @@ class _Entry:
 
     @property
     def label(self) -> str:
-        """The entry as a message names it: its event, its argv by file names, its matcher."""
-        name = " ".join(Path(arg).name or arg for arg in self.command)
+        """The entry as a message names it: its event, the file name of its program, its matcher.
+
+        Later arguments are left out: one can carry a value, such as a token, that no line on
+        stderr may print (P1).
+        """
+        program = self.command[0] if self.command else ""
+        name = Path(program).name or program
         if len(name) > _REPR_CHARS:
             name = name[:_REPR_CHARS] + "…"
         return f"{self.event} entry {name!r} (matcher {self.matcher or '*'!r})"
@@ -222,7 +234,7 @@ def run_hooks_dispatch(
     argument error is answered by the dispatcher's exit contract and never by argparse's exit 2.
     """
     argv = list(argv)
-    hint = "PreToolUse" if "PreToolUse" in argv else ""
+    hint = _event_hint(argv)
     out = stdout if stdout is not None else sys.stdout
     err = stderr if stderr is not None else sys.stderr
     try:
@@ -255,6 +267,29 @@ def run_hooks_dispatch(
     except BaseException:  # noqa: BLE001 -- an answer that cannot be written is not an allow
         return 2 if hint == "PreToolUse" else 1
     return result.exit_code
+
+
+def _event_hint(argv: Sequence[str]) -> str:
+    """The event positional of *argv*, read before parsing so that an argument error is answered
+    by that event's exit contract. An option's value is never taken for the event."""
+    takes_value = False
+    for index, arg in enumerate(argv):
+        if takes_value:
+            takes_value = False
+            continue
+        if arg == "--":
+            return argv[index + 1] if index + 1 < len(argv) else ""
+        if arg.startswith("-") and arg != "-":
+            name, has_value, _ = arg.partition("=")
+            # argparse also accepts a prefix of a long option, so a prefix takes a value too.
+            takes_value = (
+                not has_value
+                and len(name) > 2
+                and any(option.startswith(name) for option in _VALUE_OPTIONS)
+            )
+            continue
+        return arg
+    return ""
 
 
 def _answer_from_stdin(args: argparse.Namespace, stdin: BinaryIO | None) -> DispatchResult:
@@ -334,15 +369,21 @@ async def _dispatch(
             "that dispatch and runs no entry"
         )
 
+    # A path taken from the envelope is envelope content, so no line on stderr names it (P1).
+    name_path = bool(cwd)
     project_dir = cwd or envelope.get("cwd")
     if not isinstance(project_dir, str) or not project_dir:
         project_dir = os.getcwd()
+        name_path = True
     if not os.path.isdir(project_dir):
         named = f" ({cwd})" if cwd else ""
         raise _DispatchError(f"the project directory is not a directory{named}")
 
-    entries, notes = _load_entries(project_dir)
+    entries, notes = _load_entries(project_dir, name_path=name_path)
     selected = _select(entries, event, envelope)
+
+    def time_left() -> float:
+        return deadline - (time.monotonic() - started)
 
     windows: _Windows | None
     try:
@@ -351,6 +392,7 @@ async def _dispatch(
             event=event,
             envelope=envelope,
             harness=harness,
+            wait=_lock_wait(time_left()),
         )
     except OSError as exc:
         # The record never costs a refusal or a tool call: entries run as the first in their
@@ -363,24 +405,27 @@ async def _dispatch(
     updated_input: dict[str, Any] | None = None
     answered: list[tuple[_Entry, _Outcome]] = []
     for entry in selected:
-        remaining = deadline - (time.monotonic() - started)
-        if remaining <= 0:
-            reason = f"the dispatch deadline of {deadline:g}s passed before it started"
-            if entry.on_failure == "block":
-                return _refuse(event, _blocked(entry, reason), notes)
-            notes.append(_skipped(entry, reason))
-            continue
-
         key = entry.claim_key
         first, window, claimed = True, "", False
-        if windows is not None:
+        remaining = time_left()
+        if remaining > 0 and windows is not None:
             try:
-                first, index = windows.claim(key)
+                first, index = windows.claim(key, wait=_lock_wait(remaining))
             except OSError as exc:
                 windows = None
                 notes.append(_window_fault(exc))
             else:
                 window, claimed = str(index), first
+            # Waiting for the record's lock spends the dispatch's time, so it is read again.
+            remaining = time_left()
+        if remaining <= 0:
+            if claimed and windows is not None:
+                _withdraw(windows, entry, 0.0, notes)
+            refusal = _not_started(event, entry, deadline, project_dir, notes)
+            if refusal is not None:
+                return refusal
+            continue
+
         extra_env = {
             "LIONAGI_HOOK_HARNESS": harness,
             "LIONAGI_HOOK_WINDOW": window,
@@ -393,14 +438,11 @@ async def _dispatch(
 
         if outcome.kind in ("failed", "untrusted") and claimed and windows is not None:
             # The delivery did not happen, so the next envelope tries it as the first again.
-            try:
-                windows.withdraw(key)
-            except OSError as exc:
-                notes.append(f"{_PREFIX}: the window claim of {entry.label} stays: {exc}")
+            _withdraw(windows, entry, _lock_wait(time_left()), notes)
         if outcome.kind == "untrusted":
             # D7 holds in this direction whatever the entry's on_failure says: an unapproved
             # guard refuses where the event can refuse, and is skipped and named elsewhere.
-            reason = f"{_PREFIX}: {entry.label} was not run: {outcome.reason}"
+            reason = _not_run(entry, outcome.reason)
             if event in _TRUST_REFUSING_EVENTS:
                 return _refuse(event, reason, notes)
             notes.append(reason)
@@ -429,6 +471,39 @@ async def _dispatch(
     return DispatchResult(0, _merge(event, answered, updated_input), _lines(notes))
 
 
+def _withdraw(windows: _Windows, entry: _Entry, wait: float, notes: list[str]) -> None:
+    """Withdraw *entry*'s claim, naming the fault when the record cannot be changed."""
+    try:
+        windows.withdraw(entry.claim_key, wait=wait)
+    except OSError as exc:
+        notes.append(f"{_PREFIX}: the window claim of {entry.label} stays: {exc}")
+
+
+def _not_started(
+    event: str, entry: _Entry, deadline: float, cwd: str, notes: list[str]
+) -> DispatchResult | None:
+    """An entry the deadline left unstarted: the refusal it is, or ``None`` when it is skipped.
+
+    D7 is read first, as it is for an entry that runs (P3): an imported entry that is untrusted,
+    or whose executable changed, is a refusal where the event can refuse and is skipped elsewhere,
+    whatever its ``on_failure``. Only an entry D7 lets run falls to its ``on_failure`` (P5).
+    """
+    bound, untrusted = _bind(entry, cwd)
+    if bound is not None:
+        shutil.rmtree(bound.private_dir, ignore_errors=True)
+    if untrusted is not None:
+        reason = _not_run(entry, untrusted)
+        if event in _TRUST_REFUSING_EVENTS:
+            return _refuse(event, reason, notes)
+        notes.append(reason)
+        return None
+    reason = f"the dispatch deadline of {deadline:g}s passed before it started"
+    if entry.on_failure == "block":
+        return _refuse(event, _blocked(entry, reason), notes)
+    notes.append(_skipped(entry, reason))
+    return None
+
+
 def _select(entries: list[_Entry], event: str, envelope: dict[str, Any]) -> list[_Entry]:
     """The entries for *event* whose matcher admits the event's subject, in merge order."""
     from lionhub.hooks.external import match_hook
@@ -454,11 +529,12 @@ def _select(entries: list[_Entry], event: str, envelope: dict[str, Any]) -> list
         raise _DispatchError(f"a matcher is not a valid pattern: {exc}") from exc
 
 
-def _load_entries(project_dir: str) -> tuple[list[_Entry], list[str]]:
+def _load_entries(project_dir: str, *, name_path: bool) -> tuple[list[_Entry], list[str]]:
     """The registry's entries in merge order, global then project, and the notes for stderr.
 
     The project layer contributes only under a trust record that names its resolved path and
-    the SHA-256 of its content. Otherwise it is left out whole and named once.
+    the SHA-256 of its content. Otherwise it is left out whole and named once. Unless
+    *name_path*, the project directory came from the envelope, and no line names a path in it.
     """
     import yaml
 
@@ -471,13 +547,24 @@ def _load_entries(project_dir: str) -> tuple[list[_Entry], list[str]]:
         if not isinstance(global_layer, dict):
             raise _DispatchError("the user settings file does not hold a mapping")
         entries = _entries_in(global_layer)
-        candidate = find_project_settings_file(project_dir)
     except (ConfigurationError, ExternalHookConfigError, OSError, yaml.YAMLError) as exc:
         raise _DispatchError(f"the hook settings could not be read: {exc}") from exc
+    try:
+        candidate = find_project_settings_file(project_dir)
+    except (ConfigurationError, OSError) as exc:
+        raise _DispatchError(
+            f"the hook settings could not be read: {_detail(exc, name_path)}"
+        ) from exc
 
     notes: list[str] = []
     if candidate is not None:
-        layer, note = _trusted_project_layer(candidate, global_layer.get("trusted_hook_settings"))
+        shown = str(candidate) if name_path else "of the session's directory"
+        layer, note = _trusted_project_layer(
+            candidate,
+            global_layer.get("trusted_hook_settings"),
+            shown=shown,
+            name_path=name_path,
+        )
         if note:
             notes.append(note)
         if layer is not None:
@@ -485,9 +572,16 @@ def _load_entries(project_dir: str) -> tuple[list[_Entry], list[str]]:
                 entries.extend(_entries_in(layer))
             except ExternalHookConfigError as exc:
                 raise _DispatchError(
-                    f"the trusted project settings {candidate} could not be read: {exc}"
+                    f"the trusted project settings {shown} could not be read: {exc}"
                 ) from exc
     return entries, notes
+
+
+def _detail(exc: BaseException, name_path: bool) -> str:
+    """*exc* as a line may print it: its text names paths, so only its kind unless *name_path*."""
+    if name_path:
+        return str(exc)
+    return f"{type(exc).__name__}; name the directory with --cwd to see the reason"
 
 
 def _entries_in(layer: Mapping[str, Any]) -> list[_Entry]:
@@ -560,11 +654,14 @@ def _read_project_file(path: Path) -> tuple[str, bytes]:
     return resolved, data
 
 
-def _trusted_project_layer(candidate: Path, records: Any) -> tuple[dict[str, Any] | None, str]:
+def _trusted_project_layer(
+    candidate: Path, records: Any, *, shown: str, name_path: bool
+) -> tuple[dict[str, Any] | None, str]:
     """The project layer when a trust record names it, else ``None`` and the note naming it.
 
     A project file that cannot be read is left out the same way, so a repository a session
-    opens can neither run code nor block the session through its settings file.
+    opens can neither run code nor block the session through its settings file. Lines name the
+    file as *shown*, and print a failure's text only when *name_path*.
     """
     import yaml
 
@@ -572,14 +669,14 @@ def _trusted_project_layer(candidate: Path, records: Any) -> tuple[dict[str, Any
     from lionagi._lionagi_dir_trust import UntrustedLionagiDirError, check_lionagi_dir
     from lionagi._settings import _refuse_link_out_of_search_root
 
-    left_out = f"{_PREFIX}: the project settings {candidate} are left out"
+    left_out = f"{_PREFIX}: the project settings {shown} are left out"
     try:
         # The same refusals the settings loader applies to this file (ADR-0095, ADR-0088).
         _refuse_link_out_of_search_root(candidate)
         check_lionagi_dir("project settings", candidate, candidate.parent)
         resolved, data = _read_project_file(candidate)
     except (ConfigurationError, UntrustedLionagiDirError, OSError) as exc:
-        return None, f"{left_out}: {exc}"
+        return None, f"{left_out}: {_detail(exc, name_path)}"
     digest = hashlib.sha256(data).hexdigest()
     trusted = isinstance(records, list) and any(
         isinstance(record, dict)
@@ -596,10 +693,10 @@ def _trusted_project_layer(candidate: Path, records: Any) -> tuple[dict[str, Any
         layer = yaml.safe_load(data) or {}
     except yaml.YAMLError as exc:
         raise _DispatchError(
-            f"the trusted project settings {candidate} could not be read: {exc}"
+            f"the trusted project settings {shown} could not be read: {exc}"
         ) from exc
     if not isinstance(layer, dict):
-        raise _DispatchError(f"the trusted project settings {candidate} do not hold a mapping")
+        raise _DispatchError(f"the trusted project settings {shown} do not hold a mapping")
     return layer, ""
 
 
@@ -611,23 +708,12 @@ async def _run_entry(
     extra_env: Mapping[str, str],
 ) -> _Outcome:
     """Run *entry* through the D4 adapter's process runner and read its answer."""
-    from lionhub.hooks.external import (
-        _HookTimeoutError,
-        _prepare_trusted_execution,
-        _run_hook_process,
-    )
+    from lionhub.hooks.external import _HookTimeoutError, _run_hook_process
 
     command = list(entry.command)
-    bound = None
-    if entry.source:
-        # An imported entry runs only from the private copy whose content matched its approval.
-        bound, reason = _prepare_trusted_execution(command, source=entry.source, cwd=cwd)
-        if bound is None:
-            if "different executable" in reason:
-                why = "it resolves to a different executable than the one approved"
-            else:
-                why = "it is untrusted"
-            return _Outcome("untrusted", reason=f"{why}; run `li hooks trust` to approve it")
+    bound, untrusted = _bind(entry, cwd)
+    if untrusted is not None:
+        return _Outcome("untrusted", reason=untrusted)
     try:
         returncode, stdout, stderr = await _run_hook_process(
             command, bound, cwd, envelope_bytes, timeout, extra_env=extra_env
@@ -640,6 +726,27 @@ async def _run_entry(
         if bound is not None:
             shutil.rmtree(bound.private_dir, ignore_errors=True)
     return _read_answer(returncode, stdout.data, stdout.truncated, stderr.data)
+
+
+def _bind(entry: _Entry, cwd: str) -> tuple[Any, str | None]:
+    """D7 for *entry*: ``(private copy, None)`` for an imported entry its approval lets run,
+    ``(None, reason)`` for one it does not, and ``(None, None)`` for a hand-written entry.
+
+    An imported entry runs only from the private copy whose content matched its approval; the
+    caller removes that copy.
+    """
+    if not entry.source:
+        return None, None
+    from lionhub.hooks.external import _prepare_trusted_execution
+
+    bound, reason = _prepare_trusted_execution(list(entry.command), source=entry.source, cwd=cwd)
+    if bound is not None:
+        return bound, None
+    if "different executable" in reason:
+        why = "it resolves to a different executable than the one approved"
+    else:
+        why = "it is untrusted"
+    return None, f"{why}; run `li hooks trust` to approve it"
 
 
 def _read_answer(returncode: int, stdout: bytes, truncated: bool, stderr: bytes) -> _Outcome:
@@ -822,6 +929,10 @@ def _window_fault(exc: OSError) -> str:
     )
 
 
+def _not_run(entry: _Entry, reason: str) -> str:
+    return f"{_PREFIX}: {entry.label} was not run: {reason}"
+
+
 def _skipped(entry: _Entry, reason: str) -> str:
     return f"{_PREFIX}: skipped {entry.label}: {reason}"
 
@@ -870,13 +981,37 @@ def _opens_window(envelope: Mapping[str, Any], harness: str) -> bool:
     return harness == "codex" and "source" not in envelope
 
 
-def _lock(fd: int) -> None:
-    if _fcntl is not None:
-        _fcntl.flock(fd, _fcntl.LOCK_EX)
-        return
-    import msvcrt  # pragma: no cover - Windows
+def _lock_wait(remaining: float) -> float:
+    """How long to wait for the record's lock with *remaining* seconds of the dispatch left."""
+    return max(0.0, min(_LOCK_WAIT_SECONDS, remaining / 4))
 
-    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)  # pragma: no cover - Windows
+
+def _lock(fd: int, wait: float) -> None:
+    """Take the exclusive lock on *fd*, trying again until *wait* seconds have passed.
+
+    Raises:
+        TimeoutError: another descriptor still held the lock when *wait* ran out. It is an
+            ``OSError``, so the caller answers it as a record that cannot be kept (P7).
+    """
+    give_up = time.monotonic() + wait
+    while True:
+        try:
+            if _fcntl is not None:
+                _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+            else:  # pragma: no cover - Windows
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return
+        except OSError as exc:
+            if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):
+                raise
+        left = give_up - time.monotonic()
+        if left <= 0:
+            raise TimeoutError(
+                f"the lock on the session's window record was held elsewhere past {wait:.2g}s"
+            )
+        time.sleep(min(_LOCK_POLL_SECONDS, left))
 
 
 def _unlock(fd: int) -> None:
@@ -910,8 +1045,9 @@ class _Windows:
 
     One file per session, named by the SHA-256 of the session id, written by temporary file and
     rename under an exclusive lock on a sibling lock file. The lock is held to read and claim,
-    never while an entry runs. An envelope without a session id has no record: its window is 0
-    and every entry runs as the first in it.
+    never while an entry runs, and is waited for at most *wait* seconds: past that the call
+    raises ``TimeoutError``. An envelope without a session id has no record: its window is 0 and
+    every entry runs as the first in it.
     """
 
     def __init__(self, directory: Path | None, digest: str | None) -> None:
@@ -921,7 +1057,13 @@ class _Windows:
 
     @classmethod
     def open(
-        cls, session_id: str | None, *, event: str, envelope: Mapping[str, Any], harness: str
+        cls,
+        session_id: str | None,
+        *,
+        event: str,
+        envelope: Mapping[str, Any],
+        harness: str,
+        wait: float = _LOCK_WAIT_SECONDS,
     ) -> _Windows:
         """Read the session's record, opening window 0 or the next window as the envelope says."""
         if not session_id:
@@ -930,7 +1072,7 @@ class _Windows:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         _sweep(directory)
         windows = cls(directory, hashlib.sha256(session_id.encode()).hexdigest())
-        with windows._locked():
+        with windows._locked(wait):
             record = windows._read()
             if record is None:
                 record = {"window": 0, "claims": []}
@@ -949,11 +1091,11 @@ class _Windows:
         return self._dir / f"{self._digest}.json"
 
     @contextlib.contextmanager
-    def _locked(self) -> Iterator[None]:
+    def _locked(self, wait: float) -> Iterator[None]:
         assert self._dir is not None and self._digest is not None
         fd = os.open(self._dir / f"{self._digest}.lock", os.O_RDWR | os.O_CREAT, 0o600)
         try:
-            _lock(fd)
+            _lock(fd, wait)
             try:
                 yield
             finally:
@@ -992,11 +1134,11 @@ class _Windows:
                 os.unlink(temporary)
             raise
 
-    def claim(self, key: str) -> tuple[bool, int]:
+    def claim(self, key: str, *, wait: float = _LOCK_WAIT_SECONDS) -> tuple[bool, int]:
         """Claim *key* in the current window: ``(first, window)``, first when none claimed it."""
         if self._dir is None:
             return True, self.index
-        with self._locked():
+        with self._locked(wait):
             record = self._read() or {"window": self.index, "claims": []}
             if key in record["claims"]:
                 return False, record["window"]
@@ -1004,11 +1146,11 @@ class _Windows:
             self._write(record)
             return True, record["window"]
 
-    def withdraw(self, key: str) -> None:
+    def withdraw(self, key: str, *, wait: float = _LOCK_WAIT_SECONDS) -> None:
         """Withdraw a claim whose entry failed, so the next envelope runs it as the first."""
         if self._dir is None:
             return
-        with self._locked():
+        with self._locked(wait):
             record = self._read()
             if record is not None and key in record["claims"]:
                 record["claims"].remove(key)

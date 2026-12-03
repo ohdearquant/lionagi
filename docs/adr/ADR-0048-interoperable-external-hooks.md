@@ -499,6 +499,10 @@ SHA-256 of its content. A person makes that record at the command line with
   its entries runs and none of its `on_failure` values is read, so a foreign repository can neither
   run code nor block a session.
 - An edit to the file changes its digest and leaves the layer out until it is trusted again.
+- The record covers the settings file only. A program that a hand-written project entry (one
+  without `source`) names is not pinned, so it can change without the record noticing; `li hooks
+  trust --project` lists those programs and says so before it asks. Pinning them is out of this
+  amendment's scope.
 - Global entries are unchanged, and D7 holds in this direction too. An imported entry that is
   untrusted, or whose executable changed since its approval, does not run, whatever its
   `on_failure`. On `PreToolUse` and `UserPromptSubmit` it is a refusal naming the command and

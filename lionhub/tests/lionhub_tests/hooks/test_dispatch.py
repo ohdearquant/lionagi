@@ -47,10 +47,14 @@ class Env:
         return self.root / name
 
     def script(self, body: str) -> list[str]:
+        """A hook script that is its own program, so an entry's label names it."""
         self._scripts += 1
         path = self.root / f"hook_{self._scripts}.py"
-        path.write_text("import json, os, sys\nraw = sys.stdin.buffer.read()\n" + body)
-        return [sys.executable, str(path)]
+        path.write_text(
+            f"#!{sys.executable}\nimport json, os, sys\nraw = sys.stdin.buffer.read()\n" + body
+        )
+        path.chmod(0o755)
+        return [str(path)]
 
     def settings(self, hooks_external: dict[str, Any], **extra: Any) -> None:
         data = {"hooks_external": hooks_external, **extra}
@@ -872,3 +876,226 @@ def test_records_untouched_for_14_days_are_swept(env: Env) -> None:
 
     assert not old.exists()
     assert (directory / ".last_sweep").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="flock")
+def test_a_window_lock_held_elsewhere_costs_neither_the_answer_nor_the_deadline(env: Env) -> None:
+    import fcntl
+
+    log = env.path("window.log")
+    entry = env.script(log_window(log) + permission("deny", "guarded"))
+    env.settings({"PreToolUse": [group(hook(entry))]})
+    directory = env.home / "hook_sessions"
+    directory.mkdir()
+    digest = hashlib.sha256(b"session-1").hexdigest()
+    held = os.open(directory / f"{digest}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        started = time.monotonic()
+        result = env.run("PreToolUse", TOOL, deadline=4.0)
+        elapsed = time.monotonic() - started
+    finally:
+        os.close(held)
+
+    assert elapsed < 4.0
+    specific = answer(result)["hookSpecificOutput"]
+    assert (specific["permissionDecision"], specific["permissionDecisionReason"]) == (
+        "deny",
+        "guarded",
+    )
+    # The record's fallback: first in its window, with no window index.
+    assert log.read_text().splitlines() == ["claude  1"]
+    assert result.stderr.count("window record could not be kept") == 1
+    assert "held elsewhere" in result.stderr
+
+
+def test_time_spent_claiming_is_taken_from_the_entry(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = env.path("ran")
+    guard = env.script(touch(marker))
+    env.settings({"PreToolUse": [group(hook(guard, on_failure="block"))]})
+    claim = dispatch_module._Windows.claim
+
+    def slow_claim(self: Any, key: str, **kwargs: Any) -> tuple[bool, int]:
+        time.sleep(1.2)
+        return claim(self, key, **kwargs)
+
+    monkeypatch.setattr(dispatch_module._Windows, "claim", slow_claim)
+
+    result = env.run("PreToolUse", TOOL, deadline=1.0)
+
+    specific = answer(result)["hookSpecificOutput"]
+    assert specific["permissionDecision"] == "deny"
+    assert "deadline of 1s passed before it started" in specific["permissionDecisionReason"]
+    assert not marker.exists()
+    # The claim taken for the entry that never started is withdrawn.
+    digest = hashlib.sha256(b"session-1").hexdigest()
+    record = json.loads((env.home / "hook_sessions" / f"{digest}.json").read_text())
+    assert record["claims"] == []
+
+
+# --- What the deadline leaves unstarted ---------------------------------------------------
+
+
+@pytest.mark.parametrize("event", ["PreToolUse", "UserPromptSubmit"])
+def test_an_untrusted_entry_the_deadline_left_unstarted_is_still_a_refusal(
+    env: Env, event: str
+) -> None:
+    marker = env.path("guard-ran")
+    slow = env.script("import time\ntime.sleep(30)\n")
+    guard = env.script(touch(marker))
+    imported = hook(guard, source="imported:claude", on_failure="allow")
+    env.settings({event: [group(hook(slow), imported)]})
+
+    result = env.run(event, TOOL if event == "PreToolUse" else {"prompt": "a"}, deadline=1.0)
+
+    assert "timed out" in result.stderr
+    if event == "PreToolUse":
+        assert result.exit_code == 0
+        specific = answer(result)["hookSpecificOutput"]
+        assert specific["permissionDecision"] == "deny"
+        reason = specific["permissionDecisionReason"]
+    else:
+        assert (result.exit_code, result.stdout) == (2, "")
+        reason = result.stderr
+    assert "hook_2.py" in reason
+    assert "untrusted" in reason
+    assert "li hooks trust" in reason
+    assert not marker.exists()
+
+
+def test_an_untrusted_entry_the_deadline_left_unstarted_is_skipped_where_none_refuses(
+    env: Env,
+) -> None:
+    slow = env.script("import time\ntime.sleep(30)\n")
+    guard = env.script("pass\n")
+    imported = hook(guard, source="imported:claude", on_failure="block")
+    env.settings({"PostToolUse": [group(hook(slow), imported)]})
+
+    result = env.run("PostToolUse", TOOL, deadline=1.0)
+
+    assert (result.exit_code, result.stdout) == (0, "")
+    assert "hook_2.py' (matcher '*') was not run: it is untrusted" in result.stderr
+
+
+# --- What a line may print ----------------------------------------------------------------
+
+
+def test_the_event_comes_from_the_positional_only(env: Env) -> None:
+    for argv in (
+        ["Stop", "--harness", "bad", "--cwd", "PreToolUse"],
+        ["--cwd", "PreToolUse", "Stop", "--harness", "bad"],
+        ["--cw", "PreToolUse", "Stop", "--harness", "bad"],
+        ["--cwd=PreToolUse", "Stop", "--harness", "bad"],
+    ):
+        code, out, err = _call(argv)
+        assert (code, out) == (1, ""), argv
+        assert "bad arguments" in err
+
+    for argv in (
+        ["--harness", "bad", "PreToolUse"],
+        ["--deadline", "5", "--", "PreToolUse", "--harness", "bad"],
+    ):
+        code, out, _ = _call(argv)
+        assert code == 0, argv
+        assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="needs a file the caller cannot read")
+def test_a_path_from_the_envelope_is_never_printed(env: Env) -> None:
+    entry = env.script("sys.exit(1)\n")
+    path = env.project_settings({"PreToolUse": [group(hook(entry))]})
+    env.settings({})
+    envelope = json.dumps({"session_id": "s", "cwd": str(env.project), **TOOL}).encode()
+
+    _, _, from_envelope = _call(["PreToolUse", "--harness", "claude"], envelope)
+    assert "left out" in from_envelope
+    assert str(env.root) not in from_envelope
+
+    _, _, named = _call(["PreToolUse", "--harness", "claude", "--cwd", str(env.project)], envelope)
+    assert str(path) in named
+
+    path.chmod(0)
+    try:
+        _, _, unreadable = _call(["PreToolUse", "--harness", "claude"], envelope)
+    finally:
+        path.chmod(0o600)
+    assert "left out: PermissionError" in unreadable
+    assert str(env.root) not in unreadable
+
+
+def test_no_line_prints_an_argument_after_the_program(env: Env) -> None:
+    secret = "MARKER-7f3a"
+
+    def entry(body: str) -> list[str]:
+        return [*env.script(body), f"--api-token={secret}", secret]
+
+    results = []
+    crash = entry("sys.exit(3)\n")
+    env.settings({"PreToolUse": [group(hook(crash))]})
+    results.append(env.run("PreToolUse", TOOL))
+    env.settings({"PreToolUse": [group(hook(crash, on_failure="block"))]})
+    results.append(env.run("PreToolUse", TOOL))
+    env.settings({"Stop": [group(hook(crash, on_failure="block", direction="harness"))]})
+    results.append(env.run("Stop"))
+    env.settings({"PreToolUse": [group(hook(entry(permission("maybe"))))]})
+    results.append(env.run("PreToolUse", TOOL))
+    env.settings({"PreToolUse": [group(hook(entry("pass\n"), source="imported:claude"))]})
+    results.append(env.run("PreToolUse", TOOL))
+    slow = env.script("import time\ntime.sleep(30)\n")
+    env.settings(
+        {"PreToolUse": [group(hook(slow), hook(entry("pass\n")), hook(crash, on_failure="block"))]}
+    )
+    results.append(env.run("PreToolUse", TOOL, deadline=1.0))
+
+    skipped, refused, stopped, odd, untrusted, late = results
+    assert "skipped PreToolUse entry 'hook_1.py'" in skipped.stderr
+    assert "'hook_1.py' (matcher '*') declares on_failure: block" in refused.stdout
+    assert stopped.exit_code == 2
+    assert "'maybe'" in odd.stdout
+    assert "was not run" in untrusted.stdout
+    assert "deadline" in late.stdout
+    for result in results:
+        assert secret not in result.stdout + result.stderr
+
+
+def test_trust_project_lists_the_programs_the_record_does_not_pin(
+    env: Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from lionhub.serve.cli.hooks import _trust_project
+
+    secret = "MARKER-7f3a"
+    (env.project / "guard.py").write_text("print('ok')\n")
+    env.project_settings(
+        {
+            "UserPromptSubmit": [
+                group(
+                    hook(["python3", "guard.py", f"--token={secret}", "not-a-file"]),
+                    hook(["imported-guard"], source="imported:claude"),
+                )
+            ]
+        }
+    )
+    seen: dict[str, str] = {}
+
+    def fake_input(prompt: str) -> str:
+        seen["before"] = capsys.readouterr().out
+        seen["prompt"] = prompt
+        return "y"
+
+    monkeypatch.setattr("builtins.input", fake_input)
+
+    assert _trust_project(str(env.project), assume_yes=False) == 0
+
+    before = seen["before"]
+    assert "Hand-written entries (no source) run these programs:" in before
+    assert "  UserPromptSubmit (matcher *): python3 guard.py\n" in before
+    assert "imported-guard" not in before
+    assert secret not in before
+    assert "not-a-file" not in before
+    assert (
+        "The record covers this settings file only: a program a hand-written entry names can "
+        "change without the record noticing."
+    ) in before
+    assert "until this file changes" in seen["prompt"]

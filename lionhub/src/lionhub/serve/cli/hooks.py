@@ -580,6 +580,45 @@ def _run_trust(
     return 0
 
 
+def _hand_written_programs(settings_path: Path, project_dir: Path) -> list[str]:
+    """Lines naming the files each hand-written ``hooks_external`` entry of the project settings
+    runs: its program, and each later argument that names a file.
+
+    The trust record pins the settings file and not these (ADR-0048 Amendment 3, P3). An
+    imported entry (one with ``source``) is left out: D7 pins its executable on its own. Other
+    arguments are not printed, since one can carry a value such as a token.
+    """
+    import yaml
+
+    from lionhub.agent.settings import parse_external_hooks
+    from lionhub.hooks.external import ExternalHookConfigError
+
+    try:
+        layer = yaml.safe_load(settings_path.read_bytes()) or {}
+        block = layer.get("hooks_external") if isinstance(layer, dict) else None
+        entries = parse_external_hooks(block, direction="harness") if block else []
+    except (OSError, ValueError, yaml.YAMLError, ExternalHookConfigError) as exc:
+        return [f"its hooks_external entries could not be read: {exc}"]
+
+    def names_a_file(arg: str) -> bool:
+        path = Path(arg) if os.path.isabs(arg) else project_dir / arg
+        try:
+            return path.is_file()
+        except OSError:
+            return False
+
+    lines = []
+    for entry in entries:
+        if entry.get("source"):
+            continue
+        program, *rest = entry["command"]
+        files = [program, *(arg for arg in rest if not arg.startswith("-") and names_a_file(arg))]
+        lines.append(f"  {entry['event']} (matcher {entry['matcher'] or '*'}): {' '.join(files)}")
+    if lines:
+        lines.insert(0, "Hand-written entries (no source) run these programs:")
+    return lines
+
+
 def _trust_project(cwd: str | None, *, assume_yes: bool) -> int:
     """``li hooks trust --project``: record the project settings file for ``li hooks run``.
 
@@ -607,11 +646,17 @@ def _trust_project(cwd: str | None, *, assume_yes: bool) -> int:
         return 1
 
     print(f"{record['path']}\n  sha256 {record['sha256']}")
+    for line in _hand_written_programs(Path(record["path"]), project_dir):
+        print(line)
+    print(
+        "The record covers this settings file only: a program a hand-written entry names can "
+        "change without the record noticing."
+    )
     if not assume_yes:
         answer = (
             input(
-                "\nLet `li hooks run` run this file's hooks_external entries until it changes? "
-                "[y/N] "
+                "\nLet `li hooks run` run this file's hooks_external entries until this file "
+                "changes? [y/N] "
             )
             .strip()
             .lower()
