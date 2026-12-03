@@ -820,6 +820,7 @@ schedule_result_heads = Table(
     Column("head_sha", Text, primary_key=True),
     Column("first_seen_at", Float, nullable=False),
     Column("alerted_at", Float),
+    Column("settled_at", Float),
 )
 
 # workers
