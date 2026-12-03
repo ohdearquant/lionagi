@@ -62,6 +62,7 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv(STORE_CAP_ENV, raising=False)
     monkeypatch.setattr(leg_files, "_pinned", Counter())
     monkeypatch.setattr(leg_files, "_in_flight", {})
+    monkeypatch.setattr(leg_files, "_stored", {})
     return home / ".lionagi" / "leg_blobs"
 
 
@@ -398,6 +399,61 @@ def test_an_upload_whose_digest_is_stored_meanwhile_keeps_the_stored_blob(store:
     assert leg_files._in_flight == {}
     assert sorted(p.name for p in store.iterdir()) == [digest]
     assert (store / digest).read_bytes() == data
+    assert leg_files._stored[store] == len(data)
+
+
+def test_a_room_check_lists_the_store_only_the_first_time(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _store(b"first")
+    listed: list[Path] = []
+    iterdir = Path.iterdir
+
+    def _spy(self: Path):
+        listed.append(self)
+        return iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", _spy)
+    assert _store(b"second") is True
+    assert listed == []
+    assert leg_files._stored[store] == len(b"first") + len(b"second")
+
+
+def test_the_store_total_follows_kept_writes_and_the_sweep(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file an earlier process left is counted from the first listing; a blob kept twice
+    counts once; what the sweep removes is room again."""
+    store.mkdir(parents=True)
+    abandoned = store / f".{'a' * 64}.{'b' * 16}.part"
+    abandoned.write_bytes(b"x" * 4)
+    monkeypatch.setenv(STORE_CAP_ENV, "20")
+    blob = b"a" * 10
+    assert _store(blob) is True
+    assert _store(blob) is False
+    assert leg_files._stored[store] == 14
+    with pytest.raises(leg_files.StoreFullError):
+        _store(b"b" * 7)
+
+    stale = time.time() - leg_files.BLOB_RETENTION_SECONDS - 60
+    for path in (abandoned, store / _digest(blob)):
+        os.utime(path, (stale, stale))
+    assert sorted(leg_files.sweep_blobs()) == sorted([abandoned.name, _digest(blob)])
+
+    assert leg_files._stored[store] == 0
+    assert _store(b"b" * 7) is True
+    assert leg_files._stored[store] == 7
+
+
+def test_the_sweep_leaves_a_temporary_file_still_being_written(store: Path) -> None:
+    store.mkdir(parents=True)
+    part = store / f".out.{'c' * 16}.part"
+    part.write_bytes(b"filling")
+    stale = time.time() - leg_files.BLOB_RETENTION_SECONDS - 60
+    os.utime(part, (stale, stale))
+    leg_files._in_flight[part.name] = 100
+    assert leg_files.sweep_blobs() == []
+    assert part.exists()
 
 
 def test_a_kept_file_is_closed_before_it_takes_its_digest_name(
@@ -428,6 +484,7 @@ def test_a_kept_file_is_closed_before_it_takes_its_digest_name(
 
     assert kept == [{"path": "out.md", "sha256": _digest(b"an output"), "size": 9}]
     assert open_at_rename == [False, False]
+    assert leg_files._stored[store] == 18
 
 
 # ── Placement in a worktree ─────────────────────────────────────────────────

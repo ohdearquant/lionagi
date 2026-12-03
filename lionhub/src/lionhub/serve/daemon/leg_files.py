@@ -90,8 +90,13 @@ _pinned: Counter[str] = Counter()
 #: store total counts each at that size, so writes running at once cannot each pass the check
 #: and together take the store past it.
 _in_flight: dict[str, int] = {}
-#: Held while the store total is checked and a write entered in ``_in_flight``: uploads run on
-#: the event loop and output collection in a worker thread.
+#: Bytes each store holds in blobs and in temporary files no write is filling. A store is
+#: listed once, the first time its room is checked; from then on a kept write adds to its
+#: total and the sweep takes off what it removes, so a room check never lists the store. Only
+#: this process writes the store.
+_stored: dict[Path, int] = {}
+#: Held while the store total is checked or changed and a write entered in ``_in_flight``:
+#: uploads run on the event loop and output collection in a worker thread.
 _store_lock = threading.Lock()
 
 
@@ -236,21 +241,32 @@ def pin_blobs(digests: Iterable[str]) -> BlobPins:
     return BlobPins(digests)
 
 
+def _stored_bytes(root: Path) -> int:
+    """Bytes *root* holds outside the writes in progress; call with ``_store_lock`` held.
+
+    Each blob, and each temporary file no write is filling, counts at its size. The store is
+    listed only when this process has no total for it yet.
+    """
+    total = _stored.get(root)
+    if total is None:
+        total = 0
+        for entry in root.iterdir():
+            name = entry.name
+            if name in _in_flight:
+                continue
+            if _DIGEST.fullmatch(name) or _PART.fullmatch(name):
+                with contextlib.suppress(FileNotFoundError):
+                    total += entry.lstat().st_size
+        _stored[root] = total
+    return total
+
+
 def _store_usage(root: Path) -> int:
     """Bytes the store holds or has promised; call with ``_store_lock`` held.
 
-    Each blob, and each temporary file no write is filling, counts at its size; each write in
-    progress counts at the most it may reach, however little of it has arrived.
+    Each write in progress counts at the most it may reach, however little of it has arrived.
     """
-    total = sum(_in_flight.values())
-    for entry in root.iterdir():
-        name = entry.name
-        if name in _in_flight:
-            continue
-        if _DIGEST.fullmatch(name) or _PART.fullmatch(name):
-            with contextlib.suppress(FileNotFoundError):
-                total += entry.lstat().st_size
-    return total
+    return sum(_in_flight.values()) + _stored_bytes(root)
 
 
 @contextlib.contextmanager
@@ -314,10 +330,13 @@ def _part_file(tag: str, length: int, *, what: str) -> Iterator[_PartWriter]:
                 writer = _PartWriter(handle)
                 yield writer
             digest = writer.hexdigest()
-            if blob_size(digest) is None:
-                os.replace(part, blob_path(digest))
-                writer.new = True
-            else:
+            # Checked and renamed under the lock, so two writes of one digest are counted once.
+            with _store_lock:
+                if blob_size(digest) is None:
+                    os.replace(part, blob_path(digest))
+                    _stored[root] = _stored_bytes(root) + writer.written
+                    writer.new = True
+            if not writer.new:
                 os.unlink(part)
                 refresh_blob(digest)
         except BaseException:
@@ -344,15 +363,22 @@ def sweep_blobs(*, now: float | None = None) -> list[str]:
                 continue
             limit = BLOB_RETENTION_SECONDS
         elif _PART.fullmatch(name):
+            if name in _in_flight:
+                continue
             limit = _PART_RETENTION_SECONDS
         else:
             continue
         try:
-            if now - entry.lstat().st_mtime > limit:
-                entry.unlink()
-                removed.append(name)
+            st = entry.lstat()
+            if now - st.st_mtime <= limit:
+                continue
+            entry.unlink()
         except FileNotFoundError:
             continue
+        removed.append(name)
+        with _store_lock:
+            if root in _stored:
+                _stored[root] = max(0, _stored[root] - st.st_size)
     return removed
 
 
