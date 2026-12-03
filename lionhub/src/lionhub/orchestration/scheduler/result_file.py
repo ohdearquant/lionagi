@@ -22,10 +22,14 @@ from typing import Any
 
 from lionhub.orchestration.schedule.validation import _validate_github_repo
 
-__all__ = ("RESULT_CAP_BYTES", "ResultTarget", "write_result_file")
+__all__ = ("RESULT_CAP_BYTES", "ResultTarget", "read_result_status", "write_result_file")
 
 # The most of an action's standard output a result file keeps: its last this many bytes.
 RESULT_CAP_BYTES = 1024 * 1024
+
+# How much of a result file is read to find its header: the header is a few short lines, and the
+# body after it is the action's own output, which is never parsed.
+_HEADER_READ_BYTES = 4096
 
 # A pull request head as GitHub reports it: a SHA-1 or SHA-256 commit id, lowercase hex.
 _HEAD_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -94,6 +98,30 @@ def _render_result(
     if not body:
         return header
     return header + "\n" + body.decode("utf-8", errors="replace")
+
+
+def read_result_status(path: Path) -> str | None:
+    """The ``status`` named by the header of the result file at *path*, or None if there is none.
+
+    Only the first ``---`` block is read, from the file's first few kilobytes; the body after it
+    is the action's output and is never parsed. A file without that block, or without a status
+    line inside it, reads as ``""``. Raises OSError for any failure to read other than the file
+    being absent.
+    """
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(_HEADER_READ_BYTES)
+    except FileNotFoundError:
+        return None
+    lines = head.decode("utf-8", errors="replace").split("\n")
+    if lines[0] != "---":
+        return ""
+    for line in lines[1:]:
+        if line == "---":
+            break
+        if line.startswith("status: "):
+            return line[len("status: ") :]
+    return ""
 
 
 def write_result_file(

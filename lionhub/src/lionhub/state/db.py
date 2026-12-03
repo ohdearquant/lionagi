@@ -7099,6 +7099,124 @@ class StateDB:
                         found.add((pr, sha))
         return found
 
+    async def record_github_result_heads(
+        self,
+        schedule_id: str,
+        repo: str,
+        heads: Iterable[tuple[Any, Any]],
+        *,
+        seen_at: float,
+    ) -> None:
+        """Record when *schedule_id* first saw each ``(pr_number, head_sha)`` of *repo*.
+
+        A pair already recorded keeps its first ``first_seen_at``. A pair whose number is not a
+        positive int or whose sha is not a lowercase hex commit id is skipped.
+        """
+        rows = [
+            {
+                "schedule_id": schedule_id,
+                "repo": repo,
+                "pr_number": pr,
+                "head_sha": sha,
+                "first_seen_at": seen_at,
+            }
+            for pr, sha in dict.fromkeys(heads)
+            if isinstance(pr, int)
+            and not isinstance(pr, bool)
+            and pr > 0
+            and isinstance(sha, str)
+            and _GITHUB_HEAD_SHA_RE.fullmatch(sha)
+        ]
+        if not rows:
+            return
+        async with self._tx() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO schedule_result_heads "
+                    "(schedule_id, repo, pr_number, head_sha, first_seen_at, alerted_at) "
+                    "VALUES (:schedule_id, :repo, :pr_number, :head_sha, :first_seen_at, NULL) "
+                    "ON CONFLICT (schedule_id, repo, pr_number, head_sha) DO NOTHING"
+                ),
+                rows,
+            )
+
+    async def due_github_result_heads(
+        self, schedule_id: str, *, seen_before: float
+    ) -> list[dict[str, Any]]:
+        """The heads *schedule_id* first saw at or before *seen_before* and has not alerted on."""
+        return await self._read_rows(
+            "SELECT * FROM schedule_result_heads WHERE schedule_id = :sid "
+            "AND alerted_at IS NULL AND first_seen_at <= :before "
+            "ORDER BY first_seen_at, repo, pr_number, head_sha",
+            {"sid": schedule_id, "before": seen_before},
+        )
+
+    async def claim_github_result_alert(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        head_sha: str,
+        *,
+        alerted_at: float,
+    ) -> bool:
+        """Stamp one head's ``alerted_at``; True only for the caller whose write set it.
+
+        The write is guarded on ``alerted_at`` still being null, so of two callers, or a
+        caller retrying after a crash, exactly one is told to send the alert.
+        """
+        async with self._tx() as conn:
+            result = await conn.execute(
+                text(
+                    "UPDATE schedule_result_heads SET alerted_at = :alerted_at "
+                    "WHERE schedule_id = :sid AND repo = :repo AND pr_number = :pr "
+                    "AND head_sha = :sha AND alerted_at IS NULL"
+                ),
+                {
+                    "alerted_at": alerted_at,
+                    "sid": schedule_id,
+                    "repo": repo,
+                    "pr": pr_number,
+                    "sha": head_sha,
+                },
+            )
+        return result.rowcount == 1
+
+    async def delete_github_result_heads(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        *,
+        head_sha: str | None = None,
+    ) -> int:
+        """Delete one pull request's head rows, or only *head_sha*'s row when it is given."""
+        sql = (
+            "DELETE FROM schedule_result_heads WHERE schedule_id = :sid "
+            "AND repo = :repo AND pr_number = :pr"
+        )
+        params: dict[str, Any] = {"sid": schedule_id, "repo": repo, "pr": pr_number}
+        if head_sha is not None:
+            sql += " AND head_sha = :sha"
+            params["sha"] = head_sha
+        async with self._tx() as conn:
+            result = await conn.execute(text(sql), params)
+        return result.rowcount
+
+    async def prune_github_result_heads(self, *, alerted_before: float, seen_before: float) -> int:
+        """Delete head rows alerted before *alerted_before*, or never alerted and first seen
+        before *seen_before*; returns how many went."""
+        async with self._tx() as conn:
+            result = await conn.execute(
+                text(
+                    "DELETE FROM schedule_result_heads WHERE "
+                    "(alerted_at IS NOT NULL AND alerted_at < :alerted_before) "
+                    "OR (alerted_at IS NULL AND first_seen_at < :seen_before)"
+                ),
+                {"alerted_before": alerted_before, "seen_before": seen_before},
+            )
+        return result.rowcount
+
     async def list_undispatched_schedule_runs(self) -> list[dict[str, Any]]:
         """Occurrence rows that committed but whose external process launch was never confirmed."""
         return await self._read_rows(

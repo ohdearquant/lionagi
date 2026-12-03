@@ -38,7 +38,7 @@ from lionhub.orchestration.schedule.timing import (
     resolve_schedule_cadence_seconds,
     resolve_schedule_timezone,
 )
-from lionhub.orchestration.schedule.validation import validate_rate_limit
+from lionhub.orchestration.schedule.validation import result_within_seconds, validate_rate_limit
 from lionhub.orchestration.scheduler import result_file as _result_file
 from lionhub.orchestration.scheduler import result_notice as _result_notice
 from lionhub.orchestration.scheduler import subprocess as _subprocess
@@ -154,6 +154,21 @@ def _result_target(
             exc,
         )
         return None
+
+
+async def _missing_result_case(result: _result_file.ResultTarget) -> str | None:
+    """Which missing-result case *result*'s head is in: ``none`` with no file, ``failed`` with a
+    file whose status is not ``completed``, or None when it has a completed result.
+
+    A file that exists and cannot be read raises, so the head is left for a later turn rather
+    than alerted about on a guess.
+    """
+    status = await asyncio.to_thread(_result_file.read_result_status, result.path)
+    if status is None:
+        return "none"
+    if status == "completed":
+        return None
+    return "failed"
 
 
 def _register_schedule_notify(
@@ -1715,6 +1730,7 @@ class SchedulerEngine:
         deferred = False
         try:
             deferred = await self._github_due_pass(schedule, now, batch)
+            await self._check_result_deadlines(schedule, now)
         finally:
             if batch is not None and batch.slot_claim is not None:
                 # The slot the tick reserved for the batch, which no event of it went on to take.
@@ -1725,6 +1741,144 @@ class SchedulerEngine:
             if not deferred:
                 self._deferred_log_counts.pop(schedule["id"], None)
             self._end_rate_limit_pass(schedule["id"])
+
+    async def _record_result_heads(self, schedule: dict, polled: list[Any], now: float) -> None:
+        """Note when a schedule with ``result_within`` first saw each head its poll listed.
+
+        Every head the filter admits is noted, run on or passed over as already run, since its
+        deadline counts from the first poll that saw it. A head the filter excludes is owed no
+        result and is not noted. A failure to record is logged and never stops the pass.
+        """
+        if (schedule.get("github_filter") or {}).get("result_within") is None:
+            return
+        try:
+            await self._svc.record_github_result_heads(
+                schedule["id"],
+                schedule.get("github_repo"),
+                [
+                    (item.event.get("pr_number"), item.event.get("head_sha"))
+                    for item in polled
+                    if item.dispatchable
+                ],
+                seen_at=now,
+            )
+        except Exception:
+            _log.exception(
+                "Could not record the pull request heads schedule %s saw", schedule.get("name")
+            )
+
+    async def _check_result_deadlines(self, schedule: dict, now: float) -> None:
+        """Alert the notify target about each head left without a completed result too long.
+
+        A head is due once ``result_within`` has passed since a poll first saw it. A due head
+        whose result file names ``completed`` is owed nothing. For any other, the pull request
+        is read from GitHub first: a pull request no longer open takes its rows with it, a head
+        it has moved past takes its own, and only an open pull request still on that head is
+        alerted about, once. A head whose pull request could not be read waits for the next
+        turn. Nothing here raises but cancellation.
+        """
+        github_filter = schedule.get("github_filter") or {}
+        raw_within = github_filter.get("result_within")
+        if raw_within is None:
+            return
+        result_dir = github_filter.get("result_dir")
+        target = github_filter.get("notify")
+        try:
+            within = result_within_seconds(raw_within)
+        except ValueError as exc:
+            _log.warning("Schedule %s: no result deadline checked: %s", schedule.get("name"), exc)
+            return
+        if not result_dir or not target:
+            return
+        try:
+            due = await self._svc.due_github_result_heads(schedule["id"], seen_before=now - within)
+        except Exception:
+            _log.exception("Could not read the due heads of schedule %s", schedule.get("name"))
+            return
+        for row in due:
+            try:
+                await self._check_result_deadline(
+                    schedule, row, result_dir=result_dir, target=target, within=within, now=now
+                )
+            except Exception:
+                _log.exception(
+                    "Schedule %s: could not check the result deadline of %s#%s at %s",
+                    schedule.get("name"),
+                    row.get("repo"),
+                    row.get("pr_number"),
+                    row.get("head_sha"),
+                )
+
+    async def _check_result_deadline(
+        self,
+        schedule: dict,
+        row: dict[str, Any],
+        *,
+        result_dir: str,
+        target: str,
+        within: float,
+        now: float,
+    ) -> None:
+        """Settle one due head: nothing owed, its row deleted, or one alert sent."""
+        from .github import github_pull_head
+
+        sid = schedule["id"]
+        repo, pr_number, head_sha = row["repo"], row["pr_number"], row["head_sha"]
+        result = _result_file.ResultTarget.build(result_dir, repo, pr_number, head_sha)
+        if await _missing_result_case(result) is None:
+            return
+        pull = await github_pull_head(repo, pr_number)
+        if pull is None:
+            return
+        state, current_head = pull
+        if state != "open":
+            await self._svc.delete_github_result_heads(sid, repo, pr_number)
+            return
+        if current_head != head_sha:
+            await self._svc.delete_github_result_heads(sid, repo, pr_number, head_sha=head_sha)
+            return
+        # Read again: the run on this head may have finished while GitHub was asked.
+        case = await _missing_result_case(result)
+        if case is None:
+            return
+        if not await self._svc.claim_github_result_alert(
+            sid, repo, pr_number, head_sha, alerted_at=now
+        ):
+            return
+        try:
+            project_dir = await _resolve_action_cwd(schedule)
+        except Exception:
+            project_dir = None
+        outcome = await _result_notice.send_missing_result_alert(
+            target,
+            result,
+            case=case,
+            first_seen_at=row["first_seen_at"],
+            result_within=within,
+            alerted_at=now,
+            notify_command=schedule.get("notify_command"),
+            project_dir=project_dir,
+        )
+        if outcome.delivered:
+            _log.info(
+                "Schedule %s: %s#%s head %s has no completed result after %ss (%s); alerted %s",
+                schedule.get("name"),
+                repo,
+                pr_number,
+                head_sha,
+                int(within),
+                case,
+                target,
+            )
+        else:
+            _log.warning(
+                "Schedule %s: the missing-result alert for %s#%s head %s was not delivered: %s",
+                schedule.get("name"),
+                repo,
+                pr_number,
+                head_sha,
+                outcome.reason,
+            )
 
     async def _github_due_pass(
         self, schedule: dict, now: float, batch: _GithubBatch | None = None
@@ -1890,6 +2044,7 @@ class SchedulerEngine:
                         if item.dispatchable
                     ],
                 )
+            await self._record_result_heads(schedule, polled, now)
 
             cursor = schedule.get("github_cursor")
             drop_reason: str | None = None

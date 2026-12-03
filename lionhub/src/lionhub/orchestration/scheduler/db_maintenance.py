@@ -1085,6 +1085,7 @@ async def prune_old_data(
     Candidate ids are read one chunk at a time as well, so the pass holds
     ``PRUNE_CHUNK_ROWS`` session ids at a time plus progression and direct
     message ids from sessions deferred earlier in the pass."""
+    from lionhub.orchestration.schedule.validation import RESULT_WITHIN_MAX_SECONDS
     from lionhub.orchestration.scheduler.settings import (
         DISPATCH_RETENTION_DEAD_LETTER_DAYS,
         DISPATCH_RETENTION_SUCCESS_DAYS,
@@ -1196,6 +1197,14 @@ async def prune_old_data(
             if PRUNE_CHUNK_PAUSE_SECONDS > 0:
                 await asyncio.sleep(PRUNE_CHUNK_PAUSE_SECONDS)
 
+        # ── schedule_result_heads retention: an alerted head goes once its alert is older ──
+        # than the cutoff. A head never alerted goes only once it is older than the cutoff by
+        # the longest result_within as well, so retention never takes a row before its own
+        # deadline has passed. A head listed again after its row went starts a new clock.
+        result_heads_pruned = await db.prune_github_result_heads(
+            alerted_before=cutoff, seen_before=cutoff - RESULT_WITHIN_MAX_SECONDS
+        )
+
         # ── dispatch_outbox retention (ADR-0059 delta 3): two separate ─────
         # windows for success vs dead-lettered, same chunked archive-then-
         # delete shape; pending/delivering are never in either window.
@@ -1244,6 +1253,7 @@ async def prune_old_data(
                 "sessions_pruned": sessions_pruned,
                 "sessions_retained_for_delivery": sessions_retained_for_delivery,
                 "runs_pruned": runs_pruned,
+                "result_heads_pruned": result_heads_pruned,
                 "dispatch_success_keep_days": dispatch_success_keep_days,
                 "dispatch_dead_letter_keep_days": dispatch_dead_letter_keep_days,
                 "dispatch_purged": dispatch_purged,

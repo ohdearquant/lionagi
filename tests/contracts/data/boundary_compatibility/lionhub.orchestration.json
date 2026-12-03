@@ -142,7 +142,7 @@
       "__all__ = ()"
     ],
     "lionhub/src/lionhub/orchestration/schedule/validation.py": [
-      "__all__ = (\n    \"_GITHUB_OWNER_MAX\",\n    \"_GITHUB_OWNER_RE\",\n    \"_GITHUB_REPO_MAX\",\n    \"_GITHUB_REPO_NAME_RE\",\n    \"_GITHUB_REPO_TRAVERSAL\",\n    \"_GITHUB_FILTER_ALLOWED_EVENTS\",\n    \"_GITHUB_FILTER_ALLOWED_KEYS\",\n    \"_MERGED_MODE_MAX_PAGES\",\n    \"_validate_github_repo\",\n    \"_svc_validate_budget_tokens\",\n    \"_svc_validate_budget_usd\",\n    \"_svc_validate_command_args\",\n    \"_svc_validate_github_filter\",\n    \"_svc_validate_github_repo\",\n    \"_validate_flow_yaml_spec\",\n    \"merged_page_limit\",\n    \"validate_rate_limit\",\n)"
+      "__all__ = (\n    \"_GITHUB_OWNER_MAX\",\n    \"_GITHUB_OWNER_RE\",\n    \"_GITHUB_REPO_MAX\",\n    \"_GITHUB_REPO_NAME_RE\",\n    \"_GITHUB_REPO_TRAVERSAL\",\n    \"_GITHUB_FILTER_ALLOWED_EVENTS\",\n    \"_GITHUB_FILTER_ALLOWED_KEYS\",\n    \"_MERGED_MODE_MAX_PAGES\",\n    \"_validate_github_repo\",\n    \"_svc_validate_budget_tokens\",\n    \"_svc_validate_budget_usd\",\n    \"_svc_validate_command_args\",\n    \"_svc_validate_github_filter\",\n    \"_svc_validate_github_repo\",\n    \"_validate_flow_yaml_spec\",\n    \"RESULT_WITHIN_MAX_SECONDS\",\n    \"merged_page_limit\",\n    \"result_within_seconds\",\n    \"validate_rate_limit\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/admit.py": [
       "__all__ = (\n    \"DEFAULT_KEY_CONCURRENCY\",\n    \"DEFAULT_WAITER_CAP_MULTIPLIER\",\n    \"AdmissionDecision\",\n    \"WorkerCaps\",\n    \"admit\",\n    \"allows_deferred_over_cap\",\n    \"declared_max_duration_seconds\",\n    \"holder_is_running\",\n    \"normalize_action_args\",\n    \"notify_request\",\n    \"validate_rate_limit\",\n    \"waiter_ahead_count\",\n)"
@@ -154,10 +154,10 @@
       "__all__ = (\"compute_files_overlap\",)"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/result_file.py": [
-      "__all__ = (\"RESULT_CAP_BYTES\", \"ResultTarget\", \"write_result_file\")"
+      "__all__ = (\"RESULT_CAP_BYTES\", \"ResultTarget\", \"read_result_status\", \"write_result_file\")"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/result_notice.py": [
-      "__all__ = (\"NoticeOutcome\", \"NoticeRoute\", \"resolve_delivery_command\", \"send_result_notice\")"
+      "__all__ = (\n    \"MISSING_RESULT_STATUS\",\n    \"NoticeOutcome\",\n    \"NoticeRoute\",\n    \"resolve_delivery_command\",\n    \"send_missing_result_alert\",\n    \"send_result_notice\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/signals.py": [
       "__all__ = (\n    \"ScheduleRunSucceeded\",\n    \"ScheduleRunFailed\",\n    \"ScheduleRunCancelled\",\n    \"SchedulerHandlerCancelled\",\n    \"SchedulerSignalBus\",\n    \"Handler\",\n    \"Predicate\",\n    \"build_schedule_run_signal\",\n    \"register_default_handlers\",\n    \"record_handler_failure\",\n)"
@@ -494,6 +494,7 @@
     ],
     "lionhub/src/lionhub/orchestration/schedule/validation.py": [
       "merged_page_limit",
+      "result_within_seconds",
       "validate_rate_limit"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/admit.py": [
@@ -536,7 +537,8 @@
     "lionhub/src/lionhub/orchestration/scheduler/github.py": [
       "GithubPollItem",
       "GithubPollResult",
-      "github_poll"
+      "github_poll",
+      "github_pull_head"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/lifecycle.py": [
       "get_phantom_count",
@@ -561,12 +563,14 @@
     ],
     "lionhub/src/lionhub/orchestration/scheduler/result_file.py": [
       "ResultTarget",
+      "read_result_status",
       "write_result_file"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/result_notice.py": [
       "NoticeOutcome",
       "NoticeRoute",
       "resolve_delivery_command",
+      "send_missing_result_alert",
       "send_result_notice"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/retention_archive.py": [

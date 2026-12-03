@@ -1,6 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""The notice a GitHub schedule with ``notify`` sends once a head's result file is written.
+"""The notices a GitHub schedule with ``notify`` sends: one once a head's result file is written,
+and, with ``result_within``, one alert when a head goes that long without a completed result.
 
 The notice goes through the delivery command the rest of lionagi's terminal notices use: the
 schedule's own ``notify_command`` when it has one, else the ``notify.on_terminal`` setting. The
@@ -27,7 +28,17 @@ from lionhub.state.lifecycle.notify_settings import (
     resolve_notify_config,
 )
 
-__all__ = ("NoticeOutcome", "NoticeRoute", "resolve_delivery_command", "send_result_notice")
+__all__ = (
+    "MISSING_RESULT_STATUS",
+    "NoticeOutcome",
+    "NoticeRoute",
+    "resolve_delivery_command",
+    "send_missing_result_alert",
+    "send_result_notice",
+)
+
+# The status a missing-result alert carries in place of a run's, in ``{status}`` and the payload.
+MISSING_RESULT_STATUS = "result_missing"
 
 # One pass over each argument, so a value that itself holds placeholder text is never expanded.
 _PLACEHOLDER = re.compile(r"\{(target|run_id|status)\}")
@@ -97,10 +108,6 @@ async def send_result_notice(
     ``result_path`` and ``target``. The command's own standard error is not kept: it is free
     text that can hold anything the command read. Never raises except on cancellation.
     """
-    argv, reason = resolve_delivery_command(notify_command, project_dir=project_dir)
-    if argv is None:
-        return NoticeOutcome(delivered=False, reason=reason)
-
     payload = {
         "repo": result.repo,
         "pr": result.pr_number,
@@ -110,6 +117,75 @@ async def send_result_notice(
         "result_path": str(result.path),
         "target": target,
     }
+    return await _deliver(
+        payload,
+        target=target,
+        run_id=run_id,
+        status=status,
+        occurred_at=ended_at,
+        notify_command=notify_command,
+        project_dir=project_dir,
+    )
+
+
+async def send_missing_result_alert(
+    target: str,
+    result: ResultTarget,
+    *,
+    case: str,
+    first_seen_at: float,
+    result_within: float,
+    alerted_at: float,
+    notify_command: Any = None,
+    project_dir: str | None = None,
+) -> NoticeOutcome:
+    """Tell *target* that *result*'s head has gone *result_within* seconds without a completed
+    result.
+
+    *case* is ``none`` when the head has no result file and ``failed`` when its file names a
+    status other than ``completed``. The delivery command is the one a result notice uses, with
+    ``{status}`` replaced by :data:`MISSING_RESULT_STATUS` and ``{run_id}`` by an empty string,
+    since no run is named. The JSON on standard input carries ``repo``, ``pr``, ``head``,
+    ``status``, ``case``, ``first_seen_at``, ``result_within_seconds``, ``result_path`` and
+    ``target``. Never raises except on cancellation.
+    """
+    payload = {
+        "repo": result.repo,
+        "pr": result.pr_number,
+        "head": result.head_sha,
+        "status": MISSING_RESULT_STATUS,
+        "case": case,
+        "first_seen_at": first_seen_at,
+        "result_within_seconds": result_within,
+        "result_path": str(result.path),
+        "target": target,
+    }
+    return await _deliver(
+        payload,
+        target=target,
+        run_id="",
+        status=MISSING_RESULT_STATUS,
+        occurred_at=alerted_at,
+        notify_command=notify_command,
+        project_dir=project_dir,
+    )
+
+
+async def _deliver(
+    payload: dict[str, Any],
+    *,
+    target: str,
+    run_id: str,
+    status: str,
+    occurred_at: float,
+    notify_command: Any,
+    project_dir: str | None,
+) -> NoticeOutcome:
+    """Run the delivery command once with *payload* on standard input; every failure a reason."""
+    argv, reason = resolve_delivery_command(notify_command, project_dir=project_dir)
+    if argv is None:
+        return NoticeOutcome(delivered=False, reason=reason)
+
     fields = {"target": target, "run_id": run_id, "status": status}
     outcome: dict[str, Any] = {}
 
@@ -144,12 +220,20 @@ async def send_result_notice(
         )
     envelope = RunTerminalEnvelope(
         event_id=uuid.uuid4().hex,
-        entity=EntityRef(kind="schedule_run", id=run_id),
+        # An alert names no run, so its envelope names the pull request head it is about.
+        entity=(
+            EntityRef(kind="schedule_run", id=run_id)
+            if run_id
+            else EntityRef(
+                kind="pull_request_head",
+                id=f"{payload['repo']}#{payload['pr']}@{payload['head']}",
+            )
+        ),
         previous_status="running",
         terminal_status=status,
         reason_code="result_notice",
-        occurred_at=ended_at or time.time(),
-        correlation=Correlation(schedule_run_id=run_id),
+        occurred_at=occurred_at or time.time(),
+        correlation=Correlation(schedule_run_id=run_id or None),
     )
     try:
         await handler(envelope)
