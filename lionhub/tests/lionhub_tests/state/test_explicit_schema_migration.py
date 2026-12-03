@@ -793,6 +793,7 @@ async def test_version_eleven_adds_the_run_notice_and_the_result_heads(store_url
                 "head_sha": False,
                 "first_seen_at": False,
                 "alerted_at": True,
+                "settled_at": True,
             }
             assert await conn.scalar(text("SELECT count(*) FROM schedule_result_heads")) == 0
         notice = {"target": "team", "delivered": False, "reason": "no_delivery_command"}
@@ -802,5 +803,47 @@ async def test_version_eleven_adds_the_run_notice_and_the_result_heads(store_url
             assert (await store.get_schedule_run("historical"))["notice"] == notice
             await store.update_schedule_run("historical", notice=None)
             assert (await store.get_schedule_run("historical"))["notice"] is None
+    finally:
+        await engine.dispose()
+
+
+async def test_a_result_heads_table_gains_its_settled_time_on_the_next_open(store_url):
+    """A version 11 store whose result heads table predates settled_at gains the column on its
+    next writable open, without an explicit migration, and a settled head then leaves the due
+    heads."""
+    await _seed(store_url, "11")
+    engine = create_async_engine(store_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql("ALTER TABLE schedule_result_heads DROP COLUMN settled_at")
+        head = "a" * 40
+        async with StateDB(url=store_url) as store:
+            await store.create_schedule(
+                {
+                    "id": "poll",
+                    "name": "poll",
+                    "trigger_type": "github_poll",
+                    "github_repo": "owner/repo",
+                    "poll_interval_sec": 60,
+                    "action_kind": "agent",
+                    "action_model": "gpt-4.1-mini",
+                    "action_prompt": "handle it",
+                }
+            )
+            await store.record_github_result_heads("poll", "owner/repo", [(7, head)], seen_at=1.0)
+            assert len(await store.due_github_result_heads("poll", seen_before=2.0)) == 1
+            assert await store.settle_github_result_head(
+                "poll", "owner/repo", 7, head, settled_at=3.0
+            )
+            assert await store.due_github_result_heads("poll", seen_before=4.0) == []
+        async with engine.connect() as conn:
+            assert await conn.scalar(text(_VERSION)) == "11"
+            columns = await conn.run_sync(
+                lambda c: {
+                    column["name"]: column["nullable"]
+                    for column in inspect(c).get_columns("schedule_result_heads")
+                }
+            )
+            assert columns["settled_at"] is True
     finally:
         await engine.dispose()
