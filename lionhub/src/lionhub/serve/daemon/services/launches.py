@@ -11,7 +11,7 @@ import os
 import time
 from collections.abc import Awaitable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
@@ -390,7 +390,8 @@ async def _run_to_end(work: Awaitable[None]) -> None:
     A shield keeps the work running but hands the caller its cancel at once, so a caller that goes
     on to its next step runs that step beside the work still in flight: a worktree removed while
     its outputs are still being read. Here the caller waits the work out and sees the cancel only
-    after it. *work* logs its own failures, so a cancel never hides one.
+    after it. *work* logs its own failures, so a cancel never hides one, and bounds its own time,
+    since nothing here can stop it.
     """
     inner = asyncio.ensure_future(work)
     cancel: asyncio.CancelledError | None = None
@@ -697,9 +698,30 @@ async def put_leg_blob(digest: str, request: Request) -> dict[str, Any]:
 
 
 class _BlobResponse(StreamingResponse):
-    """A blob's bytes, so the route's published contract names their media type."""
+    """A blob's bytes, so the route's published contract names their media type.
+
+    The open file is closed once the response is sent or abandoned, also when the client
+    goes before the first chunk is read. ``status_code`` stays in the signature because the
+    route's published contract reads its default from there.
+    """
 
     media_type = "application/octet-stream"
+
+    def __init__(self, handle: IO[bytes], size: int, status_code: int = 200) -> None:
+        self._handle = handle
+        super().__init__(
+            self._chunks(), status_code=status_code, headers={"Content-Length": str(size)}
+        )
+
+    def _chunks(self) -> Iterator[bytes]:
+        while chunk := self._handle.read(1024 * 1024):
+            yield chunk
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._handle.close()
 
 
 @studio_route("/leg-blobs/{digest}", method="GET", area="launches", response_class=_BlobResponse)
@@ -718,14 +740,12 @@ async def get_leg_blob(digest: str) -> _BlobResponse:
     if opened is None:
         raise HTTPException(status_code=404, detail=f"This host holds no blob {digest}")
     handle, size = opened
-    leg_files.refresh_blob(digest)
-
-    def chunks() -> Iterator[bytes]:
-        with handle:
-            while chunk := handle.read(1024 * 1024):
-                yield chunk
-
-    return _BlobResponse(chunks(), headers={"Content-Length": str(size)})
+    try:
+        leg_files.refresh_blob(digest)
+    except BaseException:
+        handle.close()
+        raise
+    return _BlobResponse(handle, size)
 
 
 @studio_route("/leg-blobs/{digest}/stat", method="GET", area="launches")

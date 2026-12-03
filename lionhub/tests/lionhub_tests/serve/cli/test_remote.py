@@ -12,6 +12,7 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -32,6 +33,11 @@ def remotes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.delenv("LIONAGI_STUDIO_AUTH_TOKEN", raising=False)
     monkeypatch.setenv("LIONAGI_REMOTE_LEGBOX_TOKEN", TOKEN)
+    # A run is recorded on this machine: keep its run directory and row in the test's own tree.
+    monkeypatch.setattr("lionhub.orchestration.runs.RUNS_ROOT", tmp_path / "runs")
+    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", tmp_path / "state.db")
+    monkeypatch.setattr("lionhub.state.db.settings", SimpleNamespace(LIONAGI_STATE_DB_URL=None))
+    monkeypatch.delenv("LIONAGI_RUN_ID", raising=False)
 
     def write(entries: dict) -> None:
         (home / ".lionagi" / "remotes.yaml").write_text(json.dumps(entries))
@@ -570,7 +576,10 @@ def test_an_interrupted_wait_cancels_the_remote_leg(fake_host, capsys, monkeypat
 
     monkeypatch.setattr(remote_cli, "_wait", _interrupt)
     assert remote_cli.run_remote(_run_args()) == 130
-    assert _FakeLegHost.seen[-1][:2] == ("POST", f"/api/invocations/{INV}/cancel")
+    sent = [seen[:2] for seen in _FakeLegHost.seen]
+    cancel = sent.index(("POST", f"/api/invocations/{INV}/cancel"))
+    # The run is read again after the cancel, until it is seen to end.
+    assert sent[cancel + 1 :] and set(sent[cancel + 1 :]) == {("GET", f"/api/invocations/{INV}")}
 
 
 def test_a_peer_off_the_tailnet_is_refused_before_anything_is_sent(
