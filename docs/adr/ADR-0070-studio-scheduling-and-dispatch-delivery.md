@@ -8,7 +8,7 @@
 
 ## Amendment 1 (2026-12-03): per-head result files, result notices and missing-result alerts
 
-**Status**: Proposed. `result_dir` is built with this amendment; `notify` and `result_within`
+**Status**: Accepted 2026-12-03. `result_dir` is built with this amendment; `notify` and `result_within`
 are part of the same contract and are marked not yet built until their changes land.
 
 A github-triggered schedule with `once_per_head` runs once per (pull request, head). Three
