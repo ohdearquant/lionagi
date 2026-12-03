@@ -171,8 +171,9 @@ def _project_search_dirs(project_dir: str | Path | None) -> tuple[Path, ...]:
     compared after resolving links; none when the run's directory is outside the root.
     """
     # Absolute before the walk: a relative path's parents end at '.', so the search would
-    # stop short of the working directory's own parents. abspath also drops a '..', which
-    # names no ancestor; it keeps links as written, as the unbounded walk always has.
+    # stop short of the working directory's own parents. abspath also removes a '..' with
+    # the name before it, as text and without reading the filesystem, so 'link/..' is the
+    # directory holding 'link'; it keeps links as written, as the unbounded walk always has.
     root = Path(os.path.abspath(project_dir)) if project_dir else Path.cwd()
     search_root = project_search_root()
     if search_root is None:
