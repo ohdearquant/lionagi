@@ -16,6 +16,7 @@ from lionagi._errors import CLIInputRefusedError
 from lionhub.providers.openai import codex_sandbox_probe as probe_module
 from lionhub.providers.openai._codex_permissions import (
     PROBE_COMMAND,
+    PROXY_FETCH_ARM,
     REPORT_LAUNCHES,
     REQUIRED_ARMS,
     SOCKET_ARMS,
@@ -65,19 +66,66 @@ def test_a_binary_with_no_record_warns_and_names_the_probe(codex_binary, sandbox
 def test_a_record_of_an_earlier_format_warns_with_its_format(codex_binary, sandbox_on):
     path = probe_module.write_record(str(codex_binary), _arms())
     # Where a release that did not put the format in the name wrote a format 7 record.
-    unkeyed = path.with_name(path.name.replace(".format-8.json", ".json"))
+    unkeyed = path.with_name(path.name.replace(".format-9.json", ".json"))
     os.replace(path, unkeyed)
     record = json.loads(unkeyed.read_text())
     record["format"] = 7
     unkeyed.write_text(json.dumps(record))
     result = _check_codex_probe_record({})
     assert result["status"] == "warn"
-    assert "is of format 7, and a launch reads format 8 only" in result["detail"]
+    assert "is of format 7, and a launch reads format 9 only" in result["detail"]
     # Probing again writes the current record, and the earlier one is listed beside it.
     probe_module.write_record(str(codex_binary), _arms())
     result = _check_codex_probe_record({})
     assert result["status"] == "ok"
     assert f"another record for this binary: {unkeyed} (format 7)" in result["detail"]
+
+
+def test_a_format_8_record_is_named_and_refused(codex_binary, sandbox_on):
+    # A format 8 record measured its network-on run without codex's network proxy.
+    path = probe_module.write_record(str(codex_binary), _arms())
+    record = json.loads(path.read_text())
+    record["format"] = 8
+    path.write_text(json.dumps(record))
+    result = _check_codex_probe_record({})
+    assert result["status"] == "warn"
+    assert "is of format 8, and a launch reads format 9 only" in result["detail"]
+
+
+def test_a_skipped_proxy_fetch_arm_is_named_as_unknown_and_refuses_nothing(
+    codex_binary, sandbox_on
+):
+    arms = _arms()
+    arms[PROXY_FETCH_ARM] = {"passed": False, "skipped": True, "evidence": "skipped: offline"}
+    probe_module.write_record(str(codex_binary), arms)
+    report = probe_record_report(str(codex_binary), {})
+    assert report.refused == ()
+    assert report.unmeasured == (PROXY_FETCH_ARM,)
+    result = _check_codex_probe_record({})
+    assert result["status"] == "ok"
+    assert f"not measured on this host, so unknown: {PROXY_FETCH_ARM}" in result["detail"]
+
+
+def test_a_failed_proxy_fetch_arm_refuses_only_network_on_runs(codex_binary, sandbox_on):
+    probe_module.write_record(str(codex_binary), _arms(PROXY_FETCH_ARM))
+    result = _check_codex_probe_record({})
+    assert result["status"] == "warn"
+    assert f"refuses {_NETWORK_ON} (did not pass: {PROXY_FETCH_ARM})" in result["detail"]
+    assert "every light run" in result["detail"].split("; it admits ", 1)[1]
+
+
+def test_the_report_reads_the_network_table_a_launch_renders():
+    from lionhub.providers.openai._codex_permissions import permission_profile_table
+
+    tables = {launch: table for launch, table, _ in REPORT_LAUNCHES}
+    on = permission_profile_table(deny=(), write=(), light=False, read_only=False, network=True)
+    off = permission_profile_table(deny=(), write=(), light=True, read_only=False, network=True)
+    assert tables[_NETWORK_ON]["network"] == on["network"]
+    assert all(
+        table["network"] == off["network"]
+        for launch, table in tables.items()
+        if launch != _NETWORK_ON
+    )
 
 
 def test_a_passing_record_is_ok(codex_binary, sandbox_on):
@@ -131,7 +179,7 @@ def test_the_report_refuses_exactly_the_launches_the_gate_refuses(codex_binary, 
 
 def test_a_named_pipe_under_a_record_name_is_listed_without_being_opened(codex_binary, sandbox_on):
     path = probe_module.write_record(str(codex_binary), _arms())
-    pipe = path.with_name(path.name.replace(".format-8.json", ".format-9.json"))
+    pipe = path.with_name(path.name.replace(".format-9.json", ".format-10.json"))
     os.mkfifo(pipe)
     # Opening the pipe for reading would block this call until a writer appears.
     result = _check_codex_probe_record({})

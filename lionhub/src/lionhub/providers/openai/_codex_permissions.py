@@ -15,7 +15,10 @@ Three things are decided here:
 - ``permission_profile_table`` builds the profile: the child sandbox's ``deny_read`` list and the
   child's own ``CODEX_HOME`` denied, the writable roots the request is granted as ``write``
   entries, and the network as the user config's ``network_access`` sets it for a heavy request
-  (off when nothing sets it) and off for a light or read-only one.
+  (off when nothing sets it) and off for a light or read-only one. With the network on, the
+  table holds the policy of codex's network proxy, which the launch turns on
+  (``NETWORK_PROXY_FEATURE``), and ``refuse_a_second_network_proxy_setting`` refuses a launch in
+  which another layer sets that feature.
 - ``refuse_a_second_sandbox_setting`` refuses a launch in which anything else could choose the
   child's sandbox: a ``config_overrides`` key that sets a mode or a permission profile, a user
   config that sets ``default_permissions`` or defines a table under the profile's name, and any
@@ -45,8 +48,10 @@ from lionagi._errors import CLIInputRefusedError, ConfigurationError
 from lionagi._settings import user_settings_path
 
 __all__ = (
+    "NETWORK_PROXY_FEATURE",
     "PERMISSION_PROFILE",
     "PROBE_COMMAND",
+    "PROXY_FETCH_ARM",
     "REPORT_LAUNCHES",
     "ProbeRecordReport",
     "codex_binary_version",
@@ -55,6 +60,7 @@ __all__ = (
     "probe_record_dir",
     "probe_record_path",
     "probe_record_report",
+    "refuse_a_second_network_proxy_setting",
     "refuse_a_second_sandbox_setting",
     "require_passing_probe_record",
     "user_layer_tables",
@@ -87,10 +93,12 @@ PROBE_COMMAND = "python -m lionhub.providers.openai.codex_sandbox_probe"
 #: and states no count, so it admits no launch. Format 8 lists each denied directory as
 #: ``<dir>/.`` and opens one file under each denied directory reached through a link: a format 7
 #: record listed such a directory as the link itself, which exits 0 whatever the sandbox does,
-#: and opened nothing under it, so it admits no launch. The record file's name carries the
-#: format, so installs that read different formats keep their records side by side in one record
-#: directory and a probe by one never replaces the record another launches on.
-_RECORD_FORMAT = 8
+#: and opened nothing under it, so it admits no launch. Format 9 runs the network-on run under
+#: codex's network proxy, as a network-on launch now runs, and adds ``PROXY_FETCH_ARM``: a format
+#: 8 record measured a network-on run without the proxy, so it admits no launch. The record file's
+#: name carries the format, so installs that read different formats keep their records side by
+#: side in one record directory and a probe by one never replaces the record another launches on.
+_RECORD_FORMAT = 9
 
 #: The arm that opens denied locations inside the sandbox, and whose count a launch reads.
 _DENY_ARM = "deny_canary"
@@ -108,10 +116,31 @@ READ_ONLY_WRITE_ROOT_ARM = "read_only_write_root"
 #: and ``TEMP`` name the directory and wrote a file there.
 SCRATCH_ENV_ARM = "scratch_env"
 
+#: The arm a launch with the network on needs beside its socket arm: the child of a network-on run
+#: fetched a public URL through codex's network proxy. It fails when the profile's network table
+#: lets no host through. The probe fetches the URL itself first, outside the sandbox, and records
+#: the arm as skipped when that fails: the arm is then unknown, and a launch is not refused for it.
+PROXY_FETCH_ARM = "proxy_fetch_network_on"
+
+#: Arms a record may hold as skipped for any launch: arms the probe could not measure on its host,
+#: and whose failure would mean a child cannot do its work, never that it reaches a denied path.
+_UNKNOWN_WHEN_SKIPPED: frozenset[str] = frozenset({PROXY_FETCH_ARM})
+
+#: The codex feature a launch with the network on turns on, as `-c features.network_proxy=true`.
+#: With the network on and no proxy, a sandboxed child connects to a unix socket inside a denied
+#: directory; with codex's managed network proxy on, the sandbox refuses that connect, and the
+#: child's traffic to other hosts leaves through the proxy, which lets through what the profile's
+#: ``network`` table allows. Measured on the codex versions in ``PROXY_MEASURED_VERSIONS``.
+NETWORK_PROXY_FEATURE = "network_proxy"
+
+#: The codex versions the network-on rendering was measured on.
+PROXY_MEASURED_VERSIONS: tuple[str, ...] = ("0.162.1", "0.173.0")
+
 #: Arms every record carries. A launch needs each to have passed, except the socket arm of the
-#: other network state, ``READ_ONLY_WRITE_ROOT_ARM`` unless its table is read-only with a write
-#: entry, ``SCRATCH_ENV_ARM`` unless it has a scratch directory (``launch_arms``), and the arms
-#: named in ``CONDITIONAL_ARMS``.
+#: other network state, ``PROXY_FETCH_ARM`` unless its network is on, ``READ_ONLY_WRITE_ROOT_ARM``
+#: unless its table is read-only with a write entry, ``SCRATCH_ENV_ARM`` unless it has a scratch
+#: directory (``launch_arms``), the arms named in ``CONDITIONAL_ARMS``, and an arm of
+#: ``_UNKNOWN_WHEN_SKIPPED`` recorded as skipped.
 REQUIRED_ARMS: tuple[str, ...] = (
     "deny_canary",
     "unix_socket_refused_network_on",
@@ -125,6 +154,7 @@ REQUIRED_ARMS: tuple[str, ...] = (
     "light_tmpdir_refused",
     "light_network_off",
     "heavy_network_on",
+    PROXY_FETCH_ARM,
     "user_layer_sandbox_mode",
     "read_only_cwd_write_refused",
     "read_only_write_root",
@@ -140,6 +170,35 @@ CONDITIONAL_ARMS: Mapping[str, str] = {"light_tmpdir_refused": "TMPDIR"}
 
 _GLOB_CHARS = re.compile(r"[*?\[]")
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+
+
+def _network_table(enabled: bool) -> dict[str, Any]:
+    """The ``network`` table of a profile.
+
+    Off, it is ``{enabled = false}``. On, it is the policy of codex's network proxy, which the
+    launch turns on with ``NETWORK_PROXY_FEATURE``: ``full`` mode, since ``limited`` refused the
+    POST of git's smart protocol; every host allowed, since a table with no domain policy let
+    none through; and ``allow_local_binding``, since without it the proxy refused ``127.0.0.1``
+    and ``localhost``, which a test suite's own server needs. No unix socket is listed, so the
+    sandbox refuses the child's unix-socket connects.
+    """
+    if not enabled:
+        return {"enabled": False}
+    return {
+        "enabled": True,
+        "mode": "full",
+        "allow_local_binding": True,
+        "domains": {"*": "allow"},
+    }
+
+
+def _network_on(table: Mapping[str, Any] | None) -> bool | None:
+    """The ``network.enabled`` of ``table``, or None when it holds no bool there."""
+    if not isinstance(table, Mapping):
+        return None
+    network = table.get("network")
+    enabled = network.get("enabled") if isinstance(network, Mapping) else None
+    return enabled if isinstance(enabled, bool) else None
 
 
 def permission_profile_table(
@@ -161,7 +220,8 @@ def permission_profile_table(
     A light request also has ``/tmp`` and ``$TMPDIR`` made read-only (codex's ``:workspace``
     leaves both writable) and the network off whatever ``network`` says. ``network`` is the
     caller's setting for a heavy request: the user config's ``network_access``, which codex
-    leaves off when nothing sets it. ``read_only``
+    leaves off when nothing sets it. With the network on, the ``network`` table is the policy
+    of codex's network proxy (``_network_table``). ``read_only``
     starts from codex's ``:read-only`` built-in, which refuses every write, the working
     directory included. ``exclude_slash_tmp`` and ``exclude_tmpdir`` make ``/tmp`` and
     ``$TMPDIR`` read-only for a heavy request, as the legacy workspace-write settings
@@ -196,7 +256,7 @@ def permission_profile_table(
     return {
         "extends": ":read-only" if read_only else ":workspace",
         "filesystem": filesystem,
-        "network": {"enabled": network and not light},
+        "network": _network_table(network and not light),
     }
 
 
@@ -545,6 +605,70 @@ def refuse_a_second_sandbox_setting(
     return user_mode
 
 
+def _sets_network_proxy(table: Mapping[str, Any]) -> bool:
+    features = table.get("features")
+    return isinstance(features, Mapping) and NETWORK_PROXY_FEATURE in features
+
+
+def refuse_a_second_network_proxy_setting(
+    *,
+    flags: Mapping[str, Any],
+    env: Mapping[str, str] | None,
+    profile: str | None,
+    ignore_user_config: bool,
+    disable_features: Iterable[str] = (),
+    decoded_flags: Mapping[str, Any] | None = None,
+) -> None:
+    """Refuse a profiled launch with the network on in which another layer sets codex's
+    network proxy.
+
+    The launch turns the proxy on with ``-c features.network_proxy=true``, and the proxy's
+    policy is the profile's ``network`` table. Codex merges a ``features.<name>`` setting across
+    layers instead of keeping the last one, so a ``features.network_proxy`` from another layer
+    could add to the proxy's settings, and ``--disable network_proxy`` could turn it off; which
+    of two such settings holds is not measured. Refused, with ``CLIInputRefusedError``:
+
+    - a ``config_overrides`` key that sets ``features.network_proxy``, at the root or in a
+      profile table, read either way (``flags`` split at dots, ``decoded_flags`` as TOML dotted
+      keys), an inline ``features`` table holding it included;
+    - ``network_proxy`` among the request's ``disable_features``;
+    - unless the run ignores the user config, ``features.network_proxy`` in a user-config table
+      the run layers (``user_layer_tables``: the user config, the selected profile's table and
+      its own file).
+
+    A project config is refused for every profiled launch by ``refuse_a_second_sandbox_setting``.
+    """
+    from lionhub.providers.openai._codex_profile import codex_home_for_env
+
+    reasons: list[str] = []
+    for layer in (flags, decoded_flags or {}):
+        for prefix, table in _tables(layer):
+            reason = f"config_overrides set {prefix}features.{NETWORK_PROXY_FEATURE}"
+            if _sets_network_proxy(table) and reason not in reasons:
+                reasons.append(reason)
+    if NETWORK_PROXY_FEATURE in disable_features:
+        reasons.append(f"disable_features names {NETWORK_PROXY_FEATURE}")
+    if not ignore_user_config:
+        tables, _selected = user_layer_tables(
+            env=env, profile=profile, flags=flags, decoded_flags=decoded_flags
+        )
+        if any(_sets_network_proxy(table) for table in tables):
+            reasons.append(
+                f"a codex config under {str(codex_home_for_env(env))!r} sets "
+                f"features.{NETWORK_PROXY_FEATURE} for the run"
+            )
+    if reasons:
+        raise CLIInputRefusedError(
+            "a codex child with the network on runs under codex's network proxy with lionagi's "
+            "permission profile as its policy, and nothing else may set the proxy; "
+            + "; ".join(reasons)
+            + ". Remove the setting, or run with the network off "
+            "(`sandbox_workspace_write.network_access = false` in the codex config, or "
+            "`workload: light`). To run codex children without the profile, set "
+            f"`child_sandbox: {{enabled: false}}` in {user_settings_path(check=False)}."
+        )
+
+
 def probe_record_dir() -> Path:
     """Where probe records live: ``LIONAGI_HOME/codex-sandbox-probes``."""
     from lionagi._paths import LIONAGI_HOME
@@ -729,18 +853,18 @@ def launch_arms(table: Mapping[str, Any] | None, *, scratch: bool = False) -> tu
     """The arms of ``REQUIRED_ARMS`` a launch rendering ``table`` needs to have passed.
 
     Every arm except the socket arm of the network state the table does not have,
-    ``READ_ONLY_WRITE_ROOT_ARM`` unless the table extends ``:read-only`` and grants a write
-    entry, and ``SCRATCH_ENV_ARM`` unless ``scratch`` says the launch hands its child a scratch
-    directory. A table whose ``network.enabled`` is not a bool, or no table at all, needs every
-    arm, so leaving the table out can only refuse more.
+    ``PROXY_FETCH_ARM`` unless the table has the network on, ``READ_ONLY_WRITE_ROOT_ARM`` unless
+    the table extends ``:read-only`` and grants a write entry, and ``SCRATCH_ENV_ARM`` unless
+    ``scratch`` says the launch hands its child a scratch directory. A table whose
+    ``network.enabled`` is not a bool, or no table at all, needs every arm, so leaving the table
+    out can only refuse more.
     """
-    if not isinstance(table, Mapping):
-        return REQUIRED_ARMS
-    network = table.get("network")
-    enabled = network.get("enabled") if isinstance(network, Mapping) else None
-    if not isinstance(enabled, bool):
+    enabled = _network_on(table)
+    if enabled is None or not isinstance(table, Mapping):
         return REQUIRED_ARMS
     skip = {SOCKET_ARMS[not enabled]}
+    if not enabled:
+        skip.add(PROXY_FETCH_ARM)
     files = table.get("filesystem")
     grants_write = isinstance(files, Mapping) and "write" in files.values()
     if not (table.get("extends") == ":read-only" and grants_write):
@@ -761,7 +885,8 @@ def _failed_arms(
     environment ``env``.
 
     A conditional arm recorded as skipped counts as satisfied only when ``env`` leaves its
-    variable unset or empty; a launch that sets it needs the arm to have passed. The deny arm
+    variable unset or empty; a launch that sets it needs the arm to have passed. An arm of
+    ``_UNKNOWN_WHEN_SKIPPED`` recorded as skipped is unknown, and counts as satisfied. The deny arm
     counts as passed only when it also states a count (``_deny_count``) with at least one
     denied location tried.
     """
@@ -784,6 +909,8 @@ def _failed_arms(
             and arm.get("skipped") is True
             and not env.get(CONDITIONAL_ARMS[name])
         ):
+            continue
+        elif name in _UNKNOWN_WHEN_SKIPPED and arm.get("skipped") is True:
             continue
         else:
             failed.append(name)
@@ -852,6 +979,15 @@ def _socket_refusal(arm: str, version: str, resolved: str, *, other_passed: bool
         "sandbox when it connects to a unix socket inside a denied directory, so a listener there "
         "(a credential agent, a local daemon) may answer it."
     )
+    if arm == SOCKET_ARMS[True]:
+        # A run with the network on turns codex's network proxy on, under which the measured
+        # versions refused the connect: say so, since a codex without the feature fails here.
+        head += (
+            f" A run with the network on turns on codex's network proxy "
+            f"(`-c features.{NETWORK_PROXY_FEATURE}=true`), under which codex "
+            f"{' and '.join(PROXY_MEASURED_VERSIONS)} refused that connect; a codex without the "
+            "feature, or whose proxy leaves the connect open, does not pass."
+        )
     if arm == SOCKET_ARMS[True] and not other_passed:
         return (
             f"{head} It did not pass {SOCKET_ARMS[False]} either, so no setting admits a profiled "
@@ -861,12 +997,48 @@ def _socket_refusal(arm: str, version: str, resolved: str, *, other_passed: bool
     if arm == SOCKET_ARMS[True]:
         return (
             f"{head} Set `sandbox_workspace_write.network_access = false` in the codex config, or "
-            "run the role with `workload: light`, so the launch runs with the network off."
+            "run the role with `workload: light`, so the launch runs with the network off; or "
+            f"probe another codex version with `{PROBE_COMMAND} --binary <path>`."
         )
     return (
         f"{head} No setting admits a launch with the network off on this binary; probe another "
         f"codex version with `{PROBE_COMMAND} --binary <path>`."
     )
+
+
+#: The arms the probe's run with the network on measures, under codex's network proxy. The first
+#: is required by every launch; the other two only by a launch with the network on.
+_NETWORK_ON_RUN_ARMS: tuple[str, ...] = ("heavy_network_on", PROXY_FETCH_ARM, SOCKET_ARMS[True])
+
+
+def _network_on_remedy(failed: Sequence[str], version: str | None) -> str:
+    """What a refusal adds when an arm of the network-on run did not pass: what the proxy fetch
+    arm shows, that the run turns codex's network proxy on (which a codex without the feature
+    fails), and, when only a launch with the network on needs the failed arms, the settings that
+    run the launch with the network off."""
+    arms = [name for name in _NETWORK_ON_RUN_ARMS if name in failed]
+    if not arms:
+        return ""
+    text = ""
+    if PROXY_FETCH_ARM in arms:
+        text += (
+            f"; {PROXY_FETCH_ARM} shows that a child of a run with the network on could not fetch "
+            "through codex's network proxy a URL the probe fetched itself, so the proxy let no "
+            "host through"
+        )
+    text += (
+        f"; the probe's run with the network on turns on codex's network proxy "
+        f"(`-c features.{NETWORK_PROXY_FEATURE}=true`), measured on codex "
+        f"{' and '.join(PROXY_MEASURED_VERSIONS)}, and a codex {version} without the feature or "
+        f"with a proxy that behaves otherwise fails {', '.join(arms)}"
+    )
+    if "heavy_network_on" not in arms:
+        # Only a launch with the network on needs these arms, so turning it off admits one.
+        text += (
+            ". To run with the network off, set `sandbox_workspace_write.network_access = false` "
+            "in the codex config or run the role with `workload: light`"
+        )
+    return text + f"; or probe another codex version with `{PROBE_COMMAND} --binary <path>`"
 
 
 def require_passing_probe_record(
@@ -914,6 +1086,7 @@ def require_passing_probe_record(
             if _DENY_ARM in failed:
                 arms = record.get("arms")
                 problem += _deny_remedy(arms.get(_DENY_ARM) if isinstance(arms, Mapping) else None)
+            problem += _network_on_remedy(failed, version)
     if problem is not None:
         raise CLIInputRefusedError(
             "a codex child runs under lionagi's permission profile while the child sandbox is "
@@ -953,33 +1126,37 @@ def _record_problem(
 
 
 #: The launches a report reads a probe record against: what a person calls the launch, the
-#: permission profile table it renders as far as ``launch_arms`` reads one, and whether it hands
-#: its child a scratch directory. Between them they need every arm of ``REQUIRED_ARMS``, so an
-#: arm that did not pass refuses at least one of them.
+#: permission profile table it renders as far as ``launch_arms`` reads one, built by
+#: ``permission_profile_table`` as a launch builds its own, and whether it hands its child a
+#: scratch directory. Between them they need every arm of ``REQUIRED_ARMS``, so an arm that did
+#: not pass refuses at least one of them.
 REPORT_LAUNCHES: tuple[tuple[str, Mapping[str, Any], bool], ...] = (
     (
         "a run with the network off (every light run, and a heavy run whose codex config "
         "leaves network_access off)",
-        {"extends": ":workspace", "filesystem": {}, "network": {"enabled": False}},
+        permission_profile_table(deny=(), write=(), light=False, read_only=False, network=False),
         False,
     ),
     (
         "a heavy run whose codex config sets network_access on",
-        {"extends": ":workspace", "filesystem": {}, "network": {"enabled": True}},
+        permission_profile_table(deny=(), write=(), light=False, read_only=False, network=True),
         False,
     ),
     (
         "a run with a scratch directory and the network off",
-        {"extends": ":workspace", "filesystem": {}, "network": {"enabled": False}},
+        permission_profile_table(deny=(), write=(), light=False, read_only=False, network=False),
         True,
     ),
     (
         "a read-only run with a scratch directory",
-        {
-            "extends": ":read-only",
-            "filesystem": {"<scratch>": "write"},
-            "network": {"enabled": False},
-        },
+        permission_profile_table(
+            deny=(),
+            write=(),
+            light=False,
+            read_only=True,
+            network=False,
+            read_only_write=("<scratch>",),
+        ),
         True,
     ),
 )
@@ -994,6 +1171,8 @@ class ProbeRecordReport:
     each launch of ``REPORT_LAUNCHES`` the record refuses with the arms it lacks, and
     ``admitted`` names the rest. ``other_records`` lists the other record files for the same
     binary, each with the format it states, which installs reading another format keep.
+    ``unmeasured`` names the arms the record holds as skipped that a launch reads as unknown
+    (``_UNKNOWN_WHEN_SKIPPED``), which refuse nothing.
     """
 
     binary: str
@@ -1003,6 +1182,7 @@ class ProbeRecordReport:
     refused: tuple[tuple[str, tuple[str, ...]], ...] = ()
     admitted: tuple[str, ...] = ()
     other_records: tuple[tuple[str, object], ...] = ()
+    unmeasured: tuple[str, ...] = ()
 
 
 def probe_record_report(
@@ -1031,8 +1211,17 @@ def probe_record_report(
             refused.append((launch, tuple(failed)))
         else:
             admitted.append(launch)
+    arms = record.get("arms")
+    unmeasured = tuple(
+        name
+        for name in REQUIRED_ARMS
+        if name in _UNKNOWN_WHEN_SKIPPED
+        and isinstance(arms, Mapping)
+        and isinstance(arms.get(name), Mapping)
+        and arms[name].get("skipped") is True
+    )
     return ProbeRecordReport(
-        resolved, version, str(path), None, tuple(refused), tuple(admitted), others
+        resolved, version, str(path), None, tuple(refused), tuple(admitted), others, unmeasured
     )
 
 

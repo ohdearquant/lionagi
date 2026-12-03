@@ -178,7 +178,11 @@ def test_the_heavy_profile_beats_the_user_configs_writable_roots(tmp_path, sandb
     # The ignored config's `network_access = true` carries into the profile's network key.
     assert table == _expected_profile(env, write=_default_roots(env), network=True)
     assert "everything" not in str(table)
-    assert _pairs(args, "-c")[-1].startswith("permissions.lionagi_child=")
+    # The profile is the last of the overrides but one: its network is on, so the override that
+    # turns on codex's network proxy, whose policy the table's network entry is, follows it.
+    overrides = _pairs(args, "-c")
+    assert overrides[-2].startswith("permissions.lionagi_child=")
+    assert overrides[-1] == "features.network_proxy=true"
 
 
 @pytest.mark.parametrize(

@@ -778,6 +778,89 @@ Status: Proposed
 
 D6's status gains two keys per pool and one per holder: `cleanup_pending` counts held slots whose agent has ended while the end of its process group is unconfirmed, and such a holder reports `cleanup_pending: true` (`null` otherwise); `available` is the cap an admission enforces (the smallest recorded cap, D3) less every held slot, never below `0`, and `null` for a pool with no cap. A slot pending cleanup stays held until its holder exits, so it counts against `available`, and `li monitor` adds `(N cleanup pending)` to that pool's entry, as in `subagents: all 3/30 (1 cleanup pending)`.
 
+## Amendment: a network-on codex child runs under codex's network proxy
+
+Status: Proposed
+
+Why it matters: on codex 0.162.1 and 0.173.0 a child of a run with the network on connects to a
+unix socket inside a denied directory, so `unix_socket_refused_network_on` fails there and every
+network-on profiled launch is refused. A local daemon that keeps its socket under a default denied
+location, such as `~/.khive`, is such a listener. On both versions only codex's managed network
+proxy (`features.network_proxy`) made the sandbox refuse that connect. Measured on both, with the
+proxy on: a network table with no domain policy let no host through; `mode = "limited"` refused
+the POST of git's smart protocol; without `allow_local_binding` the proxy refused `127.0.0.1` and
+`localhost`; with it, the denied socket stayed refused.
+
+This amendment changes the network-on table and command line, adds one probe arm and moves the
+record to format 9. A network-off launch is unchanged.
+
+- **The rendering.** A table with the network on carries `network = {enabled = true, mode =
+  "full", allow_local_binding = true, domains = {"*" = "allow"}}`, and the command line adds
+  `-c features.network_proxy=true` right after the profile pair. No unix socket is listed, so none
+  is allowed. The probe's network-on runs are rendered by the same function, so the record vouches
+  for what a launch carries. A network-off table stays `network = {enabled = false}`, with no
+  feature key.
+- **What a network-on child gets.** Codex sets proxy variables in the child's environment
+  (`HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` among them, on loopback ports), and the child's
+  `NO_PROXY` lists `localhost`, `127.0.0.1`, `::1`, `10.0.0.0/8`, `172.16.0.0/12` and
+  `192.168.0.0/16`. The child therefore reaches loopback and the private ranges directly, as it did
+  without the proxy, and reaches every other host through the proxy.
+- **What it loses.** A connection that does not go through the proxy does not reach a public
+  host: raw TCP, and an ssh git remote (port 22) with it, fails. HTTP and HTTPS from a client that
+  reads the proxy variables work; package installs and git over https were measured. A child that
+  needs a git remote uses its https form.
+- **Refused before the process starts**, for a network-on launch only: a `config_overrides` key
+  that sets `features.network_proxy` (either reading of the key, an inline `features` table holding
+  it, at the root or in a profile table); `network_proxy` in `disable_features`; and, unless the run
+  ignores the user config, `features.network_proxy` in the user config, in the selected profile's
+  table or in its own file. Codex merges `features.<name>` across layers instead of keeping the
+  last one, so a setting from another layer could add to the proxy's settings or turn it off. A
+  project config is refused for every profiled launch already.
+- **The proxy fetch arm** (`proxy_fetch_network_on`). The heavy run's child fetches
+  `https://pypi.org/simple/six/` with Python's urllib, which reads the proxy variables, and prints
+  `fetch=<status>`. The probe makes the same fetch itself, outside the sandbox, first. When that
+  fails, the arm is recorded as skipped: its outcome is unknown, and no launch is refused for it.
+  Otherwise it passes only on `fetch=200`, so a table that lets no host through fails it. A launch
+  with the network on needs it passed or skipped; a network-off launch does not read it.
+- **`heavy_network_on`** keeps its loopback ping to the stand-in provider; under this table it
+  passes because of `allow_local_binding`.
+- **The record is of format 9.** A format 8 record measured its network-on run without the proxy,
+  so it admits no launch.
+- **The refusals** say what a codex without the feature does. The network-on socket refusal names
+  the feature and the two measured versions, then the remedies: run with the network off
+  (`sandbox_workspace_write.network_access = false`, or `workload: light`), or probe another codex
+  version. A refusal for `proxy_fetch_network_on` names the same. A refusal for
+  `heavy_network_on`, which every launch needs, names the feature and the probe of another
+  version only, since turning the network off admits nothing there.
+- **`li doctor`** reads the new arm with the others, and names an arm recorded as skipped as not
+  measured on the host.
+
+Required checks:
+
+- A network-on table renders the proxy's policy and the command line the feature key, last; a
+  network-off table renders neither, for a light and for a read-only launch.
+- Every network-on probe run carries the feature key, and without it the network-on socket arm
+  fails.
+- A table with no domain policy fails only the proxy fetch arm; a table without
+  `allow_local_binding` fails only `heavy_network_on`.
+- A probe that cannot fetch the URL itself records the fetch arm as skipped whatever the child
+  printed, and such a record admits a network-on launch.
+- A failed fetch arm refuses a network-on launch and admits a network-off one.
+- Each refused setting above refuses a network-on launch, and a network-off launch reads none of
+  them.
+- A format 8 record admits no launch.
+
+Limits added by this amendment:
+
+- What the proxy does (the socket refusal, the domain policy, loopback, the child's environment)
+  is measured on codex 0.162.1 and 0.173.0 only. A binary that ignores the feature fails the
+  network-on socket arm, and one that rejects it fails the network-on run; both are refused with
+  the remedies above.
+- The fetch arm fetches one public URL over HTTPS. Other hosts and other protocols are not
+  measured.
+- The proxy is codex's own process, and the table is its whole policy. Nothing here audits what it
+  lets through beyond the fetch arm.
+
 ## Notes
 
 The engine pool name is the engine string lower-cased (`codex`, `claude`, `gemini`, `pi`); the
