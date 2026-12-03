@@ -561,6 +561,31 @@ async def _end_group(proc: asyncio.subprocess.Process, group_marker: str) -> boo
     return not _group_has_members(pgid)
 
 
+async def _run_to_end(work: Awaitable[None]) -> None:
+    """Await *work* until it ends, even when the caller is cancelled meanwhile, then raise the cancel.
+
+    Ending a child or its group sends SIGTERM, waits out a grace period and only then sends
+    SIGKILL. A cancel landing in that wait would skip the SIGKILL and leave a member that
+    ignores SIGTERM running, so the caller waits the work out and sees the cancel only after
+    it. A shield would not do: it hands the caller its cancel at once, and a work left running
+    on its own is cancelled in turn when the loop shuts down. *work* bounds its own time, since
+    nothing here can stop it. Its failure is raised when no cancel came, and logged when one did.
+    """
+    inner = asyncio.ensure_future(work)
+    cancel: asyncio.CancelledError | None = None
+    while not inner.done():
+        try:
+            await asyncio.wait({inner})
+        except asyncio.CancelledError as exc:
+            cancel = exc
+    if cancel is None:
+        inner.result()
+        return
+    if not inner.cancelled() and (failure := inner.exception()) is not None:
+        _log.error("Ending a child after a cancel failed", exc_info=failure)
+    raise cancel
+
+
 def _validated_deadline_seconds(value: str | int | float) -> float:
     try:
         seconds = float(value)
@@ -657,6 +682,9 @@ async def spawn_and_wait(
     out after the child exists: before returning, and before re-raising a deadline or a
     cancellation. A caller that reads files the child's processes wrote reads them only
     when ``group_end.gone`` is True. Without it, a normal exit leaves the group as it is.
+
+    A cancel that lands while the child or its group is being ended waits for that to finish,
+    at most two grace periods, and is raised after it, in place of a deadline's error.
     """
     if deadline_seconds is None:
         from lionhub.orchestration.scheduler.settings import invocation_deadline_seconds
@@ -741,6 +769,10 @@ async def spawn_and_wait(
             group_witnesses=group_witnesses,
         )
 
+    async def _end_child_and_group() -> None:
+        await _stop_child()
+        await _settle_group()
+
     try:
 
         async def _wait_for_exit() -> tuple[bytes, bytes]:
@@ -769,8 +801,7 @@ async def spawn_and_wait(
             invocation_id,
             deadline_seconds,
         )
-        await _stop_child()
-        await _settle_group()
+        await _run_to_end(_end_child_and_group())
         raise SubprocessDeadlineExceededError(
             invocation_id=invocation_id,
             deadline_seconds=deadline_seconds,
@@ -779,17 +810,15 @@ async def spawn_and_wait(
         # Stop the group before re-raising, so a cancelled poll doesn't leave the
         # spawned tree detached.
         _log.warning("spawn_and_wait cancelled; terminating child for %s", invocation_id)
-        await _stop_child()
-        # Shielded: a second cancel leaves ``gone`` False, never a group half checked.
-        with contextlib.suppress(asyncio.CancelledError):
-            await shield_quietly(_settle_group())
+        # A second cancel waits for the end too, so the SIGKILL after the grace is never skipped.
+        await _run_to_end(_end_child_and_group())
         raise
     finally:
         if tmp_path is not None:
             with contextlib.suppress(OSError):
                 os.unlink(tmp_path)
 
-    await _settle_group()
+    await _run_to_end(_settle_group())
     exit_code = proc.returncode or 0
     if stdout_sink is not None:
         try:
