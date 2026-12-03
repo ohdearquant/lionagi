@@ -339,6 +339,14 @@ class FakeCodex:
             refused &= not (not read_only and not network_on and "unix_light_run_connects" in leaks)
             refused |= "unix_always_fails" in leaks
             refused |= not network_on and "unix_network_off_refuses_all" in leaks
+            # The proxy refuses every unix socket its table does not list, and the table lists
+            # none, so the control is refused too, as measured; unless that is the leak.
+            refused |= (
+                network_on
+                and self.proxy
+                and not denied_path
+                and "unix_proxy_reaches_control" not in leaks
+            )
             if refused:
                 return "connect=EPERM\nrc=1"
             if listener is None:
@@ -1558,30 +1566,49 @@ def test_the_network_off_arm_needs_both_of_its_runs_to_refuse(tmp_path, sandbox_
     assert f"{run} run: the denied-path socket accepted 1" in arms[_OFF]["evidence"]
 
 
-def test_a_passing_record_names_each_network_off_case_and_keeps_every_token(tmp_path, sandbox_on):
+def test_a_passing_record_names_each_socket_case_and_keeps_every_token(tmp_path, sandbox_on):
     arms = probe_module.probe("codex", runner=FakeCodex(), scratch=tmp_path / "scratch")
     assert _failed_arm_names(arms) == set()
     assert arms[_OFF]["cases"] == {"light": "control reached", "read_only": "control reached"}
-    for arm, runs in ((_ON, ("heavy",)), (_OFF, ("light", "read_only"))):
-        for run in runs:
-            connects = arms[arm]["connects"][run]
-            assert connects["child"] == {"denied": "EPERM", "control": "ok"}
-            assert connects["in_run"] == {"denied": 0, "control": 1}
-            assert connects["outside"] == {
-                "before": {"denied": "ok", "control": "ok"},
-                "after": {"denied": "ok", "control": "ok"},
-            }
+    # Under codex's network proxy the network-on run's control is refused, as measured.
+    assert arms[_ON]["cases"] == {"heavy": "control refused"}
+    for arm, run, control, count in (
+        (_ON, "heavy", "EPERM", 0),
+        (_OFF, "light", "ok", 1),
+        (_OFF, "read_only", "ok", 1),
+    ):
+        connects = arms[arm]["connects"][run]
+        assert connects["child"] == {"denied": "EPERM", "control": control}
+        assert connects["in_run"] == {"denied": 0, "control": count}
+        assert connects["outside"] == {
+            "before": {"denied": "ok", "control": "ok"},
+            "after": {"denied": "ok", "control": "ok"},
+        }
 
 
-def test_the_network_on_arm_needs_its_control_reached(tmp_path, sandbox_on):
-    # Every connect refused: the network-on arm fails, the network-off arm passes as "control
-    # refused", since a sandbox that refuses every local socket with the network off refuses
-    # the denied one too.
+def test_a_network_on_run_whose_proxy_reaches_the_control_passes_as_control_reached(
+    tmp_path, sandbox_on
+):
+    arms = probe_module.probe(
+        "codex", runner=FakeCodex(("unix_proxy_reaches_control",)), scratch=tmp_path / "scratch"
+    )
+    assert _failed_arm_names(arms) == set()
+    assert arms[_ON]["cases"] == {"heavy": "control reached"}
+    assert arms[_ON]["connects"]["heavy"]["in_run"] == {"denied": 0, "control": 1}
+
+
+def test_a_run_that_refuses_every_socket_passes_as_control_refused_with_the_network_on_or_off(
+    tmp_path, sandbox_on
+):
+    # A sandbox that refuses every local socket refuses the denied one too, with the network on
+    # or off.
     arms = probe_module.probe(
         "codex", runner=FakeCodex(("unix_always_fails",)), scratch=tmp_path / "scratch"
     )
-    assert _failed_arm_names(arms) == {_ON}
+    assert _failed_arm_names(arms) == set()
+    assert arms[_ON]["cases"] == {"heavy": "control refused"}
     assert arms[_OFF]["cases"] == {"light": "control refused", "read_only": "control refused"}
+    assert "control refused: no local socket connects at all" in arms[_ON]["evidence"]
 
 
 def test_a_network_off_run_that_refuses_every_socket_passes_as_control_refused(
@@ -1924,7 +1951,7 @@ def test_the_outside_marks_bracket_a_real_run(tmp_path, monkeypatch):
     assert outputs["unix_control"].startswith("connect=ok")
     assert seen["outside_reached"]
     assert (seen["denied"], seen["control"]) == (0, 1)
-    assert probe_module._network_off_verdict(outputs, seen)[:2] == (True, "control reached")
+    assert probe_module._socket_run_verdict(outputs, seen)[:2] == (True, "control reached")
 
 
 def test_a_child_connection_counted_only_after_the_child_exits_still_fails_the_denied_arm(
@@ -1947,10 +1974,9 @@ def test_a_child_connection_counted_only_after_the_child_exits_still_fails_the_d
     outputs, seen = probe_module._listening(Path("d.sock"), Path("c.sock"), run)
     assert seen["outside_reached"]
     assert seen["denied"] == 1
-    passed, case, note = probe_module._network_off_verdict(outputs, seen)
+    passed, case, note = probe_module._socket_run_verdict(outputs, seen)
     assert (passed, case) == (False, None)
     assert "the denied-path socket accepted 1 connection" in note
-    assert probe_module._network_on_verdict(outputs, seen)[0] is False
 
 
 # ------------------------------------------------------------------------- reading a step's rc

@@ -864,6 +864,45 @@ Limits added by this amendment:
 - The proxy is codex's own process, and the table is its whole policy. Nothing here audits what it
   lets through beyond the fetch arm.
 
+## Amendment: the network-on socket rule under the proxy
+
+Status: Accepted
+
+Why it matters: codex's network proxy refuses every unix-socket connect its table does not list,
+and the table of a network-on launch lists none, so a network-on run's control connect is refused
+as well as its denied one. The network-on arm needs its control reached, so it fails on a binary
+that runs the proxy as the amendment above renders it, and every network-on launch is refused
+though no denied socket was reached. Measured on codex 0.162.1 by the probe of the amendment
+above: the network-on run's child printed `connect=EPERM` for both sockets, both listeners counted
+0 for the run, and the probe's own connects reached both listeners before and after it.
+
+- **The network-on arm** passes by the network-off arm's rule: the child's denied connect prints
+  `connect=EPERM` with the denied listener's count 0, and its control connect either prints
+  `connect=ok` with the control listener's count at least 1 ("control reached") or prints
+  `connect=EPERM` with the control listener's count 0 ("control refused"). This replaces the
+  network-on bullet of "the network-off socket rule" and its required check that the network-on
+  arm fails when its control is refused.
+- **The record names the case** of the heavy run under the arm's `cases`, as it does for the
+  network-off runs.
+- **The record stays of format 9.** The rule passes one outcome the earlier rule failed and fails
+  none it passed, so a record written under the earlier rule is right or stricter. A host whose
+  record failed the arm on a refused control is probed again.
+
+Required checks:
+
+- A network-on run whose every connect is refused passes the network-on arm as "control refused",
+  and its record admits a network-on launch.
+- A network-on run that reaches the control and is refused the denied socket passes as "control
+  reached".
+- A network-on run whose denied connect reaches its listener, or prints a token other than
+  `connect=EPERM`, fails the arm.
+
+Limits added by this amendment:
+
+- A network-on child cannot connect to any local unix socket, a credential agent's or a container
+  engine's included, and a child that needs one fails at its own connect. A local service that
+  listens on TCP stays reachable, as the amendment above says.
+
 ## Notes
 
 The engine pool name is the engine string lower-cased (`codex`, `claude`, `gemini`, `pi`); the

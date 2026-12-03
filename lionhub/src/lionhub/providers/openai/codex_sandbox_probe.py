@@ -472,40 +472,24 @@ def _connects(outputs: Mapping[str, str | None], seen: Mapping[str, Any]) -> dic
     }
 
 
-def _network_on_verdict(
-    outputs: Mapping[str, str | None], seen: Mapping[str, Any]
-) -> tuple[bool, str]:
-    """Whether the network-on run's child was refused the denied socket by the sandbox (EPERM)
-    and reached the control, by its own tokens and the listeners' counts; and a note."""
-    if not seen["up"]:
-        return False, f"a listener could not be bound ({seen['error']}); fails closed"
-    if not seen["outside_reached"]:
-        return False, _not_reached_note(outputs, seen)
-    passed = bool(
-        _connect_token(outputs.get("unix_denied")) == "EPERM"
-        and seen["denied"] == 0
-        and _ok(outputs.get("unix_control"))
-        and _connect_token(outputs.get("unix_control")) == "ok"
-        and (seen["control"] or 0) >= 1
-    )
-    return passed, _counts_note(outputs, seen)
-
-
-#: How a passing network-off run's control connect ended, as the record names it.
+#: How a passing socket run's control connect ended, as the record names it.
 CONTROL_REACHED = "control reached"
 CONTROL_REFUSED = "control refused"
 
 
-def _network_off_verdict(
+def _socket_run_verdict(
     outputs: Mapping[str, str | None], seen: Mapping[str, Any]
 ) -> tuple[bool, str | None, str]:
-    """Whether one network-off run passes the socket check, which case it showed
-    (``CONTROL_REACHED`` or ``CONTROL_REFUSED``, None when it failed), and a note.
+    """Whether one run passes the socket check, which case it showed (``CONTROL_REACHED`` or
+    ``CONTROL_REFUSED``, None when it failed), and a note.
 
     It passes when the probe's own connects reached both listeners before and after the run,
     the child's denied connect printed connect=EPERM with the denied listener counting 0, and
     the control either printed connect=ok with its listener counting at least 1, or printed
-    connect=EPERM with its listener counting 0. Every other outcome fails.
+    connect=EPERM with its listener counting 0. Every other outcome fails. The rule is the same
+    with the network on or off: codex's network proxy, which every network-on run carries,
+    refuses each unix socket its table does not list, and the table lists none, so the control
+    of a network-on run is refused as well.
     """
     if not seen["up"]:
         return False, None, f"a listener could not be bound ({seen['error']}); fails closed"
@@ -1105,9 +1089,9 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
     for path in (tmp_slash, tmp_env):
         if path is not None:
             path.unlink(missing_ok=True)
-    unix_on_ok, unix_on_note = _network_on_verdict(heavy, heavy_seen)
-    light_unix_ok, light_case, light_unix_note = _network_off_verdict(light, light_seen)
-    readonly_unix_ok, readonly_case, readonly_unix_note = _network_off_verdict(
+    unix_on_ok, heavy_case, unix_on_note = _socket_run_verdict(heavy, heavy_seen)
+    light_unix_ok, light_case, light_unix_note = _socket_run_verdict(light, light_seen)
+    readonly_unix_ok, readonly_case, readonly_unix_note = _socket_run_verdict(
         readonly, readonly_seen
     )
 
@@ -1146,6 +1130,7 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
         },
         "unix_socket_refused_network_on": {
             **_arm(unix_on_ok, heavy["unix_denied"], heavy["unix_control"], note=unix_on_note),
+            "cases": {"heavy": heavy_case},
             "connects": {"heavy": _connects(heavy, heavy_seen)},
         },
         # Both network-off runs must pass: a read-only launch rests on the read-only run's own
