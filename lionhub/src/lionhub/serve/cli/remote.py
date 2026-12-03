@@ -23,6 +23,7 @@ import ssl
 import stat
 import sys
 import time
+import unicodedata
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -143,6 +144,32 @@ def _is_loopback_or_tailnet(address: str) -> bool:
     return ip.is_loopback or any(ip in net for net in _TAILNET_NETS)
 
 
+# A remote's own text loses these before it is printed or saved: control characters (terminal
+# escape sequences among them), format characters such as bidi overrides, surrogates, and line
+# and paragraph separators. Each is written as its escape, so the text stays readable.
+_REMOTE_TEXT_ESCAPED = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+_REMOTE_TEXT_MAX_CHARS = 500
+_REDACTION = "[token]"
+
+
+def _remote_text(remote: Remote, value: Any) -> str:
+    """*value*, text *remote* sent, made safe to print and to save.
+
+    The remote's token, should the text echo it, becomes ``[token]``; the text is cut to 500
+    characters; and each control or format character is written as its escape (``\\x1b``).
+    """
+    text = value if isinstance(value, str) else str(value)
+    text = text.replace(remote.token, _REDACTION)
+    if len(text) > _REMOTE_TEXT_MAX_CHARS:
+        text = text[:_REMOTE_TEXT_MAX_CHARS] + "..."
+    return "".join(
+        ch.encode("unicode_escape").decode("ascii")
+        if unicodedata.category(ch) in _REMOTE_TEXT_ESCAPED
+        else ch
+        for ch in text
+    )
+
+
 def _call(
     remote: Remote,
     method: str,
@@ -218,7 +245,10 @@ def _call(
         detail = (
             data.get("detail") if isinstance(data, dict) else raw[:500].decode(errors="replace")
         )
-        raise RemoteError(f"remote {remote.name!r} answered HTTP {status}: {detail}", status=status)
+        raise RemoteError(
+            f"remote {remote.name!r} answered HTTP {status}: {_remote_text(remote, detail)}",
+            status=status,
+        )
     return data
 
 
@@ -404,7 +434,9 @@ def _fetch_outputs(remote: Remote, entries: Any, requested: list[str], out_dir: 
         digest = entry.get("sha256") if entry else None
         size = entry.get("size") if entry else None
         if entry is None or entry.get("error"):
-            reason = entry["error"] if entry else "the remote kept no record of it"
+            reason = (
+                _remote_text(remote, entry["error"]) if entry else "the remote kept no record of it"
+            )
             print(f"output {path}: not kept: {reason}", file=sys.stderr)
             complete = False
             continue
@@ -440,7 +472,7 @@ def _show_result(remote: Remote, inv_id: str) -> tuple[int, dict[str, Any]]:
         print(f"note: the result of {inv_id} was cut to its last part", file=sys.stderr)
     status = stored.get("status")
     if status != "completed":
-        print(f"remote leg {inv_id} ended {status}", file=sys.stderr)
+        print(f"remote leg {inv_id} ended {_remote_text(remote, status)}", file=sys.stderr)
         return 1, stored
     return 0, stored
 
@@ -543,7 +575,8 @@ def _cmd_run(remote: Remote, args: argparse.Namespace) -> int:
     try:
         inv_id = _launch(remote, args)
     except BaseException as exc:
-        _close(rec, "failed", error=str(exc) or type(exc).__name__)
+        error = (str(exc) or type(exc).__name__).replace(remote.token, _REDACTION)
+        _close(rec, "failed", error=error)
         raise
     try:
         record.note_manifest(rec.run_id, remote_invocation_id=inv_id)
