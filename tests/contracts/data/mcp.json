@@ -652,7 +652,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Environment preflight: install location + editability, Python/venv, the import chain `li --version` traverses, core dependency importability, Studio daemon reachability, and ~/.lionagi writability."
+        "description": "Environment preflight: install location + editability, Python/venv, the import chain `li --version` traverses, core dependency importability, Studio daemon reachability, ~/.lionagi writability, codex hook trust, and the codex sandbox probe record a codex launch would read."
       }
     },
     "engine run": {
