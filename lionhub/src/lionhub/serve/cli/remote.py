@@ -509,14 +509,27 @@ def _open_row(rec: record.RemoteRecord, prompt: str) -> record.RemoteRecord:
 
 
 async def _close_row(
-    rec: record.RemoteRecord, status: str, *, reason_code: str | None, summary: str
+    rec: record.RemoteRecord,
+    status: str,
+    *,
+    reason_code: str | None,
+    summary: str,
+    outputs: Any,
+    error: str | None,
 ) -> None:
     from lionhub.state.db import StateDB
 
     row = {"id": rec.invocation_id, "node_metadata": {"run_id": rec.run_id, **rec.fields}}
     async with StateDB() as db:
         await record.close_row(
-            db, row, status, actor=_ACTOR, reason_code=reason_code, summary=summary
+            db,
+            row,
+            status,
+            actor=_ACTOR,
+            reason_code=reason_code,
+            summary=summary,
+            outputs=outputs,
+            error=error,
         )
 
 
@@ -529,22 +542,36 @@ def _close(
     outputs: Any = None,
     error: str | None = None,
 ) -> None:
-    """Record that the run of *rec* ended *status*, in its run.json and in its row."""
+    """Record that the run of *rec* ended *status*, in its row and in its run.json.
+
+    A run with a row is closed through the row, which writes its run.json. The run.json is
+    written here only for a run that has no row, or whose row could not be closed, so that it
+    still carries *outputs* and *error*.
+    """
     from lionagi.ln.concurrency import run_async
 
+    if rec.invocation_id is not None:
+        try:
+            run_async(
+                _close_row(
+                    rec,
+                    status,
+                    reason_code=reason_code,
+                    summary=summary,
+                    outputs=outputs,
+                    error=error,
+                )
+            )
+            return
+        except Exception as exc:
+            warn(
+                f"row {rec.invocation_id[:12]} was not closed ({exc}); the next li remote "
+                f"command for {rec.fields['remote']} closes it"
+            )
     try:
         record.close_manifest(rec.run_id, status, outputs=outputs, error=error)
     except (OSError, ValueError) as exc:
         warn(f"run {rec.run_id}: run.json was not closed ({exc})")
-    if rec.invocation_id is None:
-        return
-    try:
-        run_async(_close_row(rec, status, reason_code=reason_code, summary=summary))
-    except Exception as exc:
-        warn(
-            f"row {rec.invocation_id[:12]} was not closed ({exc}); the next li remote command "
-            f"for {rec.fields['remote']} closes it"
-        )
 
 
 def _interrupted(remote: Remote, rec: record.RemoteRecord, poll: float) -> int:

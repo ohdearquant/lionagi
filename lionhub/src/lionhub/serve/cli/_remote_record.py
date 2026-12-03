@@ -169,10 +169,14 @@ async def close_row(
     actor: str,
     reason_code: str | None = None,
     summary: str = "",
+    outputs: Any = None,
+    error: str | None = None,
 ) -> bool:
     """Move remote *row* to *status*, read from the remote, unless it has already left running.
 
-    The row's run.json is closed the same way. Returns whether the row moved.
+    The row's run.json is closed the same way, with *outputs* and *error* when they are
+    given; for a run that has a row this is the one place its run.json is closed, whichever
+    path closes it. Returns whether the row moved.
     """
     metadata = row.get("node_metadata") if isinstance(row.get("node_metadata"), dict) else {}
     remote_id = metadata.get("remote_invocation_id")
@@ -192,7 +196,7 @@ async def close_row(
     run_id = metadata.get("run_id")
     if isinstance(run_id, str):
         try:
-            close_manifest(run_id, status)
+            close_manifest(run_id, status, outputs=outputs, error=error)
         except (OSError, ValueError):
             # The row holds the outcome; a run directory that is gone or unreadable
             # costs the listing only.
