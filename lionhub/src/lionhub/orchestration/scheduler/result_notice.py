@@ -190,11 +190,17 @@ async def _deliver(
     outcome: dict[str, Any] = {}
 
     def _recorded(*, ok: bool, exit_code: int | None, stderr_text: str | None) -> None:
-        outcome.update(
-            delivered=ok,
-            exit_code=exit_code,
-            reason=None if ok else f"delivery_command_exited_{exit_code}",
-        )
+        # The callback contract hands over the command's standard error; a notice keeps none.
+        if ok:
+            outcome.update(delivered=True, exit_code=exit_code, reason=None)
+        elif exit_code is None:
+            outcome.update(delivered=False, exit_code=None, reason="delivery_command_failed")
+        else:
+            outcome.update(
+                delivered=False,
+                exit_code=exit_code,
+                reason=f"delivery_command_exited_{exit_code}",
+            )
 
     def _timed_out() -> None:
         outcome.update(delivered=False, reason="delivery_command_timed_out")

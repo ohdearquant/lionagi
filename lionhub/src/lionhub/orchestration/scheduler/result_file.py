@@ -20,7 +20,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from lionhub.orchestration.schedule.validation import _validate_github_repo
+from lionhub.orchestration.schedule.validation import (
+    is_absolute_result_dir,
+    validate_github_repo,
+)
 
 __all__ = ("RESULT_CAP_BYTES", "ResultTarget", "read_result_status", "write_result_file")
 
@@ -52,11 +55,11 @@ class ResultTarget:
         positive integer and *head_sha* a lowercase hex commit id, so no part that reaches the
         path can hold a separator or name a parent directory. Raises ValueError otherwise.
         """
-        if not isinstance(result_dir, str) or not os.path.isabs(result_dir):
+        if not is_absolute_result_dir(result_dir):
             raise ValueError(f"result_dir must be an absolute path, got {result_dir!r}")
         if not isinstance(repo, str):
             raise ValueError(f"repository must be an owner/name string, got {repo!r}")
-        _validate_github_repo(repo)
+        validate_github_repo(repo)
         if type(pr_number) is not int or pr_number < 1:
             raise ValueError(f"pull request number must be a positive integer, got {pr_number!r}")
         if not isinstance(head_sha, str) or not _HEAD_SHA.fullmatch(head_sha):

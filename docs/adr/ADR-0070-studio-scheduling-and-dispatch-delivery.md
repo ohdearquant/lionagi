@@ -40,15 +40,19 @@ are generic, because the scheduler does not know what the action does.
 
 - `github_filter.notify` is a target handed to the existing delivery command, with a payload
   carrying the repository, pull request, head, run id, status and the result file's path. It
-  requires `result_dir`, and is a non-empty string with no control characters.
+  requires `result_dir`, and is a non-empty string with no control characters that does not
+  start with `-`, since it reaches the delivery command as an argument.
 - The delivery command is the schedule's `notify_command`, else the `notify.on_terminal`
   setting read for the schedule's directory. It runs by argv, never through a shell, with
   `{target}`, `{run_id}` and `{status}` replaced in its arguments and the payload as JSON on
-  standard input. It runs after the result file is written.
+  standard input. It runs after the result file is written and the run's invocation is
+  recorded, so a slow command never holds up the run's own records.
 - The run row's `notice` column holds `{target, delivered, reason, exit_code}`. When no
   delivery command is configured (`no_delivery_command`), it exits non-zero
-  (`delivery_command_exited_<code>`), or the result file could not be written
-  (`result_file_not_written`), the row records that the notice was not delivered. The notice
+  (`delivery_command_exited_<code>`), the result file could not be written
+  (`result_file_not_written`), or the run was ended by scheduler shutdown
+  (`scheduler_shutdown`, and no command is run), the row records that the notice was not
+  delivered. The notice
   is never silent and never fails the run.
 - The column is part of state store schema version 11, which also creates the
   `result_within` table below.

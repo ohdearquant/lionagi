@@ -19,8 +19,9 @@ from lionhub.orchestration.schedule.validation import (
     _GITHUB_REPO_MAX,  # noqa: F401
     _GITHUB_REPO_NAME_RE,  # noqa: F401
     _GITHUB_REPO_TRAVERSAL,  # noqa: F401
-    _validate_github_repo,
+    _validate_github_repo,  # noqa: F401
     merged_page_limit,
+    validate_github_repo,
 )
 
 _log = logging.getLogger("lionagi.studio.scheduler.github")
@@ -240,7 +241,7 @@ async def github_poll(schedule: dict) -> GithubPollResult:
     # so any schedule dict reaching this function, regardless of origin,
     # cannot retarget the URL.
     try:
-        _validate_github_repo(repo)
+        validate_github_repo(repo)
     except ValueError:
         _log.error(
             "github_poll: schedule %r (%r) has invalid github_repo %r -- "
@@ -516,7 +517,7 @@ async def github_pull_head(repo: str, pr_number: int) -> tuple[str, str | None] 
     later, so a failed read never stands in for a closed pull request.
     """
     try:
-        _validate_github_repo(repo)
+        validate_github_repo(repo)
     except ValueError:
         return None
     if isinstance(pr_number, bool) or not isinstance(pr_number, int) or pr_number < 1:

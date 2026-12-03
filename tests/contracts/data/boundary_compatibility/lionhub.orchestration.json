@@ -142,7 +142,7 @@
       "__all__ = ()"
     ],
     "lionhub/src/lionhub/orchestration/schedule/validation.py": [
-      "__all__ = (\n    \"_GITHUB_OWNER_MAX\",\n    \"_GITHUB_OWNER_RE\",\n    \"_GITHUB_REPO_MAX\",\n    \"_GITHUB_REPO_NAME_RE\",\n    \"_GITHUB_REPO_TRAVERSAL\",\n    \"_GITHUB_FILTER_ALLOWED_EVENTS\",\n    \"_GITHUB_FILTER_ALLOWED_KEYS\",\n    \"_MERGED_MODE_MAX_PAGES\",\n    \"_validate_github_repo\",\n    \"_svc_validate_budget_tokens\",\n    \"_svc_validate_budget_usd\",\n    \"_svc_validate_command_args\",\n    \"_svc_validate_github_filter\",\n    \"_svc_validate_github_repo\",\n    \"_validate_flow_yaml_spec\",\n    \"RESULT_WITHIN_MAX_SECONDS\",\n    \"merged_page_limit\",\n    \"result_within_seconds\",\n    \"validate_rate_limit\",\n)"
+      "__all__ = (\n    \"_GITHUB_OWNER_MAX\",\n    \"_GITHUB_OWNER_RE\",\n    \"_GITHUB_REPO_MAX\",\n    \"_GITHUB_REPO_NAME_RE\",\n    \"_GITHUB_REPO_TRAVERSAL\",\n    \"_GITHUB_FILTER_ALLOWED_EVENTS\",\n    \"_GITHUB_FILTER_ALLOWED_KEYS\",\n    \"_MERGED_MODE_MAX_PAGES\",\n    \"_validate_github_repo\",\n    \"_svc_validate_budget_tokens\",\n    \"_svc_validate_budget_usd\",\n    \"_svc_validate_command_args\",\n    \"_svc_validate_github_filter\",\n    \"_svc_validate_github_repo\",\n    \"_validate_flow_yaml_spec\",\n    \"RESULT_WITHIN_MAX_SECONDS\",\n    \"is_absolute_result_dir\",\n    \"merged_page_limit\",\n    \"result_within_seconds\",\n    \"validate_github_repo\",\n    \"validate_rate_limit\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/admit.py": [
       "__all__ = (\n    \"DEFAULT_KEY_CONCURRENCY\",\n    \"DEFAULT_WAITER_CAP_MULTIPLIER\",\n    \"AdmissionDecision\",\n    \"WorkerCaps\",\n    \"admit\",\n    \"allows_deferred_over_cap\",\n    \"declared_max_duration_seconds\",\n    \"holder_is_running\",\n    \"normalize_action_args\",\n    \"notify_request\",\n    \"validate_rate_limit\",\n    \"waiter_ahead_count\",\n)"
@@ -493,8 +493,10 @@
       "scheduler_timezone_report"
     ],
     "lionhub/src/lionhub/orchestration/schedule/validation.py": [
+      "is_absolute_result_dir",
       "merged_page_limit",
       "result_within_seconds",
+      "validate_github_repo",
       "validate_rate_limit"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/admit.py": [

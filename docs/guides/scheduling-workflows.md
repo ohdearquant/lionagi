@@ -197,15 +197,17 @@ readable and writable by its owner alone (mode 0600), so a reader runs as the sc
 user. Files are kept until you remove them: the scheduler never deletes anything under
 `result_dir`, and an existing symlink under it is followed.
 
-`"notify": "<target>"` (requires `result_dir`) tells someone the file is there. Once the file
-is written, the scheduler runs the delivery command terminal notices use: the schedule's
+`"notify": "<target>"` (requires `result_dir`) tells someone the file is there. The target
+may not start with `-`. Once the file is written and the run is recorded, the scheduler runs
+the delivery command terminal notices use: the schedule's
 `notify_command`, else the `notify.on_terminal` setting read for the schedule's directory.
 The command runs by argv, never through a shell, with `{target}`, `{run_id}` and `{status}`
 replaced in its arguments, and reads JSON on standard input carrying `repo`, `pr`, `head`,
 `run_id`, `status`, `result_path` and `target`. The run's `notice` field records
 `{target, delivered, reason, exit_code}`: `reason` is `no_delivery_command` when nothing is
-configured, `delivery_command_exited_<code>` for a non-zero exit and `result_file_not_written`
-when the file could not be written. A notice that does not go out is logged and never changes
+configured, `delivery_command_exited_<code>` for a non-zero exit, `result_file_not_written`
+when the file could not be written and `scheduler_shutdown` when the scheduler stopped first;
+no command is run at shutdown. A notice that does not go out is logged and never changes
 the run's outcome.
 
 `"result_within": "30m"` (requires `notify`) says when a head has waited too long for its
