@@ -30,6 +30,12 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from lionhub.hooks.dispatch import (
+    add_run_arguments,
+    is_dispatcher_command,
+    project_settings_record,
+    run_hooks_dispatch,
+)
 from lionhub.orchestration.console import log_error
 from lionhub.serve.cli.registration import CliDeclaration, auto_register
 
@@ -131,6 +137,25 @@ def add_hooks_subparser(subparsers: argparse._SubParsersAction) -> None:
         default=None,
         help="The shape of the --from file: claude for settings.json, codex for hooks.json.",
     )
+    trust.add_argument(
+        "--project",
+        action="store_true",
+        help=(
+            "Trust the project's .lionagi/settings.yaml, as it is now, for `li hooks run`: its "
+            "hooks_external entries run in harness sessions until the file changes."
+        ),
+    )
+
+    run = hooks_sub.add_parser(
+        "run",
+        help="Answer a Claude Code or Codex hook event from hooks_external (reads stdin).",
+        description=(
+            "Name `li hooks run <event> --harness claude|codex` as a harness's hook command. "
+            "It runs the hooks_external entries registered for the event and answers the "
+            "harness once for all of them."
+        ),
+    )
+    add_run_arguments(run)
 
 
 def _tokenize_command(command: Any) -> tuple[list[str] | None, str | None]:
@@ -202,6 +227,12 @@ def _translate_config(
                     report.append(
                         f"rejected [{event}] matcher={matcher!r}: handler type "
                         f"{hook_type!r} not supported (v1 executes only 'command')"
+                    )
+                    continue
+                if is_dispatcher_command(spec.get("command")):
+                    report.append(
+                        f"rejected [{event}] matcher={matcher!r}: the command is `li hooks run`, "
+                        "lionagi's own dispatcher; imported, each dispatch would start another"
                     )
                     continue
                 argv, reason = _tokenize_command(spec.get("command"))
@@ -549,10 +580,78 @@ def _run_trust(
     return 0
 
 
+def _trust_project(cwd: str | None, *, assume_yes: bool) -> int:
+    """``li hooks trust --project``: record the project settings file for ``li hooks run``.
+
+    The record names the file's resolved path and the SHA-256 of its content, kept in the
+    user settings under ``trusted_hook_settings``; a record for the same path is replaced.
+    """
+    from lionagi._lionagi_dir_trust import trust_step_refusal
+    from lionagi._settings import find_project_settings_file
+    from lionagi.plugins._user_settings import locked_user_settings
+
+    refusal = trust_step_refusal("hooks trust")
+    if refusal is not None:
+        log_error(refusal)
+        return 1
+
+    project_dir = Path(cwd) if cwd else Path.cwd()
+    candidate = find_project_settings_file(project_dir)
+    if candidate is None:
+        print(f"no .lionagi/settings.yaml found for {project_dir}")
+        return 1
+    try:
+        record = project_settings_record(candidate)
+    except OSError as exc:
+        log_error(f"cannot read {candidate}: {exc}")
+        return 1
+
+    print(f"{record['path']}\n  sha256 {record['sha256']}")
+    if not assume_yes:
+        answer = (
+            input(
+                "\nLet `li hooks run` run this file's hooks_external entries until it changes? "
+                "[y/N] "
+            )
+            .strip()
+            .lower()
+        )
+        if answer not in ("y", "yes"):
+            print("not trusted.")
+            return 1
+
+    with locked_user_settings() as settings:
+        records = settings.get("trusted_hook_settings")
+        if not isinstance(records, list):
+            records = []
+        kept = [
+            existing
+            for existing in records
+            if not (isinstance(existing, dict) and existing.get("path") == record["path"])
+        ]
+        settings["trusted_hook_settings"] = [*kept, record]
+    print("trusted the project settings, pinned to their current content.")
+    return 0
+
+
+def _run_dispatch(args: argparse.Namespace) -> int:
+    argv = [args.event, "--harness", args.harness, "--deadline", repr(args.deadline)]
+    if args.cwd is not None:
+        argv += ["--cwd", args.cwd]
+    return run_hooks_dispatch(argv)
+
+
 @auto_register(area="hooks", cli=CliDeclaration(seed="hooks", parser_factory=add_hooks_subparser))
 def run_hooks(args: argparse.Namespace) -> int:
     if args.hooks_command == "import":
         return _run_import(args.source, args.path, args.cwd)
+    if args.hooks_command == "run":
+        return _run_dispatch(args)
+    if args.hooks_command == "trust" and args.project:
+        if args.from_path is not None or args.from_format is not None:
+            print("--project does not take --from or --format")
+            return 1
+        return _trust_project(args.cwd, assume_yes=args.yes)
     if args.hooks_command == "trust":
         return _run_trust(
             args.cwd,

@@ -1,6 +1,7 @@
 # ADR-0048: Interoperable external hooks (Claude Code / Codex hook contract)
 
-- **Status**: Accepted, amended 2026-11-23 (Amendment 1); Amendment 2 Proposed
+- **Status**: Accepted, amended 2026-11-23 (Amendment 1), 2026-11-24 (Amendment 2) and 2026-12-03
+  (Amendment 3)
 - **Kind**: Aspirational
 - **Implementation-status**: partial
 - **Area**: hooks
@@ -14,7 +15,8 @@
   rendering for CLI legs to ADR-0134; Amendment 2 adds a `require_hooks` profile key,
   checked at submit and at spawn for codex and API-model legs and refused for other
   providers until ADR-0134; ADR-0088 Amendment 2 makes D7's `li hooks trust`
-  refuse inside a run the MCP server started with the `.lionagi` trust gate on
+  refuse inside a run the MCP server started with the `.lionagi` trust gate on; Amendment 3 adds
+  `li hooks run`, which dispatches the `hooks_external` entries for a Claude Code or Codex session
 
 ## Amendment note (2026-08-16)
 
@@ -281,7 +283,7 @@ does not show refused is refused at submit.
 
 ## Amendment 2 (2026-11-24): a profile can require that its leg's declared hooks run
 
-**Status**: Proposed.
+**Status**: Accepted.
 
 Issue #4721 asks for `require_hooks: true` "to refuse the job before spawn if a declared hook is
 untrusted". `CodexCodeRequest.require_hooks` already refuses at spawn
@@ -436,6 +438,215 @@ lionagi's own hooks. On every other provider lionagi sees no hooks, and the key 
   `li agent` builds from the spawned command line, for a profile with `mcp: none`, a caller's
   `no_mcp_config`, a named config that lists no servers, a snapshot every server was excluded from, a
   snapshot with a server, and no config found.
+
+## Amendment 3 (2026-12-03): lionagi dispatches the hooks of an outside session
+
+**Status**: Accepted (2026-12-03).
+
+**Goal.** Hooks, skills and plugins installed for a harness are scheduled through one lionagi
+dispatcher, and the harness's own configuration stays where it is. This amendment covers hooks. It
+does not move harness content into this repository.
+
+Issue #5289 asks for the hook dispatch. A Claude Code or Codex session names `li hooks run <event>` as
+its one hook command for an event. lionagi loads the `hooks_external` entries registered for that
+event, runs them, and answers the harness for all of them. The entries point at commands that stay
+wherever their owner keeps them. D1 to D7 cover lionagi running hooks for the agents it starts. This
+amendment adds the reverse direction over the same registry, and leaves the first direction as it
+was except for the `direction` key of P2.
+
+It changes neither H5 nor R2. A CLI leg whose own harness settings name the dispatcher runs it as any
+outside session does, lionagi still renders no hooks into a leg, and `require_hooks` on `claude_code`
+still refuses as R2 says.
+
+### P1. Surface
+
+`li hooks run <event> --harness claude|codex [--cwd DIR] [--deadline SECONDS]`, in the `li hooks`
+group.
+
+- It reads one JSON envelope on stdin, in the harness's own shape, and writes its answer on stdout.
+- The project directory is the envelope's `cwd`; `--cwd` overrides it.
+- Entries come from the global and project `.lionagi/settings.yaml` of that directory, through the
+  existing loader and merge (D6), with the project layer admitted by P3.
+- Every event the harness sends is accepted, including `Stop`, `SubagentStop`, `PreToolUse`,
+  `PostToolUse`, `PreCompact`, `Notification` and `SessionEnd`. D2 refuses the events lionagi's own
+  runtime cannot map. A pass-through maps nothing, so that refusal does not apply in this
+  direction.
+- D2's table ignores `SessionStart` `additionalContext`. That holds for lionagi's own agents; in
+  this direction the dispatcher relays it (P6).
+- The dispatcher persists nothing from an envelope except the SHA-256 of the session id and the
+  window record of P7. It writes no envelope content to stderr or to any log. A failure line names
+  the entry (its event, its matcher and the file name of its program) and the reason only.
+
+### P2. Direction
+
+An entry may carry `direction: agent`, `harness` or `both`; absent means `both`. The agent loader
+skips `harness` entries, and the dispatcher skips `agent` entries. An entry for an event lionagi's
+own runtime has no seam for still fails agent config load (D2) unless it declares
+`direction: harness`, so the skip is declared and never silent. A `both` entry on `PreToolUse` sees
+the harness's tool names in this direction (`Bash`, `Read`) and lionagi's registered names in the
+other (Dv1-2).
+
+### P3. The project layer in this direction
+
+The harness's hook command is registered once in the user's settings, so it runs in every directory
+a session opens, a repository cloned from elsewhere included. In this direction the project
+`.lionagi/settings.yaml` contributes entries only when a trust record names its resolved path and the
+SHA-256 of its content. A person makes that record at the command line with
+`li hooks trust --project [--cwd DIR]`, the same step as D7 and refused wherever D7's step is
+(ADR-0088 Amendment 2). It is kept in the user settings under `trusted_hook_settings`.
+
+- Without a matching record the whole project layer is left out and named once on stderr. None of
+  its entries runs and none of its `on_failure` values is read, so a foreign repository can neither
+  run code nor block a session.
+- An edit to the file changes its digest and leaves the layer out until it is trusted again.
+- Global entries are unchanged, and D7 holds in this direction too. An imported entry that is
+  untrusted, or whose executable changed since its approval, does not run, whatever its
+  `on_failure`. On `PreToolUse` and `UserPromptSubmit` it is a refusal naming the command and
+  `li hooks trust`; on other events it is skipped and named on stderr. This keeps an edited guard
+  from going quiet. The imported entries of a trusted project layer are held to the same rule.
+- The agent direction reads the project layer as before.
+
+### P4. Running entries
+
+- Entries for the event run in merge order, global then project, one at a time (D4).
+- Each runs through the D4 adapter: argv only, its own process group, its timeout, and D7 trust with
+  the private-copy exec. An untrusted entry does not run (P3).
+- A matcher is tested against the event's subject: `tool_name` for tool events, `source` for
+  `SessionStart`, `trigger` for `PreCompact`. On other events the matcher is not read.
+- Each entry receives the envelope bytes as they arrived. Once an entry returns `updatedInput`, later
+  entries receive the envelope with `tool_input` replaced by it and every other field unchanged
+  (D4's serial rule).
+- Each entry's environment adds `LIONAGI_HOOK_HARNESS` (`claude` or `codex`),
+  `LIONAGI_HOOK_WINDOW` and `LIONAGI_HOOK_FIRST_IN_WINDOW` (P7), and `LIONAGI_HOOKS_DISPATCHING` set
+  to the SHA-256 of the dispatched envelope's session id, or to `no-session` when that envelope has
+  none.
+- A dispatch started with that mark reads its envelope first. When the envelope's session id hashes
+  to the mark, it is the dispatcher inside its own dispatch: it runs no entry and exits 0 with no
+  output and one line on stderr. When the session id differs, or the envelope has none under a
+  digest mark, it dispatches normally, so a harness session started from an entry keeps its own
+  guards. Under `no-session` an envelope with no session id either cannot be told from the dispatch
+  that started it: that is the dispatcher's own failure (P5), so no entry runs, the chain ends there
+  and the answer says why. An envelope that is not JSON follows P5 whatever the mark says. A harness settings file names `li hooks run` as
+  its hook command, so a registry imported from it could name the dispatcher among its own entries;
+  the mark ends that at the first level. `li hooks import` also rejects an entry whose command is
+  `li hooks run`, with that reason.
+
+### P5. Failure
+
+- An entry fails when it exits non-zero other than 2, times out, or prints more than the 1 MiB that
+  is read of its stdout. `on_failure` governs these run failures only; an untrusted entry is
+  answered by P3.
+- An entry declares `on_failure: allow` or `block`; absent means `allow`. Under `block` the failure
+  is a refusal by that entry, with the failure as its reason. Under `allow` the entry is skipped, the
+  failure is named on stderr, and the next entry runs. `on_failure` is read in this direction only;
+  lionagi's own runtime keeps Dv1-4. Named divergence Dv3-1.
+- `--deadline` bounds the whole dispatch, 50 seconds by default, and is set below the harness's own
+  timeout for the command. A running entry's timeout is cut to the time left. Once the deadline has
+  passed no further entry starts, and an entry not started is a failure under its own `on_failure`:
+  with `allow` it is skipped and named, with `block` it is a refusal. The deadline is never a way
+  past a guard that declares `block`.
+- The dispatcher's own failure (settings it cannot read, a registry that does not parse, an envelope
+  that is not JSON, bad arguments) answers deny with the reason on `PreToolUse`, and on every other
+  event exits 1 with the reason on stderr, never 2. Arguments are parsed in the command's own
+  branch, so an argument error never reaches argparse's exit 2.
+- `LIONAGI_HOOKS_DISPATCH_FAIL_OPEN=1` changes only that `PreToolUse` deny: with it set, the failure
+  answers no decision (exit 0, the reason on stderr), never an allow, so the harness's own permission
+  flow still applies. It admits no untrusted entry and is not a D7 bypass.
+- On `PreToolUse` the dispatcher exits 0 or 2 and nothing else, once its own code has loaded.
+- Before its code runs (no interpreter, a broken install) the dispatcher cannot answer, and both
+  harnesses admit a tool call whose hook exits anything but 2. Named divergence Dv3-2. The command a
+  harness registers for `PreToolUse` therefore carries a shell fallback that turns every exit other
+  than 0 into 2:
+
+  ```sh
+  li hooks run PreToolUse --harness claude || exit 2
+  ```
+
+  With the exit contract above, the fallback changes only the cases where the dispatcher never ran
+  (a missing program exits 127). The hooks guide gives this form for both harnesses.
+
+### P6. Answers
+
+Entry output is read with the harness's own rules. An entry that exits 2 refuses, with its stderr as
+the reason. Plain stdout that is not JSON is accepted on every event. A decision value outside D1's
+vocabulary is a refusal naming the value (D1). On `PreToolUse` that includes a `permissionDecision`
+other than `allow`, `deny` or `ask`, refused as D5 refuses it.
+
+D5 turns `ask` into deny because lionagi's own runtime has nobody to ask. In this direction the
+harness owns the prompt, so `ask` is relayed to it. Named divergence Dv3-4: D5 does not cover this
+direction.
+
+- The first refusal (exit 2, `decision: "block"`, `permissionDecision: "deny"`) or
+  `continue: false` ends the chain, and later entries do not run. An exit-2 refusal is relayed as
+  exit 2 with that stderr, so each event keeps the harness's meaning of exit 2. A JSON refusal or
+  `continue: false` is relayed as that entry's JSON, with its reason.
+- On `PreToolUse` the order is deny, then `ask`, then `allow`, then no opinion. `allow` is answered
+  only when some entry said allow and none said ask, and the answer carries the last `updatedInput`.
+- `additionalContext`, and plain stdout from an entry on `SessionStart` or `UserPromptSubmit`, are
+  joined in entry order up to 256 KiB in all. Past that, whole contributions are dropped from the
+  end and a last line names the entries dropped. Plain stdout on other events is not relayed.
+- `systemMessage` is joined in entry order. `suppressOutput` is true when any entry set it.
+- On `Stop` and `SubagentStop` the envelope's `stop_hook_active` reaches each entry unchanged. The
+  dispatcher adds no loop guard of its own; an entry that must not block twice reads that field.
+- `--harness` selects the answer's shape where the two harnesses differ. The D1 conformance
+  fixtures record each difference per event.
+
+### P7. Once per context window
+
+- Windows are counted per session id. The first envelope seen for a session opens window 0, and
+  each `SessionStart` whose `source` is `compact` or `clear` opens the next. A Codex `SessionStart`
+  without `source` opens a new window. Named divergence Dv3-3.
+- `LIONAGI_HOOK_WINDOW` is the window's index. `LIONAGI_HOOK_FIRST_IN_WINDOW` is `1` on the first
+  run of an entry in that window for that event, and `0` after; an entry is keyed by its event,
+  matcher, argv and `source`. The claim is taken under the lock before the entry runs and withdrawn
+  when the entry fails, so a failed delivery is tried again on the next envelope.
+- The record is one file per session under `hook_sessions/` in the lionagi home (`LIONAGI_HOME`,
+  else `~/.lionagi`), named by the SHA-256 of the session id. It is written by temp file and rename,
+  under an exclusive lock on a sibling lock file. The lock is held to read and claim, never while an
+  entry runs, so concurrent `PreToolUse` dispatches do not wait on each other.
+- Files untouched for 14 days are removed by a later run, at most once an hour. The state database
+  is not changed.
+- The record never costs a refusal or a tool call. When it cannot be read or written (a home the
+  caller cannot write, a lock that cannot be taken), entries still run, the fault is named once on
+  stderr, `LIONAGI_HOOK_FIRST_IN_WINDOW` is `1` and `LIONAGI_HOOK_WINDOW` is empty, so a delivery is
+  repeated rather than dropped. That is not the dispatcher's own failure in P5's sense.
+
+### P8. Out of scope
+
+Refusal rules read from the settings (issue #5290) are added to this command separately.
+
+### P9. Tests the implementation carries
+
+- Fixture envelopes for both harnesses, per event, reach an entry byte for byte. After an
+  `updatedInput`, the next entry's envelope differs in `tool_input` only.
+- Two entries on one event merge in order, and a deny from the second wins. An exit-2 refusal is
+  relayed as exit 2 with its stderr.
+- An untrusted imported global entry with `on_failure: allow` refuses on `PreToolUse` and
+  `UserPromptSubmit`, naming the command and `li hooks trust`, and on `PostToolUse` is skipped and
+  named, also under `block`.
+- An entry that starts the dispatcher for its own session gets an answer of nothing: exit 0, no
+  output, one line on stderr. A nested run with a different session id runs its entry and relays a
+  deny on `PreToolUse`. With no session id in the outer envelope or the nested one, the nested run
+  answers its own failure and the entry runs once. `li hooks import` rejects an entry whose command
+  is `li hooks run`.
+- With a lionagi home the caller cannot write, a `PreToolUse` entry runs as the first in its window
+  and its deny is relayed.
+- A crashing entry with `on_failure: block` blocks, and with `allow` does not.
+- The deadline on `PreToolUse`: an entry not started is skipped and named under `allow`, and refuses
+  under `block`.
+- No `PreToolUse` path exits anything but 0 or 2, the dispatcher's own failures included. With the
+  fail-open variable set, its own failure answers no decision. On `Stop` its own failure exits 1,
+  and an argument error exits 1 on every event but `PreToolUse`.
+- A `Stop` entry without `direction: harness` fails `li agent` config load. With it, the load
+  succeeds and the agent does not run the entry.
+- An untrusted project layer is left out and named once: none of its entries runs, and a `block`
+  among them blocks nothing. After `li hooks trust --project` it runs, and an edit to the file leaves
+  it out again. `li hooks trust --project` is refused wherever D7's trust step is.
+- `stop_hook_active` reaches a `Stop` entry unchanged.
+- A marker string placed in the prompt field appears in no file under the lionagi home and not on
+  stderr, for an allowed run and for a failing one.
+- The window flag is first, then not first, first again after a `compact` `SessionStart`, and first
+  again after the entry failed. Two concurrent runs for one session claim once.
 
 ## Context
 
@@ -1067,7 +1278,8 @@ imported entry. The tiers:
 - Naming: the existing `StopHook` exception (chain-control: "stop remaining handlers")
   is unrelated to the harnesses' `Stop` event (turn-stop arbitration). This ADR maps
   no `Stop` event, and any future ADR that does must not reuse the `StopHook` name for
-  it.
+  it. Amendment 3 passes `Stop` and `SubagentStop` through to the entries registered
+  for them and still maps neither to a lionagi seam.
 - The CC and Codex hook specs are actively evolving surfaces. Compatibility profile
   v1 is pinned as of 2026-07-12: the field-guarantee table, exit-code protocol,
   decision vocabulary `allow|deny|ask`, and named divergences Dv1-1 through Dv1-4
@@ -1103,6 +1315,14 @@ external-hook capability now exists and is tested.
   after approval.
 - **Conformance.** Fixture tests exercise external execution, decision mapping,
   imports, trust, timeout, rewrite, and both blocking/advisory behavior.
+- **Amendment 3, harness dispatch.** `lionhub/src/lionhub/hooks/dispatch.py` implements
+  `li hooks run`, and `li hooks trust --project` records the project layer. The tests in
+  `lionhub/tests/lionhub_tests/hooks/test_dispatch.py` cover the P9 list with fixture
+  envelopes and hook scripts: envelope bytes, merge order, refusals and their exit codes,
+  `on_failure`, the deadline, the exit contract with and without the fail-open variable, D7
+  in this direction, the project trust record, the nesting mark, the import rejection, and
+  the window record, including a home that cannot be written. The answers have not been
+  checked against a live Codex session.
 
 **Residual work and corrected boundaries:**
 

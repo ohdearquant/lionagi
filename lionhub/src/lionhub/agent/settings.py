@@ -74,13 +74,25 @@ def apply_hooks_from_settings(
     return config
 
 
-def parse_external_hooks(external_config: dict[str, Any]) -> list[dict[str, Any]]:
+_DIRECTIONS = ("agent", "harness", "both")
+_ON_FAILURE = ("allow", "block")
+
+
+def parse_external_hooks(
+    external_config: dict[str, Any], *, direction: str = "agent"
+) -> list[dict[str, Any]]:
     """Parse + validate a ``hooks_external:`` block into flat entry dicts.
 
-    Each returned entry is ``{event, matcher, command, timeout, source}``.
-    Raises ``ExternalHookConfigError`` (a ``ValueError`` subtype) at the
-    first unmappable event, non-``command`` type, or invalid argv -- config
-    load fails loud rather than silently dropping a declared guard.
+    Each returned entry is ``{event, matcher, command, timeout, source, direction,
+    on_failure}``. *direction* is the reader: ``"agent"`` for lionagi's own runtime, which
+    skips entries declaring ``direction: harness``, or ``"harness"`` for ``li hooks run``,
+    which skips entries declaring ``direction: agent`` and accepts every event name.
+
+    Raises ``ExternalHookConfigError`` (a ``ValueError`` subtype) at the first unmappable
+    event, non-``command`` type, invalid argv, or invalid ``direction`` / ``on_failure``
+    value -- config load fails loud rather than silently dropping a declared guard. For the
+    agent reader an event lionagi has no seam for is unmappable unless its entry declares
+    ``direction: harness``.
     """
     from lionhub.hooks.external import (
         SUPPORTED_EVENTS,
@@ -88,6 +100,8 @@ def parse_external_hooks(external_config: dict[str, Any]) -> list[dict[str, Any]
         validate_argv,
     )
 
+    if direction not in ("agent", "harness"):
+        raise ValueError(f"direction must be 'agent' or 'harness', got {direction!r}")
     if not isinstance(external_config, dict):
         raise ExternalHookConfigError(
             f"hooks_external: must be a mapping of event -> matcher groups, got {external_config!r}"
@@ -95,13 +109,19 @@ def parse_external_hooks(external_config: dict[str, Any]) -> list[dict[str, Any]
 
     entries: list[dict[str, Any]] = []
     for event, matcher_groups in external_config.items():
-        if event not in SUPPORTED_EVENTS:
+        if not isinstance(event, str) or not event:
             raise ExternalHookConfigError(
-                f"hooks_external: no seam for event {event!r}; LionAGI has no "
-                f"hook point for it. Supported events: {sorted(SUPPORTED_EVENTS)}"
+                f"hooks_external: event names must be non-empty strings, got {event!r}"
             )
+        no_seam = (
+            f"hooks_external: no seam for event {event!r}; LionAGI has no hook point for it. "
+            f"Supported events: {sorted(SUPPORTED_EVENTS)}. An entry meant only for "
+            "`li hooks run` declares direction: harness."
+        )
         if not isinstance(matcher_groups, list):
             matcher_groups = [matcher_groups]
+        if direction == "agent" and event not in SUPPORTED_EVENTS and not matcher_groups:
+            raise ExternalHookConfigError(no_seam)
         for group in matcher_groups:
             if not isinstance(group, dict):
                 raise ExternalHookConfigError(
@@ -122,6 +142,25 @@ def parse_external_hooks(external_config: dict[str, Any]) -> list[dict[str, Any]
                         f"hooks_external.{event}: unsupported hook type {hook_type!r}; "
                         "only 'command' is implemented (reserved: http, mcp_tool, prompt)"
                     )
+                entry_direction = spec.get("direction", "both")
+                if entry_direction not in _DIRECTIONS:
+                    raise ExternalHookConfigError(
+                        f"hooks_external.{event}: direction must be one of "
+                        f"{', '.join(_DIRECTIONS)}, got {entry_direction!r}"
+                    )
+                on_failure = spec.get("on_failure", "allow")
+                if on_failure not in _ON_FAILURE:
+                    raise ExternalHookConfigError(
+                        f"hooks_external.{event}: on_failure must be allow or block, "
+                        f"got {on_failure!r}"
+                    )
+                if direction == "agent":
+                    if entry_direction == "harness":
+                        continue
+                    if event not in SUPPORTED_EVENTS:
+                        raise ExternalHookConfigError(no_seam)
+                elif entry_direction == "agent":
+                    continue
                 command = validate_argv(spec.get("command"))
                 entries.append(
                     {
@@ -130,6 +169,8 @@ def parse_external_hooks(external_config: dict[str, Any]) -> list[dict[str, Any]
                         "command": command,
                         "timeout": float(spec.get("timeout", 60.0)),
                         "source": spec.get("source"),
+                        "direction": entry_direction,
+                        "on_failure": on_failure,
                     }
                 )
     return entries

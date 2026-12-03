@@ -81,6 +81,7 @@ _PRELOAD_MODULES = (
     "lionagi.hooks",
     "lionhub.state.message_retry",
     "lionagi.hooks.bus",
+    "lionhub.hooks.dispatch",
     "lionagi.libs.file.process",
     "lionhub.orchestration.frontmatter",
     "lionagi.libs.schema.load_pydantic_model_from_schema",

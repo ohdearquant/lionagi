@@ -14,6 +14,7 @@
     "handshake",
     "hooks",
     "hooks import",
+    "hooks run",
     "hooks trust",
     "invoke",
     "invoke end",
@@ -93,9 +94,9 @@
     "team send",
     "team show"
   ],
-  "available_path_count": 92,
+  "available_path_count": 93,
   "catalog": {
-    "verb_count": 76,
+    "verb_count": 77,
     "available_count": 50,
     "max_ops": 8,
     "verb_names": [
@@ -113,6 +114,7 @@
       "flow.submit",
       "handshake",
       "hooks.import",
+      "hooks.run",
       "invoke.end",
       "invoke.list",
       "invoke.start",
@@ -236,7 +238,7 @@
           "summary",
           "verb"
         ],
-        26
+        27
       ],
       [
         [
@@ -814,6 +816,50 @@
         ]
       }
     },
+    "hooks run": {
+      "path": "hooks run",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "hooks run",
+        "properties": {
+          "event": {
+            "type": "string",
+            "description": "The hook event the harness is running, such as PreToolUse, Stop or SessionStart. Every event the harness sends is accepted.",
+            "x-positional": true
+          },
+          "harness": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex"
+            ],
+            "description": "The harness running this command: claude for Claude Code, codex for Codex. Each entry sees it as LIONAGI_HOOK_HARNESS.",
+            "x-flag": "--harness"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Project directory whose settings are read. Defaults to the cwd field of the envelope on stdin.",
+            "x-flag": "--cwd"
+          },
+          "deadline": {
+            "type": "number",
+            "description": "Seconds the whole dispatch may take (default 50). Set it below the harness's own timeout for the command. An entry that has not started when it passes fails under its own on_failure.",
+            "default": 50.0,
+            "x-flag": "--deadline"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Name `li hooks run <event> --harness claude|codex` as a harness's hook command. It runs the hooks_external entries registered for the event and answers the harness once for all of them.",
+        "required": [
+          "event",
+          "harness"
+        ],
+        "x-positional-order": [
+          "event"
+        ]
+      }
+    },
     "hooks trust": {
       "path": "hooks trust",
       "stage": "static",
@@ -845,6 +891,12 @@
             ],
             "description": "The shape of the `from_path` file: claude for settings.json, codex for hooks.json.",
             "x-flag": "--format"
+          },
+          "project": {
+            "type": "boolean",
+            "description": "Trust the project's .lionagi/settings.yaml, as it is now, for `li hooks run`: its hooks_external entries run in harness sessions until the file changes.",
+            "default": false,
+            "x-flag": "--project"
           }
         },
         "additionalProperties": false
@@ -2921,7 +2973,7 @@
       }
     }
   },
-  "projection_count": 71,
+  "projection_count": 72,
   "projection_errors": {
     "dispatch": {
       "kind": "SchemaProjectionError",
@@ -2936,7 +2988,7 @@
     "hooks": {
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
-      "message": "cannot project 'hooks' action 'hooks_command': path stops at an unresolved subcommand; name one of ['import', 'trust']"
+      "message": "cannot project 'hooks' action 'hooks_command': path stops at an unresolved subcommand; name one of ['import', 'run', 'trust']"
     },
     "invoke": {
       "kind": "SchemaProjectionError",
@@ -3048,6 +3100,12 @@
       "summary": "Importing hook commands from another tool's config.",
       "reason": "it widens what this caller can reach \u2014 trusting a bundle, enabling a plugin or importing a hook command grants a right to the agent asking for it, so no machine seam would make it available here",
       "cli_path": "hooks import"
+    },
+    {
+      "name": "hooks.run",
+      "summary": "Answering a Claude Code or Codex hook event from hooks_external.",
+      "reason": "it is a harness's hook command: it reads one hook event from stdin and answers with the exit code and output that harness acts on, and under this server stdin carries the protocol itself",
+      "cli_path": "hooks run"
     },
     {
       "name": "invoke.end",
@@ -3188,7 +3246,7 @@
       "cli_path": "studio start"
     }
   ],
-  "absent_verb_count": 26,
+  "absent_verb_count": 27,
   "errors": [
     {
       "input": "",

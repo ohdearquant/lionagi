@@ -1,5 +1,14 @@
 {
+  "environment_lookups": {
+    "lionhub/src/lionhub/hooks/dispatch.py": [
+      "os.environ.get:FAIL_OPEN_ENV",
+      "os.environ.get:NESTED_ENV"
+    ]
+  },
   "package_exports": {
+    "lionhub/src/lionhub/hooks/dispatch.py": [
+      "__all__ = (\n    \"DEFAULT_DEADLINE_SECONDS\",\n    \"FAIL_OPEN_ENV\",\n    \"HARNESSES\",\n    \"NESTED_ENV\",\n    \"DispatchResult\",\n    \"add_run_arguments\",\n    \"dispatch\",\n    \"is_dispatcher_command\",\n    \"project_settings_record\",\n    \"run_hooks_dispatch\",\n)"
+    ],
     "lionhub/src/lionhub/hooks/external.py": [
       "__all__ = (\n    \"BLOCKING_EVENTS\",\n    \"PROFILE_VERSION\",\n    \"SUPPORTED_EVENTS\",\n    \"ExternalHookConfigError\",\n    \"HookVerdict\",\n    \"build_envelope\",\n    \"compute_command_hash\",\n    \"compute_executable_digest\",\n    \"compute_trust_record\",\n    \"external_hook_adapter\",\n    \"is_command_trusted\",\n    \"match_hook\",\n    \"resolve_hook_executable\",\n    \"validate_argv\",\n)"
     ],
@@ -8,6 +17,14 @@
     ]
   },
   "public_definitions": {
+    "lionhub/src/lionhub/hooks/dispatch.py": [
+      "DispatchResult",
+      "add_run_arguments",
+      "dispatch",
+      "is_dispatcher_command",
+      "project_settings_record",
+      "run_hooks_dispatch"
+    ],
     "lionhub/src/lionhub/hooks/external.py": [
       "ExternalHookConfigError",
       "HookVerdict",

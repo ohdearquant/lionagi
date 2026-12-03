@@ -913,12 +913,68 @@ li hooks import claude                   # reads .claude/settings.json
 li hooks import codex .codex/hooks.json  # explicit config path
 li hooks trust                           # review and approve pending commands
 li hooks trust --yes                     # record trust without the prompt
+li hooks trust --project                 # let `li hooks run` read this project's settings
+li hooks run PreToolUse --harness claude # answer a hook event read from stdin
 ```
 
 | Subcommand | Flags | Notes |
 |------------|-------|-------|
 | `import SOURCE [PATH]` | `--cwd` | `SOURCE` is `claude` or `codex`; `PATH` defaults to `.claude/settings.json` or `.codex/hooks.json` |
-| `trust` | `--cwd`, `--yes` | Lists pending imported hook commands and records approval (content-hashed argv) |
+| `trust` | `--cwd`, `--yes`, `--from`, `--format`, `--project` | Lists pending imported hook commands and records approval (content-hashed argv). `--project` instead records the project's `.lionagi/settings.yaml` (resolved path and SHA-256) for `li hooks run` |
+| `run EVENT` | `--harness`, `--cwd`, `--deadline` | Runs the `hooks_external` entries for `EVENT` and answers the harness once; see below |
+
+### `li hooks run`
+
+`li hooks run` is the other direction of the same registry: a Claude Code or Codex session runs
+lionagi's `hooks_external` entries as its own hooks (ADR-0048 Amendment 3). Register it once in
+the harness's user settings, one command per event, for example in Claude Code:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "*", "hooks": [{"type": "command",
+        "command": "li hooks run PreToolUse --harness claude || exit 2"}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "li hooks run Stop --harness claude"}]}
+    ]
+  }
+}
+```
+
+- The envelope is read on stdin. Entries for the event run one at a time, global settings first,
+  then the project's. Every event the harness sends is accepted.
+- The project's `.lionagi/settings.yaml` takes part only after `li hooks trust --project`, and only
+  while its content is the content trusted. Otherwise it is left out and named on stderr.
+- An entry declares `direction: agent`, `harness` or `both` (default `both`); `li hooks run` skips
+  `agent` entries and lionagi's own runtime skips `harness` entries. An entry for an event lionagi
+  has no hook point for, such as `Stop`, declares `direction: harness`.
+- An entry that exits non-zero other than 2, times out or prints more than 1 MiB of stdout fails.
+  It declares `on_failure: allow` (skipped and named, the default) or `block` (a refusal).
+- An imported entry not approved with `li hooks trust`, or whose program changed since, does not
+  run, whatever its `on_failure`: on `PreToolUse` and `UserPromptSubmit` it is a refusal naming
+  the command, on other events it is skipped and named.
+- The first refusal ends the chain: exit 2 with its stderr, `decision: block`,
+  `permissionDecision: deny`, or `continue: false`. Otherwise on `PreToolUse` an ask outranks an
+  allow, and an allow carries the last `updatedInput`. Context is joined up to 256 KiB.
+- `--deadline` (default 50 seconds) bounds the whole dispatch and stays below the harness's own
+  timeout for the command. An entry the deadline stops is a failure under its own `on_failure`.
+- On `PreToolUse` the command exits only 0 or 2; the `|| exit 2` above covers a `li` that cannot
+  start. Its own failure answers deny there; with `LIONAGI_HOOKS_DISPATCH_FAIL_OPEN=1` it answers
+  no decision instead, never an allow, so the harness's own permission flow decides. On other
+  events its own failure exits 1.
+- Each entry's environment carries `LIONAGI_HOOK_HARNESS`, `LIONAGI_HOOK_WINDOW` and
+  `LIONAGI_HOOK_FIRST_IN_WINDOW`, so an entry can act once per context window. A window ends at a
+  `SessionStart` from compaction or `/clear`. Only the SHA-256 of the session id is kept, under
+  `hook_sessions/` in the lionagi home. When that record cannot be kept, entries still run, as the
+  first in their window, and the fault is named once on stderr.
+- Entries also see `LIONAGI_HOOKS_DISPATCHING`, the SHA-256 of the session id. A `li hooks run`
+  started with it for that same session answers nothing, so an entry that starts the dispatcher
+  again ends there; another session started from an entry dispatches normally. With no session
+  id in the envelope the mark is `no-session`, and a nested `li hooks run` whose envelope has none
+  either fails as its own failure and runs no entry. `li hooks import` rejects a hook whose command
+  is `li hooks run`.
 
 ---
 
