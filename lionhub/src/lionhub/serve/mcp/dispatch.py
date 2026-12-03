@@ -112,6 +112,8 @@ _PRELOAD_MODULES = (
     "lionagi.version",
     "lionhub.agent",
     "lionhub.agent._email_in_headers",
+    "lionhub.agent.interactive_sessions",
+    "lionhub.state.codex_mirror",
     "lionhub.agent.casts.catalog",
     "lionhub.agent.casts.pack",
     "lionhub.agent.casts.pattern",

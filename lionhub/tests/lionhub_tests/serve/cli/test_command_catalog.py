@@ -43,6 +43,7 @@ _EXPECTED_CLI_SEEDS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("monitor", ("mon",), "lionhub.serve.cli.monitor"),
     ("dispatch", (), "lionhub.serve.cli.dispatch"),
     ("profile", (), "lionhub.serve.cli.profile"),
+    ("session", (), "lionhub.serve.cli.session"),
     ("doctor", (), "lionhub.serve.cli.doctor"),
     ("stats", (), "lionhub.serve.cli.stats"),
     ("plugin", (), "lionhub.serve.cli.plugin"),

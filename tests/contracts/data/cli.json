@@ -15,6 +15,7 @@
     "monitor",
     "dispatch",
     "profile",
+    "session",
     "doctor",
     "stats",
     "plugin",
@@ -25,7 +26,7 @@
     "lifecycle",
     "mcp"
   ],
-  "registry_count": 24,
+  "registry_count": 25,
   "name_map": {
     "agent": "agent",
     "casts": "casts",
@@ -49,12 +50,13 @@
     "remote": "remote",
     "runs": "runs",
     "schedule": "schedule",
+    "session": "session",
     "state": "state",
     "stats": "stats",
     "studio": "studio",
     "team": "team"
   },
-  "name_map_count": 26,
+  "name_map_count": 27,
   "top_level": [
     {
       "name": "orchestrate",
@@ -133,6 +135,11 @@
     {
       "name": "profile",
       "help": "Inspect agent profiles and their resolved models.",
+      "aliases": []
+    },
+    {
+      "name": "session",
+      "help": "Run Claude Code or Codex interactively in this terminal under a name.",
       "aliases": []
     },
     {
@@ -1529,7 +1536,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -1575,6 +1618,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -1592,7 +1642,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -1793,6 +1879,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -1810,7 +1903,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -1990,6 +2119,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -2007,7 +2143,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -2250,6 +2422,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -3150,7 +3329,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -3464,6 +3679,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -3481,7 +3703,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -3656,6 +3914,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -3673,7 +3938,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -3789,6 +4090,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -3806,7 +4114,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -3913,6 +4257,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -3930,7 +4281,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -3950,6 +4337,13 @@
         "mon": "@fixture/monitor-parser-detail",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -3967,7 +4361,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -4144,6 +4574,13 @@
           }
         },
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -4201,13 +4638,210 @@
         }
       }
     },
+    "session": {
+      "prog": "li session",
+      "actions": [
+        "@fixture/help-option",
+        {
+          "option_strings": [],
+          "dest": "session_command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "end",
+            "list",
+            "resume",
+            "show",
+            "start"
+          ],
+          "help": null
+        }
+      ],
+      "subparsers": {
+        "start": {
+          "prog": "li session start",
+          "actions": [
+            "@fixture/help-option",
+            {
+              "option_strings": [],
+              "dest": "name",
+              "required": true,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Session name."
+            },
+            {
+              "option_strings": [
+                "-a",
+                "--agent"
+              ],
+              "dest": "agent",
+              "required": true,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Agent profile whose model and account to run."
+            },
+            {
+              "option_strings": [
+                "--account"
+              ],
+              "dest": "account",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Subscription account (overrides the profile's)."
+            },
+            {
+              "option_strings": [
+                "--cwd"
+              ],
+              "dest": "cwd",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Directory to run in (default: the current one)."
+            }
+          ],
+          "subparsers": {}
+        },
+        "resume": {
+          "prog": "li session resume",
+          "actions": [
+            "@fixture/help-option",
+            {
+              "option_strings": [],
+              "dest": "name",
+              "required": true,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Session name."
+            },
+            {
+              "option_strings": [
+                "--account"
+              ],
+              "dest": "account",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Subscription account (default: the one it last ran on)."
+            }
+          ],
+          "subparsers": {}
+        },
+        "end": {
+          "prog": "li session end",
+          "actions": [
+            "@fixture/help-option",
+            {
+              "option_strings": [],
+              "dest": "name",
+              "required": true,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Session name."
+            }
+          ],
+          "subparsers": {}
+        },
+        "list": {
+          "prog": "li session list",
+          "actions": [
+            "@fixture/help-option",
+            {
+              "option_strings": [
+                "--all"
+              ],
+              "dest": "all",
+              "required": false,
+              "nargs": 0,
+              "default": false,
+              "choices": null,
+              "help": "Include ended sessions, newest first."
+            },
+            {
+              "option_strings": [
+                "--limit"
+              ],
+              "dest": "limit",
+              "required": false,
+              "nargs": null,
+              "default": 50,
+              "choices": null,
+              "help": "At most this many (default 50)."
+            }
+          ],
+          "subparsers": {}
+        },
+        "show": {
+          "prog": "li session show",
+          "actions": [
+            "@fixture/help-option",
+            {
+              "option_strings": [],
+              "dest": "name",
+              "required": true,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Session name."
+            }
+          ],
+          "subparsers": {}
+        }
+      }
+    },
     "doctor": {
       "prog": "li",
       "actions": [
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -4227,6 +4861,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": {
           "prog": "li doctor",
           "actions": [
@@ -4294,7 +4935,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -4314,6 +4991,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": {
           "prog": "li stats",
@@ -4427,7 +5111,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -4447,6 +5167,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": {
@@ -4568,7 +5295,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -4588,6 +5351,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -4717,7 +5487,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -4737,6 +5543,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -4824,7 +5637,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -4844,6 +5693,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -4878,7 +5734,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -4898,6 +5790,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -4943,7 +5842,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -4963,6 +5898,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",
@@ -5006,7 +5948,43 @@
         "@fixture/help-option",
         "@fixture/version-option",
         "@fixture/machine-option",
-        "@fixture/top-level-command"
+        {
+          "option_strings": [],
+          "dest": "command",
+          "required": true,
+          "nargs": "A...",
+          "default": null,
+          "choices": [
+            "agent",
+            "casts",
+            "dispatch",
+            "doctor",
+            "engine",
+            "handshake",
+            "hooks",
+            "invoke",
+            "kill",
+            "lifecycle",
+            "lionagi-dir",
+            "mcp",
+            "mirror",
+            "mon",
+            "monitor",
+            "o",
+            "orchestrate",
+            "plugin",
+            "profile",
+            "remote",
+            "runs",
+            "schedule",
+            "session",
+            "state",
+            "stats",
+            "studio",
+            "team"
+          ],
+          "help": null
+        }
       ],
       "subparsers": {
         "orchestrate": "@fixture/orchestrate-parser-stub",
@@ -5026,6 +6004,13 @@
         "mon": "@fixture/monitor-parser-stub",
         "dispatch": "@fixture/dispatch-parser-stub",
         "profile": "@fixture/profile-parser-stub",
+        "session": {
+          "prog": "li session",
+          "actions": [
+            "@fixture/help-option"
+          ],
+          "subparsers": {}
+        },
         "doctor": "@fixture/doctor-parser-stub",
         "stats": "@fixture/stats-parser-stub",
         "plugin": "@fixture/plugin-parser-stub",

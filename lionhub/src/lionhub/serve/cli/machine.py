@@ -735,6 +735,7 @@ _MACHINE_MODULES: dict[str, str] = {
     "team": ".team",
     "plugin": ".plugin",
     "profile": ".profile",
+    "session": ".session",
 }
 
 

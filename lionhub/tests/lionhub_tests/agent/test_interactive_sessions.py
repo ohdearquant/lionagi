@@ -1,0 +1,711 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+
+"""Named interactive sessions (ADR-0143). A stand-in provider program on PATH records its
+argv and environment; sessions are recorded in a store under the test's own directory. The
+stand-in runs as a real child process, so liveness is judged on real pids and start times."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+import textwrap
+import time
+from pathlib import Path
+
+import pytest
+
+import lionhub.agent.subscription_accounts as accounts
+from lionhub.agent import interactive_sessions as sessions
+from lionhub.agent.interactive_sessions import InteractiveSessionError
+from lionhub.state.db import StateDB
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+
+TOKEN = "tok-not-a-real-token-0123456789"
+OTHER_TOKEN = "tok-not-a-real-token-9876543210"
+
+_FAKE = """#!{python}
+import json, os, sys, time
+record = {{"argv": sys.argv[1:], "env": dict(os.environ), "cwd": os.getcwd()}}
+with open(os.environ["FAKE_RECORD"], "a") as handle:
+    handle.write(json.dumps(record) + "\\n")
+thread = os.environ.get("FAKE_THREAD")
+if thread and sys.argv[1:2] != ["resume"]:
+    day = os.path.join(os.environ["CODEX_HOME"], "sessions", "2026", "12", "03")
+    os.makedirs(day, exist_ok=True)
+    meta = {{"type": "session_meta", "payload": {{"id": thread, "cwd": os.getcwd()}}}}
+    with open(os.path.join(day, "rollout-2026-12-03T00-00-00-" + thread + ".jsonl"), "w") as f:
+        f.write(json.dumps(meta) + "\\n")
+time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
+sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
+"""
+
+
+def _role(**keys: str) -> str:
+    lines = "".join(f"{k}: {v}\n" for k, v in keys.items())
+    return f"---\n{lines}---\nYou are a role.\n"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    """A home with profiles, an accounts directory, two Codex homes and the stand-ins."""
+    home = tmp_path / "home"
+    agents = home / ".lionagi" / "agents"
+    agents.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home / ".lionagi")
+    logins = tmp_path / "logins"
+    logins.mkdir()
+    monkeypatch.setenv(accounts.LOGINS_DIR_ENV, str(logins))
+    (logins / "claude-alpha").write_text(TOKEN)
+    (logins / "claude-beta").write_text(OTHER_TOKEN)
+    codex = {}
+    for name in ("one", "two"):
+        directory = tmp_path / f"codex-{name}"
+        directory.mkdir()
+        (directory / "config.toml").write_text("")
+        codex[name] = directory.resolve()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for program in ("claude", "codex"):
+        path = bin_dir / program
+        path.write_text(_FAKE.format(python=sys.executable))
+        path.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    monkeypatch.setenv("FAKE_RECORD", str(tmp_path / "launches.jsonl"))
+    monkeypatch.setenv("CODEX_HOME", str(codex["one"]))
+    for name in ("LIONAGI_SUBAGENT_ACCOUNT", "LIONAGI_SUBAGENT_ACCOUNT_CAP", "FAKE_SLEEP"):
+        monkeypatch.delenv(name, raising=False)
+    work = tmp_path / "work"
+    work.mkdir()
+    db_path = tmp_path / "state.db"
+
+    class Env:
+        pass
+
+    e = Env()
+    e.tmp, e.agents, e.logins, e.codex, e.work, e.db_path = (
+        tmp_path,
+        agents,
+        logins,
+        codex,
+        work,
+        db_path,
+    )
+    e.store = lambda: StateDB(db_path)
+    e.profile = lambda name, **keys: (agents / f"{name}.md").write_text(_role(**keys))
+    e.launches = lambda: [
+        json.loads(line) for line in (tmp_path / "launches.jsonl").read_text().splitlines()
+    ]
+    return e
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+async def _rows(env) -> list[dict]:
+    async with env.store() as db:
+        return await db.fetch_all("SELECT * FROM interactive_sessions ORDER BY started_at")
+
+
+async def _start(env, name="work", *, profile="worker", terminal="/dev/ttys001", **kw):
+    return await sessions.start_session(
+        name, profile=profile, terminal=terminal, cwd=env.work, store=env.store, **kw
+    )
+
+
+def _dead_process() -> tuple[int, float]:
+    """A pid and start time of a process that has exited."""
+    from lionagi.ln._proc import process_create_time
+
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.2)"])
+    _, started = process_create_time(child.pid)
+    child.wait()
+    return child.pid, started
+
+
+async def _insert(env, **values):
+    row = {
+        "id": values.pop("id", os.urandom(8).hex()),
+        "name": "work",
+        "provider": "claude_code",
+        "cwd": str(env.work),
+        "terminal": "/dev/ttys001",
+        "started_at": time.time() - 60,
+        "updated_at": time.time() - 60,
+        **values,
+    }
+    columns = ", ".join(row)
+    params = ", ".join(f":{key}" for key in row)
+    async with env.store() as db:
+        await db.execute(f"INSERT INTO interactive_sessions ({columns}) VALUES ({params})", row)
+    return row["id"]
+
+
+# ---- names and profiles -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["", "Work", "-x", "a b", "x" * 65, "a/b", None, 3])
+def test_a_name_outside_the_pattern_is_refused(name):
+    with pytest.raises(InteractiveSessionError) as caught:
+        sessions.validate_session_name(name)
+    assert caught.value.kind == "invalid_input"
+
+
+def test_a_profile_on_another_provider_is_refused_and_records_nothing(env):
+    env.profile("worker", model="openai/gpt-4o")
+    with pytest.raises(InteractiveSessionError, match="Claude Code or Codex"):
+        _run(_start(env))
+    assert not env.db_path.exists() or _run(_rows(env)) == []
+
+
+# ---- start ------------------------------------------------------------------------------
+
+
+def test_start_runs_claude_with_a_minted_conversation_id_and_records_the_session(env):
+    env.profile("worker", model="claude_code/sonnet", effort="high", account="alpha")
+    assert _run(_start(env)) == 0
+    (launch,) = env.launches()
+    (row,) = _run(_rows(env))
+    conversation = row["provider_session_id"]
+    assert launch["argv"] == ["--session-id", conversation, "--model", "sonnet", "--effort", "high"]
+    assert launch["cwd"] == str(env.work.resolve())
+    assert (row["name"], row["profile"], row["provider"], row["account"]) == (
+        "work",
+        "worker",
+        "claude_code",
+        "alpha",
+    )
+    assert (row["end_reason"], row["exit_code"], row["launch"]) == ("exited", 0, 1)
+    assert row["ended_at"] is not None and row["pid"] and row["pid_started"]
+    assert row["holder_pid"] == os.getpid()
+
+
+def test_the_token_reaches_the_child_and_nothing_else(env):
+    """The record, the argv and every column hold the account's name; only the child's
+    environment holds its token."""
+    env.profile("worker", model="claude_code/sonnet", account="alpha")
+    _run(_start(env))
+    (launch,) = env.launches()
+    assert launch["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN
+    assert TOKEN not in json.dumps(launch["argv"])
+    stored = json.dumps(_run(_rows(env)))
+    assert "alpha" in stored and TOKEN not in stored
+    with sqlite3.connect(env.db_path) as conn:
+        dump = "\n".join(conn.iterdump())
+    assert TOKEN not in dump
+
+
+@pytest.mark.parametrize("account", [None, "alpha"], ids=["machine-login", "capped-account"])
+def test_the_child_does_not_inherit_the_admission_names(env, monkeypatch, account):
+    """Inherited from the caller, or set by a capped account for admission: either way the
+    names are taken out before the child starts."""
+    monkeypatch.setenv("LIONAGI_SUBAGENT_ACCOUNT", "claude_code.zeta")
+    monkeypatch.setenv("LIONAGI_SUBAGENT_ACCOUNT_CAP", "3")
+    keys = {"account": account} if account else {}
+    if account:
+        _cap(env, account, 2)
+    env.profile("worker", model="claude_code/sonnet", **keys)
+    _run(_start(env))
+    (launch,) = env.launches()
+    assert "LIONAGI_SUBAGENT_ACCOUNT" not in launch["env"]
+    assert "LIONAGI_SUBAGENT_ACCOUNT_CAP" not in launch["env"]
+
+
+def test_the_account_flag_overrides_the_profile(env):
+    env.profile("worker", model="claude_code/sonnet", account="alpha")
+    _run(_start(env, account="beta"))
+    (launch,) = env.launches()
+    assert launch["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == OTHER_TOKEN
+    assert _run(_rows(env))[0]["account"] == "beta"
+
+
+def test_an_account_that_does_not_resolve_refuses_and_records_nothing(env):
+    env.profile("worker", model="claude_code/sonnet")
+    with pytest.raises(InteractiveSessionError) as caught:
+        _run(_start(env, account="missing"))
+    assert caught.value.kind == "invalid_input"
+    assert not (env.tmp / "launches.jsonl").exists()
+    assert not env.db_path.exists() or _run(_rows(env)) == []
+
+
+def test_the_exit_code_is_returned_and_recorded(env, monkeypatch):
+    env.profile("worker", model="claude_code/sonnet")
+    monkeypatch.setenv("FAKE_EXIT", "3")
+    assert _run(_start(env)) == 3
+    assert _run(_rows(env))[0]["exit_code"] == 3
+
+
+# ---- one live session per name and per terminal -----------------------------------------
+
+
+def _live_holder() -> tuple[int, float]:
+    from lionagi.ln._proc import process_create_time
+
+    return os.getpid(), process_create_time(os.getpid())[1]
+
+
+@pytest.mark.parametrize(
+    ("held", "start"),
+    [
+        ({"name": "work", "terminal": "/dev/ttys009"}, {"name": "work"}),
+        ({"name": "other", "terminal": "/dev/ttys001"}, {"name": "work"}),
+    ],
+    ids=["name", "terminal"],
+)
+def test_a_live_session_holds_its_name_and_its_terminal(env, held, start):
+    env.profile("worker", model="claude_code/sonnet")
+    holder, started = _live_holder()
+    _run(sessions_ensure_table(env))
+    _run(_insert(env, holder_pid=holder, holder_started=started, **held))
+    with pytest.raises(InteractiveSessionError) as caught:
+        _run(_start(env, **start))
+    assert caught.value.kind == "conflict"
+    assert len(_run(_rows(env))) == 1
+    assert not (env.tmp / "launches.jsonl").exists()
+
+
+async def sessions_ensure_table(env):
+    async with env.store():
+        pass
+
+
+def test_a_dead_session_is_closed_and_frees_its_name(env):
+    env.profile("worker", model="claude_code/sonnet")
+    pid, started = _dead_process()
+    _run(sessions_ensure_table(env))
+    stale = _run(_insert(env, holder_pid=pid, holder_started=started, pid=pid, pid_started=started))
+    assert _run(_start(env)) == 0
+    rows = {row["id"]: row for row in _run(_rows(env))}
+    assert rows[stale]["end_reason"] == "found_dead" and rows[stale]["ended_at"] is not None
+    assert len(rows) == 2
+
+
+# ---- liveness is judged on every read ---------------------------------------------------
+
+
+def test_a_read_closes_a_dead_session_at_the_time_of_the_read(env):
+    pid, started = _dead_process()
+    _run(sessions_ensure_table(env))
+    _run(_insert(env, holder_pid=pid, holder_started=started, pid=pid, pid_started=started))
+
+    async def read():
+        async with env.store() as db:
+            return await sessions.list_sessions(db, include_ended=True)
+
+    before = time.time()
+    (row,) = _run(read())
+    assert row["state"] == "ended" and row["end_reason"] == "found_dead"
+    assert before <= row["ended_at"] <= time.time()
+    assert _run(_rows(env))[0]["end_reason"] == "found_dead"
+
+
+def test_a_read_only_store_reports_a_dead_session_without_writing(env):
+    pid, started = _dead_process()
+    _run(sessions_ensure_table(env))
+    _run(_insert(env, holder_pid=pid, holder_started=started, pid=pid, pid_started=started))
+
+    async def read():
+        async with StateDB(env.db_path, readonly=True) as db:
+            listed = await sessions.list_sessions(db, persist=False, include_ended=True)
+            shown = await sessions.get_session(db, "work", persist=False)
+            return listed, shown
+
+    (listed,), shown = _run(read())
+    for row in (listed, shown):
+        assert (row["state"], row["end_reason"], row["recorded"]) == ("ended", "found_dead", False)
+    assert _run(_rows(env))[0]["ended_at"] is None
+
+
+def test_a_live_child_reads_live_even_after_its_launcher_is_gone(env):
+    holder, holder_started = _dead_process()
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        from lionagi.ln._proc import process_create_time
+
+        _, child_started = process_create_time(child.pid)
+        _run(sessions_ensure_table(env))
+        _run(
+            _insert(
+                env,
+                holder_pid=holder,
+                holder_started=holder_started,
+                pid=child.pid,
+                pid_started=child_started,
+            )
+        )
+
+        async def read():
+            async with env.store() as db:
+                return await sessions.list_sessions(db)
+
+        (row,) = _run(read())
+        assert row["state"] == "live"
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_a_store_without_the_table_reads_as_no_sessions(env):
+    """An 11 store last opened by a build without the table, read without applying the
+    schema: no sessions and no session named, never an error."""
+    _run(sessions_ensure_table(env))
+    with sqlite3.connect(env.db_path) as conn:
+        conn.execute("DROP TABLE interactive_sessions")
+
+    async def read():
+        async with StateDB(env.db_path, readonly=True) as db:
+            listed = await sessions.list_sessions(db, persist=False, include_ended=True)
+            try:
+                await sessions.get_session(db, "work", persist=False)
+            except InteractiveSessionError as exc:
+                return listed, exc.kind
+            return listed, None
+
+    assert _run(read()) == ([], "not_found")
+    with sqlite3.connect(env.db_path) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "interactive_sessions" not in tables
+
+
+def test_a_compatibility_open_without_the_table_reads_as_no_sessions(env):
+    """The compatibility open, used by an application that manages the store itself, never
+    creates tables either; it answers the same way."""
+    from lionhub.state.compat import CompatibilityProfile, read_closure
+
+    _run(sessions_ensure_table(env))
+    with sqlite3.connect(env.db_path) as conn:
+        conn.execute("DROP TABLE interactive_sessions")
+        conn.execute("UPDATE schema_meta SET value = 'manager' WHERE key = 'lineage'")
+        profile = CompatibilityProfile(
+            name="sessions-absent",
+            version=1,
+            closure=read_closure(conn, ["sessions"]),
+            writes={},
+            operations={"probe"},
+        )
+
+    async def read():
+        async with StateDB(env.db_path, compatibility=profile) as db:
+            listed = await sessions.list_sessions(db, persist=False, include_ended=True)
+            try:
+                await sessions.get_session(db, "work", persist=False)
+            except InteractiveSessionError as exc:
+                return listed, exc.kind
+            return listed, None
+
+    assert _run(read()) == ([], "not_found")
+    with sqlite3.connect(env.db_path) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "interactive_sessions" not in tables
+
+
+# ---- the account's slot -----------------------------------------------------------------
+
+
+def _cap(env, name: str, cap: int) -> None:
+    (env.logins / accounts.ACCOUNTS_FILE).write_text(
+        f"[claude_code.{name}]\nmax_concurrent = {cap}\n"
+    )
+
+
+async def _wait_for_pid(env, name="work", timeout=20.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        async with env.store() as db:
+            row = await db.fetch_one(
+                "SELECT pid FROM interactive_sessions WHERE name = :n AND ended_at IS NULL",
+                {"n": name},
+            )
+        if row and row["pid"]:
+            return row["pid"]
+        await asyncio.sleep(0.05)
+    raise AssertionError("the session never recorded its process")
+
+
+def test_the_slot_is_held_while_the_session_lives_and_freed_when_it_ends(env, monkeypatch):
+    env.profile("worker", model="claude_code/sonnet", account="alpha")
+    _cap(env, "alpha", 1)
+    monkeypatch.setenv("FAKE_SLEEP", "30")
+
+    async def scenario():
+        running = asyncio.ensure_future(_start(env))
+        await _wait_for_pid(env)
+        with pytest.raises(InteractiveSessionError) as caught:
+            await _start(env, "second", terminal="/dev/ttys002")
+        assert caught.value.kind == "conflict"
+        result = await sessions.end_session("work", store=env.store, grace=5.0)
+        assert await running == -signal.SIGTERM
+        return result
+
+    result = _run(scenario())
+    assert (result["ended"], result["outcome"]) == (True, "ended")
+    names = [row["name"] for row in _run(_rows(env))]
+    assert names == ["work"]  # the refused start recorded nothing
+    row = _run(_rows(env))[0]
+    assert row["end_reason"] == "ended"
+    monkeypatch.setenv("FAKE_SLEEP", "0")
+    assert _run(_start(env, "third", terminal="/dev/ttys003")) == 0
+
+
+_HOLDER = textwrap.dedent(
+    """
+    import sys
+    from lionagi.ln.concurrency import run_async
+    from lionhub.agent.interactive_sessions import start_session
+    from lionhub.state.db import StateDB
+
+    sys.exit(run_async(start_session(
+        "held", profile="worker", terminal="/dev/ttys009", cwd=sys.argv[2],
+        store=lambda: StateDB(sys.argv[1]),
+    )))
+    """
+)
+
+
+def test_the_slot_is_freed_and_the_session_found_dead_when_its_processes_are_gone(env, monkeypatch):
+    """The launching li and its child are killed outright, as when the terminal closes: the
+    slot stays held while the child runs, and once both are gone the next read closes the
+    session as found dead and the account admits again."""
+    env.profile("worker", model="claude_code/sonnet", account="alpha")
+    _cap(env, "alpha", 1)
+    monkeypatch.setenv("FAKE_SLEEP", "60")
+    holder = subprocess.Popen(
+        [sys.executable, "-c", _HOLDER, str(env.db_path), str(env.work)],
+        start_new_session=True,
+    )
+    try:
+        child = _run(_wait_for_pid(env, "held"))
+        monkeypatch.setenv("FAKE_SLEEP", "0")
+        os.kill(holder.pid, signal.SIGKILL)
+        holder.wait()
+        # The launcher is gone; its child still runs, so the slot is still held.
+        with pytest.raises(InteractiveSessionError) as caught:
+            _run(_start(env, "second", terminal="/dev/ttys002"))
+        assert caught.value.kind == "conflict"
+        os.kill(child, signal.SIGKILL)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        assert _run(_start(env, "third", terminal="/dev/ttys003")) == 0
+
+        async def read():
+            async with env.store() as db:
+                return await sessions.get_session(db, "held")
+
+        row = _run(read())
+        assert (row["state"], row["end_reason"]) == ("ended", "found_dead")
+    finally:
+        if holder.poll() is None:
+            os.killpg(holder.pid, signal.SIGKILL)
+            holder.wait()
+
+
+# ---- end ---------------------------------------------------------------------------------
+
+
+def test_end_never_signals_a_pid_that_is_not_the_recorded_process(env):
+    """A pid reused by another process carries another start time: nothing is signalled."""
+    holder, holder_started = _live_holder()
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        _run(sessions_ensure_table(env))
+        _run(
+            _insert(
+                env,
+                holder_pid=holder,
+                holder_started=holder_started,
+                pid=other.pid,
+                pid_started=1.0,
+            )
+        )
+        result = _run(sessions.end_session("work", store=env.store, grace=0.5))
+        assert other.poll() is None
+        assert result["session"]["state"] == "ended"
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_end_closes_a_session_whose_process_cannot_be_checked_and_signals_nothing(env, monkeypatch):
+    """A pid whose start time cannot be read (another user's process) reads as live and keeps
+    the name, so `end` must be able to close it by name, and it must signal nothing."""
+    import lionagi.ln._proc as proc
+
+    holder, holder_started = _live_holder()
+    unreadable = 4_194_301
+    real = proc.process_create_time
+    monkeypatch.setattr(
+        proc,
+        "process_create_time",
+        lambda pid: ("unknown", None) if pid == unreadable else real(pid),
+    )
+    signalled: list[tuple[int, int]] = []
+    monkeypatch.setattr(sessions, "_signal", lambda pid, signum: signalled.append((pid, signum)))
+    _run(sessions_ensure_table(env))
+    _run(
+        _insert(
+            env,
+            holder_pid=holder,
+            holder_started=holder_started,
+            pid=unreadable,
+            pid_started=1.0,
+        )
+    )
+
+    async def state() -> str:
+        async with env.store() as db:
+            return (await sessions.get_session(db, "work"))["state"]
+
+    assert _run(state()) == "live"
+    result = _run(sessions.end_session("work", store=env.store, grace=0.2))
+    assert (result["ended"], result["outcome"]) == (True, "closed_unchecked")
+    assert result["session"]["state"] == "ended"
+    assert result["session"]["end_reason"] == "ended"
+    assert signalled == []
+
+
+def test_end_of_an_ended_session_reports_it_as_it_is(env):
+    env.profile("worker", model="claude_code/sonnet")
+    _run(_start(env))
+    result = _run(sessions.end_session("work", store=env.store))
+    assert (result["ended"], result["outcome"]) == (False, "exited")
+
+
+def test_end_of_an_unknown_name_is_not_found(env):
+    _run(sessions_ensure_table(env))
+    with pytest.raises(InteractiveSessionError) as caught:
+        _run(sessions.end_session("nobody", store=env.store))
+    assert caught.value.kind == "not_found"
+
+
+# ---- resume ------------------------------------------------------------------------------
+
+
+def test_resume_relaunches_the_conversation_on_another_account_and_records_the_move(env):
+    env.profile("worker", model="claude_code/sonnet", account="alpha")
+    _run(_start(env))
+    assert (
+        _run(
+            sessions.resume_session(
+                "work", terminal="/dev/ttys004", account="beta", store=env.store
+            )
+        )
+        == 0
+    )
+    first, second = env.launches()
+    conversation = _run(_rows(env))[0]["provider_session_id"]
+    assert second["argv"] == ["--resume", conversation, "--model", "sonnet"]
+    assert second["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == OTHER_TOKEN
+    assert second["cwd"] == first["cwd"]
+    (row,) = _run(_rows(env))
+    moves = json.loads(row["accounts"])
+    assert [(m["from"], m["to"]) for m in moves] == [("alpha", "beta")]
+    assert (row["account"], row["launch"], row["terminal"]) == ("beta", 2, "/dev/ttys004")
+    assert row["end_reason"] == "exited"
+
+
+def test_resume_defaults_to_the_account_it_last_ran_on(env):
+    env.profile("worker", model="claude_code/sonnet", account="alpha")
+    _run(_start(env))
+    _run(sessions.resume_session("work", terminal="/dev/ttys001", store=env.store))
+    assert env.launches()[1]["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN
+
+
+def test_resume_refuses_while_the_session_is_live(env):
+    holder, started = _live_holder()
+    _run(sessions_ensure_table(env))
+    _run(_insert(env, holder_pid=holder, holder_started=started, provider_session_id="c-1"))
+    with pytest.raises(InteractiveSessionError) as caught:
+        _run(sessions.resume_session("work", terminal="/dev/ttys002", store=env.store))
+    assert caught.value.kind == "conflict"
+    assert not (env.tmp / "launches.jsonl").exists()
+
+
+# ---- codex -------------------------------------------------------------------------------
+
+
+def test_a_codex_session_records_the_thread_its_rollout_names(env, monkeypatch):
+    env.profile("worker", model="codex/gpt-5.5", effort="high")
+    monkeypatch.setenv("FAKE_THREAD", "0199-thread-a")
+    _run(_start(env))
+    (launch,) = env.launches()
+    assert launch["argv"] == ["-m", "gpt-5.5", "-c", 'model_reasoning_effort="high"']
+    (row,) = _run(_rows(env))
+    assert (row["provider_session_id"], row["codex_home"]) == (
+        "0199-thread-a",
+        str(env.codex["one"]),
+    )
+    _run(sessions.resume_session("work", terminal="/dev/ttys001", store=env.store))
+    assert env.launches()[1]["argv"] == ["resume", "0199-thread-a"]
+
+
+def test_a_codex_session_without_a_rollout_cannot_be_resumed(env):
+    env.profile("worker", model="codex/gpt-5.5")
+    _run(_start(env))
+    assert _run(_rows(env))[0]["provider_session_id"] is None
+    with pytest.raises(InteractiveSessionError, match="no recorded conversation id"):
+        _run(sessions.resume_session("work", terminal="/dev/ttys001", store=env.store))
+
+
+def test_a_codex_resume_on_another_home_is_refused_with_the_reason(env, monkeypatch):
+    (env.logins / accounts.ACCOUNTS_FILE).write_text(
+        f'[codex.spare]\nhome = "{env.codex["two"]}"\n'
+    )
+    env.profile("worker", model="codex/gpt-5.5")
+    monkeypatch.setenv("FAKE_THREAD", "0199-thread-b")
+    _run(_start(env))
+    with pytest.raises(InteractiveSessionError, match="only in the home that wrote it") as caught:
+        _run(
+            sessions.resume_session(
+                "work", terminal="/dev/ttys001", account="spare", store=env.store
+            )
+        )
+    assert caught.value.kind == "conflict"
+    assert len(env.launches()) == 1
+    assert _run(_rows(env))[0]["launch"] == 1
+
+
+def test_a_thread_another_session_recorded_is_not_taken_again(env, monkeypatch):
+    env.profile("worker", model="codex/gpt-5.5")
+    monkeypatch.setenv("FAKE_THREAD", "0199-thread-c")
+    _run(_start(env))
+    # The second launch writes no rollout; the first one's file is still there and newer
+    # than nothing, and it belongs to the first session.
+    monkeypatch.delenv("FAKE_THREAD")
+    _run(_start(env, "other", terminal="/dev/ttys002"))
+    rows = {row["name"]: row for row in _run(_rows(env))}
+    assert rows["work"]["provider_session_id"] == "0199-thread-c"
+    assert rows["other"]["provider_session_id"] is None
+
+
+# ---- argv shapes -------------------------------------------------------------------------
+
+
+def test_the_launch_argv_takes_no_prompt():
+    launch = sessions.SessionLaunch(
+        provider="claude_code",
+        model="opus",
+        effort=None,
+        binary="claude",
+        env={"CLAUDE_CODE_OAUTH_TOKEN": TOKEN},
+        account="alpha",
+        account_pool=None,
+        account_cap=0,
+        codex_home=None,
+    )
+    assert launch.argv("c-1", resume=False) == ["claude", "--session-id", "c-1", "--model", "opus"]
+    assert launch.argv("c-1", resume=True) == ["claude", "--resume", "c-1", "--model", "opus"]
+    assert TOKEN not in repr(launch)

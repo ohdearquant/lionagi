@@ -168,7 +168,7 @@ file.
 
 ## The catalog
 
-50 verbs are reachable. Both tables in this section are checked against the
+53 verbs are reachable. Both tables in this section are checked against the
 registry by the test suite, so a verb added or withdrawn without updating them
 fails a test rather than going unnoticed. The registry is the authority; ask it
 directly with:
@@ -219,6 +219,9 @@ python -c "from lionhub.serve.mcp import verbs as v; print(len(v.VERBS)); [print
 | `schedule.trigger` | Fire a schedule now: reports the run id allocated, never that the run ran. |
 | `schedule.validate` | Whether a ScheduleSet file resolves, and what each schedule resolves to. |
 | `server.info` | Which build is serving: version, contract version, uptime, verb counts. |
+| `session.end` | Stop a live named interactive session: SIGTERM to its terminal job, SIGKILL after five seconds, then the end recorded. |
+| `session.list` | Named interactive sessions, newest first, each judged live or ended as of this read: the live ones, or every one with all. |
+| `session.show` | One named interactive session: its account, conversation id, process and state. |
 | `state.ls` | Sessions in the lifecycle store with their branch and message counts. |
 | `state.stats` | Store and write-ahead-log size, per-table row counts, session status spread. |
 | `state.terminal-consumer.list` | Registered terminal consumers and their outstanding deliveries. |
@@ -246,7 +249,7 @@ against rather than a copy of it.
 
 ## Operations the surface does not offer
 
-Twenty-six further names are catalogued as **unavailable**, each with its
+Twenty-eight further names are catalogued as **unavailable**, each with its
 reason. They are not omissions: a caller that asks what exists gets the name and
 why it cannot be called, which is a different answer from the name never having
 been considered. The right-hand column below abbreviates the reason; `help=true`
@@ -278,6 +281,8 @@ returns each one in full.
 | `invoke.start` | Opening and closing a skill-level orchestration record. | no caller identity |
 | `mirror` | Mirror Claude Code sessions into Studio, live. | a process, not a call |
 | `studio.start` | The Studio server. | a process, not a call |
+| `session.resume` | Running a named interactive session. | needs the caller's terminal |
+| `session.start` | Running a named interactive session. | needs the caller's terminal |
 | `engine.run` | Run a domain-specific multi-agent pipeline. | spawns without a job record |
 | `kill` | Terminate a run, session, play or show by id. | no identity to correlate |
 | `mcp` | Serve this surface over stdio. | it is this server |

@@ -66,6 +66,12 @@
     "schedule status",
     "schedule trigger",
     "schedule validate",
+    "session",
+    "session end",
+    "session list",
+    "session resume",
+    "session show",
+    "session start",
     "state",
     "state checkpoint",
     "state doctor",
@@ -93,10 +99,10 @@
     "team send",
     "team show"
   ],
-  "available_path_count": 92,
+  "available_path_count": 98,
   "catalog": {
-    "verb_count": 76,
-    "available_count": 50,
+    "verb_count": 81,
+    "available_count": 53,
     "max_ops": 8,
     "verb_names": [
       "account.list",
@@ -155,6 +161,11 @@
       "schedule.trigger",
       "schedule.validate",
       "server.info",
+      "session.end",
+      "session.list",
+      "session.resume",
+      "session.show",
+      "session.start",
       "state.checkpoint",
       "state.doctor",
       "state.import",
@@ -215,6 +226,9 @@
       "schedule.trigger",
       "schedule.validate",
       "server.info",
+      "session.end",
+      "session.list",
+      "session.show",
       "state.ls",
       "state.stats",
       "state.terminal-consumer.list",
@@ -236,7 +250,7 @@
           "summary",
           "verb"
         ],
-        26
+        28
       ],
       [
         [
@@ -254,7 +268,7 @@
           "summary",
           "verb"
         ],
-        25
+        27
       ],
       [
         [
@@ -280,7 +294,7 @@
           "summary",
           "verb"
         ],
-        21
+        22
       ]
     ]
   },
@@ -2399,6 +2413,141 @@
         ]
       }
     },
+    "session end": {
+      "path": "session end",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "session end",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Session name.",
+            "x-positional": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "x-positional-order": [
+          "name"
+        ]
+      }
+    },
+    "session list": {
+      "path": "session list",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "session list",
+        "properties": {
+          "all": {
+            "type": "boolean",
+            "description": "Include ended sessions, newest first.",
+            "default": false,
+            "x-flag": "--all"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "At most this many (default 50).",
+            "default": 50,
+            "x-flag": "--limit"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "session resume": {
+      "path": "session resume",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "session resume",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Session name.",
+            "x-positional": true
+          },
+          "account": {
+            "type": "string",
+            "description": "Subscription account (default: the one it last ran on).",
+            "x-flag": "--account"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "x-positional-order": [
+          "name"
+        ]
+      }
+    },
+    "session show": {
+      "path": "session show",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "session show",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Session name.",
+            "x-positional": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "x-positional-order": [
+          "name"
+        ]
+      }
+    },
+    "session start": {
+      "path": "session start",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "session start",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Session name.",
+            "x-positional": true
+          },
+          "agent": {
+            "type": "string",
+            "description": "Agent profile whose model and account to run.",
+            "x-flag": "--agent",
+            "x-aliases": [
+              "-a"
+            ]
+          },
+          "account": {
+            "type": "string",
+            "description": "Subscription account (overrides the profile's).",
+            "x-flag": "--account"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Directory to run in (default: the current one).",
+            "x-flag": "--cwd"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "agent"
+        ],
+        "x-positional-order": [
+          "name"
+        ]
+      }
+    },
     "state checkpoint": {
       "path": "state checkpoint",
       "stage": "static",
@@ -2921,7 +3070,7 @@
       }
     }
   },
-  "projection_count": 71,
+  "projection_count": 76,
   "projection_errors": {
     "dispatch": {
       "kind": "SchemaProjectionError",
@@ -3003,6 +3152,11 @@
       "class": "unresolved_subcommand",
       "message": "cannot project 'schedule' action 'schedule_action': path stops at an unresolved subcommand; name one of ['apply', 'create', 'delete', 'disable', 'enable', 'export', 'get', 'limits', 'list', 'run', 'runs', 'status', 'trigger', 'validate']"
     },
+    "session": {
+      "kind": "SchemaProjectionError",
+      "class": "unresolved_subcommand",
+      "message": "cannot project 'session' action 'session_command': path stops at an unresolved subcommand; name one of ['end', 'list', 'resume', 'show', 'start']"
+    },
     "state": {
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
@@ -3029,7 +3183,7 @@
       "message": "cannot project 'team' action 'team_command': path stops at an unresolved subcommand; name one of ['create', 'list', 'ls', 'receive', 'recv', 'send', 'show']"
     }
   },
-  "projection_error_count": 21,
+  "projection_error_count": 22,
   "absent_verbs": [
     {
       "name": "casts",
@@ -3140,6 +3294,18 @@
       "cli_path": "schedule run"
     },
     {
+      "name": "session.resume",
+      "summary": "Running a named interactive session.",
+      "reason": "it runs the provider's interactive program in the caller's own terminal for as long as the session lives, and this server has no terminal to give it",
+      "cli_path": "session resume"
+    },
+    {
+      "name": "session.start",
+      "summary": "Running a named interactive session.",
+      "reason": "it runs the provider's interactive program in the caller's own terminal for as long as the session lives, and this server has no terminal to give it",
+      "cli_path": "session start"
+    },
+    {
       "name": "state.checkpoint",
       "summary": "Writes against the lifecycle store.",
       "reason": "it rewrites or removes rows in the lifecycle store that every read verb reports on, and nothing in a machine result tells a caller which of its own earlier answers the write invalidated",
@@ -3188,7 +3354,7 @@
       "cli_path": "studio start"
     }
   ],
-  "absent_verb_count": 26,
+  "absent_verb_count": 28,
   "errors": [
     {
       "input": "",

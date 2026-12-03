@@ -49,6 +49,7 @@ _CLI_SEEDS: tuple[CliSeed, ...] = (
     _cli_seed("monitor", "Observe play/agent/run progress in real-time.", aliases=("mon",)),
     _cli_seed("dispatch", "Inspect and acknowledge durable dispatch_outbox rows."),
     _cli_seed("profile", "Inspect agent profiles and their resolved models."),
+    _cli_seed("session", "Run Claude Code or Codex interactively in this terminal under a name."),
     _cli_seed("doctor", "Check the lionagi CLI environment/install for common failure modes."),
     _cli_seed("stats", "Read-only aggregate reporting over lionagi's StateDB."),
     _cli_seed("plugin", "Inspect, trust, and enable/disable LionAGI plugin bundles."),

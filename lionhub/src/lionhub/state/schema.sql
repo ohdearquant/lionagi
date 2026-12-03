@@ -284,6 +284,43 @@ CREATE TABLE IF NOT EXISTS cli_worker_spawns (
 CREATE INDEX IF NOT EXISTS idx_cli_worker_spawns_session
   ON cli_worker_spawns(session_id, confirmed_empty_at, generation_id);
 
+-- Interactive sessions: a provider CLI run in a terminal under a name (ADR-0143).
+-- A resume relaunches the row in place; launch counts the launches.
+CREATE TABLE IF NOT EXISTS interactive_sessions (
+  id                  TEXT PRIMARY KEY,
+  name                TEXT NOT NULL,
+  profile             TEXT,
+  provider            TEXT NOT NULL,
+  model               TEXT,
+  effort              TEXT,
+  account             TEXT,
+  codex_home          TEXT,
+  provider_session_id TEXT,
+  cwd                 TEXT NOT NULL,
+  terminal            TEXT NOT NULL,
+  holder_pid          INTEGER,
+  holder_started      REAL,
+  pid                 INTEGER,
+  pid_started         REAL,
+  launch              INTEGER NOT NULL DEFAULT 1,
+  started_at          REAL NOT NULL,
+  ended_at            REAL,
+  end_reason          TEXT,
+  exit_code           INTEGER,
+  accounts            TEXT NOT NULL DEFAULT '[]',
+  updated_at          REAL NOT NULL,
+  CONSTRAINT ck_interactive_sessions_provider CHECK(provider IN ('claude_code','codex')),
+  CONSTRAINT ck_interactive_sessions_end_reason
+    CHECK(end_reason IS NULL OR end_reason IN ('exited','ended','found_dead','failed_to_start'))
+);
+-- One live session per name and per terminal.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_interactive_sessions_live_name
+  ON interactive_sessions(name) WHERE ended_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_interactive_sessions_live_terminal
+  ON interactive_sessions(terminal) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_interactive_sessions_name
+  ON interactive_sessions(name, started_at);
+
 -- ── Branches ──────────────────────────────────────────────────────────────
 -- A progression with identity.  Branch config (provider, model,
 -- system_prompt, tools, effort, etc.) lives in metadata.
