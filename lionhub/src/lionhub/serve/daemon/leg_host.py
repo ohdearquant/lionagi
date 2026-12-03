@@ -31,6 +31,7 @@ import yaml
 
 from lionagi._paths import find_lionagi_dirs
 from lionhub.orchestration.scheduler.settings import _env_flag
+from lionhub.serve.daemon import leg_files
 
 __all__ = (
     "LEG_HOST_ENV",
@@ -110,6 +111,7 @@ _ALLOWED_FIELDS = frozenset(
         "action_repo",
         "action_head",
         "action_account",
+        "action_inputs",
     }
 )
 
@@ -204,6 +206,9 @@ def capabilities() -> dict[str, Any]:
         "named_account": is_leg_host,
         "max_concurrent": max_launches(),
         "hold_lock": is_leg_host and _hold_lock_path() is not None,
+        "inputs": is_leg_host,
+        "max_inputs": leg_files.MAX_INPUTS if is_leg_host else None,
+        "max_blob_bytes": leg_files.max_blob_bytes() if is_leg_host else None,
     }
 
 
@@ -346,6 +351,11 @@ def startup_refusals(*, host: str) -> list[str]:
     if not load_repos():
         reasons.append("~/.lionagi/leg_repos.yaml configures no repository")
     reasons.extend(_sandbox_refusals())
+    for limit in (leg_files.max_blob_bytes, leg_files.max_store_bytes):
+        try:
+            limit()
+        except ValueError as exc:
+            reasons.append(str(exc))
     try:
         if _hold_lock_path() is not None:
             _hold_lock_fcntl()
@@ -392,6 +402,8 @@ class LegLaunch:
     account: str | None = None
     """The subscription account the leg runs on in place of its role's, passed as
     ``li agent --account``; None runs it on the account its role names, if any."""
+    inputs: tuple[leg_files.LegInput, ...] = ()
+    """Uploaded files placed read-only in the leg's worktree before it starts."""
 
 
 def _profile_provider(agent: str) -> str | None:
@@ -477,7 +489,8 @@ def validate_launch(data: dict[str, Any]) -> LegLaunch:
             raise ValueError(
                 f"action_account: {account!r} is not an account this host has for {provider}"
             ) from None
-    return LegLaunch(repo=repo, head=head, agent=agent, account=account)
+    inputs = leg_files.parse_inputs(data.get("action_inputs"))
+    return LegLaunch(repo=repo, head=head, agent=agent, account=account, inputs=inputs)
 
 
 def _worktree_path(repo: LegRepo, invocation_id: str) -> Path:

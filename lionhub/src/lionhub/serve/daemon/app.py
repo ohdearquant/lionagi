@@ -412,9 +412,11 @@ async def _refuse_or_prepare_leg_host() -> None:
         await leg_host.sweep_worktrees(repo, live=set())
 
 
-#: The write routes a leg host serves: a launch and its cancellation. Every other write
-#: answers 403 there, so a caller holding the bearer can launch, read and cancel, nothing more.
+#: The write routes a leg host serves: a launch and its cancellation, and by PUT alone the
+#: upload of a launch's input. Every other write answers 403 there, so a caller holding the
+#: bearer can upload inputs, launch, read and cancel, nothing more.
 _LEG_HOST_WRITE_PATHS = re.compile(r"/api/launches/?|/api/invocations/[0-9a-f]{8,32}/cancel")
+_LEG_HOST_UPLOAD_PATH = re.compile(r"/api/leg-blobs/[0-9a-f]{64}")
 
 
 @asynccontextmanager
@@ -816,13 +818,20 @@ def create_daemon_app(attach: Attach | None = None) -> FastAPI:
     async def refuse_leg_host_writes(request: Request, call_next):
         from lionhub.serve.daemon import leg_host
 
+        path = request.url.path
         if (
             request.method not in ("GET", "HEAD", "OPTIONS")
             and leg_host.enabled()
-            and not _LEG_HOST_WRITE_PATHS.fullmatch(request.url.path)
+            and not _LEG_HOST_WRITE_PATHS.fullmatch(path)
+            and not (request.method == "PUT" and _LEG_HOST_UPLOAD_PATH.fullmatch(path))
         ):
             return JSONResponse(
-                {"detail": "A leg host accepts only launches and their cancellation"},
+                {
+                    "detail": (
+                        "A leg host accepts only launches, their cancellation and the upload "
+                        "of their inputs"
+                    )
+                },
                 status_code=403,
             )
         return await call_next(request)
@@ -866,7 +875,8 @@ def create_daemon_app(attach: Attach | None = None) -> FastAPI:
     async def require_json_content_type(request: Request, call_next):
         """Require an explicit media type on every state-changing /api request.
 
-        Image uploads require their binary media types. Other writes, including
+        Image uploads require their binary media types, and a leg host's input
+        upload requires application/octet-stream. Other writes, including
         bodyless actions, require JSON. See docs/internals/studio.md.
         """
         if request.method in ("GET", "HEAD", "OPTIONS"):
@@ -879,6 +889,8 @@ def create_daemon_app(attach: Attach | None = None) -> FastAPI:
         allowed = ("application/json",)
         if request.method == "POST" and upload_path is not None and upload_path.fullmatch(path):
             allowed = ("image/png", "image/jpeg", "image/gif", "image/webp")
+        elif request.method == "PUT" and _LEG_HOST_UPLOAD_PATH.fullmatch(path):
+            allowed = ("application/octet-stream",)
         if media_type not in allowed:
             return JSONResponse(
                 {"detail": f"Content-Type must be {' or '.join(allowed)}"},

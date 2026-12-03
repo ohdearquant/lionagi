@@ -39,6 +39,8 @@ On the machine that runs the legs, under the account they run as:
 | Environment variable | Leg-host admission |
 | --- | --- |
 | `LIONAGI_STUDIO_LEG_HOST_MAX_LAUNCHES` | Maximum concurrent legs (default 2). A launch beyond it receives HTTP 429. |
+| `LIONAGI_STUDIO_LEG_HOST_MAX_BLOB_BYTES` | The most bytes one uploaded input may hold (default 64 MiB). A larger upload receives HTTP 413. |
+| `LIONAGI_STUDIO_LEG_HOST_MAX_STORE_BYTES` | The most bytes the input store may hold in total, unfinished uploads included (default 4 GiB). An upload that would pass it receives HTTP 507. |
 | `LIONAGI_STUDIO_LEG_HOST_HOLD_LOCK` | Optional absolute path to a regular advisory lock file coordinated with a benchmark runner. An empty or relative value, or a host without POSIX advisory locking, refuses startup. Leave it unset to disable the check. |
 
 When a hold lock is configured, admission tries a nonblocking shared lock before taking a
@@ -72,6 +74,10 @@ the one name a leg host bound to it admits. Proxies and redirects are never foll
 `li remote run` waits for the leg and prints its result. Ctrl-C cancels the remote leg.
 `--account <name>` runs the leg on that subscription account on the leg host instead of the one
 its profile names; a launch whose response does not confirm the account is cancelled.
+`--input LOCAL PATH`, repeatable, hands the leg the file `LOCAL` at `PATH` in its worktree (see
+"What a leg is handed"). `li remote run` hashes the file, asks the host whether it holds that
+digest, uploads it only when it does not, and cancels a launch whose response does not confirm
+the inputs.
 `li remote status`, `li remote output` and `li remote cancel` take an invocation id.
 
 ## What a leg host refuses
@@ -101,7 +107,7 @@ If neither can be confirmed, the request fails before the provider process start
 
 - any `action_kind` other than `agent`;
 - any request field other than `action_kind`, `action_agent`, `action_prompt`, `action_repo`,
-  `action_head` and `action_account`. That covers `action_cwd` (only a worktree the daemon made is a working
+  `action_head`, `action_account` and `action_inputs`. That covers `action_cwd` (only a worktree the daemon made is a working
   directory there), `action_model` (the profile decides the model), extra arguments and a
   project;
 - an `action_agent` that is not a bare name (`[a-z0-9_-]+`). The name is resolved only in the
@@ -118,15 +124,24 @@ If neither can be confirmed, the request fails before the provider process start
   token cannot be read fails the leg rather than the launch. A launch that names no account runs
   on the account its role names, if any. Any caller holding the bearer may name any account in
   the host's accounts directory, including one no profile names.
+- an `action_inputs` that is not a list of at most 64 entries of the form
+  `{"path": ..., "sha256": ...}`, or that names a digest the host does not hold, or inputs that
+  together hold more than 256 MiB. Each `path` is relative, its parts separated by `/`. Each part
+  is 1 to 255 characters from `A-Z a-z 0-9 . _ -`, and is not `.` or `..`. No part is `.git`,
+  `.lionagi`, `.mcp.json` or `.claude`, compared without regard to case. The whole path is at most
+  1024 characters. Two inputs may not name the same path, or a path and a path inside it, again
+  compared without regard to case.
 
 **When the leg starts** (the invocation fails with the reason):
 
 - a head the clone cannot fetch from its `origin`;
 - a worktree whose checkout is not at the requested head;
+- an input whose path the checkout already has, or whose directories cannot be entered without
+  following a symbolic link the checkout carries, or whose copy no longer hashes to its digest;
 - a tree that carries configuration a leg would load: `.lionagi/`, `.mcp.json` or `.claude/`.
 
-**Every other write route** answers 403. A caller holding the bearer can launch, read and cancel,
-nothing more. A caller without it gets 401 from every route except `/health`.
+**Every other write route** answers 403. A caller holding the bearer can upload inputs, launch,
+read and cancel, nothing more. A caller without it gets 401 from every route except `/health`.
 
 ## What a leg is handed
 
@@ -134,6 +149,22 @@ nothing more. A caller without it gets 401 from every route except `/health`.
   removed when the leg ends, whether it completed, failed, timed out or was cancelled. Removal
   touches only that path, through `git worktree remove`. Before every leg launch the daemon also
   removes leftover worktrees whose invocation is no longer running.
+- **Its inputs**, each placed at its path after the checkout and before the check for
+  configuration a leg would load, so that check sees them. Each is a new file of mode 0444,
+  created without following a symbolic link and never over a path the checkout has. Directories
+  an input needs are created and entered one part at a time, again without following a link, so
+  a tracked symbolic link to a directory cannot carry an input outside the worktree. The copy is
+  hashed again after it is written. Mode 0444 is a permission bit: a leg running as the host's
+  account can change it, so an input is the leg's to read, not a file it cannot alter.
+
+  Uploads are kept by digest in `~/.lionagi/leg_blobs` under the host's account, outside every
+  worktree and outside every path a leg's sandbox lets it write. An upload must carry
+  `Content-Length` and `Content-Type: application/octet-stream`; it is refused with 411 without
+  the length, with 415 without that type, and with 422 when the body is not exactly that long or does not hash to the digest
+  it is sent to. The size limits hold on the bytes as they arrive, and an upload is renamed to its
+  digest only once it checks out. Before each upload and each launch the host removes blobs that
+  no upload, presence check or launch has used for 7 days, and uploads left unfinished for a day.
+  It never removes a blob that a launch being set up or a running leg names.
 - **An environment built from an allow-list**: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`,
   `LC_ALL`, `LC_CTYPE`, `TERM`, `TMPDIR`, `CLAUDE_CODE_OAUTH_TOKEN` when the daemon has it, and
   `LIONAGI_HOME` and `LIONAGI_LOGINS_DIR` when the daemon has them, so the leg finds its accounts in
@@ -200,8 +231,10 @@ when it exits, fails or is cancelled.
 
 | Route | Purpose |
 |---|---|
-| `GET /api/launches/capabilities` | `{"leg_host": true, "pinned_head": true, "named_account": true, "max_concurrent": N}`; `li remote` refuses a daemon that is not a leg host, and refuses `--account` on one without `named_account` |
-| `POST /api/launches/` | start a leg; the 202 echoes `action_head`, and `action_account` when the launch named one |
+| `GET /api/launches/capabilities` | `{"leg_host": true, "pinned_head": true, "named_account": true, "inputs": true, "max_inputs": 64, "max_blob_bytes": N, "max_concurrent": N}`; `li remote` refuses a daemon that is not a leg host, refuses `--account` on one without `named_account`, and refuses `--input` on one without `inputs` |
+| `GET /api/leg-blobs/{sha256}/stat` | `{"sha256": ..., "present": true or false, "size": N or null}`; a blob it finds is marked used |
+| `PUT /api/leg-blobs/{sha256}` | upload one input; answers `{"sha256": ..., "size": N, "stored": true}`, or `"stored": false` when the host already held it (the body is then not read, and the blob is marked used) |
+| `POST /api/launches/` | start a leg; the 202 echoes `action_head`, `action_account` when the launch named one, and `action_inputs` when it named any |
 | `GET /api/invocations/{id}` | status |
 | `GET /api/launches/{id}/result` | the result once the leg has exited |
 | `POST /api/invocations/{id}/cancel` | stop the leg |

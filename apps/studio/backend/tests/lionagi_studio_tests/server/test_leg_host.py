@@ -741,6 +741,9 @@ def test_a_leg_host_refuses_other_writes_but_only_after_the_bearer(
         "named_account": True,
         "max_concurrent": 2,
         "hold_lock": False,
+        "inputs": True,
+        "max_inputs": 64,
+        "max_blob_bytes": 64 * 1024 * 1024,
     }
 
 

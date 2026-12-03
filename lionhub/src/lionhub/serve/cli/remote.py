@@ -11,12 +11,14 @@ docs/guides/remote-legs.md.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import ipaddress
 import json
 import os
 import re
 import ssl
+import stat
 import sys
 import time
 import urllib.parse
@@ -122,12 +124,19 @@ def _is_loopback_or_tailnet(address: str) -> bool:
     return ip.is_loopback or any(ip in net for net in _TAILNET_NETS)
 
 
-def _call(remote: Remote, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+def _call(
+    remote: Remote,
+    method: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    *,
+    upload: Path | None = None,
+) -> Any:
     """One request to *remote*, sent straight to it: no proxy, no redirect followed.
 
     Over plain http the address the socket actually reached must be loopback or a tailnet
     address before the token is written to it, and that address is the Host sent, the one
-    name a leg host bound to it admits.
+    name a leg host bound to it admits. *upload* sends that file's bytes as the body.
     """
     conn: http.client.HTTPConnection
     if remote.scheme == "https":
@@ -151,11 +160,17 @@ def _call(remote: Remote, method: str, path: str, body: dict[str, Any] | None = 
                 )
             authority = f"[{peer}]" if ":" in peer else peer
             headers["Host"] = f"{authority}:{remote.port}"
-        payload = None
-        if body is not None:
-            payload = json.dumps(body).encode()
-            headers["Content-Type"] = "application/json"
-        conn.request(method, path, body=payload, headers=headers)
+        if upload is not None:
+            with upload.open("rb") as stream:
+                headers["Content-Type"] = "application/octet-stream"
+                headers["Content-Length"] = str(os.fstat(stream.fileno()).st_size)
+                conn.request(method, path, body=stream, headers=headers)
+        else:
+            payload = None
+            if body is not None:
+                payload = json.dumps(body).encode()
+                headers["Content-Type"] = "application/json"
+            conn.request(method, path, body=payload, headers=headers)
         response = conn.getresponse()
         status, raw = response.status, response.read()
     except (OSError, http.client.HTTPException) as exc:
@@ -205,6 +220,34 @@ def _cancel_after(remote: Remote, inv_id: str, reason: str) -> RemoteError:
     return RemoteError(f"{reason}; launch {inv_id} cancelled")
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _upload_input(remote: Remote, local: Path, path: str, caps: dict[str, Any]) -> dict[str, str]:
+    """Upload *local* unless the remote holds it already; return its launch entry."""
+    try:
+        st = local.stat()
+    except OSError as exc:
+        raise RemoteError(f"input {local}: {exc.strerror or exc}") from exc
+    if not stat.S_ISREG(st.st_mode):
+        raise RemoteError(f"input {local} is not a regular file")
+    cap = caps.get("max_blob_bytes")
+    if isinstance(cap, int) and st.st_size > cap:
+        raise RemoteError(
+            f"input {local} is {st.st_size} bytes; remote {remote.name!r} takes at most {cap}"
+        )
+    digest = _sha256_file(local)
+    held = _call(remote, "GET", f"/api/leg-blobs/{digest}/stat")
+    if not (isinstance(held, dict) and held.get("present")):
+        _call(remote, "PUT", f"/api/leg-blobs/{digest}", upload=local)
+    return {"path": path, "sha256": digest}
+
+
 def _launch(remote: Remote, args: argparse.Namespace) -> str:
     caps = _call(remote, "GET", "/api/launches/capabilities")
     if not (isinstance(caps, dict) and caps.get("leg_host") and caps.get("pinned_head")):
@@ -214,6 +257,11 @@ def _launch(remote: Remote, args: argparse.Namespace) -> str:
         raise RemoteError(
             f"remote {remote.name!r} does not take a named account; it would run the profile's own"
         )
+    named_inputs = getattr(args, "inputs", None) or []
+    if named_inputs and not caps.get("inputs"):
+        # A host without the field would drop it and run the leg without its files.
+        raise RemoteError(f"remote {remote.name!r} does not take input files")
+    inputs = [_upload_input(remote, Path(local), path, caps) for local, path in named_inputs]
     body = {
         "action_kind": "agent",
         "action_agent": args.agent,
@@ -223,6 +271,8 @@ def _launch(remote: Remote, args: argparse.Namespace) -> str:
     }
     if args.account is not None:
         body["action_account"] = args.account
+    if inputs:
+        body["action_inputs"] = inputs
     started = _call(remote, "POST", "/api/launches/", body)
     inv_id = started.get("invocation_id") if isinstance(started, dict) else None
     if not isinstance(inv_id, str) or not _INVOCATION_ID.fullmatch(inv_id):
@@ -235,6 +285,8 @@ def _launch(remote: Remote, args: argparse.Namespace) -> str:
         raise _cancel_after(
             remote, inv_id, f"remote {remote.name!r} did not confirm account {args.account!r}"
         )
+    if inputs and started.get("action_inputs") != inputs:
+        raise _cancel_after(remote, inv_id, f"remote {remote.name!r} did not confirm the inputs")
     return inv_id
 
 
@@ -317,6 +369,18 @@ def add_remote_subparser(subparsers: argparse._SubParsersAction) -> argparse.Arg
         default=None,
         type=_account,
         help="Subscription account on the leg host to run on instead of the profile's.",
+    )
+    run.add_argument(
+        "--input",
+        dest="inputs",
+        nargs=2,
+        action="append",
+        metavar=("LOCAL", "PATH"),
+        default=None,
+        help=(
+            "Hand the leg the file LOCAL, read-only at PATH in its worktree. The file is "
+            "uploaded once by its SHA-256 and checked on arrival. Repeat for more files."
+        ),
     )
     run.add_argument("--poll", type=float, default=5.0, help="Seconds between status reads.")
     run.add_argument("prompt", help="The leg's prompt.")
