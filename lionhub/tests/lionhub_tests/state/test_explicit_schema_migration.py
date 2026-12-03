@@ -779,7 +779,7 @@ async def test_version_eleven_adds_the_run_notice_and_the_result_heads(store_url
         assert await _snapshot(store_url) == before
         await _migrate(store_url)
         async with engine.connect() as conn:
-            assert await conn.scalar(text(_VERSION)) == "11"
+            assert await conn.scalar(text(_VERSION)) == "12"
             columns = await conn.run_sync(
                 lambda c: {
                     column["name"]: column["nullable"]
@@ -793,6 +793,7 @@ async def test_version_eleven_adds_the_run_notice_and_the_result_heads(store_url
                 "head_sha": False,
                 "first_seen_at": False,
                 "alerted_at": True,
+                "settled_at": True,
             }
             assert await conn.scalar(text("SELECT count(*) FROM schedule_result_heads")) == 0
         notice = {"target": "team", "delivered": False, "reason": "no_delivery_command"}
@@ -802,5 +803,56 @@ async def test_version_eleven_adds_the_run_notice_and_the_result_heads(store_url
             assert (await store.get_schedule_run("historical"))["notice"] == notice
             await store.update_schedule_run("historical", notice=None)
             assert (await store.get_schedule_run("historical"))["notice"] is None
+    finally:
+        await engine.dispose()
+
+
+async def test_version_twelve_adds_the_settled_time_of_a_result_head(store_url):
+    """An explicit upgrade from 11 adds an empty settled time to the result heads table, and a
+    settled head then leaves the due heads."""
+    await _seed(store_url, "11")
+    engine = create_async_engine(store_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql("ALTER TABLE schedule_result_heads DROP COLUMN settled_at")
+        before = await _snapshot(store_url)
+        assert before[0] == "11"
+        refused = StateDB(url=store_url)
+        try:
+            with pytest.raises(state.SchemaMigrationRequiredError, match="li state migrate"):
+                await refused.open()
+        finally:
+            await refused.close()
+        assert await _snapshot(store_url) == before
+        await _migrate(store_url)
+        async with engine.connect() as conn:
+            assert await conn.scalar(text(_VERSION)) == "12"
+            columns = await conn.run_sync(
+                lambda c: {
+                    column["name"]: column["nullable"]
+                    for column in inspect(c).get_columns("schedule_result_heads")
+                }
+            )
+            assert columns["settled_at"] is True
+        head = "a" * 40
+        async with StateDB(url=store_url) as store:
+            await store.create_schedule(
+                {
+                    "id": "poll",
+                    "name": "poll",
+                    "trigger_type": "github_poll",
+                    "github_repo": "owner/repo",
+                    "poll_interval_sec": 60,
+                    "action_kind": "agent",
+                    "action_model": "gpt-4.1-mini",
+                    "action_prompt": "handle it",
+                }
+            )
+            await store.record_github_result_heads("poll", "owner/repo", [(7, head)], seen_at=1.0)
+            assert len(await store.due_github_result_heads("poll", seen_before=2.0)) == 1
+            assert await store.settle_github_result_head(
+                "poll", "owner/repo", 7, head, settled_at=3.0
+            )
+            assert await store.due_github_result_heads("poll", seen_before=4.0) == []
     finally:
         await engine.dispose()

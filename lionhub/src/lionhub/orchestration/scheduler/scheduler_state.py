@@ -124,6 +124,16 @@ class SchedulerStateService(Protocol):
         alerted_at: float,
     ) -> bool: ...
 
+    async def settle_github_result_head(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        head_sha: str,
+        *,
+        settled_at: float,
+    ) -> bool: ...
+
     async def delete_github_result_heads(
         self,
         schedule_id: str,
@@ -427,6 +437,20 @@ class _DBSchedulerStateService:
         async with self._db_context() as db:
             return await db.claim_github_result_alert(
                 schedule_id, repo, pr_number, head_sha, alerted_at=alerted_at
+            )
+
+    async def settle_github_result_head(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        head_sha: str,
+        *,
+        settled_at: float,
+    ) -> bool:
+        async with self._db_context() as db:
+            return await db.settle_github_result_head(
+                schedule_id, repo, pr_number, head_sha, settled_at=settled_at
             )
 
     async def delete_github_result_heads(

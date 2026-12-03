@@ -139,6 +139,22 @@ def validate_github_repo(repo: str) -> None:
 _validate_github_repo = validate_github_repo
 
 
+def is_valid_notify_target(value: object) -> bool:
+    """Whether *value* may be a ``github_filter.notify`` target.
+
+    A target is a non-empty string with no control characters that does not start with '-':
+    it is substituted into the delivery command's arguments, where a leading '-' would be read
+    as an option. The schedule is checked when it is saved and the target again when a notice
+    is sent.
+    """
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and not value.startswith("-")
+        and not any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+    )
+
+
 __all__ = (
     "_GITHUB_OWNER_MAX",
     "_GITHUB_OWNER_RE",
@@ -157,6 +173,7 @@ __all__ = (
     "_validate_flow_yaml_spec",
     "RESULT_WITHIN_MAX_SECONDS",
     "is_absolute_result_dir",
+    "is_valid_notify_target",
     "merged_page_limit",
     "result_within_seconds",
     "validate_github_repo",
@@ -302,12 +319,7 @@ def _svc_validate_github_filter(github_filter: Any) -> None:
             )
     if "notify" in github_filter:
         notify = github_filter["notify"]
-        if (
-            not isinstance(notify, str)
-            or not notify.strip()
-            or notify.startswith("-")
-            or any(ord(ch) < 32 or ord(ch) == 127 for ch in notify)
-        ):
+        if not is_valid_notify_target(notify):
             # A target starting with '-' would reach the delivery command as an option.
             raise ValueError(
                 "github_filter.notify must be a non-empty target with no control "

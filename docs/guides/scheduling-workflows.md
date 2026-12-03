@@ -204,10 +204,13 @@ the delivery command terminal notices use: the schedule's
 The command runs by argv, never through a shell, with `{target}`, `{run_id}` and `{status}`
 replaced in its arguments, and reads JSON on standard input carrying `repo`, `pr`, `head`,
 `run_id`, `status`, `result_path` and `target`. The run's `notice` field records
-`{target, delivered, reason, exit_code}`: `reason` is `no_delivery_command` when nothing is
-configured, `delivery_command_exited_<code>` for a non-zero exit, `result_file_not_written`
-when the file could not be written and `scheduler_shutdown` when the scheduler stopped first;
-no command is run at shutdown. A notice that does not go out is logged and never changes
+`{target, delivered, reason, exit_code}`: `reason` is `notify_target_refused` when the stored
+target fails the check made when the schedule is saved, `no_delivery_command` when nothing is
+configured, `delivery_command_failed` when the command could not start,
+`delivery_command_timed_out` when it ran past its time, `delivery_command_exited_<code>` for a
+non-zero exit, `result_file_not_written` when the file could not be written and
+`scheduler_shutdown` when the scheduler stopped first; no command is run for a refused target
+or at shutdown. A notice that does not go out is logged and never changes
 the run's outcome.
 
 `"result_within": "30m"` (requires `notify`) says when a head has waited too long for its
@@ -219,7 +222,11 @@ request from GitHub: if it is still open on that head, the delivery command runs
 carrying `repo`, `pr`, `head`, `status`, `case` (`none` when there is no file, `failed` when
 the file names another status), `first_seen_at`, `result_within_seconds`, `result_path` and
 `target`. A pull request that was closed or merged, or that moved to a new head, is not
-alerted about, and a new head starts its own clock. The alert goes out at most once per head
+alerted about, and a new head starts its own clock. A head found with its completed result is
+not checked again. One check asks GitHub about at most 10 pull requests; the rest wait for the
+next poll. A pull request GitHub did not answer for is asked again after a minute, then after
+twice as long each time it fails again, up to an hour. This needs state store schema version
+12: run `li state migrate` on a store from an earlier version. The alert goes out at most once per head
 within the run retention period: once retention removes the record of an alert, a pull
 request still open on the same head is noted again and can be alerted about again after a
 fresh `result_within`. A head that has not yet fallen due is never removed by retention.

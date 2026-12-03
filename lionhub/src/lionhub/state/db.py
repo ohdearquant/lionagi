@@ -246,7 +246,7 @@ def _github_poll_target(schedule: Mapping[str, Any]) -> dict[str, Any]:
 
 # Shape and write guarantees of the schema. Creation and migration stamp the version only
 # after the required changes are ready.
-SCHEMA_VERSION = "11"
+SCHEMA_VERSION = "12"
 _CHAIN_DECISION_SCHEMA_VERSION = 7
 _ENGINE_DEF_IDENTITY_SCHEMA_VERSION = 8
 _ENGINE_DEF_IDENTITY_GUARD = (
@@ -7143,10 +7143,11 @@ class StateDB:
     async def due_github_result_heads(
         self, schedule_id: str, *, seen_before: float
     ) -> list[dict[str, Any]]:
-        """The heads *schedule_id* first saw at or before *seen_before* and has not alerted on."""
+        """The heads *schedule_id* first saw at or before *seen_before* and has neither alerted
+        on nor settled."""
         return await self._read_rows(
             "SELECT * FROM schedule_result_heads WHERE schedule_id = :sid "
-            "AND alerted_at IS NULL AND first_seen_at <= :before "
+            "AND alerted_at IS NULL AND settled_at IS NULL AND first_seen_at <= :before "
             "ORDER BY first_seen_at, repo, pr_number, head_sha",
             {"sid": schedule_id, "before": seen_before},
         )
@@ -7182,6 +7183,39 @@ class StateDB:
             )
         return result.rowcount == 1
 
+    async def settle_github_result_head(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        head_sha: str,
+        *,
+        settled_at: float,
+    ) -> bool:
+        """Stamp one head's ``settled_at`` once its completed result is found; True when this
+        write set it.
+
+        A settled head leaves :meth:`due_github_result_heads`, so its result is read once. The
+        row stays, so a later sight of the same head keeps it settled. A head already alerted
+        on or settled is left as it is.
+        """
+        async with self._tx() as conn:
+            result = await conn.execute(
+                text(
+                    "UPDATE schedule_result_heads SET settled_at = :settled_at "
+                    "WHERE schedule_id = :sid AND repo = :repo AND pr_number = :pr "
+                    "AND head_sha = :sha AND alerted_at IS NULL AND settled_at IS NULL"
+                ),
+                {
+                    "settled_at": settled_at,
+                    "sid": schedule_id,
+                    "repo": repo,
+                    "pr": pr_number,
+                    "sha": head_sha,
+                },
+            )
+        return result.rowcount == 1
+
     async def delete_github_result_heads(
         self,
         schedule_id: str,
@@ -7204,14 +7238,16 @@ class StateDB:
         return result.rowcount
 
     async def prune_github_result_heads(self, *, alerted_before: float, seen_before: float) -> int:
-        """Delete head rows alerted before *alerted_before*, or never alerted and first seen
-        before *seen_before*; returns how many went."""
+        """Delete head rows alerted or settled before *alerted_before*, or neither and first
+        seen before *seen_before*; returns how many went."""
         async with self._tx() as conn:
             result = await conn.execute(
                 text(
                     "DELETE FROM schedule_result_heads WHERE "
                     "(alerted_at IS NOT NULL AND alerted_at < :alerted_before) "
-                    "OR (alerted_at IS NULL AND first_seen_at < :seen_before)"
+                    "OR (settled_at IS NOT NULL AND settled_at < :alerted_before) "
+                    "OR (alerted_at IS NULL AND settled_at IS NULL "
+                    "AND first_seen_at < :seen_before)"
                 ),
                 {"alerted_before": alerted_before, "seen_before": seen_before},
             )
