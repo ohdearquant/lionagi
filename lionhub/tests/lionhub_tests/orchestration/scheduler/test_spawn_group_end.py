@@ -172,6 +172,174 @@ async def test_a_cancelled_wait_still_reports_the_end_of_the_group(
     assert end == GroupEnd(spawned=True, gone=True)
 
 
+def _ignores_sigterm(pid_file: Path) -> str:
+    """Code for a process that ignores SIGTERM, then names itself in *pid_file*, then sleeps."""
+    return (
+        "import os, pathlib, signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"part = pathlib.Path({str(pid_file) + '.part'!r})\n"
+        "part.write_text(str(os.getpid()))\n"
+        f"os.replace(part, {str(pid_file)!r})\n"
+        "time.sleep(120)\n"
+    )
+
+
+def _kill_if_alive(pid_file: Path) -> None:
+    if not pid_file.exists():
+        return
+    pid = int(pid_file.read_text())
+    if _alive(pid):
+        os.kill(pid, signal.SIGKILL)
+
+
+async def _wait_for_file(path: Path) -> None:
+    for _ in range(1000):
+        if path.exists():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"{path} was never written")
+
+
+async def test_a_cancel_during_the_group_end_after_a_normal_exit_still_ends_the_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The child exits on its own and leaves a member that ignores SIGTERM. A cancel landing
+    after the group's SIGTERM, in the grace wait, still gets the SIGKILL sent."""
+    monkeypatch.setattr(subprocess_mod, "_PROCESS_TERMINATION_GRACE_SECONDS", 1.0)
+    signalled = asyncio.Event()
+    real_signal = subprocess_mod.signal_group_if_witnessed
+
+    def _watched_signal(*args, **kwargs):
+        signalled.set()
+        return real_signal(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess_mod, "signal_group_if_witnessed", _watched_signal)
+    pid_file = tmp_path / "straggler.pid"
+    script = (
+        "import pathlib, subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-c', {_ignores_sigterm(pid_file)!r}], "
+        "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        f"while not pathlib.Path({str(pid_file)!r}).exists():\n"
+        "    time.sleep(0.01)\n"
+    )
+    end = GroupEnd()
+    task = asyncio.create_task(
+        spawn_and_wait([sys.executable, "-c", script], "inv-g9", group_end=end)
+    )
+    try:
+        await asyncio.wait_for(signalled.wait(), timeout=10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=10)
+        assert end == GroupEnd(spawned=True, gone=True)
+        assert not _alive(int(pid_file.read_text()))
+    finally:
+        _kill_if_alive(pid_file)
+
+
+async def test_a_cancel_during_the_end_after_a_deadline_still_ends_the_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The deadline ends a child that ignores SIGTERM. A cancel landing in the grace wait after
+    its SIGTERM still gets the SIGKILL sent, and is what the caller sees."""
+    monkeypatch.setattr(subprocess_mod, "_PROCESS_TERMINATION_GRACE_SECONDS", 1.0)
+    terminating = asyncio.Event()
+    real_terminate = subprocess_mod.aterminate_process_group
+
+    async def _watched_terminate(*args, **kwargs):
+        terminating.set()
+        await real_terminate(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess_mod, "aterminate_process_group", _watched_terminate)
+    pid_file = tmp_path / "child.pid"
+    end = GroupEnd()
+    task = asyncio.create_task(
+        spawn_and_wait(
+            [sys.executable, "-c", _ignores_sigterm(pid_file)],
+            "inv-g10",
+            deadline_seconds=3.0,
+            group_end=end,
+        )
+    )
+    try:
+        await asyncio.wait_for(terminating.wait(), timeout=10)
+        assert pid_file.exists(), "the deadline came before the child ignored SIGTERM"
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=10)
+        assert end == GroupEnd(spawned=True, gone=True)
+        assert not _alive(int(pid_file.read_text()))
+    finally:
+        _kill_if_alive(pid_file)
+
+
+async def test_a_second_cancel_during_the_end_still_ends_the_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel ends a child that ignores SIGTERM. A second cancel landing in the grace wait
+    after its SIGTERM still gets the SIGKILL sent."""
+    monkeypatch.setattr(subprocess_mod, "_PROCESS_TERMINATION_GRACE_SECONDS", 1.0)
+    terminating = asyncio.Event()
+    real_terminate = subprocess_mod.aterminate_process_group
+
+    async def _watched_terminate(*args, **kwargs):
+        terminating.set()
+        await real_terminate(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess_mod, "aterminate_process_group", _watched_terminate)
+    pid_file = tmp_path / "child.pid"
+    end = GroupEnd()
+    task = asyncio.create_task(
+        spawn_and_wait([sys.executable, "-c", _ignores_sigterm(pid_file)], "inv-g11", group_end=end)
+    )
+    try:
+        await asyncio.wait_for(_wait_for_file(pid_file), timeout=15)
+        task.cancel()
+        await asyncio.wait_for(terminating.wait(), timeout=10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=10)
+        assert end == GroupEnd(spawned=True, gone=True)
+        assert not _alive(int(pid_file.read_text()))
+    finally:
+        _kill_if_alive(pid_file)
+
+
+async def test_a_failure_to_end_the_child_after_a_cancel_still_ends_the_task_cancelled(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Ending the child fails after a cancel. The failure is logged and the caller still sees
+    its cancel, so a timeout or a task group reads a cancelled task, not a failed one."""
+    monkeypatch.setattr(subprocess_mod, "_PROCESS_TERMINATION_GRACE_SECONDS", 0.25)
+    real_terminate = subprocess_mod.aterminate_process_group
+
+    async def _terminate_then_fail(*args, **kwargs):
+        await real_terminate(*args, **kwargs)
+        raise RuntimeError("ending the child failed")
+
+    monkeypatch.setattr(subprocess_mod, "aterminate_process_group", _terminate_then_fail)
+    end = GroupEnd()
+    task = asyncio.create_task(
+        spawn_and_wait(
+            [sys.executable, "-c", "import time; time.sleep(120)"], "inv-g12", group_end=end
+        )
+    )
+    for _ in range(200):
+        if end.spawned:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.1)
+    task.cancel()
+    with caplog.at_level("ERROR", logger=subprocess_mod._log.name):
+        await asyncio.wait({task}, timeout=10)
+    assert task.done()
+    assert task.cancelled()
+    assert any(
+        record.exc_info is not None and isinstance(record.exc_info[1], RuntimeError)
+        for record in caplog.records
+    )
+
+
 async def test_a_child_that_never_started_is_not_called_spawned(tmp_path: Path) -> None:
     end = GroupEnd()
     with pytest.raises(OSError):
