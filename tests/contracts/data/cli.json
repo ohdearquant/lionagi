@@ -4293,6 +4293,7 @@
               "nargs": "A...",
               "default": null,
               "choices": [
+                "host",
                 "runs"
               ],
               "help": null
@@ -4335,6 +4336,24 @@
                   "default": false,
                   "choices": null,
                   "help": "Emit a JSON array of row objects instead of an aligned table."
+                }
+              ],
+              "subparsers": {}
+            },
+            "host": {
+              "prog": "li stats host",
+              "actions": [
+                "@fixture/help-option",
+                {
+                  "option_strings": [
+                    "--json"
+                  ],
+                  "dest": "json",
+                  "required": false,
+                  "nargs": 0,
+                  "default": false,
+                  "choices": null,
+                  "help": "Emit one JSON object instead of aligned lines."
                 }
               ],
               "subparsers": {}

@@ -135,6 +135,38 @@ def _format_stats_table(rows: list[dict[str, Any]], group_by: list[str]) -> str:
     return "\n".join(lines)
 
 
+def _describe(wrapper: dict[str, Any], render: Any) -> str:
+    """One figure's line: its value, or why there is none. Never a placeholder value."""
+    if wrapper["available"]:
+        return render(wrapper["value"])
+    return f"unavailable ({wrapper['reason_code']}): {wrapper['detail']}"
+
+
+def _format_host_load(load: dict[str, Any]) -> str:
+    cpus = load["cpu_count"]
+    platform = load["platform"] if cpus is None else f"{load['platform']} ({cpus} CPUs)"
+    lines = [
+        ("read at", load["read_at"]),
+        ("platform", platform),
+        (
+            "load average",
+            _describe(
+                load["load_average"],
+                lambda v: (
+                    f"{v['one_minute']:.2f}  {v['five_minutes']:.2f}  "
+                    f"{v['fifteen_minutes']:.2f}  (1, 5, 15 min)"
+                ),
+            ),
+        ),
+        (
+            "memory pressure",
+            _describe(load["memory_pressure"], lambda v: f"{v['level']} ({v['raw']})"),
+        ),
+    ]
+    width = max(len(label) for label, _ in lines)
+    return "\n".join(f"{label.ljust(width)}  {value}" for label, value in lines)
+
+
 def add_stats_subparser(subparsers: argparse._SubParsersAction) -> None:
     """Register `li stats` with argparse."""
     stats = subparsers.add_parser(
@@ -174,12 +206,35 @@ def add_stats_subparser(subparsers: argparse._SubParsersAction) -> None:
         help="Emit a JSON array of row objects instead of an aligned table.",
     )
 
+    host = stats_sub.add_parser(
+        "host",
+        help="Load average and memory pressure level of this machine.",
+        description=(
+            "Read the 1, 5 and 15 minute load averages and the kernel's memory "
+            "pressure level (darwin only) of the machine this command runs on. "
+            "Read-only: both come from the kernel in this process, and no other "
+            "process is started."
+        ),
+    )
+    host.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit one JSON object instead of aligned lines.",
+    )
+
 
 @auto_register(area="stats", cli=CliDeclaration(seed="stats", parser_factory=add_stats_subparser))
 def run_stats(args: argparse.Namespace) -> int:
     """Dispatch `li stats` subcommand."""
     from lionagi.ln.concurrency import run_async
     from lionhub.orchestration.console import log_error
+
+    if args.stats_command == "host":
+        from ._host_load import host_load
+
+        load = host_load()
+        print(json.dumps(load) if args.json else _format_host_load(load))
+        return 0
 
     if args.stats_command != "runs":
         return 1
@@ -266,8 +321,19 @@ def _machine_runs(argv: list[str]) -> dict[str, Any]:
         raise MachineError("invalid_input", str(exc)) from exc
 
 
+def _machine_host(argv: list[str]) -> dict[str, Any]:
+    from ._host_load import host_load
+    from .machine import machine_parser, parse_machine_argv
+
+    # No arguments: the parser exists so a stray one is refused, not ignored.
+    parse_machine_argv(machine_parser("li stats host"), argv)
+    return host_load()
+
+
 def machine_result(argv: list[str]) -> dict[str, Any]:
     """`li stats <sub> --machine`."""
     from .machine import machine_subcommand
 
-    return machine_subcommand("stats", argv, {"runs": _machine_runs}, without_seam={})
+    return machine_subcommand(
+        "stats", argv, {"host": _machine_host, "runs": _machine_runs}, without_seam={}
+    )

@@ -95,6 +95,9 @@ REVIEWED_PATHS = frozenset(
         "state version",
         # Read-only open; unsupported backends refused: no writes, creation, or migration.
         "state terminal-consumer list",
+        # Read-only: two kernel counters read in the CLI's own process. It opens no
+        # store, names no path and starts no process.
+        "stats host",
         "stats runs",
         "team list",
         # Team coordination read/write. Reviewed together: all four act only on
