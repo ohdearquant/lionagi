@@ -71,7 +71,7 @@ def _fake_host(
     seen: list[tuple[str, str]] = []
     queues = {inv: list(values) for inv, values in (statuses or {INV: ["completed"]}).items()}
 
-    def _call(remote, method, path, body=None, *, upload=None, download=None):
+    def _call(remote, method, path, body=None, *, upload=None, download=None, timeout=None):
         seen.append((method, path))
         if path == "/api/launches/capabilities":
             return {"leg_host": leg_host, "pinned_head": leg_host, "outputs": True}
@@ -515,3 +515,88 @@ def test_li_remote_closes_rows_whose_caller_died_from_the_remotes_record(
     assert _row("aaaa0005aaaa0005")["status"] == "running"
     err = capsys.readouterr().err
     assert "bbbb0001: closed completed" in err and "bbbb0002: closed failed" in err
+
+
+# -- the request asked for goes first, and the sweep of earlier runs is bounded ---------------
+
+
+@pytest.mark.parametrize(
+    ("action", "first"),
+    [
+        ("cancel", ("POST", f"/api/invocations/{INV}/cancel")),
+        ("status", ("GET", f"/api/invocations/{INV}")),
+        ("output", ("GET", f"/api/launches/{INV}/result")),
+    ],
+)
+def test_the_request_asked_for_is_sent_before_earlier_runs_are_swept(
+    home: Path, monkeypatch: pytest.MonkeyPatch, action: str, first: tuple[str, str]
+) -> None:
+    _remote_row("aaaa0001aaaa0001", "bbbb0001", caller=_dead_caller())
+    seen = _fake_host(monkeypatch, statuses={"bbbb0001": ["completed"], INV: ["completed"]})
+    args = argparse.Namespace(remote="legbox", remote_action=action, invocation_id=INV)
+
+    assert remote_cli.run_remote(args) == 0
+
+    assert seen[0] == first
+    assert ("GET", "/api/invocations/bbbb0001") in seen[1:]
+    assert _row("aaaa0001aaaa0001")["status"] == "completed"
+
+
+def test_the_sweep_reads_no_row_once_its_time_is_spent(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _remote_row("aaaa0001aaaa0001", "bbbb0001", caller=_dead_caller())
+    seen = _fake_host(monkeypatch, statuses={"bbbb0001": ["completed"]})
+    monkeypatch.setattr(remote_cli, "_SWEEP_SECONDS", 0.0)
+
+    remote_cli._settle_orphans(remote_cli.load_remote("legbox"))
+
+    assert seen == []
+    # Left running for the next command to read.
+    assert _row("aaaa0001aaaa0001")["status"] == "running"
+
+
+def test_each_read_of_the_sweep_is_bounded_by_the_time_left(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _remote_row("aaaa0001aaaa0001", "bbbb0001", caller=_dead_caller())
+    _remote_row("aaaa0002aaaa0002", "bbbb0002", caller=_dead_caller())
+    _fake_host(monkeypatch, statuses={"bbbb0001": ["running"], "bbbb0002": ["running"]})
+    answer = remote_cli._call
+    timeouts: list[float] = []
+
+    def _timed(remote, method, path, body=None, **kwargs):
+        timeouts.append(kwargs["timeout"])
+        return answer(remote, method, path, body, **kwargs)
+
+    monkeypatch.setattr(remote_cli, "_call", _timed)
+
+    remote_cli._settle_orphans(remote_cli.load_remote("legbox"))
+
+    assert len(timeouts) == 2
+    assert all(0 < left <= remote_cli._SWEEP_SECONDS for left in timeouts)
+    assert timeouts[1] <= timeouts[0]
+
+
+def test_a_request_opens_its_connection_with_the_timeout_it_was_given(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[float | None] = []
+
+    class _Refusing:
+        def __init__(self, host: str, port: int, timeout: float | None = None) -> None:
+            opened.append(timeout)
+
+        def connect(self) -> None:
+            raise OSError("connection refused")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(remote_cli.http.client, "HTTPConnection", _Refusing)
+    remote = remote_cli.load_remote("legbox")
+    for timeout in (2.5, None):
+        kwargs = {} if timeout is None else {"timeout": timeout}
+        with pytest.raises(remote_cli.RemoteError, match="cannot reach"):
+            remote_cli._call(remote, "GET", f"/api/invocations/{INV}", **kwargs)
+    assert opened == [2.5, remote_cli._TIMEOUT_SECONDS]
