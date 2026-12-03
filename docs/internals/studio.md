@@ -1541,9 +1541,9 @@ independent CLI processes claiming from a shared `schedule_runs` table.
 Conditions evaluated, in this order:
 
 1. Duration guard (D6) — a job declaring `max_duration_seconds` at or above
-   the worker's lease TTL is terminal-rejected: lease renewal is not yet
-   shipped (ADR-0071 delta #5), so an admitted long-runner would just lose
-   its lease mid-flight.
+   the worker's lease TTL is terminal-rejected. The guard predates lease
+   renewal (ADR-0071 delta #5): a claimed run now keeps its lease while it
+   executes, so the guard only holds declared durations under the TTL.
 2. Capability match (`capabilities.worker_can_serve`) — a mismatch defers
    (row left `queued`, never faked).
 3. Concurrency-key block — a matching key currently `running` (this pass or
@@ -1688,6 +1688,17 @@ Returns the number of rows claimed, regardless of execution outcome. Each
 claim is one guarded CAS (`queued -> running`); a lost race or a row another
 caller already moved is skipped, not retried within this pass. A terminal
 admission rejection never counts toward the returned total.
+
+While a claimed run executes, `_keep_lease` renews its lease every third of
+the lease TTL with one guarded UPDATE: `status = 'running'`, this worker's
+`leased_by` and the expiry it last wrote. A renewal that matches nothing
+means the reaper or another worker holds the row, so renewal stops and the
+terminal write, guarded by the same pair, is dropped. A renewal that raises
+is logged and tried again at the next interval; two can fail in a row
+before the lease lapses. The keeper is stopped, and a renewal in flight
+lands, before the terminal write reads the expiry it guards. That write
+patches `ended_at`, `exit_code` and `error_detail` with the status; a run
+cut off at its deadline records no exit code.
 
 ## lionhub/src/lionhub/orchestration/scheduler/signals.py
 

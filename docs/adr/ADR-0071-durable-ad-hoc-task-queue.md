@@ -46,7 +46,7 @@ This ADR answers five problems:
 | Submission contract | D1: Validate one frozen `TaskApplication`; reject unsupported idempotency keys. |
 | Persistent queue entity | D2: Store ad-hoc work as `schedule_runs` rows with `schedule_id IS NULL` and initial `queued`. |
 | State ownership | D3: Use one guarded transition function for the restricted shipped schedule-run graph and append transition facts atomically. |
-| Worker lease and recovery | D4: Heartbeat, reap expired leases, claim with a five-minute lease, and stop after three expired attempts. |
+| Worker lease and recovery | D4: Heartbeat, reap expired leases, claim with a five-minute lease renewed while the run executes, and stop after three expired attempts. |
 | Capability and concurrency routing | D5: Match eligibility/serialization labels, prefer affinity labels, and use advisory host-scoped concurrency keys. |
 
 Out of scope:
@@ -391,14 +391,17 @@ Exact lease semantics:
   `running -> failed`. Both terminal writes guard the exact lease owner and stored expiry value.
 - Lease expiry by time alone does not invalidate a terminal write. The stale worker loses only
   after a reaper/claimant changes the guarded fields or status.
-- The current worker does not renew leases during long execution.
+- While the claimed run executes, the worker renews the lease every third of the TTL with one
+  guarded write that matches only the lease it last wrote. A renewal that finds the lease gone
+  stops renewing; one that raises is tried again at the next interval. The terminal write guards
+  the latest renewed expiry.
 - Reaper selects `running` rows with non-null expiry strictly less than `now`. Under three attempts,
   it guards the observed expiry, clears lease fields, and returns to `queued`. At three or more, it
   transitions to terminal `failed`.
 - A reaper/terminal race is resolved by CAS. A stale terminal writer cannot overwrite a reclaimed
   lease.
-- Terminal execution currently changes status and writes a transition fact but does not patch
-  `ended_at`, `exit_code`, or `error_detail` on the schedule-run row.
+- The terminal transition patches `ended_at`, `exit_code` and `error_detail` in the same write as
+  the status and its transition fact. A run cut off at its deadline records no exit code.
 
 Five minutes gives ordinary subprocess tasks time to complete before recovery, 90 seconds gives
 three 30-second Studio ticks before heartbeat staleness, and three expiries bounds recovery. Only
@@ -407,8 +410,7 @@ five-minute or three-attempt values.
 
 Why this way: a lease turns worker ownership into database state and makes restart recovery
 possible without a broker. Reusing the subprocess launcher avoids a second action vocabulary. The
-cost is queue latency tied to Studio, sequential execution inside a claim pass, and no lease
-renewal.
+cost is queue latency tied to Studio and sequential execution inside a claim pass.
 
 ### D5 — Capabilities route and order; they do not authorize
 
@@ -486,8 +488,8 @@ serialization avoids turning a warm cache preference into a hard scheduling fail
 | 2 | Implement atomic submit idempotency; acceptance: repeating one non-empty idempotency key returns the original task id and never inserts a second row. | M | (filled at issue-open time) |
 | 3 | Admit fixed `workflow` tasks to an eligible worker adapter; acceptance: a queued fixed workflow is leased, executed, and terminalized without bypassing the lease guard. | M | (filled at issue-open time) |
 | 4 | Complete the schedule-run transition owner and event record; acceptance: every declared lifecycle edge uses one guarded API and produces one durable transition fact. | M | (filled at issue-open time) |
-| 5 | Add lease renewal or explicitly constrain admitted task duration below the lease; acceptance: a healthy long-running worker cannot lose ownership solely because execution exceeds the initial TTL. | M | (filled at issue-open time) |
-| 6 | Persist worker execution outcome columns atomically with terminal transition; acceptance: `ended_at`, `exit_code`, error detail, status, and the transition fact cannot disagree after a crash. | M | (filled at issue-open time) |
+| 5 | Add lease renewal or explicitly constrain admitted task duration below the lease; acceptance: a healthy long-running worker cannot lose ownership solely because execution exceeds the initial TTL. | M | #5282 |
+| 6 | Persist worker execution outcome columns atomically with terminal transition; acceptance: `ended_at`, `exit_code`, error detail, status, and the transition fact cannot disagree after a crash. | M | #5282 |
 | 7 | Execute independent claimed ad-hoc tasks concurrently up to a configured worker capacity while retaining one guarded claim and terminal transition per row and serializing equal non-null `concurrency_key` values; acceptance: independent tasks overlap, active count never exceeds the cap, equal keys never overlap, and failure, cancellation, or lease loss releases capacity without allowing a stale terminal write. | M | (filled at issue-open time) |
 
 ## Alternatives considered
