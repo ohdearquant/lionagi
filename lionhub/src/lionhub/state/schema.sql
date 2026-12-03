@@ -701,9 +701,10 @@ CREATE INDEX IF NOT EXISTS idx_schedule_runs_concurrency
   WHERE status IN ('queued', 'running', 'retry_wait');
 
 -- When a github schedule whose filter sets result_within first saw each pull
--- request head, and when it sent that head's missing-result alert. Each head
--- keeps its own clock; a row goes when its pull request is no longer open, or
--- with its schedule.
+-- request head, when it sent that head's missing-result alert, and when it
+-- found that head's completed result (settled_at; the deadline pass reads a
+-- settled head no more). Each head keeps its own clock; a row goes when its
+-- pull request is no longer open, with its schedule, or with retention.
 CREATE TABLE IF NOT EXISTS schedule_result_heads (
   schedule_id    TEXT    NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
   repo           TEXT    NOT NULL,
@@ -711,6 +712,7 @@ CREATE TABLE IF NOT EXISTS schedule_result_heads (
   head_sha       TEXT    NOT NULL,
   first_seen_at  REAL    NOT NULL,
   alerted_at     REAL,
+  settled_at     REAL,
   PRIMARY KEY (schedule_id, repo, pr_number, head_sha)
 );
 

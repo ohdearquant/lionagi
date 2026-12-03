@@ -11,6 +11,7 @@ import os
 import sqlite3
 import time
 import uuid
+from collections.abc import Collection
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -111,6 +112,12 @@ _DEFERRED_RECORD_EVERY = 10
 # Consecutive pre-dispatch refusals allowed for one github_poll event before it is recorded terminal
 # and the cursor moves past it, so one poison event cannot block the queue.
 _MAX_PREDISPATCH_REFUSALS = 3
+# GitHub reads one schedule's deadline pass may make; due heads past it wait for a later pass.
+_RESULT_READS_PER_PASS = 10
+# After a pull request read fails, its head waits this long before the next read, doubling
+# with each failure in a row up to the most.
+_RESULT_READ_RETRY_SECONDS = 60.0
+_RESULT_READ_RETRY_MAX_SECONDS = 3600.0
 
 # schedule_runs has no 'completed_empty' or 'aborted' status; _reconcile_dispatched_orphans() maps
 # the invocation-vocabulary result onto the nearest schedule_run status, and the finer distinction
@@ -436,6 +443,9 @@ class SchedulerEngine:
         self._adhoc_inflight = 0
         # schedule_id -> consecutive due evaluations the global fire cap deferred.
         self._deferred_log_counts: dict[str, int] = {}
+        # (schedule_id, repo, pr_number, head_sha) -> (when its pull request may be read again,
+        # failed reads in a row), for a due result_within head whose last read failed.
+        self._result_read_retry: dict[tuple[str, str, int, str], tuple[float, int]] = {}
         # schedule_ids whose rolling rate-limit episode has been logged. A due pass that ends any way
         # but a rate-limit refusal ends the episode, so the next refusal logs as a new one.
         self._rate_limited_logged: set[str] = set()
@@ -1730,7 +1740,6 @@ class SchedulerEngine:
         deferred = False
         try:
             deferred = await self._github_due_pass(schedule, now, batch)
-            await self._check_result_deadlines(schedule, now)
         finally:
             if batch is not None and batch.slot_claim is not None:
                 # The slot the tick reserved for the batch, which no event of it went on to take.
@@ -1741,6 +1750,9 @@ class SchedulerEngine:
             if not deferred:
                 self._deferred_log_counts.pop(schedule["id"], None)
             self._end_rate_limit_pass(schedule["id"])
+        # After the slot is released: the deadline pass reads GitHub and sends alerts, and no
+        # fire waits on it.
+        await self._check_result_deadlines(schedule, now)
 
     async def _record_result_heads(self, schedule: dict, polled: list[Any], now: float) -> None:
         """Note when a schedule with ``result_within`` first saw each head its poll listed.
@@ -1771,15 +1783,20 @@ class SchedulerEngine:
         """Alert the notify target about each head left without a completed result too long.
 
         A head is due once ``result_within`` has passed since a poll first saw it. A due head
-        whose result file names ``completed`` is owed nothing. For any other, the pull request
-        is read from GitHub first: a pull request no longer open takes its rows with it, a head
-        it has moved past takes its own, and only an open pull request still on that head is
-        alerted about, once. A head whose pull request could not be read waits for the next
-        turn. Nothing here raises but cancellation.
+        whose result file names ``completed`` is settled: owed nothing, and not read again. For
+        any other, the pull request is read from GitHub first: a pull request no longer open
+        takes its rows with it, a head it has moved past takes its own, and only an open pull
+        request still on that head is alerted about, once. One pass reads GitHub at most
+        ``_RESULT_READS_PER_PASS`` times; the heads left over wait for a later pass. A head whose
+        pull request could not be read waits ``_RESULT_READ_RETRY_SECONDS`` before the next
+        read, twice that after a second failure in a row, and so on up to
+        ``_RESULT_READ_RETRY_MAX_SECONDS``. Nothing here raises but cancellation.
         """
+        sid = schedule["id"]
         github_filter = schedule.get("github_filter") or {}
         raw_within = github_filter.get("result_within")
         if raw_within is None:
+            self._drop_result_read_retries(sid, keep=())
             return
         result_dir = github_filter.get("result_dir")
         target = github_filter.get("notify")
@@ -1789,16 +1806,27 @@ class SchedulerEngine:
             _log.warning("Schedule %s: no result deadline checked: %s", schedule.get("name"), exc)
             return
         if not result_dir or not target:
+            self._drop_result_read_retries(sid, keep=())
             return
         try:
-            due = await self._svc.due_github_result_heads(schedule["id"], seen_before=now - within)
+            due = await self._svc.due_github_result_heads(sid, seen_before=now - within)
         except Exception:
             _log.exception("Could not read the due heads of schedule %s", schedule.get("name"))
             return
+        self._drop_result_read_retries(
+            sid, keep={(sid, row["repo"], row["pr_number"], row["head_sha"]) for row in due}
+        )
+        reads_left = [_RESULT_READS_PER_PASS]
         for row in due:
             try:
                 await self._check_result_deadline(
-                    schedule, row, result_dir=result_dir, target=target, within=within, now=now
+                    schedule,
+                    row,
+                    result_dir=result_dir,
+                    target=target,
+                    within=within,
+                    now=now,
+                    reads_left=reads_left,
                 )
             except Exception:
                 _log.exception(
@@ -1818,18 +1846,37 @@ class SchedulerEngine:
         target: str,
         within: float,
         now: float,
+        reads_left: list[int],
     ) -> None:
-        """Settle one due head: nothing owed, its row deleted, or one alert sent."""
+        """Settle one due head: its completed result found, its row deleted, or one alert sent.
+
+        *reads_left* holds how many GitHub reads the pass has left; a read takes one, and with
+        none left the head waits for a later pass.
+        """
         from .github import github_pull_head
 
         sid = schedule["id"]
         repo, pr_number, head_sha = row["repo"], row["pr_number"], row["head_sha"]
+        key = (sid, repo, pr_number, head_sha)
         result = _result_file.ResultTarget.build(result_dir, repo, pr_number, head_sha)
         if await _missing_result_case(result) is None:
+            await self._settle_result_head(key, now)
             return
+        retry = self._result_read_retry.get(key)
+        if retry is not None and now < retry[0]:
+            return
+        if reads_left[0] <= 0:
+            return
+        reads_left[0] -= 1
         pull = await github_pull_head(repo, pr_number)
         if pull is None:
+            failures = 1 if retry is None else retry[1] + 1
+            delay = min(
+                _RESULT_READ_RETRY_SECONDS * 2 ** (failures - 1), _RESULT_READ_RETRY_MAX_SECONDS
+            )
+            self._result_read_retry[key] = (now + delay, failures)
             return
+        self._result_read_retry.pop(key, None)
         state, current_head = pull
         if state != "open":
             await self._svc.delete_github_result_heads(sid, repo, pr_number)
@@ -1840,6 +1887,7 @@ class SchedulerEngine:
         # Read again: the run on this head may have finished while GitHub was asked.
         case = await _missing_result_case(result)
         if case is None:
+            await self._settle_result_head(key, now)
             return
         if not await self._svc.claim_github_result_alert(
             sid, repo, pr_number, head_sha, alerted_at=now
@@ -1879,6 +1927,19 @@ class SchedulerEngine:
                 head_sha,
                 outcome.reason,
             )
+
+    async def _settle_result_head(self, key: tuple[str, str, int, str], now: float) -> None:
+        """Mark a due head whose completed result was found, so later passes do not read it."""
+        self._result_read_retry.pop(key, None)
+        sid, repo, pr_number, head_sha = key
+        await self._svc.settle_github_result_head(sid, repo, pr_number, head_sha, settled_at=now)
+
+    def _drop_result_read_retries(
+        self, sid: str, *, keep: Collection[tuple[str, str, int, str]]
+    ) -> None:
+        """Forget the read retries of *sid*'s heads that are not in *keep*."""
+        for key in [k for k in self._result_read_retry if k[0] == sid and k not in keep]:
+            del self._result_read_retry[key]
 
     async def _github_due_pass(
         self, schedule: dict, now: float, batch: _GithubBatch | None = None
