@@ -273,6 +273,10 @@ _SESSION_TERMINAL_FILTER = (
 _SESSION_ENDED_AT_BACKFILL_FILTER = f"ended_at IS NULL AND {_SESSION_TERMINAL_FILTER}"
 # The ``schema_meta.version`` values a lionagi release writes: a whole number, no sign or padding.
 _RECORDED_VERSION = re.compile(r"[1-9][0-9]*")
+# A pull request head as GitHub reports it: a SHA-1 or SHA-256 commit id, lowercase hex.
+_GITHUB_HEAD_SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+# Heads per ``dispatched_github_heads`` query, under SQLite's bound-parameter ceiling.
+_GITHUB_HEAD_READ_CHUNK = 200
 # The Studio Operator store keeps its tables in the StateDB file and creates them itself, so they can
 # be there before any StateDB open has written schema_meta (apps/studio/backend/src/lionagi_studio/operator/store.py).
 _OPERATOR_TABLES = frozenset(
@@ -7028,6 +7032,68 @@ class StateDB:
                 )
             ).first()
         return row is not None
+
+    async def dispatched_github_heads(
+        self, schedule_id: str, heads: Iterable[tuple[Any, Any]]
+    ) -> set[tuple[int, str]]:
+        """The ``(pr_number, head_sha)`` pairs of *heads* that *schedule_id* already fired for.
+
+        A pair counts once one of the schedule's run rows carries it in
+        ``trigger_context.github_events``, unless that row was refused before any
+        process started (``dispatched_at`` null with status ``failed``, ``skipped`` or
+        ``cancelled``), since nothing ran on that head. A pair whose number is not an
+        int or whose sha is not a lowercase hex commit id is never matched, so the
+        text prefilter below binds only hex.
+        """
+        wanted = {
+            (pr, sha)
+            for pr, sha in heads
+            if isinstance(pr, int)
+            and not isinstance(pr, bool)
+            and isinstance(sha, str)
+            and _GITHUB_HEAD_SHA_RE.fullmatch(sha)
+        }
+        found: set[tuple[int, str]] = set()
+        shas = sorted({sha for _, sha in wanted})
+        for start in range(0, len(shas), _GITHUB_HEAD_READ_CHUNK):
+            chunk = shas[start : start + _GITHUB_HEAD_READ_CHUNK]
+            params: dict[str, Any] = {"schedule_id": schedule_id}
+            for i, sha in enumerate(chunk):
+                params[f"sha{i}"] = f"%{sha}%"
+            matches = " OR ".join(
+                f"CAST(trigger_context AS TEXT) LIKE :sha{i}" for i in range(len(chunk))
+            )
+            # Only the generated parameter names are interpolated; every value is bound.
+            rows = await self._read_rows(
+                "SELECT trigger_context FROM schedule_runs "  # noqa: S608
+                "WHERE schedule_id = :schedule_id "
+                "AND NOT (dispatched_at IS NULL "
+                "AND status IN ('failed', 'skipped', 'cancelled')) "
+                f"AND ({matches})",
+                params,
+            )
+            for row in rows:
+                context = row.get("trigger_context")
+                if isinstance(context, str):
+                    try:
+                        context = json.loads(context)
+                    except ValueError:
+                        continue
+                events = context.get("github_events") if isinstance(context, dict) else None
+                if not isinstance(events, list):
+                    continue
+                for github_event in events:
+                    if not isinstance(github_event, dict):
+                        continue
+                    pr, sha = github_event.get("pr_number"), github_event.get("head_sha")
+                    if (
+                        isinstance(pr, int)
+                        and not isinstance(pr, bool)
+                        and isinstance(sha, str)
+                        and (pr, sha) in wanted
+                    ):
+                        found.add((pr, sha))
+        return found
 
     async def list_undispatched_schedule_runs(self) -> list[dict[str, Any]]:
         """Occurrence rows that committed but whose external process launch was never confirmed."""
