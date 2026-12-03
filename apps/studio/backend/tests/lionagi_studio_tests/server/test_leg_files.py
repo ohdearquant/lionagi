@@ -54,11 +54,13 @@ def _store(data: bytes, *, length: int | None = None, digest: str | None = None)
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """An empty blob store under a fresh home, with the default caps and no pins."""
     home = tmp_path / "home"
-    home.mkdir()
+    # The same home the leg-host fixture makes, when a test takes both.
+    home.mkdir(exist_ok=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv(BLOB_CAP_ENV, raising=False)
     monkeypatch.delenv(STORE_CAP_ENV, raising=False)
     monkeypatch.setattr(leg_files, "_pinned", Counter())
+    monkeypatch.setattr(leg_files, "_in_flight", {})
     return home / ".lionagi" / "leg_blobs"
 
 
@@ -279,15 +281,19 @@ def test_the_sweep_goes_by_last_use_and_spares_pinned_digests(store: Path) -> No
     other.write_text("not a blob")
     for path in (part, other):
         os.utime(path, (stale, stale))
-    leg_files._pinned[_digest(b"pinned")] += 1
+    out_part = store / f".out.{'c' * 16}.part"
+    out_part.write_bytes(b"half an output")
+    os.utime(out_part, (stale, stale))
+    pins = leg_files.pin_blobs([_digest(b"pinned")])
+    os.utime(store / _digest(b"pinned"), (stale, stale))
 
     removed = leg_files.sweep_blobs()
 
-    assert sorted(removed) == sorted([_digest(b"old"), part.name])
+    assert sorted(removed) == sorted([_digest(b"old"), part.name, out_part.name])
     assert (store / _digest(b"new")).exists()
     assert (store / _digest(b"pinned")).exists()
     assert other.exists()
-    leg_files.unpin_blobs([_digest(b"pinned")])
+    pins.release()
     assert leg_files.sweep_blobs() == [_digest(b"pinned")]
 
 
@@ -296,11 +302,66 @@ def test_pinning_marks_a_blob_used(store: Path) -> None:
     path = store / _digest(b"in use")
     stale = time.time() - leg_files.BLOB_RETENTION_SECONDS - 60
     os.utime(path, (stale, stale))
-    leg_files.pin_blobs([_digest(b"in use")])
-    leg_files.unpin_blobs([_digest(b"in use")])
+    leg_files.pin_blobs([_digest(b"in use")]).release()
     assert leg_files._pinned == Counter()
     assert leg_files.sweep_blobs() == []
     assert path.exists()
+
+
+def test_pins_are_released_once_however_often_release_is_called(store: Path) -> None:
+    digest = _digest(b"shared")
+    _store(b"shared")
+    other_launch = leg_files.pin_blobs([digest])
+    this_launch = leg_files.pin_blobs([digest])
+
+    this_launch.release()
+    this_launch.release()
+
+    assert leg_files._pinned == Counter({digest: 1})
+    other_launch.release()
+    assert leg_files._pinned == Counter()
+
+
+def test_uploads_in_flight_count_at_their_declared_length(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two uploads that each fit but together do not: the second is refused while the first
+    has sent one byte of six."""
+    monkeypatch.setenv(STORE_CAP_ENV, "10")
+    first, second = b"123456", b"abcdef"
+
+    async def _go() -> None:
+        gate = asyncio.Event()
+
+        async def _slow():
+            yield first[:1]
+            await gate.wait()
+            yield first[1:]
+
+        upload = asyncio.create_task(leg_files.store_blob(_digest(first), _slow(), length=6))
+        for _ in range(100):
+            if leg_files._in_flight:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        with pytest.raises(leg_files.StoreFullError):
+            await leg_files.store_blob(_digest(second), _chunks(second), length=6)
+        gate.set()
+        assert await upload is True
+
+    asyncio.run(_go())
+    assert leg_files._in_flight == {}
+    assert sorted(p.name for p in store.iterdir()) == [_digest(first)]
+
+
+def test_a_failed_upload_gives_back_what_it_held(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(STORE_CAP_ENV, "10")
+    with pytest.raises(ValueError, match="hashes to"):
+        _store(b"123456", digest=_digest(b"other"))
+    assert leg_files._in_flight == {}
+    assert _store(b"abcdefgh") is True
 
 
 # ── Placement in a worktree ─────────────────────────────────────────────────
@@ -514,6 +575,50 @@ def test_a_launch_names_its_inputs_and_echoes_them(
     assert recorded["pinned"] == {digest: 1}
 
 
+def test_a_launch_failing_after_its_task_holds_the_pins_releases_them_once(
+    host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """launch() releases its pins on a raise, and the task it started releases them when it
+    ends. A raise after the task has taken them runs both; another launch's pin on the same
+    digest must survive."""
+    import lionhub.serve.daemon.services.launches as svc
+    import lionhub.state.db as state_db_mod
+
+    monkeypatch.setattr(leg_files, "_pinned", Counter())
+    monkeypatch.setattr(leg_files, "_in_flight", {})
+    monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", tmp_path / "state.db")
+    monkeypatch.setattr(svc, "_launch_semaphore", None)
+    _store(b"spec")
+    digest = _digest(b"spec")
+    other_launch = leg_files.pin_blobs([digest])
+
+    class _RefusingSet(set):
+        def add(self, item):
+            raise RuntimeError("the task could not be kept")
+
+    async def _ended(*args, **kwargs) -> None:
+        return None
+
+    async def _no_sweep(repo, *, live):
+        return []
+
+    monkeypatch.setattr(svc, "_detached_tasks", _RefusingSet())
+    monkeypatch.setattr(svc, "_spawn_detached", _ended)
+    monkeypatch.setattr(leg_host, "sweep_worktrees", _no_sweep)
+
+    async def _go() -> None:
+        with pytest.raises(RuntimeError, match="could not be kept"):
+            await svc.launch(_request(action_inputs=[{"path": "spec.md", "sha256": digest}]))
+        # The task runs to its end, and its done callbacks with it.
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    asyncio.run(_go())
+    assert leg_files._pinned == Counter({digest: 1})
+    other_launch.release()
+    assert leg_files._pinned == Counter()
+
+
 def test_a_launch_that_fails_to_start_releases_its_pins(
     leg_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -640,3 +745,390 @@ def test_an_input_that_cannot_be_placed_fails_the_leg_before_it_starts(
     assert row is not None and row["status"] == "failed"
     assert "without following a link" in row["status_reason_summary"]
     assert list(outside.iterdir()) == []
+
+
+# ── Outputs: the grammar ────────────────────────────────────────────────────
+
+
+def test_outputs_are_leg_paths_named_once() -> None:
+    assert leg_files.parse_outputs(None) == ()
+    assert leg_files.parse_outputs(["out/report.md", "notes.txt"]) == ("out/report.md", "notes.txt")
+
+
+@pytest.mark.parametrize(
+    ("raw", "says"),
+    [
+        ("out.md", "must be a list"),
+        ([".git"], "may not carry"),
+        ([".GIT/config"], "may not carry"),
+        (["../escape"], "each part"),
+        (["/etc/passwd"], "each part"),
+        (["Out.md", "out.md"], "collides"),
+        (["out", "out/report.md"], "collides"),
+        ([f"f{i}" for i in range(leg_files.MAX_OUTPUTS + 1)], "a launch takes"),
+    ],
+)
+def test_an_output_list_that_is_not_plain_distinct_paths_is_refused(raw: object, says: str) -> None:
+    with pytest.raises(ValueError, match=says):
+        leg_files.parse_outputs(raw)
+
+
+# ── Outputs: collection ─────────────────────────────────────────────────────
+
+
+def _tree(tmp_path: Path, files: dict[str, bytes]) -> Path:
+    tree = tmp_path / "tree"
+    tree.mkdir(exist_ok=True)
+    for name, data in files.items():
+        path = tree / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    return tree
+
+
+def test_an_output_is_kept_as_a_blob_by_its_digest(store: Path, tmp_path: Path) -> None:
+    tree = _tree(tmp_path, {"out/report.md": b"findings", "copy.md": b"findings"})
+
+    kept = leg_files.collect_outputs(tree, ["out/report.md", "copy.md", "none.md"], group_gone=True)
+
+    digest = _digest(b"findings")
+    assert kept == [
+        {"path": "out/report.md", "sha256": digest, "size": 8},
+        {"path": "copy.md", "sha256": digest, "size": 8},
+        {"path": "none.md", "error": "absent"},
+    ]
+    assert (store / digest).read_bytes() == b"findings"
+    assert stat.S_IMODE((store / digest).stat().st_mode) == 0o600
+    assert sorted(p.name for p in store.iterdir()) == [digest]
+    assert leg_files._in_flight == {}
+
+
+def test_nothing_is_read_while_the_legs_processes_may_live(store: Path, tmp_path: Path) -> None:
+    tree = _tree(tmp_path, {"out.md": b"half written"})
+    kept = leg_files.collect_outputs(tree, ["out.md"], group_gone=False)
+    assert kept == [{"path": "out.md", "error": "still_running"}]
+    assert not store.exists() or list(store.iterdir()) == []
+
+
+def test_a_link_at_or_on_the_way_to_an_output_is_not_followed(store: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_bytes(b"host file")
+    tree = _tree(tmp_path, {})
+    (tree / "linked.txt").symlink_to(outside / "secret.txt")
+    (tree / "dir").symlink_to(outside, target_is_directory=True)
+    (tree / "plain").write_bytes(b"a file, not a directory")
+
+    kept = leg_files.collect_outputs(
+        tree, ["linked.txt", "dir/secret.txt", "plain/below.txt"], group_gone=True
+    )
+
+    assert kept == [
+        {"path": "linked.txt", "error": "symlink"},
+        {"path": "dir/secret.txt", "error": "symlink"},
+        {"path": "plain/below.txt", "error": "absent"},
+    ]
+    assert not store.exists() or list(store.iterdir()) == []
+
+
+def test_an_output_that_is_not_a_regular_file_is_refused(store: Path, tmp_path: Path) -> None:
+    tree = _tree(tmp_path, {})
+    (tree / "adir").mkdir()
+    os.mkfifo(tree / "pipe")
+
+    kept = leg_files.collect_outputs(tree, ["adir", "pipe"], group_gone=True)
+
+    assert kept == [
+        {"path": "adir", "error": "not_regular"},
+        {"path": "pipe", "error": "not_regular"},
+    ]
+
+
+def test_a_hard_linked_output_is_refused(store: Path, tmp_path: Path) -> None:
+    """A second name may be outside the worktree, where the leg could not read the file."""
+    outside = tmp_path / "host-only.txt"
+    outside.write_bytes(b"host file")
+    tree = _tree(tmp_path, {"own.txt": b"the leg's own"})
+    os.link(outside, tree / "linked.txt")
+
+    kept = leg_files.collect_outputs(tree, ["linked.txt", "own.txt"], group_gone=True)
+
+    assert kept == [
+        {"path": "linked.txt", "error": "hard_linked"},
+        {"path": "own.txt", "sha256": _digest(b"the leg's own"), "size": 13},
+    ]
+    assert sorted(p.name for p in store.iterdir()) == [_digest(b"the leg's own")]
+
+
+def test_an_output_on_another_device_is_refused(store: Path, tmp_path: Path) -> None:
+    tree = _tree(tmp_path, {"out.md": b"x"})
+    fd = os.open(tree / "out.md", os.O_RDONLY)
+    try:
+        with pytest.raises(leg_files._OutputRefusedError) as refused:
+            leg_files._store_output(fd, os.fstat(fd).st_dev + 1, 1024)
+    finally:
+        os.close(fd)
+    assert refused.value.error == "other_device"
+
+
+def test_outputs_past_a_size_limit_are_refused_one_by_one(
+    store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = _tree(tmp_path, {"a.txt": b"123", "b.txt": b"456", "big.txt": b"12345", "c.txt": b"7"})
+    monkeypatch.setenv(BLOB_CAP_ENV, "4")
+    monkeypatch.setattr(leg_files, "MAX_TOTAL_OUTPUT_BYTES", 5)
+
+    kept = leg_files.collect_outputs(tree, ["big.txt", "a.txt", "b.txt", "c.txt"], group_gone=True)
+
+    assert [entry.get("error") for entry in kept] == ["too_large", None, "too_large", None]
+    assert sorted(p.name for p in store.iterdir()) == sorted([_digest(b"123"), _digest(b"7")])
+
+
+def test_an_output_the_store_has_no_room_for_is_refused(
+    store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _store(b"1234")
+    tree = _tree(tmp_path, {"out.md": b"56789"})
+    monkeypatch.setenv(STORE_CAP_ENV, "8")
+
+    kept = leg_files.collect_outputs(tree, ["out.md"], group_gone=True)
+
+    assert kept == [{"path": "out.md", "error": "store_full"}]
+    assert sorted(p.name for p in store.iterdir()) == [_digest(b"1234")]
+
+
+def test_an_output_that_changes_while_copied_is_refused(
+    store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = _tree(tmp_path, {"out.md": b"before"})
+    real_read = os.read
+
+    def _read_then_grow(fd: int, n: int) -> bytes:
+        data = real_read(fd, n)
+        with open(tree / "out.md", "ab") as grow:
+            grow.write(b" and after")
+        return data
+
+    with monkeypatch.context() as patch:
+        patch.setattr(leg_files.os, "read", _read_then_grow)
+        kept = leg_files.collect_outputs(tree, ["out.md"], group_gone=True)
+
+    assert kept == [{"path": "out.md", "error": "changed"}]
+    assert list(store.iterdir()) == []
+
+
+# ── Outputs: a launch and a leg ─────────────────────────────────────────────
+
+
+def test_a_launch_names_its_outputs_and_echoes_them(
+    leg_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded = _recording_launch(monkeypatch)
+
+    resp = leg_client.post(
+        "/api/launches/", json=_request(action_outputs=["out/report.md"]), headers=AUTH
+    )
+
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["action_outputs"] == ["out/report.md"]
+    assert recorded["leg"].outputs == ("out/report.md",)
+    assert recorded["node_metadata"] == {
+        "repo": "lionagi",
+        "head": HEAD,
+        "outputs": ["out/report.md"],
+    }
+
+
+def test_a_launch_naming_a_reserved_output_is_refused(
+    leg_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded = _recording_launch(monkeypatch)
+    for path in (".git", ".GIT/config"):
+        resp = leg_client.post("/api/launches/", json=_request(action_outputs=[path]), headers=AUTH)
+        assert resp.status_code == 422 and "may not carry" in resp.json()["detail"], path
+    assert recorded == {}
+
+
+def _run_output_leg(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    outputs: tuple[str, ...],
+    *,
+    leaves: dict[str, bytes],
+    gone: bool = True,
+    setup_fails: bool = False,
+    cancelled: bool = False,
+) -> tuple[dict | None, dict | None, Path]:
+    """Run one leg naming *outputs* whose process leaves *leaves* in its worktree.
+
+    Returns the leg's stored record as the worktree was being removed, its invocation row,
+    and the worktree.
+    """
+    import lionhub.orchestration.scheduler.subprocess as subprocess_mod
+    import lionhub.serve.daemon.services.launches as svc
+    import lionhub.state.db as state_db_mod
+    from lionhub.state.db import StateDB
+
+    monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", tmp_path / "state.db")
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    at_removal: dict = {}
+
+    async def _make(launch, inv_id):
+        if setup_fails:
+            raise leg_host.LegSetupError("cannot fetch the head")
+        return tree
+
+    async def _remove(repo, inv_id):
+        at_removal["record"] = leg_host.read_result(inv_id)
+        return True
+
+    async def _spawn(argv, inv_id, **kwargs):
+        end = kwargs["group_end"]
+        end.spawned = True
+        for name, data in leaves.items():
+            (Path(kwargs["cwd"]) / name).write_bytes(data)
+        end.gone = gone
+        if cancelled:
+            raise asyncio.CancelledError
+        return 0, ""
+
+    monkeypatch.setattr(leg_host, "make_worktree", _make)
+    monkeypatch.setattr(leg_host, "remove_worktree", _remove)
+    monkeypatch.setattr(subprocess_mod, "spawn_and_wait", _spawn)
+    leg = leg_host.LegLaunch(
+        repo=leg_host.load_repos()["lionagi"], head=HEAD, agent="reviewer", outputs=outputs
+    )
+
+    async def _go():
+        async with StateDB() as db:
+            await db.create_invocation(
+                {
+                    "id": INV,
+                    "skill": "launch:agent",
+                    "plugin": "studio_launch",
+                    "prompt": "review",
+                    "started_at": time.time(),
+                    "status": "running",
+                    "node_metadata": None,
+                }
+            )
+        try:
+            await svc._spawn_detached(["li"], INV, tmp_path=None, action_kind="agent", leg=leg)
+        except asyncio.CancelledError:
+            pass
+        async with StateDB() as db:
+            return await db.get_invocation(INV)
+
+    row = asyncio.run(_go())
+    return at_removal.get("record"), row, tree
+
+
+def test_a_legs_outputs_are_kept_before_its_worktree_goes(
+    host: Path, store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record, row, _tree_path = _run_output_leg(
+        tmp_path, monkeypatch, ("report.md", "missing.md"), leaves={"report.md": b"done"}
+    )
+
+    digest = _digest(b"done")
+    assert record == {
+        "result": None,
+        "truncated": False,
+        "outputs": [
+            {"path": "report.md", "sha256": digest, "size": 4},
+            {"path": "missing.md", "error": "absent"},
+        ],
+    }
+    assert (store / digest).read_bytes() == b"done"
+    assert row is not None and row["status"] == "completed"
+
+
+def test_a_legs_outputs_are_not_read_unless_its_group_is_gone(
+    host: Path, store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record, _row, _tree_path = _run_output_leg(
+        tmp_path, monkeypatch, ("report.md",), leaves={"report.md": b"done"}, gone=False
+    )
+    assert record is not None
+    assert record["outputs"] == [{"path": "report.md", "error": "still_running"}]
+    assert not store.exists() or list(store.iterdir()) == []
+
+
+def test_a_cancelled_legs_outputs_are_still_kept(
+    host: Path, store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record, row, _tree_path = _run_output_leg(
+        tmp_path, monkeypatch, ("report.md",), leaves={"report.md": b"partial"}, cancelled=True
+    )
+    assert record is not None
+    assert record["outputs"] == [{"path": "report.md", "sha256": _digest(b"partial"), "size": 7}]
+    assert row is not None and row["status"] == "cancelled"
+
+
+def test_a_leg_that_never_started_reports_its_outputs_not_run(
+    host: Path, store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record, row, _tree_path = _run_output_leg(
+        tmp_path, monkeypatch, ("report.md",), leaves={}, setup_fails=True
+    )
+    assert record is not None
+    assert record["outputs"] == [{"path": "report.md", "error": "not_run"}]
+    assert row is not None and row["status"] == "failed"
+
+
+# ── Outputs: reading them back ──────────────────────────────────────────────
+
+
+def test_a_kept_output_is_read_back_by_its_digest(leg_client, host: Path, tmp_path: Path) -> None:
+    from lionhub.state.db import StateDB
+
+    tree = _tree(tmp_path, {"report.md": b"findings"})
+    kept = leg_files.collect_outputs(tree, ["report.md"], group_gone=True)
+    leg_host.write_outputs(INV, kept)
+
+    async def _row() -> None:
+        async with StateDB() as db:
+            await db.create_invocation(
+                {
+                    "id": INV,
+                    "skill": "launch:agent",
+                    "plugin": "studio_launch",
+                    "prompt": "review",
+                    "started_at": time.time(),
+                    "status": "completed",
+                    "node_metadata": None,
+                }
+            )
+
+    asyncio.run(_row())
+    result = leg_client.get(f"/api/launches/{INV}/result", headers=AUTH)
+    assert result.status_code == 200, result.text
+    assert result.json()["outputs"] == kept
+
+    digest = _digest(b"findings")
+    blob = leg_client.get(f"/api/leg-blobs/{digest}", headers=AUTH)
+    assert blob.status_code == 200, blob.text
+    assert blob.content == b"findings"
+    assert blob.headers["content-type"] == "application/octet-stream"
+    assert leg_client.get(f"/api/leg-blobs/{'0' * 64}", headers=AUTH).status_code == 404
+    assert leg_client.get("/api/leg-blobs/abc", headers=AUTH).status_code == 422
+    assert leg_client.get(f"/api/leg-blobs/{digest}").status_code == 401
+
+
+def test_a_plain_daemon_serves_no_blob(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(leg_host.LEG_HOST_ENV, raising=False)
+    monkeypatch.delenv("LIONAGI_STUDIO_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    client = _client(monkeypatch, tmp_path)
+    assert client.get(f"/api/leg-blobs/{_digest(b'x')}").status_code == 404
+    launch = client.post(
+        "/api/launches/",
+        json={
+            "action_kind": "agent",
+            "action_agent": "reviewer",
+            "action_prompt": "hi",
+            "action_outputs": ["out.md"],
+        },
+    )
+    assert launch.status_code == 422 and "action_outputs" in launch.json()["detail"]

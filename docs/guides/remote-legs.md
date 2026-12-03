@@ -40,7 +40,7 @@ On the machine that runs the legs, under the account they run as:
 | --- | --- |
 | `LIONAGI_STUDIO_LEG_HOST_MAX_LAUNCHES` | Maximum concurrent legs (default 2). A launch beyond it receives HTTP 429. |
 | `LIONAGI_STUDIO_LEG_HOST_MAX_BLOB_BYTES` | The most bytes one uploaded input may hold (default 64 MiB). A larger upload receives HTTP 413. |
-| `LIONAGI_STUDIO_LEG_HOST_MAX_STORE_BYTES` | The most bytes the input store may hold in total, unfinished uploads included (default 4 GiB). An upload that would pass it receives HTTP 507. |
+| `LIONAGI_STUDIO_LEG_HOST_MAX_STORE_BYTES` | The most bytes the blob store may hold in total (default 4 GiB). Every write in progress, an upload or a kept output, counts at its full length from the moment it starts. An upload that would pass the total receives HTTP 507; an output that would pass it is not kept (`store_full`). |
 | `LIONAGI_STUDIO_LEG_HOST_HOLD_LOCK` | Optional absolute path to a regular advisory lock file coordinated with a benchmark runner. An empty or relative value, or a host without POSIX advisory locking, refuses startup. Leave it unset to disable the check. |
 
 When a hold lock is configured, admission tries a nonblocking shared lock before taking a
@@ -78,6 +78,13 @@ its profile names; a launch whose response does not confirm the account is cance
 "What a leg is handed"). `li remote run` hashes the file, asks the host whether it holds that
 digest, uploads it only when it does not, and cancels a launch whose response does not confirm
 the inputs.
+`--output PATH`, repeatable, brings back the file the leg leaves at `PATH` in its worktree (see
+"What a leg hands back"). `li remote run` cancels a launch whose response does not confirm the
+outputs, and after the leg ends writes each one under `--output-dir` (default
+`./remote-outputs/<invocation id>`) at its path. A file is written only if it is new: one that
+exists is not overwritten. It is kept only once its size and SHA-256 match what the host
+recorded. Each output prints one line on stderr, its local path or why it was not kept, and the
+command exits non-zero when any output was not brought back, even if the leg completed.
 `li remote status`, `li remote output` and `li remote cancel` take an invocation id.
 
 ## What a leg host refuses
@@ -107,7 +114,7 @@ If neither can be confirmed, the request fails before the provider process start
 
 - any `action_kind` other than `agent`;
 - any request field other than `action_kind`, `action_agent`, `action_prompt`, `action_repo`,
-  `action_head`, `action_account` and `action_inputs`. That covers `action_cwd` (only a worktree the daemon made is a working
+  `action_head`, `action_account`, `action_inputs` and `action_outputs`. That covers `action_cwd` (only a worktree the daemon made is a working
   directory there), `action_model` (the profile decides the model), extra arguments and a
   project;
 - an `action_agent` that is not a bare name (`[a-z0-9_-]+`). The name is resolved only in the
@@ -131,6 +138,11 @@ If neither can be confirmed, the request fails before the provider process start
   `.lionagi`, `.mcp.json` or `.claude`, compared without regard to case. The whole path is at most
   1024 characters. Two inputs may not name the same path, or a path and a path inside it, again
   compared without regard to case.
+- an `action_outputs` that is not a list of at most 64 paths, each in the grammar above, again
+  with no two the same and none inside another.
+
+A daemon that is not in leg-host mode refuses `action_repo`, `action_head`, `action_account`,
+`action_inputs` and `action_outputs` with 422, so a launch never runs without what it named.
 
 **When the leg starts** (the invocation fails with the reason):
 
@@ -153,8 +165,9 @@ read and cancel, nothing more. A caller without it gets 401 from every route exc
   configuration a leg would load, so that check sees them. Each is a new file of mode 0444,
   created without following a symbolic link and never over a path the checkout has. Directories
   an input needs are created and entered one part at a time, again without following a link, so
-  a tracked symbolic link to a directory cannot carry an input outside the worktree. The copy is
-  hashed again after it is written. Mode 0444 is a permission bit: a leg running as the host's
+  a tracked symbolic link to a directory cannot carry an input outside the worktree. The bytes
+  are hashed as they are read from the store, and the copy is removed if they do not match its
+  digest. Mode 0444 is a permission bit: a leg running as the host's
   account can change it, so an input is the leg's to read, not a file it cannot alter.
 
   Uploads are kept by digest in `~/.lionagi/leg_blobs` under the host's account, outside every
@@ -218,12 +231,48 @@ Leg host: the transcript mirror is not started
 Without the scheduler engine its periodic sweeps do not run either. A leg records its own end
 when it exits, fails or is cancelled.
 
+## What a leg hands back
+
+- **Its result**: the last 1 MiB of its standard output, served by
+  `GET /api/launches/{id}/result`, with `truncated` set when more was written.
+- **The outputs it was launched with.** When the leg ends, whether it completed, failed, timed out
+  or was cancelled, and before its worktree is removed, the host keeps each named path in the blob
+  store by its SHA-256. It does so only once every process the leg started has ended. After the
+  leg's own process is reaped, the host asks whether anything is left in its process group. If
+  something is, and a process there carries the marker the host put in the leg's environment, the
+  whole group is sent SIGTERM and then SIGKILL. A group whose remaining processes carry no marker
+  the host can read is never signalled, and its outputs are not read. A process that moved
+  itself out of the group is not seen by this check, which is why each file is also checked as
+  it is opened.
+
+  Each path is entered without following a symbolic link, as inputs are, and must be a regular
+  file with one link on the worktree's own device. Its size must be within the per-blob limit and
+  within 256 MiB for all of a launch's outputs together. Exactly that many bytes are copied and
+  hashed, and the file must not have changed size or modification time by the end of the copy.
+
+  The result's `outputs` is null until then, and afterwards holds one entry per path, either
+  `{"path": ..., "sha256": ..., "size": N}` or `{"path": ..., "error": ...}`:
+
+  | `error` | Meaning |
+  | --- | --- |
+  | `absent` | nothing is at the path, or a directory on it is not a directory |
+  | `symlink` | the path or a directory on it is a symbolic link |
+  | `not_regular` | the path is a directory, a pipe or another non-regular file |
+  | `hard_linked` | the file has more than one link; a leg could link a file it cannot read into its tree, and the host reads outside the leg's sandbox |
+  | `other_device` | the file is on another device than the worktree |
+  | `too_large` | the file passes the per-blob limit, or what is left of the 256 MiB |
+  | `store_full` | keeping it would take the store past its total |
+  | `changed` | the file changed while it was copied |
+  | `unreadable` | the file, or the worktree, could not be read |
+  | `still_running` | on every path: a process of the leg was still running |
+  | `not_run` | on every path: the leg never started |
+
+  A kept output is read with `GET /api/leg-blobs/{sha256}` and follows the store's retention
+  like an upload. An output that could not be kept never changes the leg's status.
+
 ## What a leg host does not return
 
-- **The result is the leg's final output only**: the last 1 MiB of its standard output, served by
-  `GET /api/launches/{id}/result`, with `truncated` set when more was written.
-- **Files a leg writes die with its worktree.** Nothing a leg leaves in its tree is kept or sent
-  back.
+- **Files a leg writes die with its worktree**, except the outputs it was launched with.
 - **Run records stay on the leg host.** The caller's own run history and `li monitor` do not show a
   remote leg.
 
@@ -231,10 +280,11 @@ when it exits, fails or is cancelled.
 
 | Route | Purpose |
 |---|---|
-| `GET /api/launches/capabilities` | `{"leg_host": true, "pinned_head": true, "named_account": true, "inputs": true, "max_inputs": 64, "max_blob_bytes": N, "max_concurrent": N}`; `li remote` refuses a daemon that is not a leg host, refuses `--account` on one without `named_account`, and refuses `--input` on one without `inputs` |
+| `GET /api/launches/capabilities` | `{"leg_host": true, "pinned_head": true, "named_account": true, "inputs": true, "max_inputs": 64, "outputs": true, "max_outputs": 64, "max_blob_bytes": N, "max_concurrent": N}`; `li remote` refuses a daemon that is not a leg host, refuses `--account` on one without `named_account`, `--input` on one without `inputs`, and `--output` on one without `outputs` |
 | `GET /api/leg-blobs/{sha256}/stat` | `{"sha256": ..., "present": true or false, "size": N or null}`; a blob it finds is marked used |
+| `GET /api/leg-blobs/{sha256}` | the blob's bytes, `application/octet-stream` with `Content-Length`; 404 when the host does not hold it; a blob read is marked used |
 | `PUT /api/leg-blobs/{sha256}` | upload one input; answers `{"sha256": ..., "size": N, "stored": true}`, or `"stored": false` when the host already held it (the body is then not read, and the blob is marked used) |
-| `POST /api/launches/` | start a leg; the 202 echoes `action_head`, `action_account` when the launch named one, and `action_inputs` when it named any |
+| `POST /api/launches/` | start a leg; the 202 echoes `action_head`, `action_account` when the launch named one, and `action_inputs` and `action_outputs` when it named any |
 | `GET /api/invocations/{id}` | status |
-| `GET /api/launches/{id}/result` | the result once the leg has exited |
+| `GET /api/launches/{id}/result` | the result once the leg has exited, and `outputs` once they are kept |
 | `POST /api/invocations/{id}/cancel` | stop the leg |

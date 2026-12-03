@@ -9,16 +9,23 @@ import contextlib
 import logging
 import os
 import time
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
+from starlette.responses import StreamingResponse
 
 from lionagi.ln import short_id
 from lionagi.ln.concurrency.errors import shield_quietly
 from lionhub.orchestration.schedule.execution_root import _is_usable_execution_root
 from lionhub.orchestration.scheduler import settings as config
-from lionhub.orchestration.scheduler.subprocess import build_argv, resolve_li_executable
+from lionhub.orchestration.scheduler.subprocess import (
+    GroupEnd,
+    build_argv,
+    resolve_li_executable,
+)
 from lionhub.serve.daemon import leg_files, leg_host
 from lionhub.serve.daemon.routes import studio_route
 from lionhub.serve.daemon.services import engine_lookup
@@ -82,11 +89,17 @@ def _validate_request(data: dict[str, Any]) -> None:
         leg_host.validate_launch(data)
     elif any(
         data.get(field)
-        for field in ("action_repo", "action_head", "action_account", "action_inputs")
+        for field in (
+            "action_repo",
+            "action_head",
+            "action_account",
+            "action_inputs",
+            "action_outputs",
+        )
     ):
         raise ValueError(
-            "action_repo, action_head, action_account and action_inputs are served only by a "
-            "Studio daemon in leg-host mode"
+            "action_repo, action_head, action_account, action_inputs and action_outputs are "
+            "served only by a Studio daemon in leg-host mode"
         )
     kind = data.get("action_kind") or ""
     if kind not in _LAUNCH_VALID_KINDS:
@@ -196,7 +209,7 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
     digests = [item.sha256 for item in leg.inputs] if leg is not None else []
     # Pinned before anything awaits, so no sweep can remove an input between the check that
     # it is stored and its placement; the launched task releases the pins when it ends.
-    leg_files.pin_blobs(digests)
+    pins = leg_files.pin_blobs(digests)
     try:
         if leg is not None:
             # The leg reaches no MCP server: none is configured on a leg host, and this
@@ -204,6 +217,8 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
             metadata = {"repo": leg.repo.name, "head": leg.head}
             if leg.inputs:
                 metadata["inputs"] = _input_refs(leg)
+            if leg.outputs:
+                metadata["outputs"] = list(leg.outputs)
             flags = ["--no-mcp-config"]
             if leg.account is not None:
                 flags += ["--account", leg.account]
@@ -222,9 +237,12 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
             node_metadata=metadata or None,
             cwd=cwd,
             leg=leg,
+            pins=pins,
         )
     except BaseException:
-        leg_files.unpin_blobs(digests)
+        # Releasing is done once whichever path comes first, so this cannot undo a pin the
+        # launched task already released, nor one another launch holds.
+        pins.release()
         raise
 
     response = {"invocation_id": inv_id, "action_kind": data["action_kind"]}
@@ -236,6 +254,8 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
             response["action_account"] = leg.account
         if leg.inputs:
             response["action_inputs"] = _input_refs(leg)
+        if leg.outputs:
+            response["action_outputs"] = list(leg.outputs)
     return response
 
 
@@ -267,13 +287,15 @@ async def launch_detached_argv(
     node_metadata: dict[str, Any] | None = None,
     cwd: str | None = None,
     leg: leg_host.LegLaunch | None = None,
+    pins: leg_files.BlobPins | None = None,
 ) -> str:
     """Record and supervise one already-validated argv launch.
 
     Callers own argv construction and validation, including *cwd*, the directory
     the process starts in (``None`` inherits the daemon's own). This helper owns
     the shared launch admission cap, canonical invocation row, detached task
-    retention, cancellation lookup, and terminal status update.
+    retention, cancellation lookup, and terminal status update. *pins*, if given,
+    are released when the launched task ends.
     """
     if not argv or any(not isinstance(token, str) or "\x00" in token for token in argv):
         raise ValueError("argv must be a non-empty list of NUL-free string tokens")
@@ -315,9 +337,9 @@ async def launch_detached_argv(
         raise
 
     task.add_done_callback(lambda _t: sem.release())
-    if leg is not None and leg.inputs:
+    if pins is not None:
         # The pins launch() took for this leg's inputs end with the leg.
-        task.add_done_callback(lambda _t: leg_files.unpin_blobs(i.sha256 for i in leg.inputs))
+        task.add_done_callback(lambda _t: pins.release())
     _detached_tasks.add(task)
     task.add_done_callback(_detached_tasks.discard)
     return inv_id
@@ -374,6 +396,37 @@ async def _remove_leg_worktree(leg: leg_host.LegLaunch | None, inv_id: str) -> N
         _log.exception("Removing the leg worktree for invocation %s failed", inv_id)
 
 
+def _collect_and_record(
+    leg: leg_host.LegLaunch, inv_id: str, worktree: Path | None, group_end: GroupEnd
+) -> None:
+    if worktree is None or not group_end.spawned:
+        outputs = [{"path": path, "error": "not_run"} for path in leg.outputs]
+    else:
+        outputs = leg_files.collect_outputs(worktree, leg.outputs, group_gone=group_end.gone)
+    leg_host.write_outputs(inv_id, outputs)
+
+
+async def _collect_leg_outputs(
+    leg: leg_host.LegLaunch | None,
+    inv_id: str,
+    worktree: Path | None,
+    group_end: GroupEnd | None,
+) -> None:
+    """Keep the files a leg named as outputs and record them, before its worktree goes.
+
+    Collection and the record are one shielded step in a worker thread, so a second cancel
+    cannot leave files kept and no record naming them.
+    """
+    if leg is None or not leg.outputs or group_end is None:
+        return
+    try:
+        await shield_quietly(
+            asyncio.to_thread(_collect_and_record, leg, inv_id, worktree, group_end)
+        )
+    except Exception:
+        _log.exception("Keeping the outputs of invocation %s failed", inv_id)
+
+
 def _live_invocation_ids() -> set[str]:
     """The invocation ids of launches still running in this process."""
     return {t.get_name().removeprefix("launch-") for t in _detached_tasks if not t.done()}
@@ -392,7 +445,9 @@ async def _spawn_detached(
 
     A leg-host launch (*leg*) first gets a worktree at its head, runs there with the
     leg's allow-listed environment, keeps its standard output as the result, and has the
-    worktree removed on every way out, cancellation included.
+    worktree removed on every way out, cancellation included. A leg that names outputs
+    has them kept first, on every way out too, read only once its process group is
+    confirmed gone.
     """
     from lionhub.orchestration.scheduler.subprocess import (
         SubprocessDeadlineExceededError,
@@ -401,6 +456,8 @@ async def _spawn_detached(
     from lionhub.state.reasons import RunReasons
 
     output_tail = ""
+    worktree: Path | None = None
+    group_end = GroupEnd() if leg is not None and leg.outputs else None
     try:
         if leg is not None:
             worktree = await leg_host.make_worktree(leg, inv_id)
@@ -418,6 +475,7 @@ async def _spawn_detached(
                 env=leg_host.leg_env(os.environ),
                 stdout_sink=lambda out, total: leg_host.write_result(inv_id, out, total=total),
                 stdout_sink_bytes=leg_host.RESULT_CAP_BYTES,
+                group_end=group_end,
             )
         else:
             exit_code, output_tail = await spawn_and_wait(
@@ -468,6 +526,8 @@ async def _spawn_detached(
                 inv_id,
             )
         with contextlib.suppress(asyncio.CancelledError):
+            await _collect_leg_outputs(leg, inv_id, worktree, group_end)
+        with contextlib.suppress(asyncio.CancelledError):
             await _remove_leg_worktree(leg, inv_id)
         raise
     except SubprocessDeadlineExceededError as exc:
@@ -479,6 +539,7 @@ async def _spawn_detached(
     except Exception:
         _log.exception("Detached launch failed for invocation %s", inv_id)
         status, reason = "failed", RunReasons.FAILED_EXCEPTION
+    await _collect_leg_outputs(leg, inv_id, worktree, group_end)
     await _remove_leg_worktree(leg, inv_id)
 
     try:
@@ -530,6 +591,7 @@ class LaunchRequest(BaseModel):
     action_head: str | None = None
     action_account: str | None = None
     action_inputs: list[dict[str, Any]] | None = None
+    action_outputs: list[str] | None = None
 
 
 @studio_route("/launches/", method="POST", area="launches", status_code=202)
@@ -583,6 +645,38 @@ async def put_leg_blob(digest: str, request: Request) -> dict[str, Any]:
     return {"sha256": digest, "size": leg_files.blob_size(digest), "stored": stored}
 
 
+class _BlobResponse(StreamingResponse):
+    """A blob's bytes, so the route's published contract names their media type."""
+
+    media_type = "application/octet-stream"
+
+
+@studio_route("/leg-blobs/{digest}", method="GET", area="launches", response_class=_BlobResponse)
+async def get_leg_blob(digest: str) -> _BlobResponse:
+    """The bytes of blob *digest*: an uploaded input, or a file a leg left at an output path.
+
+    A blob read is marked used. A digest the host does not hold is 404. Only a leg host
+    stores blobs; any other daemon answers 404.
+    """
+    if not leg_host.enabled():
+        raise HTTPException(status_code=404, detail="Only a leg host stores leg files")
+    try:
+        opened = leg_files.open_blob(digest)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if opened is None:
+        raise HTTPException(status_code=404, detail=f"This host holds no blob {digest}")
+    handle, size = opened
+    leg_files.refresh_blob(digest)
+
+    def chunks() -> Iterator[bytes]:
+        with handle:
+            while chunk := handle.read(1024 * 1024):
+                yield chunk
+
+    return _BlobResponse(chunks(), headers={"Content-Length": str(size)})
+
+
 @studio_route("/leg-blobs/{digest}/stat", method="GET", area="launches")
 async def leg_blob_stat(digest: str) -> dict[str, Any]:
     """Whether a leg host holds blob *digest*, and its size. A blob found is marked used."""
@@ -602,7 +696,9 @@ async def launch_result(invocation_id: str) -> dict[str, Any]:
     """A leg-host launch's result: the last part of the leg's standard output, once it exits.
 
     ``result`` is null while the leg runs, and stays null for a leg that never started.
-    Only a leg host keeps results; any other daemon answers 404.
+    ``outputs`` is null until the leg's named outputs are kept, and then one entry per
+    path: its digest and size, readable at ``GET /api/leg-blobs/{digest}``, or the reason
+    none was kept. Only a leg host keeps results; any other daemon answers 404.
     """
     if not leg_host.enabled():
         raise HTTPException(status_code=404, detail="Only a leg host keeps launch results")
@@ -617,8 +713,9 @@ async def launch_result(invocation_id: str) -> dict[str, Any]:
     return {
         "invocation_id": invocation_id,
         "status": row["status"],
-        "result": stored["result"] if stored else None,
-        "truncated": bool(stored and stored["truncated"]),
+        "result": stored.get("result") if stored else None,
+        "truncated": bool(stored and stored.get("truncated")),
+        "outputs": stored.get("outputs") if stored else None,
     }
 
 
