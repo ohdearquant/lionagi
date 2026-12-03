@@ -3,7 +3,10 @@
 
 """Shared fixtures for CLI and command adapter tests."""
 
+import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -18,6 +21,7 @@ from tests._kill_scope_test_support import (
 # drive main() end-to-end trigger that call, which sets propagate=False and
 # attaches stderr handlers — breaking caplog for any test that runs later in
 # the same worker (e.g. lionhub/tests/lionhub_tests/serve/cli/orchestrate/test_flow_spec_file.py).
+from ._remote_host import TOKEN_ENV, LegHost, RemoteHome, handler_for, isolate_remote_home
 from ._test_support_cli import restore_cli_logging as restore_cli_logging
 
 
@@ -62,3 +66,27 @@ def link_record_check(monkeypatch) -> list:
     calls: list = []
     monkeypatch.setattr(seatbelt_link_probe, "require_passing_link_record", calls.append)
     return calls
+
+
+@pytest.fixture
+def remote_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RemoteHome:
+    """The home, remotes file, run directories and state database of a `li remote` test,
+    all under ``tmp_path``; see ``_remote_host.isolate_remote_home``."""
+    return isolate_remote_home(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def served_leg_host(remote_home: RemoteHome) -> Iterator[LegHost]:
+    """A `LegHost` behind a real HTTP server on loopback, configured as remote ``legbox``."""
+    host = LegHost()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(host))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host.port = server.server_port
+    remote_home.write_remotes(
+        {"legbox": {"url": f"http://localhost:{host.port}", "token_env": TOKEN_ENV}}
+    )
+    yield host
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=5)
