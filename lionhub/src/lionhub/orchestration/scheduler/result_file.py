@@ -62,7 +62,7 @@ class ResultTarget:
         return cls(path=path, repo=repo, pr_number=pr_number, head_sha=head_sha)
 
 
-def render_result(
+def _render_result(
     target: ResultTarget,
     *,
     run_id: str,
@@ -112,7 +112,7 @@ def write_result_file(
     whole or the new one whole. A crash between the two leaves the temporary file, named
     ``.<head>.md.<random>.tmp``, beside it.
     """
-    text = render_result(
+    text = _render_result(
         target, run_id=run_id, status=status, ended_at=ended_at, output=output, total=total
     )
     directory = target.path.parent
