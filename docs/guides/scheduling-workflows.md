@@ -191,6 +191,23 @@ pull request number and head are checked against GitHub's name characters and a 
 hex commit id before any path is built. A file that cannot be written is logged and leaves
 the run's outcome as it was.
 
+Read only the first block between `---` lines as the outcome. The body is the action's own
+output and can hold any text, lines that look like a header included. The file is created
+readable and writable by its owner alone (mode 0600), so a reader runs as the scheduler's
+user. Files are kept until you remove them: the scheduler never deletes anything under
+`result_dir`, and an existing symlink under it is followed.
+
+`"notify": "<target>"` (requires `result_dir`) tells someone the file is there. Once the file
+is written, the scheduler runs the delivery command terminal notices use: the schedule's
+`notify_command`, else the `notify.on_terminal` setting read for the schedule's directory.
+The command runs by argv, never through a shell, with `{target}`, `{run_id}` and `{status}`
+replaced in its arguments, and reads JSON on standard input carrying `repo`, `pr`, `head`,
+`run_id`, `status`, `result_path` and `target`. The run's `notice` field records
+`{target, delivered, reason, exit_code}`: `reason` is `no_delivery_command` when nothing is
+configured, `delivery_command_exited_<code>` for a non-zero exit and `result_file_not_written`
+when the file could not be written. A notice that does not go out is logged and never changes
+the run's outcome.
+
 Pinning the reviewed `head_sha` into the review output is what makes automated
 reviews trustworthy: a verdict is only meaningful for the exact commit it read,
 and the next push fires a fresh run with a fresh SHA.

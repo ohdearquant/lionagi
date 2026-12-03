@@ -294,6 +294,7 @@ ALL_TABLES = {
     "invocations",
     "schedules",
     "schedule_runs",
+    "schedule_result_heads",
     "admin_events",
     "artifacts",
     "status_transitions",

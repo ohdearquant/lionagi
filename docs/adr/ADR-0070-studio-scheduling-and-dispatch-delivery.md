@@ -8,8 +8,8 @@
 
 ## Amendment 1 (2026-12-03): per-head result files, result notices and missing-result alerts
 
-**Status**: Accepted 2026-12-03. `result_dir` is built with this amendment; `notify` and `result_within`
-are part of the same contract and are marked not yet built until their changes land.
+**Status**: Accepted 2026-12-03. `result_dir` and `notify` are built; `result_within` is part of the
+same contract and is marked not yet built until its change lands.
 
 A github-triggered schedule with `once_per_head` runs once per (pull request, head). Three
 `github_filter` keys carry that run's outcome to a reader that does not parse logs. The names
@@ -18,7 +18,7 @@ are generic, because the scheduler does not know what the action does.
 ### `result_dir` (built)
 
 - `github_filter.result_dir` is an absolute path, refused unless `once_per_head` is true. No
-  check is made that it lies outside a checkout.
+  check is made that it lies outside a checkout, and an existing symlink under it is followed.
 - The scheduler writes the file after the run's terminal status. The action is not handed the
   path, so the file has one writer. The path is `<result_dir>/<owner>/<repo>/pr-<N>/<head>.md`;
   owner and repository are checked against the forge's name characters and the head against a
@@ -34,22 +34,34 @@ are generic, because the scheduler does not know what the action does.
 - The file is replaced atomically: a temporary file in the same directory, flushed, then
   renamed over the old one. A write killed between the two leaves the old file whole.
 - A failure to write the file is logged and never changes the run's outcome.
+- Files are kept until the user removes them: the scheduler never deletes a file under
+  `result_dir`.
 
-### `notify` (not yet built)
+### `notify` (built)
 
 - `github_filter.notify` is a target handed to the existing delivery command, with a payload
   carrying the repository, pull request, head, run id, status and the result file's path. It
-  requires `result_dir`.
-- When no delivery command is configured, or it exits non-zero, the run row records that the
-  notice was not delivered. The notice is never silent and never fails the run.
+  requires `result_dir`, and is a non-empty string with no control characters.
+- The delivery command is the schedule's `notify_command`, else the `notify.on_terminal`
+  setting read for the schedule's directory. It runs by argv, never through a shell, with
+  `{target}`, `{run_id}` and `{status}` replaced in its arguments and the payload as JSON on
+  standard input. It runs after the result file is written.
+- The run row's `notice` column holds `{target, delivered, reason, exit_code}`. When no
+  delivery command is configured (`no_delivery_command`), it exits non-zero
+  (`delivery_command_exited_<code>`), or the result file could not be written
+  (`result_file_not_written`), the row records that the notice was not delivered. The notice
+  is never silent and never fails the run.
+- The column is part of state store schema version 11, which also creates the
+  `result_within` table below ahead of its reader.
 
 ### `result_within` (not yet built)
 
 - `github_filter.result_within` is a duration and requires `notify`.
-- One small table holds `first_seen_at` (when a poll first saw the head) and `alerted_at` per
-  schedule, pull request and head. The head's commit date is not used. The table is a schema
-  change: the schema version is bumped and the change announced per the repository's rule.
-  Rows go when the pull request is no longer open, or with run retention.
+- One small table, `schedule_result_heads`, holds `first_seen_at` (when a poll first saw the
+  head) and `alerted_at` per schedule, repository, pull request and head. The head's commit
+  date is not used. Schema version 11 creates the table with the run row's `notice` column, so this key
+  needs no version of its own. Rows go when the pull request is no longer open, or with run
+  retention.
 - The alert fires when an open pull request's current head has no result file with status
   `completed` once `result_within` has passed since that head was first seen. It goes through
   `notify`, says which case it is (`none` for no file, `failed` for a file whose status is not

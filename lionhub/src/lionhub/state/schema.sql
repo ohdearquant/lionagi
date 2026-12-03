@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 
 -- Must match SCHEMA_VERSION in db.py, which re-stamps this row on every open
 -- so a migrated database reports the shape it now has.
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '10');
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '11');
 INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('created_at', strftime('%s', 'now'));
 
 -- ── Message types (int enum for lion_class) ───────────────────────────────
@@ -677,7 +677,10 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
   -- Nullable sidecar metadata blob for resuming a run, shaped like an
   -- Element.to_dict(mode="db") payload (arbitrary JSON-serializable dict).
   -- NULL means no resume state has been captured for this run.
-  resume_packet           JSON
+  resume_packet           JSON,
+  -- What became of the result notice of a github run whose filter sets notify:
+  -- JSON {target, delivered, reason, exit_code}. NULL when no notice was due.
+  notice                  JSON
 );
 
 CREATE INDEX IF NOT EXISTS idx_sched_runs_schedule
@@ -696,6 +699,20 @@ CREATE INDEX IF NOT EXISTS idx_schedule_runs_queue
 CREATE INDEX IF NOT EXISTS idx_schedule_runs_concurrency
   ON schedule_runs(concurrency_key, status)
   WHERE status IN ('queued', 'running', 'retry_wait');
+
+-- When a github schedule whose filter sets result_within first saw each pull
+-- request head, and when it sent that head's missing-result alert. Each head
+-- keeps its own clock; a row goes when its pull request is no longer open, or
+-- with its schedule.
+CREATE TABLE IF NOT EXISTS schedule_result_heads (
+  schedule_id    TEXT    NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+  repo           TEXT    NOT NULL,
+  pr_number      INTEGER NOT NULL,
+  head_sha       TEXT    NOT NULL,
+  first_seen_at  REAL    NOT NULL,
+  alerted_at     REAL,
+  PRIMARY KEY (schedule_id, repo, pr_number, head_sha)
+);
 
 -- ── Workers (ADR-0071 D5) ─────────────────────────────────────────────────
 -- Capability-matching worker registry, upserted by worker_tick's heartbeat

@@ -25,6 +25,7 @@ from lionhub.orchestration.scheduler import settings as settings_module
 from lionhub.orchestration.scheduler import subprocess as subprocess_module
 from lionhub.orchestration.scheduler.engine import SchedulerEngine
 from lionhub.orchestration.scheduler.result_file import ResultTarget, write_result_file
+from lionhub.orchestration.scheduler.result_notice import NoticeOutcome
 from lionhub.orchestration.scheduler.scheduler_state import _DBSchedulerStateService
 from lionhub.state.db import StateDB
 
@@ -54,14 +55,15 @@ def results(tmp_path):
     return tmp_path / "results"
 
 
-async def _schedule(db, results):
+async def _schedule(db, results, notify_command=None, **github_filter):
     await db.create_schedule(
         {
             "id": "poll",
             "name": "poll",
             "trigger_type": "github_poll",
             "github_repo": "owner/repo",
-            "github_filter": {"once_per_head": True, "result_dir": str(results)},
+            "github_filter": {"once_per_head": True, "result_dir": str(results), **github_filter},
+            "notify_command": notify_command,
             "poll_interval_sec": 1,
             "action_kind": "agent",
             "action_model": "gpt-4.1-mini",
@@ -285,6 +287,131 @@ async def test_a_result_file_that_cannot_be_written_leaves_the_run_as_it_ended(
     assert (results / "owner").read_text(encoding="utf-8") == "in the way"
 
 
+class _Notices:
+    """Stands in for the delivery: what the engine asked to send, and what it is told back."""
+
+    def __init__(self):
+        self.sent: list[tuple[str, ResultTarget, dict]] = []
+        self.outcome = NoticeOutcome(delivered=True, exit_code=0)
+
+    async def send(self, target, result, **kwargs):
+        self.sent.append((target, result, kwargs))
+        return self.outcome
+
+
+@pytest.fixture
+def notices(monkeypatch):
+    notices = _Notices()
+    monkeypatch.setattr(engine_module._result_notice, "send_result_notice", notices.send)
+    return notices
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("returncode", "status"), [(0, "completed"), (3, "failed")])
+async def test_a_written_result_sends_its_notice_and_the_run_records_it(
+    db, client, process, results, notices, returncode, status
+):
+    await _schedule(db, results, notify="team-inbox", notify_command="notifier --to {target}")
+    process.returncode = returncode
+    process.stdout.chunks = [b"outcome: ok\n"]
+    engine = SchedulerEngine(svc=_Service(db))
+
+    await _poll(engine, db, client, _NOW, _pr(7, _A, 1))
+
+    run = await _only_run(db)
+    assert run["status"] == status
+    [(target, result, kwargs)] = notices.sent
+    assert (target, result.path) == ("team-inbox", _result(results))
+    assert result.path.is_file()
+    project_dir = kwargs.pop("project_dir")
+    assert Path(project_dir).resolve() == Path(__file__).parent.resolve()
+    assert kwargs == {
+        "run_id": run["id"],
+        "status": status,
+        "ended_at": pytest.approx(run["ended_at"]),
+        "notify_command": "notifier --to {target}",
+    }
+    assert run["notice"] == {
+        "target": "team-inbox",
+        "delivered": True,
+        "reason": None,
+        "exit_code": 0,
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_notice_that_did_not_go_out_is_recorded_and_the_run_keeps_its_outcome(
+    db, client, process, results, notices
+):
+    await _schedule(db, results, notify="team-inbox")
+    notices.outcome = NoticeOutcome(delivered=False, reason="no_delivery_command")
+    engine = SchedulerEngine(svc=_Service(db))
+
+    await _poll(engine, db, client, _NOW, _pr(7, _A, 1))
+
+    run = await _only_run(db)
+    assert run["status"] == "completed"
+    assert run["notice"] == {
+        "target": "team-inbox",
+        "delivered": False,
+        "reason": "no_delivery_command",
+        "exit_code": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_result_file_that_was_not_written_is_an_undelivered_notice(
+    db, client, process, results, notices
+):
+    results.mkdir()
+    (results / "owner").write_text("in the way", encoding="utf-8")
+    await _schedule(db, results, notify="team-inbox")
+    engine = SchedulerEngine(svc=_Service(db))
+
+    await _poll(engine, db, client, _NOW, _pr(7, _A, 1))
+
+    run = await _only_run(db)
+    assert run["status"] == "completed"
+    assert notices.sent == []
+    assert run["notice"] == {
+        "target": "team-inbox",
+        "delivered": False,
+        "reason": "result_file_not_written",
+        "exit_code": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_without_notify_sends_and_records_no_notice(
+    db, client, process, results, notices
+):
+    await _schedule(db, results)
+    engine = SchedulerEngine(svc=_Service(db))
+
+    await _poll(engine, db, client, _NOW, _pr(7, _A, 1))
+
+    run = await _only_run(db)
+    assert _result(results).is_file()
+    assert notices.sent == []
+    assert run["notice"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_run_refused_before_it_started_sends_no_notice(
+    db, client, process, results, notices, monkeypatch
+):
+    await _schedule(db, results, notify="team-inbox")
+    monkeypatch.setattr(subprocess_module, "resolve_li_executable", lambda: (None, "not found"))
+    engine = SchedulerEngine(svc=_Service(db))
+
+    await _poll(engine, db, client, _NOW, _pr(7, _A, 1))
+
+    run = await _only_run(db)
+    assert run["status"] == "failed"
+    assert notices.sent == []
+    assert run["notice"] is None
+
+
 def _schedule_row(results):
     return {"name": "poll", "github_filter": {"once_per_head": True, "result_dir": str(results)}}
 
@@ -355,6 +482,8 @@ def test_a_name_holding_a_separator_or_parent_is_refused(parts, message):
     [
         {"once_per_head": True, "result_dir": "/srv/results"},
         {"once_per_head": True, "result_dir": "/srv/results", "event": "pr_updated"},
+        {"once_per_head": True, "result_dir": "/srv/results", "notify": "team-inbox"},
+        {"once_per_head": True, "result_dir": "/srv/results", "notify": "équipe #ops"},
     ],
 )
 def test_validate_github_filter_result_dir_ok(github_filter):
@@ -374,6 +503,11 @@ def test_validate_github_filter_result_dir_ok(github_filter):
             {"once_per_head": True, "result_dir": "/srv/results", "event": "pr_merged"},
             "does not apply to event 'pr_merged'",
         ),
+        *(
+            ({"once_per_head": True, "result_dir": "/srv/results", "notify": bad}, "non-empty")
+            for bad in ("", "   ", 7, None, "team\ninbox", "team\x00", "team\x7f")
+        ),
+        ({"once_per_head": True, "notify": "team-inbox"}, "requires result_dir"),
     ],
 )
 def test_validate_github_filter_refuses_a_result_dir(github_filter, message):

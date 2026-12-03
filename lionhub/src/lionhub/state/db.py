@@ -246,7 +246,7 @@ def _github_poll_target(schedule: Mapping[str, Any]) -> dict[str, Any]:
 
 # Shape and write guarantees of the schema. Creation and migration stamp the version only
 # after the required changes are ready.
-SCHEMA_VERSION = "10"
+SCHEMA_VERSION = "11"
 _CHAIN_DECISION_SCHEMA_VERSION = 7
 _ENGINE_DEF_IDENTITY_SCHEMA_VERSION = 8
 _ENGINE_DEF_IDENTITY_GUARD = (
@@ -2902,7 +2902,8 @@ class StateDB:
               library_ref             TEXT,
               library_content_hash    TEXT,
               dispatched_at           REAL,
-              resume_packet           JSON
+              resume_packet           JSON,
+              notice                  JSON
             )
             """,
             # SQLite drops installed schedule-run triggers with the old table.
@@ -6633,6 +6634,7 @@ class StateDB:
             "invocation_id",
             "dispatched_at",
             "resume_packet",
+            "notice",
         }
         bad = set(fields) - allowed
         if bad:
@@ -6662,8 +6664,9 @@ class StateDB:
             params = dict(fields)
             params["_id"] = run_id
             stmt = text(f"UPDATE schedule_runs SET {sets} WHERE id = :_id")  # noqa: S608
-            if "resume_packet" in fields:
-                stmt = stmt.bindparams(bindparam("resume_packet", type_=JSON(none_as_null=True)))
+            for json_field in ("resume_packet", "notice"):
+                if json_field in fields:
+                    stmt = stmt.bindparams(bindparam(json_field, type_=JSON(none_as_null=True)))
             async with self._tx() as conn:
                 await conn.execute(stmt, params)
 
@@ -8958,6 +8961,7 @@ class StateDB:
             "status_evidence_refs",
             "payload",
             "resume_packet",
+            "notice",
         ):
             if key in d and isinstance(d[key], str):
                 try:

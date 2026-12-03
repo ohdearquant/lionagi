@@ -40,6 +40,7 @@ from lionhub.orchestration.schedule.timing import (
 )
 from lionhub.orchestration.schedule.validation import validate_rate_limit
 from lionhub.orchestration.scheduler import result_file as _result_file
+from lionhub.orchestration.scheduler import result_notice as _result_notice
 from lionhub.orchestration.scheduler import subprocess as _subprocess
 from lionhub.orchestration.scheduler import threshold as _threshold
 from lionhub.orchestration.scheduler.scheduler_state import (
@@ -2662,14 +2663,21 @@ class SchedulerEngine:
         ended_at: float,
         output: bytes | None = None,
         total: int = 0,
+        notice: _result_notice.NoticeRoute | None = None,
     ) -> None:
         """Write the run's result file, called only after this fire wrote the terminal status.
 
         When another finalizer wrote it first, the outcome is not this fire's to report and no
         file is written. A failure to write is logged and never changes the run's outcome.
+
+        With *notice*, the delivery command is then told where the file is, and the run row's
+        ``notice`` records the target, whether the notice went out, and why not when it did not.
+        A file that could not be written is recorded as an undelivered notice. Neither changes
+        the run's outcome.
         """
         if target is None:
             return
+        written = False
         try:
             await asyncio.to_thread(
                 _result_file.write_result_file,
@@ -2680,8 +2688,39 @@ class SchedulerEngine:
                 output=output,
                 total=total,
             )
+            written = True
         except Exception:
             _log.exception("Could not write the result file %s for run %s", target.path, run_id)
+        if notice is None:
+            return
+        if written:
+            outcome = await _result_notice.send_result_notice(
+                notice.target,
+                target,
+                run_id=run_id,
+                status=status,
+                ended_at=ended_at,
+                notify_command=notice.notify_command,
+                project_dir=notice.project_dir,
+            )
+        else:
+            outcome = _result_notice.NoticeOutcome(
+                delivered=False, reason="result_file_not_written"
+            )
+        if not outcome.delivered:
+            _log.warning(
+                "The result notice for run %s was not delivered: %s", run_id, outcome.reason
+            )
+        record = {
+            "target": notice.target,
+            "delivered": outcome.delivered,
+            "reason": outcome.reason,
+            "exit_code": outcome.exit_code,
+        }
+        try:
+            await self._svc.update_schedule_run(run_id, notice=record)
+        except Exception:
+            _log.exception("Could not record the result notice of run %s", run_id)
 
     async def _write_fired_invocation(
         self,
@@ -2970,6 +3009,7 @@ class SchedulerEngine:
         _tmp_path: str | None = None
         # Set just before the launch when the schedule keeps a result file for this fire.
         result_target: _result_file.ResultTarget | None = None
+        result_notice: _result_notice.NoticeRoute | None = None
 
         inv_id = short_id(12)
         # Registered before the invocation can reach a terminal status and unregistered on every
@@ -3278,6 +3318,11 @@ class SchedulerEngine:
                 else {}
             )
             result_target = _result_target(schedule, run_id, trigger_context, chain_depth)
+            notify_target = (schedule.get("github_filter") or {}).get("notify")
+            if result_target is not None and notify_target:
+                result_notice = _result_notice.NoticeRoute(
+                    notify_target, schedule.get("notify_command"), action_cwd
+                )
             result_output: list[tuple[bytes, int]] = []
             if result_target is not None:
                 # Keeps the end of standard output for the result file, written once the run's
@@ -3376,6 +3421,7 @@ class SchedulerEngine:
                     ended_at=end_time,
                     output=output,
                     total=total,
+                    notice=result_notice,
                 )
             if inv_written is None:
                 inv_written, _ = await self._write_fired_invocation(
@@ -3454,7 +3500,11 @@ class SchedulerEngine:
                         )
                     )
                     await self._write_result_file(
-                        result_target, run_id=run_id, status="cancelled", ended_at=_end_time
+                        result_target,
+                        run_id=run_id,
+                        status="cancelled",
+                        ended_at=_end_time,
+                        notice=result_notice,
                     )
                 inv_status, inv_rc, inv_rs, inv_ev, inv_meta = await resolve_invocation_terminal(
                     self._svc, inv_id, fallback_status="cancelled"
@@ -3587,6 +3637,7 @@ class SchedulerEngine:
                         run_id=run_id,
                         status=_fire_terminal_status,
                         ended_at=_end_time,
+                        notice=result_notice,
                     )
             if inv_written is None:
                 invocation_outcome = await resolve_invocation_terminal(
