@@ -1236,7 +1236,8 @@ def _other_records(
     (None when the file cannot be read as a record).
 
     Only a regular file of at most ``_OTHER_RECORD_MAX_BYTES`` is opened, so an entry such as
-    a named pipe cannot block the read; any other entry is listed with format None.
+    a named pipe cannot block the read. A symbolic link is not followed, so a file elsewhere
+    is never read as a record. Any other entry is listed with format None.
     """
     if version is None or sha256 is None:
         return ()
@@ -1255,7 +1256,7 @@ def _other_records(
             continue
         data = None
         try:
-            info = candidate.stat()
+            info = candidate.lstat()
             if stat.S_ISREG(info.st_mode) and info.st_size <= _OTHER_RECORD_MAX_BYTES:
                 data = json.loads(candidate.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError):

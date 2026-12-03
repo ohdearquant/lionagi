@@ -804,7 +804,10 @@ record to format 9. A network-off launch is unchanged.
   (`HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` among them, on loopback ports), and the child's
   `NO_PROXY` lists `localhost`, `127.0.0.1`, `::1`, `10.0.0.0/8`, `172.16.0.0/12` and
   `192.168.0.0/16`. The child therefore reaches loopback and the private ranges directly, as it did
-  without the proxy, and reaches every other host through the proxy.
+  without the proxy, and reaches every other host through the proxy. What the proxy closes is the
+  unix socket inside a denied directory: a local service that listens on TCP, on loopback or a
+  private address, stays reachable from a network-on child as it was before this amendment, and
+  only its own authentication guards it.
 - **What it loses.** A connection that does not go through the proxy does not reach a public
   host: raw TCP, and an ssh git remote (port 22) with it, fails. HTTP and HTTPS from a client that
   reads the proxy variables work; package installs and git over https were measured. A child that
