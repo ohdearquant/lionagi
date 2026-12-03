@@ -617,6 +617,32 @@ def test_only_a_full_commit_is_a_head(head: str) -> None:
         remote_cli._head(head)
 
 
+@pytest.mark.parametrize("poll", ["0", "-1", "0.5", "nan", "inf", "-inf", "soon"])
+def test_poll_refuses_a_wait_under_one_second_or_not_a_number(poll: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError):
+        remote_cli._poll_seconds(poll)
+
+
+@pytest.mark.parametrize(("poll", "seconds"), [("1", 1.0), ("2.5", 2.5), ("300", 300.0)])
+def test_poll_takes_a_wait_of_one_second_or_more(poll: str, seconds: float) -> None:
+    assert remote_cli._poll_seconds(poll) == seconds
+
+
+def _remote_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="li")
+    remote_cli.add_remote_subparser(parser.add_subparsers(dest="command"))
+    return parser
+
+
+def test_li_remote_run_stops_at_a_poll_of_zero_before_reaching_a_remote(capsys) -> None:
+    argv = ["remote", "run", "legbox", "-a", "impl", "--repo", "r", "--head", HEAD]
+    with pytest.raises(SystemExit) as exc:
+        _remote_parser().parse_args([*argv, "--poll", "0", "do it"])
+    assert exc.value.code == 2
+    assert "--poll must be at least 1 second" in capsys.readouterr().err
+    assert _remote_parser().parse_args([*argv, "do it"]).poll == 5.0
+
+
 def test_only_li_remote_opens_a_raw_http_connection() -> None:
     """A raw connection bypasses the Studio request factory's origin check; the one module that
     opens one checks the peer itself before writing its token."""
