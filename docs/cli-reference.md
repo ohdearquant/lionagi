@@ -44,6 +44,7 @@ worker.
 | `li state {import,import-teams,ls,stats,checkpoint,vacuum,prune,doctor,migrate}` | Inspect and maintain StateDB |
 | `li dispatch {ls,show,ack,retry,purge}` | Operate the durable dispatch outbox |
 | `li stats runs` | Aggregate run reporting from StateDB |
+| `li stats host` | Load average and memory pressure level of this machine, read in process |
 | `li mirror` | Mirror Claude Code transcripts into StateDB/Studio |
 | `li mcp` | Serve an MCP server that submits `li` runs as background jobs ([details](#li-mcp)) |
 | `li profile show NAME [--check-availability]` | Inspect the configured agent model and its resolved Antigravity CLI name. Add `--machine` for the profile record. |

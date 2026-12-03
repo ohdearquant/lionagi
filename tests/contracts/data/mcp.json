@@ -81,6 +81,7 @@
     "state vacuum",
     "state version",
     "stats",
+    "stats host",
     "stats runs",
     "studio",
     "studio start",
@@ -91,10 +92,10 @@
     "team send",
     "team show"
   ],
-  "available_path_count": 90,
+  "available_path_count": 91,
   "catalog": {
-    "verb_count": 74,
-    "available_count": 48,
+    "verb_count": 75,
+    "available_count": 49,
     "max_ops": 8,
     "verb_names": [
       "account.list",
@@ -164,6 +165,7 @@
       "state.terminal-consumer.list",
       "state.vacuum",
       "state.version",
+      "stats.host",
       "stats.runs",
       "studio.start",
       "team.create",
@@ -215,6 +217,7 @@
       "state.stats",
       "state.terminal-consumer.list",
       "state.version",
+      "stats.host",
       "stats.runs",
       "team.create",
       "team.list",
@@ -274,7 +277,7 @@
           "summary",
           "verb"
         ],
-        19
+        20
       ]
     ]
   },
@@ -2628,6 +2631,24 @@
         "additionalProperties": false
       }
     },
+    "stats host": {
+      "path": "stats host",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "stats host",
+        "properties": {
+          "json": {
+            "type": "boolean",
+            "description": "Emit one JSON object instead of aligned lines.",
+            "default": false,
+            "x-flag": "--json"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Read the 1, 5 and 15 minute load averages and the kernel's memory pressure level (darwin only) of the machine this command runs on. Read-only: both come from the kernel in this process, and no other process is started."
+      }
+    },
     "stats runs": {
       "path": "stats runs",
       "stage": "static",
@@ -2879,7 +2900,7 @@
       }
     }
   },
-  "projection_count": 69,
+  "projection_count": 70,
   "projection_errors": {
     "dispatch": {
       "kind": "SchemaProjectionError",
@@ -2974,7 +2995,7 @@
     "stats": {
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
-      "message": "cannot project 'stats' action 'stats_command': path stops at an unresolved subcommand; name one of ['runs']"
+      "message": "cannot project 'stats' action 'stats_command': path stops at an unresolved subcommand; name one of ['host', 'runs']"
     },
     "studio": {
       "kind": "SchemaProjectionError",
