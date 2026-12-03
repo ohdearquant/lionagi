@@ -49,6 +49,9 @@ __all__ = (
 
 _REMOTE_NAME = re.compile(r"[a-z0-9_-]+")
 _TOKEN_ENV_NAME = re.compile(r"LIONAGI_REMOTE_[A-Z0-9_]+")
+# The characters a token may hold: visible ASCII, which a request header carries as it is. A
+# control character would reach the header, and an error naming the header would print it.
+_TOKEN_CHARS = re.compile(r"[\x21-\x7e]+")
 _HEAD = re.compile(r"[0-9a-f]{40}")
 _INVOCATION_ID = re.compile(r"[0-9a-f]{8,32}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -131,6 +134,11 @@ def load_remote(name: str, path: Path | None = None) -> Remote:
     token = os.environ.get(token_env) or ""
     if not token:
         raise RemoteError(f"{token_env} is not set: the token for remote {name!r} is read from it")
+    if not _TOKEN_CHARS.fullmatch(token):
+        raise RemoteError(
+            f"{token_env} holds a character outside visible ASCII: the token for remote "
+            f"{name!r} may hold no space, control or non-ASCII character"
+        )
     if token == os.environ.get(STUDIO_TOKEN_ENV):
         raise RemoteError(
             f"{token_env} holds the same token as {STUDIO_TOKEN_ENV}: a remote gets its own "
