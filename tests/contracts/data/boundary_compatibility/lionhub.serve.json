@@ -99,6 +99,9 @@
     "lionhub/src/lionhub/serve/cli/_host_load.py": [
       "__all__ = (\n    \"PRESSURE_LEVELS\",\n    \"REASON_UNRECOGNIZED\",\n    \"REASON_UNSUPPORTED_PLATFORM\",\n    \"host_load\",\n    \"load_average\",\n    \"memory_pressure\",\n)"
     ],
+    "lionhub/src/lionhub/serve/cli/_remote_record.py": [
+      "__all__ = (\n    \"REMOTE_SKILL\",\n    \"RemoteRecord\",\n    \"caller_gone\",\n    \"close_manifest\",\n    \"close_row\",\n    \"create_row\",\n    \"note_manifest\",\n    \"reason_for\",\n    \"running_rows\",\n    \"start_run\",\n)"
+    ],
     "lionhub/src/lionhub/serve/cli/catalog.py": [
       "__all__ = (\n    \"build_cli_parser\",\n    \"command_exists\",\n    \"iter_cli_seeds\",\n    \"load_cli_command\",\n    \"seed_for\",\n)"
     ],
@@ -179,7 +182,7 @@
       "def __getattr__(name: str) -> Any:\n    alias = _DEPRECATED_ALIASES.get(name)\n    if alias is None:\n        raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")\n    import warnings\n\n    from lionagi.ln import import_module\n\n    target, removed_in = alias\n    warnings.warn(\n        f\"{_OLD_NAME}.{name} is deprecated and will be removed in lionagi {removed_in}. \"\n        f\"Import from {target} instead.\",\n        DeprecationWarning,\n        stacklevel=2,\n    )\n    module, _, attribute = target.rpartition(\".\")\n    return getattr(import_module(module), attribute)"
     ],
     "lionhub/src/lionhub/serve/cli/remote.py": [
-      "__all__ = (\n    \"RemoteError\",\n    \"add_remote_subparser\",\n    \"load_remote\",\n    \"run_remote\",\n)"
+      "__all__ = (\n    \"RemoteError\",\n    \"add_remote_subparser\",\n    \"kill_remote_row\",\n    \"load_remote\",\n    \"preview_remote_kill\",\n    \"run_remote\",\n)"
     ],
     "lionhub/src/lionhub/serve/cli/state.py": [
       "__all__ = [\n    # import helpers\n    \"RUNS_ROOT\",\n    \"_mtime_as_float\",\n    \"_msg_from_collection_entry\",\n    \"_import_runs\",\n    \"_STATUS_MAP\",\n    \"_EXIT_CODE_STATUS_MAP\",\n    \"_derive_import_status\",\n    \"_derive_timestamps\",\n    \"_import_one_run\",\n    \"_import_teams\",\n    # ops helpers\n    \"_format_bytes\",\n    \"_list_sessions\",\n    \"_print_stats\",\n    \"_collect_message_breakdown\",\n    \"_checkpoint\",\n    \"_vacuum\",\n    \"_prune\",\n    \"_prune_candidates\",\n    \"_null_content\",\n    \"_null_content_candidates\",\n    \"_null_content_targets\",\n    \"_doctor\",\n    # CLI entrypoints\n    \"add_state_subparser\",\n    \"run_state\",\n    \"machine_result\",\n]"
@@ -320,6 +323,17 @@
     ],
     "lionhub/src/lionhub/serve/cli/_pid_quarantine.py": [
       "quarantine_identity"
+    ],
+    "lionhub/src/lionhub/serve/cli/_remote_record.py": [
+      "RemoteRecord",
+      "caller_gone",
+      "close_manifest",
+      "close_row",
+      "create_row",
+      "note_manifest",
+      "reason_for",
+      "running_rows",
+      "start_run"
     ],
     "lionhub/src/lionhub/serve/cli/agent.py": [
       "add_agent_subparser",
@@ -552,7 +566,9 @@
       "Remote",
       "RemoteError",
       "add_remote_subparser",
+      "kill_remote_row",
       "load_remote",
+      "preview_remote_kill",
       "run_remote"
     ],
     "lionhub/src/lionhub/serve/cli/schedule.py": [

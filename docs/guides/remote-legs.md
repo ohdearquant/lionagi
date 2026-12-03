@@ -80,8 +80,8 @@ digest, uploads it only when it does not, and cancels a launch whose response do
 the inputs.
 `--output PATH`, repeatable, brings back the file the leg leaves at `PATH` in its worktree (see
 "What a leg hands back"). `li remote run` cancels a launch whose response does not confirm the
-outputs, and after the leg ends writes each one under `--output-dir` (default
-`./remote-outputs/<invocation id>`) at its path. A file is written only if it is new: one that
+outputs, and after the leg ends writes each one under `--output-dir` (default: the artifacts
+directory of the local run that records it, see "Where a remote run is recorded") at its path. A file is written only if it is new: one that
 exists is not overwritten. It is kept only once its size and SHA-256 match what the host
 recorded. Each output prints one line on stderr, its local path or why it was not kept, and the
 command exits non-zero when any output was not brought back, even if the leg completed.
@@ -270,11 +270,28 @@ when it exits, fails or is cancelled.
   A kept output is read with `GET /api/leg-blobs/{sha256}` and follows the store's retention
   like an upload. An output that could not be kept never changes the leg's status.
 
+## Where a remote run is recorded
+
+`li remote run` records each run it starts on the caller's machine twice: a local run, listed by
+`li runs`, whose `run.json` has kind `remote` and names the remote, repository, head, account,
+agent and remote invocation id, and a row in the state database with skill `remote`, listed by
+`li monitor`. Both read `running` until the remote's own terminal status has been read, so
+neither shows a run as ended while it goes on there. Neither holds the token.
+
+- **`li kill` on the row** cancels the remote leg, waits up to 60 seconds for it to end and closes
+  the row with the status the remote reports. If the remote cannot be reached, refuses, or the
+  leg has not ended in time, nothing is closed and the command exits non-zero saying the leg was
+  not stopped. `li kill --dry-run` says what it would ask. No process on the caller's machine is
+  signalled.
+- **`li kill --all-stale` and the stale-invocation reaper skip these rows.** No process of the
+  run lives on the caller's machine, so neither can judge it.
+- **When `li remote run` itself has died**, its row is closed by the next `li remote` command for
+  that remote: from the remote's record when the leg has ended, as failed when the remote has no
+  record of it, and not at all while the leg still runs. That command never cancels the leg.
+
 ## What a leg host does not return
 
 - **Files a leg writes die with its worktree**, except the outputs it was launched with.
-- **Run records stay on the leg host.** The caller's own run history and `li monitor` do not show a
-  remote leg.
 
 ## Protocol
 

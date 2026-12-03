@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import os
 import stat
 import time
@@ -1229,6 +1230,34 @@ def test_a_kept_output_is_read_back_by_its_digest(leg_client, host: Path, tmp_pa
     assert leg_client.get(f"/api/leg-blobs/{'0' * 64}", headers=AUTH).status_code == 404
     assert leg_client.get("/api/leg-blobs/abc", headers=AUTH).status_code == 422
     assert leg_client.get(f"/api/leg-blobs/{digest}").status_code == 401
+
+
+def test_a_blob_left_unread_by_a_departed_client_has_its_file_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import lionhub.serve.daemon.services.launches as svc
+
+    handle = io.BytesIO(b"findings")
+    monkeypatch.setattr(leg_host, "enabled", lambda: True)
+    monkeypatch.setattr(leg_files, "open_blob", lambda digest: (handle, 8))
+    monkeypatch.setattr(leg_files, "refresh_blob", lambda digest: None)
+    response = asyncio.run(svc.get_leg_blob(_digest(b"findings")))
+    assert not handle.closed
+
+    async def _receive() -> dict:
+        return {"type": "http.disconnect"}
+
+    async def _gone(message: dict) -> None:
+        raise OSError("the client went away")
+
+    async def _serve() -> None:
+        await response({"type": "http", "asgi": {"spec_version": "2.4"}}, _receive, _gone)
+
+    try:
+        asyncio.run(_serve())
+    except Exception:  # how a departed client surfaces differs between server versions
+        pass
+    assert handle.closed
 
 
 def test_a_plain_daemon_serves_no_blob(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
