@@ -753,3 +753,54 @@ async def test_version_nine_adds_indexed_engine_preset_history(store_url, monkey
             assert await state_db._recent_engine_preset_sessions(store, "preset") == ["signal"]
     finally:
         await engine.dispose()
+
+
+async def test_version_eleven_adds_the_run_notice_and_the_result_heads(store_url):
+    """An explicit upgrade from 10 adds an empty notice to old runs and an empty heads table."""
+    await _seed(store_url, "10")
+    engine = create_async_engine(store_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql("DROP TABLE schedule_result_heads")
+            await conn.exec_driver_sql("ALTER TABLE schedule_runs DROP COLUMN notice")
+            await conn.exec_driver_sql(
+                "INSERT INTO schedule_runs "
+                "(id, trigger_context, action_kind, action_args, status, fired_at, created_at) "
+                "VALUES ('historical', '{}', 'agent', '{}', 'completed', 1, 1)"
+            )
+        before = await _snapshot(store_url)
+        assert before[0] == "10"
+        refused = StateDB(url=store_url)
+        try:
+            with pytest.raises(state.SchemaMigrationRequiredError, match="li state migrate"):
+                await refused.open()
+        finally:
+            await refused.close()
+        assert await _snapshot(store_url) == before
+        await _migrate(store_url)
+        async with engine.connect() as conn:
+            assert await conn.scalar(text(_VERSION)) == "11"
+            columns = await conn.run_sync(
+                lambda c: {
+                    column["name"]: column["nullable"]
+                    for column in inspect(c).get_columns("schedule_result_heads")
+                }
+            )
+            assert columns == {
+                "schedule_id": False,
+                "repo": False,
+                "pr_number": False,
+                "head_sha": False,
+                "first_seen_at": False,
+                "alerted_at": True,
+            }
+            assert await conn.scalar(text("SELECT count(*) FROM schedule_result_heads")) == 0
+        notice = {"target": "team", "delivered": False, "reason": "no_delivery_command"}
+        async with StateDB(url=store_url) as store:
+            assert (await store.get_schedule_run("historical"))["notice"] is None
+            await store.update_schedule_run("historical", notice=notice)
+            assert (await store.get_schedule_run("historical"))["notice"] == notice
+            await store.update_schedule_run("historical", notice=None)
+            assert (await store.get_schedule_run("historical"))["notice"] is None
+    finally:
+        await engine.dispose()

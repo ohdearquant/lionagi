@@ -762,6 +762,9 @@ schedule_runs = Table(
     # Element.to_dict(mode="db") payload. NULL means no resume state has
     # been captured for this run.
     Column("resume_packet", JSON),
+    # What became of the result notice of a github run whose filter sets
+    # notify; see schema.sql.
+    Column("notice", JSON),
 )
 
 Index("idx_sched_runs_schedule", schedule_runs.c.schedule_id, schedule_runs.c.fired_at)
@@ -798,6 +801,25 @@ Index(
     schedule_runs.c.status,
     sqlite_where=text("status IN ('queued', 'running', 'retry_wait')"),
     postgresql_where=text("status IN ('queued', 'running', 'retry_wait')"),
+)
+
+# schedule_result_heads
+# First sight of each pull request head for a result_within schedule; see schema.sql.
+
+schedule_result_heads = Table(
+    "schedule_result_heads",
+    metadata,
+    Column(
+        "schedule_id",
+        Text,
+        ForeignKey("schedules.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("repo", Text, primary_key=True),
+    Column("pr_number", Integer, primary_key=True),
+    Column("head_sha", Text, primary_key=True),
+    Column("first_seen_at", Float, nullable=False),
+    Column("alerted_at", Float),
 )
 
 # workers

@@ -156,6 +156,9 @@
     "lionhub/src/lionhub/orchestration/scheduler/result_file.py": [
       "__all__ = (\"RESULT_CAP_BYTES\", \"ResultTarget\", \"write_result_file\")"
     ],
+    "lionhub/src/lionhub/orchestration/scheduler/result_notice.py": [
+      "__all__ = (\"NoticeOutcome\", \"NoticeRoute\", \"resolve_delivery_command\", \"send_result_notice\")"
+    ],
     "lionhub/src/lionhub/orchestration/scheduler/signals.py": [
       "__all__ = (\n    \"ScheduleRunSucceeded\",\n    \"ScheduleRunFailed\",\n    \"ScheduleRunCancelled\",\n    \"SchedulerHandlerCancelled\",\n    \"SchedulerSignalBus\",\n    \"Handler\",\n    \"Predicate\",\n    \"build_schedule_run_signal\",\n    \"register_default_handlers\",\n    \"record_handler_failure\",\n)"
     ],
@@ -559,6 +562,12 @@
     "lionhub/src/lionhub/orchestration/scheduler/result_file.py": [
       "ResultTarget",
       "write_result_file"
+    ],
+    "lionhub/src/lionhub/orchestration/scheduler/result_notice.py": [
+      "NoticeOutcome",
+      "NoticeRoute",
+      "resolve_delivery_command",
+      "send_result_notice"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/retention_archive.py": [
       "ArchiveVerificationError",

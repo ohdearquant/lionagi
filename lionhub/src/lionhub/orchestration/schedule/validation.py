@@ -208,6 +208,8 @@ def _svc_validate_github_repo(repo: str | None) -> None:
 # frontend ships all four) but currently inert server-side. "once_per_head" fires a
 # schedule that is not in merged mode at most once per (PR, head commit). "result_dir" names the
 # absolute directory the scheduler keeps each head's result file in; it requires once_per_head.
+# "notify" names the target the delivery command is handed once a head's result file is written;
+# it requires result_dir.
 _GITHUB_FILTER_ALLOWED_KEYS: frozenset[str] = frozenset(
     {
         "state",
@@ -218,6 +220,7 @@ _GITHUB_FILTER_ALLOWED_KEYS: frozenset[str] = frozenset(
         "merged_page_limit",
         "once_per_head",
         "result_dir",
+        "notify",
     }
 )
 _GITHUB_FILTER_ALLOWED_EVENTS: frozenset[str] = frozenset(
@@ -276,6 +279,22 @@ def _svc_validate_github_filter(github_filter: Any) -> None:
             raise ValueError(
                 "github_filter.result_dir requires once_per_head: true; the result file is "
                 "kept per pull request head, so the schedule has to run once per head"
+            )
+    if "notify" in github_filter:
+        notify = github_filter["notify"]
+        if (
+            not isinstance(notify, str)
+            or not notify.strip()
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in notify)
+        ):
+            raise ValueError(
+                "github_filter.notify must be a non-empty target with no control "
+                f"characters, got {notify!r}"
+            )
+        if "result_dir" not in github_filter:
+            raise ValueError(
+                "github_filter.notify requires result_dir; the notice points at the head's "
+                "result file"
             )
 
 

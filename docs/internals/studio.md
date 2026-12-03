@@ -513,6 +513,10 @@ commands run under the same home directory.
   for a dispatched run that failed, timed out or was cancelled, nothing for a fire refused
   before launch or a chained follow-up. Owner, repository, PR number and head are validated
   before the path is built; the write is a temporary file plus `os.replace`.
+  `notify` (requires `result_dir`) then sends `scheduler/result_notice.py`'s notice through
+  the terminal-notice delivery command (`notify_settings.build_handler`, argv only) and
+  records `{target, delivered, reason, exit_code}` in `schedule_runs.notice`. Schema version
+  11 adds that column and creates `schedule_result_heads` for `result_within`.
 - **`_svc_validate_prompt`** — Rejects `action_prompt == '--'`: that literal
   end-of-options token is silently consumed by argparse and never reaches the
   runner as prompt text. All other content, including leading `-`, is safe
