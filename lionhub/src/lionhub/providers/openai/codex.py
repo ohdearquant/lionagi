@@ -3289,8 +3289,9 @@ def _command_line_layer(plain: _PlainRequest) -> dict[str, Any]:
     """The table codex builds from the run's `-c` overrides, as its loader builds it: the
     key trimmed and split at every `.`, quotes included, and a later override replacing
     whatever an earlier one left at its key. (Codex merges instead at a few
-    `features.<name>` keys; the one read from this table, `features.network_proxy`, is
-    refused whenever it is set, so how its values merge decides nothing.) Codex reads any key
+    `features.<name>` keys; the one read from this table, `features.network_proxy`, is read
+    only for a launch with the network on, and refused there whenever it is set, so how its
+    values merge decides nothing.) Codex reads any key
     this way, one TOML cannot read included, such as `projects./home/u/repo.trust_level`,
     so none is refused here."""
     root: dict[str, Any] = {}

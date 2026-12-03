@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import stat
@@ -177,6 +178,56 @@ def test_the_report_refuses_exactly_the_launches_the_gate_refuses(codex_binary, 
             assert launch not in refused
 
 
+def _gate_refusals(binary: Path) -> dict[str, str]:
+    """Each launch of ``REPORT_LAUNCHES`` the gate refuses, with its refusal text, after
+    checking that the report refuses exactly those launches."""
+    report = probe_record_report(str(binary), {})
+    assert report.problem is None
+    refused = {launch for launch, _ in report.refused}
+    gate: dict[str, str] = {}
+    for launch, table, scratch in REPORT_LAUNCHES:
+        try:
+            require_passing_probe_record(str(binary), {}, table=table, scratch=scratch)
+        except CLIInputRefusedError as exc:
+            gate[launch] = str(exc)
+    assert set(gate) == refused
+    return gate
+
+
+@pytest.mark.parametrize("failing", list(itertools.combinations(REQUIRED_ARMS, 2)), ids="+".join)
+def test_with_two_arms_failed_the_report_refuses_exactly_what_the_gate_refuses(
+    codex_binary, failing
+):
+    probe_module.write_record(str(codex_binary), _arms(*failing))
+    assert _gate_refusals(codex_binary)
+
+
+@pytest.mark.parametrize(
+    "failing",
+    [(), *((name,) for name in REQUIRED_ARMS if name != PROXY_FETCH_ARM)],
+    ids=lambda failing: "+".join(failing) or "none",
+)
+def test_with_the_fetch_arm_skipped_the_report_refuses_exactly_what_the_gate_refuses(
+    codex_binary, failing
+):
+    arms = _arms(*failing)
+    arms[PROXY_FETCH_ARM] = {"passed": False, "skipped": True, "evidence": "skipped: offline"}
+    probe_module.write_record(str(codex_binary), arms)
+    assert bool(_gate_refusals(codex_binary)) == bool(failing)
+
+
+def test_a_lone_failed_socket_arm_takes_its_own_refusal_and_the_report_still_agrees(
+    codex_binary,
+):
+    # Each launch reads one of the two socket arms, so with both failed every launch has
+    # exactly one failed arm, a socket arm, and the gate raises the socket arm's own refusal.
+    probe_module.write_record(str(codex_binary), _arms(*SOCKET_ARMS.values()))
+    gate = _gate_refusals(codex_binary)
+    assert set(gate) == {launch for launch, _, _ in REPORT_LAUNCHES}
+    for text in gate.values():
+        assert "has arms that did not pass" not in text
+
+
 def test_a_named_pipe_under_a_record_name_is_listed_without_being_opened(codex_binary, sandbox_on):
     path = probe_module.write_record(str(codex_binary), _arms())
     pipe = path.with_name(path.name.replace(".format-9.json", ".format-10.json"))
@@ -185,6 +236,19 @@ def test_a_named_pipe_under_a_record_name_is_listed_without_being_opened(codex_b
     result = _check_codex_probe_record({})
     assert result["status"] == "ok"
     assert f"another record for this binary: {pipe} (format None)" in result["detail"]
+
+
+def test_a_symbolic_link_under_a_record_name_is_listed_without_being_followed(
+    codex_binary, sandbox_on, tmp_path
+):
+    path = probe_module.write_record(str(codex_binary), _arms())
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_text(json.dumps({"format": 42}))
+    link = path.with_name(path.name.replace(".format-9.json", ".format-10.json"))
+    link.symlink_to(elsewhere)
+    result = _check_codex_probe_record({})
+    assert result["status"] == "ok"
+    assert f"another record for this binary: {link} (format None)" in result["detail"]
 
 
 def test_a_sandbox_settings_read_that_raises_is_unknown(codex_binary, monkeypatch):
