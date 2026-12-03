@@ -1213,6 +1213,17 @@ async def stream_claude_code_cli(  # noqa: C901
                         session.chunks.append(sc)
                         yield sc
 
+            # ------------------------ RATE LIMIT -------------------------------
+            elif typ == "rate_limit_event":
+                # The account's usage windows as the provider reported them for this
+                # session; the newest replaces any earlier one and rides the result.
+                info = obj.get("rate_limit_info")
+                if isinstance(info, dict):
+                    session.rate_limit = {
+                        "observed_at": ln.now_utc().isoformat(),
+                        "info": info,
+                    }
+
             # ------------------------ RESULT -----------------------------------
             elif typ == "result":
                 saw_result = True
@@ -1262,6 +1273,8 @@ async def stream_claude_code_cli(  # noqa: C901
                     result_meta["num_turns"] = session.num_turns
                 if session.duration_ms is not None:
                     result_meta["duration_ms"] = session.duration_ms
+                if session.rate_limit is not None:
+                    result_meta["rate_limit"] = session.rate_limit
                 if result_meta:
                     rsc = StreamChunk(type="result", metadata=result_meta)
                     session.chunks.append(rsc)

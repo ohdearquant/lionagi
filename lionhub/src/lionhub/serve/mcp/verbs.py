@@ -732,6 +732,19 @@ _REGISTERED: tuple[Verb, ...] = (
         },
     ),
     Verb(
+        name="stats.accounts",
+        summary=("Each subscription account's usage windows, as its provider last reported them."),
+        executor="machine",
+        cli_path="stats accounts",
+        admits=(),
+        refuses={
+            "json": (
+                "shapes the human printout only; the machine result is already the "
+                "envelope and carries the same figures"
+            )
+        },
+    ),
+    Verb(
         name="stats.host",
         summary="Load average and memory pressure level of the machine this server runs on.",
         executor="machine",
