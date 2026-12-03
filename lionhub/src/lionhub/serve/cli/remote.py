@@ -17,6 +17,7 @@ import hashlib
 import http.client
 import ipaddress
 import json
+import math
 import os
 import re
 import ssl
@@ -60,6 +61,8 @@ _TAILNET_NETS = (
 _TIMEOUT_SECONDS = 30.0
 # How long `li kill` and an interrupted `li remote run` wait for a cancelled run to end.
 _CANCEL_WAIT_SECONDS = 60.0
+# The shortest wait `li remote run --poll` takes between two status reads of the remote.
+_MIN_POLL_SECONDS = 1.0
 _ACTOR = "li_remote"
 
 
@@ -307,6 +310,18 @@ def _account(value: str) -> str:
     if not value:
         raise argparse.ArgumentTypeError("--account must name an account")
     return value
+
+
+def _poll_seconds(value: str) -> float:
+    try:
+        seconds = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"--poll: {value!r} is not a number of seconds") from None
+    if not math.isfinite(seconds) or seconds < _MIN_POLL_SECONDS:
+        raise argparse.ArgumentTypeError(
+            f"--poll must be at least {_MIN_POLL_SECONDS:g} second, not {value!r}"
+        )
+    return seconds
 
 
 def _cancel_after(remote: Remote, inv_id: str, reason: str) -> RemoteError:
@@ -803,7 +818,12 @@ def add_remote_subparser(subparsers: argparse._SubParsersAction) -> argparse.Arg
         metavar="DIR",
         help="Where --output files are written (default: the local run's artifacts directory).",
     )
-    run.add_argument("--poll", type=float, default=5.0, help="Seconds between status reads.")
+    run.add_argument(
+        "--poll",
+        type=_poll_seconds,
+        default=5.0,
+        help="Seconds between status reads, at least 1.",
+    )
     run.add_argument("prompt", help="The leg's prompt.")
     for action, text in (
         ("status", "Show a remote leg's status."),

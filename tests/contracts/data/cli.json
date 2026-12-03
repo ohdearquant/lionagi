@@ -3053,7 +3053,7 @@
               "nargs": null,
               "default": 5.0,
               "choices": null,
-              "help": "Seconds between status reads."
+              "help": "Seconds between status reads, at least 1."
             },
             {
               "option_strings": [],
