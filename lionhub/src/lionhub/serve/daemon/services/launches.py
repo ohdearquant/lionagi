@@ -9,7 +9,7 @@ import contextlib
 import logging
 import os
 import time
-from collections.abc import Awaitable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import IO, Any
 
@@ -22,6 +22,7 @@ from lionhub.orchestration.schedule.execution_root import _is_usable_execution_r
 from lionhub.orchestration.scheduler import settings as config
 from lionhub.orchestration.scheduler.subprocess import (
     GroupEnd,
+    _run_to_end,
     build_argv,
     resolve_li_executable,
 )
@@ -384,27 +385,6 @@ def _failure_reason_summary(status: str, output_tail: str) -> str:
     return tail
 
 
-async def _run_to_end(work: Awaitable[None]) -> None:
-    """Await *work* until it ends, even when the caller is cancelled meanwhile, then raise the cancel.
-
-    A shield keeps the work running but hands the caller its cancel at once, so a caller that goes
-    on to its next step runs that step beside the work still in flight: a worktree removed while
-    its outputs are still being read. Here the caller waits the work out and sees the cancel only
-    after it. *work* logs its own failures, so a cancel never hides one, and bounds its own time,
-    since nothing here can stop it.
-    """
-    inner = asyncio.ensure_future(work)
-    cancel: asyncio.CancelledError | None = None
-    while not inner.done():
-        try:
-            await asyncio.wait({inner})
-        except asyncio.CancelledError as exc:
-            cancel = exc
-    if cancel is not None:
-        raise cancel
-    inner.result()
-
-
 async def _remove_leg_worktree(leg: leg_host.LegLaunch | None, inv_id: str) -> None:
     """Remove a leg's worktree; a cancel waits for the removal to end, so it is never half done."""
     if leg is None:
@@ -707,7 +687,7 @@ class _BlobResponse(StreamingResponse):
 
     media_type = "application/octet-stream"
 
-    def __init__(self, handle: IO[bytes], size: int, status_code: int = 200) -> None:
+    def __init__(self, handle: IO[bytes], *, size: int, status_code: int = 200) -> None:
         self._handle = handle
         super().__init__(
             self._chunks(), status_code=status_code, headers={"Content-Length": str(size)}
@@ -745,7 +725,7 @@ async def get_leg_blob(digest: str) -> _BlobResponse:
     except BaseException:
         handle.close()
         raise
-    return _BlobResponse(handle, size)
+    return _BlobResponse(handle, size=size)
 
 
 @studio_route("/leg-blobs/{digest}/stat", method="GET", area="launches")

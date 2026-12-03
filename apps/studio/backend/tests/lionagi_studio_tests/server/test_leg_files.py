@@ -365,6 +365,71 @@ def test_a_failed_upload_gives_back_what_it_held(
     assert _store(b"abcdefgh") is True
 
 
+def test_an_upload_whose_digest_is_stored_meanwhile_keeps_the_stored_blob(store: Path) -> None:
+    """Two uploads of one body at once: the first to finish keeps it, the other reports it kept."""
+    data = b"same body"
+    digest = _digest(data)
+
+    async def _go() -> tuple[bool, bool]:
+        gate = asyncio.Event()
+
+        async def _slow():
+            yield data[:1]
+            await gate.wait()
+            yield data[1:]
+
+        slow = asyncio.create_task(leg_files.store_blob(digest, _slow(), length=len(data)))
+        for _ in range(100):
+            if leg_files._in_flight:
+                break
+            await asyncio.sleep(0.01)
+        fast = await leg_files.store_blob(digest, _chunks(data), length=len(data))
+        kept = store / digest
+        stale = time.time() - 3600
+        os.utime(kept, (stale, stale))
+        inode = kept.stat().st_ino
+        gate.set()
+        late = await slow
+        assert kept.stat().st_ino == inode
+        assert kept.stat().st_mtime > stale
+        return fast, late
+
+    assert asyncio.run(_go()) == (True, False)
+    assert leg_files._in_flight == {}
+    assert sorted(p.name for p in store.iterdir()) == [digest]
+    assert (store / digest).read_bytes() == data
+
+
+def test_a_kept_file_is_closed_before_it_takes_its_digest_name(
+    store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Uploads and outputs alike: no handle is still writing the file when it is renamed."""
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "out.md").write_bytes(b"an output")
+    renamed = os.replace
+    open_at_rename: list[bool] = []
+
+    def _replace(src, dst) -> None:
+        part = os.stat(src)
+        held = False
+        for name in os.listdir("/dev/fd"):
+            try:
+                st = os.fstat(int(name))
+            except OSError:
+                continue
+            held = held or (st.st_ino, st.st_dev) == (part.st_ino, part.st_dev)
+        open_at_rename.append(held)
+        renamed(src, dst)
+
+    monkeypatch.setattr(leg_files.os, "replace", _replace)
+    assert _store(b"an upload") is True
+    kept = leg_files.collect_outputs(tree, ["out.md"], group_gone=True)
+
+    assert kept == [{"path": "out.md", "sha256": _digest(b"an output"), "size": 9}]
+    assert open_at_rename == [False, False]
+
+
 # ── Placement in a worktree ─────────────────────────────────────────────────
 
 
@@ -1258,6 +1323,16 @@ def test_a_blob_left_unread_by_a_departed_client_has_its_file_closed(
     except Exception:  # how a departed client surfaces differs between server versions
         pass
     assert handle.closed
+
+
+def test_a_blob_response_takes_its_size_by_name() -> None:
+    import lionhub.serve.daemon.services.launches as svc
+
+    with pytest.raises(TypeError):
+        svc._BlobResponse(io.BytesIO(b"x"), 1)  # type: ignore[misc]
+    response = svc._BlobResponse(io.BytesIO(b"x"), size=1)
+    assert response.headers["content-length"] == "1"
+    assert response.status_code == 200
 
 
 def test_a_plain_daemon_serves_no_blob(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
