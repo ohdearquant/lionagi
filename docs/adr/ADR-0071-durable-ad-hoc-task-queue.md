@@ -274,8 +274,8 @@ Exact compare-and-swap semantics:
   wins between read and update, rowcount zero returns a conflict.
 - Status, `updated_at`, allowed patch fields, and one `status_transitions` insert commit in the same
   `db._tx()` transaction.
-- Schedule-run guard/patch fields are limited to `leased_by`, `lease_expires_at`, and
-  `lease_attempts`.
+- Schedule-run guard/patch fields are limited to `leased_by`, `lease_expires_at`,
+  `lease_attempts`, `ended_at`, `exit_code` and `error_detail`.
 - A successful result has `event_id=None`; this fallback does not emit a separate event-plane fact.
 - `TransitionRequest.idempotency_key` is required by the model but is not stored or checked by the
   current implementation. Repeating a request is safe only when state/guard mismatch makes it a
