@@ -19,6 +19,11 @@ from lionhub.orchestration.flow.spec import normalize_flow_spec_keys, validate_f
 RESULT_WITHIN_MAX_SECONDS = 30 * 86400
 
 
+def is_absolute_result_dir(value: Any) -> bool:
+    """Whether *value* can name a ``github_filter.result_dir``: an absolute path, no NUL byte."""
+    return isinstance(value, str) and "\x00" not in value and os.path.isabs(value)
+
+
 def validate_rate_limit(value: Any) -> tuple[int, int] | None:
     """Validate and normalize a schedule rolling-window fire cap.
 
@@ -66,7 +71,7 @@ def merged_page_limit(value: object) -> int:
 
 # CWE-918 defense-in-depth: github_repo must be exactly "owner/name" (one
 # slash, no traversal/URL-special chars). The scheduler's GitHub poller and
-# the schedule services both call _validate_github_repo.
+# the schedule services both call validate_github_repo.
 _GITHUB_OWNER_MAX = 39
 _GITHUB_REPO_MAX = 100
 
@@ -78,7 +83,7 @@ _GITHUB_REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _GITHUB_REPO_TRAVERSAL = frozenset({".", ".."})
 
 
-def _validate_github_repo(repo: str) -> None:
+def validate_github_repo(repo: str) -> None:
     """Raise ValueError if *repo* is not a safe ``owner/name`` pair (CWE-918).
 
     Defense-in-depth at URL-construction time; the service write boundary
@@ -130,6 +135,10 @@ def _validate_github_repo(repo: str) -> None:
         )
 
 
+# The earlier private name, kept for the modules and tests that import it.
+_validate_github_repo = validate_github_repo
+
+
 __all__ = (
     "_GITHUB_OWNER_MAX",
     "_GITHUB_OWNER_RE",
@@ -147,8 +156,10 @@ __all__ = (
     "_svc_validate_github_repo",
     "_validate_flow_yaml_spec",
     "RESULT_WITHIN_MAX_SECONDS",
+    "is_absolute_result_dir",
     "merged_page_limit",
     "result_within_seconds",
+    "validate_github_repo",
     "validate_rate_limit",
 )
 
@@ -280,7 +291,7 @@ def _svc_validate_github_filter(github_filter: Any) -> None:
             )
     if "result_dir" in github_filter:
         result_dir = github_filter["result_dir"]
-        if not isinstance(result_dir, str) or "\x00" in result_dir or not os.path.isabs(result_dir):
+        if not is_absolute_result_dir(result_dir):
             raise ValueError(
                 f"github_filter.result_dir must be an absolute path, got {result_dir!r}"
             )
@@ -294,11 +305,13 @@ def _svc_validate_github_filter(github_filter: Any) -> None:
         if (
             not isinstance(notify, str)
             or not notify.strip()
+            or notify.startswith("-")
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in notify)
         ):
+            # A target starting with '-' would reach the delivery command as an option.
             raise ValueError(
                 "github_filter.notify must be a non-empty target with no control "
-                f"characters, got {notify!r}"
+                f"characters that does not start with '-', got {notify!r}"
             )
         if "result_dir" not in github_filter:
             raise ValueError(

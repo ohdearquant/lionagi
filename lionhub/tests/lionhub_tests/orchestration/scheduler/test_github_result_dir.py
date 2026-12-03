@@ -21,6 +21,7 @@ from lionhub.orchestration.schedule.validation import _svc_validate_github_filte
 from lionhub.orchestration.scheduler import engine as engine_module
 from lionhub.orchestration.scheduler import github as github_module
 from lionhub.orchestration.scheduler import result_file as result_file_module
+from lionhub.orchestration.scheduler import result_notice as result_notice_module
 from lionhub.orchestration.scheduler import settings as settings_module
 from lionhub.orchestration.scheduler import subprocess as subprocess_module
 from lionhub.orchestration.scheduler.engine import SchedulerEngine
@@ -469,6 +470,7 @@ def test_an_event_that_cannot_name_a_safe_path_keeps_no_result_file(results, con
         (("/r", "owner/a\\b", 7, _A), "not allowed"),
         (("/r", "owner/repo", -1, _A), "positive integer"),
         (("/r", "owner/repo", 7, ".."), "lowercase hex"),
+        (("/r\x00s", "owner/repo", 7, _A), "absolute path"),
         (("/r", "owner/repo", 7, f"{_A[:20]}/{_A[:19]}"), "lowercase hex"),
     ],
 )
@@ -508,6 +510,10 @@ def test_validate_github_filter_result_dir_ok(github_filter):
             for bad in ("", "   ", 7, None, "team\ninbox", "team\x00", "team\x7f")
         ),
         ({"once_per_head": True, "notify": "team-inbox"}, "requires result_dir"),
+        *(
+            ({"once_per_head": True, "result_dir": "/srv/results", "notify": bad}, "start with '-'")
+            for bad in ("-x", "--to=ops", "-")
+        ),
     ],
 )
 def test_validate_github_filter_refuses_a_result_dir(github_filter, message):
@@ -594,3 +600,139 @@ def test_a_write_killed_between_the_write_and_the_rename_leaves_the_old_file_who
         target, run_id="three", status="completed", ended_at=_NOW, output=b"newer", total=5
     )
     assert target.path.read_text(encoding="utf-8").endswith("\nnewer")
+
+
+@pytest.mark.asyncio
+async def test_the_notice_goes_out_only_after_the_invocation_is_written(
+    db, client, process, results, monkeypatch
+):
+    await _schedule(db, results, notify="team-inbox")
+    engine = SchedulerEngine(svc=_Service(db))
+    order: list[str] = []
+    write_invocation = engine._write_fired_invocation
+
+    async def invocation_then(*args, **kwargs):
+        written = await write_invocation(*args, **kwargs)
+        order.append("invocation")
+        return written
+
+    async def notice(target, result, **kwargs):
+        order.append("notice")
+        return NoticeOutcome(delivered=True, exit_code=0)
+
+    monkeypatch.setattr(engine, "_write_fired_invocation", invocation_then)
+    monkeypatch.setattr(engine_module._result_notice, "send_result_notice", notice)
+
+    await _poll(engine, db, client, _NOW, _pr(7, _A, 1))
+
+    assert order == ["invocation", "notice"]
+    run = await _only_run(db)
+    assert run["notice"]["delivered"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_run_ended_by_shutdown_records_its_notice_without_running_the_command(
+    db, client, process, results, notices
+):
+    await _schedule(db, results, notify="team-inbox")
+    process.hang = True
+    engine = SchedulerEngine(svc=_Service(db))
+
+    poll = asyncio.ensure_future(_poll(engine, db, client, _NOW, _pr(7, _A, 1)))
+    for _ in range(500):
+        runs = await db.list_schedule_runs("poll")
+        if runs and runs[0].get("dispatched_at") is not None:
+            break
+        await asyncio.sleep(0.01)
+    else:
+        poll.cancel()
+        pytest.fail("the run was never dispatched")
+    poll.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await poll
+
+    run = await _only_run(db)
+    assert run["status"] == "cancelled"
+    assert _result(results).read_text(encoding="utf-8") == _header(run, "cancelled")
+    assert notices.sent == []
+    assert run["notice"] == {
+        "target": "team-inbox",
+        "delivered": False,
+        "reason": "scheduler_shutdown",
+        "exit_code": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_delivery_cut_short_by_shutdown_is_recorded_before_the_cancel_goes_on(
+    db, results, monkeypatch
+):
+    engine = SchedulerEngine(svc=_Service(db))
+    recorded: list[tuple[str, dict]] = []
+
+    async def update_schedule_run(run_id, **fields):
+        recorded.append((run_id, fields))
+
+    async def cancelled(target, result, **kwargs):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(engine._svc, "update_schedule_run", update_schedule_run)
+    monkeypatch.setattr(engine_module._result_notice, "send_result_notice", cancelled)
+    route = result_notice_module.NoticeRoute("team-inbox")
+
+    with pytest.raises(asyncio.CancelledError):
+        await engine._finish_result_notice(
+            route,
+            ResultTarget.build(str(results), "owner/repo", 7, _A),
+            file_written=True,
+            run_id="run1",
+            status="completed",
+            ended_at=_NOW,
+        )
+
+    assert recorded == [
+        (
+            "run1",
+            {
+                "notice": {
+                    "target": "team-inbox",
+                    "delivered": False,
+                    "reason": "scheduler_shutdown",
+                    "exit_code": None,
+                }
+            },
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_failure_reported_without_an_exit_code_has_a_reason_of_its_own(
+    results, monkeypatch
+):
+    def build_handler(resolved, *, outcome_fn, **kwargs):
+        async def handler(envelope):
+            outcome_fn(ok=False, exit_code=None, stderr_text="ignored")
+
+        return handler
+
+    monkeypatch.setattr(result_notice_module, "build_handler", build_handler)
+
+    outcome = await result_notice_module.send_result_notice(
+        "team-inbox",
+        ResultTarget.build(str(results), "owner/repo", 7, _A),
+        run_id="run1",
+        status="completed",
+        ended_at=_NOW,
+        notify_command="notifier {target}",
+    )
+
+    assert outcome == NoticeOutcome(delivered=False, reason="delivery_command_failed")
+
+
+def test_the_repository_check_is_public_and_the_old_name_still_answers():
+    from lionhub.orchestration.schedule import validation
+
+    assert validation._validate_github_repo is validation.validate_github_repo
+    validation.validate_github_repo("owner/repo")
+    with pytest.raises(ValueError, match="exactly one '/'"):
+        validation.validate_github_repo("owner/repo/extra")
