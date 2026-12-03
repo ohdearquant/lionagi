@@ -461,6 +461,11 @@ def test_a_dot_dot_after_a_link_is_taken_where_the_link_leads(box, monkeypatch):
     assert find_project_settings_file(spelled) is None
     assert not _fires(spelled, MARKER)
     assert explain_notify_settings(spelled).inside_search_root is False
+    # The same directory named without the link, a physical start outside the root.
+    physical = target.parent
+    assert find_project_settings_file(physical) is None
+    assert not _fires(physical, MARKER)
+    assert explain_notify_settings(physical).inside_search_root is False
 
     # The control: a link that leads inside the root, followed by '..', reads the root's file.
     inner = root / "inner" / "real"
