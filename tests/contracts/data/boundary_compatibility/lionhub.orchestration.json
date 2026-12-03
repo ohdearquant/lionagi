@@ -607,6 +607,7 @@
       "register_default_handlers"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/subprocess.py": [
+      "GroupEnd",
       "SubprocessDeadlineExceededError",
       "build_argv",
       "render_action_prompt",

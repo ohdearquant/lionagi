@@ -32,7 +32,11 @@ Decision:
 
 - **D1, the blob store.** One store per host, `~/.lionagi/leg_blobs/<sha256>` under the host's
   account, its directory mode 0700. It is outside every worktree and outside every path the child
-  sandbox lets a leg write. Two routes serve it, on a leg host only and behind the bearer:
+  sandbox lets a leg write. The sandbox does not deny a leg reads of it: no default `deny_read`
+  entry names `~/.lionagi/leg_blobs`, so every leg on the host can read every blob there unless
+  the host's settings add that directory to `child_sandbox.deny_read`. That is the single-bearer
+  boundary D4 states for `GET /api/leg-blobs/{sha256}`: in worktree mode one bearer launches every
+  leg. Two routes serve it, on a leg host only and behind the bearer:
   `PUT /api/leg-blobs/{sha256}` and `GET /api/leg-blobs/{sha256}/stat`. The leg host's refusal of
   other writes admits the PUT and no other method on that path.
   - An upload carries `Content-Length` (411 without it) and `Content-Type: application/octet-stream`
@@ -43,15 +47,17 @@ Decision:
   - One blob holds at most `LIONAGI_STUDIO_LEG_HOST_MAX_BLOB_BYTES` (default 64 MiB). The declared
     length is checked against it (413), and reading stops as soon as the body passes its declared
     length, so the limit holds on the bytes received as well.
-  - The store holds at most `LIONAGI_STUDIO_LEG_HOST_MAX_STORE_BYTES` in total (default 4 GiB,
-    unfinished uploads counted). An upload that would pass it is refused (507). A host whose limits
+  - The store holds at most `LIONAGI_STUDIO_LEG_HOST_MAX_STORE_BYTES` in total (default 4 GiB).
+    A write in progress, an upload or an output copy (D4), counts at its full declared length from
+    the moment it is admitted, so writes that run at once cannot pass the total together. An upload that would pass it is refused (507). A host whose limits
     do not parse as positive integers does not start.
   - A blob the store already holds is kept as it is, and the body sent for it is not read.
   - Retention goes by last use. An upload or a stat that finds the blob, and a launch that names it,
     mark it used. Before each upload and each launch the host removes blobs unused for 7 days and
     temporary files older than a day. It never removes a digest that a launch being set up or a leg
     still running names: a launch pins its digests before it first yields and releases them when
-    the leg's task ends, however it ends. The pins live in the host process. A host that restarts
+    the leg's task ends, however it ends, or when the launch fails before its task starts. The
+    pins are released once: a second release does nothing. The pins live in the host process. A host that restarts
     removes leftover worktrees at start-up, so no leg it pinned for is still running then.
 - **D2, the launch field.** `action_inputs` is a list of at most 64 entries `{path, sha256}`. Each
   names a blob the host holds, and together they hold at most 256 MiB. The path grammar, the same
@@ -73,19 +79,35 @@ Decision:
   relative to its parent's; one that does not exist is made relative to its parent's descriptor and
   then opened the same way. No path string is resolved, so a tracked symbolic link to a directory
   fails the placement instead of carrying a file outside the tree. The file is created with
-  `O_CREAT|O_EXCL|O_NOFOLLOW` and mode 0444, so it never replaces a path the checkout has, and the
-  copy is hashed again and removed if it differs. Each of these failures fails the leg with its
+  `O_CREAT|O_EXCL|O_NOFOLLOW` and mode 0444, so it never replaces a path the checkout has. The
+  bytes are hashed as they are read from the store, and the copy is removed if they do not hash
+  to the digest; the written file is not read back. Each of these failures fails the leg with its
   reason. Mode 0444 is a permission bit: a leg running as the host's account can change it.
-- **D4, outputs.** `action_outputs` is a list of at most 64 paths in the D2 grammar.
+- **D4, outputs.** `action_outputs` is a list of at most 64 paths in the D2 grammar. The 202
+  echoes it, and `li remote run` cancels a launch whose echo differs. The launch capabilities gain
+  `outputs` and `max_outputs`. A daemon that is not a leg host refuses the field (422).
   - They are collected on every end, completed, failed, timed out or cancelled, once the leg's
     whole process group is confirmed gone and before the worktree is removed. A collection error is
     reported for its path and never changes the leg's status.
+  - The end of the group. The leg is started in a process group of its own, with a marker in its
+    environment that is unique to the launch. After the group leader has been reaped, the host
+    asks whether the group still has members. If it does, and a live member's environment carries the
+    marker, the whole group is sent SIGTERM and, after the grace, SIGKILL, and the host asks again:
+    with the leader gone, the marker is what tells the leg's group from another that took its
+    number since. A group whose remaining members carry no marker the host can read is never
+    signalled. The group counts as gone only when it has no members. A process that left the group
+    (`setsid`) is not seen by this check; the per-file checks below are what hold against it.
   - Each path is entered as in D3 and opened `O_RDONLY|O_NOFOLLOW|O_NONBLOCK`. `fstat` on the open
-    file must show a regular file with a link count of 1 and the worktree root's device. The copy
-    into the store hashes as it reads and stops at the blob limit, whatever `fstat` said, since a
-    file can grow after it is measured. Collection counts against the store's total.
-  - The result gains `outputs`, per path either `{sha256, size}` or `{error}` with one of `absent`,
-    `symlink`, `not_regular`, `hard_linked`, `too_large`, `store_full` or `unreadable`.
+    file must show a regular file with a link count of 1 and the worktree root's device. Its size
+    must be within the blob limit and within what is left of 256 MiB for the launch's outputs
+    together, and the store reserves that size, as for an upload, before the copy starts. The copy
+    reads exactly that many bytes and hashes them as it reads; `fstat` is then read again, and a
+    size or modification time that moved fails the path.
+  - The result gains `outputs`: null until the outputs are kept, then per path either
+    `{path, sha256, size}` or `{path, error}`. The errors are `absent`, `symlink`, `not_regular`,
+    `hard_linked`, `other_device`, `too_large`, `store_full`, `changed` and `unreadable` for one
+    path, `still_running` on every path when the group was not confirmed gone, and `not_run` on
+    every path when the leg never started.
   - The link count is load-bearing. The child sandbox denies a leg reads of the host's credentials,
     but a hard link needs only write access to the worktree directory, and the host process that
     collects runs outside the sandbox. Without the check a leg could hand back a credential file as
@@ -103,9 +125,8 @@ Decision:
   says the remote leg was not stopped; a row never goes terminal locally while its leg runs on.
   Neither the bearer nor any credential in the remote's URL enters `run.json` or `node_metadata`.
 
-D1 to D3 are implemented with this amendment. D4 and D5 follow in later changes, which add to
-this amendment how the end of the process group is known (D4), and which sweep closes a row whose
-caller has died and what then happens to its remote leg (D5).
+D1 to D4 are implemented. D5 follows in a later change, which adds to this amendment which sweep
+closes a row whose caller has died and what then happens to its remote leg.
 
 ## Amendment 10 (2026-11-29) — a coding sub-agent keeps its parent's command grant only under the parent's confinement
 

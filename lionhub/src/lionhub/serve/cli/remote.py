@@ -11,6 +11,7 @@ docs/guides/remote-legs.md.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import http.client
 import ipaddress
@@ -43,6 +44,8 @@ _REMOTE_NAME = re.compile(r"[a-z0-9_-]+")
 _TOKEN_ENV_NAME = re.compile(r"LIONAGI_REMOTE_[A-Z0-9_]+")
 _HEAD = re.compile(r"[0-9a-f]{40}")
 _INVOCATION_ID = re.compile(r"[0-9a-f]{8,32}")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_LEG_PATH_PART = re.compile(r"[A-Za-z0-9._-]{1,255}")
 _TERMINAL = frozenset({"completed", "failed", "cancelled", "timed_out"})
 _TAILNET_NETS = (
     ipaddress.ip_network("100.64.0.0/10"),
@@ -131,12 +134,15 @@ def _call(
     body: dict[str, Any] | None = None,
     *,
     upload: Path | None = None,
+    download: tuple[Path, str, int] | None = None,
 ) -> Any:
     """One request to *remote*, sent straight to it: no proxy, no redirect followed.
 
     Over plain http the address the socket actually reached must be loopback or a tailnet
     address before the token is written to it, and that address is the Host sent, the one
     name a leg host bound to it admits. *upload* sends that file's bytes as the body.
+    *download* is ``(path, sha256, size)``: a successful body is written to a new file at
+    *path*, and removed again unless it is exactly *size* bytes hashing to *sha256*.
     """
     conn: http.client.HTTPConnection
     if remote.scheme == "https":
@@ -150,7 +156,8 @@ def _call(
             conn.connect()
         except OSError as exc:
             raise RemoteError(f"cannot reach remote {remote.name!r}: {exc}") from exc
-        headers = {"Authorization": f"Bearer {remote.token}", "Accept": "application/json"}
+        accept = "application/octet-stream" if download is not None else "application/json"
+        headers = {"Authorization": f"Bearer {remote.token}", "Accept": accept}
         if remote.scheme == "http":
             peer = conn.sock.getpeername()[0]
             if not _is_loopback_or_tailnet(peer):
@@ -172,7 +179,11 @@ def _call(
                 headers["Content-Type"] = "application/json"
             conn.request(method, path, body=payload, headers=headers)
         response = conn.getresponse()
-        status, raw = response.status, response.read()
+        status = response.status
+        if download is not None and status == 200:
+            _receive(remote, response, *download)
+            return None
+        raw = response.read()
     except (OSError, http.client.HTTPException) as exc:
         raise RemoteError(f"request to remote {remote.name!r} failed: {exc}") from exc
     finally:
@@ -193,6 +204,34 @@ def _call(
     return data
 
 
+def _receive(
+    remote: Remote, response: http.client.HTTPResponse, path: Path, digest: str, size: int
+) -> None:
+    """Write *response*'s body to a new file at *path*, kept only if it is the blob named."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    except FileExistsError:
+        raise RemoteError(f"{path} already exists; it is not overwritten") from None
+    hasher = hashlib.sha256()
+    received = 0
+    try:
+        with os.fdopen(fd, "wb") as out:
+            while chunk := response.read(1024 * 1024):
+                received += len(chunk)
+                if received > size:
+                    break
+                hasher.update(chunk)
+                out.write(chunk)
+        if received != size or hasher.hexdigest() != digest:
+            raise RemoteError(
+                f"remote {remote.name!r} sent a body that is not blob {digest} of {size} bytes"
+            )
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            path.unlink()
+        raise
+
+
 def _invocation_id(value: str) -> str:
     if not _INVOCATION_ID.fullmatch(value):
         raise argparse.ArgumentTypeError(f"{value!r} is not an invocation id")
@@ -202,6 +241,17 @@ def _invocation_id(value: str) -> str:
 def _head(value: str) -> str:
     if not _HEAD.fullmatch(value):
         raise argparse.ArgumentTypeError("--head must be a full 40-character lowercase hex commit")
+    return value
+
+
+def _leg_path(value: str) -> str:
+    parts = value.split("/")
+    if len(value) > 1024 or any(
+        not _LEG_PATH_PART.fullmatch(part) or part in (".", "..") for part in parts
+    ):
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not a relative path of letters, digits, '.', '_' and '-' parts"
+        )
     return value
 
 
@@ -261,6 +311,10 @@ def _launch(remote: Remote, args: argparse.Namespace) -> str:
     if named_inputs and not caps.get("inputs"):
         # A host without the field would drop it and run the leg without its files.
         raise RemoteError(f"remote {remote.name!r} does not take input files")
+    outputs = list(getattr(args, "outputs", None) or [])
+    if outputs and not caps.get("outputs"):
+        # A host without the field would drop it and keep none of the files.
+        raise RemoteError(f"remote {remote.name!r} does not keep output files")
     inputs = [_upload_input(remote, Path(local), path, caps) for local, path in named_inputs]
     body = {
         "action_kind": "agent",
@@ -273,6 +327,8 @@ def _launch(remote: Remote, args: argparse.Namespace) -> str:
         body["action_account"] = args.account
     if inputs:
         body["action_inputs"] = inputs
+    if outputs:
+        body["action_outputs"] = outputs
     started = _call(remote, "POST", "/api/launches/", body)
     inv_id = started.get("invocation_id") if isinstance(started, dict) else None
     if not isinstance(inv_id, str) or not _INVOCATION_ID.fullmatch(inv_id):
@@ -287,6 +343,8 @@ def _launch(remote: Remote, args: argparse.Namespace) -> str:
         )
     if inputs and started.get("action_inputs") != inputs:
         raise _cancel_after(remote, inv_id, f"remote {remote.name!r} did not confirm the inputs")
+    if outputs and started.get("action_outputs") != outputs:
+        raise _cancel_after(remote, inv_id, f"remote {remote.name!r} did not confirm the outputs")
     return inv_id
 
 
@@ -299,7 +357,49 @@ def _wait(remote: Remote, inv_id: str, poll: float) -> str:
         time.sleep(poll)
 
 
+def _fetch_outputs(remote: Remote, entries: Any, requested: list[str], out_dir: Path) -> bool:
+    """Download each output the leg left into *out_dir*, checked by digest and size.
+
+    Returns False when any requested path came back with no file, saying why on stderr.
+    """
+    by_path = (
+        {entry.get("path"): entry for entry in entries if isinstance(entry, dict)}
+        if isinstance(entries, list)
+        else {}
+    )
+    complete = True
+    for path in requested:
+        entry = by_path.get(path)
+        digest = entry.get("sha256") if entry else None
+        size = entry.get("size") if entry else None
+        if entry is None or entry.get("error"):
+            reason = entry["error"] if entry else "the remote kept no record of it"
+            print(f"output {path}: not kept: {reason}", file=sys.stderr)
+            complete = False
+            continue
+        if not (isinstance(digest, str) and _DIGEST.fullmatch(digest)) or not (
+            isinstance(size, int) and size >= 0
+        ):
+            print(f"output {path}: the remote's record of it is malformed", file=sys.stderr)
+            complete = False
+            continue
+        dest = out_dir.joinpath(*path.split("/"))
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            _call(remote, "GET", f"/api/leg-blobs/{digest}", download=(dest, digest, size))
+        except (OSError, RemoteError) as exc:
+            print(f"output {path}: {exc}", file=sys.stderr)
+            complete = False
+            continue
+        print(f"output {path}: {dest}", file=sys.stderr)
+    return complete
+
+
 def _print_result(remote: Remote, inv_id: str) -> int:
+    return _show_result(remote, inv_id)[0]
+
+
+def _show_result(remote: Remote, inv_id: str) -> tuple[int, dict[str, Any]]:
     stored = _call(remote, "GET", f"/api/launches/{inv_id}/result")
     if stored.get("result") is not None:
         sys.stdout.write(stored["result"])
@@ -310,8 +410,8 @@ def _print_result(remote: Remote, inv_id: str) -> int:
     status = stored.get("status")
     if status != "completed":
         print(f"remote leg {inv_id} ended {status}", file=sys.stderr)
-        return 1
-    return 0
+        return 1, stored
+    return 0, stored
 
 
 def _cmd_run(remote: Remote, args: argparse.Namespace) -> int:
@@ -325,7 +425,14 @@ def _cmd_run(remote: Remote, args: argparse.Namespace) -> int:
         _call(remote, "POST", f"/api/invocations/{inv_id}/cancel")
         print(f"cancelled remote leg {inv_id}", file=sys.stderr)
         return 130
-    return _print_result(remote, inv_id)
+    code, stored = _show_result(remote, inv_id)
+    outputs = getattr(args, "outputs", None) or []
+    if outputs:
+        named_dir = getattr(args, "output_dir", None)
+        out_dir = Path(named_dir) if named_dir else Path("remote-outputs") / inv_id
+        if not _fetch_outputs(remote, stored.get("outputs"), outputs, out_dir):
+            code = code or 1
+    return code
 
 
 def _cmd_status(remote: Remote, args: argparse.Namespace) -> int:
@@ -381,6 +488,25 @@ def add_remote_subparser(subparsers: argparse._SubParsersAction) -> argparse.Arg
             "Hand the leg the file LOCAL, read-only at PATH in its worktree. The file is "
             "uploaded once by its SHA-256 and checked on arrival. Repeat for more files."
         ),
+    )
+    run.add_argument(
+        "--output",
+        dest="outputs",
+        action="append",
+        type=_leg_path,
+        metavar="PATH",
+        default=None,
+        help=(
+            "Bring back the file the leg leaves at PATH in its worktree. It is kept on the "
+            "host once the leg's processes have all ended, then downloaded here and checked "
+            "by its SHA-256. Repeat for more files."
+        ),
+    )
+    run.add_argument(
+        "--output-dir",
+        default=None,
+        metavar="DIR",
+        help="Where --output files are written (default ./remote-outputs/<invocation id>).",
     )
     run.add_argument("--poll", type=float, default=5.0, help="Seconds between status reads.")
     run.add_argument("prompt", help="The leg's prompt.")

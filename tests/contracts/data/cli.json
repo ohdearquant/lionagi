@@ -3024,6 +3024,28 @@
             },
             {
               "option_strings": [
+                "--output"
+              ],
+              "dest": "outputs",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Bring back the file the leg leaves at PATH in its worktree. It is kept on the host once the leg's processes have all ended, then downloaded here and checked by its SHA-256. Repeat for more files."
+            },
+            {
+              "option_strings": [
+                "--output-dir"
+              ],
+              "dest": "output_dir",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Where --output files are written (default ./remote-outputs/<invocation id>)."
+            },
+            {
+              "option_strings": [
                 "--poll"
               ],
               "dest": "poll",

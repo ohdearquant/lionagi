@@ -1,12 +1,14 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Files a leg-host leg is handed: inputs uploaded by digest and placed in its worktree.
+"""Files a leg-host leg is handed and leaves: inputs placed in its worktree, outputs kept.
 
 A caller uploads each input once to the leg host's blob store, named by its SHA-256, and
 names it in a launch by that digest and the relative path it takes in the leg's worktree.
 The store sits under the host's own state, outside every worktree, and a leg's sandbox lets
 it write none of it. Placing an input never follows a symbolic link the checkout carries and
-never replaces a path the checkout has. See docs/guides/remote-legs.md.
+never replaces a path the checkout has. A launch may also name output paths: once the leg's
+process group has ended, the regular file at each is copied into the same store and named
+by its digest, before the worktree is removed. See docs/guides/remote-legs.md.
 """
 
 from __future__ import annotations
@@ -17,32 +19,38 @@ import os
 import re
 import secrets
 import stat
+import threading
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Iterable, Sequence
+from collections.abc import AsyncIterator, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 __all__ = (
     "BLOB_RETENTION_SECONDS",
     "MAX_INPUTS",
+    "MAX_OUTPUTS",
     "MAX_TOTAL_INPUT_BYTES",
+    "MAX_TOTAL_OUTPUT_BYTES",
+    "BlobPins",
     "BlobTooLargeError",
     "LegFileError",
     "LegInput",
     "StoreFullError",
     "blob_path",
     "blob_size",
+    "collect_outputs",
     "max_blob_bytes",
     "max_store_bytes",
+    "open_blob",
     "parse_inputs",
+    "parse_outputs",
     "pin_blobs",
     "place_inputs",
     "refresh_blob",
     "store_blob",
     "sweep_blobs",
-    "unpin_blobs",
     "validate_leg_path",
 )
 
@@ -54,6 +62,9 @@ _DEFAULT_MAX_STORE_BYTES = 4 * 1024 * 1024 * 1024
 #: The most inputs one launch may name, and the most bytes they may hold together.
 MAX_INPUTS = 64
 MAX_TOTAL_INPUT_BYTES = 256 * 1024 * 1024
+#: The most output paths one launch may name, and the most bytes their files may hold together.
+MAX_OUTPUTS = 64
+MAX_TOTAL_OUTPUT_BYTES = 256 * 1024 * 1024
 
 #: A blob no upload, presence check or launch has used for this long is removed.
 BLOB_RETENTION_SECONDS = 7 * 24 * 3600
@@ -63,7 +74,9 @@ _CHUNK = 1024 * 1024
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _COMPONENT = re.compile(r"[A-Za-z0-9._-]{1,255}")
-_PART = re.compile(r"\.[0-9a-f]{64}\.[0-9a-f]{16}\.part")
+#: A temporary file in the store: an upload's carries the digest it declares, an output's
+#: carries ``out`` since its digest is known only once it is read.
+_PART = re.compile(r"\.(?:[0-9a-f]{64}|out)\.[0-9a-f]{16}\.part")
 _MAX_PATH_CHARS = 1024
 #: Names no component of a leg path may take, compared without regard to case, since the
 #: host's file system may not tell ``.GIT`` from ``.git``: git's own directory, and the
@@ -73,6 +86,13 @@ _RESERVED_NAMES = frozenset({".git", ".lionagi", ".mcp.json", ".claude"})
 #: Digests a launch being set up or a running leg names, with how many name each. The sweep
 #: leaves them, whatever their age.
 _pinned: Counter[str] = Counter()
+#: The store's temporary files being written now, each with the most bytes it may reach. The
+#: store total counts each at that size, so writes running at once cannot each pass the check
+#: and together take the store past it.
+_in_flight: dict[str, int] = {}
+#: Held while the store total is checked and a write entered in ``_in_flight``: uploads run on
+#: the event loop and output collection in a worker thread.
+_store_lock = threading.Lock()
 
 
 class BlobTooLargeError(ValueError):
@@ -171,28 +191,88 @@ def refresh_blob(digest: str) -> None:
         os.utime(blob_path(digest))
 
 
-def pin_blobs(digests: Iterable[str]) -> None:
-    """Keep *digests* from the sweep until :func:`unpin_blobs`, and mark them used now."""
-    for digest in digests:
-        _pinned[digest] += 1
-        refresh_blob(digest)
+def open_blob(digest: str) -> tuple[BinaryIO, int] | None:
+    """Stored blob *digest* opened for reading, with its size, or None when it is not held.
+
+    The file is opened before it is read, so a sweep that removes it meanwhile cannot cut a
+    read short.
+    """
+    try:
+        fd = os.open(blob_path(digest), os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        return None
+    return os.fdopen(fd, "rb"), st.st_size
 
 
-def unpin_blobs(digests: Iterable[str]) -> None:
-    """Release one :func:`pin_blobs` of each of *digests*."""
-    for digest in digests:
-        _pinned[digest] -= 1
-        if _pinned[digest] <= 0:
-            del _pinned[digest]
+class BlobPins:
+    """One launch's pins on its input blobs, released once, by whichever path is first."""
+
+    def __init__(self, digests: Iterable[str]) -> None:
+        self._digests: tuple[str, ...] | None = tuple(digests)
+        for digest in self._digests:
+            _pinned[digest] += 1
+            refresh_blob(digest)
+
+    def release(self) -> None:
+        """Drop these pins. Every call after the first does nothing.
+
+        A launch that fails after its running leg has taken over its pins may release them
+        on both paths; only the first counts, so neither can drop a pin another launch holds
+        on the same digest.
+        """
+        digests, self._digests = self._digests, None
+        for digest in digests or ():
+            _pinned[digest] -= 1
+            if _pinned[digest] <= 0:
+                del _pinned[digest]
+
+
+def pin_blobs(digests: Iterable[str]) -> BlobPins:
+    """Keep *digests* from the sweep until the pins returned are released; mark them used now."""
+    return BlobPins(digests)
 
 
 def _store_usage(root: Path) -> int:
-    total = 0
+    """Bytes the store holds or has promised; call with ``_store_lock`` held.
+
+    Each blob, and each temporary file no write is filling, counts at its size; each write in
+    progress counts at the most it may reach, however little of it has arrived.
+    """
+    total = sum(_in_flight.values())
     for entry in root.iterdir():
-        if _DIGEST.fullmatch(entry.name) or _PART.fullmatch(entry.name):
+        name = entry.name
+        if name in _in_flight:
+            continue
+        if _DIGEST.fullmatch(name) or _PART.fullmatch(name):
             with contextlib.suppress(FileNotFoundError):
                 total += entry.lstat().st_size
     return total
+
+
+@contextlib.contextmanager
+def _reserved(root: Path, name: str, length: int, *, what: str) -> Iterator[None]:
+    """Hold *length* bytes of the store for temporary file *name* while it is written.
+
+    Raises StoreFullError when the store, counting every write in progress at its full
+    length, has no room for *length* more.
+    """
+    cap = max_store_bytes()
+    with _store_lock:
+        if _store_usage(root) + length > cap:
+            raise StoreFullError(
+                f"the leg host's blob store holds at most {cap} bytes; {what} would take it "
+                "past that"
+            )
+        _in_flight[name] = length
+    try:
+        yield
+    finally:
+        with _store_lock:
+            _in_flight.pop(name, None)
 
 
 def sweep_blobs(*, now: float | None = None) -> list[str]:
@@ -244,35 +324,32 @@ async def store_blob(digest: str, chunks: AsyncIterator[bytes], *, length: int) 
         return False
     root = path.parent
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    store_cap = max_store_bytes()
-    if _store_usage(root) + length > store_cap:
-        raise StoreFullError(
-            f"the leg host's blob store holds at most {store_cap} bytes; this upload would "
-            "take it past that"
-        )
     part = root / f".{digest}.{secrets.token_hex(8)}.part"
-    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    hasher = hashlib.sha256()
-    received = 0
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            async for chunk in chunks:
-                received += len(chunk)
-                # The declared length is within the cap, so stopping here also holds the
-                # bytes received to the cap, whatever the body goes on to send.
-                if received > length:
-                    raise ValueError(f"the body is longer than its declared {length} bytes")
-                hasher.update(chunk)
-                handle.write(chunk)
-        if received != length:
-            raise ValueError(f"the body is {received} bytes, not its declared {length}")
-        if hasher.hexdigest() != digest:
-            raise ValueError(f"the body hashes to {hasher.hexdigest()}, not {digest}")
-        os.replace(part, path)
-    except BaseException:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(part)
-        raise
+    # The declared length is held for the whole upload, so uploads running at once are
+    # checked against the store together and not each against what the others have sent.
+    with _reserved(root, part.name, length, what="this upload"):
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        hasher = hashlib.sha256()
+        received = 0
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                async for chunk in chunks:
+                    received += len(chunk)
+                    # The declared length is within the cap, so stopping here also holds the
+                    # bytes received to the cap, whatever the body goes on to send.
+                    if received > length:
+                        raise ValueError(f"the body is longer than its declared {length} bytes")
+                    hasher.update(chunk)
+                    handle.write(chunk)
+            if received != length:
+                raise ValueError(f"the body is {received} bytes, not its declared {length}")
+            if hasher.hexdigest() != digest:
+                raise ValueError(f"the body hashes to {hasher.hexdigest()}, not {digest}")
+            os.replace(part, path)
+        except BaseException:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(part)
+            raise
     return True
 
 
@@ -393,3 +470,178 @@ def place_inputs(worktree: Path, inputs: Sequence[LegInput]) -> None:
         raise LegFileError("this host cannot place inputs without following links")
     for item in inputs:
         _place_one(worktree, item)
+
+
+def parse_outputs(raw: Any) -> tuple[str, ...]:
+    """A launch's ``action_outputs``, checked; raises ValueError (a 422) on the first refusal.
+
+    Each entry is a leg path at which the leg is expected to leave a regular file. No two
+    paths may be the same, or one a directory of the other, in any case.
+    """
+    if raw in (None, []):
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError("action_outputs must be a list of paths")
+    if len(raw) > MAX_OUTPUTS:
+        raise ValueError(f"action_outputs names {len(raw)} paths; a launch takes {MAX_OUTPUTS}")
+    seen: dict[str, str] = {}
+    for entry in raw:
+        path = validate_leg_path(entry, field="action_outputs path")
+        folded = path.lower()
+        for other, original in seen.items():
+            if _collides(folded, other):
+                raise ValueError(f"action_outputs {path!r} collides with {original!r}")
+        seen[folded] = path
+    return tuple(seen.values())
+
+
+class _OutputRefusedError(Exception):
+    """An output path yields no blob; ``error`` is the word the leg's record carries."""
+
+    def __init__(self, error: str) -> None:
+        super().__init__(error)
+        self.error = error
+
+
+def _why_not_opened(name: str, dir_fd: int, *, final: bool) -> str:
+    """Why *name* under *dir_fd* could not be opened as the next step of an output path."""
+    try:
+        st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return "absent"
+    except OSError:
+        return "unreadable"
+    if stat.S_ISLNK(st.st_mode):
+        return "symlink"
+    if not final and not stat.S_ISDIR(st.st_mode):
+        # A file where a directory of the path should be: nothing can be at the path.
+        return "absent"
+    if final and not stat.S_ISREG(st.st_mode):
+        return "not_regular"
+    return "unreadable"
+
+
+def _open_output(root_fd: int, path: str) -> int:
+    """Open output *path* under *root_fd* for reading, following no symbolic link on the way.
+
+    ``O_NONBLOCK`` keeps a FIFO at the path from holding the open; it changes nothing for the
+    regular file the caller then requires.
+    """
+    *dirs, name = path.split("/")
+    fd = os.dup(root_fd)
+    try:
+        for part in dirs:
+            try:
+                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError:
+                raise _OutputRefusedError(_why_not_opened(part, fd, final=False)) from None
+            os.close(fd)
+            fd = next_fd
+        try:
+            return os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        except OSError:
+            raise _OutputRefusedError(_why_not_opened(name, fd, final=True)) from None
+    finally:
+        os.close(fd)
+
+
+def _store_output(fd: int, root_dev: int, budget: int) -> tuple[str, int]:
+    """Copy the open output *fd* into the store; return its digest and size.
+
+    The file must be a regular file with one link, on the worktree's own device, no larger
+    than one blob may be nor than *budget*. Exactly the size it had when opened is read, so
+    the cap holds while copying whatever the file does meanwhile, and a file whose size or
+    modification time moved during the copy is refused rather than kept half old.
+    """
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        raise _OutputRefusedError("not_regular")
+    if st.st_nlink != 1:
+        # A second name for the file may be outside the worktree, where the leg could not
+        # have read it; one link means the file is the leg's own.
+        raise _OutputRefusedError("hard_linked")
+    if st.st_dev != root_dev:
+        raise _OutputRefusedError("other_device")
+    size = st.st_size
+    if size > max_blob_bytes() or size > budget:
+        raise _OutputRefusedError("too_large")
+    root = _blobs_root()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    part = root / f".out.{secrets.token_hex(8)}.part"
+    try:
+        with _reserved(root, part.name, size, what="this output"):
+            out = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            hasher = hashlib.sha256()
+            copied = 0
+            try:
+                with os.fdopen(out, "wb") as dst:
+                    while copied < size:
+                        chunk = os.read(fd, min(_CHUNK, size - copied))
+                        if not chunk:
+                            break
+                        hasher.update(chunk)
+                        dst.write(chunk)
+                        copied += len(chunk)
+                after = os.fstat(fd)
+                if copied != size or after.st_size != size or after.st_mtime_ns != st.st_mtime_ns:
+                    raise _OutputRefusedError("changed")
+                digest = hasher.hexdigest()
+                if blob_size(digest) is None:
+                    os.replace(part, blob_path(digest))
+                else:
+                    os.unlink(part)
+                    refresh_blob(digest)
+            except BaseException:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(part)
+                raise
+    except StoreFullError:
+        raise _OutputRefusedError("store_full") from None
+    return digest, size
+
+
+def collect_outputs(
+    worktree: Path, paths: Sequence[str], *, group_gone: bool
+) -> list[dict[str, Any]]:
+    """Keep the file at each output path as a blob; one entry per path, in the order named.
+
+    An entry is ``{"path", "sha256", "size"}`` for a file kept, or ``{"path", "error"}``
+    naming why none was: ``absent``, ``symlink`` (a link on the way or at the path),
+    ``not_regular``, ``hard_linked``, ``other_device``, ``too_large`` (over one blob, or over
+    what the launch's outputs may hold together), ``store_full``, ``changed`` (moved while
+    copied) or ``unreadable``. Nothing is read unless *group_gone* says the leg's process
+    group was confirmed empty: until then every entry is ``still_running``, since a process
+    of the leg could still rewrite or swap the file.
+    """
+    if not paths:
+        return []
+    if not group_gone:
+        return [{"path": path, "error": "still_running"} for path in paths]
+    if os.open not in os.supports_dir_fd or os.stat not in os.supports_dir_fd:
+        return [{"path": path, "error": "unreadable"} for path in paths]
+    try:
+        root_fd = os.open(worktree, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return [{"path": path, "error": "unreadable"} for path in paths]
+    results: list[dict[str, Any]] = []
+    budget = MAX_TOTAL_OUTPUT_BYTES
+    try:
+        root_dev = os.fstat(root_fd).st_dev
+        for path in paths:
+            try:
+                fd = _open_output(root_fd, path)
+                try:
+                    digest, size = _store_output(fd, root_dev, budget)
+                finally:
+                    os.close(fd)
+            except _OutputRefusedError as exc:
+                results.append({"path": path, "error": exc.error})
+                continue
+            except OSError:
+                results.append({"path": path, "error": "unreadable"})
+                continue
+            budget -= size
+            results.append({"path": path, "sha256": digest, "size": size})
+    finally:
+        os.close(root_fd)
+    return results

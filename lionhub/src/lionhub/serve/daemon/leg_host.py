@@ -14,6 +14,7 @@ its MCP configuration is off, and its working tree is one the daemon checked out
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import ipaddress
 import json
@@ -51,6 +52,7 @@ __all__ = (
     "sweep_worktrees",
     "validate_launch",
     "worktree_refusal",
+    "write_outputs",
     "write_result",
 )
 
@@ -112,6 +114,7 @@ _ALLOWED_FIELDS = frozenset(
         "action_head",
         "action_account",
         "action_inputs",
+        "action_outputs",
     }
 )
 
@@ -209,6 +212,8 @@ def capabilities() -> dict[str, Any]:
         "inputs": is_leg_host,
         "max_inputs": leg_files.MAX_INPUTS if is_leg_host else None,
         "max_blob_bytes": leg_files.max_blob_bytes() if is_leg_host else None,
+        "outputs": is_leg_host,
+        "max_outputs": leg_files.MAX_OUTPUTS if is_leg_host else None,
     }
 
 
@@ -404,6 +409,8 @@ class LegLaunch:
     ``li agent --account``; None runs it on the account its role names, if any."""
     inputs: tuple[leg_files.LegInput, ...] = ()
     """Uploaded files placed read-only in the leg's worktree before it starts."""
+    outputs: tuple[str, ...] = ()
+    """Paths whose files are kept as blobs once the leg's process group has ended."""
 
 
 def _profile_provider(agent: str) -> str | None:
@@ -490,7 +497,10 @@ def validate_launch(data: dict[str, Any]) -> LegLaunch:
                 f"action_account: {account!r} is not an account this host has for {provider}"
             ) from None
     inputs = leg_files.parse_inputs(data.get("action_inputs"))
-    return LegLaunch(repo=repo, head=head, agent=agent, account=account, inputs=inputs)
+    outputs = leg_files.parse_outputs(data.get("action_outputs"))
+    return LegLaunch(
+        repo=repo, head=head, agent=agent, account=account, inputs=inputs, outputs=outputs
+    )
 
 
 def _worktree_path(repo: LegRepo, invocation_id: str) -> Path:
@@ -593,17 +603,39 @@ def result_path(invocation_id: str) -> Path:
     return _results_root() / f"{invocation_id}.json"
 
 
-def write_result(invocation_id: str, stdout: bytes, *, total: int) -> None:
-    """Keep the last :data:`RESULT_CAP_BYTES` of a leg's standard output as its result."""
+def _write_record(invocation_id: str, payload: dict[str, Any]) -> None:
+    """Replace *invocation_id*'s stored record whole, so a reader never sees half of one."""
     path = result_path(invocation_id)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    payload = {
-        "result": stdout[-RESULT_CAP_BYTES:].decode(errors="replace"),
-        "truncated": total > RESULT_CAP_BYTES,
-    }
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle)
+    part = path.with_name(f".{path.name}.{os.getpid()}.part")
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+        os.replace(part, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(part)
+        raise
+
+
+def write_result(invocation_id: str, stdout: bytes, *, total: int) -> None:
+    """Keep the last :data:`RESULT_CAP_BYTES` of a leg's standard output as its result."""
+    payload = read_result(invocation_id) or {}
+    payload["result"] = stdout[-RESULT_CAP_BYTES:].decode(errors="replace")
+    payload["truncated"] = total > RESULT_CAP_BYTES
+    _write_record(invocation_id, payload)
+
+
+def write_outputs(invocation_id: str, outputs: list[dict[str, Any]]) -> None:
+    """Keep the entries :func:`leg_files.collect_outputs` made beside the leg's result.
+
+    A leg that ended with no result (cancelled, timed out, never started) gets a record
+    with a null result, so its outputs can still be read.
+    """
+    payload = read_result(invocation_id) or {"result": None, "truncated": False}
+    payload["outputs"] = outputs
+    _write_record(invocation_id, payload)
 
 
 def read_result(invocation_id: str) -> dict[str, Any] | None:

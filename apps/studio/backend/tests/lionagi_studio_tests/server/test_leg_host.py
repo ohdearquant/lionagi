@@ -314,6 +314,29 @@ def test_a_result_keeps_the_last_bytes_and_says_it_was_cut(
         leg_host.result_path("../../etc/passwd")
 
 
+def test_outputs_are_kept_beside_the_result_whichever_comes_first(host: Path) -> None:
+    kept = [{"path": "out.md", "sha256": "a" * 64, "size": 3}]
+    leg_host.write_result("0123abcd4567", b"done", total=4)
+    leg_host.write_outputs("0123abcd4567", kept)
+    assert leg_host.read_result("0123abcd4567") == {
+        "result": "done",
+        "truncated": False,
+        "outputs": kept,
+    }
+    # A leg that ended with no result still has its outputs read.
+    leg_host.write_outputs("89abcdef0123", [{"path": "out.md", "error": "not_run"}])
+    assert leg_host.read_result("89abcdef0123") == {
+        "result": None,
+        "truncated": False,
+        "outputs": [{"path": "out.md", "error": "not_run"}],
+    }
+    assert stat.S_IMODE(leg_host.result_path("89abcdef0123").stat().st_mode) == 0o600
+    assert sorted(p.name for p in leg_host.result_path("89abcdef0123").parent.iterdir()) == [
+        "0123abcd4567.json",
+        "89abcdef0123.json",
+    ]
+
+
 # Starting.
 
 
@@ -744,6 +767,8 @@ def test_a_leg_host_refuses_other_writes_but_only_after_the_bearer(
         "inputs": True,
         "max_inputs": 64,
         "max_blob_bytes": 64 * 1024 * 1024,
+        "outputs": True,
+        "max_outputs": 64,
     }
 
 
