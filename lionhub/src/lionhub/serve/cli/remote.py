@@ -151,6 +151,7 @@ def _call(
     *,
     upload: Path | None = None,
     download: tuple[Path, str, int] | None = None,
+    timeout: float = _TIMEOUT_SECONDS,
 ) -> Any:
     """One request to *remote*, sent straight to it: no proxy, no redirect followed.
 
@@ -159,14 +160,15 @@ def _call(
     name a leg host bound to it admits. *upload* sends that file's bytes as the body.
     *download* is ``(path, sha256, size)``: a successful body is written to a new file at
     *path*, and removed again unless it is exactly *size* bytes hashing to *sha256*.
+    *timeout* bounds the connect and each read and write on the socket.
     """
     conn: http.client.HTTPConnection
     if remote.scheme == "https":
         conn = http.client.HTTPSConnection(
-            remote.host, remote.port, timeout=_TIMEOUT_SECONDS, context=ssl.create_default_context()
+            remote.host, remote.port, timeout=timeout, context=ssl.create_default_context()
         )
     else:
-        conn = http.client.HTTPConnection(remote.host, remote.port, timeout=_TIMEOUT_SECONDS)
+        conn = http.client.HTTPConnection(remote.host, remote.port, timeout=timeout)
     try:
         try:
             conn.connect()
@@ -568,11 +570,16 @@ def _cmd_run(remote: Remote, args: argparse.Namespace) -> int:
     return code
 
 
+# How long the sweep of earlier runs may take altogether, its reads of the remote included.
+_SWEEP_SECONDS = 5.0
+
+
 async def _settle_orphans_of(remote: Remote) -> list[str]:
     from lionhub.state.db import StateDB, state_db_known_absent
 
     if state_db_known_absent():
         return []
+    deadline = time.monotonic() + _SWEEP_SECONDS
     notes: list[str] = []
     async with StateDB() as db:
         for row in await record.running_rows(db, remote.name):
@@ -582,8 +589,11 @@ async def _settle_orphans_of(remote: Remote) -> list[str]:
                 continue
             if record.caller_gone(metadata) is not True:
                 continue
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break  # out of time: the rows not read are left for the next command
             try:
-                found = _call(remote, "GET", f"/api/invocations/{remote_id}")
+                found = _call(remote, "GET", f"/api/invocations/{remote_id}", timeout=left)
             except RemoteError as exc:
                 if exc.status is None:
                     break  # not reached: the next row would not be either
@@ -618,7 +628,9 @@ def _settle_orphans(remote: Remote) -> None:
 
     A row whose caller is alive, or cannot be judged from here, is left to that caller. A
     remote run that is still going is left running; one the remote has no record of any
-    more is closed failed. The remote run itself is never cancelled here.
+    more is closed failed. The remote run itself is never cancelled here. The sweep takes at
+    most ``_SWEEP_SECONDS`` altogether, each read bounded by the time left; the rows it has not
+    read by then are left for the next command.
     """
     from lionagi.ln.concurrency import run_async
 
@@ -694,22 +706,26 @@ async def kill_remote_row(
     return 0
 
 
+# status, output and cancel send the request asked for first; the sweep of earlier runs follows.
+
+
 def _cmd_status(remote: Remote, args: argparse.Namespace) -> int:
-    _settle_orphans(remote)
     row = _call(remote, "GET", f"/api/invocations/{args.invocation_id}")
     print(json.dumps({k: row.get(k) for k in ("id", "status", "status_reason_summary")}))
+    _settle_orphans(remote)
     return 0
 
 
 def _cmd_output(remote: Remote, args: argparse.Namespace) -> int:
+    code = _print_result(remote, args.invocation_id)
     _settle_orphans(remote)
-    return _print_result(remote, args.invocation_id)
+    return code
 
 
 def _cmd_cancel(remote: Remote, args: argparse.Namespace) -> int:
-    _settle_orphans(remote)
     _call(remote, "POST", f"/api/invocations/{args.invocation_id}/cancel")
     print(f"cancelling remote leg {args.invocation_id}", file=sys.stderr)
+    _settle_orphans(remote)
     return 0
 
 
