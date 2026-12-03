@@ -248,6 +248,79 @@ def test_a_launch_that_fails_leaves_a_failed_run_and_no_row(
     assert _all_rows(home) == []
 
 
+class _AnsweringConnection:
+    """Stands in for http.client.HTTPConnection: each request is answered 400 with ``detail``."""
+
+    detail: Any = ""
+
+    def __init__(self, host: str, port: int, timeout: float | None = None) -> None:
+        self.sock = SimpleNamespace(getpeername=lambda: ("127.0.0.1", port))
+
+    def connect(self) -> None:
+        pass
+
+    def request(self, method: str, path: str, body: Any = None, headers: Any = None) -> None:
+        pass
+
+    def getresponse(self) -> SimpleNamespace:
+        body = json.dumps({"detail": self.detail}).encode()
+        return SimpleNamespace(status=400, read=lambda: body)
+
+    def close(self) -> None:
+        pass
+
+
+def test_a_failed_launch_keeps_no_escape_sequence_and_no_token_from_the_remotes_error(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    detail = f"bad request\x1b]52;c;aGk=\x07\x1b[2J for {TOKEN}"
+    monkeypatch.setattr(_AnsweringConnection, "detail", detail)
+    monkeypatch.setattr(remote_cli.http.client, "HTTPConnection", _AnsweringConnection)
+
+    assert remote_cli.run_remote(_run_args()) == 1
+
+    err = capsys.readouterr().err
+    (run_dir,) = (home / "runs").iterdir()
+    saved = _manifest(home, run_dir.name)["error"]
+    for text in (err, saved):
+        assert "answered HTTP 400: bad request" in text
+        assert "\x1b" not in text and "\x07" not in text
+        assert "\\x1b]52;c;aGk=\\x07\\x1b[2J" in text
+        assert TOKEN not in text and "for [token]" in text
+    # The same scan finds the token in a file that holds it.
+    control = home / "control"
+    control.write_text(TOKEN)
+    holding = [p for p in home.rglob("*") if p.is_file() and TOKEN.encode() in p.read_bytes()]
+    assert holding == [control]
+
+
+def test_remote_text_escapes_controls_and_format_characters_and_keeps_letters() -> None:
+    remote = remote_cli.Remote(
+        "legbox", "http", "127.0.0.1", 1, "LIONAGI_REMOTE_LEGBOX_TOKEN", TOKEN
+    )
+    letters = "caf" + chr(0xE9) + " " + chr(0x4E2D) + chr(0x6587)
+    sent = letters + chr(0x202E) + "x" + chr(0x2028) + "\n\t" + chr(0xD800)
+    assert remote_cli._remote_text(remote, sent) == letters + "\\u202ex\\u2028\\n\\t\\ud800"
+    assert remote_cli._remote_text(remote, {"code": 7}) == "{'code': 7}"
+    assert remote_cli._remote_text(remote, "a" * 600) == "a" * 500 + "..."
+    assert remote_cli._remote_text(remote, f"echo {TOKEN}") == "echo [token]"
+
+
+def test_a_remotes_status_and_output_error_are_printed_escaped(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    remote = remote_cli.load_remote("legbox")
+    stored = {"status": "fail\x1b[2Jed", "result": None}
+    monkeypatch.setattr(remote_cli, "_call", lambda *args, **kwargs: stored)
+    assert remote_cli._show_result(remote, INV)[0] == 1
+    entries = [{"path": "out/a.md", "error": "gone\x1b]0;title\x07"}]
+    assert remote_cli._fetch_outputs(remote, entries, ["out/a.md"], home) is False
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "\x07" not in err
+    assert f"remote leg {INV} ended fail\\x1b[2Jed" in err
+    assert "output out/a.md: not kept: gone\\x1b]0;title\\x07" in err
+
+
 def test_an_interrupted_run_is_cancelled_and_its_row_closed_cancelled(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
