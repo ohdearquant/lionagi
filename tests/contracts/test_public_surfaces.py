@@ -372,7 +372,7 @@ def test_mcp_catalog_matches_baseline():
 def test_mcp_catalog_entry_shapes_are_locked_by_hand():
     """Second, independent lock on the shape of a catalog entry.
 
-    Every caller reads this listing, so a field added to or dropped from all 74
+    Every caller reads this listing, so a field added to or dropped from all 75
     entries changes what the whole surface says while leaving verb names and
     counts identical. Hand-typed rather than derived from the JSON, so the
     baseline and this test have to be wrong the same way to pass together.
@@ -389,7 +389,7 @@ def test_mcp_catalog_entry_shapes_are_locked_by_hand():
         # a runnable verb with required parameters names them and nothing else
         ("required", "summary", "verb"): 25,
         # a runnable verb with no required parameters carries neither key
-        ("summary", "verb"): 19,
+        ("summary", "verb"): 20,
         # spawn verbs additionally publish what their fingerprint covers
         ("required_unenforced", "schema_fingerprint", "summary", "verb"): 2,
         ("required", "required_unenforced", "schema_fingerprint_varies_with", "summary", "verb"): 1,
@@ -401,7 +401,7 @@ def test_mcp_catalog_entry_shapes_are_locked_by_hand():
             "verb",
         ): 1,
     }
-    assert sum(shapes.values()) == 74
+    assert sum(shapes.values()) == 75
     # No shape pairs cli_path with an inline reason. A verb whose schema failed
     # to build is the one entry that does carry a reason inline, and it has no
     # cli_path — that path reports a defect in this server and must stay
@@ -420,8 +420,8 @@ def test_mcp_projections_match_baseline():
 def test_mcp_projects_every_available_path():
     live = _capture.capture_mcp()
     assert live["projection_count"] + live["projection_error_count"] == live["available_path_count"]
-    assert live["available_path_count"] == 90
-    assert live["projection_count"] == 69
+    assert live["available_path_count"] == 91
+    assert live["projection_count"] == 70
     assert live["projection_error_count"] == 21
 
 

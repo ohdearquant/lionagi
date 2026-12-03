@@ -112,8 +112,8 @@ relative timestamps, formatted durations, or tables.
       "cli_path": "schedule run"
     }
   ],
-  "verb_count": 74,
-  "available_count": 48,
+  "verb_count": 75,
+  "available_count": 49,
   "max_ops": 8,
   "help_usage": "help=true returns this catalog; help='<verb>' returns that verb's full parameter schema; ..."
 }
@@ -168,7 +168,7 @@ file.
 
 ## The catalog
 
-48 verbs are reachable. Both tables in this section are checked against the
+49 verbs are reachable. Both tables in this section are checked against the
 registry by the test suite, so a verb added or withdrawn without updating them
 fails a test rather than going unnoticed. The registry is the authority; ask it
 directly with:
@@ -223,6 +223,7 @@ python -c "from lionhub.serve.mcp import verbs as v; print(len(v.VERBS)); [print
 | `state.stats` | Store and write-ahead-log size, per-table row counts, session status spread. |
 | `state.terminal-consumer.list` | Registered terminal consumers and their outstanding deliveries. |
 | `state.version` | The store's recorded schema version beside the one this build writes. |
+| `stats.host` | Load average and memory pressure level of the machine this server runs on. |
 | `stats.runs` | Run counts and first/last timestamps, grouped by project/kind/agent/model/status. |
 | `team.create` | Create a new team with named members. |
 | `team.list` | Teams on disk with their members and message counts. |
