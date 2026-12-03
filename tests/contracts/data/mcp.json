@@ -69,9 +69,11 @@
     "session",
     "session end",
     "session list",
+    "session note",
     "session resume",
     "session show",
     "session start",
+    "session watch",
     "state",
     "state checkpoint",
     "state doctor",
@@ -99,9 +101,9 @@
     "team send",
     "team show"
   ],
-  "available_path_count": 98,
+  "available_path_count": 100,
   "catalog": {
-    "verb_count": 81,
+    "verb_count": 83,
     "available_count": 53,
     "max_ops": 8,
     "verb_names": [
@@ -163,9 +165,11 @@
       "server.info",
       "session.end",
       "session.list",
+      "session.note",
       "session.resume",
       "session.show",
       "session.start",
+      "session.watch",
       "state.checkpoint",
       "state.doctor",
       "state.import",
@@ -250,7 +254,7 @@
           "summary",
           "verb"
         ],
-        28
+        30
       ],
       [
         [
@@ -2458,6 +2462,38 @@
         "additionalProperties": false
       }
     },
+    "session note": {
+      "path": "session note",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "session note",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Session name.",
+            "x-positional": true
+          },
+          "set": {
+            "type": "string",
+            "description": "Replace the note with FILE's text, or stdin's with -.",
+            "x-flag": "--set"
+          },
+          "expected_version": {
+            "type": "integer",
+            "description": "With `set`: refuse unless the note is at this version (0 when it has none).",
+            "x-flag": "--expected-version"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "x-positional-order": [
+          "name"
+        ]
+      }
+    },
     "session resume": {
       "path": "session resume",
       "stage": "static",
@@ -2542,6 +2578,73 @@
         "required": [
           "name",
           "agent"
+        ],
+        "x-positional-order": [
+          "name"
+        ]
+      }
+    },
+    "session watch": {
+      "path": "session watch",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "session watch",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Session name.",
+            "x-positional": true
+          },
+          "source": {
+            "type": "string",
+            "description": "Where its messages are: team:TEAM/MEMBER, or command (with `read`).",
+            "x-flag": "--source"
+          },
+          "read": {
+            "type": "string",
+            "description": "With `source` command: a command that prints one JSON message per line ({\"id\", \"at\", \"from\", \"subject\"}), oldest first; split like a shell line, run without a shell.",
+            "x-flag": "--read"
+          },
+          "deliver": {
+            "type": "string",
+            "description": "The command that hands the wake to the session, on its stdin; split like a shell line and run without a shell. Placeholders: {session} {tty} {pid} {provider_session_id}. Without it the wake is printed.",
+            "x-flag": "--deliver"
+          },
+          "template": {
+            "type": "string",
+            "description": "The wake text per message from {id} {from} {subject} {at} (default: {id} from {from}).",
+            "x-flag": "--template"
+          },
+          "once": {
+            "type": "boolean",
+            "description": "One pass, then exit (for a schedule).",
+            "default": false,
+            "x-flag": "--once"
+          },
+          "min_interval": {
+            "type": "number",
+            "description": "Seconds between wakes, kept across `once` runs (default 0).",
+            "default": 0.0,
+            "x-flag": "--min-interval"
+          },
+          "poll": {
+            "type": "number",
+            "description": "Seconds between passes without `once` (default 5).",
+            "default": 5.0,
+            "x-flag": "--poll"
+          },
+          "timeout": {
+            "type": "number",
+            "description": "Seconds a read or delivery command may run before its pass fails (default 30).",
+            "default": 30.0,
+            "x-flag": "--timeout"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "source"
         ],
         "x-positional-order": [
           "name"
@@ -3070,7 +3173,7 @@
       }
     }
   },
-  "projection_count": 76,
+  "projection_count": 78,
   "projection_errors": {
     "dispatch": {
       "kind": "SchemaProjectionError",
@@ -3155,7 +3258,7 @@
     "session": {
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
-      "message": "cannot project 'session' action 'session_command': path stops at an unresolved subcommand; name one of ['end', 'list', 'resume', 'show', 'start']"
+      "message": "cannot project 'session' action 'session_command': path stops at an unresolved subcommand; name one of ['end', 'list', 'note', 'resume', 'show', 'start', 'watch']"
     },
     "state": {
       "kind": "SchemaProjectionError",
@@ -3294,6 +3397,12 @@
       "cli_path": "schedule run"
     },
     {
+      "name": "session.note",
+      "summary": "A named interactive session's loop note.",
+      "reason": "the CLI path emits no versioned machine result (`li <path> --machine`), so there is nothing to return that is not scraped console text",
+      "cli_path": "session note"
+    },
+    {
       "name": "session.resume",
       "summary": "Running a named interactive session.",
       "reason": "it runs the provider's interactive program in the caller's own terminal for as long as the session lives, and this server has no terminal to give it",
@@ -3304,6 +3413,12 @@
       "summary": "Running a named interactive session.",
       "reason": "it runs the provider's interactive program in the caller's own terminal for as long as the session lives, and this server has no terminal to give it",
       "cli_path": "session start"
+    },
+    {
+      "name": "session.watch",
+      "summary": "Waking a named interactive session when messages arrive.",
+      "reason": "each pass runs the read and delivery commands its caller names; here those would be commands an agent chooses, run on this machine",
+      "cli_path": "session watch"
     },
     {
       "name": "state.checkpoint",
@@ -3354,7 +3469,7 @@
       "cli_path": "studio start"
     }
   ],
-  "absent_verb_count": 28,
+  "absent_verb_count": 30,
   "errors": [
     {
       "input": "",

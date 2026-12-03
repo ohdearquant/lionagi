@@ -972,6 +972,16 @@ ABSENT: tuple[AbsentVerb, ...] = (
             "as long as the session lives, and this server has no terminal to give it"
         ),
     ),
+    *_absent(
+        "session",
+        ("watch",),
+        "Waking a named interactive session when messages arrive.",
+        (
+            "each pass runs the read and delivery commands its caller names; here those would "
+            "be commands an agent chooses, run on this machine"
+        ),
+    ),
+    *_absent("session", ("note",), "A named interactive session's loop note."),
     AbsentVerb(
         name="mirror",
         summary="Mirror Claude Code sessions into Studio, live.",

@@ -1193,10 +1193,17 @@ async def _run_table(
 
 
 async def _gather_live_sessions(db: Any, *, persist: bool = True) -> list[dict[str, Any]]:
-    """The live interactive sessions (ADR-0143), each judged as of this read."""
+    """The live interactive sessions (ADR-0143), each judged as of this read, with the last
+    heartbeat of every watch on it under ``watches``."""
     from lionhub.agent.interactive_sessions import list_sessions
 
-    return await list_sessions(db, persist=persist)
+    from .session_watch import watches_for
+
+    rows = await list_sessions(db, persist=persist)
+    watches = await watches_for(db, [row["name"] for row in rows])
+    for row in rows:
+        row["watches"] = watches.get(row["name"], [])
+    return rows
 
 
 def _format_session_line(sessions: list[dict[str, Any]]) -> str | None:
@@ -1206,10 +1213,22 @@ def _format_session_line(sessions: list[dict[str, Any]]) -> str | None:
     for row in sessions:
         where = f"pid {row['pid']}" if row.get("pid") else row.get("state", "starting")
         account = f", {row['account']}" if row.get("account") else ""
-        parts.append(
-            f"{row['name']} ({row.get('provider')}/{row.get('model') or '-'}{account}) {where}"
-        )
+        part = f"{row['name']} ({row.get('provider')}/{row.get('model') or '-'}{account}) {where}"
+        for watch in row.get("watches") or []:
+            part += f", watch {watch['source']} {_watch_beat(watch)}"
+        parts.append(part)
     return f"sessions: {'; '.join(parts)}" if parts else None
+
+
+def _watch_beat(watch: dict[str, Any]) -> str:
+    """A watch's last heartbeat as ``delivered 2, 14s ago``; ``no pass yet`` before one."""
+    if watch.get("at") is None:
+        return "no pass yet"
+    result = str(watch.get("result") or "-").replace("_", " ")
+    if result == "delivered":
+        result = f"delivered {watch.get('delivered') or 0}"
+    age = max(0, int(time.time() - float(watch["at"])))
+    return f"{result}, {age}s ago"
 
 
 async def _run_detail(entity_id: str) -> str:
@@ -2250,7 +2269,9 @@ async def _machine_monitor_data(
         "entities": _available([_machine_entity(kind, row) for kind, row in entities]),
         "filters": filters,
         "subagents": await _subagent_status(),
-        "interactive_sessions": _available([public_session(row) for row in live]),
+        "interactive_sessions": _available(
+            [dict(public_session(row), watches=row.get("watches", [])) for row in live]
+        ),
         "observed_at": time.time(),
     }
 

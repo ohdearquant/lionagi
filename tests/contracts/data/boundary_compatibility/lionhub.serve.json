@@ -184,6 +184,9 @@
     "lionhub/src/lionhub/serve/cli/remote.py": [
       "__all__ = (\n    \"RemoteError\",\n    \"add_remote_subparser\",\n    \"kill_remote_row\",\n    \"load_remote\",\n    \"preview_remote_kill\",\n    \"run_remote\",\n)"
     ],
+    "lionhub/src/lionhub/serve/cli/session_watch.py": [
+      "__all__ = (\n    \"DEFAULT_TEMPLATE\",\n    \"DELIVERY_TIMEOUT_SECONDS\",\n    \"FIELD_CAP\",\n    \"WatchSource\",\n    \"build_prompt\",\n    \"clean_field\",\n    \"parse_source\",\n    \"read_note\",\n    \"release_watch\",\n    \"split_command\",\n    \"validate_template\",\n    \"watch_pass\",\n    \"watches_for\",\n    \"write_note\",\n)"
+    ],
     "lionhub/src/lionhub/serve/cli/state.py": [
       "__all__ = [\n    # import helpers\n    \"RUNS_ROOT\",\n    \"_mtime_as_float\",\n    \"_msg_from_collection_entry\",\n    \"_import_runs\",\n    \"_STATUS_MAP\",\n    \"_EXIT_CODE_STATUS_MAP\",\n    \"_derive_import_status\",\n    \"_derive_timestamps\",\n    \"_import_one_run\",\n    \"_import_teams\",\n    # ops helpers\n    \"_format_bytes\",\n    \"_list_sessions\",\n    \"_print_stats\",\n    \"_collect_message_breakdown\",\n    \"_checkpoint\",\n    \"_vacuum\",\n    \"_prune\",\n    \"_prune_candidates\",\n    \"_null_content\",\n    \"_null_content_candidates\",\n    \"_null_content_targets\",\n    \"_doctor\",\n    # CLI entrypoints\n    \"add_state_subparser\",\n    \"run_state\",\n    \"machine_result\",\n]"
     ],
@@ -580,6 +583,19 @@
       "machine_result",
       "public_session",
       "run_session"
+    ],
+    "lionhub/src/lionhub/serve/cli/session_watch.py": [
+      "WatchSource",
+      "build_prompt",
+      "clean_field",
+      "parse_source",
+      "read_note",
+      "release_watch",
+      "split_command",
+      "validate_template",
+      "watch_pass",
+      "watches_for",
+      "write_note"
     ],
     "lionhub/src/lionhub/serve/cli/skill.py": [
       "list_skill_names",

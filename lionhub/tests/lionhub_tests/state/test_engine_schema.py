@@ -286,6 +286,8 @@ ALL_TABLES = {
     "sessions",
     "cli_worker_spawns",
     "interactive_sessions",
+    "interactive_session_watches",
+    "interactive_session_notes",
     "branches",
     "definitions",
     "shows",

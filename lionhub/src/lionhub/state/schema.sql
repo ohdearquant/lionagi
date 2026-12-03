@@ -321,6 +321,36 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_interactive_sessions_live_terminal
 CREATE INDEX IF NOT EXISTS idx_interactive_sessions_name
   ON interactive_sessions(name, started_at);
 
+-- Watches that wake an interactive session when messages arrive (ADR-0143 D9): one row per
+-- session name and source, holding the watcher's claim, the cursor, a delivery in flight
+-- and the last pass's heartbeat.
+CREATE TABLE IF NOT EXISTS interactive_session_watches (
+  session             TEXT NOT NULL,
+  source              TEXT NOT NULL,
+  holder_pid          INTEGER,
+  holder_started      REAL,
+  last_id             TEXT,
+  last_at             TEXT,
+  last_ids            TEXT NOT NULL DEFAULT '[]',
+  intent              TEXT,
+  last_wake_at        REAL,
+  heartbeat_at        REAL,
+  heartbeat_result    TEXT,
+  heartbeat_delivered INTEGER NOT NULL DEFAULT 0,
+  last_error          TEXT,
+  updated_at          REAL NOT NULL,
+  PRIMARY KEY (session, source)
+);
+
+-- An interactive session's loop note, one row per version (ADR-0143 D10).
+CREATE TABLE IF NOT EXISTS interactive_session_notes (
+  session    TEXT NOT NULL,
+  version    INTEGER NOT NULL,
+  text       TEXT NOT NULL,
+  written_at REAL NOT NULL,
+  PRIMARY KEY (session, version)
+);
+
 -- ── Branches ──────────────────────────────────────────────────────────────
 -- A progression with identity.  Branch config (provider, model,
 -- system_prompt, tools, effort, etc.) lives in metadata.

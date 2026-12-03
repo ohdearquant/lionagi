@@ -39,6 +39,17 @@ _NEEDS_A_TERMINAL = (
 )
 
 
+_RUNS_COMMANDS = (
+    "each pass runs the read and delivery commands it is given, so it is started from a "
+    "shell or a schedule"
+)
+
+_NOTE_IS_TEXT = (
+    "it prints the note's text as stored and replaces it from a file or stdin, neither of "
+    "which has a form in a machine result in this version"
+)
+
+
 def _name_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("name", help="Session name.")
 
@@ -74,6 +85,61 @@ def add_session_subparser(subparsers: argparse._SubParsersAction) -> argparse.Ar
     _name_argument(commands.add_parser("end", help="Stop a live session."))
     _list_arguments(commands.add_parser("list", help="List live sessions."))
     _name_argument(commands.add_parser("show", help="Show one session."))
+
+    watch = commands.add_parser("watch", help="Wake a live session when messages arrive for it.")
+    _name_argument(watch)
+    watch.add_argument(
+        "--source",
+        required=True,
+        help="Where its messages are: team:TEAM/MEMBER, or command (with --read).",
+    )
+    watch.add_argument(
+        "--read",
+        help=(
+            "With --source command: a command that prints one JSON message per line "
+            '({"id", "at", "from", "subject"}), oldest first; split like a shell line, '
+            "run without a shell."
+        ),
+    )
+    watch.add_argument(
+        "--deliver",
+        help=(
+            "The command that hands the wake to the session, on its stdin; split like a shell "
+            "line and run without a shell. Placeholders: {session} {tty} {pid} "
+            "{provider_session_id}. Without it the wake is printed."
+        ),
+    )
+    watch.add_argument(
+        "--template",
+        help="The wake text per message from {id} {from} {subject} {at} (default: {id} from {from}).",
+    )
+    watch.add_argument("--once", action="store_true", help="One pass, then exit (for a schedule).")
+    watch.add_argument(
+        "--min-interval",
+        type=float,
+        default=0.0,
+        help="Seconds between wakes, kept across --once runs (default 0).",
+    )
+    watch.add_argument(
+        "--poll", type=float, default=5.0, help="Seconds between passes without --once (default 5)."
+    )
+    watch.add_argument(
+        "--timeout",
+        type=float,
+        default=30.0,
+        help="Seconds a read or delivery command may run before its pass fails (default 30).",
+    )
+
+    note = commands.add_parser("note", help="Print or replace a session's loop note.")
+    _name_argument(note)
+    note.add_argument(
+        "--set", metavar="FILE", help="Replace the note with FILE's text, or stdin's with -."
+    )
+    note.add_argument(
+        "--expected-version",
+        type=int,
+        help="With --set: refuse unless the note is at this version (0 when it has none).",
+    )
     return parser
 
 
@@ -126,11 +192,96 @@ def _print_detail(row: dict[str, Any]) -> None:
         print(f"{key + ':':<21} {'-' if value is None else value}")
 
 
+def _print_pass(name: str, key: str, result: dict[str, Any]) -> None:
+    from lionhub.orchestration.console import log_error
+
+    from .session_watch import clean_field
+
+    what = result["result"]
+    if what == "failed":
+        log_error(f"{name} <- {key}: failed: {result['error']}")
+        return
+    if what == "delivered":
+        ids = ", ".join(clean_field(message_id) for message_id in result["delivered"])
+        repeat = " (repeat)" if result["repeat"] else ""
+        print(f"{name} <- {key}: delivered {len(result['delivered'])} ({ids}){repeat}")
+        return
+    print(f"{name} <- {key}: {what.replace('_', ' ')}")
+
+
+async def _watch(args: argparse.Namespace) -> int:
+    from lionagi.ln.concurrency import sleep
+    from lionhub.agent.interactive_sessions import InteractiveSessionError
+
+    from . import session_watch as watch
+
+    for flag, value, floor in (
+        ("--min-interval", args.min_interval, 0.0),
+        ("--timeout", args.timeout, 0.1),
+        ("--poll", args.poll, 1.0),
+    ):
+        if not value >= floor:
+            raise InteractiveSessionError("invalid_input", f"{flag} must be at least {floor:g}")
+    source = watch.parse_source(args.source, args.read)
+    deliver = watch.split_command(args.deliver, "--deliver") if args.deliver is not None else None
+    options = {
+        "deliver": deliver,
+        "template": watch.validate_template(args.template or watch.DEFAULT_TEMPLATE),
+        "min_interval": args.min_interval,
+        "timeout": args.timeout,
+    }
+    if args.once:
+        result = await watch.watch_pass(args.name, source, **options)
+        _print_pass(args.name, source.key, result)
+        return 1 if result["result"] == "failed" else 0
+    try:
+        while True:
+            result = await watch.watch_pass(args.name, source, hold=True, **options)
+            _print_pass(args.name, source.key, result)
+            await sleep(args.poll)
+    finally:
+        # Best effort: a watcher that dies without this holds nothing once its process is gone.
+        await watch.release_watch(args.name, source)
+
+
+async def _note(args: argparse.Namespace) -> int:
+    import sys
+    from pathlib import Path
+
+    from lionhub.agent.interactive_sessions import InteractiveSessionError
+    from lionhub.state.db import StateDB
+
+    from . import session_watch as watch
+
+    if args.set is None:
+        if args.expected_version is not None:
+            raise InteractiveSessionError("invalid_input", "--expected-version goes with --set")
+        async with StateDB() as db:
+            note = await watch.read_note(db, args.name)
+        text = note["text"]
+        sys.stdout.write(text if text.endswith("\n") or not text else text + "\n")
+        return 0
+    try:
+        text = sys.stdin.read() if args.set == "-" else Path(args.set).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise InteractiveSessionError("invalid_input", f"--set {args.set}: {exc}") from None
+    async with StateDB() as db:
+        written = await watch.write_note(
+            db, args.name, text, expected_version=args.expected_version
+        )
+    print(f"Note of {args.name} is at version {written['version']}.")
+    return 0
+
+
 async def _human(args: argparse.Namespace) -> int:
     from lionhub.agent import interactive_sessions as sessions
     from lionhub.state.db import StateDB
 
     command = args.session_command
+    if command == "watch":
+        return await _watch(args)
+    if command == "note":
+        return await _note(args)
     if command == "start":
         return await sessions.start_session(
             args.name,
@@ -279,5 +430,10 @@ def machine_result(argv: list[str]) -> dict[str, Any]:
             "show": lambda rest: _machine_named(rest, "li session show", _machine_show_data),
             "end": lambda rest: _machine_named(rest, "li session end", _machine_end_data),
         },
-        without_seam={"start": _NEEDS_A_TERMINAL, "resume": _NEEDS_A_TERMINAL},
+        without_seam={
+            "start": _NEEDS_A_TERMINAL,
+            "resume": _NEEDS_A_TERMINAL,
+            "watch": _RUNS_COMMANDS,
+            "note": _NOTE_IS_TEXT,
+        },
     )

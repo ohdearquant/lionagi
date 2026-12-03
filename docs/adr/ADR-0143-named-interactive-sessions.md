@@ -2,14 +2,14 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: implemented (D1-D8) in the change that proposes this record; the
+- **Implementation-status**: implemented (D1-D10) in the change that proposes this record; the
   provider programs themselves were not started by its tests (see Notes)
 - **Area**: cli-orchestration
 - **Date**: 2026-12-03
-- **Origin**: #5292
+- **Origin**: #5292, #5291
 - **Relations**: extends ADR-0133 (an interactive session holds an account slot for as long as it
-  lives); uses ADR-0126's account routing to choose the session's credential; adds one table to
-  the state store without a schema version change (D1)
+  lives); uses ADR-0126's account routing to choose the session's credential; adds three tables to
+  the state store without a schema version change (D1, D9, D10)
 
 ## Context
 
@@ -24,6 +24,11 @@ This record gives such a session a name. lionagi starts the provider's own inter
 the caller's terminal under that name, records it where the machine's other agent work is
 recorded, holds an account slot for it, and can end it or resume its conversation by name, on the
 same account or another one.
+
+A session that works beside others also learns of a message for it only when it looks, and a
+session that runs for hours keeps its working state in notes it must find again after its
+context is cut. This record lets lionagi wake a named session when its messages arrive (D9) and
+keeps one versioned note per session (D10).
 
 ## Decision
 
@@ -106,10 +111,14 @@ the terminal are free again; whoever can see that process stops it by hand if it
 
 ### D7: Surfaces
 
-The command line has all five commands. The machine channel and the MCP server offer `list`,
+The command line has all seven commands. The machine channel and the MCP server offer `list`,
 `show` and `end`. Start and resume are command-line only, because each runs an interactive
 program in the caller's terminal for the life of the session, and neither the machine channel nor
-the MCP server has a terminal to give it. `li monitor` adds a line naming the live sessions under
+the MCP server has a terminal to give it. Watch (D9) is command-line only because each pass runs
+the read and delivery commands its caller gives it, and note (D10) because it prints and replaces
+free text, which has no form in a machine result in this version. The machine channel refuses
+these four as unavailable and the MCP catalog lists them as absent, each with its reason.
+`li monitor` adds a line naming the live sessions under
 its table, and its machine result gains `interactive_sessions`. Studio is told of the table; it
 gets no screen for it in this record.
 
@@ -120,6 +129,64 @@ only in its environment, as it reaches a child agent. The variables that carry a
 admission are removed from that environment, so an agent started from inside the session is
 admitted on its own account and not taken for the session. Hooks the provider is configured with
 run as they do in a session started by hand; lionagi gives them no path of its own.
+
+### D9: Watch
+
+`li session watch NAME --source SOURCE [--deliver COMMAND]` wakes a live session when messages
+arrive for it. The source is a team member's inbox, `team:TEAM/MEMBER`, whose messages addressed
+to the member or to the whole team are read from the team file under its shared lock; or
+`command` with `--read COMMAND`, a command that prints one JSON message per line, oldest first,
+each with a string `id` and `at` and optionally `from` and `subject`. The watch never marks a
+message read, so the session's own `li team receive` still sees every one, and a message the
+session has already read is passed over without a wake.
+
+A pass that finds new unread messages hands the session one wake for all of them, on the stdin of
+the delivery command, which may name the session's `{session}`, `{tty}`, `{pid}` and
+`{provider_session_id}`; without a delivery command the wake is printed. The wake reaches the
+session as typed input, so it never carries a message's body. By default it gives the number of
+new messages and each one's id and sender, and `--template` may add the subject or the time and
+nothing else. Every field a message's author controls is cut to its first line, stripped of
+Unicode Cc, Cf, Zl and Zp characters and capped at 80 characters before it is typed.
+
+The read and delivery commands are split like a shell line and run without a shell, and each may
+run for `--timeout` seconds, 30 by default, before its pass fails. A pass whose read fails, or
+whose delivery exits nonzero, runs out of time or is not found, records why as the watch's last
+error and moves nothing; `--once` then exits 1, and a running watch reports it and tries again at
+its next pass.
+
+The watch's cursor moves only after a delivery exits 0. Before delivering, a pass records what it
+is about to deliver. When the next pass finds that record, because the delivery failed or the
+pass died before committing it, it delivers the same messages again, marked `(repeat)`, with any
+that arrived since. A message is never dropped and may be delivered twice: exactly-once delivery
+through an outside command is not claimed.
+
+Every pass, `--once` included, records a heartbeat: its time, its result (`delivered`, `idle`,
+`deferred`, `not_live` or `failed`) and how many messages it delivered. `li monitor` shows it
+beside the session, and its machine result carries it. `--min-interval` keeps wakes at least that
+many seconds apart, a failed delivery counted as a wake, so a broken delivery command is not
+retried at every pass; the last wake's time is stored, so the interval holds across `--once`
+runs, and a pass inside it is `deferred`. A pass on a session that is not live delivers nothing
+and records `not_live`; a running watch whose session has ended keeps polling and delivers
+nothing until a session of that name is live again.
+
+One process watches a session from one source at a time. The watch is held by the process's pid
+and start time; a second watcher is refused with the holder's pid, and a watch whose holder has
+gone is taken over. Without `--once` the watch passes every `--poll` seconds, 5 by default, and
+holds the watch until it stops; with `--once` it holds it for one pass, the form `li schedule`
+runs. A command source is stored under a digest of its argv, never the command's text. The
+watches live in the table `interactive_session_watches`, created as D1's table is, and a store
+without it has no watches.
+
+### D10: Loop note
+
+`li session note NAME` prints the newest version of a session's note, and `--set FILE`, or `-`
+for stdin, writes the next version; earlier versions are kept. With `--expected-version N` a
+write is refused unless the note is at version N, 0 before the first. Two writers that read the
+same version cannot both write the next one: the second is refused whether or not it named a
+version. The notes live in the table `interactive_session_notes`, created as D1's table is.
+
+Watches and notes are kept by the session's name, so they outlive the session, and a later
+session started under the same name takes them over.
 
 ## Consequences
 
@@ -133,6 +200,12 @@ run as they do in a session started by hand; lionagi gives them no path of its o
   finds it; nothing ends it sooner.
 - A Codex session whose rollout cannot be told apart from another one started at the same time
   in the same directory has no recorded conversation id, so it cannot be resumed by name.
+- A session can be woken when a message arrives for it instead of polling its inbox, and the
+  wake cannot carry a message's body or control characters into the session's input.
+- After a failed delivery or a crash between delivery and commit, a session may be woken twice
+  for the same messages; the second wake says so.
+- A watcher that dies holds nothing once its process is gone, and the next watcher takes over at
+  the cursor it left.
 
 ## Tests
 
@@ -149,8 +222,19 @@ run as they do in a session started by hand; lionagi gives them no path of its o
   answers `closed_unchecked`.
 - A Codex resume across homes refuses, and a conversation another session has claimed is not
   taken again.
-- The machine channel refuses start and resume as unavailable, and the MCP catalog lists them as
-  absent with the reason.
+- The machine channel refuses start, resume, watch and note as unavailable, and the MCP catalog
+  lists them as absent with the reason.
+- A wake carries ids and senders and never a body; a newline, an escape and a right-to-left
+  override in an author's field are removed, and accented and CJK text passes unchanged.
+- A failed or timed-out delivery leaves the cursor, records the error and exits 1 under `--once`,
+  and the next pass delivers the same messages marked as a repeat; a pass that dies after
+  delivering repeats its messages once.
+- `--min-interval` holds across `--once` runs and after a failed delivery: three failing passes
+  inside one interval run the delivery command once. A second watcher is refused naming the
+  holder, and a dead holder's watch is taken over.
+- A message the session has read is passed over without a wake, and none is marked read.
+- The store holds a digest of a read command and never its text.
+- Of two note writers that read one version, the second is refused.
 
 ## Alternatives considered
 

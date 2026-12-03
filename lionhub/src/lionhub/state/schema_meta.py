@@ -407,6 +407,40 @@ Index(
     interactive_sessions.c.started_at,
 )
 
+# interactive_session_watches: a watch that wakes a session when messages arrive (ADR-0143
+# D9), one row per session name and source: the watcher's claim, the cursor, a delivery in
+# flight and the last pass's heartbeat.
+
+interactive_session_watches = Table(
+    "interactive_session_watches",
+    metadata,
+    Column("session", Text, primary_key=True),
+    Column("source", Text, primary_key=True),
+    Column("holder_pid", Integer),
+    Column("holder_started", Float),
+    Column("last_id", Text),
+    Column("last_at", Text),
+    Column("last_ids", Text, nullable=False, server_default=text("'[]'")),
+    Column("intent", Text),
+    Column("last_wake_at", Float),
+    Column("heartbeat_at", Float),
+    Column("heartbeat_result", Text),
+    Column("heartbeat_delivered", Integer, nullable=False, server_default=text("0")),
+    Column("last_error", Text),
+    Column("updated_at", Float, nullable=False),
+)
+
+# interactive_session_notes: a session's loop note, one row per version (ADR-0143 D10).
+
+interactive_session_notes = Table(
+    "interactive_session_notes",
+    metadata,
+    Column("session", Text, primary_key=True),
+    Column("version", Integer, primary_key=True),
+    Column("text", Text, nullable=False),
+    Column("written_at", Float, nullable=False),
+)
+
 # branches
 
 branches = Table(

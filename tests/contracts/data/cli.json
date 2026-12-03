@@ -4651,9 +4651,11 @@
           "choices": [
             "end",
             "list",
+            "note",
             "resume",
             "show",
-            "start"
+            "start",
+            "watch"
           ],
           "help": null
         }
@@ -4793,6 +4795,148 @@
               "default": null,
               "choices": null,
               "help": "Session name."
+            }
+          ],
+          "subparsers": {}
+        },
+        "watch": {
+          "prog": "li session watch",
+          "actions": [
+            "@fixture/help-option",
+            {
+              "option_strings": [],
+              "dest": "name",
+              "required": true,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Session name."
+            },
+            {
+              "option_strings": [
+                "--source"
+              ],
+              "dest": "source",
+              "required": true,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Where its messages are: team:TEAM/MEMBER, or command (with --read)."
+            },
+            {
+              "option_strings": [
+                "--read"
+              ],
+              "dest": "read",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "With --source command: a command that prints one JSON message per line ({\"id\", \"at\", \"from\", \"subject\"}), oldest first; split like a shell line, run without a shell."
+            },
+            {
+              "option_strings": [
+                "--deliver"
+              ],
+              "dest": "deliver",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "The command that hands the wake to the session, on its stdin; split like a shell line and run without a shell. Placeholders: {session} {tty} {pid} {provider_session_id}. Without it the wake is printed."
+            },
+            {
+              "option_strings": [
+                "--template"
+              ],
+              "dest": "template",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "The wake text per message from {id} {from} {subject} {at} (default: {id} from {from})."
+            },
+            {
+              "option_strings": [
+                "--once"
+              ],
+              "dest": "once",
+              "required": false,
+              "nargs": 0,
+              "default": false,
+              "choices": null,
+              "help": "One pass, then exit (for a schedule)."
+            },
+            {
+              "option_strings": [
+                "--min-interval"
+              ],
+              "dest": "min_interval",
+              "required": false,
+              "nargs": null,
+              "default": 0.0,
+              "choices": null,
+              "help": "Seconds between wakes, kept across --once runs (default 0)."
+            },
+            {
+              "option_strings": [
+                "--poll"
+              ],
+              "dest": "poll",
+              "required": false,
+              "nargs": null,
+              "default": 5.0,
+              "choices": null,
+              "help": "Seconds between passes without --once (default 5)."
+            },
+            {
+              "option_strings": [
+                "--timeout"
+              ],
+              "dest": "timeout",
+              "required": false,
+              "nargs": null,
+              "default": 30.0,
+              "choices": null,
+              "help": "Seconds a read or delivery command may run before its pass fails (default 30)."
+            }
+          ],
+          "subparsers": {}
+        },
+        "note": {
+          "prog": "li session note",
+          "actions": [
+            "@fixture/help-option",
+            {
+              "option_strings": [],
+              "dest": "name",
+              "required": true,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Session name."
+            },
+            {
+              "option_strings": [
+                "--set"
+              ],
+              "dest": "set",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Replace the note with FILE's text, or stdin's with -."
+            },
+            {
+              "option_strings": [
+                "--expected-version"
+              ],
+              "dest": "expected_version",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "With --set: refuse unless the note is at this version (0 when it has none)."
             }
           ],
           "subparsers": {}
