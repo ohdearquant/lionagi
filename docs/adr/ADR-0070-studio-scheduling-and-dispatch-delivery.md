@@ -6,6 +6,58 @@
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0027, v0-0058
 
+## Amendment 1 (2026-12-03): per-head result files, result notices and missing-result alerts
+
+**Status**: Accepted 2026-12-03. `result_dir` is built with this amendment; `notify` and `result_within`
+are part of the same contract and are marked not yet built until their changes land.
+
+A github-triggered schedule with `once_per_head` runs once per (pull request, head). Three
+`github_filter` keys carry that run's outcome to a reader that does not parse logs. The names
+are generic, because the scheduler does not know what the action does.
+
+### `result_dir` (built)
+
+- `github_filter.result_dir` is an absolute path, refused unless `once_per_head` is true. No
+  check is made that it lies outside a checkout.
+- The scheduler writes the file after the run's terminal status. The action is not handed the
+  path, so the file has one writer. The path is `<result_dir>/<owner>/<repo>/pr-<N>/<head>.md`;
+  owner and repository are checked against the forge's name characters and the head against a
+  lowercase hex commit id before any path is built, and a name holding `..` or a separator is
+  refused.
+- The file opens with a header: `repo`, `pr`, `head`, `run_id`, `status`, `ended_at` and
+  `truncated`. A completed run adds the last 1 MiB of the action's standard output, and
+  `truncated` is true whenever the body is a tail and not the whole output. A run that started
+  and then failed, timed out or was cancelled writes the header alone. A run refused before its
+  process started writes nothing, the same line `once_per_head` draws: that head is offered
+  again. When another finalizer wrote the run's terminal status first, the fire writes no
+  file, and a chained follow-up writes none.
+- The file is replaced atomically: a temporary file in the same directory, flushed, then
+  renamed over the old one. A write killed between the two leaves the old file whole.
+- A failure to write the file is logged and never changes the run's outcome.
+
+### `notify` (not yet built)
+
+- `github_filter.notify` is a target handed to the existing delivery command, with a payload
+  carrying the repository, pull request, head, run id, status and the result file's path. It
+  requires `result_dir`.
+- When no delivery command is configured, or it exits non-zero, the run row records that the
+  notice was not delivered. The notice is never silent and never fails the run.
+
+### `result_within` (not yet built)
+
+- `github_filter.result_within` is a duration and requires `notify`.
+- One small table holds `first_seen_at` (when a poll first saw the head) and `alerted_at` per
+  schedule, pull request and head. The head's commit date is not used. The table is a schema
+  change: the schema version is bumped and the change announced per the repository's rule.
+  Rows go when the pull request is no longer open, or with run retention.
+- The alert fires when an open pull request's current head has no result file with status
+  `completed` once `result_within` has passed since that head was first seen. It goes through
+  `notify`, says which case it is (`none` for no file, `failed` for a file whose status is not
+  `completed`), and fires at most once per head; a new head starts its own clock.
+- Tested with a clock the test controls: before the duration no alert; after it exactly one
+  across repeated polls; a new head starts its own clock; a completed result inside the window
+  means no alert.
+
 ## Context
 
 Studio starts one in-process `SchedulerEngine` with the FastAPI lifespan. The engine owns trigger

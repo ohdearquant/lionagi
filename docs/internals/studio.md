@@ -505,6 +505,14 @@ commands run under the same home directory.
   count, a dispatched row that failed does) and advances the cursor past it. The
   match is bounded by schedule_runs retention (`LIONAGI_STUDIO_PRUNE_KEEP_DAYS`):
   a head whose rows were pruned can fire again. Refused with `event: pr_merged`.
+  `result_dir` (an absolute path, refused unless `once_per_head` is true) names where the
+  engine keeps each head's result file, `<result_dir>/<owner>/<repo>/pr-<N>/<head>.md`
+  (`scheduler/result_file.py`). `_fire_inner` captures the last `RESULT_CAP_BYTES` of the
+  action's standard output through `spawn_and_wait`'s `stdout_sink` and writes the file only
+  after its own guarded terminal write wins: header and body for `completed`, header alone
+  for a dispatched run that failed, timed out or was cancelled, nothing for a fire refused
+  before launch or a chained follow-up. Owner, repository, PR number and head are validated
+  before the path is built; the write is a temporary file plus `os.replace`.
 - **`_svc_validate_prompt`** — Rejects `action_prompt == '--'`: that literal
   end-of-options token is silently consumed by argparse and never reaches the
   runner as prompt text. All other content, including leading `-`, is safe

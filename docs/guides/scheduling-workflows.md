@@ -173,6 +173,24 @@ schedule's run history, which retention prunes: terminal runs older than
 whose runs were all pruned can fire again. The key is refused together with
 `"event": "pr_merged"`, which already fires once per merge.
 
+`"result_dir": "/absolute/path"` keeps each run's outcome as a file the next step can
+read without parsing logs. Once a run ends, the scheduler writes
+`<result_dir>/<owner>/<repo>/pr-<number>/<head_sha>.md`: a header between `---` lines
+naming `repo`, `pr`, `head`, `run_id`, `status`, `ended_at` and `truncated`, then, when the
+run completed, the action's standard output. The body keeps the last 1 MiB, and
+`truncated: true` says it is that tail and not the whole output. A run that started and then
+failed, timed out or was cancelled gets the header alone. A run refused before its process
+started writes nothing, the same line `once_per_head` draws, and its head is offered again.
+The action is never handed the path: the scheduler is the file's only writer, and when
+something else ended the run first (a cancel from the command line, for one) it writes no
+file. A chained follow-up writes none either. The file is replaced atomically, a temporary
+file in the same directory renamed over the old one, so a reader sees the previous file whole
+or the new one whole; a crash between the two can leave a `.<head_sha>.md.<random>.tmp` file
+beside it. The key requires `"once_per_head": true` and an absolute path, and the repository,
+pull request number and head are checked against GitHub's name characters and a lowercase
+hex commit id before any path is built. A file that cannot be written is logged and leaves
+the run's outcome as it was.
+
 Pinning the reviewed `head_sha` into the review output is what makes automated
 reviews trustworthy: a verdict is only meaningful for the exact commit it read,
 and the next push fires a fresh run with a fresh SHA.
