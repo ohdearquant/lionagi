@@ -7,12 +7,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
 from lionagi._errors import ConfigurationError
+from lionhub.orchestration import completion_marker as completion_marker_module
 from lionhub.orchestration.completion_marker import (
     CLEARED,
     MARKER_READ_BYTES,
@@ -137,6 +139,53 @@ def test_a_link_that_stays_inside_is_read_and_a_directory_or_loop_is_missing(tmp
     (tmp_path / "a.md").symlink_to(tmp_path / "b.md")
     (tmp_path / "b.md").symlink_to(tmp_path / "a.md")
     assert check_marker(_marker("a.md"), tmp_path) == MISSING
+    (tmp_path / "here.md").symlink_to(tmp_path, target_is_directory=True)
+    assert check_marker(_marker("here.md"), tmp_path) == MISSING
+
+
+def _a_cleared_marker_beside_a_present_one(tmp_path) -> tuple[Path, Path]:
+    work = tmp_path / "work"
+    (work / "sub").mkdir(parents=True)
+    (work / "sub" / "report.md").write_text("STATUS: DONE\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "report.md").write_text(f"{_MARK}\n")
+    return work, outside
+
+
+def _link_sub_to_outside_at_the_first_open(monkeypatch, work: Path, outside: Path) -> None:
+    """Put a link to *outside* in place of ``work/sub`` once the check has resolved the path
+    and compared it with the working directory, just before its first open."""
+    real_open = os.open
+    swapped: list[bool] = []
+
+    def open_after_the_swap(*args, **kwargs):
+        if not swapped:
+            swapped.append(True)
+            (work / "sub").rename(work / "sub-before")
+            (work / "sub").symlink_to(outside, target_is_directory=True)
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(os, "open", open_after_the_swap)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows cannot open relative to a directory descriptor"
+)
+def test_a_directory_replaced_by_a_link_after_the_comparison_is_missing(tmp_path, monkeypatch):
+    work, outside = _a_cleared_marker_beside_a_present_one(tmp_path)
+    assert check_marker(_marker("sub/report.md"), work) == CLEARED
+    _link_sub_to_outside_at_the_first_open(monkeypatch, work, outside)
+    assert check_marker(_marker("sub/report.md"), work) == MISSING
+
+
+def test_without_those_opens_the_check_reads_through_a_replaced_directory(tmp_path, monkeypatch):
+    # The bound ADR-0108 Amendment 3 states for a platform that cannot open relative to a
+    # directory descriptor: the file outside is read, and only decides whether the run continues.
+    work, outside = _a_cleared_marker_beside_a_present_one(tmp_path)
+    monkeypatch.setattr(completion_marker_module, "_OPENS_BY_COMPONENT", False)
+    _link_sub_to_outside_at_the_first_open(monkeypatch, work, outside)
+    assert check_marker(_marker("sub/report.md"), work) == PRESENT
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a named pipe")

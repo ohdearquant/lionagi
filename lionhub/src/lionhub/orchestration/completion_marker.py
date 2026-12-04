@@ -170,6 +170,41 @@ def resolve_completion_marker(
     return CompletionMarker(file=file, text=text, max_continuations=count)
 
 
+#: Whether this platform opens a file relative to a directory descriptor without following a
+#: link, so the check can walk the resolved path one component at a time.
+_OPENS_BY_COMPONENT = (
+    os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")
+)
+
+
+def _open_resolved(root: Path, target: Path) -> int:
+    """A descriptor of *target*, a resolved path under the resolved *root*, opened to read.
+
+    The file is opened without waiting and, where the platform has ``O_NOFOLLOW``, without
+    following a link at its last component.
+    Where :data:`_OPENS_BY_COMPONENT` holds, each directory after *root* is opened from the one
+    before it without following a link, so a link or a non-directory met on the way, which the
+    resolved path did not hold, raises ``OSError``. Elsewhere *target* is opened as one path.
+    Raises ``OSError`` when nothing opens.
+    """
+    file_flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    if not _OPENS_BY_COMPONENT:
+        return os.open(target, file_flags)
+    parts = target.relative_to(root).parts
+    if not parts:
+        # A link to the working directory itself: a directory, not a marker file.
+        raise IsADirectoryError(str(target))
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts[:-1]:
+            parent = fd
+            fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            os.close(parent)
+        return os.open(parts[-1], file_flags, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
 def check_marker(marker: CompletionMarker, cwd: str | Path) -> str:
     """Which of CLEARED, PRESENT, MISSING and OUTSIDE holds for *marker* under *cwd* now.
 
@@ -178,8 +213,10 @@ def check_marker(marker: CompletionMarker, cwd: str | Path) -> str:
     with errors replaced. A path that cannot be resolved or read, or that is not a regular
     file, counts as MISSING: no readable file was there to show the marker cleared. The file is
     opened without waiting, so a pipe or device at the path cannot hold the check, and the run's
-    deadline with it. A parent directory replaced between the resolve and the open is not
-    caught; the read then decides only whether the run continues (ADR-0108 Amendment 3, Check).
+    deadline with it. Where the platform allows, the open walks the resolved path from *cwd*
+    without following a link, so a link put in place of a directory after the resolve counts
+    as MISSING; elsewhere it is not caught, and the read then decides only whether the run
+    continues (ADR-0108 Amendment 3, Check).
     """
     root = Path(cwd).resolve()
     try:
@@ -189,9 +226,8 @@ def check_marker(marker: CompletionMarker, cwd: str | Path) -> str:
         return MISSING
     if not target.is_relative_to(root):
         return OUTSIDE
-    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        fd = os.open(target, flags)
+        fd = _open_resolved(root, target)
     except OSError:
         return MISSING
     try:
