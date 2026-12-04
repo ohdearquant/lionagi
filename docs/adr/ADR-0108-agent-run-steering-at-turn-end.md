@@ -34,6 +34,11 @@ continuation runs. The flow and fanout parsers do not take these settings, as th
 drained, the marker counts as present when the file is missing, when it resolves outside the
 run's working directory, or when its first 1 MiB, read as UTF-8 with errors replaced, contains
 `text`. Otherwise it counts as cleared. The record names which of these held (see Record).
+The path is resolved, symbolic links included, and compared with the working directory before
+the file is opened, and the open does not follow a link at the last component. A parent
+directory replaced between that comparison and the open is not caught, so a process that can
+write under the working directory can make the check read a file outside it. That read decides
+only whether the run continues: no byte of the file reaches the model, the record or the notice.
 
 **Continuation.** While the marker is present, continuations remain and the run's deadline has
 time left, the run takes one more turn: `branch.operate()` on the same branch with the same
@@ -64,9 +69,10 @@ a caller can tell this end from `run.completed_empty.no_evidence` without openin
 **Record.** run.json gains
 `completion_marker: {file, text, max_continuations, continuations: [{n, started_at, ended_at, state_before}], final_state}`.
 `final_state` takes one of four values: `cleared`; `present`, the file holds `text`; `missing`,
-the file does not exist; `outside`, the path resolves outside the run's working directory, so the
-file is not read. `missing` and `outside` count as present. Each `state_before` is one of the
-last three, since a cleared marker starts no continuation.
+no readable regular file is at the path; `outside`, the path resolves outside the run's working
+directory, so the file is not read. It is null when the run ends before a check decides it, by a
+timeout, a failure or a cancel. `missing` and `outside` count as present. Each `state_before` is
+one of the last three, since a cleared marker starts no continuation.
 
 **Tests.** A stand-in provider records its command line on each invocation. The test projects
 each command line onto its containment flags and asserts that the projection is the same for the
