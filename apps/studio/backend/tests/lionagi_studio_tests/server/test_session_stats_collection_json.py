@@ -480,6 +480,196 @@ async def test_exact_action_counts_outlive_samples_and_require_same_branch_respo
     assert exact["branches"]["branch-1"]["error_count"] == 0
 
 
+_REQUEST = "lionagi.protocols.messages.action_request.ActionRequest"
+_RESPONSE = "lionagi.protocols.messages.action_response.ActionResponse"
+_FAILED = '{"output": "process exited with code 1."}'
+
+
+def _request(response_id, path):
+    return json.dumps(
+        {"function": "Write", "action_response_id": response_id, "arguments": {"path": path}}
+    )
+
+
+# Stored texts SQLite and json.loads could read differently. Request i links to response s<i>.
+_STORED_ACTIONS = [
+    (_request("s0", "/plain"), _FAILED),
+    ('{"function": "Write", "action_response_id": "s1", "arguments": {"path": "/nan"}, "n": NaN}', _FAILED),
+    ('{"function": "Write", "action_response_id": "s2", "arguments": {"path": "/raw\ttab"}}', _FAILED),
+    (r'{"function": "Write", "action_response_id": "s3", "arguments": {"path": "/s"}, "n": "\ud800"}', _FAILED),
+    ('{"function": "Write", "action_response_id": "s4", "arguments": {"path": "/nul"}}\x00{}', _FAILED),
+    (
+        r'{"function": "Write", "action_response_id": "s5", "arguments": {"path": "/a\u0000b"}}',
+        r'{"output": "tail\u0000\nprocess exited with code 2."}',
+    ),
+    ('["Write"]', None),
+    ('{"function": 5, "action_response_id": "s7", "arguments": {"path": "/number"}}', _FAILED),
+    ('{"function": "Write", "action_response_id": "s8", "arguments": {"file_path": 0, "path": "/zero"}}', _FAILED),
+    ('{"function": "Write", "action_response_id": "s9", "arguments": ["/list"]}', _FAILED),
+    ('{"function": "Write",', None),
+    ('{"function": null, "action_response_id": "s11", "arguments": {"path": "/null"}}', '{"output": null}'),
+    (
+        r'{"function": "Wr\u0069te", "action_response_id": "s12", "arguments": {"path": "/caf\u00e9\/x"}}',
+        r'{"output": "process exited with code \u0033."}',
+    ),
+    (_request("s13", "/r-missing"), '{"other": 1}'),
+    (_request("s14", "/r-number"), '{"output": 1}'),
+    (_request("s15", "/r-object"), '{"output": {"exit": 1}}'),
+    (_request("s16", "/r-nan"), '{"output": "process exited with code 1.", "n": NaN}'),
+    (_request("s17", "/r-tab"), '{"output": "process exited\twith code 1."}'),
+    (_request("s18", "/r-nul"), '{"output": "ok"}\x00' + _FAILED),
+    (_request("s19", "/r-string"), '"process exited with code 1."'),
+    (_request("s20", "/r-invalid"), '{"output":'),
+    (_request("s21", "/r-surrogate"), r'{"output": "process exited with code 1.", "n": "\udc00"}'),
+]  # fmt: skip
+
+
+async def _seed_stored_actions(path, actions):
+    """One branch holding each request and its response, with the stored text written as given."""
+    members, messages, stored = [], [], []
+    for index, (request, response) in enumerate(actions):
+        pairs = [(f"q{index}", _REQUEST, request)]
+        if response is not None:
+            pairs.append((f"s{index}", _RESPONSE, response))
+        for mid, lion_class, text in pairs:
+            members.append(mid)
+            stored.append((text, mid))
+            messages.append(
+                {
+                    "id": mid,
+                    "created_at": float(len(messages) + 1),
+                    "role": "action",
+                    "sender": "worker",
+                    "content": {"text": "placeholder"},
+                    "node_metadata": {"lion_class": lion_class},
+                }
+            )
+    await _seed(path, [members], rows=[])
+    async with StateDB(path) as db:
+        await db.insert_messages(messages)
+    async with aiosqlite.connect(str(path)) as writer:
+        await writer.executemany("UPDATE messages SET content = ? WHERE id = ?", stored)
+        await writer.commit()
+
+
+async def _decoded_in_python(path):
+    """What each request reads as when its stored text and its response's are decoded by json.loads."""
+    async with aiosqlite.connect(str(path)) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            """WITH members AS MATERIALIZED (
+                   SELECT j.key AS position, j.value AS member
+                   FROM progressions p, json_each(p.collection) j WHERE p.id = 'branch-0-pool'
+               )
+               SELECT q.content, q.sender, q.created_at, r.content AS response
+               FROM members i JOIN messages q ON q.id = i.member
+               JOIN message_types qt ON qt.type_id = q.lion_class AND qt.lion_class = ?
+               LEFT JOIN messages r ON r.id = CASE WHEN json_valid(q.content)
+                   THEN json_extract(q.content, '$.action_response_id') END
+               ORDER BY i.position""",
+            (_REQUEST,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [
+        svc._action_details(
+            svc._parse_json_col(row["content"]),
+            svc._parse_json_col(row["response"]),
+            sender=row["sender"],
+            timestamp=row["created_at"],
+        )
+        for row in rows
+    ]
+
+
+async def test_projected_action_fields_match_a_full_python_decode(store):
+    await _seed_stored_actions(store, _STORED_ACTIONS)
+    decoded = await _decoded_in_python(store)
+    errors = [error for _, error in decoded if error is not None]
+    files = sorted({path for path, _ in decoded if path})
+    assert len(decoded) == len(_STORED_ACTIONS)
+    assert len(errors) >= 5 and len(files) >= 5
+    async with aiosqlite.connect(str(store)) as db:
+        async with db.execute(
+            svc._ACTION_SCAN_SQL,
+            {
+                "progression": "branch-0-pool",
+                "request_class": _REQUEST,
+                "request_short": "ActionRequest",
+                "response_class": _RESPONSE,
+                "response_short": "ActionResponse",
+                "unescaped_control": svc._UNESCAPED_CONTROL_GLOB,
+            },
+        ) as cursor:
+            shapes = {shape for row in await cursor.fetchall() for shape in row[4:6]}
+    # Both paths are exercised: fields selected by SQL and whole texts decoded in Python.
+    assert {"projected", "raw", "empty"} <= shapes
+
+    stats = await svc.get_session_stats("session")
+
+    assert stats["tool_call_count"] == len(decoded)
+    assert stats["error_count"] == len(errors)
+    assert stats["errors"] == errors
+    assert stats["files"] == files
+
+
+async def test_bounded_error_samples_follow_progression_order(store, monkeypatch):
+    await _seed_stored_actions(
+        store,
+        [
+            (_request(f"s{index}", f"/order/{index}"), f'{{"output": "process exited with code {index + 1}."}}')
+            for index in range(4)
+        ],
+    )  # fmt: skip
+    open_db = svc._open_db
+
+    @asynccontextmanager
+    async def reversed_scans(path):
+        async with open_db(path) as db:
+            # SQLite then reads any scan without an ORDER BY in the opposite order.
+            await db.execute("PRAGMA reverse_unordered_selects = ON")
+            yield db
+
+    monkeypatch.setattr(svc, "_open_db", reversed_scans)
+    monkeypatch.setattr(svc, "MAX_HYDRATED_ACTION_MESSAGES", 2)
+
+    stats = await svc.get_session_stats("session")
+
+    assert stats["error_count"] == 4 and stats["bounded"]
+    assert [error["output"] for error in stats["errors"]] == [
+        "process exited with code 1.",
+        "process exited with code 2.",
+    ]
+
+
+async def test_only_a_malformed_collection_reads_as_empty(store, monkeypatch):
+    await _seed(store, [["a"]], raw_by_branch=["{broken"])
+
+    page = await svc.get_session("session", stats="deferred", message_limit=5)
+    stats = await svc.get_session_stats("session")
+
+    branch = page["branches"][0]
+    assert branch["frontier"] == {"progression_id": "branch-0-pool", "length": 0, "anchor": None}
+    assert branch["messages"] == []
+    assert (stats["message_total"], stats["tool_call_count"]) == (0, 0)
+
+    async with aiosqlite.connect(str(store)) as writer:
+        await writer.execute(
+            "UPDATE progressions SET collection = ? WHERE id = 'branch-0-pool'", ('["a"]',)
+        )
+        await writer.commit()
+    execute = aiosqlite.Connection.execute
+
+    def failing(db, sql, *args, **kwargs):
+        # A storage error whose text mentions malformed data, on a collection that is valid.
+        if "json_array_length(collection)" in sql:
+            raise sqlite3.OperationalError("database disk image is malformed")
+        return execute(db, sql, *args, **kwargs)
+
+    monkeypatch.setattr(aiosqlite.Connection, "execute", failing)
+    with pytest.raises(sqlite3.OperationalError, match="disk image is malformed"):
+        await svc.get_session("session", stats="deferred")
+
+
 async def test_deferred_window_keeps_the_snapshot_open_through_hydration(store, monkeypatch):
     await _seed(store, [["a", "b", "c"]])
     fetch = svc._fetch_messages_by_ids
