@@ -1,6 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getSessionStatistics } from "./api";
 import type { SessionDetail, SessionFrontier, SessionStatistics } from "./api";
+
+// A live session moves its page frontier on every append. Statistics for an open session are
+// requested again at most once per interval; opening a session and a retry ask at once.
+export const STATS_REFETCH_INTERVAL_MS = 1000;
 
 function snapshotKey(rows: Array<[string, SessionFrontier | undefined]>) {
   return JSON.stringify(
@@ -14,36 +18,84 @@ export function useSessionStatistics(session: SessionDetail | null) {
   const id = session?.stats?.state === "deferred" ? session.id : null;
   const pageKey =
     id && session ? snapshotKey(session.branches.map((b) => [b.id, b.frontier])) : null;
+  // One object per stretch a session stays open, so a reopened session asks again at once.
+  const opened = useMemo(() => ({ id }), [id]);
   const [attempt, setAttempt] = useState(0);
-  const request = useMemo(() => ({ id, pageKey, attempt }), [id, pageKey, attempt]);
+  const request = useMemo(() => ({ opened, pageKey, attempt }), [opened, pageKey, attempt]);
   const [result, setResult] = useState<{
     request: typeof request;
     stats: SessionStatistics | null;
-    changed: boolean;
+    snapshot: string | null;
   }>();
+  const sent = useRef<{ request: typeof request; at: number } | null>(null);
+  const inFlight = useRef<{ request: typeof request; controller: AbortController } | null>(null);
   useEffect(() => {
-    const { id, pageKey } = request;
+    const flying = inFlight.current;
+    if (
+      flying &&
+      (flying.request.opened !== request.opened || flying.request.attempt !== request.attempt)
+    ) {
+      // A switch, a close or a retry: the reply still out answers nothing that is shown.
+      flying.controller.abort();
+      inFlight.current = null;
+    }
+    const {
+      opened: { id },
+      pageKey,
+    } = request;
     if (!id || pageKey == null) return;
-    const controller = new AbortController();
-    getSessionStatistics(id, controller.signal)
-      .then((stats) => {
-        if (!controller.signal.aborted) {
-          const returned = snapshotKey(
-            Object.entries(stats.branches).map(([branch, info]) => [branch, info.frontier]),
-          );
-          setResult({ request, stats, changed: pageKey !== returned });
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setResult({ request, stats: null, changed: false });
-      });
-    return () => controller.abort();
-  }, [request]);
-  const current = result?.request === request ? result : undefined;
+    // A page move keeps the reply still out for this open session, so a reply slower than
+    // the appends still lands. This effect runs again when it does, and asks for the rest.
+    if (inFlight.current || result?.request === request) return;
+    const send = () => {
+      const controller = new AbortController();
+      inFlight.current = { request, controller };
+      sent.current = { request, at: Date.now() };
+      const settle = (stats: SessionStatistics | null) => {
+        if (controller.signal.aborted) return;
+        inFlight.current = null;
+        const snapshot = stats
+          ? snapshotKey(
+              Object.entries(stats.branches).map(([branch, info]) => [branch, info.frontier]),
+            )
+          : null;
+        setResult({ request, stats, snapshot });
+      };
+      getSessionStatistics(id, controller.signal).then(settle, () => settle(null));
+    };
+    // Only a moved page waits; the same request run again (StrictMode) asks at once.
+    const last = sent.current;
+    const wait =
+      last &&
+      last.request !== request &&
+      last.request.opened === request.opened &&
+      last.request.attempt === request.attempt
+        ? last.at + STATS_REFETCH_INTERVAL_MS - Date.now()
+        : 0;
+    if (wait <= 0) {
+      send();
+      return;
+    }
+    const timer = setTimeout(send, wait);
+    return () => clearTimeout(timer);
+  }, [request, result]);
+  useEffect(() => {
+    const flights = inFlight;
+    return () => {
+      flights.current?.controller.abort();
+      flights.current = null;
+    };
+  }, []);
+  // Until the next reply, the statistics already read for this open session stay shown,
+  // marked changed when the page has moved past their snapshot.
+  const current =
+    result?.request === request || (result?.request.opened === opened && result.stats)
+      ? result
+      : undefined;
   return {
     deferred: id !== null,
     stats: current?.stats,
-    changed: current?.changed,
+    changed: current ? current.stats !== null && pageKey !== current.snapshot : undefined,
     retry: () => setAttempt((n) => n + 1),
   };
 }
