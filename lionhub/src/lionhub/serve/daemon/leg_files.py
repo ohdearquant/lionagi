@@ -371,6 +371,9 @@ def sweep_blobs(*, now: float | None = None) -> list[str]:
     """
     root = _blobs_root()
     if not root.is_dir():
+        # A store removed whole holds nothing: the next room check counts it afresh.
+        with _store_lock:
+            _kept.pop(root, None)
         return []
     now = time.time() if now is None else now
     removed = []

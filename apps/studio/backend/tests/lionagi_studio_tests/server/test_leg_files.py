@@ -516,6 +516,20 @@ def test_a_sweep_counts_what_another_process_changed_in_the_store(store: Path) -
     assert _usage(store) == _on_disk(store) == len(b"left by a crash")
 
 
+def test_a_store_removed_whole_is_counted_afresh(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _store(b"kept")
+    for entry in store.iterdir():
+        entry.unlink()
+    store.rmdir()
+    assert leg_files.sweep_blobs() == []
+
+    monkeypatch.setenv(STORE_CAP_ENV, "5")
+    assert _store(b"fresh") is True
+    assert _usage(store) == _on_disk(store) == 5
+
+
 def test_the_sweep_leaves_an_upload_that_is_still_arriving(store: Path) -> None:
     """However old its temporary file looks, a write this process is filling is not removed."""
     data = b"slow body"
