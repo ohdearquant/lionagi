@@ -51,10 +51,13 @@ The deferred response carries no `message_stats`, `first_message_at`, `last_mess
 
 SQLite's JSON functions still parse the collection text, and a filtered `json_each` still visits
 every entry before the filter drops it. Measured on SQLite 3.53.1, taking the last 200 ids of 1k,
-10k and 100k collections, executed 3,819, 30,818 and 300,818 VM instructions; this
-record does not repeat it. D1 therefore bounds the table rows read and the Python objects held; it
-does not bound the JSON entries visited or the bytes parsed, which stay proportional to the
-progression. D5 measures both, and D4 is the step that removes them.
+10k and 100k collections executed 3,819, 30,818 and 300,818 VM instructions. The query shape is
+`SELECT value FROM json_each(<collection>) WHERE key >= <length> - 200`: that statement alone, over
+an in-memory collection of UUID strings on SQLite 3.54.0, takes 3,421, 30,421 and 300,421 virtual
+machine steps (`.stats stmt` in the sqlite3 shell), three per entry plus a constant. D1 therefore
+bounds the table rows read and the Python objects held; it does not bound the JSON entries visited
+or the bytes parsed, which stay proportional to the progression. D5 measures both, and D4 is the
+step that removes them.
 
 ### D2 — Exact statistics come from their own endpoint
 
@@ -63,7 +66,8 @@ response carries in `message_stats` and beside it today: `message_count` (the ro
 `roles`, `message_total`, `first_message_at`, `last_message_at`, `tool_call_count`,
 `error_count`, `errors` and `files`, from one read transaction, with its cost stated as
 proportional to history. Studio requests it after the detail and shows those numbers as loading
-until it answers. It never shows a page count in their place (ADR-0081).
+until it answers. It never shows a page count in their place (ADR-0081). `/stats` is authorized
+exactly as the detail route is for the same session.
 
 The detail and the statistics are two read transactions, so the statistics can describe a later
 state than the page. The statistics response carries, per branch, the progression id, the
@@ -89,9 +93,12 @@ added later; it changes no field's exactness.
 ### D3 — Compatibility
 
 `stats` takes `inline` or `deferred`. For one minor release the default is `inline`, and the
-response is exactly today's, including its lower-bound counts when `bounded` is true. Studio sends `deferred` from the release that ships D1 and D2. The
-next minor release makes `deferred` the default, with a changelog entry naming the change. `inline`
-stays accepted after that, at today's cost. No field silently becomes approximate in either mode.
+response is exactly today's, including its lower-bound counts when `bounded` is true. An inline
+response sets `bounded` whenever the action cap dropped older action rows, the hydration budget
+stopped short or a payload was withheld (`_fetch_action_messages`). Studio sends `deferred` from
+the release that ships D1 and D2. The next minor release makes `deferred` the default, with a
+changelog entry naming the change. `inline` stays accepted after that, at today's cost. No field
+silently becomes approximate in either mode.
 
 ### D4 — The storage step is ADR-0117
 
@@ -117,6 +124,11 @@ collection bytes parsed, statement count, elapsed time and peak RSS. It accepts 
   bytes parsed are reported beside them, and they grow until ADR-0117 is the reader authority;
 - at 100k, warm p95 is under 250 ms and the request's RSS delta under 50 MB on the benchmark host;
 - a tenfold increase in history at most doubles p95.
+
+If a target fails on the JSON collection, D1 and D2 still ship: the measurement is recorded beside
+ADR-0117's population figures, and the target is met when ADR-0117's membership is the reader
+authority. No target is relaxed to pass. D3's default switch needs only that a deferred request is
+not slower than an inline one at each fixture size.
 
 Beside it:
 
