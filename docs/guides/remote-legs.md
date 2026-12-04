@@ -175,8 +175,9 @@ read and cancel, nothing more. A caller without it gets 401 from every route exc
   `Content-Length` and `Content-Type: application/octet-stream`; it is refused with 411 without
   the length, with 415 without that type, and with 422 when the body is not exactly that long or does not hash to the digest
   it is sent to. The size limits hold on the bytes as they arrive, and an upload is renamed to its
-  digest only once it checks out. Before each upload and each launch the host removes blobs that
-  no upload, presence check or launch has used for 7 days, and uploads left unfinished for a day.
+  digest only once it checks out. Before an upload or a launch, at most once a minute, the host
+  removes blobs that no upload, presence check or launch has used for 7 days, and uploads left
+  unfinished for a day.
   It never removes a blob that a launch being set up or a running leg names.
 - **An environment built from an allow-list**: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`,
   `LC_ALL`, `LC_CTYPE`, `TERM`, `TMPDIR`, `CLAUDE_CODE_OAUTH_TOKEN` when the daemon has it, and

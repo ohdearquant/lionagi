@@ -53,16 +53,37 @@ def _store(data: bytes, *, length: int | None = None, digest: str | None = None)
 
 @pytest.fixture
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """An empty blob store under a fresh home, with the default caps and no pins."""
+    """An empty blob store under a fresh home, with the default caps, no pins and no sweep yet."""
     home = tmp_path / "home"
     # The same home the leg-host fixture makes, when a test takes both.
     home.mkdir(exist_ok=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv(BLOB_CAP_ENV, raising=False)
     monkeypatch.delenv(STORE_CAP_ENV, raising=False)
+    _fresh_store_state(monkeypatch)
+    return home / ".lionagi" / "leg_blobs"
+
+
+def _fresh_store_state(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(leg_files, "_pinned", Counter())
     monkeypatch.setattr(leg_files, "_in_flight", {})
-    return home / ".lionagi" / "leg_blobs"
+    monkeypatch.setattr(leg_files, "_kept", {})
+    monkeypatch.setattr(leg_files, "_last_sweep", None)
+
+
+def _on_disk(store: Path) -> int:
+    """Bytes of the blobs and temporary files in *store*, counted from a listing."""
+    return sum(
+        entry.lstat().st_size
+        for entry in store.iterdir()
+        if leg_files._DIGEST.fullmatch(entry.name) or leg_files._PART.fullmatch(entry.name)
+    )
+
+
+def _usage(store: Path) -> int:
+    """The bytes a room check of *store* counts as held or promised."""
+    with leg_files._store_lock:
+        return leg_files._store_usage(store)
 
 
 def _parsed(files: dict[str, bytes]) -> tuple[leg_files.LegInput, ...]:
@@ -398,6 +419,8 @@ def test_an_upload_whose_digest_is_stored_meanwhile_keeps_the_stored_blob(store:
     assert leg_files._in_flight == {}
     assert sorted(p.name for p in store.iterdir()) == [digest]
     assert (store / digest).read_bytes() == data
+    # Kept once, so counted once.
+    assert _usage(store) == _on_disk(store) == len(data)
 
 
 def test_a_kept_file_is_closed_before_it_takes_its_digest_name(
@@ -428,6 +451,98 @@ def test_a_kept_file_is_closed_before_it_takes_its_digest_name(
 
     assert kept == [{"path": "out.md", "sha256": _digest(b"an output"), "size": 9}]
     assert open_at_rename == [False, False]
+
+
+def test_the_room_check_lists_the_store_only_the_first_time(
+    store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Uploads and kept outputs check for room against a running total, not a listing."""
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "out.md").write_bytes(b"an output")
+    listed: list[Path] = []
+    iterdir = Path.iterdir
+
+    def _iterdir(self: Path):
+        if self == store:
+            listed.append(self)
+        return iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", _iterdir)
+    for data in (b"one", b"two", b"three"):
+        assert _store(data) is True
+    kept = leg_files.collect_outputs(tree, ["out.md"], group_gone=True)
+
+    assert kept == [{"path": "out.md", "sha256": _digest(b"an output"), "size": 9}]
+    assert len(listed) == 1
+    assert _usage(store) == _on_disk(store) == 3 + 3 + 5 + 9
+
+
+def test_the_running_total_follows_each_write_and_sweep(store: Path, tmp_path: Path) -> None:
+    """After a new blob, the same blob again, a refused upload, kept outputs and a sweep, the
+    total a room check reads is what the store holds."""
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    _store(b"first")
+    assert _usage(store) == _on_disk(store) == 5
+
+    assert _store(b"first") is False
+    with pytest.raises(ValueError, match="hashes to"):
+        _store(b"refused", digest=_digest(b"other"))
+    assert _usage(store) == _on_disk(store) == 5
+
+    (tree / "same.md").write_bytes(b"first")
+    (tree / "new.md").write_bytes(b"an output")
+    kept = leg_files.collect_outputs(tree, ["same.md", "new.md"], group_gone=True)
+    assert [entry["size"] for entry in kept] == [5, 9]
+    assert _usage(store) == _on_disk(store) == 14
+
+    stale = time.time() - leg_files.BLOB_RETENTION_SECONDS - 60
+    os.utime(store / _digest(b"first"), (stale, stale))
+    assert leg_files.sweep_blobs() == [_digest(b"first")]
+    assert _usage(store) == _on_disk(store) == 9
+
+
+def test_a_sweep_counts_what_another_process_changed_in_the_store(store: Path) -> None:
+    """Between sweeps the total moves only with this process's own writes; a sweep counts the
+    store again, so files added or removed by anything else count from then on."""
+    _store(b"kept")
+    left = store / f".{'a' * 64}.{'b' * 16}.part"
+    left.write_bytes(b"left by a crash")
+    (store / _digest(b"kept")).unlink()
+    assert _usage(store) == 4
+
+    assert leg_files.sweep_blobs() == []
+    assert _usage(store) == _on_disk(store) == len(b"left by a crash")
+
+
+def test_the_sweep_leaves_an_upload_that_is_still_arriving(store: Path) -> None:
+    """However old its temporary file looks, a write this process is filling is not removed."""
+    data = b"slow body"
+
+    async def _go() -> bool:
+        gate = asyncio.Event()
+
+        async def _slow():
+            yield data[:1]
+            await gate.wait()
+            yield data[1:]
+
+        upload = asyncio.create_task(leg_files.store_blob(_digest(data), _slow(), length=len(data)))
+        for _ in range(100):
+            if leg_files._in_flight:
+                break
+            await asyncio.sleep(0.01)
+        (part,) = [entry for entry in store.iterdir() if entry.name in leg_files._in_flight]
+        stale = time.time() - 2 * 24 * 3600
+        os.utime(part, (stale, stale))
+        assert leg_files.sweep_blobs() == []
+        assert part.exists()
+        gate.set()
+        return await upload
+
+    assert asyncio.run(_go()) is True
+    assert _usage(store) == _on_disk(store) == len(data)
 
 
 # ── Placement in a worktree ─────────────────────────────────────────────────
@@ -505,7 +620,7 @@ def leg_client(host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", TOKEN)
     monkeypatch.delenv(BLOB_CAP_ENV, raising=False)
     monkeypatch.delenv(STORE_CAP_ENV, raising=False)
-    monkeypatch.setattr(leg_files, "_pinned", Counter())
+    _fresh_store_state(monkeypatch)
     client = _client(monkeypatch, tmp_path)
     try:
         yield client
@@ -639,6 +754,65 @@ def test_a_launch_names_its_inputs_and_echoes_them(
     assert [(i.path, i.sha256) for i in recorded["leg"].inputs] == [("inputs/spec.md", digest)]
     # Held from the sweep while the launch is set up.
     assert recorded["pinned"] == {digest: 1}
+
+
+def _counted_sweeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record each sweep of the blob store, which lists the whole store."""
+    sweeps: list[float] = []
+    sweep = leg_files.sweep_blobs
+
+    def _sweep(**kwargs) -> list[str]:
+        sweeps.append(time.monotonic())
+        return sweep(**kwargs)
+
+    monkeypatch.setattr(leg_files, "sweep_blobs", _sweep)
+    return sweeps
+
+
+def _interval_passes() -> None:
+    """Move the last sweep back one interval, as if that much time had passed since."""
+    assert leg_files._last_sweep is not None
+    leg_files._last_sweep -= leg_files.SWEEP_INTERVAL_SECONDS
+
+
+def _upload(leg_client, data: bytes) -> None:
+    resp = leg_client.put(f"/api/leg-blobs/{_digest(data)}", content=data, headers=BLOB)
+    assert resp.status_code == 200, resp.text
+
+
+def test_uploads_sweep_the_store_at_most_once_an_interval(
+    leg_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sweeps = _counted_sweeps(monkeypatch)
+    _upload(leg_client, b"one")
+    _upload(leg_client, b"two")
+    assert len(sweeps) == 1
+
+    _interval_passes()
+    _upload(leg_client, b"three")
+    assert len(sweeps) == 2
+
+
+def test_a_launch_and_an_upload_share_one_sweep_interval(
+    leg_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _recording_launch(monkeypatch)
+    sweeps = _counted_sweeps(monkeypatch)
+    digest = _digest(b"spec")
+    refs = [{"path": "inputs/spec.md", "sha256": digest}]
+
+    def _launch() -> None:
+        resp = leg_client.post("/api/launches/", json=_request(action_inputs=refs), headers=AUTH)
+        assert resp.status_code == 202, resp.text
+
+    _upload(leg_client, b"spec")
+    _launch()
+    assert len(sweeps) == 1
+
+    _interval_passes()
+    _launch()
+    _upload(leg_client, b"more")
+    assert len(sweeps) == 2
 
 
 def test_a_launch_failing_after_its_task_holds_the_pins_releases_them_once(

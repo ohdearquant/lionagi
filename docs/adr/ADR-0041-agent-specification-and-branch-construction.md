@@ -53,7 +53,8 @@ Decision:
     do not parse as positive integers does not start.
   - A blob the store already holds is kept as it is, and the body sent for it is not read.
   - Retention goes by last use. An upload or a stat that finds the blob, and a launch that names it,
-    mark it used. Before each upload and each launch the host removes blobs unused for 7 days and
+    mark it used. Before an upload or a launch, at most once a minute, the host removes blobs
+    unused for 7 days and
     temporary files older than a day. It never removes a digest that a launch being set up or a leg
     still running names: a launch pins its digests before it first yields and releases them when
     the leg's task ends, however it ends, or when the launch fails before its task starts. The

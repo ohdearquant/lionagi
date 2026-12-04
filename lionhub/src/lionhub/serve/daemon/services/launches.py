@@ -226,7 +226,7 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
             argv[separator:separator] = flags
             # A worktree a crash or restart left behind goes before another is made.
             await leg_host.sweep_worktrees(leg.repo, live=_live_invocation_ids())
-            leg_files.sweep_blobs()
+            leg_files.sweep_blobs_if_due()
         inv_id = await launch_detached_argv(
             argv,
             skill=f"launch:{data['action_kind']}",
@@ -666,7 +666,7 @@ async def put_leg_blob(digest: str, request: Request) -> dict[str, Any]:
             status_code=411, detail="A leg input upload must declare its Content-Length"
         )
     try:
-        leg_files.sweep_blobs()
+        leg_files.sweep_blobs_if_due()
         stored = await leg_files.store_blob(digest, request.stream(), length=int(raw_length))
     except leg_files.BlobTooLargeError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc

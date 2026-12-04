@@ -33,6 +33,7 @@ __all__ = (
     "MAX_OUTPUTS",
     "MAX_TOTAL_INPUT_BYTES",
     "MAX_TOTAL_OUTPUT_BYTES",
+    "SWEEP_INTERVAL_SECONDS",
     "BlobPins",
     "BlobTooLargeError",
     "LegFileError",
@@ -51,6 +52,7 @@ __all__ = (
     "refresh_blob",
     "store_blob",
     "sweep_blobs",
+    "sweep_blobs_if_due",
     "validate_leg_path",
 )
 
@@ -70,6 +72,9 @@ MAX_TOTAL_OUTPUT_BYTES = 256 * 1024 * 1024
 BLOB_RETENTION_SECONDS = 7 * 24 * 3600
 #: An upload's temporary file older than this belongs to an upload that did not finish.
 _PART_RETENTION_SECONDS = 24 * 3600
+#: Uploads and launches sweep the store at most once in this many seconds; see
+#: :func:`sweep_blobs_if_due`.
+SWEEP_INTERVAL_SECONDS = 60
 _CHUNK = 1024 * 1024
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -90,9 +95,16 @@ _pinned: Counter[str] = Counter()
 #: store total counts each at that size, so writes running at once cannot each pass the check
 #: and together take the store past it.
 _in_flight: dict[str, int] = {}
-#: Held while the store total is checked and a write entered in ``_in_flight``: uploads run on
-#: the event loop and output collection in a worker thread.
+#: Bytes of the files in each store that no write of this process is filling: kept blobs, and
+#: temporary files that an upload or an output copy left unfinished. Counted from a listing of
+#: the store the first time its room is checked, and again by each sweep; in between, each blob
+#: kept adds its size, so a room check reads this total and does not list the store.
+_kept: dict[Path, int] = {}
+#: Held while the store total is read or moved, and while a write is entered in ``_in_flight``:
+#: uploads and the sweep run on the event loop, output collection in a worker thread.
 _store_lock = threading.Lock()
+#: When this process last swept the store, on the monotonic clock; None before its first sweep.
+_last_sweep: float | None = None
 
 
 class BlobTooLargeError(ValueError):
@@ -236,13 +248,12 @@ def pin_blobs(digests: Iterable[str]) -> BlobPins:
     return BlobPins(digests)
 
 
-def _store_usage(root: Path) -> int:
-    """Bytes the store holds or has promised; call with ``_store_lock`` held.
+def _count_store(root: Path) -> int:
+    """Bytes of the blobs and temporary files in *root* that no write of this process is filling.
 
-    Each blob, and each temporary file no write is filling, counts at its size; each write in
-    progress counts at the most it may reach, however little of it has arrived.
+    Lists the whole store; call with ``_store_lock`` held.
     """
-    total = sum(_in_flight.values())
+    total = 0
     for entry in root.iterdir():
         name = entry.name
         if name in _in_flight:
@@ -251,6 +262,19 @@ def _store_usage(root: Path) -> int:
             with contextlib.suppress(FileNotFoundError):
                 total += entry.lstat().st_size
     return total
+
+
+def _store_usage(root: Path) -> int:
+    """Bytes the store holds or has promised; call with ``_store_lock`` held.
+
+    Each blob, and each temporary file no write is filling, counts at its size; each write in
+    progress counts at the most it may reach, however little of it has arrived. The store is
+    listed only when this process has no total for it yet; after that the total is read.
+    """
+    kept = _kept.get(root)
+    if kept is None:
+        kept = _kept[root] = _count_store(root)
+    return kept + sum(_in_flight.values())
 
 
 @contextlib.contextmanager
@@ -314,10 +338,15 @@ def _part_file(tag: str, length: int, *, what: str) -> Iterator[_PartWriter]:
                 writer = _PartWriter(handle)
                 yield writer
             digest = writer.hexdigest()
-            if blob_size(digest) is None:
-                os.replace(part, blob_path(digest))
-                writer.new = True
-            else:
+            # Under the lock, so two writes of one digest cannot both find it absent and both
+            # add its size, and a sweep sees the file under one name or the other.
+            with _store_lock:
+                if blob_size(digest) is None:
+                    os.replace(part, blob_path(digest))
+                    writer.new = True
+                    if root in _kept:
+                        _kept[root] += writer.written
+            if not writer.new:
                 os.unlink(part)
                 refresh_blob(digest)
         except BaseException:
@@ -330,30 +359,64 @@ def sweep_blobs(*, now: float | None = None) -> list[str]:
     """Remove blobs unused for :data:`BLOB_RETENTION_SECONDS`, and abandoned uploads.
 
     A blob is used when it is uploaded, checked for presence or named by a launch. A digest
-    that a launch being set up or a running leg names is kept whatever its age.
+    that a launch being set up or a running leg names is kept whatever its age, and so is a
+    temporary file that a write of this process is still filling. Since the sweep lists the
+    whole store, it also sets the store's running total to what it keeps, which takes in any
+    file another process has added to the store or taken from it.
+
+    The lock is held for the whole listing, so no blob is kept under its digest between the
+    listing and the new total. The sweep runs on the event loop, at most once an interval
+    (:func:`sweep_blobs_if_due`), so the wait falls only on an output being kept meanwhile in
+    a worker thread.
     """
     root = _blobs_root()
     if not root.is_dir():
         return []
     now = time.time() if now is None else now
     removed = []
-    for entry in sorted(root.iterdir()):
-        name = entry.name
-        if _DIGEST.fullmatch(name):
-            if name in _pinned:
+    kept = 0
+    with _store_lock:
+        for entry in sorted(root.iterdir()):
+            name = entry.name
+            if name in _in_flight:
                 continue
-            limit = BLOB_RETENTION_SECONDS
-        elif _PART.fullmatch(name):
-            limit = _PART_RETENTION_SECONDS
-        else:
-            continue
-        try:
-            if now - entry.lstat().st_mtime > limit:
-                entry.unlink()
-                removed.append(name)
-        except FileNotFoundError:
-            continue
+            if _DIGEST.fullmatch(name):
+                limit = None if name in _pinned else BLOB_RETENTION_SECONDS
+            elif _PART.fullmatch(name):
+                limit = _PART_RETENTION_SECONDS
+            else:
+                continue
+            try:
+                st = entry.lstat()
+                if limit is not None and now - st.st_mtime > limit:
+                    entry.unlink()
+                    removed.append(name)
+                    continue
+            except FileNotFoundError:
+                continue
+            kept += st.st_size
+        _kept[root] = kept
     return removed
+
+
+def sweep_blobs_if_due() -> list[str]:
+    """Sweep the store unless this process swept it less than :data:`SWEEP_INTERVAL_SECONDS` ago.
+
+    Uploads and launches call this before they start and share one interval: the first call
+    after the process starts sweeps, and a later one sweeps again only once the interval has
+    passed on the monotonic clock. Blobs are kept for days and unfinished uploads for a day,
+    so sweeping on every request would remove nothing more, and each sweep lists the whole
+    store. A blob past its retention may stay up to one interval longer, so an upload may be
+    refused for room that the next sweep frees. Returns what the sweep removed, and ``[]``
+    when none was due.
+    """
+    global _last_sweep
+    now = time.monotonic()
+    with _store_lock:
+        if _last_sweep is not None and now - _last_sweep < SWEEP_INTERVAL_SECONDS:
+            return []
+        _last_sweep = now
+    return sweep_blobs()
 
 
 async def store_blob(digest: str, chunks: AsyncIterator[bytes], *, length: int) -> bool:
