@@ -105,6 +105,7 @@ async def test_the_table_adds_the_slot_line_under_the_rows(home, monkeypatch):
     monkeypatch.setattr(state_db, "state_db_known_absent", lambda: False)
     monkeypatch.setattr(state_db, "StateDB", _FakeDB)
     monkeypatch.setattr(monitor, "_gather_table_rows", _rows)
+    monkeypatch.setattr(monitor, "_gather_live_sessions", _rows)
     monkeypatch.setenv("LIONAGI_MAX_SUBAGENTS", "3")
     monkeypatch.setenv("LIONAGI_MAX_SUBAGENTS_HEAVY", "1")
     lease = await admit_subagent(engine="claude", workload="heavy")

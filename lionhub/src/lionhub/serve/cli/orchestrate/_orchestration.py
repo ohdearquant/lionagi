@@ -568,6 +568,14 @@ class OrchestrationEnv:
     # worker's system prompt, so a missing tool is explained rather than found.
     withheld_mcp_servers: tuple[str, ...] = ()
 
+    # The command this run belongs to, as typed after ``li`` (``orchestrate flow``,
+    # ``orchestrate fanout`` or ``play``), for messages that name it. None when the caller
+    # did not say which.
+    command: str | None = None
+    # Profiles already told that their ``completion_marker`` has no effect in this run, so
+    # each is told once however many workers run it.
+    reported_completion_markers: set[str] = field(default_factory=set, repr=False)
+
     # None = no budget configured; workers skip the BUDGET preamble.
     total_budget: int | None = None
 
@@ -1090,8 +1098,13 @@ async def setup_orchestration(
     mcp_launch_dir_unrecorded: bool = False,
     no_mcp_config_source: str | None = None,
     mcp_launch_dir: str | None = None,
+    command: str | None = None,
 ) -> OrchestrationEnv:
-    """Resolve orchestrator config, allocate run, build branch+session."""
+    """Resolve orchestrator config, allocate run, build branch+session.
+
+    *command* is the command the run belongs to as typed after ``li`` (``orchestrate flow``,
+    ``orchestrate fanout`` or ``play``); messages about the run name it.
+    """
     from lionagi.ln.concurrency.errors import cache_cancelled_exc_class
     from lionhub.orchestration.mcp_config import resolve_spawn_mcp_servers, servers_as_read
 
@@ -1106,6 +1119,7 @@ async def setup_orchestration(
     # can't resolve to a model).
     agent_name, defaulted_agent = _select_orchestrator_agent(agent_name, model_spec)
 
+    reported_completion_markers: set[str] = set()
     orc_profile: AgentProfile | None = None
     if agent_name:
         try:
@@ -1123,6 +1137,7 @@ async def setup_orchestration(
             ) from exc
         # Before the run is allocated, so the refusal leaves no run directory behind.
         _refuse_orchestrated_scratch(orc_profile)
+        _warn_unused_completion_marker(orc_profile, command, reported_completion_markers)
         if orc_profile.model and not model_spec:
             model_spec = orc_profile.model
         if orc_profile.effort and not effort:
@@ -1354,9 +1369,33 @@ async def setup_orchestration(
         withheld_mcp_servers=withheld_mcp_servers,
         mcp_servers_as_read=mcp_servers_as_read,
         mcp_snapshot_keys=mcp_resolution.snapshot_keys,
+        command=command,
+        reported_completion_markers=reported_completion_markers,
     )
     env.khive_actors[str(orc_branch.id)] = orc_khive_actor
     return env
+
+
+def _warn_unused_completion_marker(
+    profile: AgentProfile | None, command: str | None, reported: set[str]
+) -> None:
+    """Say once per run that a profile's ``completion_marker`` is not checked here.
+
+    Only ``li agent`` checks a completion marker (ADR-0108 Amendment 3). A flow, fan-out or
+    play runs the rest of such a profile, so without this line the run reads as if the marker
+    were in force. *command* is the run's command as typed after ``li``, and *reported* holds
+    the profile names already told in this run.
+    """
+    if profile is None or getattr(profile, "completion_marker", None) is None:
+        return
+    if profile.name in reported:
+        return
+    reported.add(profile.name)
+    where = f"`li {command}`" if command else "a flow, fan-out or play"
+    warn(
+        f"agent profile {profile.name!r} sets completion_marker, which has no effect on "
+        f"{where}; only `li agent` checks it."
+    )
 
 
 def _resolve_worker_model_spec(
@@ -1382,6 +1421,7 @@ def _resolve_worker_model_spec(
         w_model = model_override or env.default_model_spec
     else:
         resolved_model, w_profile = resolve_worker_spec(role)
+        _warn_unused_completion_marker(w_profile, env.command, env.reported_completion_markers)
         if model_override:
             w_model = model_override
         elif w_cfg and w_cfg.model:

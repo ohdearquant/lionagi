@@ -271,7 +271,12 @@ wrote, so the row is read instead from a private copy of the file and the journa
 back. When a non-empty write-ahead log is beside the file, whatever row the file shows, the row is
 read again read-only with `readonly_shm`, which reads the log through its existing `-shm` index and
 never writes to it; when there is no index, or that read fails, the row is read from a private copy
-of the file and the log. A private copy is made in a new directory under the system's temporary
+of the file and the log. Within one process, that read through the index and the first reads of
+each new writable connection to a store take turns under one process-wide lock: SQLite keeps one
+mapping of a store's `-shm` index per process, shared by every connection the process has to that
+store, and a mapping a `readonly_shm` read creates is read-only, so a writable connection that
+first reads the index while such a read is open fails every write for as long as it stays open.
+A private copy is made in a new directory under the system's temporary
 directory (Python's `tempfile`), which only the user running lionagi can read, and the directory is
 removed before the read returns; a process killed while it copies leaves the copy in that directory.
 The file is copied byte for byte, whatever its pages hold, through a descriptor this process keeps

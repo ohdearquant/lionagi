@@ -613,6 +613,17 @@ def main(argv: list[str] | None = None) -> int:
     propagate and be reported the way any other failure during a run is.
     """
     argv = argv if argv is not None else sys.argv[1:]
+    if list(argv[:2]) == ["hooks", "run"]:
+        # A harness's hook command answers by its own exit contract (ADR-0048 Amendment 3
+        # P5): exit 2 is a refusal there, so no startup fault or argparse exit may reach it.
+        # Imported here so the entry module keeps its startup import boundary.
+        try:
+            from lionhub.hooks.dispatch import run_hooks_dispatch
+        except ModuleNotFoundError as exc:
+            if sys.stderr is not None:
+                print(f"li hooks run: cannot answer: {exc}", file=sys.stderr)
+            return 1
+        return run_hooks_dispatch(argv[2:])
     startup_error = (
         _catalog_import_error if _catalog_import_error is not None else _job_import_error
     )

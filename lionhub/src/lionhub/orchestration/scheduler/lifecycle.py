@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import lionhub.orchestration.scheduler.liveness as _liveness
+from lionhub.orchestration._remote_names import REMOTE_SKILL
 from lionhub.orchestration.scheduler.show_artifacts import _SHOW_TERMINAL_STATUSES, _play_dirs
 from lionhub.orchestration.scheduler.show_artifacts import read_json_file as _read_show_json
 from lionhub.state.db import StateDB, state_db_known_absent
@@ -108,6 +109,11 @@ async def reap_stale_invocations(
         async with StateDB() as db:
             async for inv in _running_invocations_for_reaping(db):
                 inv_id = inv["id"]
+                # A row `li remote run` keeps for a run on another machine: no process of
+                # it runs here and its end is read from the remote, so neither condition
+                # below can judge it; `li remote` closes it from the remote's own record.
+                if inv.get("skill") == REMOTE_SKILL:
+                    continue
                 started_at = inv.get("started_at") or now
                 updated_at = inv.get("updated_at") or started_at
                 session_count = inv.get("session_count") or 0

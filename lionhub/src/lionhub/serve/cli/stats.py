@@ -135,6 +135,107 @@ def _format_stats_table(rows: list[dict[str, Any]], group_by: list[str]) -> str:
     return "\n".join(lines)
 
 
+def _describe(wrapper: dict[str, Any], render: Any) -> str:
+    """One figure's line: its value, or why there is none. Never a placeholder value."""
+    if wrapper["available"]:
+        return render(wrapper["value"])
+    return f"unavailable ({wrapper['reason_code']}): {wrapper['detail']}"
+
+
+def _format_host_load(load: dict[str, Any]) -> str:
+    cpus = load["cpu_count"]
+    platform = load["platform"] if cpus is None else f"{load['platform']} ({cpus} CPUs)"
+    lines = [
+        ("read at", load["read_at"]),
+        ("platform", platform),
+        (
+            "load average",
+            _describe(
+                load["load_average"],
+                lambda v: (
+                    f"{v['one_minute']:.2f}  {v['five_minutes']:.2f}  "
+                    f"{v['fifteen_minutes']:.2f}  (1, 5, 15 min)"
+                ),
+            ),
+        ),
+        (
+            "memory pressure",
+            _describe(load["memory_pressure"], lambda v: f"{v['level']} ({v['raw']})"),
+        ),
+    ]
+    width = max(len(label) for label, _ in lines)
+    return "\n".join(f"{label.ljust(width)}  {value}" for label, value in lines)
+
+
+def _window_length(minutes: float) -> str:
+    if minutes % 1440 == 0:
+        return f"{minutes // 1440:g}-day window"
+    if minutes % 60 == 0:
+        return f"{minutes // 60:g}-hour window"
+    return f"{minutes:g}-minute window"
+
+
+def _format_usage_report(provider: str, report: dict[str, Any]) -> list[str]:
+    lines = [f"  observed {report['observed_at'] or '(no time recorded)'}"]
+    if provider == "codex":
+        if report["plan_type"] is not None:
+            lines.append(f"  plan {report['plan_type']}")
+        if report["rate_limit_reached_type"] is not None:
+            lines.append(f"  limit reached: {report['rate_limit_reached_type']}")
+        for window in report["windows"]:
+            lines.append(
+                f"  {_window_length(window['window_minutes'])}: "
+                f"{window['used_percent']:g}% used, resets {window['resets_at'] or 'at no stated time'}"
+            )
+    else:
+        lines.append(f"  from run {report['run_id']}, status {report['status'] or 'not reported'}")
+        for window in report["windows"]:
+            used = window["utilization"]
+            used_text = (
+                "utilization not reported"
+                if used is None
+                else f"utilization {used:g} (scale {window['utilization_scale']})"
+            )
+            lines.append(
+                f"  {window['name']}: {used_text}, resets "
+                f"{window['resets_at'] or 'at no stated time'}, "
+                f"status {window['status'] or 'not reported'}"
+            )
+    if not report["windows"]:
+        lines.append("  no window reported")
+    return lines
+
+
+def _format_account_usage(view: dict[str, Any]) -> str:
+    lines = [f"read at {view['read_at']}"]
+    accounts = view["accounts"]
+    if not accounts["available"]:
+        lines.append(f"accounts {_describe(accounts, str)}")
+        return "\n".join(lines)
+    if not accounts["value"] and not view["unresolved"]:
+        lines.append("(no subscription account is declared)")
+    for row in accounts["value"]:
+        lines.append("")
+        lines.append(f"{row['name']} ({row['provider']})")
+        usage = row["usage"]
+        if usage["available"]:
+            lines.extend(_format_usage_report(row["provider"], usage["value"]))
+        else:
+            lines.append(f"  {_describe(usage, str)}")
+    if view["unresolved"]:
+        lines.append("")
+        lines.append(
+            "declared but not resolved: "
+            + ", ".join(f"{u['name']} ({u['provider']})" for u in view["unresolved"])
+        )
+    lines.append("")
+    lines.append(
+        f"Claude Code reports read from the newest {view['runs_scanned']} run(s) "
+        f"(at most {view['run_scan_limit']})"
+    )
+    return "\n".join(lines)
+
+
 def add_stats_subparser(subparsers: argparse._SubParsersAction) -> None:
     """Register `li stats` with argparse."""
     stats = subparsers.add_parser(
@@ -174,12 +275,60 @@ def add_stats_subparser(subparsers: argparse._SubParsersAction) -> None:
         help="Emit a JSON array of row objects instead of an aligned table.",
     )
 
+    host = stats_sub.add_parser(
+        "host",
+        help="Load average and memory pressure level of this machine.",
+        description=(
+            "Read the 1, 5 and 15 minute load averages and the kernel's memory "
+            "pressure level (darwin only) of the machine this command runs on. "
+            "Read-only: both come from the kernel in this process, and no other "
+            "process is started."
+        ),
+    )
+    host.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit one JSON object instead of aligned lines.",
+    )
+
+    accounts = stats_sub.add_parser(
+        "accounts",
+        help="Each subscription account's usage windows, as its provider last reported them.",
+        description=(
+            "For each declared subscription account, the usage windows its provider "
+            "last reported: for Codex, the newest token_count record in the rollouts "
+            "under the account's home; for Claude Code, the rate-limit report an agent "
+            "run on the account recorded. Read-only: no provider is asked and no "
+            "other process is started."
+        ),
+    )
+    accounts.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit one JSON object instead of lines.",
+    )
+
 
 @auto_register(area="stats", cli=CliDeclaration(seed="stats", parser_factory=add_stats_subparser))
 def run_stats(args: argparse.Namespace) -> int:
     """Dispatch `li stats` subcommand."""
     from lionagi.ln.concurrency import run_async
     from lionhub.orchestration.console import log_error
+
+    if args.stats_command == "host":
+        from ._host_load import host_load
+
+        load = host_load()
+        print(json.dumps(load) if args.json else _format_host_load(load))
+        return 0
+
+    if args.stats_command == "accounts":
+        from ._account_usage import account_usage
+
+        view = account_usage()
+        print(json.dumps(view) if args.json else _format_account_usage(view))
+        # The declared accounts could not be read: there is no answer, only its reason.
+        return 0 if view["accounts"]["available"] else 1
 
     if args.stats_command != "runs":
         return 1
@@ -266,8 +415,31 @@ def _machine_runs(argv: list[str]) -> dict[str, Any]:
         raise MachineError("invalid_input", str(exc)) from exc
 
 
+def _machine_host(argv: list[str]) -> dict[str, Any]:
+    from ._host_load import host_load
+    from .machine import machine_parser, parse_machine_argv
+
+    # No arguments: the parser exists so a stray one is refused, not ignored.
+    parse_machine_argv(machine_parser("li stats host"), argv)
+    return host_load()
+
+
+def _machine_accounts(argv: list[str]) -> dict[str, Any]:
+    from ._account_usage import account_usage
+    from .machine import machine_parser, parse_machine_argv
+
+    # No arguments: the parser exists so a stray one is refused, not ignored.
+    parse_machine_argv(machine_parser("li stats accounts"), argv)
+    return account_usage()
+
+
 def machine_result(argv: list[str]) -> dict[str, Any]:
     """`li stats <sub> --machine`."""
     from .machine import machine_subcommand
 
-    return machine_subcommand("stats", argv, {"runs": _machine_runs}, without_seam={})
+    return machine_subcommand(
+        "stats",
+        argv,
+        {"accounts": _machine_accounts, "host": _machine_host, "runs": _machine_runs},
+        without_seam={},
+    )

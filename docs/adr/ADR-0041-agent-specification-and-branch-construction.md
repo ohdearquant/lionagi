@@ -3,11 +3,150 @@
 - **Status**: Accepted, amended 2026-10-17, 2026-10-25, 2026-10-27, 2026-11-20 and 2026-11-21 (see
   Amendments 1 to 5); Amendment 6 (2026-11-22) accepted 2026-11-23; Amendment 7 (2026-11-23)
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
-  Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted
+  Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
+  Proposed
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 12 (2026-12-03): a worktree leg's input files, its output files, and the caller's record of it
+
+**Status: Proposed.**
+
+Issue #5281 asks for three things of a leg host. The first two are decided here as written: "A
+remote leg can be handed input files by content reference: uploaded once, placed read-only in its
+worktree." and "A remote leg can return named output paths as content references beside its
+result." The third, "A remote leg appears in the caller's run history (`li runs`, `li monitor`,
+`job.status`) with its host, head, account and outcome.", is decided for `li runs` and `li monitor`
+only, and `job.status` is not delivered, because `job.status` reads job records that only the MCP
+submit verbs write, and those verbs are fenced from starting a remote leg
+(`lionhub/src/lionhub/serve/mcp/verbs.py`, `FENCED_PATHS`) so that no agent starts legs on another
+machine; a job record written for a leg started from the command line would record a submit that
+never happened.
+
+This amendment covers the worktree mode only. Amendment 9's computer mode is unchanged, and none of
+the routes or launch fields below is offered there.
+
+Decision:
+
+- **D1, the blob store.** One store per host, `~/.lionagi/leg_blobs/<sha256>` under the host's
+  account, its directory mode 0700. It is outside every worktree and outside every path the child
+  sandbox lets a leg write. The sandbox does not deny a leg reads of it: no default `deny_read`
+  entry names `~/.lionagi/leg_blobs`, so every leg on the host can read every blob there unless
+  the host's settings add that directory to `child_sandbox.deny_read`. That is the single-bearer
+  boundary D4 states for `GET /api/leg-blobs/{sha256}`: in worktree mode one bearer launches every
+  leg. Two routes serve it, on a leg host only and behind the bearer:
+  `PUT /api/leg-blobs/{sha256}` and `GET /api/leg-blobs/{sha256}/stat`. The leg host's refusal of
+  other writes admits the PUT and no other method on that path.
+  - An upload carries `Content-Length` (411 without it) and `Content-Type: application/octet-stream`
+    (415 otherwise). Its body is written to a temporary file of mode 0600 in the store, created
+    exclusively, and renamed to its digest only when the body is exactly the declared length and
+    hashes to the digest (422 otherwise). Any failure removes the temporary file, so no partial
+    blob ever carries a digest's name.
+  - One blob holds at most `LIONAGI_STUDIO_LEG_HOST_MAX_BLOB_BYTES` (default 64 MiB). The declared
+    length is checked against it (413), and reading stops as soon as the body passes its declared
+    length, so the limit holds on the bytes received as well.
+  - The store holds at most `LIONAGI_STUDIO_LEG_HOST_MAX_STORE_BYTES` in total (default 4 GiB).
+    A write in progress, an upload or an output copy (D4), counts at its full declared length from
+    the moment it is admitted, so writes that run at once cannot pass the total together. An upload that would pass it is refused (507). A host whose limits
+    do not parse as positive integers does not start.
+  - A blob the store already holds is kept as it is, and the body sent for it is not read.
+  - Retention goes by last use. An upload or a stat that finds the blob, and a launch that names it,
+    mark it used. Before each upload and each launch the host removes blobs unused for 7 days and
+    temporary files older than a day. It never removes a digest that a launch being set up or a leg
+    still running names: a launch pins its digests before it first yields and releases them when
+    the leg's task ends, however it ends, or when the launch fails before its task starts. The
+    pins are released once: a second release does nothing. The pins live in the host process. A host that restarts
+    removes leftover worktrees at start-up, so no leg it pinned for is still running then.
+- **D2, the launch field.** `action_inputs` is a list of at most 64 entries `{path, sha256}`. Each
+  names a blob the host holds, and together they hold at most 256 MiB. The path grammar, the same
+  for outputs (D4):
+  - relative, its parts separated by `/`; each part 1 to 255 characters of `[A-Za-z0-9._-]`, and
+    not `.` or `..`; the whole path at most 1024 characters, which are bytes since every allowed
+    character is ASCII;
+  - no part, at any depth, is `.git`, `.lionagi`, `.mcp.json` or `.claude`, compared without regard
+    to case: the host's file system may not tell `.GIT` from `.git`, and a nested checkout's `.git`
+    is as live as the top one;
+  - no two paths are the same, and none lies inside another, again compared without regard to case.
+
+  A launch that breaks any of these is refused (422) before an invocation is recorded. The 202
+  echoes the list, and `li remote run` cancels a launch whose echo differs from what it sent. The
+  launch capabilities gain `inputs`, `max_inputs` and `max_blob_bytes`.
+- **D3, placement.** Inputs are placed after the worktree is checked out at the head and before the
+  refusal of configuration a leg would load, so that refusal sees them. Every directory is entered
+  from the worktree root through a directory descriptor, opened with `O_DIRECTORY|O_NOFOLLOW`
+  relative to its parent's; one that does not exist is made relative to its parent's descriptor and
+  then opened the same way. No path string is resolved, so a tracked symbolic link to a directory
+  fails the placement instead of carrying a file outside the tree. The file is created with
+  `O_CREAT|O_EXCL|O_NOFOLLOW` and mode 0444, so it never replaces a path the checkout has. The
+  bytes are hashed as they are read from the store, and the copy is removed if they do not hash
+  to the digest; the written file is not read back. Each of these failures fails the leg with its
+  reason. Mode 0444 is a permission bit: a leg running as the host's account can change it.
+- **D4, outputs.** `action_outputs` is a list of at most 64 paths in the D2 grammar. The 202
+  echoes it, and `li remote run` cancels a launch whose echo differs. The launch capabilities gain
+  `outputs` and `max_outputs`. A daemon that is not a leg host refuses the field (422).
+  - They are collected on every end, completed, failed, timed out or cancelled, once the leg's
+    whole process group is confirmed gone and before the worktree is removed. A collection error is
+    reported for its path and never changes the leg's status. The end of a leg waits for the
+    collection and the worktree's removal even when the launch is cancelled meanwhile, so the
+    removal is bounded: `git worktree remove` is killed after 120 seconds, and a worktree left
+    behind is removed when the host next starts.
+  - The end of the group. The leg is started in a process group of its own, with a marker in its
+    environment that is unique to the launch. After the group leader has been reaped, the host
+    asks whether the group still has members. If it does, and a live member's environment carries the
+    marker, the whole group is sent SIGTERM and, after the grace, SIGKILL, and the host asks again:
+    with the leader gone, the marker is what tells the leg's group from another that took its
+    number since. A group whose remaining members carry no marker the host can read is never
+    signalled. The group counts as gone only when it has no members. A process that left the group
+    (`setsid`) is not seen by this check; the per-file checks below are what hold against it.
+  - Each path is entered as in D3 and opened `O_RDONLY|O_NOFOLLOW|O_NONBLOCK`. `fstat` on the open
+    file must show a regular file with a link count of 1 and the worktree root's device. Its size
+    must be within the blob limit and within what is left of 256 MiB for the launch's outputs
+    together, and the store reserves that size, as for an upload, before the copy starts. The copy
+    reads exactly that many bytes and hashes them as it reads; `fstat` is then read again, and a
+    size or modification time that moved fails the path.
+  - The result gains `outputs`: null until the outputs are kept, then per path either
+    `{path, sha256, size}` or `{path, error}`. The errors are `absent`, `symlink`, `not_regular`,
+    `hard_linked`, `other_device`, `too_large`, `store_full`, `changed` and `unreadable` for one
+    path, `still_running` on every path when the group was not confirmed gone, and `not_run` on
+    every path when the leg never started.
+  - The link count is load-bearing. The child sandbox denies a leg reads of the host's credentials,
+    but a hard link needs only write access to the worktree directory, and the host process that
+    collects runs outside the sandbox. Without the check a leg could hand back a credential file as
+    an output.
+  - `GET /api/leg-blobs/{sha256}` serves a stored digest to the bearer, and `li remote run
+    --output PATH` fetches and verifies each one. In worktree mode one bearer launches every leg,
+    so serving any digest adds no reach. In computer mode each digest would need to be scoped to the
+    caller that stored or collected it; that is out of scope here.
+- **D5, the caller's record.** `li remote run` allocates a local run, whose `run.json` carries
+  kind `remote`, the remote's name, the repository, head, account, agent and remote invocation id,
+  and whose artifacts directory receives the fetched outputs. It opens an invocations row in the
+  caller's state database (skill `remote`, `node_metadata` with `action_kind: agent`, the same
+  fields and the caller's pid) and moves it to the remote's terminal status. The state database's
+  schema does not change. `li kill` on that row cancels the remote leg and says so, or refuses and
+  says the remote leg was not stopped; a row never goes terminal locally while its leg runs on.
+  Neither the bearer nor any credential in the remote's URL enters `run.json` or `node_metadata`.
+  - The row names the `li remote run` process under `caller` (its pid, start time and host),
+    never under the keys the local kill and reaper paths signal, so no local path signals it. The
+    stale-invocation reaper skips rows of skill `remote`, and `li kill --all-stale` lists them as
+    skipped.
+  - `li kill` on the row asks the remote to cancel the leg and waits up to 60 seconds for it to
+    end, then closes the row with the status the remote reports (`run.cancelled.manual_kill` when
+    it reports cancelled). When the remote cannot be reached or refuses, or the leg has not ended
+    in time, the row stays running and the command exits non-zero saying the leg was not stopped.
+    `li kill --dry-run` names what it would ask and signals nothing. Ctrl-C on `li remote run`
+    cancels and waits the same way, and records `run.cancelled.sigint`.
+  - The sweep for a caller that died. Before each `li remote` command against a remote, every row
+    of that remote still running whose caller has ended (its pid is gone, or now names a process
+    started at another time, on this host) is read against the remote. A leg the remote reports
+    ended closes the row with that status, and a leg the remote has no record of (404) closes it
+    failed. A leg still running is left running, and so is a row whose caller is alive or cannot be
+    judged from this machine. The sweep never cancels a remote leg: a leg whose caller died runs to
+    its own end on the host, and its row closes at the first `li remote` command after that.
+  - `--output-dir` defaults to the local run's artifacts directory.
+
+D1 to D5 are implemented.
 
 ## Amendment 10 (2026-11-29) — a coding sub-agent keeps its parent's command grant only under the parent's confinement
 

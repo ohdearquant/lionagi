@@ -109,6 +109,26 @@ def test_validate_github_filter_rejects_non_bool_same_repo_only():
         _svc_validate_github_filter({"same_repo_only": 1})
 
 
+@pytest.mark.parametrize("value", [True, False])
+def test_validate_github_filter_once_per_head_bool_ok(value):
+    _svc_validate_github_filter({"once_per_head": value})
+    _svc_validate_github_filter({"once_per_head": value, "event": "pr_updated"})
+
+
+def test_validate_github_filter_rejects_non_bool_once_per_head():
+    with pytest.raises(ValueError, match="once_per_head must be a boolean"):
+        _svc_validate_github_filter({"once_per_head": "true"})
+    with pytest.raises(ValueError, match="once_per_head must be a boolean"):
+        _svc_validate_github_filter({"once_per_head": 1})
+
+
+def test_validate_github_filter_rejects_once_per_head_with_pr_merged():
+    with pytest.raises(ValueError, match="does not apply to event 'pr_merged'"):
+        _svc_validate_github_filter({"once_per_head": True, "event": "pr_merged"})
+    # Off is the default behaviour, so stating it beside pr_merged is accepted.
+    _svc_validate_github_filter({"once_per_head": False, "event": "pr_merged"})
+
+
 # create_schedule / update_schedule — validation fires before any DB write
 
 

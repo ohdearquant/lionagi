@@ -1013,6 +1013,9 @@ class AgentProfile:
     codex home's hook trust on codex, refused when any lionagi hook is declared on an API model
     (a CLI-spawned API leg applies none), and refused on every other CLI provider (ADR-0048
     Amendment 2)."""
+    completion_marker: Any = None
+    """The profile's ``completion_marker`` mapping as written; ``li agent`` validates it at
+    launch (``lionhub.orchestration.completion_marker``, ADR-0108 Amendment 3)."""
 
 
 def _refuse_orchestrated_scratch(profile: AgentProfile | None) -> None:
@@ -1030,6 +1033,20 @@ def _refuse_orchestrated_scratch(profile: AgentProfile | None) -> None:
         )
 
 
+def _refuse_workflow_completion_marker(profile: AgentProfile) -> None:
+    """Refuse a profile that sets ``completion_marker`` as a saved workflow's worker.
+
+    Only ``li agent`` checks a completion marker (ADR-0108 Amendment 3), and a saved
+    workflow's caller reads only its compile errors, so the profile is refused there.
+    """
+    if getattr(profile, "completion_marker", None) is not None:
+        raise ConfigurationError(
+            f"agent profile {profile.name!r} sets completion_marker, which a saved workflow "
+            "does not check; only `li agent` checks it. Remove completion_marker from the "
+            "profile to use it in a workflow."
+        )
+
+
 @dataclass(frozen=True)
 class _PreparedFixedWorkflowProfile:
     profile: AgentProfile
@@ -1040,6 +1057,7 @@ class _PreparedFixedWorkflowProfile:
 
 def _prepare_fixed_workflow_profile(profile: AgentProfile) -> _PreparedFixedWorkflowProfile:
     _refuse_orchestrated_scratch(profile)
+    _refuse_workflow_completion_marker(profile)
     model = profile.model
     if not isinstance(model, str) or not model.strip():
         raise ConfigurationError("model must be a non-empty string")
@@ -1166,6 +1184,8 @@ def profile_config(profile: AgentProfile) -> dict[str, Any]:
         config["deny_read"] = list(profile.deny_read)
     if profile.require_hooks:
         config["require_hooks"] = True
+    if profile.completion_marker is not None:
+        config["completion_marker"] = profile.completion_marker
     return config
 
 
@@ -2653,6 +2673,7 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
         scratch=_parse_profile_scratch(name, frontmatter),
         deny_read=profile_deny_read(name, frontmatter.get("deny_read")),
         require_hooks=_parse_profile_require_hooks(name, frontmatter),
+        completion_marker=frontmatter.get("completion_marker"),
         extra={
             k: v
             for k, v in frontmatter.items()
@@ -2679,6 +2700,7 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
                 "scratch",
                 "deny_read",
                 "require_hooks",
+                "completion_marker",
             )
         },
     )

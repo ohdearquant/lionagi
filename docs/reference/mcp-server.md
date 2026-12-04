@@ -112,8 +112,8 @@ relative timestamps, formatted durations, or tables.
       "cli_path": "schedule run"
     }
   ],
-  "verb_count": 74,
-  "available_count": 48,
+  "verb_count": 75,
+  "available_count": 49,
   "max_ops": 8,
   "help_usage": "help=true returns this catalog; help='<verb>' returns that verb's full parameter schema; ..."
 }
@@ -168,7 +168,7 @@ file.
 
 ## The catalog
 
-48 verbs are reachable. Both tables in this section are checked against the
+53 verbs are reachable. Both tables in this section are checked against the
 registry by the test suite, so a verb added or withdrawn without updating them
 fails a test rather than going unnoticed. The registry is the authority; ask it
 directly with:
@@ -219,10 +219,15 @@ python -c "from lionhub.serve.mcp import verbs as v; print(len(v.VERBS)); [print
 | `schedule.trigger` | Fire a schedule now: reports the run id allocated, never that the run ran. |
 | `schedule.validate` | Whether a ScheduleSet file resolves, and what each schedule resolves to. |
 | `server.info` | Which build is serving: version, contract version, uptime, verb counts. |
+| `session.end` | Stop a live named interactive session: SIGTERM to its terminal job, SIGKILL after five seconds, then the end recorded. |
+| `session.list` | Named interactive sessions, newest first, each judged live or ended as of this read: the live ones, or every one with all. |
+| `session.show` | One named interactive session: its account, conversation id, process and state. |
 | `state.ls` | Sessions in the lifecycle store with their branch and message counts. |
 | `state.stats` | Store and write-ahead-log size, per-table row counts, session status spread. |
 | `state.terminal-consumer.list` | Registered terminal consumers and their outstanding deliveries. |
 | `state.version` | The store's recorded schema version beside the one this build writes. |
+| `stats.accounts` | Each subscription account's usage windows, as its provider last reported them. |
+| `stats.host` | Load average and memory pressure level of the machine this server runs on. |
 | `stats.runs` | Run counts and first/last timestamps, grouped by project/kind/agent/model/status. |
 | `team.create` | Create a new team with named members. |
 | `team.list` | Teams on disk with their members and message counts. |
@@ -244,7 +249,7 @@ against rather than a copy of it.
 
 ## Operations the surface does not offer
 
-Twenty-six further names are catalogued as **unavailable**, each with its
+Twenty-nine further names are catalogued as **unavailable**, each with its
 reason. They are not omissions: a caller that asks what exists gets the name and
 why it cannot be called, which is a different answer from the name never having
 been considered. The right-hand column below abbreviates the reason; `help=true`
@@ -265,6 +270,7 @@ returns each one in full.
 | `state.vacuum` | Writes against the lifecycle store. | invalidating write |
 | `state.null-content` | Reclaiming the space held by old message bodies. | irreversible loss |
 | `hooks.import` | Importing hook commands from another tool's config. | grants privilege |
+| `hooks.run` | Answering a Claude Code or Codex hook event from hooks_external. | stdin is this protocol |
 | `plugin.disable` | Plugin bundle enablement. | grants privilege |
 | `plugin.enable` | Plugin bundle enablement. | grants privilege |
 | `plugin.list` | Installed plugin bundles and their trust state. | grants privilege |
@@ -276,6 +282,8 @@ returns each one in full.
 | `invoke.start` | Opening and closing a skill-level orchestration record. | no caller identity |
 | `mirror` | Mirror Claude Code sessions into Studio, live. | a process, not a call |
 | `studio.start` | The Studio server. | a process, not a call |
+| `session.resume` | Running a named interactive session. | needs the caller's terminal |
+| `session.start` | Running a named interactive session. | needs the caller's terminal |
 | `engine.run` | Run a domain-specific multi-agent pipeline. | spawns without a job record |
 | `kill` | Terminate a run, session, play or show by id. | no identity to correlate |
 | `mcp` | Serve this surface over stdio. | it is this server |
@@ -290,8 +298,9 @@ contract, so the fix belongs in the CLI, where the command gains a machine-resul
 seam. The others are refusals on their own terms rather than gaps waiting to be
 filled — a write whose effect no machine result can describe, a path that would
 grant the calling agent a right it did not have, a control-plane signal whose
-effect lands on a running flow rather than in a reply, or a long-lived process
-that never returns at all.
+effect lands on a running flow rather than in a reply, a long-lived process
+that never returns at all, or a harness's hook command that reads its event
+from stdin, which under this server carries the protocol itself.
 
 Asking for one of these inside `ops` returns a catalogued answer rather than a
 bare unknown-verb error: the op comes back `ok=false` with an `unavailable`

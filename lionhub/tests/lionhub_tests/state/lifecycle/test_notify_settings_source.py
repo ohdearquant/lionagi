@@ -444,6 +444,38 @@ def test_a_run_directory_judged_by_where_it_resolves_not_by_its_name(box, monkey
     assert _fires(named_outside, MARKER)
 
 
+def test_a_dot_dot_after_a_link_is_taken_where_the_link_leads(box, monkeypatch):
+    root = box / "root"
+    _write(_settings_file(root), _notifier(MARKER))
+    (root / "sub").mkdir()
+    target = box / "outside" / "real"
+    target.mkdir(parents=True)
+    os.symlink(target, root / "sub" / "link")
+    spelled = root / "sub" / "link" / ".."
+
+    # Without a root the walk keeps the text: 'link/..' is 'sub', inside the root.
+    assert find_project_settings_file(spelled) == _settings_file(root)
+
+    monkeypatch.setenv("LIONAGI_PROJECT_SEARCH_ROOT", str(root))
+    # Under the root it is the parent of the link's target, which is outside.
+    assert find_project_settings_file(spelled) is None
+    assert not _fires(spelled, MARKER)
+    assert explain_notify_settings(spelled).inside_search_root is False
+    # The same directory named without the link, a physical start outside the root.
+    physical = target.parent
+    assert find_project_settings_file(physical) is None
+    assert not _fires(physical, MARKER)
+    assert explain_notify_settings(physical).inside_search_root is False
+
+    # The control: a link that leads inside the root, followed by '..', reads the root's file.
+    inner = root / "inner" / "real"
+    inner.mkdir(parents=True)
+    os.symlink(inner, root / "sub" / "inlink")
+    spelled_inside = root / "sub" / "inlink" / ".."
+    assert find_project_settings_file(spelled_inside) == _settings_file(root)
+    assert _fires(spelled_inside, MARKER)
+
+
 # Verify 10
 
 

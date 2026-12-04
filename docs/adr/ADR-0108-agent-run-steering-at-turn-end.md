@@ -2,11 +2,98 @@
 
 - **Status**: Accepted (2026-08-02, PR #2773); Amendment 1 (2026-08-02) — the
   claim condition binds every consumer of a claimed row, not only the agent drain;
-  Amendment 2 (2026-10-16) — a control command's run-id prefix reaches the `T`
+  Amendment 2 (2026-10-16) — a control command's run-id prefix reaches the `T`;
+  Amendment 3 (2026-12-03): a completion marker continues a run at the turn-end boundary
 - **Kind**: Aspirational
 - **Area**: scheduling-control-plane
 - **Date**: 2026-08-01
 - **Relations**: extends ADR-0069
+
+## Amendment 3 (2026-12-03): a completion marker continues a run at the turn-end boundary
+
+A CLI-provider run ends when the provider's turn ends, which is when the model answers without a
+tool call. A model that reports a step part-way through a task ends the run there, and `li agent`
+cannot tell that end from a finished task. `resume_on_timeout` resumes only after a timeout, and
+the API route's continuations do not apply to CLI providers.
+
+A run may now declare a completion marker: a file under its working directory and a line of text
+the file holds until the work is done, for example a report that reads `STATUS: PENDING` until it
+is written. The turn-end loop of Decision 4 gains a second continuation source beside queued
+steers.
+
+**Configuration.** `li agent` takes the profile key
+`completion_marker: {file, text, max_continuations}`, or the flags `--completion-file`,
+`--completion-marker` and `--max-continuations`. `file` is a relative path with no `..`
+component. `text` is one non-empty line of at most 200 characters. `max_continuations` is 0 to 5;
+a larger value is refused, and so is a value given without `file`. Naming `file` without
+`max_continuations` means 1, and 0 means check only: the terminal state below applies and no
+continuation runs. The flow and fanout parsers do not take these settings, as they do not take
+`resume_on_timeout`.
+
+**Check.** After each turn that ends normally, and after the steers queued at that boundary have
+drained, the marker counts as present when the file is missing, when it resolves outside the
+run's working directory, or when its first 1 MiB, read as UTF-8 with errors replaced, contains
+`text`. Otherwise it counts as cleared. The record names which of these held (see Record).
+The path is resolved, symbolic links included, and compared with the working directory before
+the file is opened.
+Where the platform opens a file relative to a directory descriptor (Linux and macOS), the open
+walks the resolved path from a descriptor of the working directory one component at a time and
+follows no link. The resolved path holds no link, so a link met on the walk, or a file where a
+directory was, was put there after the comparison, and the file counts as `missing`. A parent
+directory replaced by a link to somewhere outside the working directory is caught that way. The
+walk does not catch a directory on the path that is moved out of the working directory while
+the walk holds its descriptor: the file is read from where that directory now is. Where the
+platform has no such open (Windows), the resolved path is opened as one path, so a parent
+directory replaced between the comparison and the open is not caught, and a process that can
+write under the working directory can make the check read a file outside it. Either read
+decides only whether the run continues: no byte of the file reaches the model, the record or
+the notice. The record names its state, `present` or `cleared`, as it would for a file under
+the working directory, so that state and the number of continuations tell whether the file's
+first 1 MiB contains `text`.
+
+**Continuation.** While the marker is present, continuations remain and the run's deadline has
+time left, the run takes one more turn: `branch.operate()` on the same branch with the same
+operate arguments, in the same run directory and run record. The turn goes through the same chat
+model endpoint, so its command line comes from the same builder as the first turn's, with the
+same workload, sandbox, MCP configuration, account and working directory. Nothing is passed again
+by hand. The prompt is fixed and names only the operator's inputs: "The task is not finished:
+{file} is missing" or "... {file} still contains \"{text}\"", then "Continue the task now. Do
+not stop to report progress; reply only when {file} no longer contains \"{text}\"." Steers
+queued during a continuation drain before the next check, so a queued steer always runs before a
+continuation.
+
+**Deadline.** Continuations share the run's one deadline. Each takes what is left of the share
+the run's first attempt was given, with no floor, so the window reserved for a resume after a
+timeout stays reserved. A continuation that times out makes the run `timed_out`, and
+`resume_on_timeout` resumes once as before; the resumed attempt carries the continuations that
+remain. With no timeout set, the count alone bounds continuations.
+
+**Terminal state.** When the marker clears, the completion gate of ADR-0064 decides the status as
+for any run. When the last allowed continuation ends normally with the marker still present, the
+run is `completed_empty` with reason `run.completed_empty.marker_present`, so every reader that
+treats `completed_empty` as unsuccessful (exit code 1, the scheduler's `failed`) treats this end
+the same way. A file that is missing at the end, and a file that resolves outside the working
+directory, end in the same terminal state as a marker that is present, each recorded with its own
+`final_state` value. The terminal notice and the exit path name the reason and `final_state`, so
+a caller can tell this end from `run.completed_empty.no_evidence` without opening run.json.
+
+**Record.** run.json gains
+`completion_marker: {file, text, max_continuations, continuations: [{n, started_at, ended_at, state_before}], final_state}`.
+`final_state` takes one of four values, or null: `cleared`; `present`, the file holds `text`;
+`missing`, no readable regular file is at the path; `outside`, the resolved path lay outside the
+run's working directory at the comparison before the open, so the file is not read (Check names
+the case that comparison does not catch). It is null when the run ends before a check decides
+it, by a timeout, a failure or a cancel. `missing` and `outside` count as present. Each
+`state_before` is one of the last three, since a cleared marker starts no continuation.
+
+**Tests.** A stand-in provider records its command line on each invocation. The test projects
+each command line onto its containment flags and asserts that the projection is the same for the
+first turn, every continuation and a resume after a timeout, and that it contains
+`--ignore-user-config` for a profile with no MCP file. It runs once more with a profile that
+names an MCP file. In that case the direct agent path today emits neither `--ignore-user-config`
+nor a per-server disable. There the projection is recorded as the control, equal across turns,
+and this change does not alter it. A marker file that is a symbolic link to a path outside the
+working directory ends the run with `final_state` `outside` and the `marker_present` reason.
 
 ## Amendment 2 (2026-10-16) — a control command's run-id prefix reaches the `T`
 

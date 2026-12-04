@@ -35,6 +35,9 @@ class CLISession:
     is_error: bool = False
     # the HTTP status a provider reported beside a terminal error, when it reported one
     error_status: Any = None
+    # the provider's newest report on the account's usage windows, as it gave it, with
+    # the time it was read: ``{"observed_at": <ISO 8601 UTC>, "info": {...}}``
+    rate_limit: dict[str, Any] | None = None
     summary: dict | None = None
     activity: dict | None = None
 

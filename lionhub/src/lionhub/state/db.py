@@ -70,6 +70,7 @@ from lionhub.state.compat import _Guard as _CompatibilityGuard
 from lionhub.state.compat import _quote as _quote_identifier
 from lionhub.state.engine import (
     SQLITE_BUSY_TIMEOUT_MS,
+    WAL_INDEX_LOCK,
     dialect_of,
     make_compatibility_engine,
     make_engine,
@@ -246,7 +247,7 @@ def _github_poll_target(schedule: Mapping[str, Any]) -> dict[str, Any]:
 
 # Shape and write guarantees of the schema. Creation and migration stamp the version only
 # after the required changes are ready.
-SCHEMA_VERSION = "10"
+SCHEMA_VERSION = "11"
 _CHAIN_DECISION_SCHEMA_VERSION = 7
 _ENGINE_DEF_IDENTITY_SCHEMA_VERSION = 8
 _ENGINE_DEF_IDENTITY_GUARD = (
@@ -273,6 +274,10 @@ _SESSION_TERMINAL_FILTER = (
 _SESSION_ENDED_AT_BACKFILL_FILTER = f"ended_at IS NULL AND {_SESSION_TERMINAL_FILTER}"
 # The ``schema_meta.version`` values a lionagi release writes: a whole number, no sign or padding.
 _RECORDED_VERSION = re.compile(r"[1-9][0-9]*")
+# A pull request head as GitHub reports it: a SHA-1 or SHA-256 commit id, lowercase hex.
+_GITHUB_HEAD_SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+# Heads per ``dispatched_github_heads`` query, under SQLite's bound-parameter ceiling.
+_GITHUB_HEAD_READ_CHUNK = 200
 # The Studio Operator store keeps its tables in the StateDB file and creates them itself, so they can
 # be there before any StateDB open has written schema_meta (apps/studio/backend/src/lionagi_studio/operator/store.py).
 _OPERATOR_TABLES = frozenset(
@@ -1512,7 +1517,10 @@ class StateDB:
             elif _log_has_frames(opened):
                 # The log is read whatever the file shows: a row it holds is the store's row.
                 sidecar = True
-                reread = _read_lineage(_read_only_uri(filename, uri, immutable=False))
+                # Under WAL_INDEX_LOCK, so no writable connection in this process first reads
+                # the log's index while this read-only one may hold the only mapping of it.
+                with WAL_INDEX_LOCK:
+                    reread = _read_lineage(_read_only_uri(filename, uri, immutable=False))
                 current = _UNREAD if reread is None else reread[1]
                 if current is _UNREAD:
                     current = _read_lineage_from_a_copy(opened, "-wal")
@@ -2898,7 +2906,8 @@ class StateDB:
               library_ref             TEXT,
               library_content_hash    TEXT,
               dispatched_at           REAL,
-              resume_packet           JSON
+              resume_packet           JSON,
+              notice                  JSON
             )
             """,
             # SQLite drops installed schedule-run triggers with the old table.
@@ -6629,6 +6638,7 @@ class StateDB:
             "invocation_id",
             "dispatched_at",
             "resume_packet",
+            "notice",
         }
         bad = set(fields) - allowed
         if bad:
@@ -6658,8 +6668,9 @@ class StateDB:
             params = dict(fields)
             params["_id"] = run_id
             stmt = text(f"UPDATE schedule_runs SET {sets} WHERE id = :_id")  # noqa: S608
-            if "resume_packet" in fields:
-                stmt = stmt.bindparams(bindparam("resume_packet", type_=JSON(none_as_null=True)))
+            for json_field in ("resume_packet", "notice"):
+                if json_field in fields:
+                    stmt = stmt.bindparams(bindparam(json_field, type_=JSON(none_as_null=True)))
             async with self._tx() as conn:
                 await conn.execute(stmt, params)
 
@@ -7029,6 +7040,223 @@ class StateDB:
             ).first()
         return row is not None
 
+    async def dispatched_github_heads(
+        self, schedule_id: str, heads: Iterable[tuple[Any, Any]]
+    ) -> set[tuple[int, str]]:
+        """The ``(pr_number, head_sha)`` pairs of *heads* that *schedule_id* already fired for.
+
+        A pair counts once one of the schedule's run rows carries it in
+        ``trigger_context.github_events``, unless that row was refused before any
+        process started (``dispatched_at`` null with status ``failed``, ``skipped``,
+        ``cancelled`` or ``timed_out``, the last when the stale-run reaper ended a row that
+        never launched), since nothing ran on that head. A pair whose number is not an
+        int or whose sha is not a lowercase hex commit id is never matched, so the
+        text prefilter below binds only hex.
+        """
+        wanted = {
+            (pr, sha)
+            for pr, sha in heads
+            if isinstance(pr, int)
+            and not isinstance(pr, bool)
+            and isinstance(sha, str)
+            and _GITHUB_HEAD_SHA_RE.fullmatch(sha)
+        }
+        found: set[tuple[int, str]] = set()
+        shas = sorted({sha for _, sha in wanted})
+        for start in range(0, len(shas), _GITHUB_HEAD_READ_CHUNK):
+            chunk = shas[start : start + _GITHUB_HEAD_READ_CHUNK]
+            params: dict[str, Any] = {"schedule_id": schedule_id}
+            for i, sha in enumerate(chunk):
+                params[f"sha{i}"] = f"%{sha}%"
+            matches = " OR ".join(
+                f"CAST(trigger_context AS TEXT) LIKE :sha{i}" for i in range(len(chunk))
+            )
+            # Only the generated parameter names are interpolated; every value is bound.
+            rows = await self._read_rows(
+                "SELECT trigger_context FROM schedule_runs "  # noqa: S608
+                "WHERE schedule_id = :schedule_id "
+                "AND NOT (dispatched_at IS NULL "
+                "AND status IN ('failed', 'skipped', 'cancelled', 'timed_out')) "
+                f"AND ({matches})",
+                params,
+            )
+            for row in rows:
+                context = row.get("trigger_context")
+                if isinstance(context, str):
+                    try:
+                        context = json.loads(context)
+                    except ValueError:
+                        continue
+                events = context.get("github_events") if isinstance(context, dict) else None
+                if not isinstance(events, list):
+                    continue
+                for github_event in events:
+                    if not isinstance(github_event, dict):
+                        continue
+                    pr, sha = github_event.get("pr_number"), github_event.get("head_sha")
+                    if (
+                        isinstance(pr, int)
+                        and not isinstance(pr, bool)
+                        and isinstance(sha, str)
+                        and (pr, sha) in wanted
+                    ):
+                        found.add((pr, sha))
+        return found
+
+    async def record_github_result_heads(
+        self,
+        schedule_id: str,
+        repo: str,
+        heads: Iterable[tuple[Any, Any]],
+        *,
+        seen_at: float,
+    ) -> None:
+        """Record when *schedule_id* first saw each ``(pr_number, head_sha)`` of *repo*.
+
+        A pair already recorded keeps its first ``first_seen_at``. A pair whose number is not a
+        positive int or whose sha is not a lowercase hex commit id is skipped.
+        """
+        rows = [
+            {
+                "schedule_id": schedule_id,
+                "repo": repo,
+                "pr_number": pr,
+                "head_sha": sha,
+                "first_seen_at": seen_at,
+            }
+            for pr, sha in dict.fromkeys(heads)
+            if isinstance(pr, int)
+            and not isinstance(pr, bool)
+            and pr > 0
+            and isinstance(sha, str)
+            and _GITHUB_HEAD_SHA_RE.fullmatch(sha)
+        ]
+        if not rows:
+            return
+        async with self._tx() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO schedule_result_heads "
+                    "(schedule_id, repo, pr_number, head_sha, first_seen_at, alerted_at) "
+                    "VALUES (:schedule_id, :repo, :pr_number, :head_sha, :first_seen_at, NULL) "
+                    "ON CONFLICT (schedule_id, repo, pr_number, head_sha) DO NOTHING"
+                ),
+                rows,
+            )
+
+    async def due_github_result_heads(
+        self, schedule_id: str, *, seen_before: float
+    ) -> list[dict[str, Any]]:
+        """The heads *schedule_id* first saw at or before *seen_before* and has neither alerted
+        on nor settled."""
+        return await self._read_rows(
+            "SELECT * FROM schedule_result_heads WHERE schedule_id = :sid "
+            "AND alerted_at IS NULL AND settled_at IS NULL AND first_seen_at <= :before "
+            "ORDER BY first_seen_at, repo, pr_number, head_sha",
+            {"sid": schedule_id, "before": seen_before},
+        )
+
+    async def claim_github_result_alert(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        head_sha: str,
+        *,
+        alerted_at: float,
+    ) -> bool:
+        """Stamp one head's ``alerted_at``; True only for the caller whose write set it.
+
+        The write is guarded on ``alerted_at`` still being null, so of two callers, or a
+        caller retrying after a crash, exactly one is told to send the alert.
+        """
+        async with self._tx() as conn:
+            result = await conn.execute(
+                text(
+                    "UPDATE schedule_result_heads SET alerted_at = :alerted_at "
+                    "WHERE schedule_id = :sid AND repo = :repo AND pr_number = :pr "
+                    "AND head_sha = :sha AND alerted_at IS NULL"
+                ),
+                {
+                    "alerted_at": alerted_at,
+                    "sid": schedule_id,
+                    "repo": repo,
+                    "pr": pr_number,
+                    "sha": head_sha,
+                },
+            )
+        return result.rowcount == 1
+
+    async def settle_github_result_head(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        head_sha: str,
+        *,
+        settled_at: float,
+    ) -> bool:
+        """Stamp one head's ``settled_at`` once its completed result is found; True when this
+        write set it.
+
+        A settled head leaves :meth:`due_github_result_heads`, so its result is read once. The
+        row stays, so a later sight of the same head keeps it settled. A head already alerted
+        on or settled is left as it is.
+        """
+        async with self._tx() as conn:
+            result = await conn.execute(
+                text(
+                    "UPDATE schedule_result_heads SET settled_at = :settled_at "
+                    "WHERE schedule_id = :sid AND repo = :repo AND pr_number = :pr "
+                    "AND head_sha = :sha AND alerted_at IS NULL AND settled_at IS NULL"
+                ),
+                {
+                    "settled_at": settled_at,
+                    "sid": schedule_id,
+                    "repo": repo,
+                    "pr": pr_number,
+                    "sha": head_sha,
+                },
+            )
+        return result.rowcount == 1
+
+    async def delete_github_result_heads(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        *,
+        head_sha: str | None = None,
+    ) -> int:
+        """Delete one pull request's head rows, or only *head_sha*'s row when it is given."""
+        sql = (
+            "DELETE FROM schedule_result_heads WHERE schedule_id = :sid "
+            "AND repo = :repo AND pr_number = :pr"
+        )
+        params: dict[str, Any] = {"sid": schedule_id, "repo": repo, "pr": pr_number}
+        if head_sha is not None:
+            sql += " AND head_sha = :sha"
+            params["sha"] = head_sha
+        async with self._tx() as conn:
+            result = await conn.execute(text(sql), params)
+        return result.rowcount
+
+    async def prune_github_result_heads(self, *, alerted_before: float, seen_before: float) -> int:
+        """Delete head rows alerted or settled before *alerted_before*, or neither and first
+        seen before *seen_before*; returns how many went."""
+        async with self._tx() as conn:
+            result = await conn.execute(
+                text(
+                    "DELETE FROM schedule_result_heads WHERE "
+                    "(alerted_at IS NOT NULL AND alerted_at < :alerted_before) "
+                    "OR (settled_at IS NOT NULL AND settled_at < :alerted_before) "
+                    "OR (alerted_at IS NULL AND settled_at IS NULL "
+                    "AND first_seen_at < :seen_before)"
+                ),
+                {"alerted_before": alerted_before, "seen_before": seen_before},
+            )
+        return result.rowcount
+
     async def list_undispatched_schedule_runs(self) -> list[dict[str, Any]]:
         """Occurrence rows that committed but whose external process launch was never confirmed."""
         return await self._read_rows(
@@ -7248,7 +7476,8 @@ class StateDB:
             raise ValueError("after_started_at and after_id must be provided together")
 
         query = (
-            "SELECT inv.id, inv.started_at, inv.updated_at, inv.session_count, inv.ended_at, "
+            "SELECT inv.id, inv.skill, inv.started_at, inv.updated_at, inv.session_count, "
+            "  inv.ended_at, "
             "  ( SELECT sr.action_kind FROM schedule_runs sr "
             "    WHERE sr.invocation_id = inv.id "
             "    ORDER BY COALESCE(sr.created_at, 0) DESC, sr.id DESC LIMIT 1 "
@@ -8891,6 +9120,7 @@ class StateDB:
             "status_evidence_refs",
             "payload",
             "resume_packet",
+            "notice",
         ):
             if key in d and isinstance(d[key], str):
                 try:

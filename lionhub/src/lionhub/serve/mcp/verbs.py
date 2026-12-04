@@ -732,6 +732,32 @@ _REGISTERED: tuple[Verb, ...] = (
         },
     ),
     Verb(
+        name="stats.accounts",
+        summary=("Each subscription account's usage windows, as its provider last reported them."),
+        executor="machine",
+        cli_path="stats accounts",
+        admits=(),
+        refuses={
+            "json": (
+                "shapes the human printout only; the machine result is already the "
+                "envelope and carries the same figures"
+            )
+        },
+    ),
+    Verb(
+        name="stats.host",
+        summary="Load average and memory pressure level of the machine this server runs on.",
+        executor="machine",
+        cli_path="stats host",
+        admits=(),
+        refuses={
+            "json": (
+                "shapes the human printout only; the machine result is already the "
+                "envelope and carries the same figures"
+            )
+        },
+    ),
+    Verb(
         name="stats.runs",
         summary="Run counts and first/last timestamps, grouped by project/kind/agent/model/status.",
         executor="machine",
@@ -815,6 +841,23 @@ _REGISTERED: tuple[Verb, ...] = (
         "One plugin's version, trust state, and everything its manifest declares.",
         admits=("name",),
     ),
+    _machine(
+        "session list",
+        "Named interactive sessions, newest first, each judged live or ended as of this "
+        "read: the live ones, or every one with all.",
+        admits=("all", "limit"),
+    ),
+    _machine(
+        "session show",
+        "One named interactive session: its account, conversation id, process and state.",
+        admits=("name",),
+    ),
+    _machine(
+        "session end",
+        "Stop a live named interactive session: SIGTERM to its terminal job, SIGKILL "
+        "after five seconds, then the end recorded.",
+        admits=("name",),
+    ),
 )
 
 
@@ -854,6 +897,12 @@ _STORE_MUTATION = (
 _LONG_RUNNING = (
     "it runs for as long as the process lives rather than returning a result, so "
     "it is a process to start, not a call to make"
+)
+
+_HARNESS_HOOK = (
+    "it is a harness's hook command: it reads one hook event from stdin and answers with "
+    "the exit code and output that harness acts on, and under this server stdin carries "
+    "the protocol itself"
 )
 
 # Separate from _STORE_MUTATION, whose objection is that a write invalidates
@@ -903,6 +952,12 @@ ABSENT: tuple[AbsentVerb, ...] = (
         _PRIVILEGE,
     ),
     *_absent(
+        "hooks",
+        ("run",),
+        "Answering a Claude Code or Codex hook event from hooks_external.",
+        _HARNESS_HOOK,
+    ),
+    *_absent(
         "state",
         ("checkpoint", "prune", "vacuum", "import", "import-teams"),
         "Writes against the lifecycle store.",
@@ -919,6 +974,15 @@ ABSENT: tuple[AbsentVerb, ...] = (
         ("start",),
         "The Studio server.",
         _LONG_RUNNING,
+    ),
+    *_absent(
+        "session",
+        ("start", "resume"),
+        "Running a named interactive session.",
+        (
+            "it runs the provider's interactive program in the caller's own terminal for "
+            "as long as the session lives, and this server has no terminal to give it"
+        ),
     ),
     AbsentVerb(
         name="mirror",

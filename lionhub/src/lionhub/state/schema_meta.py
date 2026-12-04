@@ -351,6 +351,62 @@ Index(
     cli_worker_spawns.c.generation_id,
 )
 
+# interactive_sessions: a provider CLI run in a terminal under a name (ADR-0143). One row per
+# session, relaunched in place by a resume; ``launch`` counts the launches so a write from an
+# earlier one never lands on a later one.
+
+interactive_sessions = Table(
+    "interactive_sessions",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("profile", Text),
+    Column("provider", Text, nullable=False),
+    Column("model", Text),
+    Column("effort", Text),
+    Column("account", Text),
+    Column("codex_home", Text),
+    Column("provider_session_id", Text),
+    Column("cwd", Text, nullable=False),
+    Column("terminal", Text, nullable=False),
+    Column("holder_pid", Integer),
+    Column("holder_started", Float),
+    Column("pid", Integer),
+    Column("pid_started", Float),
+    Column("launch", Integer, nullable=False, server_default=text("1")),
+    Column("started_at", Float, nullable=False),
+    Column("ended_at", Float),
+    Column("end_reason", Text),
+    Column("exit_code", Integer),
+    Column("accounts", Text, nullable=False, server_default=text("'[]'")),
+    Column("updated_at", Float, nullable=False),
+    CheckConstraint("provider IN ('claude_code','codex')", name="ck_interactive_sessions_provider"),
+    CheckConstraint(
+        "end_reason IS NULL OR end_reason IN ('exited','ended','found_dead','failed_to_start')",
+        name="ck_interactive_sessions_end_reason",
+    ),
+)
+
+Index(
+    "idx_interactive_sessions_live_name",
+    interactive_sessions.c.name,
+    unique=True,
+    sqlite_where=text("ended_at IS NULL"),
+    postgresql_where=text("ended_at IS NULL"),
+)
+Index(
+    "idx_interactive_sessions_live_terminal",
+    interactive_sessions.c.terminal,
+    unique=True,
+    sqlite_where=text("ended_at IS NULL"),
+    postgresql_where=text("ended_at IS NULL"),
+)
+Index(
+    "idx_interactive_sessions_name",
+    interactive_sessions.c.name,
+    interactive_sessions.c.started_at,
+)
+
 # branches
 
 branches = Table(
@@ -762,6 +818,9 @@ schedule_runs = Table(
     # Element.to_dict(mode="db") payload. NULL means no resume state has
     # been captured for this run.
     Column("resume_packet", JSON),
+    # What became of the result notice of a github run whose filter sets
+    # notify; see schema.sql.
+    Column("notice", JSON),
 )
 
 Index("idx_sched_runs_schedule", schedule_runs.c.schedule_id, schedule_runs.c.fired_at)
@@ -798,6 +857,26 @@ Index(
     schedule_runs.c.status,
     sqlite_where=text("status IN ('queued', 'running', 'retry_wait')"),
     postgresql_where=text("status IN ('queued', 'running', 'retry_wait')"),
+)
+
+# schedule_result_heads
+# First sight of each pull request head for a result_within schedule; see schema.sql.
+
+schedule_result_heads = Table(
+    "schedule_result_heads",
+    metadata,
+    Column(
+        "schedule_id",
+        Text,
+        ForeignKey("schedules.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("repo", Text, primary_key=True),
+    Column("pr_number", Integer, primary_key=True),
+    Column("head_sha", Text, primary_key=True),
+    Column("first_seen_at", Float, nullable=False),
+    Column("alerted_at", Float),
+    Column("settled_at", Float),
 )
 
 # workers

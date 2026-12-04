@@ -11,6 +11,7 @@ import os
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -173,12 +174,44 @@ def test_a_tree_carrying_leg_configuration_is_refused(tmp_path: Path, name: str)
 def git_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
     calls: list[tuple[str, ...]] = []
 
-    async def _record(*args: str) -> tuple[int, str]:
+    async def _record(*args: str, timeout: float | None = None) -> tuple[int, str]:
         calls.append(args)
         return 0, ""
 
     monkeypatch.setattr(leg_host, "_git", _record)
     return calls
+
+
+def test_removal_is_bounded_in_time(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    timeouts: list[float | None] = []
+
+    async def _record(*args: str, timeout: float | None = None) -> tuple[int, str]:
+        timeouts.append(timeout)
+        return 0, ""
+
+    monkeypatch.setattr(leg_host, "_git", _record)
+    repo = leg_host.load_repos()["lionagi"]
+    assert asyncio.run(leg_host.remove_worktree(repo, "0123abcd4567")) is True
+    assert timeouts == [leg_host._REMOVE_TIMEOUT_S]
+    assert 0 < leg_host._REMOVE_TIMEOUT_S < float("inf")
+
+
+def test_a_git_command_past_its_time_bound_is_killed(monkeypatch: pytest.MonkeyPatch) -> None:
+    spawned: list[asyncio.subprocess.Process] = []
+    real_exec = asyncio.create_subprocess_exec
+
+    async def _hang(*args, **kwargs):
+        proc = await real_exec("/bin/sleep", "30", **kwargs)
+        spawned.append(proc)
+        return proc
+
+    monkeypatch.setattr(leg_host.asyncio, "create_subprocess_exec", _hang)
+    started = time.monotonic()
+    rc, out = asyncio.run(leg_host._git("worktree", "remove", timeout=0.2))
+    assert time.monotonic() - started < 10
+    assert rc != 0 and "did not finish within 0.2s" in out
+    [proc] = spawned
+    assert proc.returncode is not None
 
 
 @pytest.mark.parametrize(
@@ -312,6 +345,29 @@ def test_a_result_keeps_the_last_bytes_and_says_it_was_cut(
     assert mode == 0o600
     with pytest.raises(ValueError):
         leg_host.result_path("../../etc/passwd")
+
+
+def test_outputs_are_kept_beside_the_result_whichever_comes_first(host: Path) -> None:
+    kept = [{"path": "out.md", "sha256": "a" * 64, "size": 3}]
+    leg_host.write_result("0123abcd4567", b"done", total=4)
+    leg_host.write_outputs("0123abcd4567", kept)
+    assert leg_host.read_result("0123abcd4567") == {
+        "result": "done",
+        "truncated": False,
+        "outputs": kept,
+    }
+    # A leg that ended with no result still has its outputs read.
+    leg_host.write_outputs("89abcdef0123", [{"path": "out.md", "error": "not_run"}])
+    assert leg_host.read_result("89abcdef0123") == {
+        "result": None,
+        "truncated": False,
+        "outputs": [{"path": "out.md", "error": "not_run"}],
+    }
+    assert stat.S_IMODE(leg_host.result_path("89abcdef0123").stat().st_mode) == 0o600
+    assert sorted(p.name for p in leg_host.result_path("89abcdef0123").parent.iterdir()) == [
+        "0123abcd4567.json",
+        "89abcdef0123.json",
+    ]
 
 
 # Starting.
@@ -741,6 +797,11 @@ def test_a_leg_host_refuses_other_writes_but_only_after_the_bearer(
         "named_account": True,
         "max_concurrent": 2,
         "hold_lock": False,
+        "inputs": True,
+        "max_inputs": 64,
+        "max_blob_bytes": 64 * 1024 * 1024,
+        "outputs": True,
+        "max_outputs": 64,
     }
 
 

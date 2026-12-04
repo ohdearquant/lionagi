@@ -264,7 +264,7 @@ class _SessionServiceRaising:
     def __init__(self, exc: ImportError) -> None:
         self.exc = exc
 
-    async def get_session(self, _session_id):
+    async def get_session(self, _session_id, **_kwargs):
         raise self.exc
 
 
@@ -286,7 +286,7 @@ class _SessionServiceReturning:
     def __init__(self, session: dict) -> None:
         self.session = session
 
-    async def get_session(self, _session_id):
+    async def get_session(self, _session_id, **_kwargs):
         return self.session
 
 

@@ -1,0 +1,18 @@
+{
+  "path": "stats host",
+  "schema": {
+    "additionalProperties": false,
+    "description": "Read the 1, 5 and 15 minute load averages and the kernel's memory pressure level (darwin only) of the machine this command runs on. Read-only: both come from the kernel in this process, and no other process is started.",
+    "properties": {
+      "json": {
+        "default": false,
+        "description": "Emit one JSON object instead of aligned lines.",
+        "type": "boolean",
+        "x-flag": "--json"
+      }
+    },
+    "title": "stats host",
+    "type": "object"
+  },
+  "stage": "static"
+}

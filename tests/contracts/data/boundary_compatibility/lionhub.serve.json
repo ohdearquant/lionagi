@@ -41,6 +41,9 @@
       "os.getenv:\"LIONAGI_STUDIO_HOST\"",
       "os.getenv:\"LIONAGI_STUDIO_HOST\""
     ],
+    "lionhub/src/lionhub/serve/daemon/leg_files.py": [
+      "os.environ.get:name"
+    ],
     "lionhub/src/lionhub/serve/daemon/leg_host.py": [
       "os.environ.get:_HOLD_LOCK_ENV",
       "os.environ.get:_MAX_LAUNCHES_ENV",
@@ -89,6 +92,15 @@
       "from lionagi.ln import lazy_import",
       "__all__ = (\"main\",)",
       "def __getattr__(name: str):\n    # Keep the composition root lazy when importing the CLI package itself.\n    if name == \"main\":\n        return lazy_import(name, {\"main\": (\"main\", \"main\")}, __name__, globals())\n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")"
+    ],
+    "lionhub/src/lionhub/serve/cli/_account_usage.py": [
+      "__all__ = (\n    \"CODEX_ROLLOUT_LIMIT\",\n    \"CODEX_TAIL_BYTES\",\n    \"RUN_SCAN_LIMIT\",\n    \"UTILIZATION_SCALE_UNKNOWN\",\n    \"account_usage\",\n    \"claude_reports\",\n    \"claude_usage\",\n    \"codex_usage\",\n)"
+    ],
+    "lionhub/src/lionhub/serve/cli/_host_load.py": [
+      "__all__ = (\n    \"PRESSURE_LEVELS\",\n    \"REASON_UNRECOGNIZED\",\n    \"REASON_UNSUPPORTED_PLATFORM\",\n    \"host_load\",\n    \"load_average\",\n    \"memory_pressure\",\n)"
+    ],
+    "lionhub/src/lionhub/serve/cli/_remote_record.py": [
+      "__all__ = (\n    \"RemoteRecord\",\n    \"caller_gone\",\n    \"close_manifest\",\n    \"close_row\",\n    \"create_row\",\n    \"note_manifest\",\n    \"reason_for\",\n    \"running_rows\",\n    \"start_run\",\n)"
     ],
     "lionhub/src/lionhub/serve/cli/catalog.py": [
       "__all__ = (\n    \"build_cli_parser\",\n    \"command_exists\",\n    \"iter_cli_seeds\",\n    \"load_cli_command\",\n    \"seed_for\",\n)"
@@ -170,7 +182,7 @@
       "def __getattr__(name: str) -> Any:\n    alias = _DEPRECATED_ALIASES.get(name)\n    if alias is None:\n        raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")\n    import warnings\n\n    from lionagi.ln import import_module\n\n    target, removed_in = alias\n    warnings.warn(\n        f\"{_OLD_NAME}.{name} is deprecated and will be removed in lionagi {removed_in}. \"\n        f\"Import from {target} instead.\",\n        DeprecationWarning,\n        stacklevel=2,\n    )\n    module, _, attribute = target.rpartition(\".\")\n    return getattr(import_module(module), attribute)"
     ],
     "lionhub/src/lionhub/serve/cli/remote.py": [
-      "__all__ = (\n    \"RemoteError\",\n    \"add_remote_subparser\",\n    \"load_remote\",\n    \"run_remote\",\n)"
+      "__all__ = (\n    \"RemoteError\",\n    \"add_remote_subparser\",\n    \"kill_remote_row\",\n    \"load_remote\",\n    \"preview_remote_kill\",\n    \"run_remote\",\n)"
     ],
     "lionhub/src/lionhub/serve/cli/state.py": [
       "__all__ = [\n    # import helpers\n    \"RUNS_ROOT\",\n    \"_mtime_as_float\",\n    \"_msg_from_collection_entry\",\n    \"_import_runs\",\n    \"_STATUS_MAP\",\n    \"_EXIT_CODE_STATUS_MAP\",\n    \"_derive_import_status\",\n    \"_derive_timestamps\",\n    \"_import_one_run\",\n    \"_import_teams\",\n    # ops helpers\n    \"_format_bytes\",\n    \"_list_sessions\",\n    \"_print_stats\",\n    \"_collect_message_breakdown\",\n    \"_checkpoint\",\n    \"_vacuum\",\n    \"_prune\",\n    \"_prune_candidates\",\n    \"_null_content\",\n    \"_null_content_candidates\",\n    \"_null_content_targets\",\n    \"_doctor\",\n    # CLI entrypoints\n    \"add_state_subparser\",\n    \"run_state\",\n    \"machine_result\",\n]"
@@ -202,8 +214,11 @@
     "lionhub/src/lionhub/serve/daemon/launch_access.py": [
       "__all__ = (\n    \"DECISION_CAPABILITY_TTL_S\",\n    \"DECISION_SCOPE\",\n    \"DECISION_TOKEN_HEADER\",\n    \"DecisionPrincipal\",\n    \"PAIRING_CODE_TTL_S\",\n    \"PAIRING_REDEEM_PATH\",\n    \"begin_serving\",\n    \"daemon_epoch\",\n    \"is_launch_origin\",\n    \"launch_bearer\",\n    \"mint_decision_capability\",\n    \"mint_pairing_code\",\n    \"redeem_pairing_code\",\n    \"redeem_pairing_grant\",\n    \"reset_launch_access\",\n    \"resolve_decision_capability\",\n    \"revoke_decision_capability\",\n)"
     ],
+    "lionhub/src/lionhub/serve/daemon/leg_files.py": [
+      "__all__ = (\n    \"BLOB_RETENTION_SECONDS\",\n    \"MAX_INPUTS\",\n    \"MAX_OUTPUTS\",\n    \"MAX_TOTAL_INPUT_BYTES\",\n    \"MAX_TOTAL_OUTPUT_BYTES\",\n    \"BlobPins\",\n    \"BlobTooLargeError\",\n    \"LegFileError\",\n    \"LegInput\",\n    \"StoreFullError\",\n    \"blob_path\",\n    \"blob_size\",\n    \"collect_outputs\",\n    \"max_blob_bytes\",\n    \"max_store_bytes\",\n    \"open_blob\",\n    \"parse_inputs\",\n    \"parse_outputs\",\n    \"pin_blobs\",\n    \"place_inputs\",\n    \"refresh_blob\",\n    \"store_blob\",\n    \"sweep_blobs\",\n    \"validate_leg_path\",\n)"
+    ],
     "lionhub/src/lionhub/serve/daemon/leg_host.py": [
-      "__all__ = (\n    \"LEG_HOST_ENV\",\n    \"LegLaunch\",\n    \"LegSetupError\",\n    \"LegRepo\",\n    \"capabilities\",\n    \"enabled\",\n    \"leg_env\",\n    \"load_repos\",\n    \"make_worktree\",\n    \"max_launches\",\n    \"read_result\",\n    \"remove_worktree\",\n    \"result_path\",\n    \"startup_refusals\",\n    \"sweep_worktrees\",\n    \"validate_launch\",\n    \"worktree_refusal\",\n    \"write_result\",\n)"
+      "__all__ = (\n    \"LEG_HOST_ENV\",\n    \"LegLaunch\",\n    \"LegSetupError\",\n    \"LegRepo\",\n    \"capabilities\",\n    \"enabled\",\n    \"leg_env\",\n    \"load_repos\",\n    \"make_worktree\",\n    \"max_launches\",\n    \"read_result\",\n    \"remove_worktree\",\n    \"result_path\",\n    \"startup_refusals\",\n    \"sweep_worktrees\",\n    \"validate_launch\",\n    \"worktree_refusal\",\n    \"write_outputs\",\n    \"write_result\",\n)"
     ],
     "lionhub/src/lionhub/serve/daemon/reconnect.py": [
       "__all__ = (\n    \"ReconnectChannel\",\n    \"current_uid\",\n    \"default_socket_path\",\n    \"peer_uid\",\n    \"port_proof\",\n    \"read_reconnect_reply\",\n    \"state_dir\",\n    \"unix_sockets_supported\",\n)"
@@ -277,6 +292,12 @@
     ]
   },
   "public_definitions": {
+    "lionhub/src/lionhub/serve/cli/_account_usage.py": [
+      "account_usage",
+      "claude_reports",
+      "claude_usage",
+      "codex_usage"
+    ],
     "lionhub/src/lionhub/serve/cli/_agent_depth.py": [
       "stamp_agent_depth",
       "stamp_worker_depth"
@@ -292,11 +313,27 @@
       "resolve_and_build_context_block",
       "resolve_context_refs"
     ],
+    "lionhub/src/lionhub/serve/cli/_host_load.py": [
+      "host_load",
+      "load_average",
+      "memory_pressure"
+    ],
     "lionhub/src/lionhub/serve/cli/_notify_outcomes.py": [
       "DurableRunRecorder"
     ],
     "lionhub/src/lionhub/serve/cli/_pid_quarantine.py": [
       "quarantine_identity"
+    ],
+    "lionhub/src/lionhub/serve/cli/_remote_record.py": [
+      "RemoteRecord",
+      "caller_gone",
+      "close_manifest",
+      "close_row",
+      "create_row",
+      "note_manifest",
+      "reason_for",
+      "running_rows",
+      "start_run"
     ],
     "lionhub/src/lionhub/serve/cli/agent.py": [
       "add_agent_subparser",
@@ -529,12 +566,20 @@
       "Remote",
       "RemoteError",
       "add_remote_subparser",
+      "kill_remote_row",
       "load_remote",
+      "preview_remote_kill",
       "run_remote"
     ],
     "lionhub/src/lionhub/serve/cli/schedule.py": [
       "run_schedule",
       "run_schedule_quick_create"
+    ],
+    "lionhub/src/lionhub/serve/cli/session.py": [
+      "add_session_subparser",
+      "machine_result",
+      "public_session",
+      "run_session"
     ],
     "lionhub/src/lionhub/serve/cli/skill.py": [
       "list_skill_names",
@@ -625,6 +670,27 @@
       "resolve_decision_capability",
       "revoke_decision_capability"
     ],
+    "lionhub/src/lionhub/serve/daemon/leg_files.py": [
+      "BlobPins",
+      "BlobTooLargeError",
+      "LegFileError",
+      "LegInput",
+      "StoreFullError",
+      "blob_path",
+      "blob_size",
+      "collect_outputs",
+      "max_blob_bytes",
+      "max_store_bytes",
+      "open_blob",
+      "parse_inputs",
+      "parse_outputs",
+      "pin_blobs",
+      "place_inputs",
+      "refresh_blob",
+      "store_blob",
+      "sweep_blobs",
+      "validate_leg_path"
+    ],
     "lionhub/src/lionhub/serve/daemon/leg_host.py": [
       "LegLaunch",
       "LegRepo",
@@ -642,6 +708,7 @@
       "sweep_worktrees",
       "validate_launch",
       "worktree_refusal",
+      "write_outputs",
       "write_result"
     ],
     "lionhub/src/lionhub/serve/daemon/reconnect.py": [
@@ -746,11 +813,14 @@
       "LiExecutableUnavailableError",
       "TooManyLaunchesError",
       "cancel_launch",
+      "get_leg_blob",
       "launch",
       "launch_capabilities",
       "launch_detached_argv",
       "launch_result",
       "launch_run",
+      "leg_blob_stat",
+      "put_leg_blob",
       "shutdown_launches"
     ],
     "lionhub/src/lionhub/serve/daemon/services/pairing.py": [
@@ -854,6 +924,8 @@
       "get_session_by_cc_id",
       "get_session_messages_after",
       "get_session_route",
+      "get_session_stats",
+      "get_session_stats_route",
       "get_session_stream_state",
       "is_session_stream_done",
       "label_session_route",

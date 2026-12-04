@@ -88,6 +88,16 @@ REVIEWED_PATHS = frozenset(
         "schedule status",
         "schedule trigger",
         "schedule validate",
+        # Read-only: list and show open the store read-only and judge each session's
+        # liveness from its recorded pid and start time without writing.
+        "session list",
+        "session show",
+        # Ends one named session: SIGTERM, then SIGKILL after a grace period, only
+        # while the pid still carries the recorded start time, and to the program's
+        # process group only when that group is provably the session's own. A
+        # process owned by another user is refused. Start and resume are not on this
+        # surface, so nothing here launches a program.
+        "session end",
         "state ls",
         "state stats",
         # Read-only: reads the recorded schema version over a read-only
@@ -95,6 +105,14 @@ REVIEWED_PATHS = frozenset(
         "state version",
         # Read-only open; unsupported backends refused: no writes, creation, or migration.
         "state terminal-consumer list",
+        # Read-only: reads the declared accounts, the newest Codex rollouts under each
+        # account's home and the run records under the server's own home. It answers
+        # with account names and providers, never a credential's location, and starts
+        # no process.
+        "stats accounts",
+        # Read-only: two kernel counters read in the CLI's own process. It opens no
+        # store, names no path and starts no process.
+        "stats host",
         "stats runs",
         "team list",
         # Team coordination read/write. Reviewed together: all four act only on

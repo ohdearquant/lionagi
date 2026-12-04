@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 
 -- Must match SCHEMA_VERSION in db.py, which re-stamps this row on every open
 -- so a migrated database reports the shape it now has.
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '10');
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '11');
 INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('created_at', strftime('%s', 'now'));
 
 -- ── Message types (int enum for lion_class) ───────────────────────────────
@@ -283,6 +283,43 @@ CREATE TABLE IF NOT EXISTS cli_worker_spawns (
 );
 CREATE INDEX IF NOT EXISTS idx_cli_worker_spawns_session
   ON cli_worker_spawns(session_id, confirmed_empty_at, generation_id);
+
+-- Interactive sessions: a provider CLI run in a terminal under a name (ADR-0143).
+-- A resume relaunches the row in place; launch counts the launches.
+CREATE TABLE IF NOT EXISTS interactive_sessions (
+  id                  TEXT PRIMARY KEY,
+  name                TEXT NOT NULL,
+  profile             TEXT,
+  provider            TEXT NOT NULL,
+  model               TEXT,
+  effort              TEXT,
+  account             TEXT,
+  codex_home          TEXT,
+  provider_session_id TEXT,
+  cwd                 TEXT NOT NULL,
+  terminal            TEXT NOT NULL,
+  holder_pid          INTEGER,
+  holder_started      REAL,
+  pid                 INTEGER,
+  pid_started         REAL,
+  launch              INTEGER NOT NULL DEFAULT 1,
+  started_at          REAL NOT NULL,
+  ended_at            REAL,
+  end_reason          TEXT,
+  exit_code           INTEGER,
+  accounts            TEXT NOT NULL DEFAULT '[]',
+  updated_at          REAL NOT NULL,
+  CONSTRAINT ck_interactive_sessions_provider CHECK(provider IN ('claude_code','codex')),
+  CONSTRAINT ck_interactive_sessions_end_reason
+    CHECK(end_reason IS NULL OR end_reason IN ('exited','ended','found_dead','failed_to_start'))
+);
+-- One live session per name and per terminal.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_interactive_sessions_live_name
+  ON interactive_sessions(name) WHERE ended_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_interactive_sessions_live_terminal
+  ON interactive_sessions(terminal) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_interactive_sessions_name
+  ON interactive_sessions(name, started_at);
 
 -- ── Branches ──────────────────────────────────────────────────────────────
 -- A progression with identity.  Branch config (provider, model,
@@ -677,7 +714,10 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
   -- Nullable sidecar metadata blob for resuming a run, shaped like an
   -- Element.to_dict(mode="db") payload (arbitrary JSON-serializable dict).
   -- NULL means no resume state has been captured for this run.
-  resume_packet           JSON
+  resume_packet           JSON,
+  -- What became of the result notice of a github run whose filter sets notify:
+  -- JSON {target, delivered, reason, exit_code}. NULL when no notice was due.
+  notice                  JSON
 );
 
 CREATE INDEX IF NOT EXISTS idx_sched_runs_schedule
@@ -696,6 +736,22 @@ CREATE INDEX IF NOT EXISTS idx_schedule_runs_queue
 CREATE INDEX IF NOT EXISTS idx_schedule_runs_concurrency
   ON schedule_runs(concurrency_key, status)
   WHERE status IN ('queued', 'running', 'retry_wait');
+
+-- When a github schedule whose filter sets result_within first saw each pull
+-- request head, when it sent that head's missing-result alert, and when it
+-- found that head's completed result (settled_at; the deadline pass reads a
+-- settled head no more). Each head keeps its own clock; a row goes when its
+-- pull request is no longer open, with its schedule, or with retention.
+CREATE TABLE IF NOT EXISTS schedule_result_heads (
+  schedule_id    TEXT    NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+  repo           TEXT    NOT NULL,
+  pr_number      INTEGER NOT NULL,
+  head_sha       TEXT    NOT NULL,
+  first_seen_at  REAL    NOT NULL,
+  alerted_at     REAL,
+  settled_at     REAL,
+  PRIMARY KEY (schedule_id, repo, pr_number, head_sha)
+);
 
 -- ── Workers (ADR-0071 D5) ─────────────────────────────────────────────────
 -- Capability-matching worker registry, upserted by worker_tick's heartbeat

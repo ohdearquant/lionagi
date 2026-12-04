@@ -59,8 +59,14 @@
       "__all__ = (\n    \"spawn_roles\",\n    \"plan\",\n    \"fanout\",\n    \"build_fanout_graph\",\n    \"build_dag_graph\",\n    \"role_node_builder\",\n    \"grant_spawn\",\n    \"normalize_dep_indices\",\n)",
       "def __getattr__(name: str) -> object:\n    if name not in __all__ and name not in {\"patterns\", \"prompts\"}:\n        raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")\n\n    from importlib import import_module\n\n    if name == \"prompts\":\n        module = import_module(\".prompts\", __name__)\n        globals()[name] = module\n        return module\n\n    module = import_module(\".patterns\", __name__)\n    # Take one snapshot, retaining any explicit replacements on the parent.\n    exports = {export: getattr(module, export) for export in __all__}\n    namespace = globals()\n    for export, value in exports.items():\n        namespace.setdefault(export, value)\n    namespace[\"patterns\"] = module\n    return module if name == \"patterns\" else namespace[name]"
     ],
+    "lionhub/src/lionhub/orchestration/_remote_names.py": [
+      "__all__ = (\"KILL_ACTOR\", \"REMOTE_ACTOR\", \"REMOTE_SKILL\")"
+    ],
     "lionhub/src/lionhub/orchestration/arguments.py": [
       "__all__ = (\"BoundedInt\", \"BoundedString\", \"JsonArgument\")"
+    ],
+    "lionhub/src/lionhub/orchestration/completion_marker.py": [
+      "__all__ = (\n    \"CLEARED\",\n    \"MARKER_READ_BYTES\",\n    \"MAX_CONTINUATIONS\",\n    \"MAX_MARKER_TEXT_CHARS\",\n    \"MISSING\",\n    \"OUTSIDE\",\n    \"PRESENT\",\n    \"CompletionMarker\",\n    \"CompletionMarkerPresentError\",\n    \"check_marker\",\n    \"continuation_prompt\",\n    \"resolve_completion_marker\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/console.py": [
       "__all__ = (\n    \"configure_cli_logging\",\n    \"progress\",\n    \"hint\",\n    \"warn\",\n    \"log_error\",\n)"
@@ -142,7 +148,7 @@
       "__all__ = ()"
     ],
     "lionhub/src/lionhub/orchestration/schedule/validation.py": [
-      "__all__ = (\n    \"_GITHUB_OWNER_MAX\",\n    \"_GITHUB_OWNER_RE\",\n    \"_GITHUB_REPO_MAX\",\n    \"_GITHUB_REPO_NAME_RE\",\n    \"_GITHUB_REPO_TRAVERSAL\",\n    \"_GITHUB_FILTER_ALLOWED_EVENTS\",\n    \"_GITHUB_FILTER_ALLOWED_KEYS\",\n    \"_MERGED_MODE_MAX_PAGES\",\n    \"_validate_github_repo\",\n    \"_svc_validate_budget_tokens\",\n    \"_svc_validate_budget_usd\",\n    \"_svc_validate_command_args\",\n    \"_svc_validate_github_filter\",\n    \"_svc_validate_github_repo\",\n    \"_validate_flow_yaml_spec\",\n    \"merged_page_limit\",\n    \"validate_rate_limit\",\n)"
+      "__all__ = (\n    \"_GITHUB_OWNER_MAX\",\n    \"_GITHUB_OWNER_RE\",\n    \"_GITHUB_REPO_MAX\",\n    \"_GITHUB_REPO_NAME_RE\",\n    \"_GITHUB_REPO_TRAVERSAL\",\n    \"_GITHUB_FILTER_ALLOWED_EVENTS\",\n    \"_GITHUB_FILTER_ALLOWED_KEYS\",\n    \"_MERGED_MODE_MAX_PAGES\",\n    \"_validate_github_repo\",\n    \"_svc_validate_budget_tokens\",\n    \"_svc_validate_budget_usd\",\n    \"_svc_validate_command_args\",\n    \"_svc_validate_github_filter\",\n    \"_svc_validate_github_repo\",\n    \"_validate_flow_yaml_spec\",\n    \"RESULT_WITHIN_MAX_SECONDS\",\n    \"is_absolute_result_dir\",\n    \"is_valid_notify_target\",\n    \"merged_page_limit\",\n    \"result_within_seconds\",\n    \"validate_github_repo\",\n    \"validate_rate_limit\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/admit.py": [
       "__all__ = (\n    \"DEFAULT_KEY_CONCURRENCY\",\n    \"DEFAULT_WAITER_CAP_MULTIPLIER\",\n    \"AdmissionDecision\",\n    \"WorkerCaps\",\n    \"admit\",\n    \"allows_deferred_over_cap\",\n    \"declared_max_duration_seconds\",\n    \"holder_is_running\",\n    \"normalize_action_args\",\n    \"notify_request\",\n    \"validate_rate_limit\",\n    \"waiter_ahead_count\",\n)"
@@ -152,6 +158,12 @@
     ],
     "lionhub/src/lionhub/orchestration/scheduler/coordination.py": [
       "__all__ = (\"compute_files_overlap\",)"
+    ],
+    "lionhub/src/lionhub/orchestration/scheduler/result_file.py": [
+      "__all__ = (\"RESULT_CAP_BYTES\", \"ResultTarget\", \"read_result_status\", \"write_result_file\")"
+    ],
+    "lionhub/src/lionhub/orchestration/scheduler/result_notice.py": [
+      "__all__ = (\n    \"MISSING_RESULT_STATUS\",\n    \"NoticeOutcome\",\n    \"NoticeRoute\",\n    \"resolve_delivery_command\",\n    \"send_missing_result_alert\",\n    \"send_result_notice\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/signals.py": [
       "__all__ = (\n    \"ScheduleRunSucceeded\",\n    \"ScheduleRunFailed\",\n    \"ScheduleRunCancelled\",\n    \"SchedulerHandlerCancelled\",\n    \"SchedulerSignalBus\",\n    \"Handler\",\n    \"Predicate\",\n    \"build_schedule_run_signal\",\n    \"register_default_handlers\",\n    \"record_handler_failure\",\n)"
@@ -188,6 +200,13 @@
       "BoundedInt",
       "BoundedString",
       "JsonArgument"
+    ],
+    "lionhub/src/lionhub/orchestration/completion_marker.py": [
+      "CompletionMarker",
+      "CompletionMarkerPresentError",
+      "check_marker",
+      "continuation_prompt",
+      "resolve_completion_marker"
     ],
     "lionhub/src/lionhub/orchestration/console.py": [
       "configure_cli_logging"
@@ -487,7 +506,11 @@
       "scheduler_timezone_report"
     ],
     "lionhub/src/lionhub/orchestration/schedule/validation.py": [
+      "is_absolute_result_dir",
+      "is_valid_notify_target",
       "merged_page_limit",
+      "result_within_seconds",
+      "validate_github_repo",
       "validate_rate_limit"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/admit.py": [
@@ -530,7 +553,8 @@
     "lionhub/src/lionhub/orchestration/scheduler/github.py": [
       "GithubPollItem",
       "GithubPollResult",
-      "github_poll"
+      "github_poll",
+      "github_pull_head"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/lifecycle.py": [
       "get_phantom_count",
@@ -552,6 +576,18 @@
       "process_snapshot_diagnostics",
       "resolve_process_liveness",
       "resolve_process_liveness_probe"
+    ],
+    "lionhub/src/lionhub/orchestration/scheduler/result_file.py": [
+      "ResultTarget",
+      "read_result_status",
+      "write_result_file"
+    ],
+    "lionhub/src/lionhub/orchestration/scheduler/result_notice.py": [
+      "NoticeOutcome",
+      "NoticeRoute",
+      "resolve_delivery_command",
+      "send_missing_result_alert",
+      "send_result_notice"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/retention_archive.py": [
       "ArchiveVerificationError",
@@ -585,6 +621,7 @@
       "register_default_handlers"
     ],
     "lionhub/src/lionhub/orchestration/scheduler/subprocess.py": [
+      "GroupEnd",
       "SubprocessDeadlineExceededError",
       "build_argv",
       "render_action_prompt",

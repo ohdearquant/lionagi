@@ -266,6 +266,7 @@ is:
 |---|---|
 | `completed` | `run.completed.ok` |
 | `completed_empty` | `run.completed_empty.no_evidence` |
+| `completed_empty` when a declared completion marker is still present, its file is missing, or its path resolves outside the run's working directory, after the last allowed continuation (ADR-0108 Amendment 3) | `run.completed_empty.marker_present` |
 | `timed_out` | `run.timed_out.deadline` |
 | `aborted` | `run.cancelled.sigint` in `resolve_run_reason`; other writers may use `run.aborted.user` |
 | `cancelled` after external SIGTERM | `run.cancelled.sigterm` |

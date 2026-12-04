@@ -1669,6 +1669,13 @@ async def test_library_check_and_launch_profile_workflow(
             id="scratch-worker",
         ),
         pytest.param(
+            b"---\nmodel: claude_code/claude-sonnet-4-6\n"
+            b"completion_marker: {file: report.md, text: 'STATUS: PENDING'}\n---\nReview.",
+            "profile 'fixed-reviewer' sets completion_marker, which a saved workflow does not "
+            "check",
+            id="completion-marker-worker",
+        ),
+        pytest.param(
             b"---\nmodel: gemini-api/gemini-3.1-pro-high\n---\nReview.",
             "does not support effort",
             id="unsupported-effort",

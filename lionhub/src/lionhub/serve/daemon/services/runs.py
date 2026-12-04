@@ -292,8 +292,10 @@ async def get_run(
     """Run detail from StateDB; superset of the list Run row (via _run_row)
     plus detail-only fields. Fields absent from DB return None/""/{} to keep
     the frontend contract unchanged."""
+    # The run row reads lifetime statistics (message_stats, last_message_at), so the
+    # mode is named here rather than left to the service default.
     session = await _sessions_svc.get_session(
-        run_id, message_limit=message_limit, message_cursor=message_cursor
+        run_id, message_limit=message_limit, message_cursor=message_cursor, stats="inline"
     )
     if session is None:
         return None

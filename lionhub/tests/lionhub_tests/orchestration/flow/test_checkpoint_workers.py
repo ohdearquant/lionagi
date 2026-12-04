@@ -139,7 +139,7 @@ def _stub_mcp_session(tmp_path, monkeypatch):
     from lionhub.serve.daemon.services import sessions
     from lionhub.state import db as state_db
 
-    async def get_session(session_id):
+    async def get_session(session_id, **_kwargs):
         assert session_id == "synthetic-session"
         return {"graph": {"nodes": [{"id": "base-child"}]}, "branches": [], "segments": []}
 

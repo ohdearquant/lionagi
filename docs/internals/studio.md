@@ -499,7 +499,26 @@ commands run under the same home directory.
   `pr_opened`/`pr_updated`/`pr_closed` are accepted because the frontend's
   create-schedule form ships all four, but are currently inert server-side.
   `same_repo_only` excludes fork-origin PRs (head repo ≠ polled repo), whose
-  diffs are attacker-controlled input.
+  diffs are attacker-controlled input. `once_per_head` (a boolean) passes over a
+  PR whose `(pr_number, head_sha)` already sits in one of the schedule's run rows
+  (`StateDB.dispatched_github_heads`; a row refused before dispatch does not
+  count, a dispatched row that failed does) and advances the cursor past it. The
+  match is bounded by schedule_runs retention (`LIONAGI_STUDIO_PRUNE_KEEP_DAYS`):
+  a head whose rows were pruned can fire again. Refused with `event: pr_merged`.
+  `result_dir` (an absolute path, refused unless `once_per_head` is true) names where the
+  engine keeps each head's result file, `<result_dir>/<owner>/<repo>/pr-<N>/<head>.md`
+  (`scheduler/result_file.py`). `_fire_inner` captures the last `RESULT_CAP_BYTES` of the
+  action's standard output through `spawn_and_wait`'s `stdout_sink` and writes the file only
+  after its own guarded terminal write wins: header and body for `completed`, header alone
+  for a dispatched run that failed, timed out or was cancelled, nothing for a fire refused
+  before launch or a chained follow-up. Owner, repository, PR number and head are validated
+  before the path is built; the write is a temporary file plus `os.replace`.
+  `notify` (requires `result_dir`) then sends `scheduler/result_notice.py`'s notice through
+  the terminal-notice delivery command (`notify_settings.build_handler`, argv only) and
+  records `{target, delivered, reason, exit_code}` in `schedule_runs.notice`. Schema version
+  11 adds that column and creates `schedule_result_heads` for `result_within`. Its `settled_at`,
+  added to an existing table on the next writable open, is stamped when a due head's
+  completed result is found so the deadline check reads it once.
 - **`_svc_validate_prompt`** — Rejects `action_prompt == '--'`: that literal
   end-of-options token is silently consumed by argparse and never reaches the
   runner as prompt text. All other content, including leading `-`, is safe
@@ -1522,9 +1541,9 @@ independent CLI processes claiming from a shared `schedule_runs` table.
 Conditions evaluated, in this order:
 
 1. Duration guard (D6) — a job declaring `max_duration_seconds` at or above
-   the worker's lease TTL is terminal-rejected: lease renewal is not yet
-   shipped (ADR-0071 delta #5), so an admitted long-runner would just lose
-   its lease mid-flight.
+   the worker's lease TTL is terminal-rejected. The guard predates lease
+   renewal (ADR-0071 delta #5): a claimed run now keeps its lease while it
+   executes, so the guard only holds declared durations under the TTL.
 2. Capability match (`capabilities.worker_can_serve`) — a mismatch defers
    (row left `queued`, never faked).
 3. Concurrency-key block — a matching key currently `running` (this pass or
@@ -1669,6 +1688,17 @@ Returns the number of rows claimed, regardless of execution outcome. Each
 claim is one guarded CAS (`queued -> running`); a lost race or a row another
 caller already moved is skipped, not retried within this pass. A terminal
 admission rejection never counts toward the returned total.
+
+While a claimed run executes, `_keep_lease` renews its lease every third of
+the lease TTL with one guarded UPDATE: `status = 'running'`, this worker's
+`leased_by` and the expiry it last wrote. A renewal that matches nothing
+means the reaper or another worker holds the row, so renewal stops and the
+terminal write, guarded by the same pair, is dropped. A renewal that raises
+is logged and tried again at the next interval; two can fail in a row
+before the lease lapses. The keeper is stopped, and a renewal in flight
+lands, before the terminal write reads the expiry it guards. That write
+patches `ended_at`, `exit_code` and `error_detail` with the status; a run
+cut off at its deadline records no exit code.
 
 ## lionhub/src/lionhub/orchestration/scheduler/signals.py
 

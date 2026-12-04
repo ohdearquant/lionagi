@@ -7,6 +7,7 @@ No LLM."""
 
 from __future__ import annotations
 
+import logging
 import os
 from types import SimpleNamespace
 
@@ -192,3 +193,64 @@ async def test_make_agent_profile_effort_applies_when_model_has_no_suffix(monkey
 
     kwargs = branch.chat_model.endpoint.config.kwargs
     assert kwargs.get("reasoning_effort") == "low"
+
+
+# make_agent(): a role whose profile sets completion_marker is named once per run
+
+
+def _stage_profile(completion_marker):
+    return SimpleNamespace(
+        model=None,
+        effort=None,
+        khive_injection=None,
+        deny_read=(),
+        completion_marker=completion_marker,
+    )
+
+
+@pytest.mark.asyncio
+async def test_make_agent_names_a_completion_marker_once_per_run(monkeypatch, caplog):
+    profiles = {
+        "writer": _stage_profile({"file": "report.md", "text": "STATUS: PENDING"}),
+        "critic": _stage_profile(None),
+    }
+
+    def fake_load(role):
+        return profiles[role]
+
+    monkeypatch.setattr(providers_mod, "load_agent_profile", fake_load)
+    caplog.set_level(logging.WARNING, logger="lionagi.engines")
+    unused = (
+        "agent profile 'writer' sets completion_marker, which has no effect on an engine "
+        "stage; only `li agent` checks it."
+    )
+
+    def told():
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == "lionagi.engines" and "completion_marker" in r.getMessage()
+        ]
+
+    eng = Engine()
+    run = eng.new_run()
+    for n, role in enumerate(("writer", "critic", "writer", "writer")):
+        await run.make_agent(role, name=f"{role}-{n}", model="codex/gpt-5.6-luna")
+    assert told() == [unused]
+
+    # A second run is told again.
+    await eng.new_run().make_agent("writer", name="w", model="codex/gpt-5.6-luna")
+    assert told() == [unused, unused]
+
+
+@pytest.mark.asyncio
+async def test_make_agent_says_nothing_for_a_role_without_a_profile(monkeypatch, caplog):
+    def fake_load(role):
+        raise FileNotFoundError(role)
+
+    monkeypatch.setattr(providers_mod, "load_agent_profile", fake_load)
+    caplog.set_level(logging.WARNING, logger="lionagi.engines")
+
+    await Engine().new_run().make_agent("researcher", name="r", model="codex/gpt-5.6-luna")
+
+    assert not [r for r in caplog.records if "completion_marker" in r.getMessage()]

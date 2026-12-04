@@ -19,8 +19,9 @@ from lionhub.orchestration.schedule.validation import (
     _GITHUB_REPO_MAX,  # noqa: F401
     _GITHUB_REPO_NAME_RE,  # noqa: F401
     _GITHUB_REPO_TRAVERSAL,  # noqa: F401
-    _validate_github_repo,
+    _validate_github_repo,  # noqa: F401
     merged_page_limit,
+    validate_github_repo,
 )
 
 _log = logging.getLogger("lionagi.studio.scheduler.github")
@@ -240,7 +241,7 @@ async def github_poll(schedule: dict) -> GithubPollResult:
     # so any schedule dict reaching this function, regardless of origin,
     # cannot retarget the URL.
     try:
-        _validate_github_repo(repo)
+        validate_github_repo(repo)
     except ValueError:
         _log.error(
             "github_poll: schedule %r (%r) has invalid github_repo %r -- "
@@ -506,3 +507,58 @@ async def github_poll(schedule: dict) -> GithubPollResult:
     # so events sharing a second advance in a defined order too.
     items.sort(key=lambda it: it.cursor)
     return GithubPollResult(items=items, scan_complete=scan_complete, poll_status=poll_status)
+
+
+async def github_pull_head(repo: str, pr_number: int) -> tuple[str, str | None] | None:
+    """One pull request's state (``open`` or ``closed``) and head commit, or None if unread.
+
+    None means the answer could not be read: an invalid repository, no token, a network error,
+    any status but 200, a body that is not JSON, or an open pull request whose head commit is
+    missing. The caller then treats the pull request as unknown and asks again later, so a
+    failed read never stands in for a closed pull request or a moved head. The head of a
+    closed pull request is not needed and may be None.
+    """
+    try:
+        validate_github_repo(repo)
+    except ValueError:
+        return None
+    if isinstance(pr_number, bool) or not isinstance(pr_number, int) or pr_number < 1:
+        return None
+
+    global _cached_token
+    token = _cached_token or await _get_gh_token()
+    if not token:
+        _log.warning("No GitHub token available to read %s#%s", repo, pr_number)
+        return None
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    try:
+        resp = await _get_client().get(
+            f"https://api.github.com/repos/{repo}/pulls/{pr_number}", headers=headers
+        )
+    except httpx.HTTPError:
+        _log.warning("GitHub API request for %s#%s failed", repo, pr_number)
+        return None
+    if resp.status_code in (401, 403):
+        _cached_token = None
+    if resp.status_code != 200:
+        _log.warning("GitHub API returned %d for %s#%s", resp.status_code, repo, pr_number)
+        return None
+    try:
+        pr = resp.json()
+    except ValueError:
+        _log.warning("GitHub API returned an unreadable body for %s#%s", repo, pr_number)
+        return None
+    state = pr.get("state") if isinstance(pr, dict) else None
+    if state not in ("open", "closed"):
+        return None
+    head_ref = pr.get("head")
+    head = head_ref.get("sha") if isinstance(head_ref, dict) else None
+    if not isinstance(head, str) or not head:
+        head = None
+    if state == "open" and head is None:
+        return None
+    return state, head

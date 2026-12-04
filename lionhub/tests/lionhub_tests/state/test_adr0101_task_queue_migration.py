@@ -220,6 +220,7 @@ async def test_migration_preserves_populated_pre_migration_rows(tmp_path):
             "execution_target",
             "library_ref",
             "library_content_hash",
+            "notice",
         ):
             assert row[col] is None
     finally:
@@ -772,6 +773,9 @@ _EXCLUDED_COLUMNS = {
     # (must be NULL for a schedule-spawned run that never set it); excluded
     # here for the same reason as the D2 columns above.
     "resume_packet",
+    # Result-notice record of a github run - additive, asserted separately (NULL
+    # for a run that owed no notice); excluded for the same reason.
+    "notice",
 }
 
 
@@ -824,6 +828,7 @@ async def test_schedule_spawned_run_stays_byte_identical(db: StateDB) -> None:
         "library_content_hash",
         "dispatched_at",
         "resume_packet",
+        "notice",
     ):
         assert row_after_create[col] is None
     # ADR-0071 D4 additive column — defaults to 0, not NULL.
