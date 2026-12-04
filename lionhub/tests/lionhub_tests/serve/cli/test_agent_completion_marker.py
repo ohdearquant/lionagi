@@ -7,7 +7,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sys
+import stat
 import time
 from pathlib import Path
 
@@ -153,30 +153,89 @@ def _a_cleared_marker_beside_a_present_one(tmp_path) -> tuple[Path, Path]:
     return work, outside
 
 
-def _link_sub_to_outside_at_the_first_open(monkeypatch, work: Path, outside: Path) -> None:
-    """Put a link to *outside* in place of ``work/sub`` once the check has resolved the path
-    and compared it with the working directory, just before its first open."""
-    real_open = os.open
-    swapped: list[bool] = []
+def _swap_once_before_an_open(monkeypatch, swap, before) -> list[str]:
+    """Run *swap* once, just before the first ``os.open`` that *before* picks.
 
-    def open_after_the_swap(*args, **kwargs):
-        if not swapped:
-            swapped.append(True)
-            (work / "sub").rename(work / "sub-before")
-            (work / "sub").symlink_to(outside, target_is_directory=True)
-        return real_open(*args, **kwargs)
+    *before* takes an open's path and its ``dir_fd``. Every other open passes untouched, so
+    another open added to the check does not move the swap. Returns the path of the open the
+    swap ran before, for the test to confirm the swap ran.
+    """
+    real_open = os.open
+    ran: list[str] = []
+
+    def open_after_the_swap(path, *args, **kwargs):
+        if not ran and before(path, kwargs.get("dir_fd")):
+            swap()
+            ran.append(os.fspath(path))
+        return real_open(path, *args, **kwargs)
 
     monkeypatch.setattr(os, "open", open_after_the_swap)
+    return ran
+
+
+def _link_sub_to(work: Path, outside: Path):
+    def swap() -> None:
+        (work / "sub").rename(work / "sub-before")
+        (work / "sub").symlink_to(outside, target_is_directory=True)
+
+    return swap
 
 
 @pytest.mark.skipif(
-    sys.platform == "win32", reason="Windows cannot open relative to a directory descriptor"
+    not completion_marker_module._OPENS_BY_COMPONENT,
+    reason="the platform cannot open relative to a directory descriptor",
 )
-def test_a_directory_replaced_by_a_link_after_the_comparison_is_missing(tmp_path, monkeypatch):
+def test_a_directory_replaced_by_a_link_after_the_resolve_is_missing(tmp_path, monkeypatch):
+    # The link goes in just before the walk's first open below the working directory, after
+    # the check resolved the marker path through the directory it replaces.
     work, outside = _a_cleared_marker_beside_a_present_one(tmp_path)
     assert check_marker(_marker("sub/report.md"), work) == CLEARED
-    _link_sub_to_outside_at_the_first_open(monkeypatch, work, outside)
+    ran = _swap_once_before_an_open(
+        monkeypatch, _link_sub_to(work, outside), lambda path, dir_fd: dir_fd is not None
+    )
     assert check_marker(_marker("sub/report.md"), work) == MISSING
+    assert ran == ["sub"]
+
+
+@pytest.mark.skipif(
+    not completion_marker_module._OPENS_BY_COMPONENT,
+    reason="the platform cannot open relative to a directory descriptor",
+)
+def test_a_working_directory_replaced_after_it_is_opened_is_never_read(tmp_path, monkeypatch):
+    # Another directory put at the working directory's path once the check has opened it, here
+    # one holding a present marker at the same relative path, just before the marker path is
+    # resolved, is not where the walk starts: the walk reads the directory the check opened. The
+    # new directory is given the device and inode of the one it replaces, as a filesystem that
+    # reuses an inode may, and is still not read.
+    work, _ = _a_cleared_marker_beside_a_present_one(tmp_path)
+    root = work.resolve()
+    first = os.stat(root)
+    real_resolve = Path.resolve
+    real_fstat = os.fstat
+    ran: list[str] = []
+
+    def resolve_after_the_swap(self, *args, **kwargs):
+        if not ran and self.name == "report.md":
+            root.rename(root.with_name("work-before"))
+            (root / "sub").mkdir(parents=True)
+            (root / "sub" / "report.md").write_text(f"{_MARK}\n")
+            ran.append(os.fspath(self))
+        return real_resolve(self, *args, **kwargs)
+
+    def fstat_with_the_first_identity(fd):
+        found = real_fstat(fd)
+        if not stat.S_ISDIR(found.st_mode):
+            return found
+        fields = list(found)
+        fields[stat.ST_INO], fields[stat.ST_DEV] = first.st_ino, first.st_dev
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(Path, "resolve", resolve_after_the_swap)
+    monkeypatch.setattr(os, "fstat", fstat_with_the_first_identity)
+    assert check_marker(_marker("sub/report.md"), work) == CLEARED
+    assert ran == [os.fspath(root / "sub" / "report.md")]
+    # The next check opens the directory now at the path, and reads its marker.
+    assert check_marker(_marker("sub/report.md"), work) == PRESENT
 
 
 def test_without_those_opens_the_check_reads_through_a_replaced_directory(tmp_path, monkeypatch):
@@ -184,8 +243,14 @@ def test_without_those_opens_the_check_reads_through_a_replaced_directory(tmp_pa
     # directory descriptor: the file outside is read, and only decides whether the run continues.
     work, outside = _a_cleared_marker_beside_a_present_one(tmp_path)
     monkeypatch.setattr(completion_marker_module, "_OPENS_BY_COMPONENT", False)
-    _link_sub_to_outside_at_the_first_open(monkeypatch, work, outside)
+    target = os.fspath(work.resolve() / "sub" / "report.md")
+    ran = _swap_once_before_an_open(
+        monkeypatch,
+        _link_sub_to(work, outside),
+        lambda path, dir_fd: dir_fd is None and os.fspath(path) == target,
+    )
     assert check_marker(_marker("sub/report.md"), work) == PRESENT
+    assert ran == [target]
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a named pipe")

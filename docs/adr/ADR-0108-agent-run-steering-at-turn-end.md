@@ -41,8 +41,12 @@ walks the resolved path from a descriptor of the working directory one component
 follows no link. The resolved path holds no link, so a link met on the walk, or a file where a
 directory was, was put there after the comparison, and the file counts as `missing`. A parent
 directory replaced by a link to somewhere outside the working directory is caught that way. The
-walk does not catch a directory on the path that is moved out of the working directory while
-the walk holds its descriptor: the file is read from where that directory now is. Where the
+check opens the directory at the working directory's resolved path before it resolves the marker
+path, and the walk starts from that descriptor, so a directory put at the working directory's
+path, or above it, after that open is never read. That open is by path and follows links, so a
+directory or a link put at that path, or above it, between the resolve and the open is the one
+read. The walk does not catch a directory on the path that is moved out of the working directory
+while the walk holds its descriptor: the file is read from where that directory now is. Where the
 platform has no such open (Windows), the resolved path is opened as one path, so a parent
 directory replaced between the comparison and the open is not caught, and a process that can
 write under the working directory can make the check read a file outside it. Either read
