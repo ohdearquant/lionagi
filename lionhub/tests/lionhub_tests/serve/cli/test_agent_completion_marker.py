@@ -795,7 +795,7 @@ _MARKER_PROFILE = {"file": "report.md", "text": _MARK}
 def _unused(name: str, command: str) -> str:
     return (
         f"agent profile {name!r} sets completion_marker, which has no effect on "
-        f"`li orchestrate {command}`; only `li agent` checks it."
+        f"`li {command}`; only `li agent` checks it."
     )
 
 
@@ -821,11 +821,28 @@ def _serve_profiles(monkeypatch, profiles: dict[str, AgentProfile]) -> None:
     monkeypatch.setattr(orch, "role_config", lambda role, pack=None: None)
 
 
-def _worker_env(command: str):
+def _worker_env(command: str | None):
     from types import SimpleNamespace
 
-    return SimpleNamespace(
-        bare=False, pack=None, default_model_spec="codex/gpt-5.5", command=command
+    import lionhub.serve.cli.orchestrate._orchestration as orch
+
+    return orch.OrchestrationEnv(
+        run=SimpleNamespace(),
+        session=SimpleNamespace(),
+        orc_branch=SimpleNamespace(),
+        builder=SimpleNamespace(),
+        orc_profile=None,
+        orc_profile_name=None,
+        default_model_spec="codex/gpt-5.5",
+        bare=False,
+        effort=None,
+        theme=None,
+        yolo=False,
+        bypass=False,
+        verbose=False,
+        fast=False,
+        cwd=None,
+        command=command,
     )
 
 
@@ -834,16 +851,34 @@ def test_a_worker_profile_with_a_marker_is_named_once_per_run(monkeypatch, orche
 
     marked = AgentProfile(name="writer", model="codex/gpt-5.5", completion_marker=_MARKER_PROFILE)
     _serve_profiles(monkeypatch, {"writer": marked, "plain": AgentProfile(name="plain")})
-    env = _worker_env("flow")
+    env = _worker_env("orchestrate flow")
 
     for role in ("writer", "plain", "writer", "writer"):
         orch._resolve_worker_model_spec(env, role)
 
-    assert orchestration_warnings == [_unused("writer", "flow")]
+    assert orchestration_warnings == [_unused("writer", "orchestrate flow")]
+    assert env.reported_completion_markers == {"writer"}
 
     # A second run is told again.
-    orch._resolve_worker_model_spec(_worker_env("fanout"), "writer")
-    assert orchestration_warnings == [_unused("writer", "flow"), _unused("writer", "fanout")]
+    orch._resolve_worker_model_spec(_worker_env("play"), "writer")
+    assert orchestration_warnings == [
+        _unused("writer", "orchestrate flow"),
+        _unused("writer", "play"),
+    ]
+
+
+def test_a_run_that_names_no_command_names_the_three_kinds(monkeypatch, orchestration_warnings):
+    import lionhub.serve.cli.orchestrate._orchestration as orch
+
+    marked = AgentProfile(name="writer", model="codex/gpt-5.5", completion_marker=_MARKER_PROFILE)
+    _serve_profiles(monkeypatch, {"writer": marked})
+
+    orch._resolve_worker_model_spec(_worker_env(None), "writer")
+
+    assert orchestration_warnings == [
+        "agent profile 'writer' sets completion_marker, which has no effect on "
+        "a flow, fan-out or play; only `li agent` checks it."
+    ]
 
 
 def test_each_worker_profile_with_a_marker_is_named(monkeypatch, orchestration_warnings):
@@ -856,18 +891,24 @@ def test_each_worker_profile_with_a_marker_is_named(monkeypatch, orchestration_w
             for name in ("writer", "critic")
         },
     )
-    env = _worker_env("fanout")
+    env = _worker_env("orchestrate fanout")
 
     for role in ("writer", "critic", "critic"):
         orch._resolve_worker_model_spec(env, role)
 
-    assert orchestration_warnings == [_unused("writer", "fanout"), _unused("critic", "fanout")]
+    assert orchestration_warnings == [
+        _unused("writer", "orchestrate fanout"),
+        _unused("critic", "orchestrate fanout"),
+    ]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("pattern", ["Flow", "Fanout"])
+@pytest.mark.parametrize(
+    ("pattern", "command"),
+    [("Flow", "orchestrate flow"), ("Fanout", "orchestrate fanout"), ("Flow", "play")],
+)
 async def test_an_orchestrator_profile_with_a_marker_is_named_before_its_run(
-    monkeypatch, tmp_path, orchestration_warnings, pattern
+    monkeypatch, tmp_path, orchestration_warnings, pattern, command
 ):
     import lionhub.serve.cli.orchestrate._orchestration as orch
 
@@ -893,7 +934,43 @@ async def test_an_orchestrator_profile_with_a_marker_is_named_before_its_run(
             effort=None,
             theme=None,
             no_mcp_config=True,
+            command=command,
         )
 
     told = [w for w in orchestration_warnings if "completion_marker" in w]
-    assert told == [_unused("orc", pattern.lower())]
+    assert told == [_unused("orc", command)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("module", "runner", "kwargs", "command"),
+    [
+        ("flow", "_run_flow", {}, "orchestrate flow"),
+        ("flow", "_run_flow", {"playbook_name": "review"}, "play"),
+        ("fanout", "_run_fanout", {}, "orchestrate fanout"),
+        ("fanout", "_run_fanout", {"playbook_name": "review"}, "play"),
+    ],
+)
+async def test_each_command_tells_its_run_which_command_it_is(
+    monkeypatch, module, runner, kwargs, command
+):
+    import importlib
+
+    mod = importlib.import_module(f"lionhub.serve.cli.orchestrate.{module}")
+
+    class _SetUp(Exception):
+        pass
+
+    seen: dict = {}
+
+    async def setup(**setup_kwargs):
+        seen.update(setup_kwargs)
+        raise _SetUp
+
+    monkeypatch.setattr(mod, "setup_orchestration", setup)
+    monkeypatch.setattr(mod, "stamp_worker_depth", lambda: None)
+
+    with pytest.raises(_SetUp):
+        await getattr(mod, runner)("codex/gpt-5.5", "task", **kwargs)
+
+    assert seen["command"] == command

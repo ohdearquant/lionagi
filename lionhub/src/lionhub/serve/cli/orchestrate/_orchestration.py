@@ -568,8 +568,9 @@ class OrchestrationEnv:
     # worker's system prompt, so a missing tool is explained rather than found.
     withheld_mcp_servers: tuple[str, ...] = ()
 
-    # The orchestrate command this run belongs to (``flow`` or ``fanout``), for messages
-    # that name it.
+    # The command this run belongs to, as typed after ``li`` (``orchestrate flow``,
+    # ``orchestrate fanout`` or ``play``), for messages that name it. None when the caller
+    # did not say which.
     command: str | None = None
     # Profiles already told that their ``completion_marker`` has no effect in this run, so
     # each is told once however many workers run it.
@@ -1097,8 +1098,13 @@ async def setup_orchestration(
     mcp_launch_dir_unrecorded: bool = False,
     no_mcp_config_source: str | None = None,
     mcp_launch_dir: str | None = None,
+    command: str | None = None,
 ) -> OrchestrationEnv:
-    """Resolve orchestrator config, allocate run, build branch+session."""
+    """Resolve orchestrator config, allocate run, build branch+session.
+
+    *command* is the command the run belongs to as typed after ``li`` (``orchestrate flow``,
+    ``orchestrate fanout`` or ``play``); messages about the run name it.
+    """
     from lionagi.ln.concurrency.errors import cache_cancelled_exc_class
     from lionhub.orchestration.mcp_config import resolve_spawn_mcp_servers, servers_as_read
 
@@ -1113,7 +1119,6 @@ async def setup_orchestration(
     # can't resolve to a model).
     agent_name, defaulted_agent = _select_orchestrator_agent(agent_name, model_spec)
 
-    command = pattern_name.lower()
     reported_completion_markers: set[str] = set()
     orc_profile: AgentProfile | None = None
     if agent_name:
@@ -1376,16 +1381,17 @@ def _warn_unused_completion_marker(
 ) -> None:
     """Say once per run that a profile's ``completion_marker`` is not checked here.
 
-    Only ``li agent`` checks a completion marker (ADR-0108 Amendment 3). A flow or fan-out
-    runs the rest of such a profile, so without this line the run reads as if the marker
-    were in force. *reported* holds the profile names already told in this run.
+    Only ``li agent`` checks a completion marker (ADR-0108 Amendment 3). A flow, fan-out or
+    play runs the rest of such a profile, so without this line the run reads as if the marker
+    were in force. *command* is the run's command as typed after ``li``, and *reported* holds
+    the profile names already told in this run.
     """
     if profile is None or getattr(profile, "completion_marker", None) is None:
         return
     if profile.name in reported:
         return
     reported.add(profile.name)
-    where = f"`li orchestrate {command}`" if command else "a flow or fan-out"
+    where = f"`li {command}`" if command else "a flow, fan-out or play"
     warn(
         f"agent profile {profile.name!r} sets completion_marker, which has no effect on "
         f"{where}; only `li agent` checks it."
@@ -1415,11 +1421,7 @@ def _resolve_worker_model_spec(
         w_model = model_override or env.default_model_spec
     else:
         resolved_model, w_profile = resolve_worker_spec(role)
-        reported = getattr(env, "reported_completion_markers", None)
-        if reported is None:
-            reported = set()
-            env.reported_completion_markers = reported
-        _warn_unused_completion_marker(w_profile, getattr(env, "command", None), reported)
+        _warn_unused_completion_marker(w_profile, env.command, env.reported_completion_markers)
         if model_override:
             w_model = model_override
         elif w_cfg and w_cfg.model:

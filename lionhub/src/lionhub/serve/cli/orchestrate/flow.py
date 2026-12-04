@@ -3508,6 +3508,8 @@ async def _run_flow(
 
         env = await setup_orchestration(
             pattern_name="Flow",
+            # `li play NAME` runs as a flow with the playbook named.
+            command="play" if playbook_name else "orchestrate flow",
             model_spec=model_spec,
             agent_name=agent_name,
             save_dir=save_dir,
