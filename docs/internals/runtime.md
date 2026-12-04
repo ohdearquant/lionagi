@@ -567,7 +567,7 @@ reader handles all three; they differ only in the fields they add beside them.
 | --- | --- | --- |
 | `notify.on_terminal` executable in settings | A CLI run ends, or a durable notice is replayed | `schema`, `event_id`, `durable`, `entity`, `previous_status`, `terminal_status`, `occurred_at`, `artifacts` |
 | MCP job notice | An MCP job completes or is reaped | `target`, `reason_detail` when one was recorded, `resume_id` for agent jobs |
-| `--notify` override on `li agent`, `li o flow`, `li o fanout` and `li play` | That run ends | `invocation_id`, `kind`, `playbook`, `save_dir`, `exit_class`, `started_at`, `ended_at`, `final_response`, `final_response_truncated`, `final_response_path` |
+| `--notify` override on `li agent`, `li o flow`, `li o fanout` and `li play` | That run ends | `invocation_id`, `kind`, `playbook`, `save_dir`, `exit_class`, `started_at`, `ended_at`, `final_response`, `final_response_truncated`, `final_response_path`, and `completion_marker_state` (`present`, `cleared`, `missing` or `outside`) for a `li agent` run whose completion marker a check decided |
 
 On an MCP notice `output_dir` is the run's recorded artifact root when that is an
 absolute path, and the `correlation` ids are kept only when each is a string of

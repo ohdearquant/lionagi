@@ -1364,6 +1364,39 @@
         },
         {
           "option_strings": [
+            "--completion-file"
+          ],
+          "dest": "completion_file",
+          "required": false,
+          "nargs": null,
+          "default": null,
+          "choices": null,
+          "help": "A file under the working directory that holds the --completion-marker text until the task is done. When a turn ends with the text still there, or the file missing, the run takes another turn on the same branch, up to --max-continuations; after the last it ends completed_empty (run.completed_empty.marker_present). Defaults to the profile's completion_marker.file."
+        },
+        {
+          "option_strings": [
+            "--completion-marker"
+          ],
+          "dest": "completion_marker",
+          "required": false,
+          "nargs": null,
+          "default": null,
+          "choices": null,
+          "help": "The one line of text, at most 200 characters, that --completion-file holds until the task is done. Defaults to the profile's completion_marker.text."
+        },
+        {
+          "option_strings": [
+            "--max-continuations"
+          ],
+          "dest": "max_continuations",
+          "required": false,
+          "nargs": null,
+          "default": null,
+          "choices": null,
+          "help": "How many more turns the run may take while the completion marker is present, 0 to 5; 0 checks the marker without continuing. Defaults to the profile's completion_marker.max_continuations, else 1. Refused without a completion file."
+        },
+        {
+          "option_strings": [
             "--yolo"
           ],
           "dest": "yolo",

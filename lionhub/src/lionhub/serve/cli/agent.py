@@ -13,7 +13,7 @@ import os
 import re
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any
@@ -54,6 +54,15 @@ from lionagi.service.imodel import _endpoint_routing_enabled
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
 from lionhub.orchestration import _profile_mcp
 from lionhub.orchestration.arguments import BoundedInt
+from lionhub.orchestration.completion_marker import (
+    CLEARED,
+    MAX_CONTINUATIONS,
+    CompletionMarker,
+    CompletionMarkerPresentError,
+    check_marker,
+    continuation_prompt,
+    resolve_completion_marker,
+)
 from lionhub.orchestration.console import hint, log_error
 from lionhub.orchestration.job import (
     EXIT_CODE_BY_STATUS,
@@ -1715,6 +1724,56 @@ async def _drain_pending_steers(
     return last_res
 
 
+async def _continue_while_marker_present(
+    marker: CompletionMarker,
+    record: dict[str, Any],
+    *,
+    cwd: str,
+    take_turn: Callable[[str], Awaitable[object]],
+    drain_steers: Callable[[], Awaitable[object | None]],
+    on_change: Callable[[], None] | None = None,
+) -> tuple[object | None, str]:
+    """Take continuation turns while *marker* is present and continuations remain.
+
+    Called after a turn ended normally and the steers queued at its end drained (ADR-0108
+    Amendment 3). Each continuation is one more turn through *take_turn*, followed by the steers
+    queued during it, so a queued steer always runs before the next continuation. Each is entered
+    in *record*'s ``continuations`` before its turn starts, so one that times out is on record
+    with no end, and *on_change* runs after each entry and each end. *take_turn* spends what is
+    left of the run's deadline and raises TimeoutError once none is left, which ends the run
+    ``timed_out`` as it would any turn.
+
+    Returns the last turn's result (None when no turn ran) and the state the last check found.
+    """
+    from lionhub.orchestration.console import hint
+
+    last: object | None = None
+    state = check_marker(marker, cwd)
+    while state != CLEARED and len(record["continuations"]) < marker.max_continuations:
+        entry: dict[str, Any] = {
+            "n": len(record["continuations"]) + 1,
+            "started_at": time.time(),
+            "ended_at": None,
+            "state_before": state,
+        }
+        record["continuations"].append(entry)
+        if on_change is not None:
+            on_change()
+        hint(
+            f"[completion] {marker.file}: {state}; continuation {entry['n']} "
+            f"of {marker.max_continuations}"
+        )
+        last = await take_turn(continuation_prompt(marker, state))
+        entry["ended_at"] = time.time()
+        if on_change is not None:
+            on_change()
+        steered = await drain_steers()
+        if steered is not None:
+            last = steered
+        state = check_marker(marker, cwd)
+    return last, state
+
+
 async def _tombstone_pending_steers(
     live: dict | None,
     *,
@@ -2161,6 +2220,7 @@ async def _run_agent(
     mcp_submit_snapshot: str | None = None,
     hooks_from_snapshot: str | None = None,
     account: str | None = None,
+    completion_marker: Mapping[str, Any] | None = None,
     _parent_marker: Callable[[], None] | None = None,
     _lost_write_out: dict[str, Any] | None = None,
     _worker_spawn_continuation: object | None = None,
@@ -2175,7 +2235,9 @@ async def _run_agent(
     it *_parent_marker*, which records a signal persistence skip window on that run.json too, and
     *_lost_write_out*, where the leg leaves a terminal write its store refused. *_job_result_run*
     names the original MCP run directory where the last leg publishes its final reply, and
-    *_run_ends_at* the ``time.monotonic()`` instant the run's deadline ends.
+    *_run_ends_at* the ``time.monotonic()`` instant the run's deadline ends. *completion_marker*
+    maps ``file``, ``text`` and ``max_continuations`` to the values the caller gave, None for
+    one not given; each given value wins over the profile's (ADR-0108 Amendment 3).
     """
     async with AsyncExitStack() as _worker_spawn_bindings:
         # The run's deadline is counted from here, so the setup below is spent from it.
@@ -2280,6 +2342,14 @@ async def _run_agent(
                     "Operator applies only its own, from operator_hooks.json), so "
                     "those hooks are NOT active for this run"
                 )
+
+        # Refused here, before any run is allocated, like every other setting that cannot run.
+        _marker = resolve_completion_marker(
+            completion_marker,
+            getattr(profile, "completion_marker", None),
+            profile_name=agent_name if profile is not None else None,
+        )
+        _marker_record: dict[str, Any] | None = None
 
         # lionagi's run loop reads a timeout of zero or below as no timeout, so the run
         # sets no deadline for one either. Such a timeout still outranks the profile's,
@@ -3383,6 +3453,12 @@ async def _run_agent(
                 started_on.get("account") if isinstance(started_on, dict) else None,
                 *(switch.get("account") for switch in account_switches),
             ]
+        if _marker is not None:
+            # The marker as the run was given it, each continuation as it starts and ends, and
+            # the state the check that decided the run found, null until one has (ADR-0108
+            # Amendment 3).
+            _marker_record = {**_marker.as_dict(), "continuations": [], "final_state": None}
+            run_manifest["completion_marker"] = _marker_record
         _write_run_manifest = getattr(run, "write_manifest", None)
         if _write_run_manifest is not None:
             _write_run_manifest(run_manifest)
@@ -3966,27 +4042,76 @@ async def _run_agent(
                     **({"images": images} if images else {}),
                     **({"repo": cwd} if cwd else {}),
                 )
-            steer_res = await _drain_pending_steers(
-                live,
-                branch,
-                operate_kwargs={
-                    "stream_persist": True,
-                    "persist_dir": str(run.stream_dir),
-                    "snapshot_dir": str(run.branches_dir),
-                    "timeout": timeout,
-                    **_idle,
-                    **({"repo": cwd} if cwd else {}),
-                },
-                deadline=_leg_deadline,
-                # The run id, because it is what identifies THIS leg. The branch is
-                # shared with every leg that resumes it, so a branch-keyed claim
-                # could not tell two legs apart, which is the whole point of naming
-                # the claimant.
-                owner=run.run_id,
-                run_turn=_api_turn,
-            )
+            _steer_operate_kwargs = {
+                "stream_persist": True,
+                "persist_dir": str(run.stream_dir),
+                "snapshot_dir": str(run.branches_dir),
+                "timeout": timeout,
+                **_idle,
+                **({"repo": cwd} if cwd else {}),
+            }
+
+            async def _drain_steers() -> object | None:
+                return await _drain_pending_steers(
+                    live,
+                    branch,
+                    operate_kwargs=_steer_operate_kwargs,
+                    deadline=_leg_deadline,
+                    # The run id, because it is what identifies THIS leg. The branch is
+                    # shared with every leg that resumes it, so a branch-keyed claim
+                    # could not tell two legs apart, which is the whole point of naming
+                    # the claimant.
+                    owner=run.run_id,
+                    run_turn=_api_turn,
+                )
+
+            steer_res = await _drain_steers()
             if steer_res is not None:
                 res = steer_res
+            if _marker is not None and _marker_record is not None:
+
+                async def _marker_turn(instruction: str) -> object:
+                    # The first turn's chat model and operate arguments, so the command line
+                    # comes from the same builder; only the instruction differs.
+                    if _api_turn is not None:
+                        return await _api_turn(instruction, _leg_time_left())
+                    return await branch.operate(
+                        instruction=instruction,
+                        stream_persist=True,
+                        persist_dir=str(run.stream_dir),
+                        snapshot_dir=str(run.branches_dir),
+                        timeout=_leg_time_left(),
+                        **_idle,
+                        **({"repo": cwd} if cwd else {}),
+                    )
+
+                def _save_marker_record() -> None:
+                    if _write_run_manifest is None:
+                        return
+                    try:
+                        _write_run_manifest(run_manifest)
+                    except Exception as _marker_write_exc:  # noqa: BLE001 - the run goes on
+                        log_error(f"could not record the completion marker: {_marker_write_exc!r}")
+
+                marker_res, _marker_state = await _continue_while_marker_present(
+                    _marker,
+                    _marker_record,
+                    cwd=cwd or os.getcwd(),
+                    take_turn=_marker_turn,
+                    drain_steers=_drain_steers,
+                    on_change=_save_marker_record,
+                )
+                if marker_res is not None:
+                    res = marker_res
+                _marker_record["final_state"] = _marker_state
+                if _marker_state != CLEARED:
+                    # Handed to teardown as the run's exception, so the reason it resolves
+                    # is marker_present rather than no_evidence.
+                    _terminal_status = "completed_empty"
+                    _terminal_exc = CompletionMarkerPresentError(
+                        _marker, _marker_state, len(_marker_record["continuations"])
+                    )
+                _save_marker_record()
         except (TimeoutError, LionTimeoutError) as exc:
             _terminal_status = "timed_out"
             _terminal_exc = exc
@@ -4266,6 +4391,17 @@ async def _run_agent(
             if _write_run_manifest is not None:
                 _write_run_manifest(run_manifest)
 
+        if _terminal_status == "completed_empty" and isinstance(
+            _terminal_exc, CompletionMarkerPresentError
+        ):
+            # The exit code is the one every completed_empty run gets, so name this end.
+            from lionhub.state.reasons import RunReasons
+
+            log_error(
+                f"{RunReasons.COMPLETED_EMPTY_MARKER_PRESENT} "
+                f"(final_state {_terminal_exc.final_state}): {_terminal_exc}"
+            )
+
         # Bookkeeping, and the terminal notice below has not gone out yet. This call
         # reports its own failures rather than raising for exactly that reason: a
         # run that finished still owes its answer to whoever asked to be told, and
@@ -4340,6 +4476,16 @@ async def _run_agent(
                         else {}
                     ),
                     account=account,
+                    # The continuations this run has not taken yet, never a fresh count.
+                    completion_marker=(
+                        {
+                            **_marker.as_dict(),
+                            "max_continuations": _marker.max_continuations
+                            - len(_marker_record["continuations"] if _marker_record else ()),
+                        }
+                        if _marker is not None
+                        else None
+                    ),
                     _auto_resumed=True,
                     _worker_spawn_continuation=_resumed_continuation,
                     _injection_totals=_injection_totals,
@@ -4597,6 +4743,41 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argu
             "arriving there by an empty search."
         ),
     )
+    agent.add_argument(
+        "--completion-file",
+        dest="completion_file",
+        metavar="PATH",
+        default=None,
+        help=(
+            "A file under the working directory that holds the --completion-marker text until "
+            "the task is done. When a turn ends with the text still there, or the file missing, "
+            "the run takes another turn on the same branch, up to --max-continuations; after "
+            "the last it ends completed_empty (run.completed_empty.marker_present). Defaults to "
+            "the profile's completion_marker.file."
+        ),
+    )
+    agent.add_argument(
+        "--completion-marker",
+        dest="completion_marker",
+        metavar="TEXT",
+        default=None,
+        help=(
+            "The one line of text, at most 200 characters, that --completion-file holds until "
+            "the task is done. Defaults to the profile's completion_marker.text."
+        ),
+    )
+    agent.add_argument(
+        "--max-continuations",
+        dest="max_continuations",
+        metavar="N",
+        type=BoundedInt(0, MAX_CONTINUATIONS),
+        default=None,
+        help=(
+            "How many more turns the run may take while the completion marker is present, "
+            "0 to 5; 0 checks the marker without continuing. Defaults to the profile's "
+            "completion_marker.max_continuations, else 1. Refused without a completion file."
+        ),
+    )
     add_common_cli_args(agent)
     return agent
 
@@ -4733,6 +4914,11 @@ def run_agent(args: argparse.Namespace) -> int:
                 mcp_config=getattr(args, "mcp_config", None),
                 no_mcp_config=getattr(args, "no_mcp_config", False),
                 account=getattr(args, "account", None),
+                completion_marker={
+                    "file": getattr(args, "completion_file", None),
+                    "text": getattr(args, "completion_marker", None),
+                    "max_continuations": getattr(args, "max_continuations", None),
+                },
                 **(
                     {"mcp_submit_snapshot": args.mcp_submit_snapshot}
                     if getattr(args, "mcp_submit_snapshot", None) is not None
