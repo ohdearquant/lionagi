@@ -808,6 +808,33 @@ def test_a_project_settings_link_that_cannot_be_followed_is_left_out(env: Env, t
     assert result.stderr.count("left out") == 1
 
 
+def test_a_project_settings_link_out_of_the_search_root_is_left_out(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The repository's .lionagi entry links to a directory outside the search root, and a trust
+    # record names the file there. The link is refused rather than followed: the project layer
+    # is left out, the session is not blocked, and the global entries still run.
+    ran = env.path("global-ran")
+    linked_ran = env.path("linked-ran")
+    path = env.project_settings({"PreToolUse": [group(hook(env.script(touch(linked_ran))))]})
+    outside = env.path("outside")
+    path.parent.rename(outside)
+    (env.project / ".lionagi").symlink_to(outside)
+    env.settings(
+        {"PreToolUse": [group(hook(env.script(touch(ran))))]},
+        trusted_hook_settings=[project_settings_record(outside / "settings.yaml")],
+    )
+    monkeypatch.setenv("LIONAGI_PROJECT_SEARCH_ROOT", str(env.project))
+
+    result = env.run("PreToolUse", TOOL)
+
+    assert result.exit_code == 0
+    assert "deny" not in result.stdout
+    assert ran.exists()
+    assert not linked_ran.exists()
+    assert result.stderr.count("left out") == 1
+
+
 def test_trust_project_records_the_file_and_replaces_an_older_record(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
