@@ -751,7 +751,7 @@ async def resume_session(
     one it last ran on) and run it until its program exits; its exit status (128 + N when
     signal N ended the program).
 
-    Refused: the session is live; its first launch never started the program; no
+    Refused: the session is live; its first launch never recorded the program as started; no
     conversation id was recorded; a Codex session would move
     to another Codex home, where ``codex resume`` cannot find the thread; the account does not
     resolve or its slot is taken; another live session holds the terminal.
@@ -763,13 +763,16 @@ async def resume_session(
         _refuse_held(name, terminal, await _clear_dead(db, name=name, terminal=terminal))
     if row["state"] != "ended":
         raise InteractiveSessionError("conflict", f"session {name!r} is {row['state']}.")
-    if row.get("end_reason") == "failed_to_start" and int(row["launch"]) == 1:
-        # A Claude Code row holds the conversation id chosen before the launch; the program
-        # never ran, so that id names no conversation for `--resume` to find.
+    if int(row["launch"]) == 1 and (
+        row.get("end_reason") == "failed_to_start" or row.get("pid") is None
+    ):
+        # A Claude Code row holds the conversation id chosen before the launch. A first launch
+        # that failed to start the program, or whose launcher was gone before the program's
+        # pid was recorded (then found dead), shows no conversation behind that id.
         raise InteractiveSessionError(
             "conflict",
-            f"session {name!r} never started its program, so there is no conversation to "
-            "resume; start it again with `li session start`.",
+            f"session {name!r} never recorded its program as started, so there is no "
+            "conversation to resume; start it again with `li session start`.",
         )
     conversation = row.get("provider_session_id")
     if not conversation:
@@ -879,11 +882,21 @@ def _own_group(pid: int, holder_pid: object, holder_started: object) -> int | No
 
 
 def _signal(pid: int, signum: int, group: int | None) -> None:
-    """Signal *group*, the session's own process group, or the program alone without one."""
+    """Signal *group*, the session's own process group, while the program *pid* is still one
+    of its members; otherwise, or without a group, the program alone.
+
+    A group number is not reused while any process is in the group, so a program still in it
+    shows that *group* is the one judged the session's own.
+    """
     if group is not None:
-        os.killpg(group, signum)
-    else:
-        os.kill(pid, signum)
+        try:
+            member = os.getpgid(pid) == group
+        except OSError:
+            member = False
+        if member:
+            os.killpg(group, signum)
+            return
+    os.kill(pid, signum)
 
 
 async def end_session(
@@ -955,9 +968,16 @@ async def end_session(
     stopping = bool(marked) and alive is True
     signalled = False
     if stopping:
+        # The group is judged once, while its leader can still be checked: SIGTERM usually
+        # ends the launcher that leads it, and SIGKILL must still reach whatever in the group
+        # outlived SIGTERM.
+        group = _own_group(pid, holder_pid, holder_started)
         try:
-            _signal(pid, signal.SIGTERM, _own_group(pid, holder_pid, holder_started))
-            signalled = True
+            # Checked again just before the signal: the program may have exited, and its pid
+            # been taken, while the record was written.
+            if _process_alive(pid, started) is True:
+                _signal(pid, signal.SIGTERM, group)
+                signalled = True
         except PermissionError:
             async with store() as db:
                 await db.execute(
@@ -975,7 +995,7 @@ async def end_session(
             await sleep(0.1)
         if _process_alive(pid, started):
             try:
-                _signal(pid, signal.SIGKILL, _own_group(pid, holder_pid, holder_started))
+                _signal(pid, signal.SIGKILL, group)
             except (ProcessLookupError, PermissionError):
                 pass
             while _process_alive(pid, started) and time.monotonic() < deadline + grace:

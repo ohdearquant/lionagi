@@ -91,9 +91,10 @@ the row the same way and marks the end as not recorded.
 `li session resume NAME [--account ACCOUNT]` relaunches an ended session's conversation in the
 caller's terminal, in the session's working directory, on the account it last ran on unless
 `--account` names another. A move to another account is appended to the row's account history
-with its time. A resume refuses while the session is live, when its first launch never started
-the program (a Claude Code row holds the conversation id chosen before that launch, and it names
-no conversation), when no conversation id was recorded, and when the working directory no longer
+with its time. A resume refuses while the session is live, when its first launch never recorded
+the program as started (it failed to start, or its launcher was gone before the program's pid
+was recorded; a Claude Code row holds the conversation id chosen before that launch, and nothing
+shows a conversation behind it), when no conversation id was recorded, and when the working directory no longer
 exists. Its exit status is reported as a start's is. A Codex resume also refuses when the account's
 Codex home is not the one that wrote the conversation, because Codex finds a conversation only in
 the home that wrote it.
@@ -104,7 +105,9 @@ the home that wrote it.
 running. Each signal goes to the program's whole process group only when that group is provably
 the session's own, led by the program itself or by the recorded launcher whose start time
 matches the record, and is not the caller's group; otherwise, as when a script or a supervisor
-started the launcher inside its own group, the program alone is signalled. It signals only a process whose
+started the launcher inside its own group, the program alone is signalled. The group is judged
+once, before SIGTERM, and SIGKILL goes to that same group while the program is still in it, so a
+member that outlived SIGTERM is killed even when SIGTERM ended the launcher that led the group. It signals only a process whose
 start time matches the record. The end is recorded with the reason `ended`. Ending a session that
 has already ended reports how it ended and signals nothing. Ending a session whose program has
 exited while its launcher is still recording that closes the record with the reason `exited`,
@@ -158,7 +161,7 @@ run as they do in a session started by hand; lionagi gives them no path of its o
 - An end of a session whose program cannot be checked closes the record, signals nothing and
   answers `closed_unchecked`; one whose program cannot be checked after SIGTERM answers the same.
 - An end of a session whose program has exited records `exited` and signals nothing.
-- A resume of a session whose first launch never started refuses.
+- A resume of a session whose first launch never recorded its program as started refuses.
 - A program ended by a signal is recorded as -N and reported as 128 + N.
 - A Codex resume across homes refuses, and a conversation another session has claimed is not
   taken again.

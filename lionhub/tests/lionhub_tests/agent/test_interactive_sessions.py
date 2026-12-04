@@ -619,6 +619,63 @@ def test_end_signals_a_process_group_only_when_the_session_owns_it(env, leader):
             process.wait()
 
 
+_IGNORES_SIGTERM = (
+    "import signal, time\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+    "print('ready', flush=True)\n"
+    "time.sleep(30)\n"
+)
+
+
+def test_sigkill_reaches_the_group_after_sigterm_ended_the_launcher_that_led_it(env):
+    """SIGTERM ends the launcher that leads the session's group, while the program and another
+    member of that group ignore it. SIGKILL still goes to the whole group, judged before the
+    launcher went, so neither outlives the end."""
+    from lionagi.ln._proc import process_create_time
+
+    def ignoring_sigterm(group: int) -> subprocess.Popen:
+        process = subprocess.Popen(
+            [sys.executable, "-c", _IGNORES_SIGTERM],
+            process_group=group,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        started.append(process)
+        assert process.stdout.readline().strip() == "ready"
+        return process
+
+    started: list[subprocess.Popen] = []
+    try:
+        launcher = _sleeper_in()
+        started.append(launcher)
+        child = ignoring_sigterm(launcher.pid)
+        member = ignoring_sigterm(launcher.pid)
+        _run(sessions_ensure_table(env))
+        _run(
+            _insert(
+                env,
+                holder_pid=launcher.pid,
+                holder_started=process_create_time(launcher.pid)[1],
+                pid=child.pid,
+                pid_started=process_create_time(child.pid)[1],
+            )
+        )
+
+        result = _run(sessions.end_session("work", store=env.store, grace=1.0))
+
+        assert (result["ended"], result["outcome"], result["signalled"]) == (True, "ended", True)
+        assert launcher.wait(timeout=10) == -signal.SIGTERM
+        assert child.wait(timeout=10) == -signal.SIGKILL
+        assert member.wait(timeout=10) == -signal.SIGKILL
+    finally:
+        for process in started:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            if process.stdout is not None:
+                process.stdout.close()
+
+
 def test_end_closes_a_session_whose_process_cannot_be_checked_and_signals_nothing(env, monkeypatch):
     """A pid whose start time cannot be read (another user's process) reads as live and keeps
     the name, so `end` must be able to close it by name, and it must signal nothing."""
@@ -985,7 +1042,31 @@ def test_a_session_that_never_started_cannot_be_resumed(env):
         _run(_start(env, popen=cannot_start))
     assert _run(_rows(env))[0]["provider_session_id"]
 
-    with pytest.raises(InteractiveSessionError, match="never started its program") as caught:
+    with pytest.raises(InteractiveSessionError, match="never recorded its program") as caught:
+        _run(sessions.resume_session("work", terminal="/dev/ttys001", store=env.store))
+    assert caught.value.kind == "conflict"
+    assert not (env.tmp / "launches.jsonl").exists()
+
+
+def test_a_first_launch_found_dead_before_its_program_was_recorded_cannot_be_resumed(env):
+    """The launcher was gone before it recorded the program's pid, so the row is closed as
+    found dead with no pid: nothing shows a conversation behind its id, and resume refuses."""
+    env.profile("worker", model="claude_code/sonnet")
+    holder, holder_started = _dead_process()
+    _run(sessions_ensure_table(env))
+    _run(
+        _insert(
+            env,
+            holder_pid=holder,
+            holder_started=holder_started,
+            provider_session_id="c-1",
+            launch=1,
+        )
+    )
+    row = _run(_judged(env))
+    assert (row["state"], row["end_reason"], row["pid"]) == ("ended", "found_dead", None)
+
+    with pytest.raises(InteractiveSessionError, match="never recorded its program") as caught:
         _run(sessions.resume_session("work", terminal="/dev/ttys001", store=env.store))
     assert caught.value.kind == "conflict"
     assert not (env.tmp / "launches.jsonl").exists()
