@@ -224,6 +224,7 @@ async def _run_fanout(
         _started_at = time.time()
         env = await setup_orchestration(
             pattern_name="Fanout",
+            command="play" if playbook_name else "orchestrate fanout",
             model_spec=model_spec,
             agent_name=agent_name,
             save_dir=save_dir,

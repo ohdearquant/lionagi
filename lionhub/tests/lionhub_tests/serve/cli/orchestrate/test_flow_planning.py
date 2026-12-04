@@ -63,6 +63,8 @@ def _env(tmp_path, orc) -> SimpleNamespace:
         session=SimpleNamespace(),
         builder=SimpleNamespace(),
         assign_name=_assign_name,
+        command="orchestrate flow",
+        reported_completion_markers=set(),
     )
 
 

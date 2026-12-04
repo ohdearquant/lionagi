@@ -39,6 +39,9 @@ the file is opened, and the open does not follow a link at the last component. A
 directory replaced between that comparison and the open is not caught, so a process that can
 write under the working directory can make the check read a file outside it. That read decides
 only whether the run continues: no byte of the file reaches the model, the record or the notice.
+The record names its state, `present` or `cleared`, as it would for a file under the working
+directory, so that state and the number of continuations tell whether the file's first 1 MiB
+contains `text`.
 
 **Continuation.** While the marker is present, continuations remain and the run's deadline has
 time left, the run takes one more turn: `branch.operate()` on the same branch with the same
@@ -68,11 +71,12 @@ a caller can tell this end from `run.completed_empty.no_evidence` without openin
 
 **Record.** run.json gains
 `completion_marker: {file, text, max_continuations, continuations: [{n, started_at, ended_at, state_before}], final_state}`.
-`final_state` takes one of four values: `cleared`; `present`, the file holds `text`; `missing`,
-no readable regular file is at the path; `outside`, the path resolves outside the run's working
-directory, so the file is not read. It is null when the run ends before a check decides it, by a
-timeout, a failure or a cancel. `missing` and `outside` count as present. Each `state_before` is
-one of the last three, since a cleared marker starts no continuation.
+`final_state` takes one of four values, or null: `cleared`; `present`, the file holds `text`;
+`missing`, no readable regular file is at the path; `outside`, the resolved path lay outside the
+run's working directory at the comparison before the open, so the file is not read (Check names
+the case that comparison does not catch). It is null when the run ends before a check decides
+it, by a timeout, a failure or a cancel. `missing` and `outside` count as present. Each
+`state_before` is one of the last three, since a cleared marker starts no continuation.
 
 **Tests.** A stand-in provider records its command line on each invocation. The test projects
 each command line onto its containment flags and asserts that the projection is the same for the
