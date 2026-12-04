@@ -35,8 +35,9 @@ def _without_automatic_collection():
 
 
 async def test_a_failed_call_on_a_driver_cursor_closes_it(tmp_path):
-    """The fix rides on the driver: its cursor() and the cursor's _execute must still be the
-    route a statement takes. A driver release that bypasses them fails here, by name."""
+    """The fix rides on the driver: a cursor's statement must still reach the connection's
+    _execute as a bound method of the sqlite3 cursor. A driver release that changes that
+    route fails here, by name."""
     engine = engine_mod.make_engine(f"sqlite+aiosqlite:///{tmp_path / 'store.db'}")
     try:
         async with engine.connect() as conn:
@@ -54,10 +55,9 @@ async def test_a_failed_call_on_a_driver_cursor_closes_it(tmp_path):
             else:
                 pytest.fail(
                     "a failed statement left its aiosqlite cursor open: the installed aiosqlite"
-                    " no longer routes cursor calls through Cursor._execute, or Connection.cursor"
-                    " no longer returns the cursor class the state engine swaps in, so a cursor"
-                    " left open by a failed statement can stop the event loop again when it is"
-                    " collected"
+                    " no longer passes a cursor's calls to Connection._execute as bound methods"
+                    " of the sqlite3 cursor, so a cursor left open by a failed statement can stop"
+                    " the event loop again when it is collected"
                 )
     finally:
         await engine.dispose()

@@ -194,35 +194,17 @@ def _close_on_failure(cursor: sqlite3.Cursor, fn: Any, *args: Any, **kwargs: Any
 
 
 @functools.cache
-def _closing_cursor_class(cls: type) -> type:
-    """A subclass of the aiosqlite cursor class *cls* whose failed calls close it."""
-
-    class ClosingCursor(cls):
-        async def _execute(self, fn, *args, **kwargs):
-            return await super()._execute(_close_on_failure, self._cursor, fn, *args, **kwargs)
-
-    return ClosingCursor
-
-
-@functools.cache
 def _stop_once_class(cls: type) -> type:
     """A subclass of the aiosqlite connection class *cls* that stops once.
 
     Every ``stop()`` returns the first call's future, and once stopped, the
     connection refuses new work with "no active connection", the error aiosqlite
-    gives once its sqlite3 connection is gone. Its cursors close themselves when
-    a call on them fails (see ``_close_on_failure``).
+    gives once its sqlite3 connection is gone. A call on one of its sqlite3 cursors
+    closes that cursor when the call fails (see ``_close_on_failure``).
     """
-    from aiosqlite.context import contextmanager as driver_contextmanager
 
     class StopOnceConnection(cls):
         _stops_once = True
-
-        @driver_contextmanager
-        async def cursor(self):
-            cursor = await super().cursor()
-            cursor.__class__ = _closing_cursor_class(type(cursor))
-            return cursor
 
         def stop(self):
             future = getattr(self, "_first_stop", _NOT_STOPPED)
@@ -233,6 +215,11 @@ def _stop_once_class(cls: type) -> type:
         async def _execute(self, fn, *args, **kwargs):
             if getattr(self, "_first_stop", _NOT_STOPPED) is not _NOT_STOPPED:
                 raise ValueError("no active connection")
+            # Every call an aiosqlite cursor makes arrives here as a bound method of its
+            # sqlite3 cursor; that cursor is closed on the driver thread if the call fails.
+            cursor = getattr(fn, "__self__", None)
+            if isinstance(cursor, sqlite3.Cursor):
+                return await super()._execute(_close_on_failure, cursor, fn, *args, **kwargs)
             return await super()._execute(fn, *args, **kwargs)
 
         @property
