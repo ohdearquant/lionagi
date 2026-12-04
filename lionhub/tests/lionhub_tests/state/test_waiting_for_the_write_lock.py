@@ -13,7 +13,10 @@ collection on the loop while a connection waits, the way a collection can start 
 
 import asyncio
 import gc
+import sqlite3
 
+import aiosqlite
+import pytest
 import sqlalchemy as sa
 from sqlalchemy import text
 
@@ -29,6 +32,35 @@ def _without_automatic_collection():
     was_enabled = gc.isenabled()
     gc.disable()
     return was_enabled
+
+
+async def test_a_failed_call_on_a_driver_cursor_closes_it(tmp_path):
+    """The fix rides on the driver: its cursor() and the cursor's _execute must still be the
+    route a statement takes. A driver release that bypasses them fails here, by name."""
+    engine = engine_mod.make_engine(f"sqlite+aiosqlite:///{tmp_path / 'store.db'}")
+    try:
+        async with engine.connect() as conn:
+            conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+            await conn.exec_driver_sql("CREATE TABLE probe (x INTEGER NOT NULL)")
+            driver = (await conn.get_raw_connection()).driver_connection
+            cursor = await driver.cursor()
+            assert isinstance(cursor, aiosqlite.Cursor)
+            with pytest.raises(sqlite3.IntegrityError):
+                await cursor.execute("INSERT INTO probe (x) VALUES (NULL)")
+            try:
+                await cursor.execute("SELECT 1")
+            except sqlite3.ProgrammingError as exc:
+                assert "closed cursor" in str(exc)
+            else:
+                pytest.fail(
+                    "a failed statement left its aiosqlite cursor open: the installed aiosqlite"
+                    " no longer routes cursor calls through Cursor._execute, or Connection.cursor"
+                    " no longer returns the cursor class the state engine swaps in, so a cursor"
+                    " left open by a failed statement can stop the event loop again when it is"
+                    " collected"
+                )
+    finally:
+        await engine.dispose()
 
 
 async def test_a_failed_statement_does_not_stop_the_loop_while_its_connection_waits(
