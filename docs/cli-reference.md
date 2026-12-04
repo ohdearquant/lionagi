@@ -160,6 +160,9 @@ li agent [model] prompt [flags]
 | `--context-budget N` | `8000` | Total token budget (~4 chars/token) for `--context-from` content, shared across all refs. |
 | `--idle-timeout SECONDS` | `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`) | Stop the run as stalled (`WorkerLivenessError`) when the worker emits nothing for this long after it has started answering. `1` to `2**53 - 1`; `0` is refused. A profile's `idle_timeout` sets it for a role, and the flag wins over the profile. Raise it for a model that thinks long between outputs. It watches a CLI worker's streamed output; an API-model leg's turn is bounded by `--timeout` instead. |
 | `--resume-on-timeout` | false | Resume a timed-out agent session once, within the last part of the run's deadline (see below) |
+| `--completion-file PATH` | profile's `completion_marker.file` | A file under the working directory that holds the `--completion-marker` text until the task is done (see below) |
+| `--completion-marker TEXT` | profile's `completion_marker.text` | One line of at most 200 characters |
+| `--max-continuations N` | profile's `completion_marker.max_continuations`, else `1` | `0` to `5`; `0` checks the marker without continuing. Refused without a completion file. |
 | `--workload light\|heavy` | profile's `workload`, else `heavy` | How the leg counts against the machine-wide agent caps and how a CLI worker is confined; see [Agent caps and workload](#agent-caps-and-workload). |
 
 `-r` and `-c` are mutually exclusive. `--context-from` is rejected together with `-r` / `-c` (resume already carries the source context). Common flags apply.
@@ -180,6 +183,20 @@ it: a 3600 s deadline splits 3240 s + 360 s, a 300 s deadline 240 s + 60 s, a
 The run's `deadline` record in `run.json` lists the two shares as `legs`. A
 timed-out run returns within 1 second of its deadline; stopping the provider's
 process after the cancel is not counted in that second.
+
+A completion marker keeps a run going until its task is done. Each time a turn
+ends normally, `li agent` reads the first 1 MiB of `--completion-file`, a relative
+path under the working directory with no `..`. While the file still holds the
+`--completion-marker` text, is missing, or resolves outside the working directory,
+the run takes another turn on the same branch with a prompt that names the file and
+the text, up to `--max-continuations` times. A run whose marker is still there after
+the last one ends `completed_empty` with the reason
+`run.completed_empty.marker_present` and exits 1. The continuations share the run's
+deadline. `run.json` records the settings, each continuation with the state before
+it, and the `final_state`; a `--notify` notice carries that state as
+`completion_marker_state`. A profile sets the same three values as
+`completion_marker: {file, text, max_continuations}`, and each flag wins over its
+field. `li o flow` and `li o fanout` do not take these flags.
 
 `--context-from` resolves the ref in order — session id, branch id, run id, then file path — erroring loudly on an unresolvable or ambiguous (2+ match) ref rather than spawning with silently-missing context. Distillation is mechanical (no LLM): a saved artifact/summary verbatim if it fits, else the initial instruction plus final assistant message, else a loudly-marked head/tail truncation.
 
