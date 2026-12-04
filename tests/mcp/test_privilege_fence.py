@@ -92,8 +92,9 @@ REVIEWED_PATHS = frozenset(
         # liveness from its recorded pid and start time without writing.
         "session list",
         "session show",
-        # Ends one named session: SIGTERM to its terminal job, SIGKILL after a grace
-        # period, and only while the pid still carries the recorded start time. A
+        # Ends one named session: SIGTERM, then SIGKILL after a grace period, only
+        # while the pid still carries the recorded start time, and to the program's
+        # process group only when that group is provably the session's own. A
         # process owned by another user is refused. Start and resume are not on this
         # surface, so nothing here launches a program.
         "session end",
