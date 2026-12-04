@@ -561,6 +561,64 @@ def test_end_never_signals_a_pid_that_is_not_the_recorded_process(env):
         other.wait()
 
 
+def _sleeper_in(group: int = 0) -> subprocess.Popen:
+    """A sleeping process that leads a new process group, or joins *group*."""
+    return subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], process_group=group
+    )
+
+
+@pytest.mark.parametrize("leader", ["launcher", "another_process", "reused_launcher_pid"])
+def test_end_signals_a_process_group_only_when_the_session_owns_it(env, leader):
+    """A launcher run by a shell with job control leads the group its program runs in, and
+    `end` stops that whole job. A launcher started by a script or a supervisor shares a group
+    led by another process: only the program is stopped, and the group's leader and its other
+    members run on. A leader that holds the launcher's pid with another start time is another
+    process, and its group is left alone in the same way."""
+    from lionagi.ln._proc import process_create_time
+
+    started: list[subprocess.Popen] = []
+    try:
+        head = _sleeper_in()
+        started.append(head)
+        if leader == "another_process":
+            launcher, sibling = _sleeper_in(head.pid), _sleeper_in(head.pid)
+            started += [launcher, sibling]
+            untouched = [head, launcher, sibling]
+        else:
+            launcher = head
+            untouched = [] if leader == "launcher" else [head]
+        child = _sleeper_in(head.pid)
+        started.append(child)
+        launcher_started = process_create_time(launcher.pid)[1]
+        if leader == "reused_launcher_pid":
+            launcher_started -= 1000.0
+        _run(sessions_ensure_table(env))
+        _run(
+            _insert(
+                env,
+                holder_pid=launcher.pid,
+                holder_started=launcher_started,
+                pid=child.pid,
+                pid_started=process_create_time(child.pid)[1],
+            )
+        )
+
+        result = _run(sessions.end_session("work", store=env.store, grace=5.0))
+
+        assert (result["ended"], result["outcome"], result["signalled"]) == (True, "ended", True)
+        assert child.wait(timeout=10) == -signal.SIGTERM
+        if leader == "launcher":
+            assert launcher.wait(timeout=10) == -signal.SIGTERM
+        for process in untouched:
+            assert process.poll() is None, f"pid {process.pid} was signalled"
+    finally:
+        for process in started:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+
+
 def test_end_closes_a_session_whose_process_cannot_be_checked_and_signals_nothing(env, monkeypatch):
     """A pid whose start time cannot be read (another user's process) reads as live and keeps
     the name, so `end` must be able to close it by name, and it must signal nothing."""
@@ -575,7 +633,9 @@ def test_end_closes_a_session_whose_process_cannot_be_checked_and_signals_nothin
         lambda pid: ("unknown", None) if pid == unreadable else real(pid),
     )
     signalled: list[tuple[int, int]] = []
-    monkeypatch.setattr(sessions, "_signal", lambda pid, signum: signalled.append((pid, signum)))
+    monkeypatch.setattr(
+        sessions, "_signal", lambda pid, signum, group: signalled.append((pid, signum))
+    )
     _run(sessions_ensure_table(env))
     _run(
         _insert(
@@ -606,7 +666,9 @@ def test_end_of_a_session_whose_program_has_exited_records_exited(env, monkeypat
     holder, holder_started = _live_holder()
     pid, started = _dead_process()
     signalled: list[tuple[int, int]] = []
-    monkeypatch.setattr(sessions, "_signal", lambda pid, signum: signalled.append((pid, signum)))
+    monkeypatch.setattr(
+        sessions, "_signal", lambda pid, signum, group: signalled.append((pid, signum))
+    )
     _run(sessions_ensure_table(env))
     _run(
         _insert(env, holder_pid=holder, holder_started=holder_started, pid=pid, pid_started=started)
@@ -635,7 +697,9 @@ def test_end_that_loses_sight_of_the_process_after_sigterm_closes_unchecked(env,
         "process_create_time",
         lambda pid: ("unknown", None) if pid == child.pid and signalled else real(pid),
     )
-    monkeypatch.setattr(sessions, "_signal", lambda pid, signum: signalled.append((pid, signum)))
+    monkeypatch.setattr(
+        sessions, "_signal", lambda pid, signum, group: signalled.append((pid, signum))
+    )
     try:
         _run(sessions_ensure_table(env))
         _run(
@@ -863,7 +927,9 @@ def test_a_child_with_no_recorded_start_time_reads_live_and_ends_unchecked(env, 
     holder, holder_started = _live_holder()
     child = _sleeper()
     signalled: list[tuple[int, int]] = []
-    monkeypatch.setattr(sessions, "_signal", lambda pid, signum: signalled.append((pid, signum)))
+    monkeypatch.setattr(
+        sessions, "_signal", lambda pid, signum, group: signalled.append((pid, signum))
+    )
     try:
         _run(sessions_ensure_table(env))
         _run(

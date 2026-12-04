@@ -100,8 +100,11 @@ the home that wrote it.
 
 ### D6: End
 
-`li session end NAME` sends SIGTERM to the program, to its process group when that is not the
-caller's, and SIGKILL after five seconds if it is still running. It signals only a process whose
+`li session end NAME` sends SIGTERM to the program, and SIGKILL after five seconds if it is still
+running. Each signal goes to the program's whole process group only when that group is provably
+the session's own, led by the program itself or by the recorded launcher whose start time
+matches the record, and is not the caller's group; otherwise, as when a script or a supervisor
+started the launcher inside its own group, the program alone is signalled. It signals only a process whose
 start time matches the record. The end is recorded with the reason `ended`. Ending a session that
 has already ended reports how it ended and signals nothing. Ending a session whose program has
 exited while its launcher is still recording that closes the record with the reason `exited`,

@@ -855,14 +855,32 @@ async def resume_session(
 # ── end ─────────────────────────────────────────────────────────────────────────────────────
 
 
-def _signal(pid: int, signum: int) -> None:
-    """Signal the session's process group (its job in the terminal), or the process alone
-    when that group is the caller's own."""
+def _own_group(pid: int, holder_pid: object, holder_started: object) -> int | None:
+    """The process group of *pid* when it is provably the session's own, else None.
+
+    The group is the session's own when it is led by the program itself, or by the recorded
+    launcher with its pid still carrying the recorded start time: the job a shell with job
+    control makes for ``li session start``. A launcher started without job control (by a
+    script or a supervisor) runs in a group led by another process, which holds processes the
+    session never started, so that group is not the session's to signal. Neither is the
+    caller's own group.
+    """
     try:
         group = os.getpgid(pid)
     except OSError:
-        group = 0
-    if group > 1 and group != os.getpgrp():
+        return None
+    if group <= 1 or group == os.getpgrp():
+        return None
+    if group == pid:
+        return group
+    if group == holder_pid and _process_alive(holder_pid, holder_started) is True:
+        return group
+    return None
+
+
+def _signal(pid: int, signum: int, group: int | None) -> None:
+    """Signal *group*, the session's own process group, or the program alone without one."""
+    if group is not None:
         os.killpg(group, signum)
     else:
         os.kill(pid, signum)
@@ -874,7 +892,10 @@ async def end_session(
     store: Callable[[], Any] | None = None,
     grace: float = END_GRACE_SECONDS,
 ) -> dict[str, Any]:
-    """Stop live session *name*: SIGTERM to its terminal job, SIGKILL after *grace* seconds.
+    """Stop live session *name*: SIGTERM, then SIGKILL after *grace* seconds.
+
+    The signals go to the session's process group when that group is provably its own (see
+    ``_own_group``), and to the program alone otherwise.
 
     The process is signalled only while its pid still carries the recorded start time. A
     session that had already ended is reported as it is, and one found dead is closed as such.
@@ -903,6 +924,7 @@ async def end_session(
                 "conflict", f"session {name!r} is still starting; end it once it runs."
             )
         pid, started = row["pid"], row.get("pid_started")
+        holder_pid, holder_started = row.get("holder_pid"), row.get("holder_started")
         alive = _process_alive(pid, started)
         if alive is False:
             # The program has exited and its launcher is recording that: nothing is ended
@@ -934,7 +956,7 @@ async def end_session(
     signalled = False
     if stopping:
         try:
-            _signal(pid, signal.SIGTERM)
+            _signal(pid, signal.SIGTERM, _own_group(pid, holder_pid, holder_started))
             signalled = True
         except PermissionError:
             async with store() as db:
@@ -953,7 +975,7 @@ async def end_session(
             await sleep(0.1)
         if _process_alive(pid, started):
             try:
-                _signal(pid, signal.SIGKILL)
+                _signal(pid, signal.SIGKILL, _own_group(pid, holder_pid, holder_started))
             except (ProcessLookupError, PermissionError):
                 pass
             while _process_alive(pid, started) and time.monotonic() < deadline + grace:
