@@ -28,27 +28,40 @@ export function useSessionStatistics(session: SessionDetail | null) {
     snapshot: string | null;
   }>();
   const sent = useRef<{ request: typeof request; at: number } | null>(null);
+  const inFlight = useRef<{ request: typeof request; controller: AbortController } | null>(null);
   useEffect(() => {
+    const flying = inFlight.current;
+    if (
+      flying &&
+      (flying.request.opened !== request.opened || flying.request.attempt !== request.attempt)
+    ) {
+      // A switch, a close or a retry: the reply still out answers nothing that is shown.
+      flying.controller.abort();
+      inFlight.current = null;
+    }
     const {
       opened: { id },
       pageKey,
     } = request;
     if (!id || pageKey == null) return;
-    const controller = new AbortController();
+    // A page move keeps the reply still out for this open session, so a reply slower than
+    // the appends still lands. This effect runs again when it does, and asks for the rest.
+    if (inFlight.current || result?.request === request) return;
     const send = () => {
+      const controller = new AbortController();
+      inFlight.current = { request, controller };
       sent.current = { request, at: Date.now() };
-      getSessionStatistics(id, controller.signal)
-        .then((stats) => {
-          if (!controller.signal.aborted) {
-            const snapshot = snapshotKey(
+      const settle = (stats: SessionStatistics | null) => {
+        if (controller.signal.aborted) return;
+        inFlight.current = null;
+        const snapshot = stats
+          ? snapshotKey(
               Object.entries(stats.branches).map(([branch, info]) => [branch, info.frontier]),
-            );
-            setResult({ request, stats, snapshot });
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setResult({ request, stats: null, snapshot: null });
-        });
+            )
+          : null;
+        setResult({ request, stats, snapshot });
+      };
+      getSessionStatistics(id, controller.signal).then(settle, () => settle(null));
     };
     // Only a moved page waits; the same request run again (StrictMode) asks at once.
     const last = sent.current;
@@ -61,14 +74,18 @@ export function useSessionStatistics(session: SessionDetail | null) {
         : 0;
     if (wait <= 0) {
       send();
-      return () => controller.abort();
+      return;
     }
     const timer = setTimeout(send, wait);
+    return () => clearTimeout(timer);
+  }, [request, result]);
+  useEffect(() => {
+    const flights = inFlight;
     return () => {
-      clearTimeout(timer);
-      controller.abort();
+      flights.current?.controller.abort();
+      flights.current = null;
     };
-  }, [request]);
+  }, []);
   // Until the next reply, the statistics already read for this open session stay shown,
   // marked changed when the page has moved past their snapshot.
   const current =

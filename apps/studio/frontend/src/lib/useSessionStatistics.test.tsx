@@ -124,3 +124,58 @@ it("asks at once on open, then at most once per interval while the page moves", 
     vi.mocked(getSessionStatistics).mockReset();
   }
 });
+
+it("lets a reply slower than the appends land, then asks for the rest", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  let accept!: (s: SessionStatistics) => void;
+  vi.mocked(getSessionStatistics)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          accept = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(totals(3));
+  try {
+    await act(async () => root.render(<View page={detail("live", 1)} />));
+    const signal = vi.mocked(getSessionStatistics).mock.calls[0]![1];
+    for (const n of [2, 3]) {
+      await act(async () => root.render(<View page={detail("live", n)} />));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(STATS_REFETCH_INTERVAL_MS);
+      });
+    }
+    // Two intervals and two appends with the first reply still out: it is kept, not repeated.
+    expect(signal?.aborted).toBe(false);
+    expect(getSessionStatistics).toHaveBeenCalledTimes(1);
+    expect(element.textContent).toBe("loading");
+    await act(async () => accept(totals(1)));
+    await act(async () => {});
+    expect(getSessionStatistics).toHaveBeenCalledTimes(2);
+    expect(element.textContent).toBe("3");
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.mocked(getSessionStatistics).mockReset();
+  }
+});
+
+it("stops the reply still out when the page unmounts", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  vi.mocked(getSessionStatistics).mockImplementationOnce(() => new Promise(() => {}));
+  try {
+    await act(async () => root.render(<View page={detail("gone", 1)} />));
+    const signal = vi.mocked(getSessionStatistics).mock.calls[0]![1];
+    await act(async () => root.unmount());
+    expect(signal?.aborted).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.mocked(getSessionStatistics).mockReset();
+  }
+});

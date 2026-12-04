@@ -9,6 +9,7 @@ import json
 import math
 import re
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from functools import partial as _partial
 from typing import Any, Literal
@@ -1141,9 +1142,11 @@ _ACTION_LION_CLASSES = (
 # A stored text SQLite and json.loads could read differently is decoded in Python, as
 # before: raw control characters, which json.loads refuses, surrogate escapes, which
 # SQLite cannot hand back as Python text, and a NUL byte, where SQLite's text functions
-# stop reading while json.loads reads the whole value. Everything else is read by SQL. Duplicate keys
-# are the one case left: SQL reads the first and json.loads the last, and the store's
-# own writes never produce them.
+# stop reading while json.loads reads the whole value. Everything else is read by SQL;
+# escaped key names read the same both ways, and the parity test covers them. Duplicate
+# keys do not: SQL reads the first and json.loads the last. The store binds content
+# through its JSON column type from a Python value, which cannot hold a duplicate key, so
+# only a text written outside the store can differ that way.
 _UNESCAPED_CONTROL_GLOB = "*[" + "".join(chr(code) for code in range(1, 32)) + "]*"
 
 
@@ -1674,7 +1677,7 @@ class _BranchReads:
     session_fields: dict[str, Any] = field(default_factory=dict)
     # Called only for a live snapshot: capturing inline frontiers walks every member and
     # refuses ones a stream cannot resume from, which a plain read must not do.
-    snapshot_frontiers: Any = None
+    snapshot_frontiers: Callable[[], dict[str, Any]] | None = None
 
 
 async def _hydrate_window(
@@ -1878,6 +1881,8 @@ async def get_session(
     stats: Literal["inline", "deferred"] = "inline",
     tail_registry: SessionTailRegistry | None = None,
 ) -> dict[str, Any] | None:
+    if stats not in ("inline", "deferred"):
+        raise ValueError(f"stats must be 'inline' or 'deferred', not {stats!r}")
     require_file_store()
     if not store_exists():
         return None

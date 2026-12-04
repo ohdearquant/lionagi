@@ -521,6 +521,10 @@ _STORED_ACTIONS = [
     (_request("s19", "/r-string"), '"process exited with code 1."'),
     (_request("s20", "/r-invalid"), '{"output":'),
     (_request("s21", "/r-surrogate"), r'{"output": "process exited with code 1.", "n": "\udc00"}'),
+    (
+        r'{"fu\u006ection": "Write", "action_response_id": "s22", "arguments": {"pa\u0074h": "/escaped-key"}}',
+        r'{"out\u0070ut": "process exited with code 4."}',
+    ),
 ]  # fmt: skip
 
 
@@ -610,6 +614,12 @@ async def test_projected_action_fields_match_a_full_python_decode(store):
     assert stats["error_count"] == len(errors)
     assert stats["errors"] == errors
     assert stats["files"] == files
+
+
+async def test_an_unknown_statistics_mode_is_refused(store):
+    await _seed(store, [["a"]])
+    with pytest.raises(ValueError, match="stats must be"):
+        await svc.get_session("session", stats="lifetime")
 
 
 async def test_bounded_error_samples_follow_progression_order(store, monkeypatch):
