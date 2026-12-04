@@ -505,6 +505,8 @@ async def test_a_resume_after_a_timeout_carries_the_continuations_left(monkeypat
     assert markers[1] == {"file": "report.md", "text": _MARK, "max_continuations": 2}
     first, resumed = _manifest(calls, 0), _manifest(calls, 1)
     assert [c["ended_at"] for c in first["completion_marker"]["continuations"]] == [None]
+    # The first attempt timed out before a check decided it.
+    assert first["completion_marker"]["final_state"] is None
     assert resumed["completion_marker"]["max_continuations"] == 2
     assert resumed["completion_marker"]["final_state"] == CLEARED
     assert len(resumed["completion_marker"]["continuations"]) == 1
@@ -783,3 +785,115 @@ async def test_the_notice_names_the_marker_state_only_once_a_check_decided_it(
     [payload] = payloads
     assert ("completion_marker_state" in payload) is (expected is not None)
     assert payload.get("completion_marker_state") == expected
+
+
+# Flows and fan-outs do not check a marker, and say so
+
+_MARKER_PROFILE = {"file": "report.md", "text": _MARK}
+
+
+def _unused(name: str, command: str) -> str:
+    return (
+        f"agent profile {name!r} sets completion_marker, which has no effect on "
+        f"`li orchestrate {command}`; only `li agent` checks it."
+    )
+
+
+@pytest.fixture
+def orchestration_warnings(monkeypatch):
+    import lionhub.serve.cli.orchestrate._orchestration as orch
+
+    seen: list[str] = []
+    monkeypatch.setattr(orch, "warn", seen.append)
+    return seen
+
+
+def _serve_profiles(monkeypatch, profiles: dict[str, AgentProfile]) -> None:
+    import lionhub.serve.cli.orchestrate._orchestration as orch
+
+    def load(name, *args, **kwargs):
+        try:
+            return profiles[name]
+        except KeyError:
+            raise FileNotFoundError(name) from None
+
+    monkeypatch.setattr(orch, "load_agent_profile", load)
+    monkeypatch.setattr(orch, "role_config", lambda role, pack=None: None)
+
+
+def _worker_env(command: str):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        bare=False, pack=None, default_model_spec="codex/gpt-5.5", command=command
+    )
+
+
+def test_a_worker_profile_with_a_marker_is_named_once_per_run(monkeypatch, orchestration_warnings):
+    import lionhub.serve.cli.orchestrate._orchestration as orch
+
+    marked = AgentProfile(name="writer", model="codex/gpt-5.5", completion_marker=_MARKER_PROFILE)
+    _serve_profiles(monkeypatch, {"writer": marked, "plain": AgentProfile(name="plain")})
+    env = _worker_env("flow")
+
+    for role in ("writer", "plain", "writer", "writer"):
+        orch._resolve_worker_model_spec(env, role)
+
+    assert orchestration_warnings == [_unused("writer", "flow")]
+
+    # A second run is told again.
+    orch._resolve_worker_model_spec(_worker_env("fanout"), "writer")
+    assert orchestration_warnings == [_unused("writer", "flow"), _unused("writer", "fanout")]
+
+
+def test_each_worker_profile_with_a_marker_is_named(monkeypatch, orchestration_warnings):
+    import lionhub.serve.cli.orchestrate._orchestration as orch
+
+    _serve_profiles(
+        monkeypatch,
+        {
+            name: AgentProfile(name=name, completion_marker=_MARKER_PROFILE)
+            for name in ("writer", "critic")
+        },
+    )
+    env = _worker_env("fanout")
+
+    for role in ("writer", "critic", "critic"):
+        orch._resolve_worker_model_spec(env, role)
+
+    assert orchestration_warnings == [_unused("writer", "fanout"), _unused("critic", "fanout")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pattern", ["Flow", "Fanout"])
+async def test_an_orchestrator_profile_with_a_marker_is_named_before_its_run(
+    monkeypatch, tmp_path, orchestration_warnings, pattern
+):
+    import lionhub.serve.cli.orchestrate._orchestration as orch
+
+    class _Allocated(Exception):
+        pass
+
+    def allocate(*args, **kwargs):
+        raise _Allocated
+
+    marked = AgentProfile(name="orc", model="codex/gpt-5.5", completion_marker=_MARKER_PROFILE)
+    _serve_profiles(monkeypatch, {"orc": marked})
+    monkeypatch.setattr(orch, "allocate_run", allocate)
+
+    with pytest.raises(_Allocated):
+        await orch.setup_orchestration(
+            pattern_name=pattern,
+            model_spec=None,
+            agent_name="orc",
+            save_dir=tmp_path / "runs",
+            cwd=str(tmp_path),
+            yolo=False,
+            verbose=False,
+            effort=None,
+            theme=None,
+            no_mcp_config=True,
+        )
+
+    told = [w for w in orchestration_warnings if "completion_marker" in w]
+    assert told == [_unused("orc", pattern.lower())]

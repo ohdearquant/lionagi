@@ -178,7 +178,8 @@ def check_marker(marker: CompletionMarker, cwd: str | Path) -> str:
     with errors replaced. A path that cannot be resolved or read, or that is not a regular
     file, counts as MISSING: no readable file was there to show the marker cleared. The file is
     opened without waiting, so a pipe or device at the path cannot hold the check, and the run's
-    deadline with it.
+    deadline with it. A parent directory replaced between the resolve and the open is not
+    caught; the read then decides only whether the run continues (ADR-0108 Amendment 3, Check).
     """
     root = Path(cwd).resolve()
     try:
