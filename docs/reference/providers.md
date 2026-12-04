@@ -94,6 +94,7 @@ model = li.iModel(provider="lattice", model="qwen3.5-0.8b")
 CLI endpoints spawn subprocess tools instead of calling REST APIs.
 Pass `provider=` to select one; `is_cli` is set `True` automatically.
 Use with `Branch.run()` or `Branch.operate()`.
+See the [request refusal registry](engines.md#request-refusals) for CLI argument preparation errors.
 
 | Provider | `provider=` string | Aliases | CLI tool | Auth |
 |----------|--------------------|---------|----------|------|
@@ -115,6 +116,12 @@ async for msg in branch.run("Refactor this function:", chat_model=claude_model):
 
 `Branch.operate()` detects `is_cli=True` and routes to `run_and_collect` instead of `communicate`.
 See [operations.md](../api/operations.md#middle-protocol) for routing details.
+
+Claude Code's buffered endpoint calls accept `auto_finish=True`. When the CLI reports a
+successful empty text result and identifies its saved session, the endpoint resumes that
+session once to ask for the final answer. With the default `False`, the empty result is
+returned immediately. Cancellation, a terminal error, and a stream ending without a result
+all end the call. A session with persistence disabled or without a reported ID cannot resume.
 
 ## Search and scraping providers
 
@@ -321,27 +328,26 @@ its export set from each module's `__all__`.
 **Step 4 — add the provider to the built-in manifest**
 
 In `lionhub/src/lionhub/providers/manifest.py`, add a `_Provider(...)` row to
-`_DECLARATIONS`. The row names the provider package, the config enum in that package's
-`_config.py`, the provider's key and aliases as the enum declares them, the context-window
-table in `_config.py` (or `None` when the provider has none), and one
-`_Endpoint(member, key, aliases, kind, "module:Class")` per endpoint:
+`_DECLARATIONS`. The row names the provider key, config enum, aliases, and endpoints.
+Set `config_package` when the package differs from the provider key. Set `windows` to the name of
+the context-window table when one is available.
 
 ```python
+from lionagi.service.connections.registry import EndpointType
+
 _DECLARATIONS = (
     # ... existing rows ...
     _Provider(
-        "myprovider",
-        "MyProviderConfigs",
-        "myprovider",
-        (),
-        None,
-        (
+        key="myprovider",
+        configs="MyProviderConfigs",
+        aliases=("my-provider",),
+        endpoints=(
             _Endpoint(
-                "CHAT",
-                "chat/completions",
-                ("chat",),
-                "api",
-                "myprovider.chat:MyProviderChatEndpoint",
+                member="CHAT",
+                key="chat/completions",
+                aliases=("chat",),
+                kind=EndpointType.API,
+                target="myprovider.chat:MyProviderChatEndpoint",
             ),
         ),
     ),
@@ -362,19 +368,13 @@ the provider's key to `_CONTEXT_WINDOW_ORDER` in the same file. That order decid
 table answers when two tables hold the same model name, and a non-empty order that leaves
 out a provider with a table raises a `ValueError`.
 
-The manifest reads `_config.py` for the provider's settings and context windows and imports no
-endpoint module. If `_config.py` itself raises an `ImportError`, the manifest still names the
-provider from its row, with no settings and no context windows, and each of its endpoint
-factories raises `ProviderActivationError` chained from that `ImportError`; any other
-exception from `_config.py` propagates. The first time the registry is used, it calls each declaration's factory,
-which imports the endpoint module and so runs its registration decorator. If that import
-raises an `ImportError`, for example because the module needs an optional third-party
-dependency that is not installed, the registry logs a warning (`provider module
-'lionhub.providers.myprovider.chat' failed to import and was not registered: ...`) and
-registers the rest; the error is not silently discarded. `_PROVIDER_OPTIONAL_DEPENDENCIES` in
-`registry.py` does not apply to these modules: it covers only modules imported through
-`_import_provider_module`, which today is the test-only scripted provider, and it has no
-entries.
+The manifest reads the provider's config enum and checks its names, aliases and endpoint
+kinds before publishing the fragment. If the config module raises an `ImportError`, every
+endpoint in that fragment carries a `ProviderActivationError` chained to the import failure.
+An error in one endpoint implementation is recorded on that declaration. A healthy sibling
+can still be selected. Selecting an endpoint activates its factory lazily, while listing
+providers activates the full catalog. See [provider activation and refusal](../internals/core.md)
+for the typed errors, optional dependencies and alias ownership.
 
 `EndpointRegistry.match(provider="myprovider", endpoint="chat")` will then find the
 endpoint automatically. This manifest row is for built-in providers. Third-party

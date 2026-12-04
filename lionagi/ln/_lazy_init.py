@@ -52,3 +52,17 @@ def lazy_import(
     obj = getattr(mod, import_name or name)
     globs[name] = obj
     return obj
+
+
+def _bind_lazy_exports(namespace: dict):
+    """Bind sorted exports and lazy hooks to one provider package's namespace."""
+
+    def __getattr__(name: str):  # noqa: N807
+        return namespace["lazy_import"](
+            name, namespace["_LAZY_MAP"], namespace["__name__"], namespace
+        )
+
+    def __dir__():  # noqa: N807
+        return sorted(namespace["_LAZY_MAP"])
+
+    return __getattr__, __dir__, tuple(__dir__())

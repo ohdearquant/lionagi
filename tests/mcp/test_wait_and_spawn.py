@@ -656,11 +656,21 @@ def spawned(sandbox, monkeypatch):
 
     def fake_popen(argv, **kwargs):
         seen["argv"] = list(argv)
+        seen["env"] = kwargs["env"]
         return _FakeProc()
 
     monkeypatch.setattr(jobs.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(config, "li_command", lambda: ["li"])
     return seen
+
+
+def test_the_managed_li_worker_keeps_the_servers_state_configuration(spawned, monkeypatch):
+    monkeypatch.setenv("LIONAGI_STATE_DB_URL", "sqlite:///:memory:")
+    monkeypatch.setenv("LIONAGI_STATE_AUTO_MIGRATE", "1")
+    jobs.submit("agent", ["--cwd=/tmp", "--", "claude/opus"], prompt="hello")
+    assert spawned["argv"][:2] == ["li", "agent"]
+    assert spawned["env"]["LIONAGI_STATE_DB_URL"] == "sqlite:///:memory:"
+    assert spawned["env"]["LIONAGI_STATE_AUTO_MIGRATE"] == "1"
 
 
 def _parse(argv: list[str]):

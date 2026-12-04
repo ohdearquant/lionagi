@@ -1,10 +1,14 @@
 """Tests for code examples from cookbook documentation."""
 
+import ast
 import asyncio
+import json
+from pathlib import Path
 
 import pytest
 from pydantic import BaseModel, Field, ValidationError
 
+from lionagi.protocols.generic.log import DataLogger
 from lionagi.session.branch import Branch
 from lionagi.session.session import Session
 from lionagi.testing import LionAGIMockFactory
@@ -30,6 +34,52 @@ class CandidateEvaluation(BaseModel):
     strengths: list[str]
     concerns: list[str]
     recommendation: str
+
+
+@pytest.mark.parametrize("recording", ["comedian", "critic"])
+def test_branch_interact_notebook_restores_recording(recording, tmp_path, monkeypatch):
+    cookbooks = Path(__file__).resolve().parents[2] / "cookbooks"
+    notebook = json.loads((cookbooks / "002_branch_interact.ipynb").read_text(encoding="utf-8"))
+    (restore_source,) = (
+        "".join(cell["source"])
+        for cell in notebook["cells"]
+        if cell["cell_type"] == "code" and "Branch.from_dict" in "".join(cell["source"])
+    )
+    restore = ast.parse(restore_source)
+    expected = ast.parse(
+        'with open("data/002_comedian.json") as f:\n'
+        "    dict_ = json.load(f)\n"
+        "    comedian = Branch.from_dict(dict_)\n"
+        "comedian.to_df()\n"
+    )
+    assert ast.dump(restore) == ast.dump(expected)
+    # Capture the notebook's displayed frame without executing any other cell.
+    restore.body[-1] = ast.Assign(
+        targets=[ast.Name(id="frame", ctx=ast.Store())], value=restore.body[-1].value
+    )
+    from_config = DataLogger.from_config
+
+    def use_temporary_log_directory(config, logs=None):
+        assert config.auto_save_on_exit is True
+        return from_config(config.model_copy(update={"persist_dir": tmp_path / "logs"}), logs=logs)
+
+    def open_recording(path):
+        assert path == "data/002_comedian.json"
+        return (cookbooks / "data" / f"002_{recording}.json").open(encoding="utf-8")
+
+    monkeypatch.setattr(DataLogger, "from_config", use_temporary_log_directory)
+    scope = {"open": open_recording, "Branch": Branch, "json": json, "__builtins__": {}}
+    code = compile(ast.fix_missing_locations(restore), "002_branch_interact.ipynb", "exec")
+    exec(code, scope)  # noqa: S102 - the exact read-only cell is checked above.
+
+    stored = scope["dict_"]
+    restored = scope["comedian"]
+    assert str(restored.id) == stored["id"]
+    assert list(scope["frame"]["id"].map(str)) == [
+        row["id"] for row in stored["messages"]["collections"]
+    ]
+    assert len(restored.logs) == len(stored["logs"]["collections"])
+    assert restored._log_manager._config.persist_dir == tmp_path / "logs"
 
 
 # Brainstorming cookbook

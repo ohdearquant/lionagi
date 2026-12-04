@@ -12,11 +12,11 @@ claim-time rejection surfacing test) lives in test_worker_admission.py.
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import bindparam, text
 from sqlalchemy.types import JSON
 
@@ -35,14 +35,7 @@ from lionhub.serve.daemon.services.task_applications import TaskApplication, sub
 from lionhub.state.db import StateDB
 from lionhub.state.reasons import RunReasons
 from lionhub.state.transitions import Actor, StateReason, TransitionRequest, transition
-
-
-@pytest_asyncio.fixture
-async def db():
-    state = StateDB(":memory:")
-    await state.open()
-    yield state
-    await state.close()
+from tests._state_db_fixtures import db as db
 
 
 async def _submit(db: StateDB, **overrides) -> str:
@@ -134,6 +127,20 @@ async def test_capability_mismatch_defers_not_terminal(db: StateDB) -> None:
     assert decision.admitted is False
     assert decision.terminal is False
     assert decision.reason_code is None
+
+
+@pytest.mark.parametrize("raw", [None, "", [], '["lean-toolchain"]', ["lean-toolchain"]])
+async def test_admission_accepts_either_capability_column_representation(db, raw):
+    worker = WorkerCaps(advertised_capabilities=["lean-toolchain"])
+    assert await admit({"required_capabilities": raw}, worker, db) == AdmissionDecision(
+        admitted=True
+    )
+
+
+async def test_admission_preserves_the_json_error(db):
+    with pytest.raises(json.JSONDecodeError) as error:
+        await admit({"required_capabilities": "["}, WorkerCaps(advertised_capabilities=[]), db)
+    assert error.value.doc == "[" and error.value.pos == 1
 
 
 async def test_capability_match_and_no_holder_admits(db: StateDB) -> None:

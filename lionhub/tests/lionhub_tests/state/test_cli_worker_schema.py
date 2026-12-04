@@ -16,8 +16,9 @@ from lionhub.state.compat import StateCompatibilityRefused
 from lionhub.state.db import SCHEMA_VERSION, SchemaTooNewError, StateDB
 from lionhub.state.reasons import RunReasons, SessionReasons
 from lionhub.state.schema_migrations import MIGRATION_COLUMNS, MIGRATION_INDEXES
+from tests._state_seed import seed_progression_session
 
-from .test_compatibility_owner_ops import _manage, _profile, _session
+from ._managed_store import _manage, _profile, _session
 
 _V4_SCHEMA = Path(__file__).parent / "fixtures" / "state_schema_v4.sql"
 _GENERATION = "2c0ec3f5-241b-4b31-b371-99598dd089d1"
@@ -219,14 +220,12 @@ async def test_worker_identity_constraints_refuse_invalid_rows(
 @pytest.mark.parametrize("generation", [None, _GENERATION.upper()], ids=["unknown", "recorded"])
 async def test_native_session_creation_keeps_the_optional_generation(tmp_path, generation) -> None:
     async with StateDB(tmp_path / "session.db") as store:
-        await store.create_progression("pool")
-        await store.create_session(
-            {
-                "id": "session",
-                "progression_id": "pool",
-                "status": "running",
-                "cli_worker_generation": generation,
-            }
+        await seed_progression_session(
+            store,
+            id="session",
+            progression_id="pool",
+            status="running",
+            cli_worker_generation=generation,
         )
         row = await store.get_session("session")
         assert row is not None
@@ -239,8 +238,7 @@ async def test_native_session_creation_keeps_the_optional_generation(tmp_path, g
 async def test_invalid_generation_refuses_without_session_or_history_writes(tmp_path, entry, value):
     path = tmp_path / "session.db"
     async with StateDB(path) as store:
-        await store.create_progression("pool")
-        await store.create_session({"id": "session", "progression_id": "pool", "status": "running"})
+        await seed_progression_session(store, id="session", progression_id="pool", status="running")
         before = _dump(path)
         with pytest.raises(ValueError, match="cli_worker_generation"):
             if entry == "create":

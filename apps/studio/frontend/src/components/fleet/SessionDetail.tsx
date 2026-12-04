@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { useTranslations } from "use-intl";
 import RunDetail from "@/components/history/RunDetail";
+import { IconFrame } from "@/components/ui/IconFrame";
 
 interface Props {
   runId: string | null;
@@ -25,20 +26,10 @@ export default function SessionDetail({ runId, onBack, showBack = false }: Props
       <div className="flex h-full items-center justify-center px-8 py-12 text-center">
         <div className="max-w-xs">
           <div className="mx-auto grid size-11 place-items-center rounded-lg border border-edge bg-surface-raised text-content-muted">
-            <svg
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
+            <IconFrame size={22}>
               <circle cx="12" cy="12" r="8" />
               <path d="M12 8v4l3 2" />
-            </svg>
+            </IconFrame>
           </div>
           <h2 className="mt-4 text-label font-semibold text-content-primary">
             {t("detail.title")}
@@ -60,20 +51,9 @@ export default function SessionDetail({ runId, onBack, showBack = false }: Props
           className="flex items-center gap-2 border-b border-edge px-4 py-2 text-left transition-colors duration-100 hover:opacity-70 min-[960px]:hidden"
           aria-label={t("detail.back")}
         >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-            className="text-content-muted"
-          >
+          <IconFrame size={14} className="text-content-muted">
             <path d="M15 18l-6-6 6-6" />
-          </svg>
+          </IconFrame>
           <span className="font-ui text-[length:var(--t-xs)] text-content-muted">
             {t("detail.back")}
           </span>

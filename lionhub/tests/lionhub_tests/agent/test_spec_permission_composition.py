@@ -488,7 +488,7 @@ async def test_the_policy_pre_hook_requires_an_awaitable_escalation_handler():
 
 
 async def test_installed_chain_turns_a_missing_escalation_handler_into_an_errored_denial():
-    """Through create_agent the policy hook is wrapped by adapt_legacy_hook: the
+    """Through create_agent the policy hook is wrapped by adapt_tool_hook: the
     ControlUnavailableError fault becomes GateDeniedError with errored=True and the
     control named permission_check, not a raised fault type."""
     spec = AgentSpec.compose("analyst", tools=["bash"])

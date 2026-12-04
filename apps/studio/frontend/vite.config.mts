@@ -3,6 +3,13 @@ import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
 import path from "path";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+const topologyFile = path.resolve(
+  __dirname,
+  "../backend/src/lionagi_studio/engine_topologies.json",
+);
 
 // The hosted Studio (lion-studio.khive.ai and any Vercel preview) is a static,
 // local-first deploy: its origin has no API of its own, the page talks to the
@@ -55,6 +62,11 @@ export const studioProxy = {
 };
 
 export default defineConfig({
+  define: {
+    __ENGINE_TOPOLOGY_VERSION__: JSON.stringify(
+      createHash("sha256").update(readFileSync(topologyFile)).digest("hex"),
+    ),
+  },
   plugins: [
     TanStackRouterVite({
       routesDirectory: "./src/routes",
@@ -71,6 +83,7 @@ export default defineConfig({
   },
   server: {
     proxy: studioProxy,
+    fs: { allow: [__dirname, topologyFile] },
   },
   // `vite preview` serves the production build the same way the e2e harness
   // does: a single static origin proxying /api server-side, so the browser

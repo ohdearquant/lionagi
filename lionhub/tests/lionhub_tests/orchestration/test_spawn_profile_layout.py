@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from lionagi._errors import ConfigurationError
 from lionhub.orchestration.spawn import _resolve_profile_path, list_agents, load_agent_profile
 
 
@@ -43,6 +44,7 @@ def isolated_home(monkeypatch, tmp_path: Path) -> Path:
     """Point HOME at a scratch dir, and cd into it so _find_lionagi_dirs
     doesn't walk up into a real .lionagi/."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.chdir(tmp_path)
     return tmp_path
 
@@ -71,6 +73,44 @@ def test_load_agent_profile_flat_layout_still_works(
     profile = load_agent_profile("legacy")
     assert profile.name == "legacy"
     assert profile.model == "codex/gpt-5.4"
+
+
+@pytest.mark.parametrize("malformed", ["notes: [unfinished", "notes: @value"])
+@pytest.mark.parametrize(
+    "declaration",
+    ["mcp: none", "contain_user_settings: false", "description: example"],
+    ids=["mcp", "user-settings", "neither"],
+)
+def test_load_agent_profile_recovers_unreadable_containment(
+    isolated_home: Path, monkeypatch, malformed, declaration
+) -> None:
+    warnings = []
+    monkeypatch.setattr("lionhub.orchestration.console.warn", warnings.append)
+    profile_file = isolated_home / ".lionagi" / "agents" / "reviewer.md"
+    profile_file.parent.mkdir(parents=True)
+    profile_file.write_text(f"---\n{declaration}\n{malformed}\n---\nReview.\n")
+
+    if declaration == "mcp: none":
+        with pytest.raises(ConfigurationError) as refused:
+            load_agent_profile("reviewer", cwd=isolated_home)
+        assert str(refused.value) == (
+            "agent profile 'reviewer': frontmatter could not be parsed (invalid YAML); "
+            "it mentions mcp or contains a backslash; fix the YAML to proceed"
+        )
+        assert not warnings
+        return
+
+    profile = load_agent_profile("reviewer", cwd=isolated_home)
+    contained = declaration == "contain_user_settings: false"
+    assert profile.contain_user_settings is contained
+    assert profile.mcp is None
+    assert profile.raw_body == "Review."
+    [warning] = warnings
+    assert warning.startswith("agent profile 'reviewer': its frontmatter does not read as YAML")
+    suffix = "every setting in it is ignored"
+    if contained:
+        suffix += ", and its worker is contained, since it names contain_user_settings"
+    assert warning.endswith(suffix)
 
 
 def test_load_agent_profile_dir_beats_flat(isolated_home: Path) -> None:

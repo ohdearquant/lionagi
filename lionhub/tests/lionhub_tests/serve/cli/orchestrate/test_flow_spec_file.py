@@ -184,6 +184,31 @@ class TestLoadFlowSpec:
         prompt = run_flow.call_args.kwargs["prompt"]
         assert prompt == "Audit the auth service for OWASP top 10 vulnerabilities."
 
+    @pytest.mark.parametrize("strict", [False, True])
+    def test_fixed_playbook_warns_or_refuses_unresolved_argument(self, tmp_path, strict):
+        p = tmp_path / "playbook.yaml"
+        p.write_text(
+            yaml.dump(
+                {"model": "codex/gpt-5.5", "prompt": "Review {missing}", "strict_args": strict}
+            )
+        )
+        args = _parse_flow_args(["-f", str(p)])
+        target = "lionhub.serve.cli.orchestrate"
+        with (
+            patch(f"{target}._run_flow", AsyncMock(return_value=("done", "completed"))) as run_flow,
+            patch(f"{target}.log_error") as error,
+            patch("lionhub.orchestration.console.warn") as warn,
+        ):
+            code = run_orchestrate(args)
+        if strict:
+            assert code == 1
+            error.assert_called_once_with("undeclared playbook placeholder 'missing'")
+            run_flow.assert_not_awaited()
+        else:
+            assert code == 0
+            warn.assert_called_once_with("undeclared playbook placeholder 'missing'")
+            assert run_flow.call_args.kwargs["prompt"] == "Review {missing}"
+
     def test_non_object_spec_fails_with_cli_error(self, tmp_path, caplog):
         p = tmp_path / "list.yaml"
         p.write_text("- item\n")
@@ -225,6 +250,7 @@ class TestResolvePlaybookPath:
         (playbooks_dir / "empaco.playbook.yaml").write_text("prompt: ok\n")
         (playbooks_dir / "chatgpt.playbook.yaml").write_text("prompt: ok\n")
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         # Isolate cwd too — find_lionagi_dirs() also walks up from cwd, which
         # would otherwise pull in whatever real .lionagi/ the invocation
         # directory happens to sit under.
@@ -240,6 +266,7 @@ class TestResolvePlaybookPath:
         target = playbooks_dir / "rewrite.playbook.yaml"
         target.write_text("prompt: test\n")
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         monkeypatch.chdir(tmp_path)
         p, err = _resolve_playbook_path("rewrite")
         assert err is None
@@ -258,6 +285,7 @@ class TestResolvePlaybookPath:
             "prompt: project\n"
         )
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
         monkeypatch.chdir(project)
 
         p, err = _resolve_playbook_path("shared")
@@ -417,6 +445,7 @@ class TestPlaybookEndToEnd:
             )
         )
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         # Unified discovery (find_lionagi_dirs()) also walks up from cwd looking
         # for a project-local `.lionagi/`; chdir into the scratch dir so this
         # test's own playbook isn't shadowed by an unrelated real one reachable
@@ -447,6 +476,7 @@ class TestPlaybookEndToEnd:
             )
         )
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         args = _parse_flow_args(["-p", "x", "work task"])
 
         with patch(
@@ -471,6 +501,7 @@ class TestPlaybookEndToEnd:
             )
         )
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         args = _parse_flow_args(["-p", "y", "--tabs", "4", "--strict", "task"])
 
         with patch(
@@ -488,6 +519,7 @@ class TestPlaybookEndToEnd:
         playbooks_dir.mkdir(parents=True)
         (playbooks_dir / "z.playbook.yaml").write_text(yaml.dump({"prompt": "ok"}))
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         spec_file = tmp_path / "spec.yaml"
         spec_file.write_text(yaml.dump({"prompt": "other"}))
         args = _parse_flow_args(["-p", "z", "-f", str(spec_file)])
@@ -511,6 +543,7 @@ class TestPlaybookEndToEnd:
             )
         )
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
 
         with patch(
             "lionhub.serve.cli.orchestrate._run_flow",
@@ -529,6 +562,7 @@ class TestPlaybookEndToEnd:
         (playbooks_dir / "alpha.playbook.yaml").write_text("prompt: x\n")
         (playbooks_dir / "beta.playbook.yaml").write_text("prompt: x\n")
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
 
         code = cli_main(["play", "list"])
         assert code == 0
@@ -540,6 +574,7 @@ class TestPlaybookEndToEnd:
         from lionhub.serve.cli.main import main as cli_main
 
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         code = cli_main(["play"])
         assert code == 1
         assert "Usage" in capsys.readouterr().out
@@ -568,6 +603,7 @@ class TestPlaybookEndToEnd:
             )
         )
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         # User passes --save /some/dir (built-in), NOT the playbook arg.
         save_dir = tmp_path / "artifacts"
         args = _parse_flow_args(["-p", "collider", "--save", str(save_dir), "do the thing"])
@@ -591,6 +627,7 @@ class TestPlaybookEndToEnd:
 
     def test_max_ops_flag_passes_through(self, monkeypatch, tmp_path):
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         args = _parse_flow_args(["claude-code/opus-4-7", "a task", "--max-ops", "12"])
 
         with patch(
@@ -605,6 +642,7 @@ class TestPlaybookEndToEnd:
     def test_max_agents_deprecated_alias_still_works(self, monkeypatch, tmp_path):
         """`--max-agents` must still set max_ops for backward compat."""
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         args = _parse_flow_args(["claude-code/opus-4-7", "a task", "--max-agents", "7"])
 
         with patch(
@@ -629,6 +667,7 @@ class TestPlaybookEndToEnd:
             )
         )
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         args = _parse_flow_args(["-p", "capped", "a task"])
 
         with patch(
@@ -654,6 +693,7 @@ class TestPlaybookEndToEnd:
             )
         )
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         args = _parse_flow_args(["-p", "legacy", "task"])
 
         with patch(
@@ -667,6 +707,7 @@ class TestPlaybookEndToEnd:
 
     def test_team_attach_flag_passes_through(self, monkeypatch, tmp_path):
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         args = _parse_flow_args(
             [
                 "claude-code/opus-4-7",
@@ -695,6 +736,7 @@ class TestPlaybookEndToEnd:
         err_logger.propagate = True
 
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         args = _parse_flow_args(
             [
                 "claude-code/opus-4-7",
@@ -722,6 +764,7 @@ class TestPlaybookEndToEnd:
             )
         )
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         args = _parse_flow_args(["-p", "chat", "what time is it"])
 
         with patch(
@@ -766,6 +809,7 @@ class TestPlaybookEndToEnd:
         playbooks_dir = tmp_path / ".lionagi" / "playbooks"
         playbooks_dir.mkdir(parents=True)
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         args = _parse_flow_args(["-p", "ghost"])
 
         code = run_orchestrate(args)
@@ -787,13 +831,13 @@ class TestPlaybookArtifactsPassThrough:
         self, monkeypatch, tmp_path, flags, rendered
     ):
         source = (
-            Path(__file__).resolve().parents[6]
-            / "apps/studio/backend/src/lionagi_studio/builtin_playbooks/resolve-issues.playbook.yaml"
+            Path(__file__).resolve().parents[6] / "examples/playbooks/resolve-issues.playbook.yaml"
         )
         playbooks_dir = tmp_path / ".lionagi/playbooks"
         playbooks_dir.mkdir(parents=True)
         (playbooks_dir / source.name).write_text(source.read_text())
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         monkeypatch.chdir(tmp_path)
         args = _parse_flow_args(["-p", "resolve-issues", *flags, "example/project"])
 
@@ -820,8 +864,7 @@ class TestPlaybookArtifactsPassThrough:
         from lionhub.state.artifact_verifier import verify_artifact_contract
 
         source = (
-            Path(__file__).resolve().parents[6]
-            / "apps/studio/backend/src/lionagi_studio/builtin_playbooks/resolve-issues.playbook.yaml"
+            Path(__file__).resolve().parents[6] / "examples/playbooks/resolve-issues.playbook.yaml"
         )
         contract = _load_flow_spec(str(source)).get("artifacts")
         assert contract is not None
@@ -859,6 +902,7 @@ class TestPlaybookArtifactsPassThrough:
             )
         )
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         # See test_playbook_resolves_and_interpolates: isolate cwd too, so
         # find_lionagi_dirs()'s project-dir walk-up can't shadow this test's
         # playbook with an unrelated real one of the same name.
@@ -891,6 +935,7 @@ class TestPlaybookArtifactsPassThrough:
             )
         )
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         args = _parse_flow_args(["-p", "basic", "do it"])
 
         with patch(

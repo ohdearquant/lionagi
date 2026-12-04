@@ -112,6 +112,7 @@ def test_local_shadow_logs_a_warning(write_plugin, plugin_home, caplog):
     _write_plugin_playbook(
         write_plugin, "wr", "web-research", "deep-research", "prompt: from-plugin\n"
     )
+    _write_plugin_playbook(write_plugin, "zz", "another", "deep-research", "prompt: another")
     playbooks_dir = plugin_home / ".lionagi" / "playbooks"
     playbooks_dir.mkdir(parents=True)
     (playbooks_dir / "deep-research.playbook.yaml").write_text("prompt: from-local\n")
@@ -119,7 +120,10 @@ def test_local_shadow_logs_a_warning(write_plugin, plugin_home, caplog):
     with caplog.at_level("WARNING", logger="lionagi.cli.warn"):
         _resolve_playbook_path("deep-research")
 
-    assert any("web-research" in rec.message for rec in caplog.records)
+    assert [msg for msg in caplog.messages if "declared by plugin" in msg] == [
+        "playbook 'deep-research' is also declared by plugin(s) another, web-research; "
+        "using the local file (load the plugin's version with '<plugin>/deep-research')."
+    ]
 
 
 def test_local_playbook_shadows_global_playbook_and_warns(tmp_path, monkeypatch, caplog):
@@ -133,6 +137,7 @@ def test_local_playbook_shadows_global_playbook_and_warns(tmp_path, monkeypatch,
     project_dir.mkdir()
 
     monkeypatch.setenv("HOME", str(global_home))
+    monkeypatch.setenv("LIONAGI_HOME", str(global_home / ".lionagi"))
     monkeypatch.chdir(project_dir)
 
     global_playbooks = global_home / ".lionagi" / "playbooks"
@@ -158,6 +163,7 @@ def test_local_playbook_without_global_collision_does_not_warn(tmp_path, monkeyp
     project_dir.mkdir()
 
     monkeypatch.setenv("HOME", str(global_home))
+    monkeypatch.setenv("LIONAGI_HOME", str(global_home / ".lionagi"))
     monkeypatch.chdir(project_dir)
 
     # Global dir exists but has no same-named playbook.

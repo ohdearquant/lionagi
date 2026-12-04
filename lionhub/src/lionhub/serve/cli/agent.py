@@ -13,7 +13,7 @@ import os
 import re
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any
@@ -27,9 +27,16 @@ from lionagi._errors import (
     FailedRoundError,
     InputTokenCapError,
     RequireHooksRefusedError,
+    _EmptyMcpArgvError,
+    _find_cause,
 )
 from lionagi._errors import TimeoutError as LionTimeoutError
-from lionagi._provider_errors import ProviderError, ProviderSafetyError, _WorkerSpawnAdmissionError
+from lionagi._provider_errors import (
+    ProviderError,
+    ProviderQuotaExhaustedError,
+    ProviderSafetyError,
+    _WorkerSpawnAdmissionError,
+)
 from lionagi.ln.concurrency import (
     CancelScope,
     SigtermInterrupt,
@@ -45,7 +52,17 @@ from lionagi.protocols.messages import ActionRequest, AssistantResponse
 from lionagi.service._api_telemetry import collect_api_turn
 from lionagi.service.imodel import _endpoint_routing_enabled
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
+from lionhub.orchestration import _profile_mcp
 from lionhub.orchestration.arguments import BoundedInt
+from lionhub.orchestration.completion_marker import (
+    CLEARED,
+    MAX_CONTINUATIONS,
+    CompletionMarker,
+    CompletionMarkerPresentError,
+    check_marker,
+    continuation_prompt,
+    resolve_completion_marker,
+)
 from lionhub.orchestration.console import hint, log_error
 from lionhub.orchestration.job import (
     EXIT_CODE_BY_STATUS,
@@ -62,6 +79,8 @@ from lionhub.orchestration.mcp_config import (
     McpConfigError,
     McpResolution,
     _format_recorded_mcp_path,
+    _valid_recorded_mcp_origin,
+    _valid_recorded_mcp_path,
     explicit_mcp_config_path,
     resolve_spawn_mcp_servers,
 )
@@ -115,6 +134,7 @@ from lionhub.orchestration.spawn import (
     normalize_effort,
     resolve_account_integrations,
     resolve_persisted_effort,
+    split_run_deadline,
 )
 from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
 from lionhub.providers._subagent_admission import (
@@ -248,8 +268,7 @@ def _subscription_read_rules(
 # The handoff an automatic resume carries when the timed-out leg's setup returned no session:
 # no running row exists for the resumed leg to adopt, so its setup starts as a fresh launch.
 _NO_PERSISTED_EXECUTION = object()
-# The MCP choice a branch was launched with, replayed by a resume that names none.
-_MCP_LAUNCH_KEY = "mcp_launch"
+_MCP_LAUNCH_KEY = _profile_mcp.MCP_LAUNCH_KEY
 # Branch metadata naming the hooks file copy a leg started with, so a resume checks it again.
 _HOOKS_FROM_KEY = "hooks_from"
 _HOOKS_FROM_SPEC_FIELDS = ("copy", "sha256", "format", "carry", "source")
@@ -1175,6 +1194,33 @@ def _new_assistant_replies(branch: Branch, before: set) -> list[AssistantRespons
     ]
 
 
+def _newest_rate_limit(branch: Branch, started_at: float) -> dict[str, Any] | None:
+    """The newest usage-window report a provider gave during this run, or None.
+
+    A Claude Code stream's report rides the terminal metadata of the reply it ended
+    (``model_response["rate_limit"]``). A report observed before ``started_at`` came from
+    an earlier run of the branch, which may have been on another account, so it is not
+    this run's.
+    """
+    from datetime import datetime
+
+    newest: tuple[float, dict[str, Any]] | None = None
+    for message in branch.msgs.messages:
+        if not isinstance(message, AssistantResponse):
+            continue
+        response = message.metadata.get("model_response")
+        report = response.get("rate_limit") if isinstance(response, dict) else None
+        if not isinstance(report, dict):
+            continue
+        try:
+            observed = datetime.fromisoformat(report.get("observed_at")).timestamp()
+        except (TypeError, ValueError):
+            continue
+        if observed >= started_at and (newest is None or observed >= newest[0]):
+            newest = (observed, report)
+    return newest[1] if newest is not None else None
+
+
 def _pass_responses(branch, before: set) -> list:
     """The raw provider responses a pass ended on: the last two it added, the round that ended
     the loop and the answer turn after it. ``before`` holds the ids of the branch's messages
@@ -1678,6 +1724,56 @@ async def _drain_pending_steers(
     return last_res
 
 
+async def _continue_while_marker_present(
+    marker: CompletionMarker,
+    record: dict[str, Any],
+    *,
+    cwd: str,
+    take_turn: Callable[[str], Awaitable[object]],
+    drain_steers: Callable[[], Awaitable[object | None]],
+    on_change: Callable[[], None] | None = None,
+) -> tuple[object | None, str]:
+    """Take continuation turns while *marker* is present and continuations remain.
+
+    Called after a turn ended normally and the steers queued at its end drained (ADR-0108
+    Amendment 3). Each continuation is one more turn through *take_turn*, followed by the steers
+    queued during it, so a queued steer always runs before the next continuation. Each is entered
+    in *record*'s ``continuations`` before its turn starts, so one that times out is on record
+    with no end, and *on_change* runs after each entry and each end. *take_turn* spends what is
+    left of the run's deadline and raises TimeoutError once none is left, which ends the run
+    ``timed_out`` as it would any turn.
+
+    Returns the last turn's result (None when no turn ran) and the state the last check found.
+    """
+    from lionhub.orchestration.console import hint
+
+    last: object | None = None
+    state = check_marker(marker, cwd)
+    while state != CLEARED and len(record["continuations"]) < marker.max_continuations:
+        entry: dict[str, Any] = {
+            "n": len(record["continuations"]) + 1,
+            "started_at": time.time(),
+            "ended_at": None,
+            "state_before": state,
+        }
+        record["continuations"].append(entry)
+        if on_change is not None:
+            on_change()
+        hint(
+            f"[completion] {marker.file}: {state}; continuation {entry['n']} "
+            f"of {marker.max_continuations}"
+        )
+        last = await take_turn(continuation_prompt(marker, state))
+        entry["ended_at"] = time.time()
+        if on_change is not None:
+            on_change()
+        steered = await drain_steers()
+        if steered is not None:
+            last = steered
+        state = check_marker(marker, cwd)
+    return last, state
+
+
 async def _tombstone_pending_steers(
     live: dict | None,
     *,
@@ -1746,14 +1842,7 @@ async def _tombstone_pending_steers(
 def _admission_refusal(exc: BaseException) -> SubagentAdmissionRefusedError | None:
     """The admission refusal *exc* is or wraps: iModel re-raises a stream failure as a
     ``ValueError`` caused by the provider's own error."""
-    cause: BaseException | None = exc
-    seen: set[int] = set()
-    while cause is not None and id(cause) not in seen:
-        if isinstance(cause, SubagentAdmissionRefusedError):
-            return cause
-        seen.add(id(cause))
-        cause = cause.__cause__
-    return None
+    return _find_cause(exc, SubagentAdmissionRefusedError)
 
 
 def _first_request_route_refusal(exc: BaseException, branch, usage) -> Exception | None:
@@ -1773,15 +1862,7 @@ def _first_request_route_refusal(exc: BaseException, branch, usage) -> Exception
     """
     from lionagi.service.accounts._types import AccountRoutingError, RouterErrorCode
 
-    refusal: AccountRoutingError | None = None
-    cause: BaseException | None = exc
-    seen: set[int] = set()
-    while cause is not None and id(cause) not in seen:
-        if isinstance(cause, AccountRoutingError):
-            refusal = cause
-            break
-        seen.add(id(cause))
-        cause = cause.__cause__
+    refusal = _find_cause(exc, AccountRoutingError)
     if refusal is None or refusal.code not in (
         RouterErrorCode.BUDGET_EXHAUSTED,
         RouterErrorCode.ACCOUNT_BLOCKED,
@@ -2092,6 +2173,18 @@ def _bind_run_scratch(chat_model: Any, scratch: Any) -> None:
     state["scratch_dir"] = str(scratch.path)
 
 
+def _timed_out_after(timeout: float | None) -> str:
+    """Name the deadline a run hit, in whole seconds where it is whole.
+
+    A split deadline is a float, so ``f"{timeout}s"`` would print ``3240.0s``.
+    A timeout raised with no deadline set (a provider's own read timeout) has
+    nothing to name, and says so rather than printing ``Nones``.
+    """
+    if timeout is None:
+        return "timed out"
+    return f"timed out after {timeout:g}s"
+
+
 async def _run_agent(
     model_str: str | None,
     prompt: str,
@@ -2123,13 +2216,17 @@ async def _run_agent(
     workload: str | None = None,
     *,
     notify_sender: str | None = None,
+    correlation_id: str | None = None,
     mcp_submit_snapshot: str | None = None,
     hooks_from_snapshot: str | None = None,
     account: str | None = None,
+    completion_marker: Mapping[str, Any] | None = None,
     _parent_marker: Callable[[], None] | None = None,
     _lost_write_out: dict[str, Any] | None = None,
     _worker_spawn_continuation: object | None = None,
     _job_result_run: RunDir | None = None,
+    _deadline_record: dict[str, Any] | None = None,
+    _run_ends_at: float | None = None,
 ) -> tuple[str, str, str, str, str | None]:
     """Execute one agent turn; returns (result, provider, branch_id, terminal_status, session_id).
 
@@ -2137,9 +2234,14 @@ async def _run_agent(
     run directory of its own while the job reads the first run's run.json, so the first run hands
     it *_parent_marker*, which records a signal persistence skip window on that run.json too, and
     *_lost_write_out*, where the leg leaves a terminal write its store refused. *_job_result_run*
-    names the original MCP run directory where the last leg publishes its final reply.
+    names the original MCP run directory where the last leg publishes its final reply, and
+    *_run_ends_at* the ``time.monotonic()`` instant the run's deadline ends. *completion_marker*
+    maps ``file``, ``text`` and ``max_continuations`` to the values the caller gave, None for
+    one not given; each given value wins over the profile's (ADR-0108 Amendment 3).
     """
     async with AsyncExitStack() as _worker_spawn_bindings:
+        # The run's deadline is counted from here, so the setup below is spent from it.
+        _entered_at = time.monotonic()
         _worker_spawn_bindings.enter_context(_bind_cli_worker_recorder(None))
         if _auto_resumed and _worker_spawn_continuation is None:
             raise _WorkerSpawnAdmissionError("automatic continuation requires an execution handoff")
@@ -2153,6 +2255,7 @@ async def _run_agent(
         effort = normalize_effort(effort)
         effort_origin = "explicit" if effort is not None else "default"
         model_origin = "explicit" if model_str is not None else "default"
+        timeout_origin = "explicit" if timeout is not None else None
         # Fail fast before any run is allocated: a nonexistent --cwd must not spawn
         # into a provider-created dir. Forward the tilde-expanded path — providers
         # never expand `~`.
@@ -2223,6 +2326,7 @@ async def _run_agent(
                 fast = True
             if profile.timeout and timeout is None:
                 timeout = profile.timeout
+                timeout_origin = "profile"
             if profile.idle_timeout and idle_timeout is None:
                 idle_timeout = profile.idle_timeout
             if profile.resume_on_timeout and not resume_on_timeout:
@@ -2239,6 +2343,21 @@ async def _run_agent(
                     "those hooks are NOT active for this run"
                 )
 
+        # Refused here, before any run is allocated, like every other setting that cannot run.
+        _marker = resolve_completion_marker(
+            completion_marker,
+            getattr(profile, "completion_marker", None),
+            profile_name=agent_name if profile is not None else None,
+        )
+        _marker_record: dict[str, Any] | None = None
+
+        # lionagi's run loop reads a timeout of zero or below as no timeout, so the run
+        # sets no deadline for one either. Such a timeout still outranks the profile's,
+        # as any timeout the caller gives does, so it is cleared only after that read.
+        if timeout is not None and timeout <= 0:
+            timeout = None
+            timeout_origin = None
+
         # The line's --account wins over the role's account or codex_home.
         if account is not None:
             requested_account: dict[str, str] | None = {"account": account}
@@ -2252,18 +2371,16 @@ async def _run_agent(
         account_switches: list[dict[str, Any]] = []
         account_switched_from: dict[str, Any] | None = None
 
-        profile_disables_mcp = getattr(profile, "mcp", None) == "none"
+        profile_disables_mcp = getattr(profile, "mcp", None) == _profile_mcp.MCP_NONE
         if mcp_config is not None and mcp_submit_snapshot is not None:
             raise McpConfigError("--mcp-config cannot be combined with --mcp-submit-snapshot")
-        if profile_disables_mcp and mcp_config is not None:
-            raise McpConfigError(
-                f"agent profile {agent_name!r} declares mcp: none; "
-                "it cannot be combined with --mcp-config"
-            )
         if profile_disables_mcp:
+            _profile_mcp.check_config_for(McpConfigError, mcp_config is not None, agent_name)
             no_mcp_config = True
 
         account_connectors, contain_account_integrations = resolve_account_integrations(profile)
+        # The profile containment was read from, which a containment refusal names.
+        containment_profile = getattr(profile, "name", None)
         # A role's tool set is checked here, before any run is allocated; whether the agent's
         # model can take it is decided where the request is built.
         tool_settings = _profile_tool_settings(profile)
@@ -2346,17 +2463,8 @@ async def _run_agent(
         ):
             raise ConfigurationError(reason)
 
-        if is_resumed_branch and mcp_config is not None:
-            launched = branch.metadata.get(_MCP_LAUNCH_KEY)
-            if (
-                isinstance(launched, dict)
-                and launched.get("no_mcp_config") is True
-                and launched.get("no_mcp_config_source") == "profile"
-            ):
-                raise McpConfigError(
-                    "this branch was launched with profile mcp: none; "
-                    "it cannot be resumed with --mcp-config"
-                )
+        if is_resumed_branch and _profile_mcp.branch_disables_mcp(branch):
+            _profile_mcp.check_config_for(McpConfigError, mcp_config is not None, action="resume")
 
         replay_recorded_choice = is_resumed_branch and mcp_config is None and not no_mcp_config
         recorded_launch = branch.metadata.get(_MCP_LAUNCH_KEY) if replay_recorded_choice else None
@@ -2364,19 +2472,20 @@ async def _run_agent(
             if isinstance(recorded_launch, dict):
                 origin = recorded_launch.get("mcp_config_origin")
                 if origin is not None and (
-                    origin not in ("submit_snapshot", "explicit")
-                    or not isinstance(recorded_launch.get("mcp_config"), str)
-                    or not recorded_launch["mcp_config"].strip()
-                    or not os.path.isabs(recorded_launch["mcp_config"])
+                    not _valid_recorded_mcp_origin(
+                        origin,
+                        recorded_launch.get("mcp_config"),
+                        recorded_launch.get("no_mcp_config"),
+                    )
                     or not isinstance(recorded_launch.get("launch_dir"), str)
                     or not recorded_launch["launch_dir"].strip()
-                    or recorded_launch.get("no_mcp_config") is not False
                 ):
                     raise McpConfigError("this branch has an invalid recorded MCP snapshot origin")
                 if _MCP_CONFIG_NAMED_KEY in recorded_launch and (
                     origin != "explicit"
-                    or not isinstance(recorded_launch[_MCP_CONFIG_NAMED_KEY], str)
-                    or not os.path.isabs(recorded_launch[_MCP_CONFIG_NAMED_KEY])
+                    or not _valid_recorded_mcp_path(
+                        recorded_launch[_MCP_CONFIG_NAMED_KEY], os.path.isabs
+                    )
                 ):
                     raise McpConfigError(
                         "this branch has an invalid record of the MCP config it was named; "
@@ -2582,6 +2691,7 @@ async def _run_agent(
                 mcp_exclusive=mcp_resolution.exclusive,
                 account_connectors=account_connectors,
                 contain_account_integrations=contain_account_integrations,
+                containment_profile=containment_profile,
                 workload=workload,
                 tool_settings=tool_settings,
                 env=leg_account.env if leg_account is not None else None,
@@ -2619,28 +2729,16 @@ async def _run_agent(
                 refuse_require_hooks(agent_name, profile, chat_model)
             except RequireHooksRefusedError as exc:
                 _require_hooks_refusal = exc
-            if not chat_model.is_cli and effort is not None:
-                from lionhub.agent.factory import _set_api_effort
+            if not chat_model.is_cli:
+                from lionhub.agent.factory import _apply_agent_api_effort
 
-                if not _set_api_effort(
+                effort = _apply_agent_api_effort(
                     chat_model.endpoint.config.kwargs,
                     canonical,
                     model,
-                    effort,
+                    effort if effort is not None else requested_effort,
                     origin=effort_origin,
-                ):
-                    effort = None
-            elif not chat_model.is_cli and requested_effort is not None:
-                from lionhub.agent.factory import _set_api_effort
-
-                if _set_api_effort(
-                    chat_model.endpoint.config.kwargs,
-                    canonical,
-                    model,
-                    requested_effort,
-                    origin=effort_origin,
-                ):
-                    effort = requested_effort
+                )
             # An API model runs lionagi's own tool loop, only for a profile that declares it.
             api_launch = None if chat_model.is_cli else _profile_api_launch(profile)
             if api_launch is not None and preset == "coding":
@@ -2714,8 +2812,7 @@ async def _run_agent(
                         role=profile_role if has_role_key else "implementer",
                     )
                 # The CLI already prepared the request with the resolved effort.
-                spec._effort_origin = effort_origin
-                spec._effort_in_supplied_model = True
+                spec._set_origins(effort=effort_origin, supplied_model=True)
                 if profile is not None:
                     spec.khive_injection = getattr(profile, "khive_injection", None)
                     if api_launch is not None:
@@ -2923,9 +3020,9 @@ async def _run_agent(
                 not getattr(branch.chat_model, "is_cli", False)
                 and _API_LAUNCH_KEY in branch.metadata
             )
-            candidate = None
+            old_model = cfg.get("model")
             if on_tool_loop:
-                from lionhub.agent.factory import _set_api_effort
+                from lionhub.agent.factory import _apply_agent_api_effort
 
                 actual_provider = _canonical_provider(branch.chat_model.endpoint.config.provider)
                 if model_str is not None and canonical != actual_provider:
@@ -2933,41 +3030,14 @@ async def _run_agent(
                         f"cannot resume {actual_provider!r} API endpoint as {canonical!r}; "
                         "start a new branch to change providers."
                     )
-                candidate = dict(cfg)
-                candidate_model = model if model_str is not None else cfg.get("model")
-                stored_effort = (
-                    (cfg.get("output_config") or {}).get("effort")
-                    if actual_provider == "anthropic"
-                    else cfg.get("reasoning_effort")
+                effort = _apply_agent_api_effort(
+                    cfg,
+                    actual_provider,
+                    model if model_str is not None else old_model,
+                    effort,
+                    origin=effort_origin,
+                    resume=True,
                 )
-                if effort is not None or stored_effort is not None:
-                    selected_effort = effort or stored_effort
-                    selected_origin = (
-                        effort_origin
-                        if effort is not None
-                        else "stored"
-                        if actual_provider == "openai"
-                        else "explicit"
-                    )
-                    if effort is None and actual_provider == "anthropic":
-                        selected_effort = _clamp_claude_effort(stored_effort, candidate_model)
-                    applied = _set_api_effort(
-                        candidate,
-                        actual_provider,
-                        candidate_model,
-                        selected_effort,
-                        origin=selected_origin,
-                    )
-                    if not applied:
-                        effort = None
-                        if actual_provider == "openai":
-                            candidate.pop("reasoning_effort", None)
-                if model_str is not None:
-                    candidate["model"] = model
-            old_model = cfg.get("model")
-            if candidate is not None:
-                cfg.clear()
-                cfg.update(candidate)
             if model_str is not None:
                 if model != old_model:
                     from lionhub.orchestration.console import warn
@@ -2991,11 +3061,9 @@ async def _run_agent(
                 cfg["verbose_output"] = True
             if theme is not None and not on_tool_loop:
                 cfg["cli_display_theme"] = theme
-            if effort is not None:
+            if effort is not None and not on_tool_loop:
                 kwarg = PROVIDER_EFFORT_KWARG.get(canonical)
-                if on_tool_loop:
-                    pass  # The candidate above has already validated and applied it.
-                elif kwarg:
+                if kwarg:
                     if canonical == "codex":
                         effort = _clamp_codex_effort(effort, cfg.get("model"))
                     elif canonical in _CLAUDE_PROVIDER_NAMES:
@@ -3021,9 +3089,10 @@ async def _run_agent(
             # to the previous role, so both settings come from the current role.
             if canonical == "codex":
                 cfg.pop("contain_account_integrations", None)
+                cfg.pop("containment_profile", None)
                 if branch.chat_model.endpoint.is_cli:
                     _add_codex_account_integration_kwargs(
-                        cfg, account_connectors, contain_account_integrations
+                        cfg, account_connectors, contain_account_integrations, containment_profile
                     )
             # Like the connectors: the class belongs to this launch, not to the stored row.
             cfg.pop("workload", None)
@@ -3193,6 +3262,17 @@ async def _run_agent(
         if profile and profile.system_prompt and not composed_via_create_agent:
             branch.msgs.add_message(system=profile.system_prompt)
 
+        # The one deadline the caller or the profile set bounds the whole run. With an
+        # automatic continuation armed, this leg ends early enough to leave the
+        # continuation its share of that deadline. A continuation arrives with the
+        # first leg's record, its own share as *timeout* and the instant the run ends.
+        _resume_window: float | None = None
+        if timeout is not None and _deadline_record is None:
+            _deadline_record = {"seconds": timeout, "origin": timeout_origin}
+            _run_ends_at = _entered_at + timeout
+            if resume_on_timeout and not _auto_resumed:
+                timeout, _resume_window = split_run_deadline(timeout)
+                _deadline_record["legs"] = [timeout, _resume_window]
         if timeout is not None:
             preamble = build_deadline_preamble(timeout)
             prompt = preamble + prompt
@@ -3277,7 +3357,10 @@ async def _run_agent(
         # Whether this run's record now points at a copy it wrote; an automatic resume then
         # replays that copy rather than reading the named file again.
         mcp_copy_written = False
-        if not is_resumed_branch:
+        if profile_disables_mcp:
+            # A later resume keeps the profile's choice even if it names no profile itself.
+            branch.metadata[_MCP_LAUNCH_KEY] = _profile_mcp.launch_record(launch_dir)
+        elif not is_resumed_branch:
             # The file on the line is what a resume reads again, named or not: a
             # leg submitted through the MCP server is pointed at a snapshot of the
             # config its submission found, and that snapshot is its set.
@@ -3296,9 +3379,7 @@ async def _run_agent(
                 "no_mcp_config": no_mcp_config,
                 "launch_dir": str(launch_dir),
             }
-            if profile_disables_mcp:
-                branch.metadata[_MCP_LAUNCH_KEY]["no_mcp_config_source"] = "profile"
-            elif mcp_submit_snapshot is not None and not no_mcp_config:
+            if mcp_submit_snapshot is not None and not no_mcp_config:
                 branch.metadata[_MCP_LAUNCH_KEY]["mcp_config_origin"] = "submit_snapshot"
             elif mcp_config is not None and not no_mcp_config:
                 # A named file can change, or sit where the leg can write: the record points
@@ -3311,15 +3392,6 @@ async def _run_agent(
                     }
                 )
                 mcp_copy_written = True
-        elif profile_disables_mcp:
-            # Once a resumed leg is contained by its profile, later resumes
-            # without that profile must not restore the earlier server set.
-            branch.metadata[_MCP_LAUNCH_KEY] = {
-                "mcp_config": None,
-                "no_mcp_config": True,
-                "no_mcp_config_source": "profile",
-                "launch_dir": str(launch_dir),
-            }
         elif (
             replay_recorded_choice
             and isinstance(recorded_launch, dict)
@@ -3360,6 +3432,11 @@ async def _run_agent(
             run_manifest["api_usage"] = _api_usage.snapshot()
         if context_from:
             run_manifest["context_from"] = list(context_from)
+        if _deadline_record is not None:
+            # The deadline the run is held to, whether the caller's timeout or the
+            # profile's set it, and each leg's share when a continuation is armed, so a
+            # reader of the run need not re-derive the precedence or the split.
+            run_manifest["deadline"] = dict(_deadline_record)
         # A run whose own endpoint sends through the account router does not use the launcher's
         # account name: the router picks the account for each request and ignores the variable.
         # Its api_usage record names the account that paid.
@@ -3376,6 +3453,12 @@ async def _run_agent(
                 started_on.get("account") if isinstance(started_on, dict) else None,
                 *(switch.get("account") for switch in account_switches),
             ]
+        if _marker is not None:
+            # The marker as the run was given it, each continuation as it starts and ends, and
+            # the state the check that decided the run found, null until one has (ADR-0108
+            # Amendment 3).
+            _marker_record = {**_marker.as_dict(), "continuations": [], "final_state": None}
+            run_manifest["completion_marker"] = _marker_record
         _write_run_manifest = getattr(run, "write_manifest", None)
         if _write_run_manifest is not None:
             _write_run_manifest(run_manifest)
@@ -3387,7 +3470,9 @@ async def _run_agent(
         from lionhub.serve.cli.orchestrate._notify import notice_context_for_run
         from lionhub.state.compat import StateCompatibilityRefused
 
-        notice_context = notice_context_for_run(run, cwd=cwd, sender=notify_sender)
+        notice_context = notice_context_for_run(
+            run, cwd=cwd, sender=notify_sender, correlation_id=correlation_id
+        )
         try:
             live = await setup_agent_persist(
                 branch,
@@ -3505,6 +3590,7 @@ async def _run_agent(
                 on_rejection=_notify_override_refused,
                 run=run,
                 final_response=lambda: final_response,
+                notice_context=notice_context,
             )
 
         # Bind this run into the notify.on_terminal handler at registration time so
@@ -3573,6 +3659,7 @@ async def _run_agent(
                         reason_code=_reason_code,
                         occurred_at=time.time(),
                         final_response=final_response,
+                        notice_context=notice_context,
                     )
                 except Exception as _notify_exc:  # noqa: BLE001 — a notifier failure must never affect the run
                     log_error(f"direct-path notify.on_terminal delivery failed: {_notify_exc!r}")
@@ -3613,7 +3700,32 @@ async def _run_agent(
         except RuntimeError:
             _heartbeat_task = None
 
-        _leg_deadline = (time.monotonic() + timeout) if timeout is not None else None
+        # A leg ends its share after it began, and never after the instant its part of the
+        # run's one clock ends: the first leg where the continuation's window begins, the
+        # continuation where the run ends. The time a leg spends before its turn starts,
+        # setup and the handoff between legs included, is spent from its share rather than
+        # added to the run, and a first leg that stopped early leaves the continuation no
+        # more than its window.
+        if timeout is None:
+            _leg_deadline = None
+        elif _run_ends_at is None:
+            _leg_deadline = _entered_at + timeout
+        else:
+            _leg_deadline = min(_entered_at + timeout, _run_ends_at - (_resume_window or 0.0))
+
+        def _leg_time_left() -> float | None:
+            """Seconds left of this leg's share, read as a turn starts.
+
+            A share already spent raises TimeoutError here: lionagi's run loop treats
+            a timeout of zero or below as no timeout at all, so it must never reach it.
+            """
+            if _leg_deadline is None:
+                return None
+            left = _leg_deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("the run's deadline passed before this leg's turn started")
+            return left
+
         _api_turn = None
         _api_fold = None
         if api_launch is not None:
@@ -3680,8 +3792,9 @@ async def _run_agent(
                 )
                 if _write_run_manifest is not None:
                     _write_run_manifest(run_manifest)
+                _first_turn_timeout = _leg_time_left()
                 try:
-                    res = await _api_turn(prompt, timeout)
+                    res = await _api_turn(prompt, _first_turn_timeout)
                 except Exception as refused:
                     # The router refused the run's first request before anything was sent, so
                     # the same model is asked on the subscription route, at most once. Every
@@ -3799,6 +3912,7 @@ async def _run_agent(
                         mcp_exclusive=True,
                         account_connectors=account_connectors,
                         contain_account_integrations=contain_account_integrations,
+                        containment_profile=containment_profile,
                         workload=workload,
                         # No user, project or local Claude Code settings are read, so their
                         # hooks, permission rules and plugins do not reach the switched leg, and
@@ -3923,32 +4037,81 @@ async def _run_agent(
                     stream_persist=True,
                     persist_dir=str(run.stream_dir),
                     snapshot_dir=str(run.branches_dir),
-                    timeout=timeout,
+                    timeout=_leg_time_left(),
                     **_idle,
                     **({"images": images} if images else {}),
                     **({"repo": cwd} if cwd else {}),
                 )
-            steer_res = await _drain_pending_steers(
-                live,
-                branch,
-                operate_kwargs={
-                    "stream_persist": True,
-                    "persist_dir": str(run.stream_dir),
-                    "snapshot_dir": str(run.branches_dir),
-                    "timeout": timeout,
-                    **_idle,
-                    **({"repo": cwd} if cwd else {}),
-                },
-                deadline=_leg_deadline,
-                # The run id, because it is what identifies THIS leg. The branch is
-                # shared with every leg that resumes it, so a branch-keyed claim
-                # could not tell two legs apart, which is the whole point of naming
-                # the claimant.
-                owner=run.run_id,
-                run_turn=_api_turn,
-            )
+            _steer_operate_kwargs = {
+                "stream_persist": True,
+                "persist_dir": str(run.stream_dir),
+                "snapshot_dir": str(run.branches_dir),
+                "timeout": timeout,
+                **_idle,
+                **({"repo": cwd} if cwd else {}),
+            }
+
+            async def _drain_steers() -> object | None:
+                return await _drain_pending_steers(
+                    live,
+                    branch,
+                    operate_kwargs=_steer_operate_kwargs,
+                    deadline=_leg_deadline,
+                    # The run id, because it is what identifies THIS leg. The branch is
+                    # shared with every leg that resumes it, so a branch-keyed claim
+                    # could not tell two legs apart, which is the whole point of naming
+                    # the claimant.
+                    owner=run.run_id,
+                    run_turn=_api_turn,
+                )
+
+            steer_res = await _drain_steers()
             if steer_res is not None:
                 res = steer_res
+            if _marker is not None and _marker_record is not None:
+
+                async def _marker_turn(instruction: str) -> object:
+                    # The first turn's chat model and operate arguments, so the command line
+                    # comes from the same builder; only the instruction differs.
+                    if _api_turn is not None:
+                        return await _api_turn(instruction, _leg_time_left())
+                    return await branch.operate(
+                        instruction=instruction,
+                        stream_persist=True,
+                        persist_dir=str(run.stream_dir),
+                        snapshot_dir=str(run.branches_dir),
+                        timeout=_leg_time_left(),
+                        **_idle,
+                        **({"repo": cwd} if cwd else {}),
+                    )
+
+                def _save_marker_record() -> None:
+                    if _write_run_manifest is None:
+                        return
+                    try:
+                        _write_run_manifest(run_manifest)
+                    except Exception as _marker_write_exc:  # noqa: BLE001 - the run goes on
+                        log_error(f"could not record the completion marker: {_marker_write_exc!r}")
+
+                marker_res, _marker_state = await _continue_while_marker_present(
+                    _marker,
+                    _marker_record,
+                    cwd=cwd or os.getcwd(),
+                    take_turn=_marker_turn,
+                    drain_steers=_drain_steers,
+                    on_change=_save_marker_record,
+                )
+                if marker_res is not None:
+                    res = marker_res
+                _marker_record["final_state"] = _marker_state
+                if _marker_state != CLEARED:
+                    # Handed to teardown as the run's exception, so the reason it resolves
+                    # is marker_present rather than no_evidence.
+                    _terminal_status = "completed_empty"
+                    _terminal_exc = CompletionMarkerPresentError(
+                        _marker, _marker_state, len(_marker_record["continuations"])
+                    )
+                _save_marker_record()
         except (TimeoutError, LionTimeoutError) as exc:
             _terminal_status = "timed_out"
             _terminal_exc = exc
@@ -3961,27 +4124,33 @@ async def _run_agent(
             write_terminal_cause(exc)
             from lionhub.orchestration.console import warn
 
-            warn(f"agent timed out after {timeout}s")
+            warn(f"agent {_timed_out_after(timeout)}")
             last = branch.msgs.last_response
             res = (last.response if last else "") or None
         except BaseException as exc:
             _terminal_status = classify_exception(exc)
             _terminal_exc = exc
+            if agent_name and (empty_refusal := _find_cause(exc, _EmptyMcpArgvError)) is not None:
+                _terminal_exc = _EmptyMcpArgvError(f"agent profile {agent_name!r}: {empty_refusal}")
             from lionhub.serve.mcp._terminal_cause import write_terminal_cause
 
             # Before the re-raise: this is the last point that still holds the
             # exception object, and the hook that records the run's end runs in a
             # different process where only its own class name would survive.
-            write_terminal_cause(exc)
+            write_terminal_cause(_terminal_exc)
             # Nothing after this try block runs, so the teardown below is this
             # run's last chance to notify. Every other path falls through to the
             # tail, where the status is still being decided.
             _propagating = True
             if _terminal_status == "failed":
-                # Default traceback printing is unreliable under SIGTERM/process
-                # death — leave a one-line diagnostic before it propagates.
-                shown = _admission_refusal(exc) or exc
-                log_error(f"{type(shown).__name__}: {shown}")
+                # Admission has a distinct exit. Other classified provider failures are
+                # rendered once by run_agent, after the run has recorded their cause.
+                refusal = _admission_refusal(exc)
+                if refusal is not None or _find_cause(exc, ProviderError) is None:
+                    shown = refusal or _terminal_exc
+                    log_error(f"{type(shown).__name__}: {shown}")
+            if _terminal_exc is not exc:
+                raise _terminal_exc from exc
             raise
         finally:
             # See docs/internals/cli.md for why an about-to-auto-resume leg must
@@ -4129,6 +4298,11 @@ async def _run_agent(
                     # Every fold of the leg's context: what was folded, the estimate before and
                     # after, the cap. Empty when nothing was folded or the leg has no cap.
                     run_manifest["context_folds"] = list(_api_fold.records) if _api_fold else []
+                # The account's usage windows as the provider last reported them in this run,
+                # read by `li stats accounts`. Absent when the provider sent no report.
+                _rate_limit = _newest_rate_limit(branch, run_manifest["started_at"])
+                if _rate_limit is not None:
+                    run_manifest["rate_limit"] = _rate_limit
                 if live and "signal_persist_dropped" in live:
                     # Signals this run's persistence could not confirm it wrote, 0 included; the field is
                     # absent when teardown had no session of this run to unbind.
@@ -4158,7 +4332,13 @@ async def _run_agent(
                     run_manifest["error"] = (
                         _error or "The run failed; no reason was recorded for it."
                     )
-                    if isinstance(_terminal_exc, ProviderError) and _terminal_exc.partial_text:
+                    provider_error = _find_cause(_terminal_exc, ProviderError)
+                    if (
+                        isinstance(provider_error, ProviderQuotaExhaustedError)
+                        and provider_error.retry_after_seconds is not None
+                    ):
+                        run_manifest["retry_after_seconds"] = provider_error.retry_after_seconds
+                    if provider_error is not None and provider_error.partial_text:
                         # The turn delivered text before the provider error ended it. The text
                         # is in the saved branch and the command writes it out; the status
                         # stays failed.
@@ -4211,6 +4391,17 @@ async def _run_agent(
             if _write_run_manifest is not None:
                 _write_run_manifest(run_manifest)
 
+        if _terminal_status == "completed_empty" and isinstance(
+            _terminal_exc, CompletionMarkerPresentError
+        ):
+            # The exit code is the one every completed_empty run gets, so name this end.
+            from lionhub.state.reasons import RunReasons
+
+            log_error(
+                f"{RunReasons.COMPLETED_EMPTY_MARKER_PRESENT} "
+                f"(final_state {_terminal_exc.final_state}): {_terminal_exc}"
+            )
+
         # Bookkeeping, and the terminal notice below has not gone out yet. This call
         # reports its own failures rather than raising for exactly that reason: a
         # run that finished still owes its answer to whoever asked to be told, and
@@ -4229,8 +4420,14 @@ async def _run_agent(
             # The recursive call owns the notice, which is what makes it the final
             # status rather than an interim one.
             warn(
-                f"[auto-resume] session {session_id or branch_id} timed out after "
-                f"{timeout}s — resuming once with 'continue and conclude the task'"
+                f"[auto-resume] session {session_id or branch_id} "
+                f"{_timed_out_after(timeout)}; resuming once with "
+                "'continue and conclude the task'"
+                + (
+                    f" for the last {_resume_window:g}s of the run's deadline"
+                    if _resume_window is not None
+                    else ""
+                )
             )
             # Carry the model forward explicitly — None would let the profile's
             # model silently re-apply on the resumed leg, switching models.
@@ -4258,7 +4455,9 @@ async def _run_agent(
                     effort=effort,
                     agent_name=agent_name,
                     cwd=cwd,
-                    timeout=timeout,
+                    # The continuation's share of the run's one deadline, never a
+                    # fresh copy of it.
+                    timeout=_resume_window if _resume_window is not None else timeout,
                     fast=fast,
                     invocation_id=invocation_id,
                     project=project,
@@ -4268,6 +4467,7 @@ async def _run_agent(
                     workload=workload,
                     notify=notify,
                     notify_sender=notify_sender,
+                    correlation_id=correlation_id,
                     mcp_config=None if mcp_copy_written else mcp_config,
                     no_mcp_config=no_mcp_config,
                     **(
@@ -4276,6 +4476,16 @@ async def _run_agent(
                         else {}
                     ),
                     account=account,
+                    # The continuations this run has not taken yet, never a fresh count.
+                    completion_marker=(
+                        {
+                            **_marker.as_dict(),
+                            "max_continuations": _marker.max_continuations
+                            - len(_marker_record["continuations"] if _marker_record else ()),
+                        }
+                        if _marker is not None
+                        else None
+                    ),
                     _auto_resumed=True,
                     _worker_spawn_continuation=_resumed_continuation,
                     _injection_totals=_injection_totals,
@@ -4286,6 +4496,8 @@ async def _run_agent(
                     ),
                     _lost_write_out=_resumed_lost,
                     _job_result_run=_job_result_run,
+                    _deadline_record=_deadline_record,
+                    _run_ends_at=_run_ends_at,
                 )
             finally:
                 # The marker's own write runs on a daemon thread that can fail or not finish, and this
@@ -4328,6 +4540,9 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argu
             "Use --context-from to hand a new agent distilled context from a "
             "prior session/branch/run/file."
         ),
+    )
+    agent.add_argument(
+        "--debug", action="store_true", help="Show tracebacks for classified provider failures."
     )
     agent.add_argument(
         "query",
@@ -4528,6 +4743,41 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argu
             "arriving there by an empty search."
         ),
     )
+    agent.add_argument(
+        "--completion-file",
+        dest="completion_file",
+        metavar="PATH",
+        default=None,
+        help=(
+            "A file under the working directory that holds the --completion-marker text until "
+            "the task is done. When a turn ends with the text still there, or the file missing, "
+            "the run takes another turn on the same branch, up to --max-continuations; after "
+            "the last it ends completed_empty (run.completed_empty.marker_present). Defaults to "
+            "the profile's completion_marker.file."
+        ),
+    )
+    agent.add_argument(
+        "--completion-marker",
+        dest="completion_marker",
+        metavar="TEXT",
+        default=None,
+        help=(
+            "The one line of text, at most 200 characters, that --completion-file holds until "
+            "the task is done. Defaults to the profile's completion_marker.text."
+        ),
+    )
+    agent.add_argument(
+        "--max-continuations",
+        dest="max_continuations",
+        metavar="N",
+        type=BoundedInt(0, MAX_CONTINUATIONS),
+        default=None,
+        help=(
+            "How many more turns the run may take while the completion marker is present, "
+            "0 to 5; 0 checks the marker without continuing. Defaults to the profile's "
+            "completion_marker.max_continuations, else 1. Refused without a completion file."
+        ),
+    )
     add_common_cli_args(agent)
     return agent
 
@@ -4659,10 +4909,16 @@ def run_agent(args: argparse.Namespace) -> int:
                 context_budget=getattr(args, "context_budget", None),
                 notify=getattr(args, "notify", None),
                 notify_sender=getattr(args, "notify_sender", None),
+                correlation_id=getattr(args, "correlation_id", None),
                 images=image_uris,
                 mcp_config=getattr(args, "mcp_config", None),
                 no_mcp_config=getattr(args, "no_mcp_config", False),
                 account=getattr(args, "account", None),
+                completion_marker={
+                    "file": getattr(args, "completion_file", None),
+                    "text": getattr(args, "completion_marker", None),
+                    "max_continuations": getattr(args, "max_continuations", None),
+                },
                 **(
                     {"mcp_submit_snapshot": args.mcp_submit_snapshot}
                     if getattr(args, "mcp_submit_snapshot", None) is not None
@@ -4704,13 +4960,29 @@ def run_agent(args: argparse.Namespace) -> int:
         if _admission_refusal(exc) is not None:
             # The run already printed the one refusal line and recorded the cause on its row.
             return EXIT_CODE_SUBAGENT_REFUSED
-        if isinstance(exc, ProviderError) and exc.partial_text:
-            # The run recorded it as failed with partial=true. Write out what the turn
-            # delivered (a verbose run already streamed it), then one line naming the error.
-            if not args.verbose:
-                print(f"\n{exc.partial_text}", flush=True)
-            log_error(f"output is partial: the turn ended on {type(exc).__name__}: {exc}")
-            return EXIT_CODE_PARTIAL_OUTPUT
+        provider_error = _find_cause(exc, ProviderError)
+        if provider_error is not None:
+            partial = provider_error.partial_text
+            if partial and not args.verbose:
+                print(f"\n{partial}", flush=True)
+            code, _, _ = resolve_run_reason(status="failed", exception=provider_error)
+            # CLIs can append model inventories or detailed transcripts to the refusal.
+            message = next(
+                (line.strip() for line in str(provider_error).splitlines() if line.strip()), ""
+            )
+            prefix = "output is partial: " if partial else ""
+            log_error(f"{prefix}{type(provider_error).__name__}: {message} [{code}]")
+            if getattr(args, "debug", False):
+                import traceback
+
+                from lionhub.state.engine import mask_credentials
+
+                print(
+                    mask_credentials("".join(traceback.format_exception(exc))),
+                    file=sys.stderr,
+                    end="",
+                )
+            return EXIT_CODE_PARTIAL_OUTPUT if partial else EXIT_CODE_BY_STATUS["failed"]
         log_error(f"{type(exc).__name__}: {exc}")
         raise
 

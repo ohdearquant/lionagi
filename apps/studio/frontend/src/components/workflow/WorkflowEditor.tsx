@@ -18,6 +18,7 @@ interface WorkflowEditorProps {
   engineDefs: EngineDef[];
   onSave: (spec: WorkflowSpec) => Promise<void>;
   saving?: boolean;
+  runControls?: (dirty: boolean) => React.ReactNode;
   /**
    * State of the engine-definition catalog the engine picker reads. A failed or
    * pending catalog is reported next to the picker instead of replacing the
@@ -61,6 +62,7 @@ function WorkflowEditorInner({
   saving,
   engineCatalog = "loaded",
   onRetryEngineCatalog,
+  runControls,
   withText = false,
   exportName,
 }: Omit<WorkflowEditorProps, "initialSpec">) {
@@ -210,6 +212,8 @@ function WorkflowEditorInner({
           {saving ? t("saving") : t("save")}
         </button>
       </div>
+
+      {runControls?.(dirty)}
 
       {/* Canvas + inspector split */}
       <div className="flex min-h-0 flex-1">

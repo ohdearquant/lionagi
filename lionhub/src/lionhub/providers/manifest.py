@@ -12,10 +12,9 @@ and returns the endpoint class.
 The module-level declaration table below is the one explicit, ordered statement of which
 endpoints exist. For each provider it states the key and aliases, and for each endpoint the
 key, aliases and kind, together with the ``_config`` enum member and the implementation class.
-Settings and context windows are read from the enum. Where the manifest builds a provider from
-its ``_config``, it reads the provider's and endpoints' names from the enum members as well;
-the table repeats them so that a provider whose ``_config`` cannot be imported still keeps its
-identity, and a test keeps the two in step. Providers appear in the order they first register,
+Loading a provider's configuration checks the row's identities against its enum and reads the
+settings and context windows. The row supplies the same identities when the configuration is
+unavailable. Providers appear in the order they first register,
 and endpoints within a provider in their registration order, so a provider's default endpoint
 is its first one.
 
@@ -42,6 +41,7 @@ from lionagi.service.connections.provider_catalog import (
     ProviderFragment,
     ProviderManifest,
 )
+from lionagi.service.connections.registry import EndpointType
 
 __all__ = ("get_provider_manifest",)
 
@@ -86,412 +86,384 @@ _AG2 = (
 
 
 class _Endpoint(NamedTuple):
-    """One built-in endpoint: its enum member, its names, its ``"module:Class"`` and requirements.
-
-    ``key``, ``aliases`` and ``kind`` (``"api"`` or ``"agentic"``) are what the enum member
-    produces; they let the manifest name the endpoint when the provider's ``_config`` cannot be
-    imported.
-    """
+    """Names and implementation of an endpoint, even when its config is unavailable."""
 
     member: str
     key: str
-    aliases: tuple[str, ...]
-    kind: str
     target: str
+    aliases: tuple[str, ...] = ()
+    kind: EndpointType = EndpointType.API
     requirements: tuple[DependencyRequirement, ...] = ()
 
 
 class _Provider(NamedTuple):
-    """One built-in provider: its names, where its configuration lives and its endpoints.
+    """Ordered endpoint declarations and the configuration that supplies their settings."""
 
-    ``key`` and ``aliases`` are what the provider's enum members produce; they let the manifest
-    name the provider when its ``_config`` cannot be imported.
-    """
-
-    package: str
-    configs: str
     key: str
-    aliases: tuple[str, ...]
-    windows: str | None
+    configs: str
     endpoints: tuple[_Endpoint, ...]
+    aliases: tuple[str, ...] = ()
+    windows: str | None = None
+    config_package: str | None = None
+
+    @property
+    def package(self) -> str:
+        return self.config_package or self.key
 
 
 # Order matters: providers by first registration, endpoints by registration within a provider.
 # Each ``target`` is a module under ``lionhub.providers`` and its implementation class.
 _DECLARATIONS: tuple[_Provider, ...] = (
     _Provider(
-        "openai",
-        "OpenAIConfigs",
-        "openai",
-        (),
-        "CONTEXT_WINDOWS",
-        (
+        key="openai",
+        configs="OpenAIConfigs",
+        windows="CONTEXT_WINDOWS",
+        endpoints=(
             _Endpoint(
-                "CHAT",
-                "chat/completions",
-                ("chat",),
-                "api",
-                "openai.chat:OpenaiChatEndpoint",
+                member="CHAT",
+                key="chat/completions",
+                aliases=("chat",),
+                target="openai.chat:OpenaiChatEndpoint",
             ),
             _Endpoint(
-                "AUDIO_SPEECH",
-                "audio/speech",
-                ("tts",),
-                "api",
-                "openai.audio:OpenaiAudioSpeechEndpoint",
+                member="AUDIO_SPEECH",
+                key="audio/speech",
+                aliases=("tts",),
+                target="openai.audio:OpenaiAudioSpeechEndpoint",
             ),
             _Endpoint(
-                "AUDIO_TRANSCRIPTION",
-                "audio/transcriptions",
-                ("stt", "whisper"),
-                "api",
-                "openai.audio:OpenaiAudioTranscriptionEndpoint",
-            ),
-            _Endpoint("BATCH", "batches", ("batch",), "api", "openai.batch:OpenaiBatchEndpoint"),
-            _Endpoint(
-                "IMAGE_GENERATION",
-                "images/generations",
-                ("dalle", "image"),
-                "api",
-                "openai.images:OpenaiImageGenerationEndpoint",
+                member="AUDIO_TRANSCRIPTION",
+                key="audio/transcriptions",
+                aliases=("stt", "whisper"),
+                target="openai.audio:OpenaiAudioTranscriptionEndpoint",
             ),
             _Endpoint(
-                "IMAGE_EDIT",
-                "images/edits",
-                ("image_edit",),
-                "api",
-                "openai.images:OpenaiImageEditEndpoint",
+                member="BATCH",
+                key="batches",
+                aliases=("batch",),
+                target="openai.batch:OpenaiBatchEndpoint",
             ),
-            _Endpoint("EMBED", "embeddings", ("embed",), "api", "openai.embed:OpenaiEmbedEndpoint"),
             _Endpoint(
-                "RESPONSE",
-                "responses",
-                ("response",),
-                "api",
-                "openai.response:OpenaiResponseEndpoint",
+                member="IMAGE_GENERATION",
+                key="images/generations",
+                aliases=("dalle", "image"),
+                target="openai.images:OpenaiImageGenerationEndpoint",
             ),
-        ),
-    ),
-    _Provider(
-        "openai",
-        "CodexConfigs",
-        "codex",
-        ("openai-codex",),
-        "CODEX_CONTEXT_WINDOWS",
-        (
             _Endpoint(
-                "CLI",
-                "query_cli",
-                ("cli", "code"),
-                "agentic",
-                "openai.codex:CodexCLIEndpoint",
+                member="IMAGE_EDIT",
+                key="images/edits",
+                aliases=("image_edit",),
+                target="openai.images:OpenaiImageEditEndpoint",
+            ),
+            _Endpoint(
+                member="EMBED",
+                key="embeddings",
+                aliases=("embed",),
+                target="openai.embed:OpenaiEmbedEndpoint",
+            ),
+            _Endpoint(
+                member="RESPONSE",
+                key="responses",
+                aliases=("response",),
+                target="openai.response:OpenaiResponseEndpoint",
             ),
         ),
     ),
     _Provider(
-        "anthropic",
-        "AnthropicConfigs",
-        "anthropic",
-        (),
-        "ANTHROPIC_CONTEXT_WINDOWS",
-        (
+        key="codex",
+        configs="CodexConfigs",
+        config_package="openai",
+        aliases=("openai-codex",),
+        windows="CODEX_CONTEXT_WINDOWS",
+        endpoints=(
             _Endpoint(
-                "MESSAGES",
-                "messages",
-                ("chat",),
-                "api",
-                "anthropic.messages:AnthropicMessagesEndpoint",
+                member="CLI",
+                key="query_cli",
+                aliases=("cli", "code"),
+                kind=EndpointType.AGENTIC,
+                target="openai.codex:CodexCLIEndpoint",
             ),
         ),
     ),
     _Provider(
-        "anthropic",
-        "ClaudeCodeConfigs",
-        "claude_code",
-        ("claude-code", "claude"),
-        "CLAUDE_CODE_CONTEXT_WINDOWS",
-        (
+        key="anthropic",
+        configs="AnthropicConfigs",
+        windows="ANTHROPIC_CONTEXT_WINDOWS",
+        endpoints=(
             _Endpoint(
-                "CLI",
-                "query_cli",
-                ("cli", "code"),
-                "agentic",
-                "anthropic.claude_code:ClaudeCodeCLIEndpoint",
+                member="MESSAGES",
+                key="messages",
+                aliases=("chat",),
+                target="anthropic.messages:AnthropicMessagesEndpoint",
             ),
         ),
     ),
     _Provider(
-        "ollama",
-        "OllamaConfigs",
-        "ollama",
-        (),
-        None,
-        (
+        key="claude_code",
+        configs="ClaudeCodeConfigs",
+        config_package="anthropic",
+        aliases=("claude-code", "claude"),
+        windows="CLAUDE_CODE_CONTEXT_WINDOWS",
+        endpoints=(
             _Endpoint(
-                "CHAT",
-                "chat/completions",
-                ("chat",),
-                "api",
-                "ollama.chat:OllamaChatEndpoint",
-                _OLLAMA,
-            ),
-            _Endpoint(
-                "EMBED",
-                "embeddings",
-                ("embed",),
-                "api",
-                "ollama.embed:OllamaEmbedEndpoint",
-                _OLLAMA,
-            ),
-            _Endpoint(
-                "GENERATE",
-                "generate",
-                ("generate", "completion"),
-                "api",
-                "ollama.generate:OllamaGenerateEndpoint",
-                _OLLAMA,
+                member="CLI",
+                key="query_cli",
+                aliases=("cli", "code"),
+                kind=EndpointType.AGENTIC,
+                target="anthropic.claude_code:ClaudeCodeCLIEndpoint",
             ),
         ),
     ),
     _Provider(
-        "lattice",
-        "LatticeConfigs",
-        "lattice",
-        (),
-        None,
-        (
+        key="ollama",
+        configs="OllamaConfigs",
+        endpoints=(
             _Endpoint(
-                "CHAT",
-                "chat/completions",
-                ("chat",),
-                "api",
-                "lattice.chat:LatticeChatEndpoint",
+                member="CHAT",
+                key="chat/completions",
+                aliases=("chat",),
+                target="ollama.chat:OllamaChatEndpoint",
+                requirements=_OLLAMA,
             ),
             _Endpoint(
-                "EMBED",
-                "embeddings",
-                ("embed",),
-                "api",
-                "lattice.embed:LatticeEmbedEndpoint",
-            ),
-        ),
-    ),
-    _Provider(
-        "tavily",
-        "TavilyConfigs",
-        "tavily",
-        (),
-        None,
-        (
-            _Endpoint("SEARCH", "search", (), "api", "tavily.search:TavilySearchEndpoint"),
-            _Endpoint("EXTRACT", "extract", (), "api", "tavily.search:TavilyExtractEndpoint"),
-        ),
-    ),
-    _Provider(
-        "exa",
-        "ExaConfigs",
-        "exa",
-        (),
-        None,
-        (
-            _Endpoint("SEARCH", "search", (), "api", "exa.search:ExaSearchEndpoint"),
-            _Endpoint(
-                "CONTENTS",
-                "contents",
-                ("get_contents",),
-                "api",
-                "exa.contents:ExaContentsEndpoint",
+                member="EMBED",
+                key="embeddings",
+                aliases=("embed",),
+                target="ollama.embed:OllamaEmbedEndpoint",
+                requirements=_OLLAMA,
             ),
             _Endpoint(
-                "FIND_SIMILAR",
-                "findSimilar",
-                ("similar", "find_similar"),
-                "api",
-                "exa.find_similar:ExaFindSimilarEndpoint",
+                member="GENERATE",
+                key="generate",
+                aliases=("generate", "completion"),
+                target="ollama.generate:OllamaGenerateEndpoint",
+                requirements=_OLLAMA,
             ),
         ),
     ),
     _Provider(
-        "firecrawl",
-        "FirecrawlConfigs",
-        "firecrawl",
-        (),
-        None,
-        (
+        key="lattice",
+        configs="LatticeConfigs",
+        endpoints=(
             _Endpoint(
-                "SCRAPE",
-                "v1/scrape",
-                ("scrape",),
-                "api",
-                "firecrawl.scrape:FirecrawlScrapeEndpoint",
+                member="CHAT",
+                key="chat/completions",
+                aliases=("chat",),
+                target="lattice.chat:LatticeChatEndpoint",
             ),
-            _Endpoint("MAP", "v1/map", ("map",), "api", "firecrawl.map:FirecrawlMapEndpoint"),
             _Endpoint(
-                "CRAWL",
-                "v1/crawl",
-                ("crawl",),
-                "api",
-                "firecrawl.crawl:FirecrawlCrawlEndpoint",
+                member="EMBED",
+                key="embeddings",
+                aliases=("embed",),
+                target="lattice.embed:LatticeEmbedEndpoint",
             ),
         ),
     ),
     _Provider(
-        "perplexity",
-        "PerplexityConfigs",
-        "perplexity",
-        (),
-        "CONTEXT_WINDOWS",
-        (
+        key="tavily",
+        configs="TavilyConfigs",
+        endpoints=(
+            _Endpoint(member="SEARCH", key="search", target="tavily.search:TavilySearchEndpoint"),
             _Endpoint(
-                "CHAT",
-                "chat/completions",
-                ("chat",),
-                "api",
-                "perplexity.chat:PerplexityChatEndpoint",
+                member="EXTRACT", key="extract", target="tavily.search:TavilyExtractEndpoint"
             ),
         ),
     ),
     _Provider(
-        "nvidia_nim",
-        "NvidiaNimConfigs",
-        "nvidia_nim",
-        ("nvidia", "nim"),
-        "CONTEXT_WINDOWS",
-        (
+        key="exa",
+        configs="ExaConfigs",
+        endpoints=(
+            _Endpoint(member="SEARCH", key="search", target="exa.search:ExaSearchEndpoint"),
             _Endpoint(
-                "CHAT",
-                "chat/completions",
-                ("chat",),
-                "api",
-                "nvidia_nim.chat:NvidiaNimChatEndpoint",
+                member="CONTENTS",
+                key="contents",
+                aliases=("get_contents",),
+                target="exa.contents:ExaContentsEndpoint",
             ),
             _Endpoint(
-                "EMBED",
-                "embeddings",
-                ("embed",),
-                "api",
-                "nvidia_nim.embed:NvidiaNimEmbedEndpoint",
+                member="FIND_SIMILAR",
+                key="findSimilar",
+                aliases=("similar", "find_similar"),
+                target="exa.find_similar:ExaFindSimilarEndpoint",
             ),
         ),
     ),
     _Provider(
-        "deepseek",
-        "DeepSeekConfigs",
-        "deepseek",
-        (),
-        "CONTEXT_WINDOWS",
-        (
+        key="firecrawl",
+        configs="FirecrawlConfigs",
+        endpoints=(
             _Endpoint(
-                "CHAT",
-                "chat/completions",
-                ("chat",),
-                "api",
-                "deepseek.chat:DeepseekChatEndpoint",
+                member="SCRAPE",
+                key="v1/scrape",
+                aliases=("scrape",),
+                target="firecrawl.scrape:FirecrawlScrapeEndpoint",
+            ),
+            _Endpoint(
+                member="MAP",
+                key="v1/map",
+                aliases=("map",),
+                target="firecrawl.map:FirecrawlMapEndpoint",
+            ),
+            _Endpoint(
+                member="CRAWL",
+                key="v1/crawl",
+                aliases=("crawl",),
+                target="firecrawl.crawl:FirecrawlCrawlEndpoint",
             ),
         ),
     ),
     _Provider(
-        "google",
-        "GeminiChatConfigs",
-        "gemini",
-        ("gemini-api",),
-        "GEMINI_CONTEXT_WINDOWS",
-        (
+        key="perplexity",
+        configs="PerplexityConfigs",
+        windows="CONTEXT_WINDOWS",
+        endpoints=(
             _Endpoint(
-                "CHAT",
-                "chat/completions",
-                ("chat",),
-                "api",
-                "google.chat:GeminiChatEndpoint",
+                member="CHAT",
+                key="chat/completions",
+                aliases=("chat",),
+                target="perplexity.chat:PerplexityChatEndpoint",
             ),
         ),
     ),
     _Provider(
-        "google",
-        "GeminiCodeConfigs",
-        "gemini_code",
-        ("gemini-code", "gemini_cli", "gemini-cli"),
-        "GEMINI_CODE_CONTEXT_WINDOWS",
-        (
+        key="nvidia_nim",
+        configs="NvidiaNimConfigs",
+        aliases=("nvidia", "nim"),
+        windows="CONTEXT_WINDOWS",
+        endpoints=(
             _Endpoint(
-                "CLI",
-                "query_cli",
-                ("cli",),
-                "agentic",
-                "google.gemini_code:GeminiCLIEndpoint",
+                member="CHAT",
+                key="chat/completions",
+                aliases=("chat",),
+                target="nvidia_nim.chat:NvidiaNimChatEndpoint",
+            ),
+            _Endpoint(
+                member="EMBED",
+                key="embeddings",
+                aliases=("embed",),
+                target="nvidia_nim.embed:NvidiaNimEmbedEndpoint",
             ),
         ),
     ),
     _Provider(
-        "groq",
-        "GroqConfigs",
-        "groq",
-        (),
-        "CONTEXT_WINDOWS",
-        (
-            _Endpoint("CHAT", "chat/completions", ("chat",), "api", "groq.chat:GroqChatEndpoint"),
+        key="deepseek",
+        configs="DeepSeekConfigs",
+        windows="CONTEXT_WINDOWS",
+        endpoints=(
             _Endpoint(
-                "AUDIO_TRANSCRIPTION",
-                "audio/transcriptions",
-                ("whisper", "stt"),
-                "api",
-                "groq.audio_transcription:GroqAudioTranscriptionEndpoint",
+                member="CHAT",
+                key="chat/completions",
+                aliases=("chat",),
+                target="deepseek.chat:DeepseekChatEndpoint",
             ),
         ),
     ),
     _Provider(
-        "pi",
-        "PiConfigs",
-        "pi",
-        ("pi-code", "pi_code"),
-        "CONTEXT_WINDOWS",
-        (_Endpoint("CLI", "query_cli", ("cli", "code"), "agentic", "pi.cli:PiCLIEndpoint"),),
-    ),
-    _Provider(
-        "openrouter",
-        "OpenRouterConfigs",
-        "openrouter",
-        ("open-router",),
-        "CONTEXT_WINDOWS",
-        (
+        key="gemini",
+        configs="GeminiChatConfigs",
+        config_package="google",
+        aliases=("gemini-api",),
+        windows="GEMINI_CONTEXT_WINDOWS",
+        endpoints=(
             _Endpoint(
-                "CHAT",
-                "chat/completions",
-                ("chat", "chat/completions"),
-                "api",
-                "openrouter.chat:OpenRouterEndpoint",
+                member="CHAT",
+                key="chat/completions",
+                aliases=("chat",),
+                target="google.chat:GeminiChatEndpoint",
             ),
         ),
     ),
     _Provider(
-        "ag2",
-        "AG2Configs",
-        "ag2",
-        ("autogen",),
-        None,
-        (
+        key="gemini_code",
+        configs="GeminiCodeConfigs",
+        config_package="google",
+        aliases=("gemini-code", "gemini_cli", "gemini-cli"),
+        windows="GEMINI_CODE_CONTEXT_WINDOWS",
+        endpoints=(
             _Endpoint(
-                "GROUP_CHAT",
-                "group_chat",
-                ("groupchat", "chat"),
-                "agentic",
-                "ag2.groupchat:AG2GroupChatEndpoint",
-                _AG2,
+                member="CLI",
+                key="query_cli",
+                aliases=("cli",),
+                kind=EndpointType.AGENTIC,
+                target="google.gemini_code:GeminiCLIEndpoint",
+            ),
+        ),
+    ),
+    _Provider(
+        key="groq",
+        configs="GroqConfigs",
+        windows="CONTEXT_WINDOWS",
+        endpoints=(
+            _Endpoint(
+                member="CHAT",
+                key="chat/completions",
+                aliases=("chat",),
+                target="groq.chat:GroqChatEndpoint",
             ),
             _Endpoint(
-                "AGENT",
-                "agent",
-                ("beta", "ask"),
-                "agentic",
-                "ag2.agent:AG2BetaEndpoint",
-                _AG2,
+                member="AUDIO_TRANSCRIPTION",
+                key="audio/transcriptions",
+                aliases=("whisper", "stt"),
+                target="groq.audio_transcription:GroqAudioTranscriptionEndpoint",
+            ),
+        ),
+    ),
+    _Provider(
+        key="pi",
+        configs="PiConfigs",
+        aliases=("pi-code", "pi_code"),
+        windows="CONTEXT_WINDOWS",
+        endpoints=(
+            _Endpoint(
+                member="CLI",
+                key="query_cli",
+                aliases=("cli", "code"),
+                kind=EndpointType.AGENTIC,
+                target="pi.cli:PiCLIEndpoint",
+            ),
+        ),
+    ),
+    _Provider(
+        key="openrouter",
+        configs="OpenRouterConfigs",
+        aliases=("open-router",),
+        windows="CONTEXT_WINDOWS",
+        endpoints=(
+            _Endpoint(
+                member="CHAT",
+                key="chat/completions",
+                aliases=("chat", "chat/completions"),
+                target="openrouter.chat:OpenRouterEndpoint",
+            ),
+        ),
+    ),
+    _Provider(
+        key="ag2",
+        configs="AG2Configs",
+        aliases=("autogen",),
+        endpoints=(
+            _Endpoint(
+                member="GROUP_CHAT",
+                key="group_chat",
+                aliases=("groupchat", "chat"),
+                kind=EndpointType.AGENTIC,
+                target="ag2.groupchat:AG2GroupChatEndpoint",
+                requirements=_AG2,
             ),
             _Endpoint(
-                "NLIP",
-                "nlip",
-                ("nlip_remote", "remote"),
-                "agentic",
-                "ag2.nlip:AG2NlipEndpoint",
+                member="AGENT",
+                key="agent",
+                aliases=("beta", "ask"),
+                kind=EndpointType.AGENTIC,
+                target="ag2.agent:AG2BetaEndpoint",
+                requirements=_AG2,
+            ),
+            _Endpoint(
+                member="NLIP",
+                key="nlip",
+                aliases=("nlip_remote", "remote"),
+                kind=EndpointType.AGENTIC,
+                target="ag2.nlip:AG2NlipEndpoint",
             ),
         ),
     ),
@@ -509,28 +481,6 @@ def _load_config(package: str) -> Any:
     return importlib.import_module(f"{_PROVIDERS}.{package}._config")
 
 
-def _declare_endpoint(configs: Any, endpoint: _Endpoint) -> EndpointDeclaration:
-    """Declare one endpoint from its enum member and its implementation target."""
-    member = configs[endpoint.member]
-    target = f"{_PROVIDERS}.{endpoint.target}"
-    return EndpointDeclaration(
-        key=member.endpoint_path,
-        aliases=tuple(member.aliases),
-        kind=member.endpoint_type.value,
-        factory=partial(_load_endpoint_class, target),
-        requirements=endpoint.requirements,
-        settings={
-            "base_url": member.base_url,
-            "auth_type": member.auth_type,
-            "content_type": member.content_type,
-            "api_key_env": member.api_key_env,
-            # The raw request-options entry, unresolved: a LazyType, a class or None.
-            "request_options": member.value[3],
-        },
-        diagnostic_id=target,
-    )
-
-
 def _raise_activation_failed(provider: str, endpoint: str, error: ImportError) -> NoReturn:
     """Factory of an endpoint whose provider's ``_config`` failed to import; imports nothing."""
     raise ProviderActivationError(
@@ -541,56 +491,62 @@ def _raise_activation_failed(provider: str, endpoint: str, error: ImportError) -
     ) from error
 
 
-def _declare_unavailable_endpoint(
-    provider: str, endpoint: _Endpoint, error: ImportError
-) -> EndpointDeclaration:
-    """Declare one endpoint from its row alone: it has no settings and its factory raises."""
+def _declare_endpoint(row: _Provider, endpoint: _Endpoint, configs: Any) -> EndpointDeclaration:
+    target = f"{_PROVIDERS}.{endpoint.target}"
+    if isinstance(configs, ImportError):
+        settings = {}
+        factory = partial(_raise_activation_failed, row.key, endpoint.key, configs)
+    else:
+        member = configs[endpoint.member]
+        expected = (member.endpoint_path, tuple(member.aliases), member.endpoint_type)
+        declared = (endpoint.key, endpoint.aliases, endpoint.kind)
+        if declared != expected:
+            raise ValueError(
+                f"{row.configs}.{endpoint.member} declares {expected!r}, row has {declared!r}"
+            )
+        settings = {
+            "base_url": member.base_url,
+            "auth_type": member.auth_type,
+            "content_type": member.content_type,
+            "api_key_env": member.api_key_env,
+            # Keep the raw option type or LazyType; resolving it imports the implementation.
+            "request_options": member.value[3],
+        }
+        factory = partial(_load_endpoint_class, target)
     return EndpointDeclaration(
         key=endpoint.key,
         aliases=endpoint.aliases,
-        kind=endpoint.kind,
-        factory=partial(_raise_activation_failed, provider, endpoint.key, error),
+        kind=endpoint.kind.value,
+        factory=factory,
         requirements=endpoint.requirements,
-        settings={},
-        diagnostic_id=f"{_PROVIDERS}.{endpoint.target}",
+        settings=settings,
+        diagnostic_id=target,
     )
 
 
-def _declare_unavailable_provider(row: _Provider, error: ImportError) -> ProviderFragment:
-    """Declare a provider fragment from its row alone, after its ``_config`` failed to import."""
-    endpoints = tuple(
-        _declare_unavailable_endpoint(row.key, endpoint, error) for endpoint in row.endpoints
-    )
+def _declare_provider(row: _Provider) -> ProviderFragment:
+    try:
+        config = _load_config(row.package)
+    except ImportError as error:
+        configs = error
+        windows = None
+    else:
+        configs = getattr(config, row.configs)
+        first = configs[row.endpoints[0].member]
+        expected = (first.provider, tuple(first.provider_aliases))
+        declared = (row.key, row.aliases)
+        if declared != expected:
+            raise ValueError(f"{row.configs} declares {expected!r}, row has {declared!r}")
+        windows = getattr(config, row.windows) if row.windows is not None else None
+
+    endpoints = tuple(_declare_endpoint(row, endpoint, configs) for endpoint in row.endpoints)
     return ProviderFragment(
         contract_version=_CONTRACT_VERSION,
         key=row.key,
         aliases=row.aliases,
         endpoints=endpoints,
         default_endpoint=endpoints[0].key,
-        context_windows=None,
-    )
-
-
-def _declare_provider(row: _Provider) -> ProviderFragment:
-    """Declare one provider fragment from its declaration row and its ``_config`` module.
-
-    A ``_config`` that raises ``ImportError`` yields a fragment built from the row alone; any
-    other exception propagates.
-    """
-    try:
-        config = _load_config(row.package)
-    except ImportError as error:
-        return _declare_unavailable_provider(row, error)
-    configs = getattr(config, row.configs)
-    endpoints = tuple(_declare_endpoint(configs, endpoint) for endpoint in row.endpoints)
-    first = configs[row.endpoints[0].member]
-    return ProviderFragment(
-        contract_version=_CONTRACT_VERSION,
-        key=first.provider,
-        aliases=tuple(first.provider_aliases),
-        endpoints=endpoints,
-        default_endpoint=endpoints[0].key,
-        context_windows=None if row.windows is None else getattr(config, row.windows),
+        context_windows=windows,
     )
 
 

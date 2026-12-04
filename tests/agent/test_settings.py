@@ -18,6 +18,7 @@ def test_load_settings_skips_project_settings_when_untrusted(tmp_path, monkeypat
         "hooks:\n  pre:\n    bash:\n      - python: lionhub.agent.hooks:guard_destructive\n"
     )
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     assert load_settings(project, include_project=False) == {}
 
@@ -30,6 +31,7 @@ def test_load_settings_includes_project_settings_when_trusted(tmp_path, monkeypa
         "hooks:\n  pre:\n    bash:\n      - python: lionhub.agent.hooks:guard_destructive\n"
     )
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     settings = load_settings(project, include_project=True)
 
@@ -64,6 +66,7 @@ def test_load_settings_deep_merges_global_and_project_settings(tmp_path, monkeyp
         'hooks:\n  pre:\n    bash:\n      - command: ["guard", "local"]\npermissions:\n  mode: rules\n'
     )
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     settings = load_settings(project, include_project=True)
 
@@ -78,6 +81,7 @@ def test_load_settings_discovers_parent_project_settings_from_cwd(tmp_path, monk
     home = tmp_path / "home"
     (home / ".lionagi").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     project = tmp_path / "project"
     sub_dir = project / "sub" / "dir"
@@ -95,6 +99,7 @@ def test_load_settings_discovers_parent_of_explicit_project_dir(tmp_path, monkey
     home = tmp_path / "home"
     (home / ".lionagi").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     project = tmp_path / "project"
     overridden_cwd = project / "nested" / "worktree"
@@ -135,7 +140,7 @@ def test_hook_trust_compares_moved_module_names_canonically(
     loaded: list[str] = []
 
     class HookModule:
-        handler = object()
+        handler = staticmethod(lambda: None)
 
     def import_module(name: str):
         loaded.append(name)
@@ -155,7 +160,7 @@ def test_custom_trusted_module_is_unchanged(monkeypatch):
     loaded: list[str] = []
 
     class HookModule:
-        handler = object()
+        handler = staticmethod(lambda: None)
 
     monkeypatch.setattr(ln, "import_module", lambda name: (loaded.append(name), HookModule)[1])
 

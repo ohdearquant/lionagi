@@ -700,21 +700,38 @@ class TestRequestModelsCarryThem:
             assert req.env is None
             assert req.on_spawn is None
 
-    def test_the_request_models_still_generate_a_json_schema(self):
-        """`exclude=True` keeps a field out of a serialised INSTANCE; it does
-        nothing about the model's schema, which is generated from the class and
-        walks every field. Endpoint config asks for exactly this schema when it
-        serialises `request_options`, and a callable has no JSON schema at all
-        — so a plain Callable field here fails every code path that persists a
-        CLI request, none of which is in this module."""
-        from lionhub.providers.anthropic.claude_code import ClaudeCodeRequest
-        from lionhub.providers.openai.codex import CodexCodeRequest
+    @pytest.mark.parametrize("model_path", _REQUEST_MODELS)
+    def test_the_runtime_fields_are_optional_private_and_in_declaration_order(self, model_path):
+        model = _load(model_path)
+        baseline = model(prompt="hi")
+        assert baseline.env is None and baseline.on_spawn is None
+        assert baseline.secret_fill_skip == frozenset()
+        runtime_fields = ("env", "on_spawn", "secret_fill_skip")
+        field_names = list(model.model_fields)
+        start = field_names.index("env")
+        assert field_names[start : start + len(runtime_fields)] == list(runtime_fields)
 
-        for model in (ClaudeCodeRequest, CodexCodeRequest):
-            schema = model.model_json_schema()
-            properties = schema.get("properties", {})
-            assert "on_spawn" not in properties
-            assert "env" not in properties
+        def recorder(spawned):
+            pass
+
+        environment = {}
+        request = model(prompt="hi", env=environment, on_spawn=recorder, secret_fill_skip={"DEMO"})
+        environment["CHANGED"] = "1"
+        assert request.env == {}  # An explicitly empty replacement remains empty and independent.
+        assert request.on_spawn is recorder
+        assert request.secret_fill_skip == frozenset({"DEMO"})
+        assert request.model_dump() == baseline.model_dump()
+        assert request.model_dump_json() == baseline.model_dump_json()
+        for mode in ("validation", "serialization"):
+            properties = model.model_json_schema(mode=mode)["properties"]
+            assert {"prompt", "model"} <= properties.keys()
+            assert properties.keys().isdisjoint(runtime_fields)
+
+        # Reversing the supplied keys leaves field validation order intact.
+        with pytest.raises(
+            TypeError, match="env must be a mapping of strings to strings, got list"
+        ):
+            model(prompt="hi", on_spawn=object(), env=[])
 
     @pytest.mark.asyncio
     async def test_claude_code_stream_hands_both_to_the_spawn_helper(self, monkeypatch):
@@ -1685,22 +1702,26 @@ class TestTheContinuationKeepsTheCallersOwnRecorder:
             def __init__(self):
                 self.seen: list = []
 
+            def __deepcopy__(self, _memo):
+                raise AssertionError("a live supervisor cannot be copied")
+
             def observe(self, spawned):
                 self.seen.append(spawned)
 
         supervisor = Supervisor()
         seen_requests: list = []
 
-        async def fake_stream(request, session, **handlers):
+        async def fake_stream(request):
             # Record the request each leg was given, then hand the recorder the
             # identity it would get from a real spawn.
             seen_requests.append(request)
             on_spawn = getattr(request, "on_spawn", None)
             if on_spawn is not None:
                 on_spawn(f"leg-{len(seen_requests)}")
-            yield cc.StreamChunk(type="system", metadata={})
+            yield {"type": "system", "session_id": "first-session"}
+            yield {"type": "result", "result": "" if len(seen_requests) == 1 else "finished"}
 
-        monkeypatch.setattr(cc, "stream_claude_code_cli", fake_stream)
+        monkeypatch.setattr(cc, "stream_cc_cli_events", fake_stream)
 
         endpoint = cc.ClaudeCodeCLIEndpoint()
         request = cc.ClaudeCodeRequest(prompt="ok", auto_finish=True, on_spawn=supervisor.observe)

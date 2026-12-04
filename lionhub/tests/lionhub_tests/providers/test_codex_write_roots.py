@@ -16,6 +16,7 @@ import pytest
 
 from lionagi._errors import CLIInputRefusedError
 from lionhub.providers.openai.codex import CodexCodeRequest, toml_override_value
+from tests._provider_cli_fixtures import lionagi_home as lionagi_home
 
 
 @pytest.fixture(autouse=True)
@@ -187,7 +188,7 @@ def test_a_heavy_profile_takes_the_network_setting_the_user_config_gives(tmp_pat
         f"network_access = {str(granted).lower()}",
     )
     table = _table(_codex(_project(tmp_path), env=env))
-    assert table["network"] == {"enabled": granted}
+    assert table["network"]["enabled"] is granted
     assert table == _expected(env, write=_legacy_roots(), network=granted)
 
 
@@ -237,6 +238,7 @@ def test_a_tilde_in_a_denied_location_is_placed_against_the_child_home(tmp_path,
     parent.mkdir()
     child.mkdir()
     monkeypatch.setenv("HOME", str(parent))
+    monkeypatch.setenv("LIONAGI_HOME", str(parent / ".lionagi"))
     entries = [e for e in resolve_child_sandbox(None).deny_read if e.startswith("~/")]
     assert entries
     env = {**_config_home(tmp_path), "HOME": str(child)}
@@ -285,6 +287,7 @@ def _parent_and_child_homes(tmp_path, monkeypatch):
     parent.mkdir()
     child.mkdir()
     monkeypatch.setenv("HOME", str(parent))
+    monkeypatch.setenv("LIONAGI_HOME", str(parent / ".lionagi"))
     return parent, child
 
 
@@ -376,17 +379,6 @@ def test_writable_roots_set_in_the_selected_config_profile_are_write_entries(tmp
 
 
 # ------------------------------------------------- a write root cannot reach the probe record
-
-
-@pytest.fixture
-def lionagi_home(tmp_path, monkeypatch):
-    """A lionagi home under the test's own directory; the probe records live below it."""
-    import lionagi._paths as paths
-
-    home = tmp_path / "lionagi-home"
-    (home / "codex-sandbox-probes").mkdir(parents=True)
-    monkeypatch.setattr(paths, "LIONAGI_HOME", home)
-    return home
 
 
 def _record_overlaps(home):

@@ -11,7 +11,6 @@ import uuid
 from pathlib import Path
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import event
 
 from lionhub.orchestration.dispatch.outbox import enqueue_dispatch
@@ -21,6 +20,7 @@ from lionhub.state.lifecycle.callbacks import DEFAULT_TERMINAL_CALLBACKS, Termin
 from lionhub.state.lifecycle.deliveries import reconcile_unacknowledged, register_consumer
 from lionhub.state.lifecycle.service import SQLAlchemyLifecycleService
 from lionhub.state.terminal_eligibility import is_delivery_eligible
+from tests import _state_db_fixtures
 
 from .test_transition_matrix_contract import (
     _EXPECTED_EDGES,
@@ -32,15 +32,7 @@ from .test_transition_matrix_contract import (
     _command as _matrix_command,
 )
 
-
-@pytest_asyncio.fixture
-async def db():
-    state = StateDB(":memory:")
-    await state.open()
-    try:
-        yield state
-    finally:
-        await state.close()
+db = _state_db_fixtures.managed_memory_db
 
 
 async def _session(db: StateDB) -> str:

@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 
 from lionhub.agent.casts.pack import Pack
 from lionhub.agent.casts.profile import Profile
@@ -71,10 +71,6 @@ def _wire_secure_guards(obj: HooksMixin, cwd: str | None) -> None:
 class AgentSpec(HooksMixin):
     """Universal runtime spec: Profile (identity) plus model, tools, hooks, and permissions."""
 
-    _effort_origin: ClassVar[str] = "explicit"
-    _effort_in_supplied_model: ClassVar[bool] = False
-    _model_origin: ClassVar[str] = "explicit"
-
     profile: Profile
     model: str | None = None
     effort: str | None = None
@@ -111,15 +107,37 @@ class AgentSpec(HooksMixin):
     # None sets nothing, so the provider's own default applies (Anthropic sends 8192).
     max_tokens: int | None = None
 
+    # dataclasses.replace reconstructs the spec with all init fields. Retain
+    # the corresponding values so a changed setting gets its own origin.
+    _model_origin: str = field(default="explicit", kw_only=True, repr=False, compare=False)
+    _effort_origin: str = field(default="explicit", kw_only=True, repr=False, compare=False)
+    _effort_in_supplied_model: bool = field(default=False, kw_only=True, repr=False, compare=False)
+    _origin_values: tuple[str | None, str | None] | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
+
+    def _set_origins(
+        self, *, model: str | None = None, effort: str | None = None, supplied_model: bool = False
+    ) -> None:
+        if model is not None:
+            self._model_origin = model
+        if effort is not None:
+            self._effort_origin = effort
+            self._effort_in_supplied_model = supplied_model
+        self._origin_values = (self.model, self.effort)
+
     def __setattr__(self, name: str, value: Any) -> None:
-        if name == "effort" and hasattr(self, "_effort_origin"):
-            object.__setattr__(self, "_effort_origin", "explicit")
-            object.__setattr__(self, "_effort_in_supplied_model", False)
-        if name == "model" and hasattr(self, "_model_origin"):
-            object.__setattr__(self, "_model_origin", "explicit")
+        reassigned = name in ("model", "effort") and name in vars(self)
         super().__setattr__(name, value)
+        if reassigned:
+            self._set_origins(**{name: "explicit"})
 
     def __post_init__(self) -> None:
+        previous = self._origin_values
+        self._set_origins(
+            model="explicit" if previous is not None and self.model != previous[0] else None,
+            effort="explicit" if previous is not None and self.effort != previous[1] else None,
+        )
         # Every way of building a spec (constructor, compose, from_yaml) passes here, so a
         # limit the provider would reject or a bool that reads as 1 stops at the spec.
         value = self.max_tokens
@@ -202,19 +220,34 @@ class AgentSpec(HooksMixin):
             **kwargs,
         )
         if default_effort:
-            object.__setattr__(spec, "_effort_origin", "default")
+            spec._set_origins(effort="default")
         spec.context_management = context_management
         if secure:
             _wire_secure_guards(spec, cwd)
         return spec
 
     @classmethod
-    def from_yaml(cls, path: str | Path) -> AgentSpec:
-        """Load an agent spec from YAML; its effort is a profile default."""
+    def from_yaml(cls, path: str | Path, *, trust_origins: bool = False) -> AgentSpec:
+        """Load model and effort as profile settings, or restore origins from trusted YAML."""
         import yaml
 
         p = Path(path)
         data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        if not isinstance(trust_origins, bool):
+            raise TypeError("trust_origins must be a boolean")
+        origins = {"model": "profile", "effort": "profile"}
+        if trust_origins and "setting_origins" in data:
+            origins = data["setting_origins"]
+            if (
+                not isinstance(origins, dict)
+                or origins.keys() != {"model", "effort"}
+                or any(
+                    value not in ("explicit", "profile", "default") for value in origins.values()
+                )
+            ):
+                raise ValueError(
+                    "setting_origins requires model and effort, each explicit, profile, or default"
+                )
         flags = {}
         for key in ("contain_account_integrations", "prompt_caching"):
             value = data.get(key, False)
@@ -248,8 +281,7 @@ class AgentSpec(HooksMixin):
             spec.context_management = bool(data["context_management"])
         if "khive_injection" in data:
             spec.khive_injection = data["khive_injection"]
-        object.__setattr__(spec, "_effort_origin", "profile")
-        object.__setattr__(spec, "_model_origin", "profile")
+        spec._set_origins(**origins)
         return spec
 
     def build_system_message(self) -> str:
@@ -280,6 +312,7 @@ class AgentSpec(HooksMixin):
             "modes": [m.name for m in self.profile.modes],
             "model": self.model,
             "effort": self.effort,
+            "setting_origins": {"model": self._model_origin, "effort": self._effort_origin},
             "tools": list(self.tools),
             "pack": self.pack if isinstance(self.pack, str) else None,
             "system_prompt": self.extra_prompt,

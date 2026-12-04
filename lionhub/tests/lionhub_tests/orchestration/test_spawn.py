@@ -492,6 +492,7 @@ def test_find_lionagi_dirs_reruns_git_probe_every_call(monkeypatch, tmp_path):
     calls: list = []
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
     monkeypatch.setattr(paths, "_find_git_root", lambda cwd: calls.append(cwd) or None)
 
     first = paths.find_lionagi_dirs()

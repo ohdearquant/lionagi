@@ -99,6 +99,7 @@ def two_roots(monkeypatch, tmp_path: Path) -> tuple[Path, Path]:
     project = tmp_path / "proj"
     project.mkdir()
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.chdir(project)
     return project / ".lionagi" / "agents", tmp_path / ".lionagi" / "agents"
 

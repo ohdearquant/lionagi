@@ -42,7 +42,7 @@
       "__all__ = (\"Profile\",)"
     ],
     "lionhub/src/lionhub/agent/child_sandbox.py": [
-      "__all__ = (\n    \"CHILD_SANDBOX_OPT_OUT\",\n    \"CHILD_SANDBOX_SETTINGS_FIX\",\n    \"CLAUDE_CLI_FLOOR\",\n    \"DEFAULT_ALLOW_WRITE\",\n    \"DEFAULT_DENY_EDIT\",\n    \"DEFAULT_DENY_READ\",\n    \"PROJECT_CONFIG_NAMES\",\n    \"ChildSandboxPolicy\",\n    \"check_claude_cli_floor\",\n    \"check_sandbox_backend\",\n    \"claude_settings_argument\",\n    \"claude_settings_for\",\n    \"configured_deny_read\",\n    \"credential_deny_read\",\n    \"default_allow_write\",\n    \"effective_policy\",\n    \"lionagi_home_config_paths\",\n    \"policy_from_dict\",\n    \"profile_deny_read\",\n    \"profile_deny_read_for\",\n    \"profile_deny_read_refusal\",\n    \"resolve_child_sandbox\",\n    \"run_state_paths\",\n    \"warn_project_child_sandbox\",\n    \"with_profile_deny_read\",\n)"
+      "__all__ = (\n    \"CHILD_SANDBOX_OPT_OUT\",\n    \"CHILD_SANDBOX_SETTINGS_FIX\",\n    \"CLAUDE_CLI_FLOOR\",\n    \"DEFAULT_ALLOW_WRITE\",\n    \"DEFAULT_DENY_EDIT\",\n    \"DEFAULT_DENY_READ\",\n    \"PROJECT_CONFIG_NAMES\",\n    \"ChildSandboxPolicy\",\n    \"agy_keychain_allowed\",\n    \"check_claude_cli_floor\",\n    \"check_sandbox_backend\",\n    \"claude_settings_argument\",\n    \"claude_settings_for\",\n    \"configured_deny_read\",\n    \"credential_deny_read\",\n    \"default_allow_write\",\n    \"effective_policy\",\n    \"lionagi_home_config_paths\",\n    \"policy_from_dict\",\n    \"profile_deny_read\",\n    \"profile_deny_read_for\",\n    \"profile_deny_read_refusal\",\n    \"resolve_child_sandbox\",\n    \"run_state_paths\",\n    \"warn_project_child_sandbox\",\n    \"with_profile_deny_read\",\n)"
     ],
     "lionhub/src/lionhub/agent/context_fold.py": [
       "__all__ = (\"ContextFold\", \"estimate_next_request_tokens\", \"install_context_fold\")"
@@ -51,10 +51,13 @@
       "__all__ = (\n    \"create_agent\",\n    \"CREATE_AGENT_BRANCH_ORIGIN_KEY\",\n    \"_chain_pre_hooks\",\n    \"_chain_post_hooks\",\n)"
     ],
     "lionhub/src/lionhub/agent/gate.py": [
-      "__all__ = (\n    \"ControlUnavailableError\",\n    \"GateDeniedError\",\n    \"GateEvaluator\",\n    \"GateResult\",\n    \"adapt_legacy_hook\",\n    \"adapt_session_gate\",\n    \"run_gate_pass\",\n)"
+      "__all__ = (\n    \"ControlUnavailableError\",\n    \"GateDeniedError\",\n    \"GateEvaluator\",\n    \"GateResult\",\n    \"adapt_legacy_hook\",\n    \"adapt_session_gate\",\n    \"adapt_tool_hook\",\n    \"run_gate_pass\",\n)"
     ],
     "lionhub/src/lionhub/agent/hooks.py": [
       "__all__ = (\n    \"auto_format_python\",\n    \"guard_destructive\",\n    \"guard_email_in_headers\",\n    \"guard_paths\",\n    \"log_tool_call\",\n    \"log_tool_use\",\n)"
+    ],
+    "lionhub/src/lionhub/agent/interactive_sessions.py": [
+      "__all__ = (\n    \"END_GRACE_SECONDS\",\n    \"SESSION_PROVIDERS\",\n    \"InteractiveSessionError\",\n    \"SessionLaunch\",\n    \"end_session\",\n    \"get_session\",\n    \"list_sessions\",\n    \"plan_launch\",\n    \"resume_session\",\n    \"start_session\",\n    \"validate_session_name\",\n)"
     ],
     "lionhub/src/lionhub/agent/khive_actor.py": [
       "__all__ = (\n    \"KHIVE_ACTOR_ENV\",\n    \"MINTED_CHILD_ACTOR_ENV\",\n    \"attribute_khive_servers\",\n    \"child_khive_actor\",\n    \"is_khive_server\",\n    \"minted_child_actor\",\n    \"run_khive_actor\",\n)"
@@ -131,6 +134,7 @@
     ],
     "lionhub/src/lionhub/agent/child_sandbox.py": [
       "ChildSandboxPolicy",
+      "agy_keychain_allowed",
       "check_claude_cli_floor",
       "check_sandbox_backend",
       "claude_settings_argument",
@@ -170,6 +174,17 @@
       "guard_paths",
       "log_tool_call",
       "log_tool_use"
+    ],
+    "lionhub/src/lionhub/agent/interactive_sessions.py": [
+      "InteractiveSessionError",
+      "SessionLaunch",
+      "end_session",
+      "get_session",
+      "list_sessions",
+      "plan_launch",
+      "resume_session",
+      "start_session",
+      "validate_session_name"
     ],
     "lionhub/src/lionhub/agent/khive_actor.py": [
       "attribute_khive_servers",

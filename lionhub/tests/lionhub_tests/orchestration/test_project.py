@@ -86,6 +86,7 @@ class TestDetectProject:
         (lionagi_dir / "config.toml").write_text('[project]\nname = "acct-project"\n')
         monkeypatch.setattr(_paths, "_account_home", lambda: account_home)
         monkeypatch.setenv("HOME", str(safe_home))
+        monkeypatch.setenv("LIONAGI_HOME", str(safe_home / ".lionagi"))
 
         assert detect_project(work_dir) == (None, None)
 
@@ -132,6 +133,7 @@ class TestDetectProjectGlobalOverrides:
             f'project_overrides:\n  "{tmp_path / "work"}": "work-proj"\n'
         )
         monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "home" / ".lionagi"))
 
         work_dir = tmp_path / "work" / "subdir"
         work_dir.mkdir(parents=True)

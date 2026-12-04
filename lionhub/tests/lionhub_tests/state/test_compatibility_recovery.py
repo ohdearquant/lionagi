@@ -12,7 +12,7 @@ managing application's checkpoint and after it reopens the store. A write the fr
 abandoned part way, because a later statement of its transaction was denied, leaves nothing of
 that transaction for the managing application to see.
 
-The store is the synthetic managed store of ``test_compatibility_owner_ops``, and the managing
+The shared fixture builds the synthetic managed store, and the managing
 side reads it through that module's helpers.
 """
 
@@ -26,23 +26,22 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import event
 
 from lionhub.state import db as db_mod
 from lionhub.state.compat import StateCompatibilityRefused, TableWrites
 from lionhub.state.db import StateDB
 
-from .test_compatibility_owner_ops import (
+from ._managed_store import (
     OWNER,
     _execute,
     _live_message,
-    _managed_store,
     _profile,
     _rows,
     _session,
     _system_message,
 )
+from ._managed_store import store as store
 from .test_compatibility_teardown_ops import _OPS
 
 PRINCIPAL = "principal:a"
@@ -181,11 +180,6 @@ def _assert_every_row_is_read(
         recorded = {key for (name, key) in seen if name == table}
         assert _keys(store, table) == keys | recorded, f"{stage}: the rows of {table}"
     _assert_the_store_is_sound(store, stage)
-
-
-@pytest_asyncio.fixture
-async def store(tmp_path: Path) -> Path:
-    return await _managed_store(tmp_path / "managed.db")
 
 
 @pytest.fixture

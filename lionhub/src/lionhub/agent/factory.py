@@ -16,6 +16,7 @@ from lionagi.ln import Unset
 from lionagi.ln.concurrency import is_coro_func
 from lionagi.ln.types import UnsetType
 from lionagi.session.branch import Branch
+from lionhub._request_refusals import _AgentSettingError
 
 from .khive_actor import KHIVE_ACTOR_ENV, is_khive_server
 from .spec import AgentSpec
@@ -95,12 +96,6 @@ def _hold_profile_deny_read(
             endpoint.config.kwargs["profile_deny_read"] = list(entries)
 
 
-class _AgentSettingError(ConfigurationError):
-    """The resolved agent or model cannot carry a requested setting."""
-
-    __slots__ = ()
-
-
 def _api_effort_kwargs(provider: str, model: str, effort: str, *, origin: str = "explicit") -> dict:
     """Map an explicitly requested effort to the provider's request fields.
 
@@ -141,12 +136,46 @@ def _merge_effort_kwargs(config: dict, update: dict) -> None:
     config.update(update)
 
 
-def _set_api_effort(
-    config: dict, provider: str, model: str, effort: str, *, origin: str = "explicit"
-) -> bool:
-    update = _api_effort_kwargs(provider, model, effort, origin=origin)
-    _merge_effort_kwargs(config, update)
-    return bool(update)
+def _select_agent_effort(
+    provider: str, model: str, requested: str | None, origin: str, stored: str | None
+) -> tuple[str | None, str]:
+    """A new request wins. An inherited level follows the resumed model's policy."""
+    if requested is not None or stored is None:
+        return requested, origin
+    if provider == "anthropic":
+        from lionhub.providers.model_spec import _clamp_claude_effort
+
+        return _clamp_claude_effort(stored, model), "explicit"
+    return stored, "stored" if provider == "openai" else "explicit"
+
+
+def _apply_agent_api_effort(
+    config: dict,
+    provider: str,
+    model: str,
+    requested: str | None,
+    *,
+    origin: str,
+    resume: bool = False,
+) -> str | None:
+    """Validate before editing live kwargs. Only a requested level belongs in run provenance."""
+    stored = None
+    if resume:
+        stored = (
+            (config.get("output_config") or {}).get("effort")
+            if provider == "anthropic"
+            else config.get("reasoning_effort")
+        )
+    selected, origin = _select_agent_effort(provider, model, requested, origin, stored)
+    if selected is None:
+        return None
+    update = _api_effort_kwargs(provider, model, selected, origin=origin)
+    if update:
+        _merge_effort_kwargs(config, update)
+        return requested
+    if resume and provider == "openai":
+        config.pop("reasoning_effort", None)
+    return None
 
 
 def _apply_resolved_model_effort(
@@ -449,8 +478,8 @@ async def create_agent(
             PROVIDER_YOLO_KWARGS,
         )
 
-        spec_origin = getattr(spec, "_effort_origin", "explicit")
-        model_origin = getattr(spec, "_model_origin", "explicit")
+        spec_origin = spec._effort_origin
+        model_origin = spec._model_origin
         ms = _parse_agent_model_spec(spec.model, origin=model_origin)
         if "/" in ms.model:
             provider, model_name = ms.model.split("/", 1)
@@ -618,7 +647,7 @@ async def create_agent(
         and not (supplied_model and spec._effort_in_supplied_model)
     ):
         original = branch.chat_model
-        origin = getattr(spec, "_effort_origin", "explicit")
+        origin = spec._effort_origin
         resolved = _apply_resolved_model_effort(
             original,
             spec.effort,
@@ -845,14 +874,14 @@ def _chain_pre_hooks(
     after) so a user hook cannot rewrite args past an already-approved
     control. See docs/internals/runtime.md.
     """
-    from .gate import GateDeniedError, adapt_legacy_hook, run_gate_pass
+    from .gate import GateDeniedError, adapt_tool_hook, run_gate_pass
 
     user_hooks = user_hooks or []
     if not security_hooks and not user_hooks:
         return None
 
     evaluators = [
-        adapt_legacy_hook(getattr(hook, "__name__", "security_control"), hook)
+        adapt_tool_hook(getattr(hook, "__name__", "security_control"), hook)
         for hook in security_hooks
     ]
 
@@ -1069,7 +1098,15 @@ def _register_providers(
         KhiveInjectionProvider,
         RecallPolicy,
         WritebackPolicy,
+        _named_store_server,
     )
+
+    # A store the setting names is checked here, outside the fail-open below: an agent whose
+    # profile names a store it cannot reach does not start, rather than recall from another.
+    store = None
+    if isinstance(configured, dict) and "mcp_config" in configured:
+        configured = dict(configured)
+        store = _named_store_server(configured.pop("mcp_config"), profile=spec.profile.role.name)
 
     # Provider construction can fail on a bad policy (e.g. an unsupported
     # snapshot_id) — that must degrade to "no injection this turn", matching
@@ -1104,7 +1141,7 @@ def _register_providers(
             raise TypeError(
                 "khive_injection must be None, a bool, a mapping, or a KhiveInjectionPolicy"
             )
-        provider = KhiveInjectionProvider(policy, actor=actor, cwd=cwd)
+        provider = KhiveInjectionProvider(policy, store, actor=actor, cwd=cwd)
     except Exception as exc:
         import logging
 

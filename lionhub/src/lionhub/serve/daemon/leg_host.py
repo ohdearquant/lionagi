@@ -14,18 +14,25 @@ its MCP configuration is off, and its working tree is one the daemon checked out
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import errno
 import ipaddress
 import json
+import logging
 import os
 import re
+import stat
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import yaml
 
 from lionagi._paths import find_lionagi_dirs
 from lionhub.orchestration.scheduler.settings import _env_flag
+from lionhub.serve.daemon import leg_files
 
 __all__ = (
     "LEG_HOST_ENV",
@@ -45,10 +52,14 @@ __all__ = (
     "sweep_worktrees",
     "validate_launch",
     "worktree_refusal",
+    "write_outputs",
     "write_result",
 )
 
+_log = logging.getLogger(__name__)
+
 LEG_HOST_ENV = "LIONAGI_STUDIO_LEG_HOST"
+_HOLD_LOCK_ENV = "LIONAGI_STUDIO_LEG_HOST_HOLD_LOCK"
 _MAX_LAUNCHES_ENV = "LIONAGI_STUDIO_LEG_HOST_MAX_LAUNCHES"
 _DEFAULT_MAX_LAUNCHES = 2
 _TOKEN_ENV = "LIONAGI_STUDIO_AUTH_TOKEN"  # noqa: S105 — a variable name, not a value
@@ -102,15 +113,26 @@ _ALLOWED_FIELDS = frozenset(
         "action_repo",
         "action_head",
         "action_account",
+        "action_inputs",
+        "action_outputs",
     }
 )
 
 #: Files in a worktree that would configure the leg from the tree under review.
 _TREE_CONFIG_NAMES = (".lionagi", ".mcp.json", ".claude")
 
+#: Seconds ``git worktree remove`` may take before it is killed. A leg's end waits for the
+#: removal even across a cancel, so this bound is what keeps a hung removal from holding the
+#: host's shutdown. A worktree left behind is removed when the host next starts.
+_REMOVE_TIMEOUT_S = 120.0
+
 
 class LegSetupError(RuntimeError):
     """A leg could not be given its worktree; the launch fails with this message."""
+
+
+class _HoldLockError(RuntimeError):
+    """The configured bench lock refuses a launch admission."""
 
 
 def enabled() -> bool:
@@ -132,13 +154,71 @@ def max_launches() -> int:
     return value
 
 
+def _hold_lock_path() -> Path | None:
+    raw = os.environ.get(_HOLD_LOCK_ENV)
+    if raw is None:
+        return None
+    path = Path(raw.strip())
+    if not path.is_absolute():
+        raise ValueError(f"{_HOLD_LOCK_ENV} must name an absolute path")
+    return path
+
+
+def _hold_lock_fcntl() -> ModuleType:
+    try:
+        import fcntl
+    except ImportError as exc:
+        raise OSError(errno.ENOSYS, "POSIX flock is unavailable on this host") from exc
+    return fcntl
+
+
+def _probe_hold_lock(path: Path) -> None:
+    fcntl = _hold_lock_fcntl()
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
+        _log.info("Leg-host hold lock %s is missing; admitting the launch.", path)
+        return
+
+    try:
+        mode = os.fstat(fd).st_mode
+        if not stat.S_ISREG(mode):
+            code = errno.EISDIR if stat.S_ISDIR(mode) else errno.EINVAL
+            raise OSError(code, "The hold lock must be a regular file")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno == errno.EWOULDBLOCK:
+                raise _HoldLockError(f"A bench window is held at {path}") from exc
+            raise
+    finally:
+        # Closing the descriptor releases the probe before a launch can take a slot.
+        os.close(fd)
+
+
+def _check_hold_lock() -> None:
+    if not enabled() or (path := _hold_lock_path()) is None:
+        return
+    try:
+        _probe_hold_lock(path)
+    except OSError as exc:
+        raise _HoldLockError(f"Cannot check leg-host hold lock {path}: errno {exc.errno}") from exc
+
+
 def capabilities() -> dict[str, Any]:
     """What ``GET /api/launches/capabilities`` reports, so a client can refuse a plain daemon."""
+    is_leg_host = enabled()
     return {
-        "leg_host": enabled(),
-        "pinned_head": enabled(),
-        "named_account": enabled(),
+        "leg_host": is_leg_host,
+        "pinned_head": is_leg_host,
+        "named_account": is_leg_host,
         "max_concurrent": max_launches(),
+        "hold_lock": is_leg_host and _hold_lock_path() is not None,
+        "inputs": is_leg_host,
+        "max_inputs": leg_files.MAX_INPUTS if is_leg_host else None,
+        "max_blob_bytes": leg_files.max_blob_bytes() if is_leg_host else None,
+        "outputs": is_leg_host,
+        "max_outputs": leg_files.MAX_OUTPUTS if is_leg_host else None,
     }
 
 
@@ -201,6 +281,62 @@ def _named_mcp_servers(path: Path, key: str) -> list[str]:
     return sorted(servers) if isinstance(servers, dict) else []
 
 
+def _leg_toml_table(path: Path, key: str) -> dict[str, Any]:
+    """Read a named table from an optional regular file; report only its path on failure."""
+
+    def nonblocking(name: str, flags: int) -> int:
+        return os.open(name, flags | getattr(os, "O_NONBLOCK", 0))
+
+    try:
+        with open(path, "rb", opener=nonblocking) as stream:
+            if stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                table = tomllib.load(stream).get(key, {})
+                if isinstance(table, dict):
+                    return table
+    except FileNotFoundError:
+        if not path.is_symlink():
+            return {}
+    except (OSError, ValueError, RecursionError):
+        pass
+    raise ValueError(f"{path} is unreadable: the leg host cannot check its {key} table")
+
+
+def _codex_mcp_refusals() -> list[str]:
+    from lionagi._errors import ConfigurationError
+    from lionhub.agent.subscription_accounts import ACCOUNTS_FILE, _codex_account_homes, logins_dir
+    from lionhub.providers.openai._codex_profile import codex_home_for_env
+
+    env = leg_env(os.environ)
+    reasons = []
+    homes = []
+    try:
+        homes.append(codex_home_for_env(env))
+    except ConfigurationError:
+        reasons.append("the leg's default Codex home cannot be resolved")
+    try:
+        accounts_file = logins_dir(env) / ACCOUNTS_FILE
+        rows = _leg_toml_table(accounts_file, "codex")
+        homes.extend(Path(home) for home in _codex_account_homes(accounts_file, rows))
+    except ConfigurationError:
+        reasons.append("the leg host cannot resolve its registered Codex account homes")
+    except ValueError as exc:
+        reasons.append(str(exc))
+
+    for home in dict.fromkeys(homes):
+        path = home / "config.toml"
+        try:
+            named = sorted(_leg_toml_table(path, "mcp_servers"))
+        except ValueError as exc:
+            reasons.append(str(exc))
+            continue
+        if named:
+            reasons.append(
+                f"{path} names MCP servers ({', '.join(map(repr, named))}): "
+                "a remote leg reaches no MCP server"
+            )
+    return reasons
+
+
 def startup_refusals(*, host: str) -> list[str]:
     """Why this daemon must not start in leg-host mode; empty when it may."""
     reasons = []
@@ -221,15 +357,29 @@ def startup_refusals(*, host: str) -> list[str]:
             reasons.append(
                 f"{path} names MCP servers ({', '.join(named)}): a remote leg reaches no MCP server"
             )
+    reasons.extend(_codex_mcp_refusals())
     if not load_repos():
         reasons.append("~/.lionagi/leg_repos.yaml configures no repository")
     reasons.extend(_sandbox_refusals())
+    for limit in (leg_files.max_blob_bytes, leg_files.max_store_bytes):
+        try:
+            limit()
+        except ValueError as exc:
+            reasons.append(str(exc))
+    try:
+        if _hold_lock_path() is not None:
+            _hold_lock_fcntl()
+    except ValueError as exc:
+        reasons.append(str(exc))
+    except OSError as exc:
+        reasons.append(f"{_HOLD_LOCK_ENV}: {exc.strerror}")
     return reasons
 
 
 def _sandbox_refusals() -> list[str]:
     """Why the host's child sandbox cannot confine a leg; empty when it can."""
     from lionagi._errors import ConfigurationError
+    from lionagi._settings import user_settings_path
     from lionhub.agent.child_sandbox import resolve_child_sandbox
 
     try:
@@ -237,7 +387,10 @@ def _sandbox_refusals() -> list[str]:
     except ConfigurationError as exc:
         return [f"the child sandbox settings do not resolve: {exc}"]
     if not policy.enabled:
-        return ["child_sandbox is disabled in ~/.lionagi/settings.yaml: every leg runs under it"]
+        return [
+            f"child_sandbox is disabled in {user_settings_path(check=False)}: every leg runs "
+            "under it"
+        ]
     return []
 
 
@@ -259,6 +412,10 @@ class LegLaunch:
     account: str | None = None
     """The subscription account the leg runs on in place of its role's, passed as
     ``li agent --account``; None runs it on the account its role names, if any."""
+    inputs: tuple[leg_files.LegInput, ...] = ()
+    """Uploaded files placed read-only in the leg's worktree before it starts."""
+    outputs: tuple[str, ...] = ()
+    """Paths whose files are kept as blobs once the leg's process group has ended."""
 
 
 def _profile_provider(agent: str) -> str | None:
@@ -344,7 +501,11 @@ def validate_launch(data: dict[str, Any]) -> LegLaunch:
             raise ValueError(
                 f"action_account: {account!r} is not an account this host has for {provider}"
             ) from None
-    return LegLaunch(repo=repo, head=head, agent=agent, account=account)
+    inputs = leg_files.parse_inputs(data.get("action_inputs"))
+    outputs = leg_files.parse_outputs(data.get("action_outputs"))
+    return LegLaunch(
+        repo=repo, head=head, agent=agent, account=account, inputs=inputs, outputs=outputs
+    )
 
 
 def _worktree_path(repo: LegRepo, invocation_id: str) -> Path:
@@ -359,7 +520,8 @@ def _worktree_path(repo: LegRepo, invocation_id: str) -> Path:
     return path
 
 
-async def _git(*args: str) -> tuple[int, str]:
+async def _git(*args: str, timeout: float | None = None) -> tuple[int, str]:
+    """Run git with *args*. Past *timeout* seconds the process is killed and the run fails."""
     proc = await asyncio.create_subprocess_exec(
         "git",
         *args,
@@ -367,7 +529,13 @@ async def _git(*args: str) -> tuple[int, str]:
         stderr=asyncio.subprocess.STDOUT,
         env=leg_env(os.environ),
     )
-    out, _ = await proc.communicate()
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        await proc.wait()
+        return 1, f"git {' '.join(args)} did not finish within {timeout:g}s and was killed"
     return proc.returncode or 0, out.decode(errors="replace")[-2000:]
 
 
@@ -413,7 +581,9 @@ async def remove_worktree(repo: LegRepo, invocation_id: str) -> bool:
         path = _worktree_path(repo, invocation_id)
     except ValueError:
         return False
-    rc, _out = await _git("-C", str(repo.clone), "worktree", "remove", "--force", str(path))
+    rc, _out = await _git(
+        "-C", str(repo.clone), "worktree", "remove", "--force", str(path), timeout=_REMOVE_TIMEOUT_S
+    )
     return rc == 0
 
 
@@ -447,17 +617,39 @@ def result_path(invocation_id: str) -> Path:
     return _results_root() / f"{invocation_id}.json"
 
 
-def write_result(invocation_id: str, stdout: bytes, *, total: int) -> None:
-    """Keep the last :data:`RESULT_CAP_BYTES` of a leg's standard output as its result."""
+def _write_record(invocation_id: str, payload: dict[str, Any]) -> None:
+    """Replace *invocation_id*'s stored record whole, so a reader never sees half of one."""
     path = result_path(invocation_id)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    payload = {
-        "result": stdout[-RESULT_CAP_BYTES:].decode(errors="replace"),
-        "truncated": total > RESULT_CAP_BYTES,
-    }
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle)
+    part = path.with_name(f".{path.name}.{os.getpid()}.part")
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+        os.replace(part, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(part)
+        raise
+
+
+def write_result(invocation_id: str, stdout: bytes, *, total: int) -> None:
+    """Keep the last :data:`RESULT_CAP_BYTES` of a leg's standard output as its result."""
+    payload = read_result(invocation_id) or {}
+    payload["result"] = stdout[-RESULT_CAP_BYTES:].decode(errors="replace")
+    payload["truncated"] = total > RESULT_CAP_BYTES
+    _write_record(invocation_id, payload)
+
+
+def write_outputs(invocation_id: str, outputs: list[dict[str, Any]]) -> None:
+    """Keep the entries :func:`leg_files.collect_outputs` made beside the leg's result.
+
+    A leg that ended with no result (cancelled, timed out, never started) gets a record
+    with a null result, so its outputs can still be read.
+    """
+    payload = read_result(invocation_id) or {"result": None, "truncated": False}
+    payload["outputs"] = outputs
+    _write_record(invocation_id, payload)
 
 
 def read_result(invocation_id: str) -> dict[str, Any] | None:

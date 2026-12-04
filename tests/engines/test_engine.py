@@ -596,6 +596,7 @@ async def test_unset_mcp_config_path_leaves_resolution_untouched(monkeypatch, tm
     test for it must not itself rely on the ambient file.
     """
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     specs = _capture_specs(monkeypatch)
 
     run = Engine().new_run()

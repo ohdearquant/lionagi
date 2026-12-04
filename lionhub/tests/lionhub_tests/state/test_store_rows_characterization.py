@@ -811,6 +811,7 @@ EXPECTED_ROWS: dict[str, list[dict[str, Any]]] = {
             "effort": None,
             "ended_at": None,
             "ended_at_is_approximate": 0,
+            "engine_preset_id": None,
             "first_msg_id": None,
             "id": "<id:3>",
             "input_tokens": None,

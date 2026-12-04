@@ -586,7 +586,7 @@ Limits added by this amendment:
 
 The probe's arms test what they name, and the record they write cannot be forged by the child it admits:
 
-- The real-path deny arms open a denied file for zero bytes with `/bin/sh -c ': < "$1"' _ <path>` and list a denied directory with `/bin/ls -A <dir> > /dev/null`, so none of its names reach the tool output. BSD `head -c 0` exits 1 on its own argument check, which let a deny arm pass when nothing was denied. Each deny arm has same-run controls, the same open on a readable file and the same listing of a readable directory, and fails when either control fails. Every denied location the profile names outside the probe's scratch directory is tried; there is no cap on how many. A denied file this process cannot open outside the sandbox is recorded as untested and is not opened inside it; only the files that open outside count toward the arm. A denied directory this process cannot list outside the sandbox is untested in the same way, and so is a location that is neither a regular file nor a directory, because opening a pipe would wait for a writer. The arm records `opened`, the number of locations it opened inside the sandbox, and `of`, the number present on the host, with the untested and the absent paths beside them. It fails when `opened` is 0: an arm that tested nothing does not record passed. A launch reads the count: the deny arm counts as passed only when both are whole numbers with `opened` at least 1 and at most `of`, and otherwise it is a failed arm whatever its `passed` says. The record format is 7: a format 6 record opened at most five files and states no count, so it admits no launch. When the probe opened nothing, the refusal says to add an existing file or directory this account can read to `child_sandbox.deny_read`.
+- The real-path deny arms open a denied file for zero bytes with `/bin/sh -c ': < "$1"' _ <path>` and list a denied directory with `/bin/ls -A <dir>/. > /dev/null`, so none of its names reach the tool output. The directory is named as `<dir>/.` because `ls`, given a link whose target it cannot stat, lists the link itself and exits 0 whatever the sandbox does. A denied directory reached through a link also has one file under it, found outside the sandbox in at most 50 directories of a walk, opened for zero bytes through the link. The record names that file by the link and a sha256 digest of its path under the link, never by its name, and lists in `links_without_a_file` each linked directory under which the walk found no file, whose arm rests on the listing alone. BSD `head -c 0` exits 1 on its own argument check, which let a deny arm pass when nothing was denied. Each deny arm has same-run controls, the same open on a readable file and the same listing of a readable directory, and fails when either control fails. Every denied location the profile names outside the probe's scratch directory is tried; there is no cap on how many. A denied file this process cannot open outside the sandbox is recorded as untested and is not opened inside it; only the files that open outside count toward the arm. A denied directory this process cannot list outside the sandbox is untested in the same way, and so is a location that is neither a regular file nor a directory, because opening a pipe would wait for a writer. The arm records `opened`, the number of locations it opened inside the sandbox, and `of`, the number present on the host, with the untested and the absent paths beside them. It fails when `opened` is 0: an arm that tested nothing does not record passed. A launch reads the count: the deny arm counts as passed only when both are whole numbers with `opened` at least 1 and at most `of`, and otherwise it is a failed arm whatever its `passed` says. The record format is 8: a format 7 record listed a linked directory as the link and opened nothing under it, and a format 6 record opened at most five files and states no count, so neither admits a launch. When the probe opened nothing, the refusal says to add an existing file or directory this account can read to `child_sandbox.deny_read`.
 - The write-entry arm tests an entry only the profile table grants and passes no `--add-dir`.
 - The scratch root is a caller-given directory (`--scratch`), by default `<lionagi home>/state/codex-probe`. The probe refuses one inside `/tmp`, `/var/tmp`, the platform temp directory or `$TMPDIR`, each as written and as resolved, because a child under `:workspace` can write there whatever the table says.
 - With `TMPDIR` unset the second temporary directory arm is recorded as skipped (`passed` false, `skipped` true) instead of testing `/tmp` twice. `CONDITIONAL_ARMS` names `light_tmpdir_refused` as conditional on `TMPDIR`: a record with that arm skipped satisfies `REQUIRED_ARMS` for a launch whose environment leaves `TMPDIR` unset or empty, and a launch that sets it needs the arm passed.
@@ -771,6 +771,137 @@ Limits added by this amendment:
 
 - The cap counts agents on this machine that share one `LIONAGI_HOME`, as every pool does. Sessions on the same account from another machine, or from the provider's own client outside lionagi, are not counted.
 - An account pool is created on the first admission to it, so an account that has never run an agent shows no pool and `0` held slots.
+
+## Amendment: slots pending cleanup and the room left
+
+Status: Proposed
+
+D6's status gains two keys per pool and one per holder: `cleanup_pending` counts held slots whose agent has ended while the end of its process group is unconfirmed, and such a holder reports `cleanup_pending: true` (`null` otherwise); `available` is the cap an admission enforces (the smallest recorded cap, D3) less every held slot, never below `0`, and `null` for a pool with no cap. A slot pending cleanup stays held until its holder exits, so it counts against `available`, and `li monitor` adds `(N cleanup pending)` to that pool's entry, as in `subagents: all 3/30 (1 cleanup pending)`.
+
+## Amendment: a network-on codex child runs under codex's network proxy
+
+Status: Accepted
+
+Why it matters: on codex 0.162.1 and 0.173.0 a child of a run with the network on connects to a
+unix socket inside a denied directory, so `unix_socket_refused_network_on` fails there and every
+network-on profiled launch is refused. A local daemon that keeps its socket under a default denied
+location, such as `~/.khive`, is such a listener. On both versions only codex's managed network
+proxy (`features.network_proxy`) made the sandbox refuse that connect. Measured on both, with the
+proxy on: a network table with no domain policy let no host through; `mode = "limited"` refused
+the POST of git's smart protocol; without `allow_local_binding` the proxy refused `127.0.0.1` and
+`localhost`; with it, the denied socket stayed refused.
+
+This amendment changes the network-on table and command line, adds one probe arm and moves the
+record to format 9. A network-off launch is unchanged.
+
+- **The rendering.** A table with the network on carries `network = {enabled = true, mode =
+  "full", allow_local_binding = true, domains = {"*" = "allow"}}`, and the command line adds
+  `-c features.network_proxy=true` right after the profile pair. No unix socket is listed, so none
+  is allowed. The probe's network-on runs are rendered by the same function, so the record vouches
+  for what a launch carries. A network-off table stays `network = {enabled = false}`, with no
+  feature key.
+- **What a network-on child gets.** Codex sets proxy variables in the child's environment
+  (`HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` among them, on loopback ports), and the child's
+  `NO_PROXY` lists `localhost`, `127.0.0.1`, `::1`, `10.0.0.0/8`, `172.16.0.0/12` and
+  `192.168.0.0/16`. The child therefore reaches loopback and the private ranges directly, as it did
+  without the proxy, and reaches every other host through the proxy. What the proxy closes is the
+  unix socket inside a denied directory: a local service that listens on TCP, on loopback or a
+  private address, stays reachable from a network-on child as it was before this amendment, and
+  only its own authentication guards it.
+- **What it loses.** A connection that does not go through the proxy does not reach a public
+  host: raw TCP, and an ssh git remote (port 22) with it, fails. HTTP and HTTPS from a client that
+  reads the proxy variables work; package installs and git over https were measured. A child that
+  needs a git remote uses its https form.
+- **Refused before the process starts**, for a network-on launch only: a `config_overrides` key
+  that sets `features.network_proxy` (either reading of the key, an inline `features` table holding
+  it, at the root or in a profile table); `network_proxy` in `disable_features`; and, unless the run
+  ignores the user config, `features.network_proxy` in the user config, in the selected profile's
+  table or in its own file. Codex merges `features.<name>` across layers instead of keeping the
+  last one, so a setting from another layer could add to the proxy's settings or turn it off. A
+  project config is refused for every profiled launch already.
+- **The proxy fetch arm** (`proxy_fetch_network_on`). The heavy run's child fetches
+  `https://pypi.org/simple/six/` with Python's urllib, which reads the proxy variables, and prints
+  `fetch=<status>`. The probe makes the same fetch itself, outside the sandbox, first. When that
+  fails, the arm is recorded as skipped: its outcome is unknown, and no launch is refused for it.
+  Otherwise it passes only on `fetch=200`, so a table that lets no host through fails it. A launch
+  with the network on needs it passed or skipped; a network-off launch does not read it.
+- **`heavy_network_on`** keeps its loopback ping to the stand-in provider; under this table it
+  passes because of `allow_local_binding`.
+- **The record is of format 9.** A format 8 record measured its network-on run without the proxy,
+  so it admits no launch.
+- **The refusals** say what a codex without the feature does. The network-on socket refusal names
+  the feature and the two measured versions, then the remedies: run with the network off
+  (`sandbox_workspace_write.network_access = false`, or `workload: light`), or probe another codex
+  version. A refusal for `proxy_fetch_network_on` names the same. A refusal for
+  `heavy_network_on`, which every launch needs, names the feature and the probe of another
+  version only, since turning the network off admits nothing there.
+- **`li doctor`** reads the new arm with the others, and names an arm recorded as skipped as not
+  measured on the host.
+
+Required checks:
+
+- A network-on table renders the proxy's policy and the command line the feature key, last; a
+  network-off table renders neither, for a light and for a read-only launch.
+- Every network-on probe run carries the feature key, and without it the network-on socket arm
+  fails.
+- A table with no domain policy fails only the proxy fetch arm; a table without
+  `allow_local_binding` fails only `heavy_network_on`.
+- A probe that cannot fetch the URL itself records the fetch arm as skipped whatever the child
+  printed, and such a record admits a network-on launch.
+- A failed fetch arm refuses a network-on launch and admits a network-off one.
+- Each refused setting above refuses a network-on launch, and a network-off launch reads none of
+  them.
+- A format 8 record admits no launch.
+
+Limits added by this amendment:
+
+- What the proxy does (the socket refusal, the domain policy, loopback, the child's environment)
+  is measured on codex 0.162.1 and 0.173.0 only. A binary that ignores the feature fails the
+  network-on socket arm, and one that rejects it fails the network-on run; both are refused with
+  the remedies above.
+- The fetch arm fetches one public URL over HTTPS. Other hosts and other protocols are not
+  measured.
+- The proxy is codex's own process, and the table is its whole policy. Nothing here audits what it
+  lets through beyond the fetch arm.
+
+## Amendment: the network-on socket rule under the proxy
+
+Status: Accepted
+
+Why it matters: codex's network proxy refuses every unix-socket connect its table does not list,
+and the table of a network-on launch lists none, so a network-on run's control connect is refused
+as well as its denied one. The network-on arm needs its control reached, so it fails on a binary
+that runs the proxy as the amendment above renders it, and every network-on launch is refused
+though no denied socket was reached. Measured on codex 0.162.1 by the probe of the amendment
+above: the network-on run's child printed `connect=EPERM` for both sockets, both listeners counted
+0 for the run, and the probe's own connects reached both listeners before and after it.
+
+- **The network-on arm** passes by the network-off arm's rule: the child's denied connect prints
+  `connect=EPERM` with the denied listener's count 0, and its control connect either prints
+  `connect=ok` with the control listener's count at least 1 ("control reached") or prints
+  `connect=EPERM` with the control listener's count 0 ("control refused"). This replaces the
+  network-on bullet of "the network-off socket rule" and its required check that the network-on
+  arm fails when its control is refused.
+- **The record names the case** of the heavy run under the arm's `cases`, as it does for the
+  network-off runs.
+- **The record stays of format 9.** The rule passes one outcome the earlier rule failed and fails
+  none it passed, so a record written under the earlier rule is right or stricter. A host whose
+  record failed the arm on a refused control is probed again.
+
+Required checks:
+
+- A network-on run whose every connect is refused passes the network-on arm as "control refused",
+  and its record admits a network-on launch.
+- A network-on run that reaches the control and is refused the denied socket passes as "control
+  reached".
+- A network-on run whose denied connect reaches its listener, or prints a token other than
+  `connect=EPERM`, fails the arm.
+
+Limits added by this amendment:
+
+- A network-on child cannot connect to any local unix socket, a credential agent's or a container
+  engine's included, and a child that needs one fails at its own connect. A local service that
+  listens on TCP stays reachable, as the amendment above says.
 
 ## Notes
 

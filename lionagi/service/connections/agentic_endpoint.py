@@ -19,6 +19,18 @@ _SESSION_ID_SHAPE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 # What the Claude Code CLI says when asked to resume a session it holds no transcript of.
 _UNHELD_SESSION_TEXT = "no conversation found with session id"
 
+# The keys of a call's metadata that say how its turn continued the conversation and which
+# session or thread the CLI reported for it, copied onto the turn's response.
+_TURN_CONTINUATION_KEYS = ("continuation", "provider_session_id")
+
+
+def _turn_continuation(api_call: Any) -> dict[str, Any]:
+    """The continuation keys ``api_call`` recorded in its metadata, for the turn's response."""
+    metadata = getattr(api_call, "metadata", None)
+    if not isinstance(metadata, dict):
+        return {}
+    return {key: metadata[key] for key in _TURN_CONTINUATION_KEYS if key in metadata}
+
 
 class AgenticEndpoint(Endpoint):
     """Base for CLI/in-process agentic endpoints; subclasses implement ``stream()`` yielding ``StreamChunk``."""
@@ -33,6 +45,18 @@ class AgenticEndpoint(Endpoint):
     # Whether ``restore_session_id`` restores a stored id. Only the Claude Code CLI sets it: the
     # refusal of a stored id the CLI no longer holds is recognized and recovered for that CLI alone.
     restores_session_id: ClassVar[bool] = False
+
+    # Whether the CLI continues a session it reported when a later request names that session, so
+    # the request carries only the new instruction. The stored id is put into a request only for an
+    # endpoint that sets this; any other endpoint is sent the whole conversation every turn. Each
+    # call records which it was as ``metadata["continuation"]``: ``"native"`` (the request named a
+    # session to continue), ``"replay"`` (it carried the whole conversation) or ``"resume_failed"``
+    # (the CLI refused the session the request named). A streamed turn sent again with the whole
+    # conversation after such a refusal is marked ``"resume_failed"`` too, although its own
+    # request named no session.
+    continues_natively: ClassVar[bool] = False
+    # The request fields whose value makes a request continue a session rather than start one.
+    continuation_fields: ClassVar[tuple[str, ...]] = ("resume",)
 
     DEFAULT_CONCURRENCY_LIMIT: ClassVar[int] = 3
     DEFAULT_QUEUE_CAPACITY: ClassVar[int] = 10

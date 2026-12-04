@@ -4,8 +4,8 @@ import { preserveRetiredSearch, retiredRedirect } from "@/lib/retiredRoutes";
 export const Route = createFileRoute("/engines/")({
   validateSearch: preserveRetiredSearch,
   beforeLoad: ({ search }) => {
-    // Tab IA: spaces are the only pages; this list now lives as a space tab.
-    throw redirect(retiredRedirect("/library", search, { tab: "engine" }));
+    // The Library has no engine tab, so the retired engine list opens the Library.
+    throw redirect(retiredRedirect("/library", search));
   },
   component: () => null,
 });

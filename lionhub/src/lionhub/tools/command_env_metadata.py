@@ -23,26 +23,31 @@ def configured_command_env_names(
     lookup configuration is loaded separately from project-local hook settings.
     """
     from lionagi._errors import ConfigurationError
-    from lionagi._settings import load_settings
+    from lionagi._settings import SettingsLocationError, load_settings, user_settings_path
     from lionagi.config import settings
     from lionagi.service.accounts._secret_resolution import resolve_secret_lookup_config
     from lionagi.service.connections.registry import EndpointRegistry
+    from lionagi.version import __version__
     from lionhub.tools.command_env import credential_env_names
 
     try:
         global_settings = load_settings(include_project=False)
+    except SettingsLocationError:
+        # Its text names two paths and no value from either file.
+        raise
     except Exception:
         # Not chained: a parse error can quote the file, and the file can hold values.
         raise ConfigurationError(
-            "~/.lionagi/settings.yaml could not be read, so the credential names coding "
-            "commands must remove are unknown; fix or remove the file"
+            f"{user_settings_path(check=False)} could not be read by lionagi {__version__}, so the "
+            "credential names coding commands must remove are unknown; fix or remove the file"
         ) from None
     lookup = resolve_secret_lookup_config(settings=global_settings)
     if lookup.reason is not None:
         raise ConfigurationError(
-            f"The secrets.lookup section of ~/.lionagi/settings.yaml is invalid ({lookup.reason}), "
-            "so the credential names coding commands must remove are unknown; fix or remove "
-            "that section"
+            f"secrets.lookup in {user_settings_path(check=False)} is invalid for lionagi "
+            f"{__version__} "
+            f"({lookup.reason}), so the credential names coding commands must remove are "
+            "unknown; fix or remove that section"
         )
 
     with EndpointRegistry._lock:

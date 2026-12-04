@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import logging
@@ -170,13 +171,36 @@ class _RollbackOnCloseConnection(sqlite3.Connection):
             super().close()
 
 
+def _close_on_failure(cursor: sqlite3.Cursor, fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """Call *fn* on the driver thread and close *cursor* there if the call raises.
+
+    A statement that fails while it runs stays in use until it is reset a second time, and
+    that reset takes its connection's lock. SQLAlchemy's aiosqlite adapter does not close
+    the cursor of a statement that raised, and the exception keeps that cursor in a reference
+    cycle, so the reset waited for a garbage collection on whatever thread ran one. A
+    connection waiting for the write lock holds its own lock for the whole wait: a collection
+    on the event loop thread then stopped the loop until that wait gave up, the writer it was
+    waiting for included. Closing the cursor here does the reset on the thread that owns the
+    connection, before anything else can wait on it.
+    """
+    try:
+        return fn(*args, **kwargs)
+    except BaseException:
+        # The call's own error is the one to raise; a cursor that cannot close belongs to a
+        # connection that is already closed, which has no lock left to wait on.
+        with contextlib.suppress(sqlite3.Error):
+            cursor.close()
+        raise
+
+
 @functools.cache
 def _stop_once_class(cls: type) -> type:
     """A subclass of the aiosqlite connection class *cls* that stops once.
 
     Every ``stop()`` returns the first call's future, and once stopped, the
     connection refuses new work with "no active connection", the error aiosqlite
-    gives once its sqlite3 connection is gone.
+    gives once its sqlite3 connection is gone. A call on one of its sqlite3 cursors
+    closes that cursor when the call fails (see ``_close_on_failure``).
     """
 
     class StopOnceConnection(cls):
@@ -191,6 +215,11 @@ def _stop_once_class(cls: type) -> type:
         async def _execute(self, fn, *args, **kwargs):
             if getattr(self, "_first_stop", _NOT_STOPPED) is not _NOT_STOPPED:
                 raise ValueError("no active connection")
+            # Every call an aiosqlite cursor makes arrives here as a bound method of its
+            # sqlite3 cursor; that cursor is closed on the driver thread if the call fails.
+            cursor = getattr(fn, "__self__", None)
+            if isinstance(cursor, sqlite3.Cursor):
+                return await super()._execute(_close_on_failure, cursor, fn, *args, **kwargs)
             return await super()._execute(fn, *args, **kwargs)
 
         @property
@@ -850,6 +879,31 @@ def dialect_of(url: str) -> str:
     return scheme
 
 
+# How many times one connection asks for WAL before its refusal is raised.
+_WAL_SWITCH_ATTEMPTS = 3
+
+
+def _switch_to_wal(cursor) -> str:
+    """Ask for WAL and return the journal mode the store reports, lowercased.
+
+    Two connections that both turn a new store file to WAL can each hold the shared lock the
+    other's switch has to wait out. SQLite then answers one of them "database is locked" at
+    once, without calling its busy handler, because that wait could never end. The refused
+    statement gives up its lock, so asking again waits in the busy handler like any other
+    statement and finds the file switched, or switches it. Any other error, or a refusal on
+    the last attempt, is raised.
+    """
+    attempt = 1
+    while True:
+        try:
+            cursor.execute("PRAGMA journal_mode = WAL")
+            return str(cursor.fetchone()[0]).lower()
+        except sqlite3.OperationalError as exc:
+            if str(exc) != "database is locked" or attempt >= _WAL_SWITCH_ATTEMPTS:
+                raise
+            attempt += 1
+
+
 def make_engine(url: str, *, before_settings=None, **overrides):
     """Create an AsyncEngine for *url*. SQLite gets a busy_timeout-first pragma
     listener; PostgreSQL gets pool_pre_ping and sslmode→ssl arg translation.
@@ -890,8 +944,7 @@ def make_engine(url: str, *, before_settings=None, **overrides):
                     except Exception:  # noqa: S110 -- the refusal below is the error to report
                         pass
                     raise
-            cursor.execute("PRAGMA journal_mode = WAL")
-            if str(cursor.fetchone()[0]).lower() == "wal":
+            if _switch_to_wal(cursor) == "wal":
                 _warn_if_wal_reset_unfixed()
             cursor.execute("PRAGMA synchronous = NORMAL")
             cursor.execute("PRAGMA foreign_keys = ON")

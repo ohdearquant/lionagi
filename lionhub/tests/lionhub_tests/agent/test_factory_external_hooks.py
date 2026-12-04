@@ -244,6 +244,7 @@ async def test_user_prompt_submit_hook_fires_after_create_agent_and_session_incl
     # operator config and consume the single mocked subprocess below before
     # the external hook itself gets to invoke it.
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     stdout = json.dumps({"decision": "block", "reason": "hygiene check failed"}).encode()
     monkeypatch.setattr(
         asyncio, "create_subprocess_exec", AsyncMock(return_value=_mock_proc(0, stdout=stdout))
@@ -284,6 +285,7 @@ async def test_user_prompt_submit_hook_survives_reparent_to_another_session(monk
     flushed onto session A's bus; it must also flush onto session B's bus."""
     # Isolate HOME -- see the sibling test above for why.
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     stdout = json.dumps({"decision": "block", "reason": "hygiene check failed"}).encode()
     monkeypatch.setattr(
         asyncio, "create_subprocess_exec", AsyncMock(return_value=_mock_proc(0, stdout=stdout))
@@ -331,6 +333,7 @@ async def test_two_branches_with_different_hooks_do_not_observe_each_others_prom
     monkeypatch, tmp_path
 ):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     calls: list[str] = []
 
     async def fake_exec(*argv, **kwargs):
@@ -380,6 +383,7 @@ async def test_two_branches_with_different_hooks_do_not_observe_each_others_prom
 
 async def test_reparented_branch_leaves_no_handler_on_the_old_sessions_bus(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     stdout = json.dumps({"decision": "block", "reason": "hygiene check failed"}).encode()
     monkeypatch.setattr(
         asyncio, "create_subprocess_exec", AsyncMock(return_value=_mock_proc(0, stdout=stdout))

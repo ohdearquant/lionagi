@@ -5,20 +5,11 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from unittest.mock import MagicMock
-
-import pytest
 
 from lionagi import Branch, Session
 from lionhub.serve.cli.orchestrate._orchestration import OrchestrationEnv
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 
 def _minimal_real_env() -> OrchestrationEnv:

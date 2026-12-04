@@ -251,49 +251,24 @@ class TestCancellationSkipsAutoFinish:
             assert stream_call_count == 1, "Task.cancel() must not trigger auto_finish"
 
     @pytest.mark.asyncio
-    async def test_normal_completion_still_triggers_auto_finish(self):
-        from lionhub.providers.anthropic.claude_code import (
-            ClaudeCodeCLIEndpoint,
-            ClaudeSession,
-        )
+    async def test_cancellation_after_an_empty_result_skips_auto_finish(self, monkeypatch):
+        from lionhub.providers.anthropic import claude_code
 
-        stream_call_count = 0
-        mock_session = MagicMock(spec=ClaudeSession)
-        mock_session.session_id = "test"
-        mock_session.chunks = []
-        mock_session.result = "done"
+        legs = []
 
-        async def normal_stream(*args, **kwargs):
-            nonlocal stream_call_count
-            stream_call_count += 1
-            if stream_call_count == 1:
-                # First call: partial result (not a ClaudeSession)
-                yield MagicMock(text="partial response")
-            else:
-                # Second call (auto_finish): return session
-                yield mock_session
+        async def cancelled(request):
+            legs.append(request)
+            yield {"type": "system", "session_id": "first-session"}
+            yield {"type": "result", "result": ""}
+            raise asyncio.CancelledError()
 
-        with patch(
-            "lionhub.providers.anthropic.claude_code.stream_claude_code_cli",
-            side_effect=normal_stream,
-        ):
-            endpoint = ClaudeCodeCLIEndpoint()
-
-            mock_request = MagicMock()
-            mock_request.auto_finish = True
-            mock_request.cli_include_summary = False
-            mock_request.model_copy = MagicMock(
-                return_value=MagicMock(
-                    prompt="finish",
-                    max_turns=1,
-                    continue_conversation=True,
-                )
+        monkeypatch.setattr(claude_code, "stream_cc_cli_events", cancelled)
+        request = claude_code.ClaudeCodeRequest(prompt="hello", auto_finish=True)
+        with pytest.raises(asyncio.CancelledError):
+            await claude_code.ClaudeCodeCLIEndpoint().call(
+                {"request": request}, skip_payload_creation=True
             )
-
-            result = await endpoint._call({"request": mock_request}, {})
-
-            # auto_finish SHOULD trigger normally
-            assert stream_call_count == 2, "auto_finish should fire on normal completion"
+        assert legs == [request]
 
 
 class TestNdjsonCleanupPropagation:
@@ -745,46 +720,32 @@ class TestStderrDeadlockPrevention:
 
     @pytest.mark.asyncio
     async def test_gemini_large_stderr_does_not_deadlock(self, tmp_path):
-        import asyncio
-
         from lionhub.providers.google.gemini_code import (
             GeminiCodeRequest,
             _ndjson_from_cli,
         )
 
         request = GeminiCodeRequest(prompt="test")
-        large_stderr = b"E: " + b"x" * 65536  # 64 KB — fills a typical pipe buffer
-
-        mock_proc = MagicMock()
-        mock_proc.pid = 9003
-        mock_proc.returncode = None
-        mock_proc.stdout = MagicMock()
-        # stdout returns empty immediately (no JSON output)
-        mock_proc.stdout.read = AsyncMock(return_value=b"")
-        mock_proc.stderr = MagicMock()
-        stderr_reads = [large_stderr, b""]
-        stderr_idx = 0
-
-        async def fake_stderr_read(n):
-            nonlocal stderr_idx
-            val = stderr_reads[min(stderr_idx, len(stderr_reads) - 1)]
-            stderr_idx += 1
-            return val
-
-        mock_proc.stderr.read = fake_stderr_read
+        mock_proc = _make_mock_proc(pid=9003)
+        # The stream exceeds 64 KiB and returns ordinary diagnostic lines in bounded reads.
+        mock_proc.stderr = asyncio.StreamReader()
+        mock_proc.stderr.feed_data(b"E: xxxxxxxxxxxxxxxx\n" * 4096)
+        mock_proc.stderr.feed_eof()
+        group_signals = []
 
         async def wait_for_exit():
             mock_proc.returncode = 1
             return 1
 
-        mock_proc.wait = AsyncMock(side_effect=wait_for_exit)  # non-zero exit to test error path
-        mock_proc.terminate = MagicMock()
-        mock_proc.kill = MagicMock()
+        mock_proc.wait = AsyncMock(side_effect=wait_for_exit)
 
         with (
             patch("lionhub.providers.google.gemini_code.AGY_CLI", cli_executable(tmp_path, "agy")),
             patch("asyncio.create_subprocess_exec", new_callable=AsyncMock) as mock_exec,
-            patch("lionagi.ln._proc.os.killpg"),
+            patch(
+                "lionagi.ln._proc.os.killpg",
+                side_effect=_exited_group_probe(mock_proc, group_signals),
+            ),
         ):
             mock_exec.return_value = mock_proc
 
@@ -797,43 +758,33 @@ class TestStderrDeadlockPrevention:
         assert "x" * 10 in str(exc_info.value), (
             "Stderr content was not captured in the error — concurrent drain may be broken"
         )
+        assert group_signals == []
 
     @pytest.mark.asyncio
     async def test_pi_large_stderr_does_not_deadlock(self, tmp_path):
         from lionhub.providers.pi.cli import PiCodeRequest, _ndjson_from_cli
 
         request = PiCodeRequest(prompt="test")
-        large_stderr = b"E: " + b"y" * 65536
-
-        mock_proc = MagicMock()
-        mock_proc.pid = 9004
-        mock_proc.returncode = None
-        mock_proc.stdout = MagicMock()
-        mock_proc.stdout.read = AsyncMock(return_value=b"")
-        mock_proc.stderr = MagicMock()
-        stderr_reads = [large_stderr, b""]
-        stderr_idx = 0
-
-        async def fake_stderr_read(n):
-            nonlocal stderr_idx
-            val = stderr_reads[min(stderr_idx, len(stderr_reads) - 1)]
-            stderr_idx += 1
-            return val
-
-        mock_proc.stderr.read = fake_stderr_read
+        mock_proc = _make_mock_proc(pid=9004)
+        # The stream exceeds 64 KiB and returns ordinary diagnostic lines in bounded reads.
+        mock_proc.stderr = asyncio.StreamReader()
+        mock_proc.stderr.feed_data(b"E: yyyyyyyyyyyyyyyy\n" * 4096)
+        mock_proc.stderr.feed_eof()
+        group_signals = []
 
         async def wait_for_exit():
             mock_proc.returncode = 1
             return 1
 
         mock_proc.wait = AsyncMock(side_effect=wait_for_exit)
-        mock_proc.terminate = MagicMock()
-        mock_proc.kill = MagicMock()
 
         with (
             patch("lionhub.providers.pi.cli.PI_CLI", cli_executable(tmp_path, "pi")),
             patch("asyncio.create_subprocess_exec", new_callable=AsyncMock) as mock_exec,
-            patch("lionagi.ln._proc.os.killpg"),
+            patch(
+                "lionagi.ln._proc.os.killpg",
+                side_effect=_exited_group_probe(mock_proc, group_signals),
+            ),
         ):
             mock_exec.return_value = mock_proc
 
@@ -843,3 +794,4 @@ class TestStderrDeadlockPrevention:
                         pass
 
         assert "y" * 10 in str(exc_info.value)
+        assert group_signals == []

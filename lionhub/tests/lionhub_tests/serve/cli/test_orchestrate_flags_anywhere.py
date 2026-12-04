@@ -174,6 +174,7 @@ class TestPlayFlagsAnywhere:
         spec.update(spec_fields)
         (playbooks_dir / "hello.playbook.yaml").write_text(yaml.dump(spec))
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
 
     def test_flags_before_name_previously_hard_rejected(self, tmp_path, monkeypatch, capsys):
         """The exact reported regression: `li play --bypass NAME "prompt"`
@@ -275,6 +276,7 @@ class TestPlayFlagsAnywhere:
         spec.update(spec_fields)
         (playbooks_dir / f"{name}.playbook.yaml").write_text(yaml.dump(spec))
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
 
     def test_flag_value_equal_to_name_across_sentinel(self, tmp_path, monkeypatch, capsys):
         """A flag VALUE that string-equals NAME must survive when NAME is

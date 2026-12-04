@@ -21,24 +21,13 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 
 from lionhub.state.db import SCHEMA_VERSION, SchemaTooNewError, StateDB, UnrecognizedStoreError
 from lionhub.state.reasons import RunReasons
 from tests._scheduler_claims import claim_and_advance
-
-# Fixtures
-
-
-@pytest_asyncio.fixture
-async def db():
-    """Fresh in-memory StateDB for each test."""
-    state = StateDB(":memory:")
-    await state.open()
-    yield state
-    await state.close()
-
+from tests._state_db_fixtures import db as db
+from tests._state_seed import seed_progression_session
 
 # Helpers
 
@@ -1487,22 +1476,6 @@ async def test_persist_live_message_rolls_back_when_last_statement_fails(db: Sta
     assert session is not None
     assert session["last_message_at"] == 100.0
     assert session["updated_at"] == 100.0
-
-
-@pytest.mark.parametrize("message_id", [12, "", None])
-async def test_live_message_rejects_invalid_progression_ids_before_transaction(db, message_id):
-    session_id, session_prog_id, _branch_id, branch_prog_id = await _make_live_persist_fixture(db)
-    msg = make_message(role="assistant")
-    msg["id"] = message_id
-    with pytest.raises(ValueError, match="non-empty string message IDs"):
-        await db._persist_live_message(
-            msg,
-            session_id=session_id,
-            branch_progression_id=branch_prog_id,
-            session_progression_id=session_prog_id,
-        )
-    assert await db.get_progression(branch_prog_id) == []
-    assert await db.get_progression(session_prog_id) == []
 
 
 async def test_resolve_lion_class_known(db: StateDB):
@@ -2971,17 +2944,15 @@ async def test_the_imported_role_backfill_clears_only_imported_rows(tmp_path):
     imported_id, live_id, branch_id = uid(), uid(), uid()
 
     async with StateDB(url) as db:
-        await db.create_progression(prog)
-        await db.create_session(
-            {
-                "id": imported_id,
-                "progression_id": prog,
-                "name": "imported",
-                "agent_name": "codex",
-                "invocation_kind": "agent",
-                "source_kind": "imported_codex",
-                "status": "completed",
-            }
+        await seed_progression_session(
+            db,
+            id=imported_id,
+            progression_id=prog,
+            name="imported",
+            agent_name="codex",
+            invocation_kind="agent",
+            source_kind="imported_codex",
+            status="completed",
         )
         await db.create_branch(
             {
@@ -3035,16 +3006,14 @@ async def test_the_imported_role_backfill_runs_only_once(tmp_path):
     prog, sid = uid(), uid()
 
     async with StateDB(url) as db:
-        await db.create_progression(prog)
-        await db.create_session(
-            {
-                "id": sid,
-                "progression_id": prog,
-                "name": "imported",
-                "invocation_kind": "agent",
-                "source_kind": "imported_codex",
-                "status": "completed",
-            }
+        await seed_progression_session(
+            db,
+            id=sid,
+            progression_id=prog,
+            name="imported",
+            invocation_kind="agent",
+            source_kind="imported_codex",
+            status="completed",
         )
 
     # Marker was claimed on the first open, so this label must survive.

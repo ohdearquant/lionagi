@@ -1,0 +1,23 @@
+{
+  "path": "session list",
+  "schema": {
+    "additionalProperties": false,
+    "properties": {
+      "all": {
+        "default": false,
+        "description": "Include ended sessions, newest first.",
+        "type": "boolean",
+        "x-flag": "--all"
+      },
+      "limit": {
+        "default": 50,
+        "description": "At most this many (default 50).",
+        "type": "integer",
+        "x-flag": "--limit"
+      }
+    },
+    "title": "session list",
+    "type": "object"
+  },
+  "stage": "static"
+}

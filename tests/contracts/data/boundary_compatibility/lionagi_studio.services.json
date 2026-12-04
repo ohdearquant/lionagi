@@ -8,6 +8,9 @@
       "os.getenv:_MAX_TTL_ENV",
       "os.getenv:name"
     ],
+    "apps/studio/backend/src/lionagi_studio/services/engine_defs.py": [
+      "os.environ.get:\"LIONAGI_STUDIO_ENGINE_EXPORT_ROOT\""
+    ],
     "apps/studio/backend/src/lionagi_studio/services/leo.py": [
       "os.environ.get:\"LIONAGI_STUDIO_LEO_MODEL\"",
       "os.environ.get:\"LIONAGI_STUDIO_LEO_PROVIDER\""
@@ -25,6 +28,10 @@
     ]
   },
   "public_definitions": {
+    "apps/studio/backend/src/lionagi_studio/services/_attention_projection.py": [
+      "AttentionItem",
+      "project_attention"
+    ],
     "apps/studio/backend/src/lionagi_studio/services/agents.py": [
       "AgentExistsError",
       "AgentProtectedError",
@@ -65,6 +72,11 @@
       "list_dispositions",
       "put_attention_disposition_route",
       "upsert_disposition"
+    ],
+    "apps/studio/backend/src/lionagi_studio/services/attention_board.py": [
+      "AttentionBoard",
+      "AttentionSource",
+      "read_attention_board"
     ],
     "apps/studio/backend/src/lionagi_studio/services/casts.py": [
       "get_casts"
@@ -165,8 +177,10 @@
       "confirm_operator_proposal",
       "create_operator_conversation",
       "decide_operator_proposal",
+      "delete_operator_attachment",
       "delete_operator_conversation",
       "fork_operator_conversation",
+      "get_operator_attachment",
       "get_operator_conversation",
       "list_operator_conversations",
       "list_operator_models",
@@ -175,7 +189,8 @@
       "report_operator_view",
       "stream_operator_conversation",
       "submit_operator_turn",
-      "update_operator_conversation"
+      "update_operator_conversation",
+      "upload_operator_attachment"
     ],
     "apps/studio/backend/src/lionagi_studio/services/operator_hooks.py": [
       "OperatorHooksError",
@@ -299,6 +314,7 @@
       "NameConflictError",
       "RunWorkflowDefRequest",
       "UpdateWorkflowDefRequest",
+      "check_workflow_run_route",
       "create_workflow_def",
       "create_workflow_def_route",
       "delete_workflow_def",

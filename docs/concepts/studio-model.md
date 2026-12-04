@@ -106,8 +106,8 @@ launching an execution are separate actions.
 | --- | --- | --- |
 | Agent | A named worker profile with instructions, model and tool-related configuration. | Library agent browsing and profile controls. |
 | Playbook | A reusable YAML specification for a task or flow, including parameters and prompts. | Library shows bundled templates and installed playbooks; template detail exposes metadata, inputs, and prompt. |
-| Workflow | A stored graph design with nodes and edges. | Backend definition services exist; the Library kind and Designer surface are unavailable, per the [availability note](../reference/studio-surfaces.md#currently-unavailable-library-kinds). |
-| Engine | A domain-specific execution pipeline and its configuration. | Engine definition services and CLI exist; System links to engine-run history. The Library kind is unavailable, per the [availability note](../reference/studio-surfaces.md#currently-unavailable-library-kinds). |
+| Workflow | A stored graph design with nodes and edges. | Library shows saved graphs and lets you check their inputs and run them. |
+| Engine | A domain-specific execution pipeline and its configuration. | A workflow engine node names a saved preset; the Library has no engine tab. System links to engine-run history. |
 | Skill | A named set of instructions and supporting resources for a capability. | Library inspects installed skills and their usage. |
 | Plugin | A package of related components, such as skills and agents. | Library inspects installed plugins and their contents. |
 
@@ -117,10 +117,7 @@ fields rather than drawing a graph for it. Workflow graph definitions are a
 different Library kind. See [orchestration](../guides/orchestration.md) for
 execution shapes and [engines](../reference/engines.md) for engine usage.
 
-For the current UI boundary, consult the
-[Library availability note](../reference/studio-surfaces.md#currently-unavailable-library-kinds).
-Availability follows the frontend's `UNFINISHED_KINDS` set, not the mere
-existence of a backend route.
+See the [Library reference](../reference/studio-surfaces.md#library) for the available controls.
 
 ## Projects and teams add context
 

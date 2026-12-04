@@ -1198,3 +1198,36 @@ async def test_a_sigterm_run_whose_write_failed_after_teardown_resolved_its_code
     lost = manifest[TERMINAL_WRITE_LOST_FIELD]
     assert (lost["status"], lost["reason_code"]) == ("cancelled", RunReasons.CANCELLED_SIGTERM)
     assert not cu.sigterm_received()
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_classified_failure_prints_one_diagnostic_and_returns_failure(
+    monkeypatch, tmp_path, capsys, wrapped
+):
+    from lionagi import Branch
+    from lionagi._provider_errors import ProviderAdapterError
+    from lionhub.orchestration.console import configure_cli_logging
+    from lionhub.serve.cli.agent import run_agent
+
+    from .test_agent_context_from import _base_cli_args
+
+    configure_cli_logging(False)
+    _wire_agent_stubs(monkeypatch, tmp_path)
+    run = _run(monkeypatch, tmp_path)
+
+    async def refuse(self, *args, **kwargs):
+        exc = ProviderAdapterError(
+            "agy returned status=ERROR: request declined\nadditional provider diagnostics"
+        )
+        if wrapped:
+            raise ValueError("stream failed") from exc
+        raise exc
+
+    monkeypatch.setattr(Branch, "operate", refuse)
+    assert run_agent(_base_cli_args()) == 1
+    err = capsys.readouterr().err
+    errors = [line for line in err.splitlines() if "ProviderAdapterError" in line]
+    assert len(errors) == 1
+    assert "request declined" in errors[0] and "run.failed.provider_retryable" in errors[0]
+    assert "additional provider diagnostics" not in err and "Traceback" not in err
+    assert json.loads(run.manifest_path.read_text())["status"] == "failed"

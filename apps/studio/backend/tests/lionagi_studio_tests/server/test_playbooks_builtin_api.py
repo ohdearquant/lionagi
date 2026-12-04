@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the built-in playbook template endpoints.
 
-Covers the bundled read-only templates (``apps/studio/backend/src/lionagi_studio/builtin_playbooks/``)
+Covers the bundled read-only templates (``lionagi_studio/builtin_playbooks/``)
 that back the Studio Workflows page's "built-in templates" section: listing,
 detail, and idempotent install into the user's own ``~/.lionagi/playbooks``.
 """
@@ -18,9 +18,7 @@ pytest.importorskip("fastapi", reason="studio extra not installed")
 
 import lionagi_studio.services.playbooks as svc  # noqa: E402
 
-# The real, shipped set — kept in sync with examples/playbooks/ (see
-# builtin_playbooks/README.md). If this list ever drifts from what's actually
-# bundled, the "matches examples/playbooks" test below will catch it too.
+# Public built-in template names.
 EXPECTED_BUILTIN_NAMES = {
     "audit",
     "chatgpt-orchestrate",
@@ -49,17 +47,12 @@ def test_bundled_root_exists_and_has_expected_names():
 
 
 def test_bundled_files_match_examples_playbooks_byte_for_byte():
-    """Catches drift between examples/playbooks/ (docs) and the bundled copy."""
-    repo_root = Path(__file__).resolve().parents[6]
-    examples_root = repo_root / "examples" / "playbooks"
-    assert examples_root.exists()
-
+    """Studio exposes the documented example bytes for every known template."""
+    examples = Path(__file__).resolve().parents[6] / "examples" / "playbooks"
     for name in EXPECTED_BUILTIN_NAMES:
-        bundled = svc._BUILTIN_PLAYBOOKS_ROOT / f"{name}.playbook.yaml"
-        example = examples_root / f"{name}.playbook.yaml"
-        assert bundled.read_text() == example.read_text(), (
-            f"{name}.playbook.yaml has drifted between builtin_playbooks/ and examples/playbooks/"
-        )
+        result = svc.get_builtin_playbook(name)
+        assert result is not None
+        assert result["raw"].encode() == (examples / f"{name}.playbook.yaml").read_bytes()
 
 
 # list_builtin_playbooks / get_builtin_playbook (service layer, real bundled data)

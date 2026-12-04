@@ -73,6 +73,7 @@ def lionagi_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     (home / ".lionagi").mkdir(parents=True)
     monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     return home
 
 

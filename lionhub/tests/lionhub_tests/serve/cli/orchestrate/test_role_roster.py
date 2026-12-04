@@ -15,20 +15,7 @@ import pytest
 from lionhub.orchestration.spawn import AgentProfile
 from lionhub.serve.cli.orchestrate import _orchestration as orch
 
-
-@pytest.fixture
-def stub_profiles(monkeypatch):
-    """Serve profiles from a dict instead of the user's agents directories."""
-    table: dict[str, AgentProfile] = {}
-
-    def fake_load(name: str) -> AgentProfile:
-        try:
-            return table[name]
-        except KeyError:
-            raise FileNotFoundError(name) from None
-
-    monkeypatch.setattr(orch, "load_agent_profile", fake_load)
-    return table
+from .._test_support_cli import stub_profiles as stub_profiles
 
 
 class TestRoleBlurb:
@@ -164,6 +151,7 @@ def worker_env(tmp_path, monkeypatch):
         lambda *_a, **_kw: iModel(provider="openai", model="gpt-4o-mini", api_key="dummy-key"),
     )
     return SimpleNamespace(
+        mcp_disabled_by_profile=False,
         run=SimpleNamespace(agent_artifact_dir=lambda name: tmp_path / name),
         worker_artifact_dirs={},
         session=_Session(),

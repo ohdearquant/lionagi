@@ -19,8 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from lionagi._errors import CLIInputRefusedError, ConfigurationError, InputTokenCapError
-from lionagi._provider_errors import NestedAgentRefusedError
+from lionagi._errors import ConfigurationError
 from lionagi.ln import short_id
 from lionagi.ln.concurrency import Semaphore, gather, move_on_after, sleep
 from lionagi.ln.concurrency._compat import (
@@ -34,8 +33,8 @@ from lionagi.protocols._concepts import Observable
 from lionagi.session.observer import SessionObserver
 from lionagi.session.session import Session
 from lionagi.session.signal import Signal
+from lionhub._request_refusals import _GATED_REFUSALS, _JUDGE_REFUSALS, _AgentSettingError
 from lionhub.agent import AgentSpec, create_agent
-from lionhub.agent.factory import _AgentSettingError
 
 if TYPE_CHECKING:
     from lionagi.protocols.generic.pile import Pile
@@ -44,13 +43,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("lionagi.engines")
 EventCallback = Callable[[dict[str, Any]], Any]
-
-_JUDGE_REFUSALS = (
-    CLIInputRefusedError,
-    InputTokenCapError,
-    NestedAgentRefusedError,
-    _AgentSettingError,
-)
 
 # Sentinel used by Engine.run() to distinguish "partial export produced a
 # result" from "partial export returned None intentionally".
@@ -915,8 +907,7 @@ class EngineRun:
             max_tokens=resolved_max_tokens,
             command_env_allowlist=command_env_allowlist,
         )
-        spec._effort_origin = effort_origin
-        spec._model_origin = model_origin
+        spec._set_origins(model=model_origin, effort=effort_origin)
         if mcp_servers is not None:
             spec.mcp_servers = mcp_servers
         if mcp_config_path is not None:
@@ -2014,6 +2005,39 @@ def _judge_refusal(
     return None, None, False
 
 
+def _gated_callback_refusal(error: Exception) -> BaseException | None:
+    """Return the refusal, or the original callback failure if the bounded walk is incomplete."""
+    pending = deque([error])
+    seen = {}
+    group_members = 0
+    while pending:
+        cause = pending.popleft()
+        if cause is None or id(cause) in seen:
+            continue
+        if len(seen) >= _JUDGE_CHAIN_LIMIT:
+            # An unread chain cannot establish that it contains no refusal.
+            return error
+        seen[id(cause)] = cause
+        if issubclass(type(cause), _GATED_REFUSALS):
+            return cause
+        incomplete = False
+        try:
+            if is_exception_group(cause):
+                for member in get_exception_group_exceptions(cause):
+                    group_members += 1
+                    if group_members > _JUDGE_CHAIN_LIMIT:
+                        incomplete = True
+                        break
+                    pending.append(member)
+            for name in ("__context__", "__cause__"):
+                pending.append(getattr(cause, name, None))
+        except Exception:  # noqa: BLE001 — fail closed when a link is unreadable
+            incomplete = True
+        if incomplete:
+            return error
+    return None
+
+
 def check_max_tokens(name: str, value: Any) -> int:
     """*value* as an output-token limit: a positive int (a bool is not one)."""
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
@@ -2159,10 +2183,8 @@ class Engine:
         Judge failures fail open except for request or policy refusals on the bounded
         exception chain, and failures under account containment. An
         ordinary error reporting a denial does not change that denial; an unreadable
-        callback error chain or a containment or settings refusal still raises.
+        callback error chain or a deterministic callback refusal still raises.
         """
-        from lionagi._errors import ContainmentRefusedError  # noqa: PLC0415
-
         if not self.judge_model:
             return True
         refusal = None
@@ -2218,39 +2240,13 @@ class Engine:
             try:
                 run.notify("gated", eid=eid, reason=reason)
             except Exception as exc:
-                # A reporting error cannot reverse a decision, but a containment or
-                # configuration refusal still stops the caller. Read both links,
-                # including hidden contexts and exception-group members.
-                pending = deque([exc])
-                seen = {}
-                group_members = 0
-                while pending:
-                    cause = pending.popleft()
-                    if cause is None or id(cause) in seen:
-                        continue
-                    if len(seen) >= _JUDGE_CHAIN_LIMIT:
-                        # An unread chain cannot establish that it contains no refusal.
-                        raise
-                    seen[id(cause)] = cause
-                    if issubclass(type(cause), (ContainmentRefusedError, _AgentSettingError)):
-                        raise cause  # noqa: B904 — retain the refusal's own cause
-                    incomplete = False
-                    try:
-                        if is_exception_group(cause):
-                            for member in get_exception_group_exceptions(cause):
-                                group_members += 1
-                                if group_members > _JUDGE_CHAIN_LIMIT:
-                                    incomplete = True
-                                    break
-                                pending.append(member)
-                        for name in ("__context__", "__cause__"):
-                            pending.append(getattr(cause, name, None))
-                    except Exception:  # noqa: BLE001 — fail closed when a link is unreadable
-                        incomplete = True
-                    if incomplete:
-                        raise
-                # Exception text and traceback may carry secrets of an event sink.
-                logger.error("gated callback failed (%s): [redacted]", type(exc).__name__)
+                refusal = _gated_callback_refusal(exc)
+                if refusal is None:
+                    # A notification failure cannot reverse the decision or disclose its payload.
+                    logger.error("gated callback failed (%s): [redacted]", type(exc).__name__)
+            if refusal is not None:
+                # Raise outside the handler to preserve the refusal's cause and context.
+                raise refusal
         return allow
 
     def new_run(

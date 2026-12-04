@@ -6,11 +6,22 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 from collections.abc import Mapping
 from typing import Any
 
+from lionagi.ln import parse_duration
 from lionhub.orchestration.flow.spec import normalize_flow_spec_keys, validate_flow_spec_fields
+
+# The longest github_filter.result_within accepted: a pull request head left without a result
+# for longer than this is not a deadline any reader is waiting on.
+RESULT_WITHIN_MAX_SECONDS = 30 * 86400
+
+
+def is_absolute_result_dir(value: Any) -> bool:
+    """Whether *value* can name a ``github_filter.result_dir``: an absolute path, no NUL byte."""
+    return isinstance(value, str) and "\x00" not in value and os.path.isabs(value)
 
 
 def validate_rate_limit(value: Any) -> tuple[int, int] | None:
@@ -60,7 +71,7 @@ def merged_page_limit(value: object) -> int:
 
 # CWE-918 defense-in-depth: github_repo must be exactly "owner/name" (one
 # slash, no traversal/URL-special chars). The scheduler's GitHub poller and
-# the schedule services both call _validate_github_repo.
+# the schedule services both call validate_github_repo.
 _GITHUB_OWNER_MAX = 39
 _GITHUB_REPO_MAX = 100
 
@@ -72,7 +83,7 @@ _GITHUB_REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _GITHUB_REPO_TRAVERSAL = frozenset({".", ".."})
 
 
-def _validate_github_repo(repo: str) -> None:
+def validate_github_repo(repo: str) -> None:
     """Raise ValueError if *repo* is not a safe ``owner/name`` pair (CWE-918).
 
     Defense-in-depth at URL-construction time; the service write boundary
@@ -124,6 +135,26 @@ def _validate_github_repo(repo: str) -> None:
         )
 
 
+# The earlier private name, kept for the modules and tests that import it.
+_validate_github_repo = validate_github_repo
+
+
+def is_valid_notify_target(value: object) -> bool:
+    """Whether *value* may be a ``github_filter.notify`` target.
+
+    A target is a non-empty string with no control characters that does not start with '-':
+    it is substituted into the delivery command's arguments, where a leading '-' would be read
+    as an option. The schedule is checked when it is saved and the target again when a notice
+    is sent.
+    """
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and not value.startswith("-")
+        and not any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+    )
+
+
 __all__ = (
     "_GITHUB_OWNER_MAX",
     "_GITHUB_OWNER_RE",
@@ -140,9 +171,33 @@ __all__ = (
     "_svc_validate_github_filter",
     "_svc_validate_github_repo",
     "_validate_flow_yaml_spec",
+    "RESULT_WITHIN_MAX_SECONDS",
+    "is_absolute_result_dir",
+    "is_valid_notify_target",
     "merged_page_limit",
+    "result_within_seconds",
+    "validate_github_repo",
     "validate_rate_limit",
 )
+
+
+def _svc_validate_action_model(model: str | None) -> None:
+    """Service-boundary check: reject action_model values that inject CLI flags."""
+    if not model:
+        return
+    from lionhub.orchestration.schedule.action_validation import _validate_action_model
+
+    _validate_action_model(model)
+
+
+def _svc_validate_identifier(value: str | None, field_name: str) -> None:
+    """Service-boundary check: reject identifier fields (agent/project/playbook)
+    starting with '-' — a leading '-' would make argparse treat it as a flag."""
+    if not value:
+        return
+    from lionhub.orchestration.schedule.parsing import _validate_identifier
+
+    _validate_identifier(value, field_name)
 
 
 def _svc_validate_command_args(args: list | None) -> None:
@@ -185,9 +240,25 @@ def _svc_validate_github_repo(repo: str | None) -> None:
 
 # github_filter's known keys. Only "pr_merged" has real dispatch semantics in
 # github_poll() today; "pr_opened"/"pr_updated"/"pr_closed" are accepted (the
-# frontend ships all four) but currently inert server-side.
+# frontend ships all four) but currently inert server-side. "once_per_head" fires a
+# schedule that is not in merged mode at most once per (PR, head commit). "result_dir" names the
+# absolute directory the scheduler keeps each head's result file in; it requires once_per_head.
+# "notify" names the target the delivery command is handed once a head's result file is written;
+# it requires result_dir. "result_within" is how long a head may go without a completed result
+# before the notify target is told; it requires notify.
 _GITHUB_FILTER_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {"state", "base", "draft", "event", "same_repo_only", "merged_page_limit"}
+    {
+        "state",
+        "base",
+        "draft",
+        "event",
+        "same_repo_only",
+        "merged_page_limit",
+        "once_per_head",
+        "result_dir",
+        "notify",
+        "result_within",
+    }
 )
 _GITHUB_FILTER_ALLOWED_EVENTS: frozenset[str] = frozenset(
     {"pr_merged", "pr_opened", "pr_updated", "pr_closed"}
@@ -223,6 +294,64 @@ def _svc_validate_github_filter(github_filter: Any) -> None:
                 "github_filter.same_repo_only must be a boolean, got "
                 f"{type(same_repo_only).__name__!r}"
             )
+    if "once_per_head" in github_filter:
+        once_per_head = github_filter["once_per_head"]
+        if not isinstance(once_per_head, bool):
+            raise ValueError(
+                "github_filter.once_per_head must be a boolean, got "
+                f"{type(once_per_head).__name__!r}"
+            )
+        if once_per_head and event == "pr_merged":
+            raise ValueError(
+                "github_filter.once_per_head does not apply to event 'pr_merged': "
+                "a merged PR already fires once, keyed on its merge"
+            )
+    if "result_dir" in github_filter:
+        result_dir = github_filter["result_dir"]
+        if not is_absolute_result_dir(result_dir):
+            raise ValueError(
+                f"github_filter.result_dir must be an absolute path, got {result_dir!r}"
+            )
+        if github_filter.get("once_per_head") is not True:
+            raise ValueError(
+                "github_filter.result_dir requires once_per_head: true; the result file is "
+                "kept per pull request head, so the schedule has to run once per head"
+            )
+    if "notify" in github_filter:
+        notify = github_filter["notify"]
+        if not is_valid_notify_target(notify):
+            # A target starting with '-' would reach the delivery command as an option.
+            raise ValueError(
+                "github_filter.notify must be a non-empty target with no control "
+                f"characters that does not start with '-', got {notify!r}"
+            )
+        if "result_dir" not in github_filter:
+            raise ValueError(
+                "github_filter.notify requires result_dir; the notice points at the head's "
+                "result file"
+            )
+    if "result_within" in github_filter:
+        result_within_seconds(github_filter["result_within"])
+        if "notify" not in github_filter:
+            raise ValueError(
+                "github_filter.result_within requires notify; the missing-result alert goes "
+                "to the notify target"
+            )
+
+
+def result_within_seconds(value: Any) -> float:
+    """The seconds a ``github_filter.result_within`` duration names.
+
+    The duration is an integer with a lowercase unit (``s``, ``m``, ``h`` or ``d``), positive
+    and at most :data:`RESULT_WITHIN_MAX_SECONDS`. Raises ValueError otherwise.
+    """
+    try:
+        return parse_duration(value, max_seconds=RESULT_WITHIN_MAX_SECONDS)
+    except ValueError as exc:
+        raise ValueError(
+            "github_filter.result_within must be a duration such as '30m', '2h' or '1d', "
+            f"at most 30d, got {value!r}"
+        ) from exc
 
 
 def _validate_flow_yaml_spec(yaml_text: str) -> str | None:

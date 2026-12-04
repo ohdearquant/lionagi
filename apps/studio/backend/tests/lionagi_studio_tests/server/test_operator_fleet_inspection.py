@@ -8,26 +8,14 @@ import json
 
 import pytest
 
+from lionagi_studio_tests.server._operator_read_fixtures import readable_store as readable_store
+
 pytest.importorskip("fastapi")
 
 
 SECRET = "sk-test-secret-value-1234567890"
 PRIVATE_PATH = "/Users/example/private/report.txt"
 STORE_URL = "postgresql+asyncpg://reader:password@db.example/data"
-
-
-@pytest.fixture(autouse=True)
-def readable_store(monkeypatch):
-    """Declare the premise these tests stand on: a store that could be opened.
-
-    They replace the carriers with fakes, which says what the store contains but
-    not that it was reachable. The list handlers refuse to answer at all when it
-    was not, so without this the fakes are never consulted and every read here
-    would report `known: False`. Tests for that path set it False explicitly.
-    """
-    import lionhub.orchestration.state_store as state_store
-
-    monkeypatch.setattr(state_store, "store_exists", lambda: True)
 
 
 def _assert_private_input_is_removed(result, source):

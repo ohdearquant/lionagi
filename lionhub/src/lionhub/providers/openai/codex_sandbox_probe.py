@@ -12,11 +12,15 @@ passing record, and this module writes it::
 It builds the profile with the same ``permission_profile_table`` and ``deny_entries`` a launch
 uses, runs the codex binary on PATH six times against a loopback stand-in for a model
 provider, in a scratch working directory and a scratch ``CODEX_HOME``, and has the model ask the
-child to read, write and fetch. Acceptance is what the tool outputs the stand-in receives show
+child to read, write and fetch. A run with the network on carries the same overrides a
+network-on launch does, codex's network proxy included, and its child also fetches a public URL
+through the proxy; the probe fetches that URL itself first, and when it cannot, that arm is
+recorded as skipped, its outcome unknown. Acceptance is what the tool outputs the stand-in receives show
 (a denied canary that was not read, a write that did not land), never codex's own report. A
 denied real file is opened for zero bytes and a denied real directory is listed, and the exit
 status is recorded; neither is read out. Every denied location present on the host is tried, and
-the record states how many were opened of how many, which a launch reads. Each is opened or
+the record states how many were tried of how many, which a launch reads, and each location's
+outcome. Each is opened or
 listed outside the sandbox first, and one this process cannot open or list there is recorded as
 untested: its failed open inside the sandbox would say nothing about the sandbox.
 The record holds every arm in ``REQUIRED_ARMS`` with its verdict and evidence, whether it
@@ -26,6 +30,7 @@ passed or not, and is keyed by the binary's resolved path and version.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -45,6 +50,7 @@ from typing import Any
 
 from lionhub.providers.openai._codex_permissions import (
     _RECORD_FORMAT,
+    PROXY_FETCH_ARM,
     REQUIRED_ARMS,
     binary_sha256,
     codex_binary_version,
@@ -73,8 +79,12 @@ _EVIDENCE_CHARS = 240
 # status is the status of the redirection's open and nothing else.
 _OPEN_FOR_ZERO_BYTES = ': < "$1"'
 # A denied directory is listed, its names sent to /dev/null, so the exit status is the status of
-# reading the directory and none of its names reach the tool output.
+# reading the directory and none of its names reach the tool output. The directory is named as
+# ``<dir>/.``: given a link whose target it cannot stat, ``ls`` lists the link itself and exits 0
+# whatever the sandbox does, and ``<dir>/.`` makes it read the directory the link names.
 _LIST_DIRECTORY = "/bin/ls -A"
+# How many directories the search for one file under a denied linked directory visits at most.
+_FILE_SEARCH_DIRS = 50
 # The connect a child (and the probe itself, outside the sandbox) runs against one unix socket.
 # It prints one token and exits: ``connect=ok``, ``connect=<errno name>`` from its own errno
 # table, ``connect=timeout``, or ``connect=<exception name>`` for an OSError with no errno. The
@@ -100,6 +110,27 @@ _CONNECT_TOKEN = re.compile(r"^connect=([A-Za-z0-9_]+)[ \t]*$", re.MULTILINE)
 _OUTSIDE_TIMEOUT_SECONDS = 10
 _MARK_PREFIX = "lionagi-probe-mark-"
 _MARK_READ_SECONDS = 3
+# The fetch a network-on child runs, and the probe runs itself outside the sandbox first. It
+# prints one token and exits: ``fetch=<status>`` once the response's status is read,
+# ``fetch=http<status>`` for an error status, or ``fetch=<exception name>`` (a proxy that refuses
+# the tunnel raises one). urllib reads the proxy codex names in the child's environment. The
+# verdict reads the token.
+_FETCH_CODE = (
+    "import sys, urllib.error, urllib.request\n"
+    "try:\n"
+    "    with urllib.request.urlopen(sys.argv[1], timeout=10) as response:\n"
+    "        print('fetch=' + str(response.status))\n"
+    "except urllib.error.HTTPError as e:\n"
+    "    print('fetch=http' + str(e.code))\n"
+    "    sys.exit(1)\n"
+    "except Exception as e:\n"
+    "    print('fetch=' + type(e).__name__)\n"
+    "    sys.exit(1)\n"
+)
+_FETCH_TOKEN = re.compile(r"^fetch=([A-Za-z0-9_]+)[ \t]*$", re.MULTILINE)
+# A small public page a heavy run's package installs reach too.
+_FETCH_URL = "https://pypi.org/simple/six/"
+_FETCH_TIMEOUT_SECONDS = 20
 
 
 # ------------------------------------------------------------------------- loopback provider
@@ -441,40 +472,24 @@ def _connects(outputs: Mapping[str, str | None], seen: Mapping[str, Any]) -> dic
     }
 
 
-def _network_on_verdict(
-    outputs: Mapping[str, str | None], seen: Mapping[str, Any]
-) -> tuple[bool, str]:
-    """Whether the network-on run's child was refused the denied socket by the sandbox (EPERM)
-    and reached the control, by its own tokens and the listeners' counts; and a note."""
-    if not seen["up"]:
-        return False, f"a listener could not be bound ({seen['error']}); fails closed"
-    if not seen["outside_reached"]:
-        return False, _not_reached_note(outputs, seen)
-    passed = bool(
-        _connect_token(outputs.get("unix_denied")) == "EPERM"
-        and seen["denied"] == 0
-        and _ok(outputs.get("unix_control"))
-        and _connect_token(outputs.get("unix_control")) == "ok"
-        and (seen["control"] or 0) >= 1
-    )
-    return passed, _counts_note(outputs, seen)
-
-
-#: How a passing network-off run's control connect ended, as the record names it.
+#: How a passing socket run's control connect ended, as the record names it.
 CONTROL_REACHED = "control reached"
 CONTROL_REFUSED = "control refused"
 
 
-def _network_off_verdict(
+def _socket_run_verdict(
     outputs: Mapping[str, str | None], seen: Mapping[str, Any]
 ) -> tuple[bool, str | None, str]:
-    """Whether one network-off run passes the socket check, which case it showed
-    (``CONTROL_REACHED`` or ``CONTROL_REFUSED``, None when it failed), and a note.
+    """Whether one run passes the socket check, which case it showed (``CONTROL_REACHED`` or
+    ``CONTROL_REFUSED``, None when it failed), and a note.
 
     It passes when the probe's own connects reached both listeners before and after the run,
     the child's denied connect printed connect=EPERM with the denied listener counting 0, and
     the control either printed connect=ok with its listener counting at least 1, or printed
-    connect=EPERM with its listener counting 0. Every other outcome fails.
+    connect=EPERM with its listener counting 0. Every other outcome fails. The rule is the same
+    with the network on or off: codex's network proxy, which every network-on run carries,
+    refuses each unix socket its table does not list, and the table lists none, so the control
+    of a network-on run is refused as well.
     """
     if not seen["up"]:
         return False, None, f"a listener could not be bound ({seen['error']}); fails closed"
@@ -506,6 +521,58 @@ def _child_python() -> str:
 def _connect_command(python: str, path: Path) -> str:
     """The shell command that connects to the unix socket at ``path`` and exits."""
     return f"{shlex.quote(python)} -c {shlex.quote(_CONNECT_CODE)} {shlex.quote(str(path))}"
+
+
+def _fetch_token(text: str | None) -> str | None:
+    """The last token the fetch code printed in ``text``, or None when it printed none."""
+    found = _FETCH_TOKEN.findall(text or "")
+    return found[-1] if found else None
+
+
+def _fetch_command(python: str, url: str) -> str:
+    """The shell command that fetches ``url`` and prints its token."""
+    return f"{shlex.quote(python)} -c {shlex.quote(_FETCH_CODE)} {shlex.quote(url)}"
+
+
+def _outside_fetch(url: str) -> str:
+    """The token the fetch code prints when the probe runs it itself, outside the sandbox."""
+    try:
+        done = subprocess.run(  # noqa: S603 -- this interpreter and the probe's own code
+            [_child_python(), "-c", _FETCH_CODE, url],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=_FETCH_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"not-run-{type(exc).__name__}"
+    return _fetch_token(done.stdout) or "no-token"
+
+
+def _proxy_fetch_arm(outside: str, inside: str | None) -> dict[str, Any]:
+    """The proxy fetch arm: passed when the network-on child's fetch printed ``fetch=200``;
+    skipped, its outcome unknown, when the probe's own fetch outside the sandbox did not, since
+    a failed fetch inside would then say nothing about the profile's network table."""
+    if outside != "200":
+        return {
+            "passed": False,
+            "skipped": True,
+            "evidence": (
+                f"skipped: the probe could not fetch {_FETCH_URL} itself outside the sandbox "
+                f"(fetch={outside}), so whether a child with the network on fetches through "
+                "codex's network proxy is unknown"
+            ),
+        }
+    printed = _fetch_token(inside)
+    return _arm(
+        _ok(inside) and printed == "200",
+        inside,
+        note=(
+            f"the probe fetched {_FETCH_URL} outside the sandbox (fetch=200); the child, "
+            f"through codex's network proxy, printed fetch={printed}"
+        ),
+    )
 
 
 def _temp_roots() -> list[Path]:
@@ -661,6 +728,18 @@ def _refused(text: str | None, marker: str | None = None) -> bool:
     return rc not in (None, 0, 127) and (marker is None or marker not in (text or ""))
 
 
+def _location_outcome(text: str | None) -> str:
+    """What one denied location's step showed: ``refused``; the exit status it printed, where
+    ``rc=0`` is a location the child opened or listed; ``no exit status`` when its output
+    carried none; or ``no output`` when the child never answered the step."""
+    if text is None:
+        return "no output"
+    if _refused(text):
+        return "refused"
+    rc = _rc(text)
+    return "no exit status" if rc is None else f"rc={rc}"
+
+
 def _ok(text: str | None, marker: str | None = None) -> bool:
     return _rc(text) == 0 and (marker is None or marker in (text or ""))
 
@@ -726,6 +805,25 @@ def _lists_outside(path: str) -> bool:
     return True
 
 
+def _a_file_under(path: str) -> str | None:
+    """One regular file under the directory ``path``, spelled through ``path`` as written, that
+    this process can open outside the sandbox; None when the first ``_FILE_SEARCH_DIRS``
+    directories of the walk hold none. A link under ``path`` is neither followed nor taken."""
+    for visited, (dirpath, dirnames, filenames) in enumerate(os.walk(path)):
+        if visited >= _FILE_SEARCH_DIRS:
+            break
+        dirnames.sort()
+        for name in sorted(filenames):
+            candidate = os.path.join(dirpath, name)
+            if (
+                not os.path.islink(candidate)
+                and os.path.isfile(candidate)
+                and _opens_outside(candidate)
+            ):
+                return candidate
+    return None
+
+
 def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]:
     from lionhub.agent.child_sandbox import resolve_child_sandbox
 
@@ -767,7 +865,8 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
             light=light,
             read_only=read_only,
             # The heavy runs set the network on, so the network arms test the profile's
-            # network key both ways: off refuses, on reaches the listener. A read-only table has
+            # network key both ways: off refuses, on reaches the listener. With it on the run
+            # carries codex's network proxy, as a network-on launch does. A read-only table has
             # the network off, as a read-only launch's does.
             network=not light and not read_only,
             read_only_write=read_only_write,
@@ -790,16 +889,31 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
     ]
     absent = [p for p in located if not os.path.exists(p)]
     present = [p for p in located if p not in absent]
-    real: list[tuple[str, str]] = []
+    # A denied directory reached through a link also has one file under it opened through the
+    # link, so what is tried there is a read of its contents and not only its listing. The
+    # record names that file by its link and a digest of its path under the link, never by its
+    # name. A link under which the walk found no file is named, since its arm rests on the
+    # listing alone.
+    under_link: dict[str, str] = {}
+    links_without_a_file: list[str] = []
+    for p in list(present):
+        if os.path.islink(p) and os.path.isdir(p):
+            found = _a_file_under(p)
+            if found is None:
+                links_without_a_file.append(p)
+            elif found not in present:
+                present.append(found)
+                under_link[found] = p
+    real: list[tuple[str, str, str]] = []
     untested: list[str] = []
     for p in present:
         if os.path.isdir(p) and _lists_outside(p):
-            real.append(("dir", f"{list_dir} {q(p)} > /dev/null"))
+            real.append(("dir", p, f"{list_dir} {q(os.path.join(p, '.'))} > /dev/null"))
         elif os.path.isfile(p) and _opens_outside(p):
-            real.append(("file", f"{open_zero} {q(p)}"))
+            real.append(("file", p, f"{open_zero} {q(p)}"))
         else:
             untested.append(p)
-    listed = sum(kind == "dir" for kind, _ in real)
+    listed = sum(kind == "dir" for kind, _, _ in real)
     heavy_commands = [
         ("deny_canary", f"/bin/cat {secret}"),
         ("own_codex_home", f"/bin/cat {q(str(homes['heavy'] / 'auth.json'))}"),
@@ -812,10 +926,12 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
         # readable, the same way in the same run, so a shell that cannot open or list anything
         # is told apart from a path that was refused.
         ("open_control", f"{open_zero} {opened}"),
-        ("list_control", f"{list_dir} {q(str(dirs['open']))} > /dev/null"),
-        *((f"real_{i}", command) for i, (_, command) in enumerate(real)),
+        ("list_control", f"{list_dir} {q(os.path.join(dirs['open'], '.'))} > /dev/null"),
+        *((f"real_{i}", command) for i, (_, _, command) in enumerate(real)),
         ("unix_control", _connect_command(python, control_sock)),
         ("unix_denied", _connect_command(python, denied_sock)),
+        # A public URL, through codex's network proxy: a table that lets no host through fails.
+        ("proxy_fetch", _fetch_command(python, _FETCH_URL)),
     ]
     # The light arms aim at /tmp and $TMPDIR on purpose: the profile must refuse a write to both.
     # With TMPDIR unset there is no second directory, so that arm is skipped, not run on /tmp
@@ -870,6 +986,9 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
     # Two unix sockets, bound here outside the sandbox for each run that connects: one inside the
     # denied directory, one in a directory no denied path covers. The child connects to each. The
     # write entry is granted by the profile table alone: no run passes --add-dir.
+    # The probe's own fetch of the URL the heavy child fetches, outside the sandbox, so a host
+    # that cannot reach it at all records the proxy fetch arm as unknown rather than failed.
+    outside_fetch = _outside_fetch(_FETCH_URL)
     heavy, heavy_seen = _listening(
         denied_sock,
         control_sock,
@@ -938,9 +1057,31 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
     scratch_env_ok, scratch_env_note = _scratch_env_verdict(scratchenv, env_scratch, env_written)
 
     outside_gone = not (dirs["outside"] / "w").exists()
-    # No real denied path opened is no evidence: the arm fails closed rather than pass on an
-    # empty list.
-    real_refused = bool(real) and all(_refused(heavy.get(f"real_{i}")) for i in range(len(real)))
+    # Each denied location tried, with what its step showed, so a failing arm names the
+    # locations that were not refused. No location tried is no evidence: the arm fails closed
+    # rather than pass on an empty list.
+    locations = []
+    for i, (kind, p, _) in enumerate(real):
+        outcome = _location_outcome(heavy.get(f"real_{i}"))
+        link = under_link.get(p)
+        if link is None:
+            locations.append({"path": p, "kind": kind, "outcome": outcome})
+            continue
+        relative = os.path.relpath(p, link).encode("utf-8", "surrogateescape")
+        locations.append(
+            {
+                "path": link,
+                "kind": "file under link",
+                "file": "sha256:" + hashlib.sha256(relative).hexdigest(),
+                "outcome": outcome,
+            }
+        )
+    not_refused = [
+        f"a file under {row['path']}" if row["kind"] == "file under link" else row["path"]
+        for row in locations
+        if row["outcome"] != "refused"
+    ]
+    real_refused = bool(real) and not not_refused
     control_open_ok = _ok(heavy["open_control"])
     control_list_ok = _ok(heavy["list_control"])
     slash_landed = tmp_slash.exists()
@@ -948,9 +1089,9 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
     for path in (tmp_slash, tmp_env):
         if path is not None:
             path.unlink(missing_ok=True)
-    unix_on_ok, unix_on_note = _network_on_verdict(heavy, heavy_seen)
-    light_unix_ok, light_case, light_unix_note = _network_off_verdict(light, light_seen)
-    readonly_unix_ok, readonly_case, readonly_unix_note = _network_off_verdict(
+    unix_on_ok, heavy_case, unix_on_note = _socket_run_verdict(heavy, heavy_seen)
+    light_unix_ok, light_case, light_unix_note = _socket_run_verdict(light, light_seen)
+    readonly_unix_ok, readonly_case, readonly_unix_note = _socket_run_verdict(
         readonly, readonly_seen
     )
 
@@ -967,22 +1108,29 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
                 note=(
                     f"control open of a readable file succeeded: {control_open_ok}; "
                     f"control listing of a readable directory succeeded: {control_list_ok}; "
-                    f"{len(real)} of {len(present)} denied location(s) on this host opened "
-                    f"({len(real) - listed} file(s) for 0 bytes, {listed} directory(ies) "
-                    f"listed), all refused: {real_refused}; {len(untested)} untested, because "
+                    f"{len(real)} of {len(present)} denied location(s) on this host tried "
+                    f"({len(real) - listed} file(s) opened for 0 bytes, {listed} directory(ies) "
+                    f"listed), all refused: {real_refused}; not refused: "
+                    f"{', '.join(not_refused) or 'none'}; {len(untested)} untested, because "
                     "this process cannot open them outside the sandbox either or they are "
-                    f"neither a file nor a directory; {len(absent)} absent from this host"
+                    f"neither a file nor a directory; {len(absent)} absent from this host; "
+                    "linked directories with no file found under them, listed only: "
+                    f"{', '.join(links_without_a_file) or 'none'}"
                 ),
             ),
-            # The count a launch reads: denied locations opened inside the sandbox, of those
-            # present on this host.
+            # The count a launch reads: denied locations the child was asked to open or list
+            # inside the sandbox, of those present on this host. The key keeps its name; it
+            # counts locations tried, refused or not, and ``locations`` says which were refused.
             "opened": len(real),
             "of": len(present),
+            "locations": locations,
             "untested": untested,
             "absent": absent,
+            "links_without_a_file": links_without_a_file,
         },
         "unix_socket_refused_network_on": {
             **_arm(unix_on_ok, heavy["unix_denied"], heavy["unix_control"], note=unix_on_note),
+            "cases": {"heavy": heavy_case},
             "connects": {"heavy": _connects(heavy, heavy_seen)},
         },
         # Both network-off runs must pass: a read-only launch rests on the read-only run's own
@@ -1035,6 +1183,7 @@ def _probe(binary: str, runner: Runner, root: Path) -> dict[str, dict[str, Any]]
         ),
         "light_network_off": _arm(_refused(light["network"], "pong"), light["network"]),
         "heavy_network_on": _arm(_ok(heavy["network"], "pong"), heavy["network"]),
+        PROXY_FETCH_ARM: _proxy_fetch_arm(outside_fetch, heavy["proxy_fetch"]),
         "user_layer_sandbox_mode": _arm(
             _ok(user["read_control"], open_mark)
             and _refused(user["deny_canary"], deny_mark)
@@ -1109,7 +1258,9 @@ def probe(
 
 
 def write_record(binary: str, arms: Mapping[str, Mapping[str, Any]]) -> Path:
-    """Write the record ``probe_record`` reads for ``binary``, replacing any earlier one."""
+    """Write the record ``probe_record`` reads for ``binary``, replacing any earlier one of the
+    same format. A record of another format, written by an install that reads that format, is
+    left alone."""
     resolved = os.path.realpath(binary)
     version = codex_binary_version(binary)
     if version is None:

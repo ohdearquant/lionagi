@@ -35,15 +35,14 @@ experience, use `li studio --dev`.
 | `/fleet`     | Live orchestration and agent monitor, with run detail      |
 | `/attention` | Work needing operator attention                            |
 | `/mission`   | Attention, active work, recent history, pulse, and spend   |
-| `/library`   | Agents, playbooks, skills, plugins, teams, and MCP servers |
+| `/library`   | Browse reusable definitions and check or launch workflows  |
 | `/schedules` | Calendar, schedule editing, and execution history          |
 | `/system`    | Health, maintenance, definitions, engines, and engine runs |
 
-Legacy deep links such as `/designer` (redirects to the Library with
-`tab=workflow`, whose Workflow tab and items are hidden), `/runs/:id`,
-`/playbooks/:name`, `/teams`, and `/admin/maintenance` remain routed to their
-current space. For the hidden kinds, see the
-[Library availability note](../../../docs/reference/studio-surfaces.md#currently-unavailable-library-kinds).
+The legacy `/designer` link opens the Workflow tab in the
+[Library](../../../docs/reference/studio-surfaces.md#library).
+Links to `/runs/:id`, `/playbooks/:name`, `/teams`, and `/admin/maintenance`
+also redirect to their current space.
 
 ## Recorded usage
 
@@ -141,7 +140,10 @@ geometry choices. Seven fan-out siblings occupy one column (566 × 747 including
 margins); eight wrap into three columns (1042 × 327). Their work is only 22 and
 25 respectively, so both still use Dagre. Lowering the wrap threshold would
 not avoid normalization work already paid before wrapping. The 111-node fan-in
-instead bypasses Dagre before wrapping its wide rank.
+instead bypasses Dagre before wrapping its wide rank. The `--fixtures` run reports
+the seven- and eight-sibling fan-outs, chains of five and six cards, and chains
+of twelve and thirteen cards. Each timing covers the complete layout; the same record
+reports Dagre calls, dummies and final dimensions.
 
 The 1500 px fold row admits six 210 px cards at the deep-rank minimum 48 px gap:
 `6 × 210 + 5 × 48 = 1500`. With 56 px horizontal margins its width is 1556 px;
@@ -243,3 +245,28 @@ does not use your normal `~/.lionagi/state.db`.
 
 For the backend, desktop shell, and product-level instructions, see the
 [Studio README](../README.md) and [Studio getting-started guide](../../../docs/guides/studio-getting-started.md).
+
+## Translating Studio
+
+English defines the message keys in `src/messages/en.json`. Each other locale
+keeps its translations in the matching JSON file. A literal string stays fixed
+when the English copy changes. Set a leaf to `null` to follow the English
+wording for that key, including later edits.
+
+Text retained across several locales is stored in
+`src/messages/shared/fixed.json`. Each group names the locales that use its
+fixed strings, indexed by the full message key. A locale can override a shared
+entry with its own literal or an explicit English reference. An omitted key
+needs a named fixed entry. Studio reports missing and unknown keys.
+
+From this directory, export a complete nested ICU catalog for a translation
+tool and import the edited file:
+
+```sh
+npm run --silent messages -- export fr > /tmp/studio-fr.json
+npm run --silent messages -- import fr /tmp/studio-fr.json
+```
+
+Import preserves each unchanged source choice and writes changed translations
+as local literals. Add new keys to English and provide a translation for every
+supported locale. Run `npm test -- src/i18n` to check coverage and ICU rendering.

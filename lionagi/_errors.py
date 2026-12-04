@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, TypeVar
 
 __all__ = (
     "LionError",
@@ -19,6 +19,7 @@ __all__ = (
     "ProviderStreamError",
     "ConfigurationError",
     "RequireHooksRefusedError",
+    "HookRefusedError",
     "CredentialMissingError",
     "ContainmentRefusedError",
     "TimeoutError",
@@ -29,6 +30,22 @@ __all__ = (
     "ItemNotFoundError",
     "ItemExistsError",
 )
+
+
+_Cause = TypeVar("_Cause", bound=BaseException)
+
+
+def _find_cause(
+    exc: BaseException | None, kinds: type[_Cause] | tuple[type[_Cause], ...]
+) -> _Cause | None:
+    """Return the first matching explicit cause, including the exception itself."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, kinds):
+            return exc
+        seen.add(id(exc))
+        exc = exc.__cause__
+    return None
 
 
 class LionError(Exception):
@@ -171,6 +188,12 @@ class _ExclusiveMcpSelectionError(ConfigurationError):
     __slots__ = ()
 
 
+class _EmptyMcpArgvError(_ExclusiveMcpSelectionError):
+    """The finalized Codex command cannot enforce the empty server grant."""
+
+    __slots__ = ()
+
+
 class RequireHooksRefusedError(ConfigurationError):
     """A leg whose profile sets ``require_hooks`` is refused: a hook declared for it will not run.
 
@@ -180,6 +203,31 @@ class RequireHooksRefusedError(ConfigurationError):
     """
 
     __slots__ = ()
+
+
+class HookRefusedError(PermissionError):
+    """A blocking hook refused a prompt before any provider was started.
+
+    Its message is written by lionagi: the hook event, the hook program's name, what became
+    of the hook, and for a hook that refused on purpose, the reason it declared, redacted and
+    cut to one line. The output of a hook that failed instead of deciding (a crash, a timeout,
+    a reply that did not parse) never enters it, so a run's status, its job record and its
+    terminal notice may carry the message as the reason the run ended.
+
+    A ``PermissionError``, so a caller that already treats a refused prompt as one keeps
+    working.
+    """
+
+    def __init__(self, event: str, hook: str, outcome: str, reason: str = "") -> None:
+        self.event = event
+        self.hook = hook
+        self.outcome = outcome
+        self.reason = reason
+        text = f"{event} hook {hook!r} {outcome}"
+        super().__init__(f"{text}: {reason}" if reason else text)
+
+    def __reduce__(self):
+        return (type(self), (self.event, self.hook, self.outcome, self.reason))
 
 
 class CredentialMissingError(ConfigurationError):

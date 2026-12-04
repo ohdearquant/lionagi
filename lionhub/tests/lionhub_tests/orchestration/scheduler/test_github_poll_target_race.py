@@ -30,8 +30,9 @@ from .test_github_poll_stagnation import stores as stores
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("filtered", [False, True], ids=["dispatchable", "filtered"])
+@pytest.mark.parametrize("refresh_snapshot", [False, True], ids=["original-row", "refreshed-row"])
 async def test_old_poll_cannot_dispatch_or_advance_a_retargeted_schedule(
-    stores, client, process, monkeypatch, filtered
+    stores, client, process, monkeypatch, filtered, refresh_snapshot
 ):
     db, editor, reader = stores
     initial = github_module._cursor_for("2026-10-24T10:00:00Z", 0)
@@ -67,6 +68,8 @@ async def test_old_poll_cannot_dispatch_or_advance_a_retargeted_schedule(
         retargeted = await _row(reader)
         assert retargeted["github_cursor"] == initial
         assert retargeted["poller_target_generation"] == 1
+        if refresh_snapshot:
+            schedule.update(retargeted)
         release.set()
         await asyncio.wait_for(task, timeout=5)
     finally:
@@ -82,6 +85,43 @@ async def test_old_poll_cannot_dispatch_or_advance_a_retargeted_schedule(
     assert await reader.list_schedule_runs("poll") == []
     assert "poll" not in engine._github_batches
     assert engine._global_inflight == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("changes", "same_target"),
+    [
+        ({"github_filter": {"merged_page_limit": 20, "event": "pr_merged"}}, True),
+        ({"github_filter": {"draft": False, "event": "pr_merged"}}, False),
+        ({"github_repo": "other/repo"}, False),
+        ({"github_cursor": "2026-10-25T00:00:00Z"}, False),
+        ({"trigger_type": "interval", "interval_sec": 60}, False),
+    ],
+    ids=["page-limit", "event-filter", "repository", "cursor", "trigger"],
+)
+async def test_queued_batch_and_stored_generation_agree_on_target_edits(
+    stores, client, monkeypatch, changes, same_target
+):
+    db, editor, reader = stores
+    await _schedule(db, github_filter={"event": "pr_merged"})
+    client.response = _Response([_pr(1)])
+    monkeypatch.setattr(scheduler_settings, "MAX_SCHEDULED_CONCURRENT", 1)
+    engine = SchedulerEngine(svc=_Service(db))
+    allowed, holder = await engine._reserve_global_slot("other", path="scheduled")
+    assert allowed
+    try:
+        await engine._tick_github(await _row(db), _NOW)
+        batch = engine._github_batches["poll"]
+        before = await _row(reader)
+        assert batch.matches(before)
+        assert await editor.update_schedule("poll", **changes)
+        after = await _row(reader)
+        generation = before["poller_target_generation"]
+        assert (after["poller_target_generation"] == generation) is same_target
+        # Hold the independent generation fence constant to exercise the target key itself.
+        assert batch.matches({**after, "poller_target_generation": generation}) is same_target
+    finally:
+        holder.release()
 
 
 @pytest.mark.asyncio

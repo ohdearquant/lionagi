@@ -4,7 +4,8 @@
       "os.environ.get:\"LIONAGI_STUDIO_FRONTEND_DIST\""
     ],
     "apps/studio/backend/src/lionagi_studio/config.py": [
-      "os.environ.get:OPERATOR_CWD_ENV_VAR"
+      "os.environ.get:OPERATOR_CWD_ENV_VAR",
+      "os.environ.get:name"
     ]
   },
   "package_exports": {
@@ -18,6 +19,7 @@
       "create_app"
     ],
     "apps/studio/backend/src/lionagi_studio/config.py": [
+      "OperatorAttachmentLimits",
       "OperatorExecutionRootResolution",
       "resolve_operator_execution_root_config"
     ],

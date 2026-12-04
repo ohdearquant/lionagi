@@ -8,11 +8,16 @@ const PALETTE_ITEMS: Array<{ kind: WorkflowNodeKind; glyph: string }> = [
   { kind: "parse", glyph: "⊞" },
   { kind: "fanout", glyph: "⋔" },
   { kind: "engine", glyph: "⊶" },
+  { kind: "agent", glyph: "●" },
+  { kind: "gate", glyph: "◇" },
 ];
 
 export default function WorkflowNodePalette() {
   const t = useTranslations("workflow");
-  const { addNode } = useWorkflowDraft();
+  const { addNode, state } = useWorkflowDraft();
+  const items = PALETTE_ITEMS.filter(
+    ({ kind }) => state.spec.version === 2 || (kind !== "agent" && kind !== "gate"),
+  );
 
   return (
     <div
@@ -33,7 +38,7 @@ export default function WorkflowNodePalette() {
       }}
       aria-label={t("paletteLabel")}
     >
-      {PALETTE_ITEMS.map(({ kind, glyph }) => (
+      {items.map(({ kind, glyph }) => (
         <button
           key={kind}
           type="button"

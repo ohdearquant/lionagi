@@ -7,6 +7,7 @@ const router = vi.hoisted(() => ({
   navigate: vi.fn(),
   mounted: true,
   strict: false,
+  narrow: false,
 }));
 
 const mutations = vi.hoisted(() => ({
@@ -23,7 +24,6 @@ const api = vi.hoisted(() => ({
   listWorkflowDefs: vi.fn(),
   listSkills: vi.fn(),
   listPlugins: vi.fn(),
-  listEngineDefs: vi.fn(),
   listBuiltinPlaybooks: vi.fn(),
   listPlaybooks: vi.fn(),
   listMcpServers: vi.fn(),
@@ -46,7 +46,10 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
   };
 });
 vi.mock("use-intl", () => ({ useTranslations: () => (key: string) => key }));
-vi.mock("@/lib/api", () => ({ ...api, ...mutations }));
+vi.mock("@/lib/api", () => ({
+  ...api,
+  ...mutations,
+}));
 vi.mock("@/components/ui/SplitPane", () => ({
   default: ({
     master,
@@ -58,8 +61,8 @@ vi.mock("@/components/ui/SplitPane", () => ({
     detailActive?: boolean;
   }) => (
     <>
-      <div data-testid="master-pane">{master}</div>
-      <div data-testid="detail-pane">{detail}</div>
+      {(!router.narrow || !detailActive) && <div data-testid="master-pane">{master}</div>}
+      {(!router.narrow || detailActive) && <div data-testid="detail-pane">{detail}</div>}
       <div data-testid="split-pane" data-detail-active={String(detailActive ?? false)} />
     </>
   ),
@@ -216,6 +219,7 @@ describe("Library catalog loading", () => {
     router.navigate.mockReset();
     router.mounted = true;
     router.strict = false;
+    router.narrow = false;
     router.navigate.mockImplementation(
       ({ search }: { search: (previous: typeof router.search) => typeof router.search }) => {
         router.search = search(router.search);
@@ -239,7 +243,6 @@ describe("Library catalog loading", () => {
     api.listWorkflowDefs.mockResolvedValue([]);
     api.listSkills.mockResolvedValue({ skills: [] });
     api.listPlugins.mockResolvedValue({ plugins: [] });
-    api.listEngineDefs.mockResolvedValue([]);
     api.listMcpServers.mockResolvedValue({ servers: [] });
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -282,6 +285,20 @@ describe("Library catalog loading", () => {
     return button!;
   }
 
+  it("offers no Engine tab", async () => {
+    await renderLibrary({});
+    const navigation = container.querySelector('nav[aria-label="tabsAria"]');
+    expect(navigation?.textContent).toContain("filterMcp");
+    expect(navigation?.textContent).not.toContain("filterEngine");
+  });
+
+  it("opens no detail for an engine selection link", async () => {
+    await renderLibrary({ sel: "engine-preset:saved" });
+    expect(
+      container.querySelector('[data-testid="split-pane"]')?.getAttribute("data-detail-active"),
+    ).toBe("false");
+  });
+
   it.each([
     ["agent", ["listAgents"]],
     ["playbook", ["listBuiltinPlaybooks", "listPlaybooks"]],
@@ -289,8 +306,7 @@ describe("Library catalog loading", () => {
     ["plugin", ["listPlugins"]],
     ["mcp", ["listMcpServers"]],
     ["hooks", []],
-    ["workflow", []],
-    ["engine", []],
+    ["workflow", ["listWorkflowDefs"]],
     [
       "all",
       [
@@ -299,6 +315,7 @@ describe("Library catalog loading", () => {
         "listPlaybooks",
         "listSkills",
         "listPlugins",
+        "listWorkflowDefs",
         "listMcpServers",
       ],
     ],
@@ -314,7 +331,6 @@ describe("Library catalog loading", () => {
     api.listAgents.mockResolvedValue({ agents: [{ name: "active-agent" }] });
     api.listPlugins.mockRejectedValue(new Error("plugin catalog unavailable"));
     api.listWorkflowDefs.mockReturnValue(new Promise(() => {}));
-    api.listEngineDefs.mockReturnValue(new Promise(() => {}));
     await renderLibrary({ tab: "agent" });
     expectRequests(["listAgents"]);
     expect(container.querySelector("tbody")?.textContent).toContain("active-agent");
@@ -771,27 +787,30 @@ describe("Library catalog loading", () => {
     },
   );
 
-  it("preserves an explicit engine detail link without loading workflows", async () => {
-    api.listEngineDefs.mockResolvedValue([
-      { id: "engine-id", name: "saved-engine", kind: "local" },
-    ]);
-    await renderLibrary({ sel: "engine:saved-engine" });
-    expect(api.listEngineDefs).toHaveBeenCalledOnce();
-    expect(api.listWorkflowDefs).not.toHaveBeenCalled();
-    expect(router.search.sel).toBe("engine:saved-engine");
-    expect(container.textContent).toContain("saved-engine");
-  });
-
-  it("loads a hidden workflow only when an explicit detail link needs it", async () => {
+  it("uses the All workflow source for an explicit workflow detail", async () => {
     api.listWorkflowDefs.mockResolvedValue([{ id: "workflow-id", name: "saved-flow" }]);
     await renderLibrary({ sel: "workflow:saved-flow" });
     expect(api.listWorkflowDefs).toHaveBeenCalledOnce();
-    expect(api.listEngineDefs).not.toHaveBeenCalled();
     expect(router.search.sel).toBe("workflow:saved-flow");
     expect(container.querySelector('[data-testid="workflow-detail"]')?.textContent).toBe(
       "workflow-id",
     );
   });
+
+  it.each(["all", "workflow"])(
+    "lists saved workflows on %s with the saved ID in detail",
+    async (tab) => {
+      api.listWorkflowDefs.mockResolvedValue([{ id: "saved-id", name: "Morning summary" }]);
+      await renderLibrary({ tab });
+      expect(container.querySelector("tbody")?.textContent).toContain("Morning summary");
+      expect(container.querySelector('[data-testid="workflow-detail"]')?.textContent).toBe(
+        "saved-id",
+      );
+      expect(container.querySelector('nav[aria-label="tabsAria"]')?.textContent).toContain(
+        "filterWorkflow",
+      );
+    },
+  );
 
   const completionCases = [
     ["agent create", "agent", "createAgent", "submit-agent", "newAgent"],
@@ -857,6 +876,7 @@ describe("Library catalog loading", () => {
               "listPlaybooks",
               "listSkills",
               "listPlugins",
+              "listWorkflowDefs",
               "listMcpServers",
             ]
           : tab === "agent"
@@ -896,75 +916,42 @@ describe("Library catalog loading", () => {
     },
   );
 
-  it.each(["workflow", "engine"] as const)(
-    "keeps a failed hidden %s out of the master banner",
-    async (kind) => {
-      api.listAgents.mockResolvedValue({ agents: [{ name: "visible-agent" }] });
-      api[kind === "workflow" ? "listWorkflowDefs" : "listEngineDefs"].mockRejectedValue(
-        new Error("hidden catalog unavailable"),
-      );
-      await renderLibrary({ tab: "agent", sel: `${kind}:saved-item` });
-      const master = container.querySelector('[data-testid="master-pane"]')!;
-      const detail = container.querySelector('[data-testid="detail-pane"]')!;
-      expect(master.querySelector('[role="alert"]')).toBeNull();
-      expect(master.querySelector("tbody")?.textContent).toContain("visible-agent");
-      expect(detail.querySelector('[role="alert"]')?.textContent).toContain("loadError");
-      expect(detail.textContent).not.toContain("notFound");
-      expect(router.search).toEqual({ tab: "agent", sel: `${kind}:saved-item` });
-      expectRequests(["listAgents", kind === "workflow" ? "listWorkflowDefs" : "listEngineDefs"]);
-      const source = kind === "workflow" ? "listWorkflowDefs" : "listEngineDefs";
-      api[source].mockResolvedValue([{ id: "saved-id", name: "saved-item", kind: "local" }]);
-      await act(async () =>
-        detail.querySelector<HTMLButtonElement>("[role=alert] button")!.click(),
-      );
-      await flush();
-      expect(api.listAgents).toHaveBeenCalledOnce();
-      expect(api[source]).toHaveBeenCalledTimes(2);
-      expect(detail.querySelector('[role="alert"]')).toBeNull();
-      expect(master.querySelector("tbody")?.textContent).toContain("visible-agent");
-    },
-  );
+  it("keeps a failed hidden workflow out of the master banner", async () => {
+    api.listAgents.mockResolvedValue({ agents: [{ name: "visible-agent" }] });
+    api.listWorkflowDefs.mockRejectedValue(new Error("hidden catalog unavailable"));
+    await renderLibrary({ tab: "agent", sel: "workflow:saved-item" });
+    const master = container.querySelector('[data-testid="master-pane"]')!;
+    const detail = container.querySelector('[data-testid="detail-pane"]')!;
+    expect(master.querySelector('[role="alert"]')).toBeNull();
+    expect(master.querySelector("tbody")?.textContent).toContain("visible-agent");
+    expect(detail.querySelector('[role="alert"]')?.textContent).toContain("loadError");
+    expect(detail.textContent).not.toContain("notFound");
+    expect(router.search).toEqual({ tab: "agent", sel: "workflow:saved-item" });
+    expectRequests(["listAgents", "listWorkflowDefs"]);
+    api.listWorkflowDefs.mockResolvedValue([{ id: "saved-id", name: "saved-item" }]);
+    await act(async () => detail.querySelector<HTMLButtonElement>("[role=alert] button")!.click());
+    await flush();
+    expect(api.listAgents).toHaveBeenCalledOnce();
+    expect(api.listWorkflowDefs).toHaveBeenCalledTimes(2);
+    expect(detail.querySelector('[role="alert"]')).toBeNull();
+    expect(master.querySelector("tbody")?.textContent).toContain("visible-agent");
+  });
 
   it("names only visible failures when visible and hidden catalogs fail together", async () => {
     api.listAgents.mockRejectedValue(new Error("agent catalog unavailable"));
-    api.listEngineDefs.mockRejectedValue(new Error("engine catalog unavailable"));
-    await renderLibrary({ tab: "agent", sel: "engine:saved-engine" });
+    api.listWorkflowDefs.mockRejectedValue(new Error("workflow catalog unavailable"));
+    await renderLibrary({ tab: "agent", sel: "workflow:saved-flow" });
     const banner = container.querySelector('[data-testid="master-pane"] [role="alert"]');
     expect(banner?.textContent).toContain("filterAgent");
-    expect(banner?.textContent).not.toContain("filterEngine");
+    expect(banner?.textContent).not.toContain("filterWorkflow");
     expect(container.querySelector('[data-testid="detail-pane"] [role="alert"]')).not.toBeNull();
     api.listAgents.mockResolvedValue({ agents: [{ name: "visible-agent" }] });
     await act(async () => retry().click());
     await flush();
     expect(api.listAgents).toHaveBeenCalledTimes(2);
-    expect(api.listEngineDefs).toHaveBeenCalledOnce();
+    expect(api.listWorkflowDefs).toHaveBeenCalledOnce();
     expect(container.querySelector('[data-testid="master-pane"] [role="alert"]')).toBeNull();
     expect(container.querySelector('[data-testid="detail-pane"] [role="alert"]')).not.toBeNull();
-  });
-
-  it("shows engine loading until the requested catalog settles", async () => {
-    const engines = deferred<{ id: string; name: string; kind: string }[]>();
-    api.listEngineDefs.mockReturnValue(engines.promise);
-    api.listAgents.mockResolvedValue({ agents: [{ name: "visible-agent" }] });
-    await renderLibrary({ tab: "agent", sel: "engine:saved-engine" });
-    const detail = container.querySelector('[data-testid="detail-pane"]')!;
-    expect(detail.querySelector('[role="status"]')?.textContent).toContain("loading");
-    expect(detail.textContent).not.toContain("notFound");
-    engines.resolve([{ id: "engine-id", name: "saved-engine", kind: "local" }]);
-    await flush();
-    expect(detail.querySelector('[role="status"]')).toBeNull();
-    expect(detail.textContent).toContain("saved-engine");
-    expect(router.search).toEqual({ tab: "agent", sel: "engine:saved-engine" });
-  });
-
-  it("shows engine not-found only after a successful empty catalog response", async () => {
-    api.listAgents.mockResolvedValue({ agents: [{ name: "visible-agent" }] });
-    await renderLibrary({ tab: "agent", sel: "engine:missing-engine" });
-    const detail = container.querySelector('[data-testid="detail-pane"]')!;
-    expect(detail.textContent).toContain("notFound");
-    expect(detail.querySelector('[role="status"]')).toBeNull();
-    expect(detail.querySelector('[role="alert"]')).toBeNull();
-    expect(router.search).toEqual({ tab: "agent", sel: "engine:missing-engine" });
   });
 
   it("handles completion after StrictMode effect cleanup and setup", async () => {
@@ -983,48 +970,34 @@ describe("Library catalog loading", () => {
     );
   });
 
-  it.each(["workflow", "engine"] as const)(
-    "does not load a hidden %s detail on Hooks",
-    async (kind) => {
-      await renderLibrary({ tab: "hooks", sel: `${kind}:saved-item` });
-      expectRequests([]);
-      expect(container.textContent).toContain("hooks configuration");
-      expect(container.querySelector('[data-testid="detail-pane"]')).toBeNull();
-    },
-  );
+  it("does not load a hidden workflow detail on Hooks", async () => {
+    await renderLibrary({ tab: "hooks", sel: "workflow:saved-item" });
+    expectRequests([]);
+    expect(container.textContent).toContain("hooks configuration");
+    expect(container.querySelector('[data-testid="detail-pane"]')).toBeNull();
+  });
 
-  it.each(["workflow", "engine"] as const)(
-    "keeps an explicit %s detail on a visible agent tab without reloading visible rows",
-    async (kind) => {
-      api.listAgents.mockResolvedValue({
-        agents: [{ name: "visible-agent", model: "visible-model" }],
-      });
-      api.listWorkflowDefs.mockResolvedValue([{ id: "workflow-id", name: "saved-flow" }]);
-      api.listEngineDefs.mockResolvedValue([
-        { id: "engine-id", name: "saved-engine", kind: "local", model: "engine-model" },
-      ]);
-      const name = kind === "workflow" ? "saved-flow" : "saved-engine";
-      await renderLibrary({ tab: "agent", sel: `${kind}:${name}` });
-      expect(router.search).toEqual({ tab: "agent", sel: `${kind}:${name}` });
-      expect(api.listAgents).toHaveBeenCalledOnce();
-      expectRequests(["listAgents", kind === "workflow" ? "listWorkflowDefs" : "listEngineDefs"]);
-      if (kind === "workflow") {
-        expect(container.querySelector('[data-testid="workflow-detail"]')?.textContent).toBe(
-          "workflow-id",
-        );
-      } else {
-        expect(container.textContent).toContain("engine-model");
-      }
-      await act(async () => container.querySelector<HTMLTableRowElement>("tbody tr")!.click());
-      await flush();
-      expect(router.search).toEqual({ tab: "agent", sel: "agent:visible-agent" });
-      expect(api.listAgents).toHaveBeenCalledOnce();
-      expect(container.querySelector("tbody")?.textContent).toContain("visible-agent");
-      expect(
-        container.querySelector<HTMLElement>('[data-testid="agent-detail"]')?.dataset.model,
-      ).toBe("visible-model");
-    },
-  );
+  it("keeps an explicit workflow detail on an agent tab without reloading its rows", async () => {
+    api.listAgents.mockResolvedValue({
+      agents: [{ name: "visible-agent", model: "visible-model" }],
+    });
+    api.listWorkflowDefs.mockResolvedValue([{ id: "workflow-id", name: "saved-flow" }]);
+    await renderLibrary({ tab: "agent", sel: "workflow:saved-flow" });
+    expect(router.search).toEqual({ tab: "agent", sel: "workflow:saved-flow" });
+    expect(api.listAgents).toHaveBeenCalledOnce();
+    expectRequests(["listAgents", "listWorkflowDefs"]);
+    expect(container.querySelector('[data-testid="workflow-detail"]')?.textContent).toBe(
+      "workflow-id",
+    );
+    await act(async () => container.querySelector<HTMLTableRowElement>("tbody tr")!.click());
+    await flush();
+    expect(router.search).toEqual({ tab: "agent", sel: "agent:visible-agent" });
+    expect(api.listAgents).toHaveBeenCalledOnce();
+    expect(container.querySelector("tbody")?.textContent).toContain("visible-agent");
+    expect(
+      container.querySelector<HTMLElement>('[data-testid="agent-detail"]')?.dataset.model,
+    ).toBe("visible-model");
+  });
 
   it("leaves a hidden detail without reloading the All catalog", async () => {
     api.listAgents.mockResolvedValue({
@@ -1206,25 +1179,6 @@ describe("Library catalog loading", () => {
     expect(container.querySelector('[data-testid="submit-agent"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="submit-workflow"]')).toBeNull();
     expect(router.search.tab).toBe("agent");
-  });
-
-  it("clears engine model data when a late clone refresh fails", async () => {
-    const completion = await startCompletion("playbook", "clonePlaybook", "clone-playbook", null);
-    api.listEngineDefs.mockResolvedValueOnce([
-      { id: "engine-id", name: "saved-engine", kind: "local", model: "old-engine-model" },
-    ]);
-    await renderLibrary({ sel: "engine:saved-engine" });
-    expect(container.textContent).toContain("old-engine-model");
-    api.listEngineDefs.mockRejectedValue(new Error("engine catalog unavailable"));
-    completion.resolve();
-    await flush();
-    expect(api.listEngineDefs).toHaveBeenCalledTimes(2);
-    expect(container.querySelector('[data-testid="master-pane"] [role="alert"]')).toBeNull();
-    expect(
-      container.querySelector('[data-testid="detail-pane"] [role="alert"]')?.textContent,
-    ).toContain("loadError");
-    expect(container.textContent).not.toContain("old-engine-model");
-    expect(router.search.sel).toBe("engine:saved-engine");
   });
 
   async function clickTab(label: string) {

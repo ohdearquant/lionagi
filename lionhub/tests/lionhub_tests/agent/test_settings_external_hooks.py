@@ -31,6 +31,8 @@ def test_parse_external_hooks_basic_entry():
             "command": ["uv", "run", "guard.py"],
             "timeout": 30.0,
             "source": None,
+            "direction": "both",
+            "on_failure": "allow",
         }
     ]
 

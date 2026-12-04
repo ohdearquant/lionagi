@@ -10,8 +10,11 @@ def test_internal_aliases_use_the_literal_move_table(tmp_path):
 MOVED: tuple[Moved, ...] = (
     Moved("lionagi.moved", "lionhub.package", "1.0", "2.0"),
     Moved("lionagi.moved.shadowed", "lionhub.package.shadowed", "1.0", "2.0"),
-    Moved("lionagi.moved.specific", "lionhub.replacement", "1.0", "2.0"),
-    Moved("lionagi.moved.stale", "lionhub.absent", "1.0", "2.0"),
+    *_moves(
+        "1.0", "2.0",
+        ("lionagi.moved.specific", "lionhub.replacement"),
+        ("lionagi.moved.stale", "lionhub.absent"),
+    ),
     Moved("lionagi.core_alias", "lionagi.physical", "1.0", "2.0"),
 )
 """,
@@ -128,13 +131,21 @@ class OrdinaryExports:
     assert by_line[6]["basis"] == "ADR-0136 Amendment 1 A3"
 
 
-def test_computed_move_table_stays_unresolved(tmp_path):
+@pytest.mark.parametrize(
+    "computed",
+    [
+        "*more_specific_moves()",
+        '*_moves("1.0", "2.0", ("lionagi.somewhere", target()))',
+        '*_moves(version(), "2.0", ("lionagi.somewhere", "lionhub.somewhere"))',
+    ],
+)
+def test_computed_move_table_stays_unresolved(tmp_path, computed):
     move_table = tmp_path / "_moved.py"
     move_table.write_text(
-        """
+        f"""
 MOVED = (
     Moved("lionagi.moved", "lionhub.package", "1.0", "2.0"),
-    *more_specific_moves(),
+    {computed},
 )
 """,
         encoding="utf-8",

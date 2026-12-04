@@ -86,6 +86,7 @@ class TestSkillSymlinkContainment:
         (skills / "SKILL.md").symlink_to(secret)
 
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
         path, err = resolve_skill_path("leak")
         assert path is None
@@ -98,6 +99,7 @@ class TestSkillSymlinkContainment:
         skills.mkdir(parents=True)
         (skills / "SKILL.md").write_text("---\nname: ok\ndescription: legit\n---\nbody")
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
         path, err = resolve_skill_path("ok")
         assert err is None
@@ -119,6 +121,7 @@ class TestSkillSymlinkContainment:
         (home / ".lionagi").mkdir(parents=True)
         (home / ".lionagi" / "skills").symlink_to(repo / "resources" / "skills")
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
         path, err = resolve_skill_path("ok")
         assert err is None
@@ -138,6 +141,7 @@ class TestSkillSymlinkContainment:
         (home / ".lionagi").mkdir(parents=True)
         (home / ".lionagi" / "skills").symlink_to(repo / "resources" / "skills")
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
         path, err = resolve_skill_path("leak")
         assert path is None
@@ -156,6 +160,7 @@ class TestSkillSymlinkContainment:
         (home / ".lionagi").mkdir(parents=True)
         (home / ".lionagi" / "skills").symlink_to(repo / "resources" / "skills")
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
         path, err = resolve_skill_path("leak")
         assert path is None
@@ -191,6 +196,7 @@ class TestSkillSymlinkContainment:
         (skills / "leak").mkdir(parents=True)
         (skills / "leak" / "SKILL.md").symlink_to(private / "SKILL.md")
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
         path, err = resolve_skill_path("leak")
         assert path is None
@@ -206,6 +212,7 @@ class TestSkillSymlinkContainment:
         skills.mkdir(parents=True)
         (skills / "SKILL.md").symlink_to(shared)
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
         path, err = resolve_skill_path("linked")
 
@@ -227,6 +234,7 @@ class TestSkillSymlinkContainment:
         (home / ".lionagi").mkdir(parents=True)
         (home / ".lionagi" / "skills").symlink_to(skills)
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
         path, err = resolve_skill_path("linked")
 
@@ -244,6 +252,7 @@ class TestSkillSymlinkContainment:
         (home / ".lionagi").mkdir(parents=True)
         (home / ".lionagi" / "skills").symlink_to(real_skills)
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
         path, err = resolve_skill_path("ok")
         assert err is None
@@ -272,6 +281,7 @@ class TestSkillSymlinkContainment:
         (home / ".lionagi").mkdir(parents=True)
         (home / ".lionagi" / "skills").symlink_to(worktree / "resources" / "skills")
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
         path, err = resolve_skill_path("ok")
         assert err is None
@@ -303,6 +313,7 @@ class TestSkillSymlinkContainment:
         (home / ".lionagi").mkdir(parents=True)
         (home / ".lionagi" / "skills").symlink_to(worktree / "resources" / "skills")
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
         path, err = resolve_skill_path("leak")
         assert path is None
@@ -415,6 +426,7 @@ class TestPlaybookSymlinkContainment:
         (playbooks / "leak.playbook.yaml").symlink_to(secret)
 
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
         path, err = _resolve_playbook_path("leak")
         assert path is None
@@ -486,6 +498,7 @@ class TestHandlePlayShortcut:
 
     def test_play_rewrite(self, monkeypatch, tmp_path):
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         rewritten = _handle_play_shortcut(["play", "rewrite", "--tabs", "5", "query text"])
         assert rewritten == [
             "o",
@@ -499,6 +512,7 @@ class TestHandlePlayShortcut:
 
     def test_play_list_empty_dir(self, monkeypatch, tmp_path, capsys):
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         # find_lionagi_dirs() also walks up from cwd for a project-local
         # `.lionagi/`; chdir into the scratch dir so this test's "empty"
         # expectation isn't defeated by a real one reachable from cwd.
@@ -514,6 +528,7 @@ class TestHandlePlayShortcut:
         (pb / "alpha.playbook.yaml").write_text("prompt: a\n")
         (pb / "beta.playbook.yaml").write_text("prompt: b\n")
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         monkeypatch.chdir(tmp_path)
         code = _handle_play_shortcut(["play", "list"])
         assert code == 0

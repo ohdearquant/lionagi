@@ -51,6 +51,7 @@ REVIEWED_PATHS = frozenset(
     {
         "agent",
         "doctor",
+        "profile show",
         "handshake",
         "orchestrate fanout",
         "orchestrate flow",
@@ -71,6 +72,10 @@ REVIEWED_PATHS = frozenset(
         "lifecycle",
         "monitor",
         "plugin info",
+        # Writes a declared set in one transaction, and enables schedules the daemon
+        # then fires, so without a dry run it is refused inside an agent like the
+        # other schedule writes. A dry run writes nothing.
+        "schedule apply",
         "schedule create",
         "schedule delete",
         "schedule disable",
@@ -83,10 +88,31 @@ REVIEWED_PATHS = frozenset(
         "schedule status",
         "schedule trigger",
         "schedule validate",
+        # Read-only: list and show open the store read-only and judge each session's
+        # liveness from its recorded pid and start time without writing.
+        "session list",
+        "session show",
+        # Ends one named session: SIGTERM, then SIGKILL after a grace period, only
+        # while the pid still carries the recorded start time, and to the program's
+        # process group only when that group is provably the session's own. A
+        # process owned by another user is refused. Start and resume are not on this
+        # surface, so nothing here launches a program.
+        "session end",
         "state ls",
         "state stats",
+        # Read-only: reads the recorded schema version over a read-only
+        # connection, and never creates, migrates or repairs the store.
+        "state version",
         # Read-only open; unsupported backends refused: no writes, creation, or migration.
         "state terminal-consumer list",
+        # Read-only: reads the declared accounts, the newest Codex rollouts under each
+        # account's home and the run records under the server's own home. It answers
+        # with account names and providers, never a credential's location, and starts
+        # no process.
+        "stats accounts",
+        # Read-only: two kernel counters read in the CLI's own process. It opens no
+        # store, names no path and starts no process.
+        "stats host",
         "stats runs",
         "team list",
         # Team coordination read/write. Reviewed together: all four act only on
@@ -138,6 +164,12 @@ def test_the_reachable_command_paths_are_the_reviewed_ones():
     reachable = {verb.cli_path for verb in verbs.VERBS.values() if verb.cli_path is not None}
     assert reachable - REVIEWED_PATHS == set(), "a command path became reachable unreviewed"
     assert REVIEWED_PATHS - reachable == set(), "a reviewed path is gone; update the list"
+
+
+def test_profile_show_mcp_reads_only_local_profile_data():
+    schema = dispatch.verb_schema(verbs.VERBS["profile.show"])
+    assert set(schema["properties"]) == {"name", "cwd"}
+    assert verbs.VERBS["profile.show"].executor == "roster"
 
 
 def test_no_catalog_entry_names_a_fenced_operation():

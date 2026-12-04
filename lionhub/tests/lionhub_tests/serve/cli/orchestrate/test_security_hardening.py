@@ -189,7 +189,7 @@ class TestSpecValidationRejectsUnknownFields:
             "artifacts, bare, bypass, description, dry_run, effort, github_pr, links, max_agents, "
             "max_ops, "
             "model, name, pack, permission_mode, prompt, reactive, save, show_graph, "
-            "steps, team_attach, team_mode, use, with_synthesis, workers, yolo"
+            "steps, strict_args, team_attach, team_mode, use, with_synthesis, workers, yolo"
         )
 
     def test_dead_critic_model_field_is_rejected(self):
@@ -302,14 +302,8 @@ class TestSpecValidationAcceptsValidFields:
         drop out of the accepted set unnoticed.
         """
         root = Path(__file__).resolve().parents[6]
-        examples = sorted(root.glob("examples/playbooks/*.playbook.yaml"))
-        builtin = sorted(
-            root.glob("apps/studio/backend/src/lionagi_studio/builtin_playbooks/*.playbook.yaml")
-        )
-        # Each source is checked on its own: one empty glob would hide behind the other.
-        assert examples, "found no example playbooks — the glob is wrong, not the repo"
-        assert builtin, "found no built-in playbooks — the glob is wrong, not the repo"
-        playbooks = examples + builtin
+        playbooks = sorted(root.glob("examples/playbooks/*.playbook.yaml"))
+        assert playbooks, "found no playbook templates"
 
         rejected = {}
         for path in playbooks:

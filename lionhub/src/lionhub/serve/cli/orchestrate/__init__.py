@@ -144,43 +144,15 @@ def _plugin_playbook_files() -> dict[str, tuple[str, Path]]:
 
 
 def _resolve_plugin_playbook_path(name: str) -> Path | None:
-    """Resolve *name* against active plugins: an explicit ``<plugin>/<playbook>``
+    from lionhub.orchestration._plugin_files import _resolve_plugin_file
 
-    token always resolves via direct lookup; a bare name resolves only when
-    exactly one active plugin declares it (ambiguous bare names are left
-    unresolved — namespacing exists precisely so a caller can disambiguate).
-    """
-    plugin_playbooks = _plugin_playbook_files()
-    if "/" in name:
-        entry = plugin_playbooks.get(name)
-        return entry[1] if entry is not None else None
-
-    matches = [
-        path for token, (_plugin, path) in plugin_playbooks.items() if token.endswith(f"/{name}")
-    ]
-    if len(matches) == 1:
-        return matches[0]
-    return None
+    return _resolve_plugin_file(name, _plugin_playbook_files())
 
 
 def _warn_if_shadowing_plugin_playbook(name: str) -> None:
-    """Log a shadow warning when a local playbook hides a same-named plugin playbook.
+    from lionhub.orchestration._plugin_files import _warn_if_shadowing_plugin_file
 
-    The user's own explicit local file always wins on a bare-name collision;
-    this only makes the shadowing visible instead of silent.
-    """
-    plugin_playbooks = _plugin_playbook_files()
-    owners = sorted(
-        {token.split("/", 1)[0] for token in plugin_playbooks if token.endswith(f"/{name}")}
-    )
-    if not owners:
-        return
-    from lionhub.orchestration.console import warn
-
-    warn(
-        f"playbook {name!r} is also declared by plugin(s) {', '.join(owners)}; "
-        f"using the local file (load the plugin's version with '<plugin>/{name}')."
-    )
+    _warn_if_shadowing_plugin_file(name, _plugin_playbook_files(), "playbook")
 
 
 #: The token prefix that names a playbook in the user's own ``~/.lionagi/playbooks/``.
@@ -430,28 +402,34 @@ def _load_flow_spec(path: str) -> dict | None:
         return None
 
 
-def _interpolate_prompt(template: str, positional: str | None, playbook_args: dict) -> str:
-    """Interpolate {input} + playbook args into the prompt template."""
+def _interpolate_prompt(
+    template: str,
+    positional: str | None,
+    playbook_args: dict,
+    *,
+    strict: bool = False,
+    declared: set[str] | None = None,
+) -> str:
+    """Interpolate identifiers once; preserve unresolved legacy placeholders with a warning."""
+    from lionhub.orchestration.console import warn
+    from lionhub.orchestration.flow._templates import _placeholder_names, _render_prompt
+
     if not template:
         return positional or ""
-
-    ctx: dict = dict(playbook_args)
+    ctx = dict(playbook_args)
     if positional is not None:
         ctx["input"] = positional
-
-    import re
-
-    placeholders = set(re.findall(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}", template))
-    if not placeholders and positional is not None:
+    names = _placeholder_names(template)
+    if not names and positional is not None:
         return template + "\n\n" + positional
-
-    def _sub(match: re.Match[str]) -> str:
-        key = match.group(1)
-        if key in ctx:
-            return str(ctx[key])
-        return match.group(0)
-
-    return re.sub(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}", _sub, template)
+    declared = (set(ctx) if declared is None else declared) | {"input"}
+    for name in sorted(names - (declared & ctx.keys())):
+        reason = "undeclared" if name not in declared else "unbound"
+        message = f"{reason} playbook placeholder {name!r}"
+        if strict:
+            raise ValueError(message)
+        warn(message)
+    return _render_prompt(template, {name: str(ctx[name]) for name in names & ctx.keys()})
 
 
 def _check_assembled_prompt(prompt: str) -> str | None:
@@ -641,6 +619,7 @@ def run_orchestrate(args: argparse.Namespace) -> int:
                 pack=getattr(args, "pack", None),
                 notify=getattr(args, "notify", None),
                 notify_sender=getattr(args, "notify_sender", None),
+                correlation_id=getattr(args, "correlation_id", None),
                 mcp_config=getattr(args, "mcp_config", None),
                 no_mcp_config=getattr(args, "no_mcp_config", False),
                 **(
@@ -684,6 +663,7 @@ def run_orchestrate(args: argparse.Namespace) -> int:
                     show_graph=getattr(args, "show_graph", False),
                     notify=getattr(args, "notify", None),
                     notify_sender=getattr(args, "notify_sender", None),
+                    correlation_id=getattr(args, "correlation_id", None),
                 ),
                 verbose=args.verbose,
                 extra_handlers=((FlowResumeError, EXIT_CODE_BY_STATUS["failed"]),),
@@ -770,7 +750,18 @@ def run_orchestrate(args: argparse.Namespace) -> int:
                 playbook_ctx["pr_meta"] = pr_meta
                 playbook_ctx["pr_diff"] = pr_diff
             if spec.get("prompt"):
-                args.prompt = _interpolate_prompt(spec["prompt"], args.prompt, playbook_ctx)
+                try:
+                    args.prompt = _interpolate_prompt(
+                        spec["prompt"],
+                        args.prompt,
+                        playbook_ctx,
+                        strict=spec.get("strict_args", False),
+                        declared=set(args_schema)
+                        | ({"pr_meta", "pr_diff"} if spec.get("github_pr") else set()),
+                    )
+                except ValueError as exc:
+                    log_error(str(exc))
+                    return 1
             if args.max_concurrent == 0 and spec.get("workers"):
                 args.max_concurrent = spec["workers"]
             if args.effort is None and spec.get("effort"):
@@ -926,6 +917,7 @@ def run_orchestrate(args: argparse.Namespace) -> int:
                 pack=getattr(args, "pack", None),
                 notify=getattr(args, "notify", None),
                 notify_sender=getattr(args, "notify_sender", None),
+                correlation_id=getattr(args, "correlation_id", None),
                 mcp_config=getattr(args, "mcp_config", None),
                 no_mcp_config=getattr(args, "no_mcp_config", False),
                 **(

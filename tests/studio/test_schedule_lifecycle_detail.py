@@ -93,8 +93,10 @@ async def test_schedule_routes_refuse_unsupported_persisted_kinds(tmp_path, monk
         "interval_sec": 60,
         "action_kind": "agent",
         "action_agent": "research",
+        "action_prompt": "Summarize the day's notes.",
     }
-    with pytest.raises(HTTPException, match="Invalid schedule action_kind 'engine'") as bad:
+    engine_refusal = r"Invalid schedule action_kind 'engine'\. Engines are launch-only"
+    with pytest.raises(HTTPException, match=engine_refusal) as bad:
         await schedules.create_schedule_route(
             schedules.CreateScheduleRequest(**(body | {"action_kind": "engine"}))
         )
@@ -105,7 +107,7 @@ async def test_schedule_routes_refuse_unsupported_persisted_kinds(tmp_path, monk
         await schedules.create_schedule_route(schedules.CreateScheduleRequest(**body))
     assert duplicate.value.status_code == 409
 
-    with pytest.raises(HTTPException, match="Invalid schedule action_kind 'engine'") as bad:
+    with pytest.raises(HTTPException, match=engine_refusal) as bad:
         await schedules.update_schedule_route(
             result["id"], schedules.UpdateScheduleRequest(action_kind="engine", name="changed")
         )
@@ -143,7 +145,11 @@ async def test_schedule_routes_report_an_action_kind_check_as_bad_input(
         if operation == "create":
             await schedules.create_schedule_route(
                 schedules.CreateScheduleRequest(
-                    name="daily", trigger_type="interval", interval_sec=60, action_kind="agent"
+                    name="daily",
+                    trigger_type="interval",
+                    interval_sec=60,
+                    action_kind="agent",
+                    action_prompt="Summarize the day's notes.",
                 )
             )
         else:

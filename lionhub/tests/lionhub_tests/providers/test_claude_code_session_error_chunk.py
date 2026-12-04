@@ -205,11 +205,12 @@ async def test_missing_result_raises_without_auto_finish(emit_done):
     assert "test-session" in str(exc.value)
     assert exc.value.retryable is True
     assert endpoint.session_id == "test-session"
+    assert exc.value.provider_session_id == "test-session"
     raw_stream.assert_called_once_with(request)
 
 
 @pytest.mark.asyncio
-async def test_explicit_empty_result_succeeds_without_auto_finish():
+async def test_explicit_empty_result_without_session_id_succeeds_without_auto_finish():
     events = [{"type": "result", "result": ""}, {"type": "done"}]
 
     async def fake_events(_request):
@@ -231,24 +232,127 @@ async def test_explicit_empty_result_succeeds_without_auto_finish():
 
 
 @pytest.mark.asyncio
-async def test_explicit_error_result_keeps_its_classification():
-    event = _result_event(result="usage limit reached", api_error_status=429)
+@pytest.mark.parametrize("final_text", ["finished", ""])
+async def test_auto_finish_resumes_the_reported_session_only_once(final_text, monkeypatch):
+    session_id = "ae4e9b9a-3da5-4bcc-996c-39a960bb4a97"
+    legs = []
+
+    async def events(request):
+        legs.append(request)
+        assert len(legs) <= 2
+        if len(legs) == 1:
+            yield {
+                "type": "assistant",
+                "message": {"content": [{"type": "text", "text": "Working"}]},
+            }
+        yield {
+            "type": "result",
+            "session_id": session_id,
+            "result": "" if len(legs) == 1 else final_text,
+        }
+
+    monkeypatch.setattr("lionhub.providers.anthropic.claude_code.stream_cc_cli_events", events)
+    start = (
+        {"resume": "earlier-session", "fork_session": True, "session_id": session_id}
+        if final_text
+        else {"continue_conversation": True}
+    )
+    request = ClaudeCodeRequest(
+        prompt="Summarize the notes",
+        auto_finish=True,
+        max_turns=3,
+        env={"OUTPUT_STYLE": "text"},
+        **start,
+    )
+    response = await ClaudeCodeCLIEndpoint().call({"request": request}, skip_payload_creation=True)
+
+    assert len(legs) == 2
+    assert legs[0] is request and legs[1] is not request
+    assert request.max_turns == 3
+    assert legs[1].env is request.env
+    argv = legs[1].as_cmd_args()
+    assert argv[argv.index("--resume") + 1] == session_id
+    assert legs[1].max_turns == 1
+    assert argv[argv.index("--max-turns") + 1] == "2"  # CLI numbering includes the initial turn.
+    assert {"--continue", "--session-id", "--fork-session"}.isdisjoint(argv)
+    assert response["result"] == ("Working\nfinished" if final_text else "Working")
+    assert response["session_id"] == session_id
+    assert response["is_error"] is False
+    assert "explicit_empty_result" not in response
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "result_event"),
+    [
+        ({"auto_finish": False}, {"result": ""}),
+        ({"auto_finish": True}, {"result": "already finished"}),
+        ({"auto_finish": True}, {}),
+        ({"auto_finish": True}, {"result": None}),
+        ({"auto_finish": True}, {"result": "", "subtype": "error_during_execution"}),
+        ({"auto_finish": True, "no_session_persistence": True}, {"result": ""}),
+    ],
+)
+async def test_auto_finish_requires_an_empty_text_result_and_a_resumable_session(
+    options, result_event
+):
+    async def events(_request):
+        yield {"type": "system", "session_id": "first-session"}
+        yield {"type": "result", **result_event}
+
+    request = ClaudeCodeRequest(prompt="test", **options)
+    with patch(
+        "lionhub.providers.anthropic.claude_code.stream_cc_cli_events", side_effect=events
+    ) as stream:
+        response = await ClaudeCodeCLIEndpoint().call(
+            {"request": request}, skip_payload_creation=True
+        )
+    stream.assert_called_once_with(request)
+    assert response["result"] == (result_event.get("result") or "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["usage limit reached", ""])
+async def test_explicit_error_result_keeps_its_classification(text):
+    event = _result_event(result=text, errors=["usage limit reached"], api_error_status=429)
 
     async def fake_events(_request):
+        yield {"type": "system", "session_id": "first-session"}
         yield event
         yield {"type": "done"}
 
     endpoint = ClaudeCodeCLIEndpoint()
-    request = ClaudeCodeRequest(prompt="test", verbose_output=False)
+    request = ClaudeCodeRequest(prompt="test", verbose_output=False, auto_finish=True)
     with patch(
         "lionhub.providers.anthropic.claude_code.stream_cc_cli_events",
         side_effect=fake_events,
-    ):
+    ) as raw_stream:
         with pytest.raises(ProviderQuotaError, match="usage limit reached"):
             await endpoint._call({"request": request}, {})
+    raw_stream.assert_called_once_with(request)
 
     chunks = await _endpoint_chunks([event, {"type": "done"}])
     error = chunks[-1]
     assert error.type == "error"
     assert error.content == "usage limit reached"
     assert error.metadata["error_status"] == 429
+
+
+@pytest.mark.asyncio
+async def test_auto_finish_propagates_a_disconnected_continuation(monkeypatch):
+    legs = []
+
+    async def events(request):
+        legs.append(request)
+        yield {"type": "system", "session_id": "first-session"}
+        if len(legs) == 1:
+            yield {"type": "result", "result": ""}
+        yield {"type": "done"}
+
+    monkeypatch.setattr("lionhub.providers.anthropic.claude_code.stream_cc_cli_events", events)
+    request = ClaudeCodeRequest(prompt="test", auto_finish=True)
+    endpoint = ClaudeCodeCLIEndpoint()
+    with pytest.raises(ProviderStreamDisconnectError, match="without a result event"):
+        await endpoint.call({"request": request}, skip_payload_creation=True)
+    assert endpoint.session_id == "first-session"
+    assert len(legs) == 2

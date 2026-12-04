@@ -8,7 +8,6 @@
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not, Sub};
-use std::str::FromStr;
 
 /// Individual access rights.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -35,72 +34,22 @@ pub enum Right {
     Declassify,
 }
 
+numbered_wire_enum! {
+    Right, ParseRightError, "right", "Get the full name of this right.",
+    10, "All possible rights as a static array.", "Convert to numeric value for ordering/hashing.";
+    Read = 0 => "read" | "r",
+    Write = 1 => "write" | "w",
+    Execute = 2 => "execute" | "x",
+    Create = 3 => "create" | "c",
+    Delete = 4 => "delete" | "d",
+    Send = 5 => "send" | "s",
+    Receive = 6 => "receive" | "v",
+    Delegate = 7 => "delegate" | "g",
+    Revoke = 8 => "revoke" | "k",
+    Declassify = 9 => "declassify" | "y",
+}
+
 impl Right {
-    /// Convert to numeric value for ordering/hashing.
-    #[inline]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Right::Read => 0,
-            Right::Write => 1,
-            Right::Execute => 2,
-            Right::Create => 3,
-            Right::Delete => 4,
-            Right::Send => 5,
-            Right::Receive => 6,
-            Right::Delegate => 7,
-            Right::Revoke => 8,
-            Right::Declassify => 9,
-        }
-    }
-
-    /// All possible rights as a static array.
-    pub const ALL: [Right; 10] = [
-        Right::Read,
-        Right::Write,
-        Right::Execute,
-        Right::Create,
-        Right::Delete,
-        Right::Send,
-        Right::Receive,
-        Right::Delegate,
-        Right::Revoke,
-        Right::Declassify,
-    ];
-
-    /// Try to convert from u8.
-    pub const fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(Right::Read),
-            1 => Some(Right::Write),
-            2 => Some(Right::Execute),
-            3 => Some(Right::Create),
-            4 => Some(Right::Delete),
-            5 => Some(Right::Send),
-            6 => Some(Right::Receive),
-            7 => Some(Right::Delegate),
-            8 => Some(Right::Revoke),
-            9 => Some(Right::Declassify),
-            _ => None,
-        }
-    }
-
-    /// Get the full name of this right.
-    #[inline]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Right::Read => "read",
-            Right::Write => "write",
-            Right::Execute => "execute",
-            Right::Create => "create",
-            Right::Delete => "delete",
-            Right::Send => "send",
-            Right::Receive => "receive",
-            Right::Delegate => "delegate",
-            Right::Revoke => "revoke",
-            Right::Declassify => "declassify",
-        }
-    }
-
     /// Get the short name (single char) for this right.
     #[inline]
     pub const fn short_name(self) -> char {
@@ -122,63 +71,6 @@ impl Right {
     #[inline]
     pub const fn as_mask(self) -> u16 {
         1u16 << self.to_u8()
-    }
-}
-
-impl fmt::Display for Right {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-/// Error parsing a Right from string.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseRightError {
-    input: String,
-}
-
-impl fmt::Display for ParseRightError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "invalid right: '{}'", self.input)
-    }
-}
-
-impl std::error::Error for ParseRightError {}
-
-impl FromStr for Right {
-    type Err = ParseRightError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "read" | "r" => Ok(Right::Read),
-            "write" | "w" => Ok(Right::Write),
-            "execute" | "x" => Ok(Right::Execute),
-            "create" | "c" => Ok(Right::Create),
-            "delete" | "d" => Ok(Right::Delete),
-            "send" | "s" => Ok(Right::Send),
-            "receive" | "v" => Ok(Right::Receive),
-            "delegate" | "g" => Ok(Right::Delegate),
-            "revoke" | "k" => Ok(Right::Revoke),
-            "declassify" | "y" => Ok(Right::Declassify),
-            _ => Err(ParseRightError {
-                input: s.to_string(),
-            }),
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl serde::Serialize for Right {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.name())
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for Right {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        s.parse().map_err(serde::de::Error::custom)
     }
 }
 

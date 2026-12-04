@@ -281,7 +281,7 @@ def test_a_roles_tool_names_are_trimmed():
     settings = _profile_tool_settings(
         _role_declaring(tools=[" Read ", "Grep"], allowed_tools=["Bash(git status:*) "])
     )
-    assert settings == {"tools": "Read,Grep", "allowed_tools": ["Bash(git status:*)"]}
+    assert settings == {"tools": ["Read", "Grep"], "allowed_tools": ["Bash(git status:*)"]}
 
 
 @pytest.mark.parametrize("field", ["allowed_tools", "disallowed_tools"])
@@ -325,7 +325,7 @@ def test_an_empty_tools_list_is_refused_rather_than_read_as_no_restriction():
 
 def test_a_role_declares_an_agent_with_no_builtin_tool():
     settings = _profile_tool_settings(_role_declaring(tools="none"))
-    assert settings == {"tools": ""}
+    assert settings == {"tools": []}
     written = _parse_profile("role", "---\nmodel: claude_code/sonnet\ntools: none\n---\n\nRead.\n")
     assert _profile_tool_settings(written) == settings
     for model in _both_builders(settings):
@@ -343,7 +343,7 @@ def test_an_agent_with_no_builtin_tool_keeps_the_roles_allow_and_deny_lists():
         )
     )
     assert settings == {
-        "tools": "",
+        "tools": [],
         "allowed_tools": ["mcp__box__run"],
         "disallowed_tools": ["WebFetch"],
     }

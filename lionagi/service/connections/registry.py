@@ -241,28 +241,9 @@ class EndpointRegistry:
     def _refuse_declared_provider(
         cls, endpoint_cls: type, provider: str, provider_aliases: tuple[str, ...]
     ) -> None:
-        """Refuse a provider key or alias that the bundled provider catalog declares, unless
-        ``f"{endpoint_cls.__module__}:{endpoint_cls.__qualname__}"`` equals the
-        ``diagnostic_id`` of one of the endpoints the catalog declares for that provider.
-
-        Only that string is compared, so a class with the module and qualified name of a
-        declared endpoint passes whether or not it is the object the catalog loads. The
-        built-in provider modules register the classes the catalog names, so they pass.
-        The refusal holds whether or not the built-in provider activated: a provider whose
-        activation failed still owns its names. When the
-        catalog cannot load it declares nothing and nothing is refused here.
-
-        Raises ``ProviderAliasCollisionError`` for a refused name. ``register`` lets it reach
-        its caller, except while a plugin provider module is registering: there the refused
-        class is skipped with a warning and the module keeps executing."""
-        from lionagi._feature_errors import MissingFeatureError
-        from lionagi._provider_errors import ProviderActivationError, ProviderContractVersionError
-
-        from ._provider_compat import default_provider_catalog
-
-        try:
-            catalog = default_provider_catalog()
-        except (MissingFeatureError, ProviderActivationError, ProviderContractVersionError):
+        """Enforce the bundled name ownership documented in docs/internals/core.md#endpointregistry-match."""
+        catalog, _ = cls._bundled_catalog()
+        if catalog is None:
             return
         implementation = f"{endpoint_cls.__module__}:{endpoint_cls.__qualname__}"
         for name in (provider, *provider_aliases):
@@ -323,50 +304,11 @@ class EndpointRegistry:
         provider_catalog: ProviderCatalog | None = None,
         **kwargs,
     ) -> Any:
-        """Find and instantiate the best matching endpoint. With no supplied catalog the
-        bundled provider catalog is read first, for its declarations only, and a request it
-        selects imports that one declaration's implementation and nothing else: the provider
-        is matched by key or alias with letter case folded, a request naming no endpoint
-        selects the declared default endpoint, an endpoint key or alias selects that endpoint,
-        and a provider declaring exactly one endpoint selects it for any endpoint name. A
-        failure to activate the selected declaration raises at once, and neither the generic
-        OpenAI-compatible endpoint nor another endpoint answers in its place, whatever
-        ``openai_compatible`` or ``base_url`` say: an internal import failure, a syntax error or
-        a defect in the factory raises ``ProviderActivationError`` with the original exception
-        chained, and a declared optional dependency that is not installed raises
-        ``MissingFeatureError`` naming the provider, endpoint and distribution. A
-        ``ModuleNotFoundError`` counts as an absent dependency only when its ``name`` equals one
-        of the declared top-level import roots. The failure of a factory is kept per
-        declaration: later selections raise a copy of it without calling the factory again and
-        without repeating its warning. A declared provider is answered by its declarations
-        alone, never by the registered entries, which hold only what has activated so far: asked
-        for an endpoint it does not declare (when it declares more than one), it activates its
-        default declaration, so a provider that cannot activate still raises, and otherwise
-        routes to the generic endpoint.
+        """Select and instantiate an endpoint. An explicit catalog supplies its own declarations.
 
-        A provider the catalog does not declare scans the registered entries (the test-only
-        scripted provider, plugin entries and classes registered by the caller). On a registry
-        miss, consults the plugin registry before falling back to the generic OpenAI-compatible
-        endpoint. When the bundled catalog cannot load, only the registered entries and plugins
-        answer: a request they do not answer raises the load failure, with the requested
-        provider named on a ``MissingFeatureError``, and the generic endpoint never replaces
-        it, whatever ``openai_compatible`` or ``base_url`` say: a hub that is not installed leaves
-        the installation incomplete, and a hub that is installed but broken is a defect, and
-        neither is hidden. See docs/internals/core.md#endpointregistry-match for the
-        provider-vs-endpoint rejection contract.
-
-        Supplying ``provider_catalog`` selects from that catalog's declarations alone, in
-        declaration order, by the same provider, endpoint and single-endpoint rules: the
-        bundled catalog, the registered entries and the plugin registry are never read, and
-        an empty catalog is not the same as omitting the argument. A declaration whose
-        implementation fails to import raises instead of being skipped. A provider the
-        catalog declares, asked for an endpoint it does not declare when it declares more
-        than one, raises a ``ProviderNotFoundError`` naming the catalog and the endpoints it
-        declares for that provider; ``openai_compatible=`` and ``base_url=`` do not change
-        that, because the generic endpoint never extends an explicitly supplied catalog. A
-        provider the catalog does not declare gets the same ``openai_compatible=`` and
-        ``base_url=`` outcomes, and otherwise a ``ProviderNotFoundError`` naming the
-        catalog."""
+        Selection order, activation errors, and fallback behavior are documented in
+        docs/internals/core.md#endpointregistry-match.
+        """
         if provider_catalog is not None:
             matched = cls._match_catalog(provider_catalog, provider, endpoint, kwargs)
             if matched is not None:
@@ -456,12 +398,7 @@ class EndpointRegistry:
         endpoint: str,
         kwargs: dict[str, Any],
     ) -> Any | None:
-        """Build the endpoint ``catalog`` declares for ``provider`` (whose fragment is
-        ``fragment``) and ``endpoint``, importing only the selected declaration's
-        implementation. ``None`` when the provider declares several endpoints and none matches
-        the named one. The provider's default declaration is activated first in that case (see
-        :meth:`_activate`), so a provider that cannot activate raises here rather than reaching
-        the generic endpoint."""
+        """Activate the selected declaration under the rules in docs/internals/core.md#endpointregistry-match."""
         declaration = catalog.endpoint(provider, endpoint)
         if declaration is None:
             cls._activate(catalog, fragment, catalog.endpoint(provider))
@@ -910,12 +847,12 @@ class EndpointRegistry:
                 except PluginActivationError as exc:
                     # A provider module that registers a name another provider owns fails
                     # to run, and the plugin registry reports that as an activation error.
-                    if isinstance(exc.__cause__, ProviderAliasCollisionError):
+                    if (cause := exc._cause_message(ProviderAliasCollisionError)) is not None:
                         logger.warning(
                             "plugin %r provider module %r rejected: %s",
                             plugin_name,
                             module,
-                            exc.__cause__,
+                            cause,
                         )
                     continue
                 except ProviderAliasCollisionError as exc:
@@ -981,12 +918,7 @@ class EndpointRegistry:
             if cls._loaded:
                 return
             from lionagi._feature_errors import MissingFeatureError
-            from lionagi._provider_errors import (
-                ProviderActivationError,
-                ProviderContractVersionError,
-            )
-
-            from ._provider_compat import default_provider_catalog
+            from lionagi._provider_errors import ProviderActivationError
 
             # Built-in providers register by importing the module each declaration of the
             # bundled provider catalog names; importing a provider module runs its
@@ -999,18 +931,13 @@ class EndpointRegistry:
             # declarations a selection activated first. A provider is recorded once, with
             # the error of its first failed declaration.
             failed: list[_FailedProvider] = []
-            try:
-                catalog = default_provider_catalog()
-            except (
-                MissingFeatureError,
-                ProviderActivationError,
-                ProviderContractVersionError,
-            ) as error:
+            catalog, unavailable = cls._bundled_catalog()
+            if catalog is None:
                 logger.warning(
                     "built-in providers were not registered: "
                     "the provider catalog could not load: %s: %s",
-                    type(error).__name__,
-                    error,
+                    type(unavailable).__name__,
+                    unavailable,
                 )
             else:
                 for provider in catalog.providers:

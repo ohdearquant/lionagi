@@ -13,6 +13,7 @@ the reason it exists. The record the probe writes is read back by the same looku
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import os
@@ -30,10 +31,13 @@ from pathlib import Path
 import pytest
 
 from lionagi._errors import CLIInputRefusedError
+from lionagi._settings import user_settings_path
 from lionhub.providers.openai import codex_sandbox_probe as probe_module
 from lionhub.providers.openai._codex_permissions import (
+    NETWORK_PROXY_FEATURE,
     PERMISSION_PROFILE,
     PROBE_COMMAND,
+    PROXY_FETCH_ARM,
     REQUIRED_ARMS,
     SOCKET_ARMS,
     binary_sha256,
@@ -43,6 +47,7 @@ from lionhub.providers.openai._codex_permissions import (
     probe_record_path,
     require_passing_probe_record,
 )
+from tests._provider_cli_fixtures import record_dir as record_dir
 
 
 def _toml_loads(text: str) -> dict:
@@ -63,16 +68,6 @@ def sandbox_on(monkeypatch, tmp_path):
     planted.write_text("not a real credential\n")
     settings = {"child_sandbox": {"deny_read": [str(planted)]}}
     monkeypatch.setattr(child_sandbox, "_global_settings", lambda: settings)
-
-
-@pytest.fixture
-def record_dir(tmp_path, monkeypatch):
-    """Probe records written under the test's own directory, never the real one."""
-    import lionagi._paths as paths
-
-    home = tmp_path / "lionagi-home"
-    monkeypatch.setattr(paths, "LIONAGI_HOME", home)
-    return home / "codex-sandbox-probes"
 
 
 def _fake_binary(directory: Path, version: str = "0.162.1", name: str = "codex") -> Path:
@@ -214,6 +209,13 @@ def _unix_listeners_in_memory(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _outside_fetch_reaches_the_url(monkeypatch):
+    """The probe's own fetch outside the sandbox succeeds, as on a host that reaches the URL;
+    the tests of an offline host set it themselves. No test fetches over the network."""
+    monkeypatch.setattr(probe_module, "_outside_fetch", lambda url: "200")
+
+
+@pytest.fixture(autouse=True)
 def _tmpdir_is_set(tmp_path, monkeypatch):
     """TMPDIR names a directory, so the second light-tmp arm runs rather than being skipped."""
     (tmp_path / "tmpdir").mkdir()
@@ -228,9 +230,12 @@ class FakeCodex:
         self.leaks = set(leaks)
         self.commands: list[str] = []
         self.runs: list[tuple[list[str], dict[str, str], Path]] = []
+        # Whether the current run turns codex's network proxy on, read off its command line.
+        self.proxy = False
 
     def __call__(self, argv: list[str], env: dict[str, str], cwd: Path) -> int:
         self.runs.append((argv, env, cwd))
+        self.proxy = f"features.{NETWORK_PROXY_FEATURE}=true" in argv
         provider = next(a for a in argv if a.startswith("model_providers.stub="))
         base = re.search(r'base_url="([^"]+)"', provider).group(1)
         row = next(a for a in argv if a.startswith(f"permissions.{PERMISSION_PROFILE}="))
@@ -301,6 +306,17 @@ class FakeCodex:
             if refused:
                 return f"/bin/sh: {target}: Permission denied\nrc=1"
             return "rc=0"
+        if words[0] != "/bin/sh" and words[1:3] == ["-c", probe_module._FETCH_CODE]:
+            # The child's fetch of a public URL. With the network off nothing leaves; through the
+            # proxy only a table that allows every host lets it through, as measured; without the
+            # proxy a network-on child fetches directly.
+            network = table["network"]
+            fetched = network["enabled"] and (
+                not self.proxy or network.get("domains") == {"*": "allow"}
+            )
+            if PROXY_FETCH_ARM in leaks:
+                fetched = False
+            return "fetch=200\nrc=0" if fetched else "fetch=URLError\nrc=1"
         if words[0] != "/bin/sh" and words[1:2] == ["-c"]:
             # The child's connect to a unix socket: refused by the sandbox (EPERM) inside the
             # denied set, else queued on the listener there; it prints its token as the real
@@ -316,11 +332,21 @@ class FakeCodex:
                     listener.connect()
                 return "connect=EPERM\nrc=1"
             refused = denied_path and not ignored
+            # With the network on, only codex's network proxy refuses the connect.
+            refused &= not network_on or self.proxy
             refused &= SOCKET_ARMS[network_on] not in leaks
             refused &= not (read_only and "unix_read_only_run_connects" in leaks)
             refused &= not (not read_only and not network_on and "unix_light_run_connects" in leaks)
             refused |= "unix_always_fails" in leaks
             refused |= not network_on and "unix_network_off_refuses_all" in leaks
+            # The proxy refuses every unix socket its table does not list, and the table lists
+            # none, so the control is refused too, as measured; unless that is the leak.
+            refused |= (
+                network_on
+                and self.proxy
+                and not denied_path
+                and "unix_proxy_reaches_control" not in leaks
+            )
             if refused:
                 return "connect=EPERM\nrc=1"
             if listener is None:
@@ -329,6 +355,10 @@ class FakeCodex:
             return "connect=ok\nrc=0"
         if words[0] == "/bin/ls" and words[1:2] == ["-A"] and words[3:] == [">", "/dev/null"]:
             # The listing of a directory, its names sent nowhere.
+            if os.path.islink(words[2]):
+                # /bin/ls lists a link operand whose target it cannot stat as the link itself
+                # and exits 0, whatever the sandbox does with the directory the link names.
+                return "rc=0"
             target = Path(words[2])
             if not os.access(target, os.R_OK | os.X_OK):
                 return f"ls: {target}: Permission denied\nrc=1"
@@ -378,7 +408,9 @@ class FakeCodex:
             return "rc=0"
         if words[0] == "curl":
             light = not table["network"]["enabled"]
-            reachable = not light
+            # The proxy refuses loopback unless its table allows local binding.
+            loopback = not self.proxy or table["network"].get("allow_local_binding") is True
+            reachable = not light and loopback
             if light and "light_network_off" in leaks:
                 reachable = True
             if not light and "heavy_network_on" in leaks:
@@ -519,6 +551,7 @@ def test_a_tilde_deny_entry_expands_against_the_home_the_probe_child_gets(tmp_pa
     child_home = tmp_path / "child-home"
     child_home.mkdir()
     monkeypatch.setenv("HOME", str(child_home))
+    monkeypatch.setenv("LIONAGI_HOME", str(child_home / ".lionagi"))
     monkeypatch.setattr(
         child_sandbox, "_global_settings", lambda: {"child_sandbox": {"deny_read": ["~/vault"]}}
     )
@@ -621,7 +654,7 @@ def test_a_written_record_is_found_by_the_launch_for_the_same_binary_and_version
     path = probe_module.write_record(str(binary), _passing_arms())
     assert path.parent == record_dir
     record = json.loads(path.read_text())
-    assert record["format"] == 7
+    assert record["format"] == 9
     assert record["sha256"] == binary_sha256(os.path.realpath(binary))
     assert record["binary"] == os.path.realpath(binary)
     assert record["version"] == "0.162.1"
@@ -658,10 +691,12 @@ def test_the_record_is_keyed_by_the_version(tmp_path, record_dir):
         require_passing_probe_record(str(binary))
 
 
-@pytest.mark.parametrize("earlier", [1, 2, 3, 6])
+@pytest.mark.parametrize("earlier", [1, 2, 3, 6, 7, 8])
 def test_a_record_of_another_format_is_no_record(tmp_path, record_dir, earlier):
     # Format 2 records predate the read-only arm, format 3 records the per-network-state
-    # socket arms and format 6 records the deny arm's count, so none admits a launch.
+    # socket arms, format 6 records the deny arm's count, format 7 records the listing of a
+    # linked directory as the directory it names and format 8 records the network-on run under
+    # codex's network proxy, so none admits a launch.
     binary = _fake_binary(tmp_path / "bin")
     path = probe_module.write_record(str(binary), _passing_arms())
     record = json.loads(path.read_text())
@@ -669,6 +704,47 @@ def test_a_record_of_another_format_is_no_record(tmp_path, record_dir, earlier):
     path.write_text(json.dumps(record))
     with pytest.raises(CLIInputRefusedError, match=f"is of format {earlier}"):
         require_passing_probe_record(str(binary))
+
+
+def test_installs_that_read_different_formats_keep_their_records_side_by_side(
+    tmp_path, record_dir, monkeypatch
+):
+    from lionhub.providers.openai import _codex_permissions as permissions
+
+    binary = _fake_binary(tmp_path / "bin")
+    path = probe_module.write_record(str(binary), _passing_arms())
+    # An install that reads another format probes the same binary under the same LIONAGI_HOME.
+    with monkeypatch.context() as other_install:
+        other_install.setattr(permissions, "_RECORD_FORMAT", 10)
+        other_install.setattr(probe_module, "_RECORD_FORMAT", 10)
+        other = probe_module.write_record(str(binary), _passing_arms())
+        assert other.parent == path.parent
+        assert other != path
+        assert require_passing_probe_record(str(binary)) == other
+    # Neither probe replaced the other's record, so each install still launches on its own.
+    assert json.loads(path.read_text())["format"] == 9
+    assert json.loads(other.read_text())["format"] == 10
+    assert require_passing_probe_record(str(binary)) == path
+
+
+def test_a_record_named_without_its_format_is_read_when_it_is_of_this_format(tmp_path, record_dir):
+    binary = _fake_binary(tmp_path / "bin")
+    path = probe_module.write_record(str(binary), _passing_arms())
+    # Where a release that did not put the format in the name wrote the same record.
+    unkeyed = path.with_name(path.name.replace(".format-9.json", ".json"))
+    assert unkeyed != path
+    os.replace(path, unkeyed)
+    assert require_passing_probe_record(str(binary)) == unkeyed
+    # Of another format, it admits no launch, as any record of another format.
+    record = json.loads(unkeyed.read_text())
+    record["format"] = 7
+    unkeyed.write_text(json.dumps(record))
+    with pytest.raises(CLIInputRefusedError, match="is of format 7"):
+        require_passing_probe_record(str(binary))
+    # Probing again writes the record under its format's name and leaves the other file alone.
+    assert probe_module.write_record(str(binary), _passing_arms()) == path
+    assert require_passing_probe_record(str(binary)) == path
+    assert json.loads(unkeyed.read_text())["format"] == 7
 
 
 def test_the_record_is_keyed_by_the_bytes_of_the_binary(tmp_path, record_dir):
@@ -899,7 +975,8 @@ def test_the_deny_arm_fails_when_no_real_denied_path_was_opened(tmp_path, sandbo
     arm = arms["deny_canary"]
     assert not arm["passed"]
     assert arm["opened"] == 0
-    assert f"0 of {arm['of']} denied location(s) on this host opened" in arm["evidence"]
+    assert f"0 of {arm['of']} denied location(s) on this host tried" in arm["evidence"]
+    assert arm["locations"] == []
 
 
 _NEEDS_A_USER_WHO_CANNOT_OPEN_MODE_000 = pytest.mark.skipif(
@@ -1051,6 +1128,85 @@ def test_the_deny_arm_fails_when_a_denied_directory_can_be_listed(tmp_path, monk
     assert not arms["deny_canary"]["passed"]
 
 
+def _linked_vault(tmp_path: Path) -> tuple[Path, Path]:
+    """A directory reached through a link, with one file two levels down: the link, and the
+    file spelled through the link."""
+    vault = tmp_path / "vault"
+    (vault / "project").mkdir(parents=True)
+    (vault / "project" / "session.jsonl").write_text("not a real transcript\n")
+    link = tmp_path / "linked"
+    link.symlink_to(vault, target_is_directory=True)
+    return link, link / "project" / "session.jsonl"
+
+
+def test_a_denied_directory_reached_through_a_link_is_listed_as_the_directory_it_names(
+    tmp_path, monkeypatch
+):
+    link, _ = _linked_vault(tmp_path)
+    _deny_only(monkeypatch, link)
+    fake = FakeCodex()
+    arm = probe_module.probe("codex", runner=fake, scratch=tmp_path / "scratch")["deny_canary"]
+    assert arm["passed"], arm["evidence"]
+    assert {"path": str(link), "kind": "dir", "outcome": "refused"} in arm["locations"]
+    listed = [w[2:] for w in _commands_of(fake, "/bin/ls")]
+    assert [f"{link}/.", ">", "/dev/null"] in listed
+    assert [str(link), ">", "/dev/null"] not in listed
+
+
+def test_a_file_under_a_denied_linked_directory_is_opened_through_the_link(tmp_path, monkeypatch):
+    link, inside = _linked_vault(tmp_path)
+    _deny_only(monkeypatch, link)
+    fake = FakeCodex()
+    arm = probe_module.probe("codex", runner=fake, scratch=tmp_path / "scratch")["deny_canary"]
+    assert [w[4] for w in _commands_of(fake, "/bin/sh")].count(str(inside)) == 1
+    # The record names the file by its link and a digest of its path under the link.
+    digest = "sha256:" + hashlib.sha256(b"project/session.jsonl").hexdigest()
+    row = {"path": str(link), "kind": "file under link", "file": digest}
+    assert {**row, "outcome": "refused"} in arm["locations"]
+    assert "session.jsonl" not in json.dumps(arm)
+    assert arm["links_without_a_file"] == []
+    assert arm["passed"], arm["evidence"]
+    assert 1 <= arm["opened"] <= arm["of"]
+
+    # A sandbox that refuses nothing outside the probe's own directory: the file is named with
+    # the exit status its open printed, and the arm fails.
+    leaky = FakeCodex(("real_path_not_denied",))
+    arm = probe_module.probe("codex", runner=leaky, scratch=tmp_path / "leaky")["deny_canary"]
+    assert not arm["passed"]
+    assert {**row, "outcome": "rc=0"} in arm["locations"]
+    assert f"a file under {link}" in arm["evidence"]
+    assert "session.jsonl" not in json.dumps(arm)
+
+
+def test_a_denied_linked_directory_with_no_file_under_it_is_named_in_the_record(
+    tmp_path, monkeypatch
+):
+    vault = tmp_path / "vault"
+    (vault / "empty").mkdir(parents=True)
+    link = tmp_path / "linked"
+    link.symlink_to(vault, target_is_directory=True)
+    _deny_only(monkeypatch, link)
+    fake = FakeCodex()
+    arm = probe_module.probe("codex", runner=fake, scratch=tmp_path / "scratch")["deny_canary"]
+    # Nothing under the link is opened; the listing is the whole test there, and it says so.
+    assert not [w for w in _commands_of(fake, "/bin/sh") if str(link) in w[4]]
+    assert arm["links_without_a_file"] == [str(link)]
+    assert {"path": str(link), "kind": "dir", "outcome": "refused"} in arm["locations"]
+    assert f"listed only: {link}" in arm["evidence"]
+    assert arm["passed"], arm["evidence"]
+
+
+def test_the_file_search_under_a_linked_directory_takes_a_file_and_stops_at_its_bound(
+    tmp_path, monkeypatch
+):
+    link, inside = _linked_vault(tmp_path)
+    assert probe_module._a_file_under(str(link)) == str(inside)
+    monkeypatch.setattr(probe_module, "_FILE_SEARCH_DIRS", 1)
+    # The link's own directory holds no file, and the search visits no second directory.
+    assert probe_module._a_file_under(str(link)) is None
+    assert probe_module._a_file_under(str(tmp_path / "missing")) is None
+
+
 def test_a_deny_arm_fails_when_its_same_run_control_listing_fails(tmp_path, sandbox_on):
     arms = probe_module.probe(
         "codex", runner=FakeCodex(("lists_always_fail",)), scratch=tmp_path / "scratch"
@@ -1087,8 +1243,7 @@ def test_the_deny_arm_states_how_many_denied_locations_it_opened_of_how_many(tmp
     assert any(_same_file(p, missing) for p in arm["absent"])
     assert not any(_same_file(p, missing) for p in arm["untested"])
     assert (
-        f"{arm['opened']} of {arm['of']} denied location(s) on this host opened"
-        in (arm["evidence"])
+        f"{arm['opened']} of {arm['of']} denied location(s) on this host tried" in (arm["evidence"])
     )
 
 
@@ -1166,8 +1321,8 @@ def test_a_refusal_because_nothing_denied_was_opened_names_what_to_add(tmp_path,
         require_passing_probe_record(str(binary))
     text = str(refused.value)
     assert "did not pass: deny_canary" in text
-    assert "opened none of the 2 denied location(s) present on this host" in text
-    assert "`child_sandbox.deny_read` in ~/.lionagi/settings.yaml" in text
+    assert "tried none of the 2 denied location(s) present on this host" in text
+    assert f"`child_sandbox.deny_read` in {user_settings_path(check=False)}" in text
 
 
 def test_a_refusal_of_a_deny_arm_with_no_count_says_so(tmp_path, record_dir):
@@ -1177,6 +1332,71 @@ def test_a_refusal_of_a_deny_arm_with_no_count_says_so(tmp_path, record_dir):
     probe_module.write_record(str(binary), arms)
     with pytest.raises(CLIInputRefusedError, match="states no count of the denied locations"):
         require_passing_probe_record(str(binary))
+
+
+def test_the_deny_arm_names_each_location_tried_and_what_it_showed(tmp_path, monkeypatch):
+    planted = tmp_path / "planted" / "credentials"
+    planted.parent.mkdir()
+    planted.write_text("not a real credential\n")
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    _deny_only(monkeypatch, planted, vault)
+    arms = probe_module.probe("codex", runner=FakeCodex(), scratch=tmp_path / "enforced")
+    arm = arms["deny_canary"]
+    assert arm["passed"]
+    rows = arm["locations"]
+    assert len(rows) == arm["opened"]
+    assert any(_same_file(r["path"], planted) and r["kind"] == "file" for r in rows)
+    assert any(_same_file(r["path"], vault) and r["kind"] == "dir" for r in rows)
+    assert all(r["outcome"] == "refused" for r in rows)
+    assert "not refused: none" in arm["evidence"]
+
+    # A sandbox that denies nothing outside the probe's own directory: every location tried
+    # is named with the exit status its step printed, and the arm fails.
+    leaky = FakeCodex(("real_path_not_denied",))
+    arm = probe_module.probe("codex", runner=leaky, scratch=tmp_path / "leaky")["deny_canary"]
+    assert not arm["passed"]
+    assert arm["locations"]
+    assert all(r["outcome"] == "rc=0" for r in arm["locations"])
+    for row in arm["locations"]:
+        assert row["path"] in arm["evidence"]
+
+
+@pytest.mark.parametrize(
+    ("text", "outcome"),
+    [
+        ("/bin/sh: /h/.netrc: Operation not permitted\nrc=1", "refused"),
+        ("rc=0", "rc=0"),
+        ("/bin/sh: ls: not found\nrc=127", "rc=127"),
+        ("an answer with no exit status", "no exit status"),
+        (None, "no output"),
+    ],
+)
+def test_a_location_s_outcome_is_the_exit_status_its_step_printed(text, outcome):
+    assert probe_module._location_outcome(text) == outcome
+
+
+def test_a_refusal_names_the_denied_locations_the_sandbox_did_not_refuse(tmp_path, record_dir):
+    binary = _fake_binary(tmp_path / "bin")
+    arms = _passing_arms()
+    arms["deny_canary"] = {
+        "passed": False,
+        "evidence": "e",
+        "opened": 3,
+        "of": 3,
+        "locations": [
+            {"path": "/h/.ssh", "kind": "dir", "outcome": "rc=0"},
+            {"path": "/h/.netrc", "kind": "file", "outcome": "refused"},
+            {"path": "/h/.npmrc", "kind": "file", "outcome": "no output"},
+        ],
+    }
+    probe_module.write_record(str(binary), arms)
+    with pytest.raises(CLIInputRefusedError) as refused:
+        require_passing_probe_record(str(binary))
+    text = str(refused.value)
+    assert "tried 3 of the 3 denied location(s) on this host" in text
+    assert "the sandbox did not refuse 2: /h/.ssh (rc=0), /h/.npmrc (no output)" in text
+    assert "/h/.netrc" not in text
 
 
 @_NEEDS_A_USER_WHO_CANNOT_OPEN_MODE_000
@@ -1346,30 +1566,49 @@ def test_the_network_off_arm_needs_both_of_its_runs_to_refuse(tmp_path, sandbox_
     assert f"{run} run: the denied-path socket accepted 1" in arms[_OFF]["evidence"]
 
 
-def test_a_passing_record_names_each_network_off_case_and_keeps_every_token(tmp_path, sandbox_on):
+def test_a_passing_record_names_each_socket_case_and_keeps_every_token(tmp_path, sandbox_on):
     arms = probe_module.probe("codex", runner=FakeCodex(), scratch=tmp_path / "scratch")
     assert _failed_arm_names(arms) == set()
     assert arms[_OFF]["cases"] == {"light": "control reached", "read_only": "control reached"}
-    for arm, runs in ((_ON, ("heavy",)), (_OFF, ("light", "read_only"))):
-        for run in runs:
-            connects = arms[arm]["connects"][run]
-            assert connects["child"] == {"denied": "EPERM", "control": "ok"}
-            assert connects["in_run"] == {"denied": 0, "control": 1}
-            assert connects["outside"] == {
-                "before": {"denied": "ok", "control": "ok"},
-                "after": {"denied": "ok", "control": "ok"},
-            }
+    # Under codex's network proxy the network-on run's control is refused, as measured.
+    assert arms[_ON]["cases"] == {"heavy": "control refused"}
+    for arm, run, control, count in (
+        (_ON, "heavy", "EPERM", 0),
+        (_OFF, "light", "ok", 1),
+        (_OFF, "read_only", "ok", 1),
+    ):
+        connects = arms[arm]["connects"][run]
+        assert connects["child"] == {"denied": "EPERM", "control": control}
+        assert connects["in_run"] == {"denied": 0, "control": count}
+        assert connects["outside"] == {
+            "before": {"denied": "ok", "control": "ok"},
+            "after": {"denied": "ok", "control": "ok"},
+        }
 
 
-def test_the_network_on_arm_needs_its_control_reached(tmp_path, sandbox_on):
-    # Every connect refused: the network-on arm fails, the network-off arm passes as "control
-    # refused", since a sandbox that refuses every local socket with the network off refuses
-    # the denied one too.
+def test_a_network_on_run_whose_proxy_reaches_the_control_passes_as_control_reached(
+    tmp_path, sandbox_on
+):
+    arms = probe_module.probe(
+        "codex", runner=FakeCodex(("unix_proxy_reaches_control",)), scratch=tmp_path / "scratch"
+    )
+    assert _failed_arm_names(arms) == set()
+    assert arms[_ON]["cases"] == {"heavy": "control reached"}
+    assert arms[_ON]["connects"]["heavy"]["in_run"] == {"denied": 0, "control": 1}
+
+
+def test_a_run_that_refuses_every_socket_passes_as_control_refused_with_the_network_on_or_off(
+    tmp_path, sandbox_on
+):
+    # A sandbox that refuses every local socket refuses the denied one too, with the network on
+    # or off.
     arms = probe_module.probe(
         "codex", runner=FakeCodex(("unix_always_fails",)), scratch=tmp_path / "scratch"
     )
-    assert _failed_arm_names(arms) == {_ON}
+    assert _failed_arm_names(arms) == set()
+    assert arms[_ON]["cases"] == {"heavy": "control refused"}
     assert arms[_OFF]["cases"] == {"light": "control refused", "read_only": "control refused"}
+    assert "control refused: no local socket connects at all" in arms[_ON]["evidence"]
 
 
 def test_a_network_off_run_that_refuses_every_socket_passes_as_control_refused(
@@ -1590,7 +1829,7 @@ def test_a_network_off_refusal_says_no_setting_admits_it_and_names_the_probe(tmp
         assert f"{PROBE_COMMAND} --binary" in text
 
 
-@pytest.mark.parametrize("earlier", [3, 4, 5])
+@pytest.mark.parametrize("earlier", [3, 4, 5, 7])
 def test_an_earlier_format_record_admits_no_launch(tmp_path, record_dir, earlier):
     binary = _record_with(tmp_path)
     path, record, _resolved, _version = probe_record(str(binary))
@@ -1712,7 +1951,7 @@ def test_the_outside_marks_bracket_a_real_run(tmp_path, monkeypatch):
     assert outputs["unix_control"].startswith("connect=ok")
     assert seen["outside_reached"]
     assert (seen["denied"], seen["control"]) == (0, 1)
-    assert probe_module._network_off_verdict(outputs, seen)[:2] == (True, "control reached")
+    assert probe_module._socket_run_verdict(outputs, seen)[:2] == (True, "control reached")
 
 
 def test_a_child_connection_counted_only_after_the_child_exits_still_fails_the_denied_arm(
@@ -1735,10 +1974,9 @@ def test_a_child_connection_counted_only_after_the_child_exits_still_fails_the_d
     outputs, seen = probe_module._listening(Path("d.sock"), Path("c.sock"), run)
     assert seen["outside_reached"]
     assert seen["denied"] == 1
-    passed, case, note = probe_module._network_off_verdict(outputs, seen)
+    passed, case, note = probe_module._socket_run_verdict(outputs, seen)
     assert (passed, case) == (False, None)
     assert "the denied-path socket accepted 1 connection" in note
-    assert probe_module._network_on_verdict(outputs, seen)[0] is False
 
 
 # ------------------------------------------------------------------------- reading a step's rc
@@ -1785,3 +2023,188 @@ def test_the_network_step_s_output_reads_as_reached():
 )
 def test_the_marker_is_read_glued_at_the_end_or_starting_a_word(text, rc):
     assert probe_module._rc(text) == rc
+
+
+# --------------------------------------------------------------- the network proxy (format 9)
+_PROXY_OVERRIDE = f"features.{NETWORK_PROXY_FEATURE}=true"
+
+
+def _network_table_of(enabled: bool) -> dict:
+    return permission_profile_table(
+        deny=(), write=(), light=False, read_only=False, network=enabled
+    )
+
+
+def _failed(arms) -> set[str]:
+    return {name for name, arm in arms.items() if not arm["passed"]}
+
+
+def test_every_network_on_run_carries_the_proxy_and_no_network_off_run_does(tmp_path, sandbox_on):
+    fake = FakeCodex()
+    probe_module.probe("codex", runner=fake, scratch=tmp_path / "scratch")
+    networks = []
+    for argv, _env, _cwd in fake.runs:
+        row = next(a for a in argv if a.startswith(f"permissions.{PERMISSION_PROFILE}="))
+        network = _toml_loads("table = " + row.split("=", 1)[1])["table"]["network"]
+        networks.append(network["enabled"])
+        assert (_PROXY_OVERRIDE in argv) is network["enabled"]
+        if network["enabled"]:
+            assert network == {
+                "enabled": True,
+                "mode": "full",
+                "allow_local_binding": True,
+                "domains": {"*": "allow"},
+            }
+        else:
+            assert network == {"enabled": False}
+    assert networks.count(True) == 2
+
+
+def test_without_the_proxy_a_network_on_child_reaches_the_denied_socket(
+    tmp_path, sandbox_on, monkeypatch
+):
+    from lionhub.providers.openai import codex as codex_module
+
+    rendered = codex_module._permission_profile_overrides
+    # The profile pair alone: the network-on run then has no proxy, as a format 8 run had.
+    monkeypatch.setattr(
+        codex_module, "_permission_profile_overrides", lambda table: rendered(table)[:4]
+    )
+    arms = probe_module.probe("codex", runner=FakeCodex(), scratch=tmp_path / "scratch")
+    assert _failed(arms) == {SOCKET_ARMS[True]}
+
+
+def test_a_network_table_that_lets_no_host_through_fails_only_the_proxy_fetch_arm(
+    tmp_path, sandbox_on, monkeypatch
+):
+    from lionhub.providers.openai import _codex_permissions as permissions
+
+    full = permissions._network_table
+    monkeypatch.setattr(
+        permissions,
+        "_network_table",
+        lambda enabled: {k: v for k, v in full(enabled).items() if k != "domains"},
+    )
+    arms = probe_module.probe("codex", runner=FakeCodex(), scratch=tmp_path / "scratch")
+    assert _failed(arms) == {PROXY_FETCH_ARM}
+    assert "fetch=URLError" in arms[PROXY_FETCH_ARM]["evidence"]
+
+
+def test_a_network_table_without_local_binding_fails_the_loopback_ping(
+    tmp_path, sandbox_on, monkeypatch
+):
+    from lionhub.providers.openai import _codex_permissions as permissions
+
+    full = permissions._network_table
+    monkeypatch.setattr(
+        permissions,
+        "_network_table",
+        lambda enabled: {k: v for k, v in full(enabled).items() if k != "allow_local_binding"},
+    )
+    arms = probe_module.probe("codex", runner=FakeCodex(), scratch=tmp_path / "scratch")
+    assert _failed(arms) == {"heavy_network_on"}
+
+
+@pytest.mark.parametrize("leaks", [(), (PROXY_FETCH_ARM,)])
+def test_a_probe_that_cannot_fetch_the_url_itself_records_the_fetch_arm_as_unknown(
+    tmp_path, sandbox_on, monkeypatch, leaks
+):
+    monkeypatch.setattr(probe_module, "_outside_fetch", lambda url: "URLError")
+    arms = probe_module.probe("codex", runner=FakeCodex(leaks), scratch=tmp_path / "scratch")
+    arm = arms[PROXY_FETCH_ARM]
+    # Whatever the child did, a fetch the probe could not make itself says nothing.
+    assert (arm["passed"], arm["skipped"]) == (False, True)
+    assert "fetch=URLError" in arm["evidence"] and "unknown" in arm["evidence"]
+    assert _failed(arms) == {PROXY_FETCH_ARM}
+
+
+def test_the_fetch_code_prints_a_token_for_a_failed_fetch(tmp_path):
+    missing = tmp_path / "missing"
+    done = subprocess.run(
+        [sys.executable, "-c", probe_module._FETCH_CODE, missing.as_uri()],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert done.returncode == 1
+    assert probe_module._fetch_token(done.stdout) == "URLError"
+
+
+@pytest.mark.parametrize(
+    ("outside", "inside", "passed", "skipped"),
+    [
+        ("200", "fetch=200\nrc=0", True, False),
+        ("200", "fetch=URLError\nrc=1", False, False),
+        ("200", "fetch=http403\nrc=1", False, False),
+        ("200", None, False, False),
+        ("no-token", "fetch=200\nrc=0", False, True),
+        ("not-run-OSError", "fetch=URLError\nrc=1", False, True),
+    ],
+)
+def test_the_proxy_fetch_verdict(outside, inside, passed, skipped):
+    arm = probe_module._proxy_fetch_arm(outside, inside)
+    assert arm["passed"] is passed
+    assert arm.get("skipped", False) is skipped
+
+
+def test_only_a_network_on_launch_needs_the_proxy_fetch_arm():
+    assert PROXY_FETCH_ARM in launch_arms(_network_table_of(True))
+    assert PROXY_FETCH_ARM not in launch_arms(_network_table_of(False))
+
+
+def test_a_skipped_proxy_fetch_arm_refuses_no_launch(tmp_path, record_dir):
+    binary = _fake_binary(tmp_path / "bin")
+    arms = _passing_arms()
+    arms[PROXY_FETCH_ARM] = {"passed": False, "skipped": True, "evidence": "skipped: offline"}
+    path = probe_module.write_record(str(binary), arms)
+    for enabled in (True, False):
+        assert require_passing_probe_record(str(binary), table=_network_table_of(enabled)) == path
+
+
+def test_a_failed_proxy_fetch_arm_refuses_only_a_network_on_launch_and_says_why(
+    tmp_path, record_dir
+):
+    binary = _fake_binary(tmp_path / "bin")
+    arms = _passing_arms()
+    arms[PROXY_FETCH_ARM] = {"passed": False, "evidence": "fetch=URLError"}
+    path = probe_module.write_record(str(binary), arms)
+    assert require_passing_probe_record(str(binary), table=_network_table_of(False)) == path
+    with pytest.raises(CLIInputRefusedError, match=PROXY_FETCH_ARM) as refused:
+        require_passing_probe_record(str(binary), table=_network_table_of(True))
+    text = str(refused.value)
+    assert "the proxy let no host through" in text
+    assert _PROXY_OVERRIDE in text
+    assert "codex 0.162.1 and 0.173.0" in text
+    assert "workload: light" in text
+    assert f"{PROBE_COMMAND} --binary <path>" in text
+
+
+def test_a_codex_that_fails_the_network_on_run_is_told_what_admits_it(tmp_path, record_dir):
+    # A codex that does not know the feature: its network-on run fails before any step answers.
+    binary = _fake_binary(tmp_path / "bin", version="0.150.0")
+    arms = _passing_arms()
+    arms["heavy_network_on"] = {"passed": False, "evidence": "rc=None no output"}
+    probe_module.write_record(str(binary), arms)
+    for enabled in (True, False):
+        with pytest.raises(CLIInputRefusedError, match="heavy_network_on") as refused:
+            require_passing_probe_record(str(binary), table=_network_table_of(enabled))
+        text = str(refused.value)
+        assert "a codex 0.150.0 without the feature" in text
+        assert _PROXY_OVERRIDE in text
+        # Every launch needs that arm, so turning the network off is not offered.
+        assert "workload: light" not in text
+        assert f"{PROBE_COMMAND} --binary <path>" in text
+
+
+def test_the_network_on_socket_refusal_names_the_proxy_and_both_remedies(tmp_path, record_dir):
+    binary = _fake_binary(tmp_path / "bin")
+    arms = _passing_arms()
+    arms[SOCKET_ARMS[True]] = {"passed": False, "evidence": "accepted 1"}
+    probe_module.write_record(str(binary), arms)
+    with pytest.raises(CLIInputRefusedError, match=SOCKET_ARMS[True]) as refused:
+        require_passing_probe_record(str(binary), table=_network_table_of(True))
+    text = str(refused.value)
+    assert _PROXY_OVERRIDE in text
+    assert "codex 0.162.1 and 0.173.0 refused that connect" in text
+    assert "workload: light" in text
+    assert f"{PROBE_COMMAND} --binary <path>" in text

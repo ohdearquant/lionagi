@@ -37,6 +37,8 @@ from lionhub.providers.openai._codex_permissions import (
 )
 from lionhub.providers.openai._codex_profile import codex_home_for_env
 from lionhub.providers.openai.codex import CodexCodeRequest, toml_override_value
+from tests._provider_cli_fixtures import record_dir as record_dir
+from tests._provider_cli_fixtures import sandbox_on as sandbox_on
 
 
 def _toml_loads(text: str) -> dict:
@@ -103,30 +105,12 @@ def _expected_profile(env, *, write, light=False, read_only=False, network=False
 
 
 @pytest.fixture
-def sandbox_on(monkeypatch):
-    """The child sandbox on with the default policy (the suite switches it off by default)."""
-    import lionhub.agent.child_sandbox as child_sandbox
-
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
-
-
-@pytest.fixture
 def sandbox_off(monkeypatch):
     import lionhub.agent.child_sandbox as child_sandbox
 
     monkeypatch.setattr(
         child_sandbox, "_global_settings", lambda: {"child_sandbox": {"enabled": False}}
     )
-
-
-@pytest.fixture
-def record_dir(tmp_path, monkeypatch):
-    """Probe records written under the test's own directory, never the real one."""
-    import lionagi._paths as paths
-
-    home = tmp_path / "lionagi-home"
-    monkeypatch.setattr(paths, "LIONAGI_HOME", home)
-    return home / "codex-sandbox-probes"
 
 
 def _fake_binary(directory: Path, version: str = "0.162.1") -> Path:
@@ -415,6 +399,94 @@ def test_a_project_codex_config_is_refused(tmp_path, sandbox_on, passing_binary,
     cwd.mkdir(parents=True, exist_ok=True)
     with pytest.raises(CLIInputRefusedError, match="codex would read the project config"):
         _gate(cwd, _home(tmp_path))
+
+
+_NETWORKED = "[sandbox_workspace_write]\nnetwork_access = true\n"
+
+
+def test_a_network_on_launch_runs_under_codex_network_proxy_and_a_network_off_one_does_not(
+    tmp_path, sandbox_on, passing_binary
+):
+    project = _project(tmp_path)
+    heavy = _codex(project, _home(tmp_path, _NETWORKED), sandbox="workspace-write")
+    overrides = _pairs(heavy, "-c")
+    # The profile pair, then the feature whose policy the table's network entry is, last.
+    assert overrides[-3].startswith("default_permissions=")
+    assert overrides[-2].startswith(f"permissions.{PERMISSION_PROFILE}=")
+    assert overrides[-1] == "features.network_proxy=true"
+    assert _profile_table(heavy)["network"] == {
+        "enabled": True,
+        "mode": "full",
+        "allow_local_binding": True,
+        "domains": {"*": "allow"},
+    }
+    for kw in ({"workload": "light"}, {"sandbox": "read-only"}):
+        args = _codex(project, _home(tmp_path, _NETWORKED), **kw)
+        assert not [o for o in _pairs(args, "-c") if o.startswith("features.")]
+        assert _profile_table(args)["network"] == {"enabled": False}
+
+
+@pytest.mark.parametrize(
+    ("kw", "named"),
+    [
+        ({"config_overrides": {"features.network_proxy": False}}, "set features.network_proxy"),
+        (
+            {"config_overrides": {"features": {"network_proxy": {"enabled": True}}}},
+            "set features.network_proxy",
+        ),
+        # Split at dots this key names a feature called '"network_proxy"'; read as TOML it names
+        # network_proxy, and either reading is refused.
+        ({"config_overrides": {'features."network_proxy"': False}}, "set features.network_proxy"),
+        (
+            {"config_overrides": {"profiles.p.features.network_proxy": False}},
+            "set profiles.p.features.network_proxy",
+        ),
+        ({"disable_features": ["network_proxy"]}, "disable_features names network_proxy"),
+    ],
+)
+def test_a_network_on_launch_refuses_a_second_network_proxy_setting(
+    tmp_path, sandbox_on, passing_binary, kw, named
+):
+    with pytest.raises(CLIInputRefusedError, match=named) as refused:
+        _gate(_project(tmp_path), _home(tmp_path, _NETWORKED), sandbox="workspace-write", **kw)
+    assert "nothing else may set the proxy" in str(refused.value)
+    assert "workload: light" in str(refused.value)
+
+
+def test_a_network_off_launch_does_not_read_the_network_proxy_setting(
+    tmp_path, sandbox_on, passing_binary
+):
+    # Network-off launches carry no proxy, so a setting of it is left as it was.
+    assert (
+        _gate(
+            _project(tmp_path),
+            _home(tmp_path),
+            sandbox="workspace-write",
+            config_overrides={"features.network_proxy": False},
+            disable_features=["network_proxy"],
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        "[features]\nnetwork_proxy = false\n",
+        "[features.network_proxy]\nenabled = true\n",
+    ],
+)
+def test_a_user_config_that_sets_the_network_proxy_refuses_a_network_on_launch(
+    tmp_path, sandbox_on, passing_binary, config
+):
+    env = _home(tmp_path, config + _NETWORKED)
+    with pytest.raises(CLIInputRefusedError, match="sets features.network_proxy for the run") as r:
+        _gate(_project(tmp_path), env, sandbox="workspace-write")
+    assert "codex-home" in str(r.value)
+    # A run that ignores the user config reads none of it, the proxy setting included; the
+    # network setting it carries keeps the launch network-on, under the proxy.
+    args = _codex(_project(tmp_path), env, sandbox="workspace-write", ignore_user_config=True)
+    assert _pairs(args, "-c")[-1] == "features.network_proxy=true"
 
 
 def test_a_codex_binary_with_no_probe_record_is_refused(

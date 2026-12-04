@@ -4,12 +4,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from contextlib import suppress
+from functools import partial as _partial
 from typing import Any, Literal
 
-from fastapi import HTTPException, Query, Request
+from fastapi import HTTPException, Query, Request, Response
 
+from lionagi import _paths
 from lionagi.ln.concurrency import current_time, sleep
 from lionhub.serve.daemon.launch_access import (
     DECISION_TOKEN_HEADER,
@@ -18,6 +22,7 @@ from lionhub.serve.daemon.launch_access import (
 )
 from lionhub.serve.daemon.services._sse import sse_response
 
+from ..operator.attachments import OperatorAttachments
 from ..operator.coordinator import get_operator_coordinator
 from ..operator.store import (
     OperatorConflictError,
@@ -31,6 +36,7 @@ from ..operator.types import (
     CreateConversationRequest,
     DecideProposalRequest,
     ForkConversationRequest,
+    OperatorAttachment,
     OperatorTurnRequest,
     OperatorViewReport,
     UpdateConversationRequest,
@@ -40,6 +46,8 @@ from ..registry import studio_route
 # The name it logged under before the move, kept through 1.x so a handler on
 # lionagi.studio still receives it.
 _log = logging.getLogger("lionagi.studio.services.operator")
+_ATTACHMENT_SWEEP_INTERVAL_SECONDS = 300
+_attachment_sweep_task: asyncio.Task[None] | None = None
 
 
 def _http_error(exc: OperatorStoreError) -> HTTPException:
@@ -64,6 +72,21 @@ def _http_error(exc: OperatorStoreError) -> HTTPException:
     return HTTPException(status_code=status, detail=detail)
 
 
+def _attachments() -> OperatorAttachments:
+    return OperatorAttachments(
+        get_operator_coordinator().store, _paths.LIONAGI_HOME / "operator-attachments"
+    )
+
+
+async def _sweep_attachments() -> None:
+    while True:
+        try:
+            await _attachments().sweep()
+        except Exception:  # noqa: BLE001 -- a failed sweep does not stop the daemon or the next sweep
+            _log.warning("Could not complete the Operator attachment sweep.")
+        await sleep(_ATTACHMENT_SWEEP_INTERVAL_SECONDS)
+
+
 async def operator_startup() -> list[str]:
     """Recover Operator turns interrupted by a previous daemon exit.
 
@@ -85,14 +108,29 @@ async def operator_startup() -> list[str]:
             exc,
         )
         return []
-    return await get_operator_coordinator().startup()
+    recovered = await get_operator_coordinator().startup()
+    global _attachment_sweep_task
+    if _attachment_sweep_task is None or _attachment_sweep_task.done():
+        _attachment_sweep_task = asyncio.create_task(_sweep_attachments())
+    return recovered
 
 
 async def operator_shutdown() -> None:
+    global _attachment_sweep_task
+    task, _attachment_sweep_task = _attachment_sweep_task, None
+    if task is not None:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
     await get_operator_coordinator().shutdown()
 
 
-@studio_route("/operator/conversations", method="GET", area="operator")
+_delete = _partial(studio_route, method="DELETE", area="operator")
+_get = _partial(studio_route, method="GET", area="operator")
+_post = _partial(studio_route, method="POST", area="operator")
+
+
+@_get("/operator/conversations")
 async def list_operator_conversations(
     limit: int = Query(default=100, ge=1, le=500),
     status: Literal["active", "archived", "all"] = Query(default="active"),
@@ -106,7 +144,7 @@ async def list_operator_conversations(
         raise _http_error(exc) from exc
 
 
-@studio_route("/operator/conversations", method="POST", area="operator")
+@_post("/operator/conversations")
 async def create_operator_conversation(
     body: CreateConversationRequest | None = None,
 ) -> dict[str, Any]:
@@ -142,12 +180,7 @@ async def update_operator_conversation(
         raise _http_error(exc) from exc
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/fork",
-    method="POST",
-    area="operator",
-    status_code=201,
-)
+@_post("/operator/conversations/{conversation_id}/fork", status_code=201)
 async def fork_operator_conversation(
     conversation_id: str, body: ForkConversationRequest | None = None
 ) -> dict[str, Any]:
@@ -168,7 +201,7 @@ async def fork_operator_conversation(
         raise _http_error(exc) from exc
 
 
-@studio_route("/operator/conversations/{conversation_id}", method="GET", area="operator")
+@_get("/operator/conversations/{conversation_id}")
 async def get_operator_conversation(
     conversation_id: str,
     after_sequence: int = Query(default=0, ge=0),
@@ -182,7 +215,7 @@ async def get_operator_conversation(
         raise _http_error(exc) from exc
 
 
-@studio_route("/operator/conversations/{conversation_id}", method="DELETE", area="operator")
+@_delete("/operator/conversations/{conversation_id}")
 async def delete_operator_conversation(conversation_id: str) -> dict[str, Any]:
     coordinator = get_operator_coordinator()
     try:
@@ -193,12 +226,7 @@ async def delete_operator_conversation(conversation_id: str) -> dict[str, Any]:
         raise _http_error(exc) from exc
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/turns",
-    method="POST",
-    area="operator",
-    status_code=202,
-)
+@_post("/operator/conversations/{conversation_id}/turns", status_code=202)
 async def submit_operator_turn(conversation_id: str, body: OperatorTurnRequest) -> dict[str, Any]:
     try:
         return await get_operator_coordinator().submit(
@@ -215,7 +243,7 @@ async def submit_operator_turn(conversation_id: str, body: OperatorTurnRequest) 
         raise _http_error(exc) from exc
 
 
-@studio_route("/operator/models", method="GET", area="operator")
+@_get("/operator/models")
 async def list_operator_models() -> dict[str, Any]:
     """The Operator's model catalog: every model the daemon can actually drive,
     grouped by provider, with the reasoning-effort levels each accepts."""
@@ -224,11 +252,7 @@ async def list_operator_models() -> dict[str, Any]:
     return {"models": catalog_entries()}
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/view",
-    method="POST",
-    area="operator",
-)
+@_post("/operator/conversations/{conversation_id}/view")
 async def report_operator_view(conversation_id: str, body: OperatorViewReport) -> dict[str, Any]:
     """Record where the human is now, so the Operator can read it mid-turn.
 
@@ -252,12 +276,7 @@ async def report_operator_view(conversation_id: str, body: OperatorViewReport) -
         raise _http_error(exc) from exc
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/requests/{request_id}/cancel",
-    method="POST",
-    area="operator",
-    status_code=202,
-)
+@_post("/operator/conversations/{conversation_id}/requests/{request_id}/cancel", status_code=202)
 async def cancel_operator_turn(conversation_id: str, request_id: str) -> dict[str, Any]:
     try:
         return await get_operator_coordinator().cancel(conversation_id, request_id)
@@ -265,12 +284,7 @@ async def cancel_operator_turn(conversation_id: str, request_id: str) -> dict[st
         raise _http_error(exc) from exc
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/stream",
-    method="GET",
-    area="operator",
-    include_in_schema=True,
-)
+@_get("/operator/conversations/{conversation_id}/stream", include_in_schema=True)
 async def stream_operator_conversation(
     conversation_id: str,
     request: Request,
@@ -329,11 +343,7 @@ def _decision_principal(request: Request) -> DecisionPrincipal | None:
     return resolve_decision_capability(presented, origin=origins[0])
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/proposals/{proposal_id}/confirm",
-    method="POST",
-    area="operator",
-)
+@_post("/operator/conversations/{conversation_id}/proposals/{proposal_id}/confirm")
 async def confirm_operator_proposal(
     conversation_id: str,
     proposal_id: str,
@@ -364,11 +374,7 @@ async def confirm_operator_proposal(
         raise _http_error(exc) from exc
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/proposals/{proposal_id}/decision",
-    method="POST",
-    area="operator",
-)
+@_post("/operator/conversations/{conversation_id}/proposals/{proposal_id}/decision")
 async def decide_operator_proposal(
     conversation_id: str,
     proposal_id: str,
@@ -399,11 +405,7 @@ async def decide_operator_proposal(
         raise _http_error(exc) from exc
 
 
-@studio_route(
-    "/operator/conversations/{conversation_id}/effects/{effect_id}/ack",
-    method="POST",
-    area="operator",
-)
+@_post("/operator/conversations/{conversation_id}/effects/{effect_id}/ack")
 async def acknowledge_operator_effect(
     conversation_id: str,
     effect_id: str,
@@ -420,3 +422,55 @@ async def acknowledge_operator_effect(
         )
     except OperatorStoreError as exc:
         raise _http_error(exc) from exc
+
+
+@_post(
+    "/operator/conversations/{conversation_id}/attachments",
+    status_code=201,
+    response_model=OperatorAttachment,
+)
+async def upload_operator_attachment(conversation_id: str, request: Request) -> OperatorAttachment:
+    """Store image bytes uploaded directly as the request body."""
+    try:
+        return await _attachments().upload(conversation_id, request.stream())
+    except OperatorStoreError as exc:
+        raise _http_error(exc) from exc
+
+
+@_get(
+    "/operator/conversations/{conversation_id}/attachments/{attachment_id}",
+    response_class=Response,
+    responses={
+        200: {
+            "content": {
+                "image/png": {"schema": {"type": "string", "format": "binary"}},
+                "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
+                "image/gif": {"schema": {"type": "string", "format": "binary"}},
+                "image/webp": {"schema": {"type": "string", "format": "binary"}},
+            }
+        }
+    },
+)
+async def get_operator_attachment(conversation_id: str, attachment_id: str) -> Response:
+    try:
+        media_type, data = await _attachments().read(conversation_id, attachment_id)
+    except OperatorStoreError as exc:
+        raise _http_error(exc) from exc
+    return Response(
+        data,
+        media_type=media_type,
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
+    )
+
+
+@_delete(
+    "/operator/conversations/{conversation_id}/attachments/{attachment_id}",
+    status_code=204,
+    response_class=Response,
+)
+async def delete_operator_attachment(conversation_id: str, attachment_id: str) -> Response:
+    try:
+        await _attachments().delete(conversation_id, attachment_id)
+    except OperatorStoreError as exc:
+        raise _http_error(exc) from exc
+    return Response(status_code=204)

@@ -8,9 +8,12 @@
  * is still streaming must abort the first stream silently, never surfacing the old
  * run's abort as an error on the newly-targeted run.
  */
+import { join } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as vscodeMock from "./mocks/vscode.js";
 import { RunDetailPanel } from "../src/runs/runDetailPanel.js";
+import { RunTreePanel } from "../src/runs/runTreePanel.js";
+import { retryRunStream } from "../src/runs/retryRunStream.js";
 import type { Run } from "../src/api/types.js";
 
 type OpenArgs = Parameters<typeof RunDetailPanel.open>;
@@ -206,7 +209,7 @@ function responseWithFrames(frames: string[]): Response {
   } as unknown as Response;
 }
 
-describe("RunDetailPanel session-message reconnect", () => {
+describe("run panel stream subscriptions", () => {
   let realFetch: typeof globalThis.fetch;
 
   beforeEach(() => {
@@ -216,9 +219,107 @@ describe("RunDetailPanel session-message reconnect", () => {
   });
 
   afterEach(() => {
+    vscodeMock.__lastWebviewPanel?.__fireDispose();
     globalThis.fetch = realFetch;
     vi.clearAllTimers();
     vi.useRealTimers();
+  });
+
+  function openPanel(kind: "detail" | "tree") {
+    const deps = { backend: { baseUrl: "http://127.0.0.1:8765" } } as OpenArgs[1];
+    const context = { extensionPath: "/ext" } as OpenArgs[0];
+    if (kind === "tree") {
+      RunTreePanel.open(context, deps, "resume-run", "run tree");
+    } else {
+      RunDetailPanel.open(context, deps, liveRun("resume-run"));
+    }
+    return vscodeMock.__lastWebviewPanel!;
+  }
+
+  it("skips the first subscription when its owner has already aborted", async () => {
+    const subscribe = vi.fn();
+    const onError = vi.fn();
+    await retryRunStream(AbortSignal.abort(), subscribe, onError);
+    expect(subscribe).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  describe.each(["detail", "tree"] as const)("%s panel", (kind) => {
+    it("links the shared run panel stylesheet", () => {
+      globalThis.fetch = abortingFetch() as unknown as typeof fetch;
+      const { html } = openPanel(kind).webview;
+      const stylesheets = html.match(/<link rel="stylesheet"[^>]*>/g);
+      expect(stylesheets).toEqual([
+        `<link rel="stylesheet" href="${join("/ext", "media", "runPanel.css")}">`,
+      ]);
+    });
+
+    it("aborts a pending fetch without reporting an error or retrying", async () => {
+      const fetchStub = abortingFetch();
+      globalThis.fetch = fetchStub as unknown as typeof fetch;
+      const panel = openPanel(kind);
+      expect(fetchStub).toHaveBeenCalledOnce();
+      const signal = fetchStub.mock.calls[0]![1]!.signal!;
+      panel.__fireDispose();
+      expect(signal.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(fetchStub).toHaveBeenCalledOnce();
+      expect(panel.webview.postMessage).not.toHaveBeenCalled();
+    });
+
+    it("cancels the retry timer on disposal during backoff", async () => {
+      const fetchStub = vi.fn().mockRejectedValue(new Error("disconnected"));
+      globalThis.fetch = fetchStub;
+      const panel = openPanel(kind);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(vi.getTimerCount()).toBe(1);
+      panel.__fireDispose();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(fetchStub).toHaveBeenCalledOnce();
+      expect(panel.webview.postMessage).not.toHaveBeenCalled();
+    });
+
+    it("retries after 1, 2 and 4 seconds and reports only the final failure", async () => {
+      const fetchStub = vi.fn()
+        .mockRejectedValueOnce(new Error("first failure"))
+        .mockRejectedValueOnce("second failure")
+        .mockRejectedValueOnce(new Error("third failure"))
+        .mockRejectedValue(kind === "detail" ? new Error("final failure") : "final failure");
+      globalThis.fetch = fetchStub;
+      const panel = openPanel(kind);
+      let calls = 1;
+      for (const delay of [1_000, 2_000, 4_000]) {
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(fetchStub).toHaveBeenCalledTimes(calls);
+        calls++;
+        expect(panel.webview.postMessage).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(fetchStub).toHaveBeenCalledTimes(4);
+      expect(panel.webview.postMessage.mock.calls).toEqual([[{ type: "error", message: "final failure" }]]);
+    });
+  });
+
+  it("rebuilds the tree from replay and flushes the recovered snapshot before done", async () => {
+    const started = (id: string) => "data: " + JSON.stringify({
+      seq: 0, kind: "NodeStarted", op_id: id, payload: { op_id: id },
+    }) + "\n\n";
+    const fetchStub = vi.fn()
+      .mockResolvedValueOnce(responseWithFrames([started("old-node")]))
+      .mockResolvedValueOnce(responseWithFrames([started("replayed-node"), 'data: {"type":"done"}\n\n']));
+    globalThis.fetch = fetchStub;
+    const panel = openPanel("tree");
+    await vi.advanceTimersByTimeAsync(999);
+    expect(panel.webview.postMessage).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(fetchStub).toHaveBeenCalledTimes(2);
+    expect(panel.webview.postMessage.mock.calls).toEqual([
+      [expect.objectContaining({ type: "snapshot", forest: [expect.objectContaining({ opId: "replayed-node" })] })],
+      [{ type: "done" }],
+    ]);
   });
 
   it("reconnects a dropped stream from the last accepted server cursor", async () => {
@@ -233,31 +334,21 @@ describe("RunDetailPanel session-message reconnect", () => {
       return responseWithFrames(['data: {"type":"done"}\n\n']);
     }) as unknown as typeof fetch;
 
-    const deps = {
-      client: { getRun: vi.fn(), getInvocation: vi.fn() },
-      backend: { baseUrl: "http://127.0.0.1:8765" },
-    } as unknown as OpenArgs[1];
-    const context = { extensionPath: "/ext" } as unknown as OpenArgs[0];
+    const panel = openPanel("detail");
 
-    RunDetailPanel.open(context, deps, liveRun("resume-run"));
-    const panel = vscodeMock.__lastWebviewPanel;
-    expect(panel).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(urls).toHaveLength(1);
 
-    try {
-      await vi.advanceTimersByTimeAsync(0);
-      expect(urls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(urls).toHaveLength(2);
+    expect(new URL(urls[0]!).searchParams.get("cursor")).toBeNull();
+    expect(new URL(urls[1]!).searchParams.get("cursor")).toBe("cursor-one");
 
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(urls).toHaveLength(2);
-      expect(new URL(urls[0]!).searchParams.get("cursor")).toBeNull();
-      expect(new URL(urls[1]!).searchParams.get("cursor")).toBe("cursor-one");
-
-      const events = panel!.webview.postMessage.mock.calls
-        .map((call) => call[0] as { type?: string; event?: { id?: string } })
-        .filter((message) => message.type === "event");
-      expect(events.map((message) => message.event?.id)).toEqual(["message-one"]);
-    } finally {
-      panel!.__fireDispose();
-    }
+    const events = panel.webview.postMessage.mock.calls
+      .map((call) => call[0] as { type?: string; event?: { id?: string } })
+      .filter((message) => message.type === "event");
+    expect(events.map((message) => message.event?.id)).toEqual(["message-one"]);
+    expect(panel.webview.postMessage).toHaveBeenCalledWith({ type: "done" });
+    expect(panel.webview.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
   });
 });

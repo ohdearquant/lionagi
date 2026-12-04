@@ -23,13 +23,7 @@ from lionhub.serve.cli.orchestrate._control import (
 )
 from lionhub.serve.cli.status import EXIT_UNKNOWN
 from lionhub.state.db import StateDB
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 
 async def _make_session(

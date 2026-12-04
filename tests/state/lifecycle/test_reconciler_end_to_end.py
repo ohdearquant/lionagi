@@ -68,6 +68,7 @@ async def test_daemon_startup_replays_offline_transition_once(tmp_path, monkeypa
         encoding="utf-8",
     )
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setattr(state_db_module, "DEFAULT_DB_PATH", tmp_path / "state.db")
     monkeypatch.setattr(
         state_db_module,

@@ -46,6 +46,7 @@ def submission(tmp_path, monkeypatch):
     # The profile keys are honoured only in the global profile directory.
     user_home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(user_home))
+    monkeypatch.setenv("LIONAGI_HOME", str(user_home / ".lionagi"))
     agents = user_home / ".lionagi" / "agents"
     agents.mkdir(parents=True)
     (agents / "homed.md").write_text(

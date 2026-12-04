@@ -40,6 +40,7 @@ async def test_orchestration_entrypoints_keep_manifest_directory_identity(
         db_mod, "settings", db_mod.settings.model_copy(update={"LIONAGI_STATE_DB_URL": None})
     )
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setenv("LIONAGI_AGENT_DEPTH", "0")
     monkeypatch.delenv("LIONAGI_SESSION_ID", raising=False)

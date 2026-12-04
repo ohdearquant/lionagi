@@ -1,0 +1,1084 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+
+"""Named interactive sessions: a provider CLI run in a terminal and recorded by name.
+
+``li session start <name> -a <profile>`` runs the profile's Claude Code or Codex CLI as an
+interactive program in the terminal it was typed in, in the foreground, on the account the
+profile or ``--account`` names. The session is one row of the state store's
+``interactive_sessions`` table: at most one live row holds a name, and at most one holds a
+terminal. ``resume`` relaunches an ended session's conversation, on the same account or
+another; ``end`` stops a live one. See ADR-0143.
+
+A session is live while its recorded process runs, that process named by its pid and start
+time. Liveness is judged on every read: a row whose process has gone, and whose launching
+``li`` process has gone too, is closed as found dead at the time of the read that found it.
+
+The account's credential reaches the child's environment only. The row holds the account's
+name, never its token. An account with ``max_concurrent`` has its slot (ADR-0133) held for
+the session's life: taken before anything is recorded, and freed when the session ends or its
+process is gone.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import signal
+import subprocess
+import time
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+__all__ = (
+    "END_GRACE_SECONDS",
+    "SESSION_PROVIDERS",
+    "InteractiveSessionError",
+    "SessionLaunch",
+    "end_session",
+    "get_session",
+    "list_sessions",
+    "plan_launch",
+    "resume_session",
+    "start_session",
+    "validate_session_name",
+)
+
+#: The providers a session can run: the two whose CLI has an interactive mode lionagi drives.
+SESSION_PROVIDERS = ("claude_code", "codex")
+#: How long ``end`` waits for a signalled session to exit before it kills it.
+END_GRACE_SECONDS = 5.0
+
+_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+_EFFORT_RE = re.compile(r"[a-z]{1,16}")
+_TABLE = "interactive_sessions"
+# How often the launching process looks at its child, and at the Codex home for the thread.
+_POLL_SECONDS = 0.5
+_CODEX_LOOK_SECONDS = 2.0
+
+
+class InteractiveSessionError(RuntimeError):
+    """A session operation refused, with the machine-result kind of the refusal."""
+
+    def __init__(self, kind: str, message: str) -> None:
+        self.kind = kind
+        super().__init__(message)
+
+
+def validate_session_name(name: object) -> str:
+    """Return *name* when it can name a session: lowercase letters, digits, ``_`` and ``-``,
+    starting with a letter or digit, at most 64 characters."""
+    if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
+        shown = repr(name) if isinstance(name, str) and len(name) <= 64 else "that value"
+        raise InteractiveSessionError(
+            "invalid_input",
+            f"{shown} is not a session name (lowercase letters, digits, '_' and '-', "
+            "starting with a letter or digit, at most 64 characters).",
+        )
+    return name
+
+
+# ── the launch ──────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class SessionLaunch:
+    """What one launch runs: the program, its environment and the account it counts against."""
+
+    provider: str
+    model: str | None
+    effort: str | None
+    binary: str
+    env: dict[str, str] = field(repr=False)
+    """The child's whole environment. Holds a Claude Code token, so it is kept out of repr."""
+    account: str | None
+    account_pool: str | None
+    """``<provider>.<name>`` when the account has a ``max_concurrent``, else None."""
+    account_cap: int
+    codex_home: str | None
+    """The Codex home the child runs under (a real path); None for Claude Code."""
+
+    def argv(self, conversation: str, *, resume: bool) -> list[str]:
+        """The command line: a new conversation with this id, or the recorded one resumed.
+
+        Claude Code takes the id lionagi mints (``--session-id``) and resumes it with
+        ``--resume``; Codex names its own thread, so a new Codex session takes no id and a
+        resume is ``codex resume <thread>``, which keeps the thread's own model.
+        """
+        if self.provider == "claude_code":
+            argv = [self.binary, "--resume" if resume else "--session-id", conversation]
+            if self.model:
+                argv += ["--model", self.model]
+            if self.effort:
+                argv += ["--effort", self.effort]
+            return argv
+        if resume:
+            return [self.binary, "resume", conversation]
+        argv = [self.binary]
+        if self.model:
+            argv += ["-m", self.model]
+        if self.effort:
+            argv += ["-c", f'model_reasoning_effort="{self.effort}"']
+        return argv
+
+
+def _profile_model(profile_name: str, cwd: Path) -> tuple[str, str, str | None, Any]:
+    """``(provider, model, effort, profile)`` for an agent profile, refused unless its model
+    names Claude Code or Codex."""
+    from lionagi._errors import ConfigurationError
+    from lionhub.agent.subscription_accounts import account_provider
+    from lionhub.orchestration.spawn import load_agent_profile
+    from lionhub.providers.model_spec import parse_model_spec
+
+    try:
+        profile = load_agent_profile(profile_name, cwd=cwd)
+    except FileNotFoundError as exc:
+        raise InteractiveSessionError("not_found", str(exc)) from None
+    except (ConfigurationError, ValueError) as exc:
+        raise InteractiveSessionError("invalid_input", str(exc)) from None
+    if not isinstance(profile.model, str) or not profile.model.strip():
+        raise InteractiveSessionError(
+            "invalid_input", f"agent profile {profile_name!r} names no model."
+        )
+    try:
+        spec = parse_model_spec(profile.model.strip())
+    except ValueError as exc:
+        raise InteractiveSessionError("invalid_input", str(exc)) from None
+    raw_provider, _, model = spec.model.partition("/")
+    provider = account_provider(raw_provider) if model else None
+    if provider not in SESSION_PROVIDERS:
+        raise InteractiveSessionError(
+            "invalid_input",
+            f"agent profile {profile_name!r} runs {profile.model!r}; an interactive session "
+            "runs a Claude Code or Codex model, named with its provider (for example "
+            "claude/opus or codex/gpt-6).",
+        )
+    effort = profile.effort or spec.effort
+    if effort is not None and not _EFFORT_RE.fullmatch(str(effort)):
+        raise InteractiveSessionError(
+            "invalid_input", f"agent profile {profile_name!r}: {effort!r} is not an effort level."
+        )
+    return provider, model, effort, profile
+
+
+def plan_launch(
+    provider: str,
+    *,
+    model: str | None,
+    effort: str | None,
+    account: str | None,
+    codex_home: str | None = None,
+    parent_env: Mapping[str, str] | None = None,
+) -> SessionLaunch:
+    """Resolve the program, the account and the child environment for one launch.
+
+    The account is resolved as a leg's is (``resolve_leg_account``): a name that does not
+    resolve refuses, with no fallback to the machine's own login. The two names a capped
+    account sets for admission are taken out of the child's environment.
+    """
+    from lionhub.agent.subscription_accounts import (
+        SubscriptionAccountError,
+        resolve_leg_account,
+    )
+    from lionhub.providers._cli_subprocess import discover_cli
+    from lionhub.providers._subagent_admission import (
+        SubagentAdmissionRefusedError,
+        account_admission,
+        without_account_names,
+    )
+
+    source = dict(os.environ if parent_env is None else parent_env)
+    try:
+        leg = resolve_leg_account(
+            provider, account=account, codex_home=codex_home, parent_env=source
+        )
+    except SubscriptionAccountError as exc:
+        raise InteractiveSessionError("invalid_input", str(exc)) from None
+    env = dict(leg.env) if leg is not None else without_account_names(source)
+    try:
+        pool, cap = account_admission(env)
+    except SubagentAdmissionRefusedError as exc:
+        raise InteractiveSessionError("invalid_input", str(exc)) from None
+    env = without_account_names(env)
+    home = None
+    if provider == "codex":
+        home = os.path.realpath(env.get("CODEX_HOME") or str(Path.home() / ".codex"))
+    found, binary = discover_cli("claude" if provider == "claude_code" else "codex")
+    if not found or binary is None:
+        program = "claude" if provider == "claude_code" else "codex"
+        raise InteractiveSessionError(
+            "unavailable", f"the {program} CLI was not found on PATH or in its usual places."
+        )
+    return SessionLaunch(
+        provider=provider,
+        model=model,
+        effort=effort,
+        binary=binary,
+        env=env,
+        account=None if leg is None else leg.record.get("account"),
+        account_pool=pool,
+        account_cap=cap,
+        codex_home=home,
+    )
+
+
+async def _take_slot(launch: SessionLaunch) -> Any:
+    """The account's slot, or an empty lease for an account with no cap. Refused at once
+    when the account is at its cap: a session is started by a person at a terminal, who is
+    told rather than kept waiting."""
+    from lionhub.providers._subagent_admission import (
+        ADMIT_WAIT_ENV,
+        SubagentAdmissionRefusedError,
+        SubagentLease,
+        admit_subagent,
+    )
+
+    if launch.account_pool is None:
+        return SubagentLease()
+    try:
+        # Only the account's pool: the machine-wide caps bound background agents, and a
+        # session is a person's terminal, so the environment that would name them is empty.
+        return await admit_subagent(
+            engine=None,
+            workload="light",
+            environ={ADMIT_WAIT_ENV: "0"},
+            account=launch.account_pool,
+            account_cap=launch.account_cap,
+        )
+    except SubagentAdmissionRefusedError as exc:
+        raise InteractiveSessionError("conflict", str(exc)) from None
+
+
+# ── liveness ────────────────────────────────────────────────────────────────────────────────
+
+
+def _is_pid(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _process_alive(pid: object, started: object) -> bool | None:
+    """True when *pid* is still the process that started at *started*; False when it is gone
+    or names another process; None when that cannot be told: the process table could not be
+    read, or a pid that exists has no start time recorded to compare with."""
+    from lionagi.ln._proc import process_create_time, start_time_matches
+
+    if not _is_pid(pid):
+        return False
+    state, observed = process_create_time(pid)  # type: ignore[arg-type]
+    if state == "unknown":
+        return None
+    if state == "gone" or observed is None:
+        return False
+    if not isinstance(started, (int, float)) or isinstance(started, bool):
+        # The start time could not be read when the row was written: the pid exists, and
+        # whether it is still that process cannot be checked (D4).
+        return None
+    return start_time_matches(observed, float(started))
+
+
+def _state(row: Mapping[str, Any]) -> str:
+    """``ended``, ``live``, ``starting`` (launched, child not yet recorded), ``ending`` (the
+    child has gone and its launching process is recording it) or ``dead`` (both have gone
+    with no end recorded). A process table that cannot be read counts as running."""
+    if row.get("ended_at") is not None:
+        return "ended"
+    child = _process_alive(row.get("pid"), row.get("pid_started"))
+    if child is not False:
+        return "live"
+    holder = _process_alive(row.get("holder_pid"), row.get("holder_started"))
+    if holder is False:
+        return "dead"
+    return "starting" if row.get("pid") is None else "ending"
+
+
+async def _judge(db: Any, row: dict[str, Any], *, persist: bool) -> dict[str, Any]:
+    """*row* with its ``state``; a dead row is closed as found dead at this read's time.
+
+    With *persist* False (a read-only store) the row is reported as it would be closed and
+    ``recorded`` says the store was not written.
+    """
+    state = _state(row)
+    row = dict(row)
+    if state != "dead":
+        row["state"] = state
+        return row
+    now = time.time()
+    if persist:
+        await db.execute(
+            f"UPDATE {_TABLE} SET ended_at = :now, "  # noqa: S608, a fixed table name
+            "end_reason = COALESCE(end_reason, 'found_dead'), updated_at = :now "
+            "WHERE id = :id AND launch = :launch AND ended_at IS NULL",
+            {"now": now, "id": row["id"], "launch": row["launch"]},
+        )
+        fresh = await _row_by_id(db, row["id"])
+        if fresh is not None:
+            fresh["state"] = "ended" if fresh.get("ended_at") is not None else _state(fresh)
+            return fresh
+    row.update(ended_at=now, end_reason=row.get("end_reason") or "found_dead", state="ended")
+    row["recorded"] = False
+    return row
+
+
+# ── the store ───────────────────────────────────────────────────────────────────────────────
+
+
+def _decode(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    accounts = row.get("accounts")
+    if isinstance(accounts, (str, bytes)):
+        try:
+            row["accounts"] = json.loads(accounts)
+        except ValueError:
+            row["accounts"] = []
+    elif accounts is None:
+        row["accounts"] = []
+    return row
+
+
+async def _row_by_id(db: Any, row_id: str) -> dict[str, Any] | None:
+    return _decode(
+        await db.fetch_one(f"SELECT * FROM {_TABLE} WHERE id = :id", {"id": row_id})  # noqa: S608
+    )
+
+
+async def _newest(db: Any, name: str) -> dict[str, Any] | None:
+    return _decode(
+        await db.fetch_one(
+            f"SELECT * FROM {_TABLE} WHERE name = :name "  # noqa: S608
+            "ORDER BY ended_at IS NOT NULL, started_at DESC, id DESC LIMIT 1",
+            {"name": name},
+        )
+    )
+
+
+async def _clear_dead(db: Any, *, name: str, terminal: str | None) -> list[dict[str, Any]]:
+    """Close the dead rows that hold *name* or *terminal*; the live ones that still do."""
+    rows = await db.fetch_all(
+        f"SELECT * FROM {_TABLE} WHERE ended_at IS NULL "  # noqa: S608
+        "AND (name = :name OR terminal = :terminal)",
+        {"name": name, "terminal": terminal},
+    )
+    held = []
+    for row in rows:
+        judged = await _judge(db, _decode(row) or row, persist=True)
+        if judged["state"] != "ended":
+            held.append(judged)
+    return held
+
+
+def _refuse_held(name: str, terminal: str | None, held: list[dict[str, Any]]) -> None:
+    for row in held:
+        where = f"pid {row.get('pid')}" if row.get("pid") else "starting"
+        if row["name"] == name:
+            raise InteractiveSessionError(
+                "conflict",
+                f"session {name!r} is {row['state']} ({where} on {row.get('terminal')}); "
+                f"end it with `li session end {name}` first.",
+            )
+        raise InteractiveSessionError(
+            "conflict",
+            f"this terminal ({terminal}) already runs session {row['name']!r} ({where}); "
+            "a terminal holds one session.",
+        )
+
+
+async def _write(db: Any, sql: str, params: dict[str, Any]) -> int:
+    """Run one write and return how many rows it changed."""
+    from sqlalchemy import text
+
+    async with db.transaction() as conn:
+        result = await conn.execute(text(sql), params)
+        return int(result.rowcount or 0)
+
+
+def _integrity_error() -> type[BaseException]:
+    from sqlalchemy.exc import IntegrityError
+
+    return IntegrityError
+
+
+# ── reads ───────────────────────────────────────────────────────────────────────────────────
+
+
+async def _present(db: Any) -> bool:
+    """Whether the store has the sessions table.
+
+    A writable open creates it. A store at the current schema version that has only been
+    opened read-only, or in compatibility mode, since the table was added may not have it,
+    and holds no session then.
+    """
+    if db.dialect == "sqlite":
+        sql = "SELECT name FROM sqlite_master WHERE type = 'table' AND name = :table"
+    else:
+        sql = (
+            "SELECT table_name AS name FROM information_schema.tables "
+            "WHERE table_schema = current_schema() AND table_name = :table"
+        )
+    return await db.fetch_one(sql, {"table": _TABLE}) is not None
+
+
+async def list_sessions(
+    db: Any, *, include_ended: bool = False, limit: int = 50, persist: bool = True
+) -> list[dict[str, Any]]:
+    """Sessions newest first, each with its ``state`` judged now: the live ones, or with
+    *include_ended* every session up to *limit*.
+
+    With *persist* False (a store opened read-only) a session found dead is reported as
+    ended without the store being written; the next writable read records it.
+    """
+    if not await _present(db):
+        return []
+    where = "" if include_ended else " WHERE ended_at IS NULL"
+    rows = await db.fetch_all(
+        f"SELECT * FROM {_TABLE}{where} ORDER BY started_at DESC, id DESC LIMIT :limit",  # noqa: S608
+        {"limit": limit},
+    )
+    judged = [await _judge(db, _decode(row) or row, persist=persist) for row in rows]
+    if include_ended:
+        return judged
+    return [row for row in judged if row["state"] != "ended"]
+
+
+async def get_session(db: Any, name: str, *, persist: bool = True) -> dict[str, Any]:
+    """The session named *name* (its live row, else its newest), with ``state`` judged now."""
+    validate_session_name(name)
+    row = await _newest(db, name) if await _present(db) else None
+    if row is None:
+        raise InteractiveSessionError("not_found", f"no session named {name!r}.")
+    return await _judge(db, row, persist=persist)
+
+
+# ── start and resume ────────────────────────────────────────────────────────────────────────
+
+
+def _holder_identity() -> tuple[int, float | None]:
+    from lionagi.ln._proc import process_create_time
+
+    state, started = process_create_time(os.getpid())
+    return os.getpid(), started if state == "found" else None
+
+
+def _rollout_start(meta: Mapping[str, Any], info: os.stat_result) -> float | None:
+    """When a rollout's conversation started: its ``session_meta`` timestamp, else the file's
+    creation time where the platform records one; None when neither is known."""
+    stamp = meta.get("timestamp")
+    if isinstance(stamp, str) and stamp:
+        try:
+            parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=UTC)
+            return parsed.timestamp()
+    born = getattr(info, "st_birthtime", None)
+    return float(born) if isinstance(born, (int, float)) and born > 0 else None
+
+
+def _codex_thread(home: str, cwd: str, since: float, taken: set[str]) -> str | None:
+    """The thread a Codex child started in *cwd* after *since*, read from the rollout it
+    wrote under *home*; None while there is none, or more than one candidate.
+
+    A rollout is a candidate by its own start (D2), never by when it was last written: an older
+    conversation still being written in the same directory is not the one this launch began.
+    A rollout whose start cannot be read is never a candidate.
+    """
+    from lionhub.state.codex_mirror import session_meta
+
+    sessions = Path(home) / "sessions"
+    found: set[str] = set()
+    real_cwd = os.path.realpath(cwd)
+    try:
+        paths = list(sessions.glob("*/*/*/rollout-*.jsonl"))
+    except OSError:
+        return None
+    for path in paths:
+        try:
+            info = path.stat()
+            # A file not written since the launch cannot hold a conversation it began.
+            if info.st_mtime < since - 1:
+                continue
+            with path.open(encoding="utf-8") as handle:
+                first = handle.readline(1 << 20)
+            meta = session_meta(json.loads(first))
+        except (OSError, ValueError):
+            continue
+        if not meta or not meta.get("cwd"):
+            continue
+        started = _rollout_start(meta, info)
+        if started is None or started < since - 1:
+            continue
+        if os.path.realpath(meta["cwd"]) != real_cwd:
+            continue
+        thread = meta.get("thread_uid") or meta.get("rollout_uid")
+        if thread and thread not in taken:
+            found.add(thread)
+    return found.pop() if len(found) == 1 else None
+
+
+async def _codex_threads_taken(db: Any) -> set[str]:
+    rows = await db.fetch_all(
+        f"SELECT provider_session_id FROM {_TABLE} "  # noqa: S608
+        "WHERE provider = 'codex' AND provider_session_id IS NOT NULL"
+    )
+    return {row["provider_session_id"] for row in rows}
+
+
+async def _run_launch(
+    store: Callable[[], Any],
+    *,
+    row_id: str,
+    launch_no: int,
+    launch: SessionLaunch,
+    argv: list[str],
+    cwd: str,
+    lease: Any,
+    conversation: str | None,
+    popen: Callable[..., Any],
+) -> int:
+    """Run the child in this terminal until it exits, keeping its row and slot current; its
+    exit status, which is 128 + N when signal N ended it, as a shell reports a job."""
+    from lionagi.ln._proc import process_create_time
+    from lionagi.ln.concurrency import sleep
+
+    started_at = time.time()
+    try:
+        child = popen(argv, cwd=cwd, env=launch.env)
+    except OSError as exc:
+        try:
+            async with store() as db:
+                await db.execute(
+                    f"UPDATE {_TABLE} SET ended_at = :now, end_reason = 'failed_to_start', "  # noqa: S608
+                    "updated_at = :now WHERE id = :id AND launch = :launch AND ended_at IS NULL",
+                    {"now": time.time(), "id": row_id, "launch": launch_no},
+                )
+        finally:
+            # Nothing runs under the slot, so it is given back whether or not the row closes.
+            lease.release()
+        raise InteractiveSessionError(
+            "unavailable", f"{argv[0]} could not be started ({type(exc).__name__})."
+        ) from None
+    # The terminal's interrupt and quit keys reach the child, which shares this process
+    # group; this process waits for the child through them, as a shell waits for its job.
+    previous = {}
+    for signum in (signal.SIGINT, signal.SIGQUIT):
+        try:
+            previous[signum] = signal.signal(signum, signal.SIG_IGN)
+        except ValueError:  # not the main thread: the caller's handlers stay
+            pass
+    try:
+        state, child_started = process_create_time(child.pid)
+        child_started = child_started if state == "found" else None
+        lease.record_child(child.pid, child_started)
+        async with store() as db:
+            await db.execute(
+                f"UPDATE {_TABLE} SET pid = :pid, pid_started = :started, "  # noqa: S608
+                "updated_at = :now WHERE id = :id AND launch = :launch",
+                {
+                    "pid": child.pid,
+                    "started": child_started,
+                    "now": time.time(),
+                    "id": row_id,
+                    "launch": launch_no,
+                },
+            )
+        looked = 0.0
+        while child.poll() is None:
+            await sleep(_POLL_SECONDS)
+            if conversation is None and launch.codex_home is not None:
+                looked += _POLL_SECONDS
+                if looked >= _CODEX_LOOK_SECONDS:
+                    looked = 0.0
+                    conversation = await _record_codex_thread(
+                        store, row_id, launch.codex_home, cwd, started_at
+                    )
+        if conversation is None and launch.codex_home is not None:
+            await _record_codex_thread(store, row_id, launch.codex_home, cwd, started_at)
+        code = child.returncode
+        async with store() as db:
+            await db.execute(
+                f"UPDATE {_TABLE} SET ended_at = COALESCE(ended_at, :now), "  # noqa: S608
+                "exit_code = COALESCE(exit_code, :code), "
+                "end_reason = COALESCE(end_reason, 'exited'), updated_at = :now "
+                "WHERE id = :id AND launch = :launch",
+                {"now": time.time(), "code": code, "id": row_id, "launch": launch_no},
+            )
+        # The row keeps the child's own return code, -N for signal N, which no exit code can
+        # be; the caller exits with the shell's 128 + N, which a status of -N would wrap to.
+        return 128 - code if code < 0 else code
+    finally:
+        # The slot is held while the child lives (D3). After a failed write or a cancellation
+        # with the child still running it is left to ADR-0133's cleanup, which the child
+        # recorded on the lease keeps from freeing it while that child runs.
+        if child.poll() is not None:
+            lease.release()
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+async def _record_codex_thread(
+    store: Callable[[], Any], row_id: str, home: str, cwd: str, since: float
+) -> str | None:
+    async with store() as db:
+        thread = _codex_thread(home, cwd, since, await _codex_threads_taken(db))
+        if thread is None:
+            return None
+        # One statement writes the id only while no other row holds it, so two sessions that
+        # found the same rollout leave it on one of them.
+        changed = await _write(
+            db,
+            f"UPDATE {_TABLE} SET provider_session_id = :thread, updated_at = :now "  # noqa: S608
+            "WHERE id = :id AND provider_session_id IS NULL AND NOT EXISTS ("
+            f"SELECT 1 FROM {_TABLE} AS other WHERE other.provider = 'codex' "
+            "AND other.provider_session_id = :thread)",
+            {"thread": thread, "now": time.time(), "id": row_id},
+        )
+    return thread if changed == 1 else None
+
+
+def _store_factory(store: Callable[[], Any] | None) -> Callable[[], Any]:
+    if store is not None:
+        return store
+    from lionhub.state.db import StateDB
+
+    return StateDB
+
+
+async def start_session(
+    name: str,
+    *,
+    profile: str,
+    terminal: str,
+    cwd: str | os.PathLike[str] | None = None,
+    account: str | None = None,
+    store: Callable[[], Any] | None = None,
+    parent_env: Mapping[str, str] | None = None,
+    popen: Callable[..., Any] = subprocess.Popen,
+) -> int:
+    """Start session *name* in *terminal* and run it until its program exits; its exit status
+    (128 + N when signal N ended the program).
+
+    Refused, with nothing recorded: a live session already holds the name or the terminal;
+    the profile does not run Claude Code or Codex; the account does not resolve; the
+    account's slot is taken.
+    """
+    validate_session_name(name)
+    store = _store_factory(store)
+    work = Path(cwd if cwd is not None else os.getcwd()).resolve()
+    if not work.is_dir():
+        raise InteractiveSessionError("invalid_input", f"{str(work)!r} is not a directory.")
+    provider, model, effort, loaded = _profile_model(profile, work)
+    launch = plan_launch(
+        provider,
+        model=model,
+        effort=effort,
+        account=account if account is not None else loaded.account,
+        codex_home=None if account is not None else loaded.codex_home,
+        parent_env=parent_env,
+    )
+    async with store() as db:
+        _refuse_held(name, terminal, await _clear_dead(db, name=name, terminal=terminal))
+    lease = await _take_slot(launch)
+    try:
+        conversation = str(uuid.uuid4()) if provider == "claude_code" else None
+        row_id = uuid.uuid4().hex
+        holder_pid, holder_started = _holder_identity()
+        now = time.time()
+        async with store() as db:
+            try:
+                await db.execute(
+                    f"INSERT INTO {_TABLE} (id, name, profile, provider, model, effort, "  # noqa: S608
+                    "account, codex_home, provider_session_id, cwd, terminal, holder_pid, "
+                    "holder_started, launch, started_at, accounts, updated_at) VALUES (:id, "
+                    ":name, :profile, :provider, :model, :effort, :account, :codex_home, "
+                    ":conversation, :cwd, :terminal, :holder_pid, :holder_started, 1, :now, "
+                    "'[]', :now)",
+                    {
+                        "id": row_id,
+                        "name": name,
+                        "profile": profile,
+                        "provider": provider,
+                        "model": model,
+                        "effort": effort,
+                        "account": launch.account,
+                        "codex_home": launch.codex_home,
+                        "conversation": conversation,
+                        "cwd": str(work),
+                        "terminal": terminal,
+                        "holder_pid": holder_pid,
+                        "holder_started": holder_started,
+                        "now": now,
+                    },
+                )
+            except _integrity_error():
+                _refuse_held(name, terminal, await _clear_dead(db, name=name, terminal=terminal))
+                raise InteractiveSessionError(
+                    "conflict", f"session {name!r} or this terminal was taken meanwhile."
+                ) from None
+        argv = launch.argv(conversation or "", resume=False)
+    except BaseException:
+        lease.release()
+        raise
+    return await _run_launch(
+        store,
+        row_id=row_id,
+        launch_no=1,
+        launch=launch,
+        argv=argv,
+        cwd=str(work),
+        lease=lease,
+        conversation=conversation,
+        popen=popen,
+    )
+
+
+async def resume_session(
+    name: str,
+    *,
+    terminal: str,
+    account: str | None = None,
+    store: Callable[[], Any] | None = None,
+    parent_env: Mapping[str, str] | None = None,
+    popen: Callable[..., Any] = subprocess.Popen,
+) -> int:
+    """Relaunch ended session *name*'s conversation in *terminal* on *account* (default: the
+    one it last ran on) and run it until its program exits; its exit status (128 + N when
+    signal N ended the program).
+
+    Refused: the session is live; its first launch never recorded the program as started; no
+    conversation id was recorded; a Codex session would move
+    to another Codex home, where ``codex resume`` cannot find the thread; the account does not
+    resolve or its slot is taken; another live session holds the terminal.
+    """
+    validate_session_name(name)
+    store = _store_factory(store)
+    async with store() as db:
+        row = await get_session(db, name)
+        _refuse_held(name, terminal, await _clear_dead(db, name=name, terminal=terminal))
+    if row["state"] != "ended":
+        raise InteractiveSessionError("conflict", f"session {name!r} is {row['state']}.")
+    if int(row["launch"]) == 1 and (
+        row.get("end_reason") == "failed_to_start" or row.get("pid") is None
+    ):
+        # A Claude Code row holds the conversation id chosen before the launch. A first launch
+        # that failed to start the program, or whose launcher was gone before the program's
+        # pid was recorded (then found dead), shows no conversation behind that id.
+        raise InteractiveSessionError(
+            "conflict",
+            f"session {name!r} never recorded its program as started, so there is no "
+            "conversation to resume; start it again with `li session start`.",
+        )
+    conversation = row.get("provider_session_id")
+    if not conversation:
+        raise InteractiveSessionError(
+            "conflict",
+            f"session {name!r} has no recorded conversation id (its Codex rollout was never "
+            "found), so there is nothing to resume.",
+        )
+    cwd = row["cwd"]
+    if not os.path.isdir(cwd):
+        raise InteractiveSessionError(
+            "conflict", f"session {name!r} ran in {cwd!r}, which is no longer a directory."
+        )
+    target = account if account is not None else row.get("account")
+    launch = plan_launch(
+        row["provider"],
+        model=row.get("model"),
+        effort=row.get("effort"),
+        account=target,
+        codex_home=row.get("codex_home") if target is None else None,
+        parent_env=parent_env,
+    )
+    if row["provider"] == "codex" and launch.codex_home != row.get("codex_home"):
+        raise InteractiveSessionError(
+            "conflict",
+            f"session {name!r} wrote its thread under Codex home {row.get('codex_home')!r}, "
+            f"and account {target!r} runs under {launch.codex_home!r}; codex resume finds a "
+            "thread only in the home that wrote it, so a Codex session resumes on an account "
+            "with the same home.",
+        )
+    lease = await _take_slot(launch)
+    try:
+        holder_pid, holder_started = _holder_identity()
+        now = time.time()
+        moves = [
+            *row.get("accounts", []),
+            {"from": row.get("account"), "to": launch.account, "at": now},
+        ]
+        launch_no = int(row["launch"]) + 1
+        async with store() as db:
+            try:
+                changed = await _write(
+                    db,
+                    f"UPDATE {_TABLE} SET launch = :next, terminal = :terminal, "  # noqa: S608
+                    "holder_pid = :holder_pid, holder_started = :holder_started, pid = NULL, "
+                    "pid_started = NULL, ended_at = NULL, end_reason = NULL, exit_code = NULL, "
+                    "account = :account, accounts = :accounts, updated_at = :now "
+                    "WHERE id = :id AND launch = :launch AND ended_at IS NOT NULL",
+                    {
+                        "next": launch_no,
+                        "terminal": terminal,
+                        "holder_pid": holder_pid,
+                        "holder_started": holder_started,
+                        "account": launch.account,
+                        "accounts": json.dumps(moves),
+                        "now": now,
+                        "id": row["id"],
+                        "launch": row["launch"],
+                    },
+                )
+            except _integrity_error():
+                changed = 0
+        if changed != 1:
+            raise InteractiveSessionError(
+                "conflict", f"session {name!r} or this terminal was taken meanwhile."
+            )
+    except BaseException:
+        lease.release()
+        raise
+    return await _run_launch(
+        store,
+        row_id=row["id"],
+        launch_no=launch_no,
+        launch=launch,
+        argv=launch.argv(conversation, resume=True),
+        cwd=cwd,
+        lease=lease,
+        conversation=conversation,
+        popen=popen,
+    )
+
+
+# ── end ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def _own_group(pid: int, holder_pid: object, holder_started: object) -> int | None:
+    """The process group of *pid* when it is provably the session's own, else None.
+
+    The group is the session's own when it is led by the program itself, or by the recorded
+    launcher with its pid still carrying the recorded start time: the job a shell with job
+    control makes for ``li session start``. A launcher started without job control (by a
+    script or a supervisor) runs in a group led by another process, which holds processes the
+    session never started, so that group is not the session's to signal. Neither is the
+    caller's own group.
+    """
+    try:
+        group = os.getpgid(pid)
+    except OSError:
+        return None
+    if group <= 1 or group == os.getpgrp():
+        return None
+    if group == pid:
+        return group
+    if group == holder_pid and _process_alive(holder_pid, holder_started) is True:
+        return group
+    return None
+
+
+def _group_witnesses(pid: int, started: object, group: int | None) -> tuple[tuple[int, float], ...]:
+    """The members of *group*, each pinned to its start time, read before SIGTERM.
+
+    The read counts only while the program, with its recorded start time, is in the group
+    both before and after it, so every member read belongs to the group judged the
+    session's own. A group number is not reused while any process is in it, so a member
+    found later in the group with the same start time shows it is still that group, after
+    the program has gone too. A process table that cannot be read gives no members.
+    """
+    if group is None or not isinstance(started, (int, float)) or isinstance(started, bool):
+        return ()
+    from lionagi.ln._proc import (
+        _group_member_identities,
+        _pinned_group_identity,
+        start_time_matches,
+    )
+
+    def program_in_group() -> bool:
+        state, member = _pinned_group_identity(pid, group)
+        return (
+            state == "found"
+            and member is not None
+            and start_time_matches(member[1], float(started))
+        )
+
+    if not program_in_group():
+        return ()
+    members, _complete = _group_member_identities(group)
+    if not program_in_group():
+        return ()
+    return tuple(members)
+
+
+def _group_outlived(group: int | None, witnesses: tuple[tuple[int, float], ...]) -> bool:
+    """Whether a member read before SIGTERM is still in *group* as the same process."""
+    if group is None or not witnesses:
+        return False
+    from lionagi.ln._proc import _group_has_witness
+
+    return _group_has_witness(group, witnesses)
+
+
+def _signal(pid: int, signum: int, group: int | None) -> None:
+    """Signal *group*, the session's own process group, while the program *pid* is still one
+    of its members; otherwise, or without a group, the program alone.
+
+    A group number is not reused while any process is in the group, so a program still in it
+    shows that *group* is the one judged the session's own.
+    """
+    if group is not None:
+        try:
+            member = os.getpgid(pid) == group
+        except OSError:
+            member = False
+        if member:
+            os.killpg(group, signum)
+            return
+    os.kill(pid, signum)
+
+
+async def end_session(
+    name: str,
+    *,
+    store: Callable[[], Any] | None = None,
+    grace: float = END_GRACE_SECONDS,
+) -> dict[str, Any]:
+    """Stop live session *name*: SIGTERM, then SIGKILL after *grace* seconds.
+
+    The signals go to the session's process group when that group is provably its own (see
+    ``_own_group``), and to the program alone otherwise. The group's members are read before
+    SIGTERM, and SIGKILL reaches any of them still in the group once the grace is over, even
+    after the program has exited.
+
+    The process is signalled only while its pid still carries the recorded start time. A
+    session that had already ended is reported as it is, and one found dead is closed as such.
+    A session whose program has already exited, while its launcher records that, is closed
+    with the reason ``exited`` and nothing is signalled. A session whose process cannot be
+    checked is closed without a signal, with the outcome ``closed_unchecked``: whoever can see
+    that process stops it themselves. A session whose process was signalled and could not be
+    checked afterwards gets the same outcome, since nothing confirmed that it stopped.
+    ``signalled`` says whether a signal was sent.
+    """
+    from lionagi.ln.concurrency import sleep
+
+    validate_session_name(name)
+    store = _store_factory(store)
+    async with store() as db:
+        row = await get_session(db, name)
+        if row["state"] == "ended":
+            return {
+                "session": row,
+                "ended": False,
+                "outcome": row.get("end_reason") or "ended",
+                "signalled": False,
+            }
+        if row["state"] == "starting" or row.get("pid") is None:
+            raise InteractiveSessionError(
+                "conflict", f"session {name!r} is still starting; end it once it runs."
+            )
+        pid, started = row["pid"], row.get("pid_started")
+        holder_pid, holder_started = row.get("holder_pid"), row.get("holder_started")
+        alive = _process_alive(pid, started)
+        if alive is False:
+            # The program has exited and its launcher is recording that: nothing is ended
+            # here. The record is closed with the reason the launcher writes, which the
+            # launcher's own later write keeps while it adds the exit code.
+            await db.execute(
+                f"UPDATE {_TABLE} SET ended_at = COALESCE(ended_at, :now), "  # noqa: S608
+                "end_reason = COALESCE(end_reason, 'exited'), updated_at = :now "
+                "WHERE id = :id AND launch = :launch",
+                {"now": time.time(), "id": row["id"], "launch": row["launch"]},
+            )
+            after = await get_session(db, name)
+            return {
+                "session": after,
+                "ended": False,
+                "outcome": after.get("end_reason") or "exited",
+                "signalled": False,
+            }
+        marked = await _write(
+            db,
+            f"UPDATE {_TABLE} SET end_reason = 'ended', updated_at = :now "  # noqa: S608
+            "WHERE id = :id AND launch = :launch AND ended_at IS NULL",
+            {"now": time.time(), "id": row["id"], "launch": row["launch"]},
+        )
+    # None: the pid exists but its start time cannot be read (another user's process, for
+    # one), so it is never signalled; the record is closed below and the outcome says so.
+    unchecked = bool(marked) and alive is None
+    stopping = bool(marked) and alive is True
+    signalled = False
+    if stopping:
+        # The group is judged once, while its leader can still be checked: SIGTERM usually
+        # ends the launcher that leads it, and SIGKILL must still reach whatever in the group
+        # outlived SIGTERM.
+        group = _own_group(pid, holder_pid, holder_started)
+        # Read before SIGTERM, so a member that ignores it can still be found and killed
+        # once the program itself has exited.
+        witnesses = _group_witnesses(pid, started, group)
+        try:
+            # Checked again just before the signal: the program may have exited, and its pid
+            # been taken, while the record was written.
+            if _process_alive(pid, started) is True:
+                _signal(pid, signal.SIGTERM, group)
+                signalled = True
+        except PermissionError:
+            async with store() as db:
+                await db.execute(
+                    f"UPDATE {_TABLE} SET end_reason = NULL WHERE id = :id "  # noqa: S608
+                    "AND launch = :launch AND ended_at IS NULL AND end_reason = 'ended'",
+                    {"id": row["id"], "launch": row["launch"]},
+                )
+            raise InteractiveSessionError(
+                "conflict", f"session {name!r} (pid {pid}) belongs to another user."
+            ) from None
+        except ProcessLookupError:
+            pass
+        # The grace covers the group: the wait goes on while the program runs, or while a
+        # member read before SIGTERM is still in the group after the program has exited.
+        deadline = time.monotonic() + grace
+        while time.monotonic() < deadline:
+            running = _process_alive(pid, started)
+            if running is None or not (running or _group_outlived(group, witnesses)):
+                break
+            await sleep(0.1)
+        running = _process_alive(pid, started)
+        killed = False
+        if running:
+            try:
+                _signal(pid, signal.SIGKILL, group)
+                killed = True
+            except (ProcessLookupError, PermissionError):
+                pass
+        if running is not None and witnesses and group is not None:
+            # Whatever in the group outlived SIGTERM, the program gone or not: sent only
+            # while a member read before SIGTERM shows the group number is still its own.
+            from lionagi.ln._proc import signal_group_if_witnessed
+
+            killed = signal_group_if_witnessed(group, witnesses, signal.SIGKILL) or killed
+        if killed:
+            while _process_alive(pid, started) and time.monotonic() < deadline + grace:
+                await sleep(0.1)
+    async with store() as db:
+        final = _process_alive(pid, started)
+        if stopping and final is None:
+            # The process table could not be read once the stop began, so the wait ended
+            # and SIGKILL was not sent: nothing confirmed that the program stopped.
+            unchecked = True
+        if not final:
+            await db.execute(
+                f"UPDATE {_TABLE} SET ended_at = COALESCE(ended_at, :now), "  # noqa: S608
+                "end_reason = COALESCE(end_reason, 'ended'), updated_at = :now "
+                "WHERE id = :id AND launch = :launch",
+                {"now": time.time(), "id": row["id"], "launch": row["launch"]},
+            )
+        after = await get_session(db, name)
+    ended = after["state"] == "ended"
+    if not ended:
+        outcome = "still_running"
+    else:
+        outcome = "closed_unchecked" if unchecked else "ended"
+    return {"session": after, "ended": ended, "outcome": outcome, "signalled": signalled}

@@ -22,6 +22,206 @@ def test_profile_mcp_none_is_a_recognized_runtime_setting():
     assert profile_config(profile)["mcp"] == "none"
 
 
+@pytest.mark.parametrize("key", ["mcp", "contain_user_settings", "contain_account_integrations"])
+@pytest.mark.parametrize(
+    ("line", "mentioned"), [("note: {key}", True), ("{key}: true", True), ("note: plain", False)]
+)
+def test_unreadable_profile_recovery_detects_shared_setting_mentions(key, line, mentioned):
+    from lionhub.orchestration.spawn import _mentions_unread_profile_key
+
+    assert _mentions_unread_profile_key(line.format(key=key), key) is mentioned
+
+
+@pytest.mark.parametrize(
+    ("body", "expected_policy"),
+    [
+        ("mcp: none", "none"),
+        ("defaults: &defaults {mcp: none}\n<<: *defaults", "none"),
+        ("mcp: none\nlabels: {mcp: example}", "none"),
+        ("labels: {description: mcp}", None),
+    ],
+)
+def test_applied_or_absent_mcp_declaration_loads(monkeypatch, body, expected_policy):
+    warnings = []
+    monkeypatch.setattr("lionhub.orchestration.console.warn", warnings.append)
+
+    profile = _parse_profile("reviewer", f"---\n{body}\n---\nReview.")
+
+    assert profile.mcp == expected_policy
+    assert all("nested" not in message for message in warnings)
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["labels: {mcp: example}", "labels:\n  mcp: none", "tools:\n  - mcp: none"],
+)
+def test_nested_mcp_without_a_top_level_declaration_is_refused(body):
+    with pytest.raises(ConfigurationError) as raised:
+        _parse_profile("reviewer", f"---\n{body}\n---\nReview.")
+
+    message = str(raised.value)
+    assert "reviewer" in message
+    assert "nested" in message and "top level" in message
+    assert "example" not in message
+
+
+@pytest.mark.parametrize(("key", "declarations"), [("description", 0), ("mcp", 2)])
+def test_shared_merge_mapping_is_read_once_and_counted_for_each_use(key, declarations):
+    import yaml
+
+    from lionhub.orchestration.spawn import _mcp_declarations
+
+    root = yaml.compose(
+        f"defaults: &defaults {{{key}: none}}\n<<: [*defaults, *defaults]", Loader=yaml.SafeLoader
+    )
+    shared = root.value[0][1]
+
+    class Visits(list):
+        count = 0
+
+        def __iter__(self):
+            self.count += 1
+            return super().__iter__()
+
+    shared.value = Visits(shared.value)
+    assert _mcp_declarations(root) == declarations
+    assert shared.value.count == 1
+
+
+def test_readable_profile_reuses_its_loaded_mapping_and_composed_keys(monkeypatch):
+    from unittest.mock import Mock
+
+    import yaml
+
+    from lionhub.orchestration import frontmatter
+
+    load = Mock(wraps=frontmatter._load_frontmatter_yaml)
+    compose = Mock(wraps=yaml.compose)
+    monkeypatch.setattr(frontmatter, "_load_frontmatter_yaml", load)
+    monkeypatch.setattr(yaml, "compose", compose)
+
+    profile = _parse_profile(
+        "reviewer", "---\nmodel: example\nmcp: none\ncontain_user_settings: true\n---\nReview."
+    )
+
+    assert profile.mcp == "none" and profile.contain_user_settings is True
+    assert profile.raw_body == "Review."
+    assert load.call_count == compose.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "---\n{block}---\nReview.",
+        "---\n{block}",
+        "Review.\n---\n{block}---",
+    ],
+    ids=["closed", "missing-delimiter", "after-prompt"],
+)
+def test_profile_merge_budget_refuses_before_data_construction(monkeypatch, text):
+    import yaml
+
+    from lionhub.orchestration import spawn
+
+    # One harmless source with two fields costs three units. Only the test budget is small.
+    monkeypatch.setattr(spawn, "_MAX_PROFILE_MERGE_WORK", 2)
+    monkeypatch.setattr(
+        yaml.SafeLoader,
+        "construct_document",
+        lambda *args: pytest.fail("data construction ran before the merge budget check"),
+    )
+    block = "defaults: &defaults {description: example, label: sample}\n<<: *defaults\n"
+    with pytest.raises(ConfigurationError, match="reviewer.*YAML merge expansion.*2-unit"):
+        _parse_profile("reviewer", text.format(block=block))
+
+
+@pytest.mark.parametrize(("budget", "accepted"), [(4, False), (5, True)])
+def test_single_source_profile_merges_use_the_same_budget_at_either_recursion_limit(
+    monkeypatch, recursion_limit, budget, accepted
+):
+    from lionhub.orchestration import spawn
+
+    monkeypatch.setattr(spawn, "_MAX_PROFILE_MERGE_WORK", budget)
+    text = (
+        "---\ndefaults: &defaults {mcp: none}\n"
+        "chosen: &chosen {<<: *defaults}\n<<: *chosen\n---\nReview."
+    )
+    if accepted:
+        assert _parse_profile("reviewer", text).mcp == "none"
+    else:
+        with pytest.raises(ConfigurationError, match="reviewer.*YAML merge expansion.*4-unit"):
+            _parse_profile("reviewer", text)
+
+
+@pytest.mark.parametrize(
+    "uses",
+    ["left: {<<: *defaults}\nright: {<<: *defaults}", "<<: [*defaults, *defaults]"],
+    ids=["separate-destinations", "two-uses-in-one-destination"],
+)
+def test_each_profile_merge_use_shares_one_document_budget(monkeypatch, uses):
+    import yaml
+
+    from lionhub.orchestration import spawn
+
+    monkeypatch.setattr(spawn, "_MAX_PROFILE_MERGE_WORK", 3)
+    monkeypatch.setattr(
+        yaml.SafeLoader, "construct_document", lambda *args: pytest.fail("construction ran")
+    )
+    with pytest.raises(ConfigurationError, match="reviewer.*YAML merge expansion.*3-unit"):
+        _parse_profile("reviewer", f"---\ndefaults: &defaults {{label: sample}}\n{uses}\n---")
+
+
+def test_ordinary_profile_aliases_have_no_merge_cost(monkeypatch):
+    from lionhub.orchestration import spawn
+
+    monkeypatch.setattr(spawn, "_MAX_PROFILE_MERGE_WORK", 0)
+    profile = _parse_profile(
+        "reviewer", "---\nlabels: &labels {owner: sample}\ncopy: *labels\nmcp: none\n---\nReview."
+    )
+    assert profile.mcp == "none"
+    assert profile.extra["labels"] == profile.extra["copy"] == {"owner": "sample"}
+
+
+@pytest.mark.parametrize(("leaf_width", "accepted"), [(10_921, True), (10_922, False)])
+def test_shared_source_accounting_brackets_the_default_profile_merge_budget(leaf_width, accepted):
+    import yaml
+
+    from lionhub.orchestration.spawn import _MAX_PROFILE_MERGE_WORK, _check_profile_merge_work
+
+    # Model a wide source without allocating entries or supplying any constructible YAML.
+    # Its two consumers at each of two levels cost 6 * leaf_width + 8, including visits.
+    class ReportedWidth(list):
+        def __len__(self):
+            return leaf_width
+
+    source = yaml.MappingNode(None, ReportedWidth())
+    merge = yaml.ScalarNode("tag:yaml.org,2002:merge", "<<")
+    for _ in range(2):
+        source = yaml.MappingNode(None, [(merge, yaml.SequenceNode(None, [source, source]))])
+
+    assert _MAX_PROFILE_MERGE_WORK == 65_536
+    if accepted:
+        _check_profile_merge_work("reviewer", source)
+    else:
+        with pytest.raises(ConfigurationError, match="reviewer.*YAML merge expansion.*65536-unit"):
+            _check_profile_merge_work("reviewer", source)
+
+
+def test_profile_merge_budget_distinguishes_merge_cycles_from_value_cycles():
+    import yaml
+
+    from lionhub.orchestration.spawn import _check_profile_merge_work
+
+    # Exercise the guard on composed objects only. No YAML constructor receives this graph.
+    root = yaml.MappingNode("tag:yaml.org,2002:map", [])
+    key = yaml.ScalarNode("tag:yaml.org,2002:str", "note")
+    root.value.append((key, root))
+    _check_profile_merge_work("reviewer", root)
+    root.value.append((yaml.ScalarNode("tag:yaml.org,2002:merge", "<<"), root))
+    with pytest.raises(ConfigurationError, match="reviewer.*YAML merge expansion"):
+        _check_profile_merge_work("reviewer", root)
+
+
 def test_profile_without_mcp_keeps_legacy_defaults():
     profile = _parse_profile("reviewer", "---\nmodel: codex/gpt-5.5\n---\nReview.")
 
@@ -203,12 +403,39 @@ def test_closed_frontmatter_at_the_depth_bound_is_read(recursion_limit):
 
 
 @pytest.mark.parametrize(
+    ("depth", "closed", "note", "error"),
+    [
+        (63, True, "mcp", None),
+        (63, False, "mcp", None),
+        (64, True, "mcp", None),
+        (64, False, "mcp", None),
+        (65, True, "mcp", "deeper than 64 levels"),
+        (65, False, "mcp", "no closing ---"),
+        (65, False, "ordinary", None),
+    ],
+)
+def test_indentless_sequences_count_toward_written_profile_depth(depth, closed, note, error):
+    # A root mapping, 30 sequence/mapping pairs and the last sequence give depth 62.
+    # The separate sibling sequence has already ended when the nested entries begin.
+    block = "sibling:\n- first\n- second\nroot:\n"
+    block += "".join("  " * level + "- item:\n" for level in range(30))
+    block += "  " * 30 + "- " + "[" * (depth - 62) + note + "]" * (depth - 62) + "\n"
+    text = "---\n" + block + ("---\nReview." if closed else "")
+    if error is not None:
+        with pytest.raises(ConfigurationError, match=error):
+            _parse_profile("reviewer", text)
+    else:
+        # The word in a readable scalar is an ordinary note.
+        assert _parse_profile("reviewer", text).mcp is None
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "# Reviewer\n```yaml\n---\nmcp: none\n---\n```",
         "# Reviewer\n~~~yaml\n---\nmcp: none\nmodel: [broken\n---\n~~~",
         "# Reviewer\n```yaml\n---\n'mcp': none\nmodel: [broken\n---\n```",
-        "# Reviewer\n---\n# mcp: none\nmodel: example\n---\nReview.",
+        "# Reviewer\n---\n# mcp: none\nnotes: example\n---\nReview.",
         "# Reviewer\n---\nprompt: |\n  mcp: none\n---\nReview.",
     ],
 )
@@ -222,7 +449,7 @@ def test_mcp_examples_after_preface_do_not_warn(monkeypatch, text):
 
 
 def test_unrelated_unreadable_frontmatter_keeps_existing_leniency():
-    profile = _parse_profile("reviewer", "---\nmodel: [unterminated\n---\nReview.")
+    profile = _parse_profile("reviewer", "---\nnotes: [unterminated\n---\nReview.")
     assert profile.mcp is None
 
 
@@ -554,7 +781,7 @@ def test_first_line_prose_rule_refuses_later_misplaced_settings(declaration, dia
     ids=["bounded-span-after-close", "separate-unclosed-opener"],
 )
 def test_first_line_prose_rule_refuses_a_later_settings_block(tail, line):
-    text = f"Review ---\nmodel: claude_code/sonnet\n---\n{tail}"
+    text = f"Review ---\nyolo: true\n---\n{tail}"
 
     with pytest.raises(
         ConfigurationError, match=rf"--- block on line {line} .*contain_user_settings declaration"
@@ -792,7 +1019,7 @@ def test_non_mapping_frontmatter_with_mcp_key_is_refused(frontmatter):
     assert "mcp" in str(raised.value)
 
 
-@pytest.mark.parametrize("frontmatter", ["- model: example\n", "'mcp: none'\n"])
+@pytest.mark.parametrize("frontmatter", ["- notes: example\n", "'mcp: none'\n"])
 def test_non_mapping_without_mcp_key_keeps_existing_behavior(frontmatter):
     profile = _parse_profile("reviewer", f"---\n{frontmatter}---\nReview.")
     assert profile.mcp is None
@@ -883,7 +1110,7 @@ def test_mcp_key_after_same_line_syntax_error_is_refused(frontmatter):
 @pytest.mark.parametrize(
     "frontmatter",
     [
-        "model: @invalid, other: value\n",
+        "notes: @invalid, other: value\n",
     ],
 )
 def test_unrelated_unreadable_same_line_text_remains_lenient(frontmatter):
@@ -943,7 +1170,7 @@ def test_unreadable_flow_mcp_text_in_quotes_or_comments_is_refused(frontmatter):
 
 
 def test_unreadable_flow_without_mcp_or_backslash_stays_lenient():
-    text = "---\nmodel: @invalid {other: value}\n---\nReview."
+    text = "---\nnotes: @invalid {other: value}\n---\nReview."
     assert _parse_profile("reviewer", text).mcp is None
 
 
@@ -1011,7 +1238,7 @@ def test_long_unreadable_flow_without_signals_uses_no_recovery_scans(monkeypatch
         return real_scan(source, *args, **kwargs)
 
     monkeypatch.setattr(yaml, "scan", counted_scan)
-    text = "---\nmodel: @invalid," + "a," * 4_000 + "other: value\n---\nReview."
+    text = "---\nnotes: @invalid," + "a," * 4_000 + "other: value\n---\nReview."
     assert _parse_profile("reviewer", text).mcp is None
     assert scans == 0
 

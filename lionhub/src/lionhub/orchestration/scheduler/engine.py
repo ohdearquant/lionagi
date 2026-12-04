@@ -11,6 +11,7 @@ import os
 import sqlite3
 import time
 import uuid
+from collections.abc import Collection
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -38,12 +39,15 @@ from lionhub.orchestration.schedule.timing import (
     resolve_schedule_cadence_seconds,
     resolve_schedule_timezone,
 )
-from lionhub.orchestration.schedule.validation import validate_rate_limit
+from lionhub.orchestration.schedule.validation import result_within_seconds, validate_rate_limit
+from lionhub.orchestration.scheduler import result_file as _result_file
+from lionhub.orchestration.scheduler import result_notice as _result_notice
 from lionhub.orchestration.scheduler import subprocess as _subprocess
 from lionhub.orchestration.scheduler import threshold as _threshold
 from lionhub.orchestration.scheduler.scheduler_state import (
     SchedulerStateService,
     _DBSchedulerStateService,
+    _target_generation_kwargs,
     create_skipped_run,
     default_scheduler_state,
     flush_run_telemetry,
@@ -61,6 +65,7 @@ from lionhub.state.db import (
     SESSION_TERMINAL_STATUSES,
     TERMINAL_RUN_STATUSES,
     CursorClaim,
+    _github_poll_target,
 )
 from lionhub.state.lifecycle import ReasonRecord, ScheduleAuditContext
 from lionhub.state.lifecycle.callbacks import DEFAULT_TERMINAL_CALLBACKS, RunTerminalEnvelope
@@ -107,6 +112,13 @@ _DEFERRED_RECORD_EVERY = 10
 # Consecutive pre-dispatch refusals allowed for one github_poll event before it is recorded terminal
 # and the cursor moves past it, so one poison event cannot block the queue.
 _MAX_PREDISPATCH_REFUSALS = 3
+# GitHub reads one schedule's deadline pass may make; due heads past it wait for a later pass.
+_RESULT_READS_PER_PASS = 10
+# After a pull request read fails, its head waits this long before the next read, doubling
+# with each failure in a row up to the most.
+_RESULT_READ_RETRY_SECONDS = 60.0
+_RESULT_READ_RETRY_MAX_SECONDS = 3600.0
+_RESULT_READ_RETRY_DOUBLINGS = 32
 
 # schedule_runs has no 'completed_empty' or 'aborted' status; _reconcile_dispatched_orphans() maps
 # the invocation-vocabulary result onto the nearest schedule_run status, and the finer distinction
@@ -122,6 +134,49 @@ _SCHEDULE_RUN_STATUS_FROM_INVOCATION: dict[str, str] = {
     "cancelled": "cancelled",
     "aborted": "cancelled",
 }
+
+
+def _result_target(
+    schedule: dict, run_id: str, trigger_context: dict, chain_depth: int
+) -> _result_file.ResultTarget | None:
+    """Where this fire's result file goes, or None when the schedule keeps none.
+
+    Only a top-level fire of a schedule whose ``github_filter`` names ``result_dir`` keeps one: a
+    chained follow-up carries its parent's event and would overwrite the parent's result. A fire
+    whose event cannot name a safe path is logged and runs without one.
+    """
+    result_dir = (schedule.get("github_filter") or {}).get("result_dir")
+    if result_dir is None or chain_depth != 0:
+        return None
+    events = trigger_context.get("github_events") or []
+    event = events[0] if len(events) == 1 and isinstance(events[0], dict) else {}
+    try:
+        return _result_file.ResultTarget.build(
+            result_dir, trigger_context.get("repo"), event.get("pr_number"), event.get("head_sha")
+        )
+    except ValueError as exc:
+        _log.error(
+            "Schedule %s (run %s) keeps no result file for this fire: %s",
+            schedule.get("name"),
+            run_id,
+            exc,
+        )
+        return None
+
+
+async def _missing_result_case(result: _result_file.ResultTarget) -> str | None:
+    """Which missing-result case *result*'s head is in: ``none`` with no file, ``failed`` with a
+    file whose status is not ``completed``, or None when it has a completed result.
+
+    A file that exists and cannot be read raises, so the head is left for a later turn rather
+    than alerted about on a guess.
+    """
+    status = await asyncio.to_thread(_result_file.read_result_status, result.path)
+    if status is None:
+        return "none"
+    if status == "completed":
+        return None
+    return "failed"
 
 
 def _register_schedule_notify(
@@ -252,6 +307,7 @@ class _ThresholdCooldownClaim:
 class _GithubPollObservation:
     """One pass's confirmed progress, persisted only when its accounting settles."""
 
+    target_generation: int | None
     from_batch: bool = False
     poll_status: str | None = None
     scan_complete: bool = False
@@ -275,32 +331,20 @@ class _GithubPollObservation:
 class _GithubBatch:
     """Events a poll found that the fire cap kept it from dispatching, kept for its next turn.
 
-    The next turn dispatches them as found, without polling, at the due instant of the poll that
-    found them. ``row_cursor``, ``repo`` and ``github_filter`` are the schedule's values once that
-    poll ended; a schedule that no longer holds them has moved on, and the batch is dropped.
-    A page-limit change alone does not change the matching event filter.
+    A batch retains the poll's due instant and target, including the last dispatched cursor.
     """
 
     due_at: float
     items: list[Any]
-    row_cursor: Any
-    repo: Any
-    github_filter: Any
+    target: dict[str, Any]
     cycle_claimed: bool
     slot_claim: _GlobalSlotClaim | None = None
     target_generation: int | None = None
 
     def matches(self, schedule: dict) -> bool:
-        def event_filter(value):
-            if not isinstance(value, dict):
-                return value
-            return {k: v for k, v in value.items() if k != "merged_page_limit"}
-
         return (
-            schedule.get("github_cursor") == self.row_cursor
-            and schedule.get("github_repo") == self.repo
-            and event_filter(schedule.get("github_filter")) == event_filter(self.github_filter)
-            and schedule.get("poller_target_generation") == self.target_generation
+            schedule.get("poller_target_generation") == self.target_generation
+            and _github_poll_target(schedule) == self.target
         )
 
 
@@ -400,6 +444,9 @@ class SchedulerEngine:
         self._adhoc_inflight = 0
         # schedule_id -> consecutive due evaluations the global fire cap deferred.
         self._deferred_log_counts: dict[str, int] = {}
+        # (schedule_id, repo, pr_number, head_sha) -> (when its pull request may be read again,
+        # failed reads in a row), for a due result_within head whose last read failed.
+        self._result_read_retry: dict[tuple[str, str, int, str], tuple[float, int]] = {}
         # schedule_ids whose rolling rate-limit episode has been logged. A due pass that ends any way
         # but a rate-limit refusal ends the episode, so the next refusal logs as a new one.
         self._rate_limited_logged: set[str] = set()
@@ -1485,6 +1532,10 @@ class SchedulerEngine:
             self._drop_github_batch(sid)
         for sid in [sid for sid in self._github_poll_attempts if sid not in polled]:
             del self._github_poll_attempts[sid]
+        # A head's read wait is otherwise dropped only by its own schedule's due pass, which a
+        # schedule deleted, disabled or no longer polling GitHub never runs again.
+        for key in [key for key in self._result_read_retry if key[0] not in polled]:
+            del self._result_read_retry[key]
 
         def schedule_order(schedule: dict) -> float:
             # Every row is admitted in oldest-due order, a poll row at the due instant of its next
@@ -1704,13 +1755,204 @@ class SchedulerEngine:
             if not deferred:
                 self._deferred_log_counts.pop(schedule["id"], None)
             self._end_rate_limit_pass(schedule["id"])
+        # After the slot is released: the deadline pass reads GitHub and sends alerts, and no
+        # fire waits on it.
+        await self._check_result_deadlines(schedule, now)
+
+    async def _record_result_heads(self, schedule: dict, polled: list[Any], now: float) -> None:
+        """Note when a schedule with ``result_within`` first saw each head its poll listed.
+
+        Every head the filter admits is noted, run on or passed over as already run, since its
+        deadline counts from the first poll that saw it. A head the filter excludes is owed no
+        result and is not noted. A failure to record is logged and never stops the pass.
+        """
+        if (schedule.get("github_filter") or {}).get("result_within") is None:
+            return
+        try:
+            await self._svc.record_github_result_heads(
+                schedule["id"],
+                schedule.get("github_repo"),
+                [
+                    (item.event.get("pr_number"), item.event.get("head_sha"))
+                    for item in polled
+                    if item.dispatchable
+                ],
+                seen_at=now,
+            )
+        except Exception:
+            _log.exception(
+                "Could not record the pull request heads schedule %s saw", schedule.get("name")
+            )
+
+    async def _check_result_deadlines(self, schedule: dict, now: float) -> None:
+        """Alert the notify target about each head left without a completed result too long.
+
+        A head is due once ``result_within`` has passed since a poll first saw it. A due head
+        whose result file names ``completed`` is settled: owed nothing, and not read again. For
+        any other, the pull request is read from GitHub first: a pull request no longer open
+        takes its rows with it, a head it has moved past takes its own, and only an open pull
+        request still on that head is alerted about, once. One pass reads GitHub at most
+        ``_RESULT_READS_PER_PASS`` times; the heads left over wait for a later pass. A head whose
+        pull request could not be read waits ``_RESULT_READ_RETRY_SECONDS`` before the next
+        read, twice that after a second failure in a row, and so on up to
+        ``_RESULT_READ_RETRY_MAX_SECONDS``. Nothing here raises but cancellation.
+        """
+        sid = schedule["id"]
+        github_filter = schedule.get("github_filter") or {}
+        raw_within = github_filter.get("result_within")
+        if raw_within is None:
+            self._drop_result_read_retries(sid, keep=())
+            return
+        result_dir = github_filter.get("result_dir")
+        target = github_filter.get("notify")
+        try:
+            within = result_within_seconds(raw_within)
+        except ValueError as exc:
+            _log.warning("Schedule %s: no result deadline checked: %s", schedule.get("name"), exc)
+            return
+        if not result_dir or not target:
+            self._drop_result_read_retries(sid, keep=())
+            return
+        try:
+            due = await self._svc.due_github_result_heads(sid, seen_before=now - within)
+        except Exception:
+            _log.exception("Could not read the due heads of schedule %s", schedule.get("name"))
+            return
+        self._drop_result_read_retries(
+            sid, keep={(sid, row["repo"], row["pr_number"], row["head_sha"]) for row in due}
+        )
+        reads_left = [_RESULT_READS_PER_PASS]
+        for row in due:
+            try:
+                await self._check_result_deadline(
+                    schedule,
+                    row,
+                    result_dir=result_dir,
+                    target=target,
+                    within=within,
+                    now=now,
+                    reads_left=reads_left,
+                )
+            except Exception:
+                _log.exception(
+                    "Schedule %s: could not check the result deadline of %s#%s at %s",
+                    schedule.get("name"),
+                    row.get("repo"),
+                    row.get("pr_number"),
+                    row.get("head_sha"),
+                )
+
+    async def _check_result_deadline(
+        self,
+        schedule: dict,
+        row: dict[str, Any],
+        *,
+        result_dir: str,
+        target: str,
+        within: float,
+        now: float,
+        reads_left: list[int],
+    ) -> None:
+        """Settle one due head: its completed result found, its row deleted, or one alert sent.
+
+        *reads_left* holds how many GitHub reads the pass has left; a read takes one, and with
+        none left the head waits for a later pass.
+        """
+        from .github import github_pull_head
+
+        sid = schedule["id"]
+        repo, pr_number, head_sha = row["repo"], row["pr_number"], row["head_sha"]
+        key = (sid, repo, pr_number, head_sha)
+        result = _result_file.ResultTarget.build(result_dir, repo, pr_number, head_sha)
+        if await _missing_result_case(result) is None:
+            await self._settle_result_head(key, now)
+            return
+        retry = self._result_read_retry.get(key)
+        if retry is not None and now < retry[0]:
+            return
+        if reads_left[0] <= 0:
+            return
+        reads_left[0] -= 1
+        pull = await github_pull_head(repo, pr_number)
+        if pull is None:
+            failures = 1 if retry is None else retry[1] + 1
+            # The count goes on growing while the reads keep failing, and past about a thousand
+            # the power no longer fits a float; the wait is long past its most well before
+            # _RESULT_READ_RETRY_DOUBLINGS.
+            doublings = min(failures - 1, _RESULT_READ_RETRY_DOUBLINGS)
+            delay = min(_RESULT_READ_RETRY_SECONDS * 2**doublings, _RESULT_READ_RETRY_MAX_SECONDS)
+            self._result_read_retry[key] = (now + delay, failures)
+            return
+        self._result_read_retry.pop(key, None)
+        state, current_head = pull
+        if state != "open":
+            await self._svc.delete_github_result_heads(sid, repo, pr_number)
+            return
+        if current_head != head_sha:
+            await self._svc.delete_github_result_heads(sid, repo, pr_number, head_sha=head_sha)
+            return
+        # Read again: the run on this head may have finished while GitHub was asked.
+        case = await _missing_result_case(result)
+        if case is None:
+            await self._settle_result_head(key, now)
+            return
+        if not await self._svc.claim_github_result_alert(
+            sid, repo, pr_number, head_sha, alerted_at=now
+        ):
+            return
+        try:
+            project_dir = await _resolve_action_cwd(schedule)
+        except Exception:
+            project_dir = None
+        outcome = await _result_notice.send_missing_result_alert(
+            target,
+            result,
+            case=case,
+            first_seen_at=row["first_seen_at"],
+            result_within=within,
+            alerted_at=now,
+            notify_command=schedule.get("notify_command"),
+            project_dir=project_dir,
+        )
+        if outcome.delivered:
+            _log.info(
+                "Schedule %s: %s#%s head %s has no completed result after %ss (%s); alerted %s",
+                schedule.get("name"),
+                repo,
+                pr_number,
+                head_sha,
+                int(within),
+                case,
+                target,
+            )
+        else:
+            _log.warning(
+                "Schedule %s: the missing-result alert for %s#%s head %s was not delivered: %s",
+                schedule.get("name"),
+                repo,
+                pr_number,
+                head_sha,
+                outcome.reason,
+            )
+
+    async def _settle_result_head(self, key: tuple[str, str, int, str], now: float) -> None:
+        """Mark a due head whose completed result was found, so later passes do not read it."""
+        self._result_read_retry.pop(key, None)
+        sid, repo, pr_number, head_sha = key
+        await self._svc.settle_github_result_head(sid, repo, pr_number, head_sha, settled_at=now)
+
+    def _drop_result_read_retries(
+        self, sid: str, *, keep: Collection[tuple[str, str, int, str]]
+    ) -> None:
+        """Forget the read retries of *sid*'s heads that are not in *keep*."""
+        for key in [k for k in self._result_read_retry if k[0] == sid and k not in keep]:
+            del self._result_read_retry[key]
 
     async def _github_due_pass(
         self, schedule: dict, now: float, batch: _GithubBatch | None = None
     ) -> bool:
         """Account for one settled poll pass without changing its dispatch result."""
-        observation = _GithubPollObservation()
-        expected_target_generation = schedule.get("poller_target_generation")
+        observation = _GithubPollObservation(schedule.get("poller_target_generation"))
         try:
             deferred = await self._github_due_pass_observed(schedule, now, batch, observation)
         except BaseException:
@@ -1719,7 +1961,7 @@ class SchedulerEngine:
                     await self._svc.record_github_poll_stagnation(
                         schedule["id"],
                         reset=True,
-                        expected_target_generation=expected_target_generation,
+                        expected_target_generation=observation.target_generation,
                     )
                 except BaseException:
                     # Progress accounting cannot replace the error or cancellation being unwound.
@@ -1733,21 +1975,21 @@ class SchedulerEngine:
                 await self._svc.record_github_poll_stagnation(
                     schedule["id"],
                     reset=True,
-                    expected_target_generation=expected_target_generation,
+                    expected_target_generation=observation.target_generation,
                 )
             else:
                 await self._svc.record_github_poll_stagnation(
                     schedule["id"],
                     reset=False,
                     page_limit=observation.page_limit,
-                    expected_target_generation=expected_target_generation,
+                    expected_target_generation=observation.target_generation,
                 )
         return deferred
 
     async def _github_target_current(
         self, schedule: dict, observation: _GithubPollObservation
     ) -> bool:
-        expected = schedule.get("poller_target_generation")
+        expected = observation.target_generation
         if expected is None:
             return True
         current = await self._svc.get_schedule(schedule["id"])
@@ -1783,14 +2025,14 @@ class SchedulerEngine:
             if batch.slot_claim is not None:
                 batch.slot_claim.release()
                 batch.slot_claim = None
-            if batch.target_generation != schedule.get("poller_target_generation"):
+            if batch.target_generation != observation.target_generation:
                 _log.debug(
                     "Schedule %s (%s): dropping GitHub batch target generation %s; "
                     "current generation %s",
                     schedule.get("name"),
                     schedule["id"],
                     batch.target_generation,
-                    schedule.get("poller_target_generation"),
+                    observation.target_generation,
                 )
             batch = None
         observation.from_batch = batch is not None
@@ -1822,7 +2064,7 @@ class SchedulerEngine:
             else:
                 observation.page_limit = resolve_merged_poll_page_limit(schedule)
                 self._github_poll_attempts[sid] = _GithubPollAttempt(
-                    now, schedule.get("poller_target_generation"), observation.page_limit
+                    now, observation.target_generation, observation.page_limit
                 )
                 poll_result = await github_poll(schedule)
                 observation.poll_status = poll_result.poll_status
@@ -1857,6 +2099,21 @@ class SchedulerEngine:
             if not polled:
                 return False
 
+            # With once_per_head, a PR whose head commit this schedule already ran on is passed over
+            # like a filtered-out PR: a comment, label or title edit moves updated_at and lists the
+            # PR again, but there is nothing new to run on. Read once per poll, before any dispatch.
+            fired_heads: set[tuple[int, str]] = set()
+            if (schedule.get("github_filter") or {}).get("once_per_head") is True:
+                fired_heads = await self._svc.dispatched_github_heads(
+                    sid,
+                    [
+                        (item.event.get("pr_number"), item.event.get("head_sha"))
+                        for item in polled
+                        if item.dispatchable
+                    ],
+                )
+            await self._record_result_heads(schedule, polled, now)
+
             cursor = schedule.get("github_cursor")
             drop_reason: str | None = None
             dropped_prs: list[Any] = []
@@ -1879,6 +2136,17 @@ class SchedulerEngine:
                 if not item.dispatchable:
                     # Filtered-out PRs consume no budget, and the cursor can always advance past
                     # them so they are not re-listed forever.
+                    cursor = item.cursor
+                    continue
+                if (item.event.get("pr_number"), item.event.get("head_sha")) in fired_heads:
+                    _log.debug(
+                        "Schedule %s (%s): PR %s head %s already ran (once_per_head); "
+                        "advancing the cursor past it",
+                        schedule.get("name"),
+                        sid,
+                        item.event.get("pr_number"),
+                        item.event.get("head_sha"),
+                    )
                     cursor = item.cursor
                     continue
 
@@ -1955,11 +2223,6 @@ class SchedulerEngine:
                             else NO_CURSOR_CLAIM
                         ),
                         expect_github_cursor=claimed_cursor,
-                        **(
-                            {"expect_target_generation": schedule["poller_target_generation"]}
-                            if schedule.get("poller_target_generation") is not None
-                            else {}
-                        ),
                         github_poll_observation=observation,
                     )
                     if fired:
@@ -1976,7 +2239,9 @@ class SchedulerEngine:
                         # event is not a re-execution. Bounded, because a refusal can be a property
                         # of this one event rather than the schedule, and holding the cursor forever
                         # would block every later event.
-                        refusals = await self._record_predispatch_refusal(schedule, item.cursor)
+                        refusals = await self._record_predispatch_refusal(
+                            schedule, item.cursor, observation
+                        )
                         if refusals is None:
                             await self._github_target_current(schedule, observation)
                             return False
@@ -2003,14 +2268,14 @@ class SchedulerEngine:
                             refusals,
                         )
                         cursor = item.cursor
-                        if not await self._clear_predispatch_refusals(schedule):
+                        if not await self._clear_predispatch_refusals(schedule, observation):
                             await self._github_target_current(schedule, observation)
                             return False
                         # The advance rides the trailing batched write below, since the refusing
                         # fire wrote its failed run row without a cursor advance; a crash here just
                         # re-offers the event.
                         continue
-                    if not await self._clear_predispatch_refusals(schedule):
+                    if not await self._clear_predispatch_refusals(schedule, observation):
                         await self._github_target_current(schedule, observation)
                         return False
                     # Tracked locally for the batched trailing write below, and idempotent if this
@@ -2050,11 +2315,7 @@ class SchedulerEngine:
                     sid,
                     github_cursor=cursor,
                     guard_cursor_forward=True,
-                    **(
-                        {"expect_target_generation": schedule["poller_target_generation"]}
-                        if schedule.get("poller_target_generation") is not None
-                        else {}
-                    ),
+                    **_target_generation_kwargs(observation.target_generation),
                 )
                 if updated is False and not await self._github_target_current(
                     schedule, observation
@@ -2068,11 +2329,9 @@ class SchedulerEngine:
                 self._github_batches[sid] = _GithubBatch(
                     due_at=due_at,
                     items=held_back,
-                    row_cursor=cursor,
-                    repo=schedule.get("github_repo"),
-                    github_filter=schedule.get("github_filter"),
+                    target=_github_poll_target(schedule) | {"github_cursor": cursor},
                     cycle_claimed=not unclaimed_poll_cycle,
-                    target_generation=schedule.get("poller_target_generation"),
+                    target_generation=observation.target_generation,
                 )
                 observation.held = True
             if cap_deferred:
@@ -2083,7 +2342,9 @@ class SchedulerEngine:
                 pre_rate_claim.release()
         return False
 
-    async def _record_predispatch_refusal(self, schedule: dict, event_cursor: str) -> int | None:
+    async def _record_predispatch_refusal(
+        self, schedule: dict, event_cursor: str, observation: _GithubPollObservation
+    ) -> int | None:
         """Count one pre-dispatch refusal of the event at *event_cursor*; returns the new total."""
         prior = schedule.get("predispatch_refusal_count") or 0
         if schedule.get("predispatch_refusal_event") != event_cursor:
@@ -2093,11 +2354,7 @@ class SchedulerEngine:
             schedule["id"],
             predispatch_refusal_event=event_cursor,
             predispatch_refusal_count=count,
-            **(
-                {"expect_target_generation": schedule["poller_target_generation"]}
-                if schedule.get("poller_target_generation") is not None
-                else {}
-            ),
+            **_target_generation_kwargs(observation.target_generation),
         )
         if updated is False:
             return None
@@ -2107,7 +2364,9 @@ class SchedulerEngine:
         schedule["predispatch_refusal_count"] = count
         return count
 
-    async def _clear_predispatch_refusals(self, schedule: dict) -> bool:
+    async def _clear_predispatch_refusals(
+        self, schedule: dict, observation: _GithubPollObservation
+    ) -> bool:
         """Drop the pre-dispatch refusal streak once the cursor moves past the event."""
         if not schedule.get("predispatch_refusal_count") and not schedule.get(
             "predispatch_refusal_event"
@@ -2117,11 +2376,7 @@ class SchedulerEngine:
             schedule["id"],
             predispatch_refusal_event=None,
             predispatch_refusal_count=0,
-            **(
-                {"expect_target_generation": schedule["poller_target_generation"]}
-                if schedule.get("poller_target_generation") is not None
-                else {}
-            ),
+            **_target_generation_kwargs(observation.target_generation),
         )
         if updated is False:
             return False
@@ -2622,6 +2877,109 @@ class SchedulerEngine:
             )
         return written
 
+    async def _write_result_file(
+        self,
+        target: _result_file.ResultTarget | None,
+        *,
+        run_id: str,
+        status: str,
+        ended_at: float,
+        output: bytes | None = None,
+        total: int = 0,
+    ) -> bool | None:
+        """Write the run's result file, called only after this fire wrote the terminal status.
+
+        When another finalizer wrote it first, the outcome is not this fire's to report and no
+        file is written. Returns None when the run keeps no result file, else whether the file
+        was written. A failure to write is logged and never changes the run's outcome.
+        """
+        if target is None:
+            return None
+        try:
+            await asyncio.to_thread(
+                _result_file.write_result_file,
+                target,
+                run_id=run_id,
+                status=status,
+                ended_at=ended_at,
+                output=output,
+                total=total,
+            )
+        except Exception:
+            _log.exception("Could not write the result file %s for run %s", target.path, run_id)
+            return False
+        return True
+
+    async def _finish_result_notice(
+        self,
+        notice: _result_notice.NoticeRoute | None,
+        target: _result_file.ResultTarget | None,
+        *,
+        file_written: bool | None,
+        run_id: str,
+        status: str,
+        ended_at: float,
+        shutting_down: bool = False,
+    ) -> None:
+        """Send the run's result notice and record on the run row how it went.
+
+        Called once the run's invocation is written, so a slow delivery command never holds
+        up the run's own records. The row's ``notice`` keeps the target, whether the notice
+        went out, and why not when it did not. A file that could not be written is recorded as
+        ``result_file_not_written``. A run ended by scheduler shutdown, or a delivery cut short
+        by it, is recorded as ``scheduler_shutdown``, and shutdown never waits on the delivery
+        command. None of this changes the run's outcome.
+        """
+        if notice is None or target is None or file_written is None:
+            return
+        if not file_written:
+            outcome = _result_notice.NoticeOutcome(
+                delivered=False, reason="result_file_not_written"
+            )
+        elif shutting_down:
+            outcome = _result_notice.NoticeOutcome(delivered=False, reason="scheduler_shutdown")
+        else:
+            try:
+                outcome = await _result_notice.send_result_notice(
+                    notice.target,
+                    target,
+                    run_id=run_id,
+                    status=status,
+                    ended_at=ended_at,
+                    notify_command=notice.notify_command,
+                    project_dir=notice.project_dir,
+                )
+            except asyncio.CancelledError:
+                await self._record_result_notice(
+                    notice,
+                    _result_notice.NoticeOutcome(delivered=False, reason="scheduler_shutdown"),
+                    run_id,
+                )
+                raise
+        await self._record_result_notice(notice, outcome, run_id)
+
+    async def _record_result_notice(
+        self,
+        notice: _result_notice.NoticeRoute,
+        outcome: _result_notice.NoticeOutcome,
+        run_id: str,
+    ) -> None:
+        """Keep *outcome* as the run row's ``notice``; a failure to keep it is logged."""
+        if not outcome.delivered:
+            _log.warning(
+                "The result notice for run %s was not delivered: %s", run_id, outcome.reason
+            )
+        record = {
+            "target": notice.target,
+            "delivered": outcome.delivered,
+            "reason": outcome.reason,
+            "exit_code": outcome.exit_code,
+        }
+        try:
+            await self._svc.update_schedule_run(run_id, notice=record)
+        except Exception:
+            _log.exception("Could not record the result notice of run %s", run_id)
+
     async def _write_fired_invocation(
         self,
         invocation_id: str,
@@ -2727,7 +3085,6 @@ class SchedulerEngine:
         supersedes_run_id: str | None = None,
         expect_next_fire_at: CursorClaim,
         expect_github_cursor: CursorClaim = NO_CURSOR_CLAIM,
-        expect_target_generation: int | None = None,
         github_poll_observation: _GithubPollObservation | None = None,
     ) -> bool:
         """Thin wrapper that releases every admission claim on all exit paths.
@@ -2750,11 +3107,6 @@ class SchedulerEngine:
                 supersedes_run_id=supersedes_run_id,
                 expect_next_fire_at=expect_next_fire_at,
                 expect_github_cursor=expect_github_cursor,
-                **(
-                    {"expect_target_generation": expect_target_generation}
-                    if expect_target_generation is not None
-                    else {}
-                ),
                 github_poll_observation=github_poll_observation,
             )
         finally:
@@ -2784,7 +3136,7 @@ class SchedulerEngine:
         supersedes_run_id: str | None,
         expect_next_fire_at: CursorClaim,
         expect_github_cursor: CursorClaim = NO_CURSOR_CLAIM,
-        expect_target_generation: int | None = None,
+        github_poll_observation: _GithubPollObservation | None,
         setup_failed: bool = False,
     ) -> bool:
         """Durably record one occurrence row: the choke point both write sites take."""
@@ -2817,10 +3169,8 @@ class SchedulerEngine:
             schedule_fields=schedule_fields,
             expect_next_fire_at=expect_next_fire_at,
             expect_github_cursor=expect_github_cursor,
-            **(
-                {"expect_target_generation": expect_target_generation}
-                if expect_target_generation is not None
-                else {}
+            **_target_generation_kwargs(
+                github_poll_observation.target_generation if github_poll_observation else None
             ),
         )
 
@@ -2907,7 +3257,6 @@ class SchedulerEngine:
         supersedes_run_id: str | None = None,
         expect_next_fire_at: CursorClaim,
         expect_github_cursor: CursorClaim = NO_CURSOR_CLAIM,
-        expect_target_generation: int | None = None,
         github_poll_observation: _GithubPollObservation | None = None,
     ) -> bool:
         """Fire one occurrence of *schedule*; False only if it refused before anything committed."""
@@ -2916,6 +3265,9 @@ class SchedulerEngine:
         dispatched = False  # set by on_launched once the OS process is confirmed to exist
         occurrence_committed = False  # set once the occurrence transaction commits
         _tmp_path: str | None = None
+        # Set just before the launch when the schedule keeps a result file for this fire.
+        result_target: _result_file.ResultTarget | None = None
+        result_notice: _result_notice.NoticeRoute | None = None
 
         inv_id = short_id(12)
         # Registered before the invocation can reach a terminal status and unregistered on every
@@ -3027,11 +3379,7 @@ class SchedulerEngine:
                     expect_next_fire_at=expect_next_fire_at,
                     expect_github_cursor=expect_github_cursor,
                     setup_failed=True,
-                    **(
-                        {"expect_target_generation": expect_target_generation}
-                        if expect_target_generation is not None
-                        else {}
-                    ),
+                    github_poll_observation=github_poll_observation,
                 )
                 if not written_occurrence:
                     target_changed = False
@@ -3152,11 +3500,7 @@ class SchedulerEngine:
                 supersedes_run_id=supersedes_run_id,
                 expect_next_fire_at=expect_next_fire_at,
                 expect_github_cursor=expect_github_cursor,
-                **(
-                    {"expect_target_generation": expect_target_generation}
-                    if expect_target_generation is not None
-                    else {}
-                ),
+                github_poll_observation=github_poll_observation,
             )
             if not written_occurrence:
                 target_changed = False
@@ -3231,6 +3575,19 @@ class SchedulerEngine:
                 if action_kind == "command"
                 else {}
             )
+            result_target = _result_target(schedule, run_id, trigger_context, chain_depth)
+            notify_target = (schedule.get("github_filter") or {}).get("notify")
+            if result_target is not None and notify_target:
+                result_notice = _result_notice.NoticeRoute(
+                    notify_target, schedule.get("notify_command"), action_cwd
+                )
+            result_output: list[tuple[bytes, int]] = []
+            if result_target is not None:
+                # Keeps the end of standard output for the result file, written once the run's
+                # terminal status is. The sink is called at most once, after a normal exit, so
+                # the list holds one (tail, total) pair or none.
+                spawn_options["stdout_sink"] = lambda out, total: result_output.append((out, total))
+                spawn_options["stdout_sink_bytes"] = _result_file.RESULT_CAP_BYTES
             self._github_pass_clock(pass_sid, running=False)
             try:
                 exit_code, stderr_tail = await _subprocess.spawn_and_wait(
@@ -3300,6 +3657,7 @@ class SchedulerEngine:
                 },
                 record_chain_decision=True,
             )
+            file_written: bool | None = None
             if written:
                 await self._dispatch_signal(
                     build_schedule_run_signal(
@@ -3315,6 +3673,15 @@ class SchedulerEngine:
                         ),
                     )
                 )
+                output, total = result_output[0] if result_output else (None, 0)
+                file_written = await self._write_result_file(
+                    result_target,
+                    run_id=run_id,
+                    status=status,
+                    ended_at=end_time,
+                    output=output,
+                    total=total,
+                )
             if inv_written is None:
                 inv_written, _ = await self._write_fired_invocation(
                     inv_id, invocation_outcome, ended_at=end_time
@@ -3328,6 +3695,14 @@ class SchedulerEngine:
                 # happens here, but a schedule_run signal was still minted. Drop its counters rather
                 # than leaving them in the bus's per-run_id map forever.
                 self._signal_bus.pop_run_counters(run_id)
+            await self._finish_result_notice(
+                result_notice,
+                result_target,
+                file_written=file_written,
+                run_id=run_id,
+                status=status,
+                ended_at=end_time,
+            )
             await self._check_max_runs(schedule, chain_depth)
 
             if written and chain_action is not None:
@@ -3390,6 +3765,18 @@ class SchedulerEngine:
                             chain_depth=chain_depth,
                             trigger_context=trigger_context,
                         )
+                    )
+                    file_written = await self._write_result_file(
+                        result_target, run_id=run_id, status="cancelled", ended_at=_end_time
+                    )
+                    await self._finish_result_notice(
+                        result_notice,
+                        result_target,
+                        file_written=file_written,
+                        run_id=run_id,
+                        status="cancelled",
+                        ended_at=_end_time,
+                        shutting_down=True,
                     )
                 inv_status, inv_rc, inv_rs, inv_ev, inv_meta = await resolve_invocation_terminal(
                     self._svc, inv_id, fallback_status="cancelled"
@@ -3467,6 +3854,7 @@ class SchedulerEngine:
                     )
             _end_time = time.time()
             inv_written = None
+            file_written = None
             if schedule.get("action_kind") == "command":
                 invocation_outcome = await resolve_invocation_terminal(
                     self._svc,
@@ -3514,6 +3902,15 @@ class SchedulerEngine:
                         error_detail=error_detail or "",
                     )
                 )
+                if dispatched:
+                    # A run refused before its process started writes nothing, the line
+                    # once_per_head draws: that head is offered again.
+                    file_written = await self._write_result_file(
+                        result_target,
+                        run_id=run_id,
+                        status=_fire_terminal_status,
+                        ended_at=_end_time,
+                    )
             if inv_written is None:
                 invocation_outcome = await resolve_invocation_terminal(
                     self._svc,
@@ -3533,6 +3930,14 @@ class SchedulerEngine:
                 # happens here, but a schedule_run signal was still minted. Drop its counters rather
                 # than leaving them in the bus's per-run_id map forever.
                 self._signal_bus.pop_run_counters(run_id)
+            await self._finish_result_notice(
+                result_notice,
+                result_target,
+                file_written=file_written,
+                run_id=run_id,
+                status=_fire_terminal_status,
+                ended_at=_end_time,
+            )
             await self._check_max_runs(schedule, chain_depth)
             return dispatched
         finally:

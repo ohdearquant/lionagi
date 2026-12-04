@@ -6,6 +6,100 @@
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0027, v0-0058
 
+## Amendment 1 (2026-12-03): per-head result files, result notices and missing-result alerts
+
+**Status**: Accepted 2026-12-03. `result_dir`, `notify` and `result_within` are built.
+
+A github-triggered schedule with `once_per_head` runs once per (pull request, head). Three
+`github_filter` keys carry that run's outcome to a reader that does not parse logs. The names
+are generic, because the scheduler does not know what the action does.
+
+### `result_dir` (built)
+
+- `github_filter.result_dir` is an absolute path, refused unless `once_per_head` is true. No
+  check is made that it lies outside a checkout, and an existing symlink under it is followed.
+- The scheduler writes the file after the run's terminal status. The action is not handed the
+  path, so the file has one writer. The path is `<result_dir>/<owner>/<repo>/pr-<N>/<head>.md`;
+  owner and repository are checked against the forge's name characters and the head against a
+  lowercase hex commit id before any path is built, and a name holding `..` or a separator is
+  refused.
+- The file opens with a header: `repo`, `pr`, `head`, `run_id`, `status`, `ended_at` and
+  `truncated`. A completed run adds the last 1 MiB of the action's standard output, and
+  `truncated` is true whenever the body is a tail and not the whole output. A run that started
+  and then failed, timed out or was cancelled writes the header alone. A run refused before its
+  process started writes nothing, the same line `once_per_head` draws: that head is offered
+  again. When another finalizer wrote the run's terminal status first, the fire writes no
+  file, and a chained follow-up writes none.
+- The file is replaced atomically: a temporary file in the same directory, flushed, then
+  renamed over the old one. A write killed between the two leaves the old file whole.
+- A failure to write the file is logged and never changes the run's outcome.
+- Files are kept until the user removes them: the scheduler never deletes a file under
+  `result_dir`.
+
+### `notify` (built)
+
+- `github_filter.notify` is a target handed to the existing delivery command, with a payload
+  carrying the repository, pull request, head, run id, status and the result file's path. It
+  requires `result_dir`, and is a non-empty string with no control characters that does not
+  start with `-`, since it reaches the delivery command as an argument.
+- The delivery command is the schedule's `notify_command`, else the `notify.on_terminal`
+  setting read for the schedule's directory. It runs by argv, never through a shell, with
+  `{target}`, `{run_id}` and `{status}` replaced in its arguments and the payload as JSON on
+  standard input. It runs after the result file is written and the run's invocation is
+  recorded, so a slow command never holds up the run's own records.
+- The run row's `notice` column holds `{target, delivered, reason, exit_code}`. When the
+  stored target fails the same check `notify` passes when the schedule is saved
+  (`notify_target_refused`, and no command is run), no delivery command is configured
+  (`no_delivery_command`), the command fails to start (`delivery_command_failed`), runs past
+  its time (`delivery_command_timed_out`) or exits non-zero
+  (`delivery_command_exited_<code>`), the result file could not be written
+  (`result_file_not_written`), or the run was ended by scheduler shutdown
+  (`scheduler_shutdown`, and no command is run), the row records that the notice was not
+  delivered. The notice
+  is never silent and never fails the run.
+- The column is part of state store schema version 11, which also creates the
+  `result_within` table below.
+
+### `result_within` (built)
+
+- `github_filter.result_within` is a duration, a whole number with a lowercase unit (`s`, `m`,
+  `h` or `d`), positive and at most 30 days. It requires `notify`.
+- One small table, `schedule_result_heads`, holds `first_seen_at` (when a poll first saw the
+  head), `alerted_at` and `settled_at` (when its completed result was found) per schedule,
+  repository, pull request and head. The head's commit date is not used. Schema version 11
+  creates the table with the run row's `notice` column, so this key needs no version of its
+  own. `settled_at` is nullable and is added to an existing table on its next writable open.
+- Each poll turn notes every head the filter admits, whether it runs now or already ran; a
+  head the filter excludes is owed no result and is not noted. After the turn, once the fire
+  slot the turn held is released, each head whose `result_within` has passed since it was
+  first seen and that is neither alerted nor settled is checked. A result file with status
+  `completed` means nothing is owed, and the head is settled so its file is not read again.
+  Otherwise the pull request is read from GitHub: one no longer open takes its rows with it, a
+  head it has moved past takes its own row, and an open pull request read without a head
+  commit counts as not read. One check reads GitHub at most 10 times; the due heads past that
+  wait for the next turn. A pull request that could not be read is asked again after 60
+  seconds, the wait doubling with each failed read in a row up to an hour. The result file is
+  read a second time after that answer, so a run that finished meanwhile is settled and not
+  alerted about.
+- The alert goes through `notify`'s delivery command with `{status}` replaced by
+  `result_missing` and `{run_id}` by an empty string. Its JSON carries `repo`, `pr`, `head`,
+  `status`, `case`, `first_seen_at`, `result_within_seconds`, `result_path` and `target`;
+  `case` is `none` for no file and `failed` for a file whose status is not `completed`. The
+  row is claimed before the command runs, so an alert the command fails to deliver is logged
+  and not sent again.
+- The alert fires at most once per head within the run retention period; a new head starts
+  its own clock. Run retention deletes an alerted or settled row once its alert or settling is
+  older than the retention period, and any other row once its first sighting is older than the
+  retention period plus 30 days, so no row is deleted before it could fall due. A pull request still
+  open on the same head after its row is gone is noted again by the next poll that lists it,
+  and can be alerted about again once its new clock runs out.
+- Tested with a clock the test controls: before the duration no alert; after it exactly one
+  across repeated polls; a new head starts its own clock; a completed result inside the window
+  means no alert, and its file is read once; a head passed over as already run is still noted;
+  one check reads GitHub at most its cap; a failed read waits before the next; a row not yet
+  due survives a retention pass shorter than its duration, and an alerted or settled row older
+  than the retention period is deleted.
+
 ## Context
 
 Studio starts one in-process `SchedulerEngine` with the FastAPI lifespan. The engine owns trigger
@@ -435,9 +529,7 @@ Exact outcome semantics:
   reconciliation may classify stale records, but does not recreate the missed subprocess from that
   row.
 
-[ADR-0141 D2](ADR-0141-recorded-chain-decisions-for-schedule-runs.md#d2-a-lost-terminal-compare-and-set-never-chains)
-proposes continuing bookkeeping and skipping the chained follow-up when a schedule run loses the
-terminal compare-and-set.
+Bookkeeping after a lost terminal write follows [ADR-0141 D2](ADR-0141-recorded-chain-decisions-for-schedule-runs.md#d2-a-lost-terminal-compare-and-set-never-chains).
 
 Why this way: subprocess isolation keeps a scheduled action out of Studio's Python runtime and lets
 the existing CLI remain the action adapter. It gives up durable lease recovery and makes stable cwd
@@ -445,17 +537,8 @@ and executable resolution load-bearing.
 
 ### D4 — Follow-ups are bounded inline recursion
 
-Schedules may store `on_success` and `on_fail` JSON objects. After a child exits, the scheduler
-chooses at most one continuation:
+Schedules may store `on_success` and `on_fail` JSON objects. The scheduler chooses at most one continuation under [ADR-0141 D1](ADR-0141-recorded-chain-decisions-for-schedule-runs.md#d1-the-scheduler-records-its-selection-in-the-terminal-write).
 
-```text
-exit_code == 0 and on_success present → on_success
-exit_code != 0 and on_fail present    → on_fail
-otherwise                             → no continuation
-```
-
-[ADR-0141 D1](ADR-0141-recorded-chain-decisions-for-schedule-runs.md#d1-the-scheduler-records-its-selection-in-the-terminal-write) proposes selecting the branch from the resolved invocation status.
-Its terminal write also keeps a recorded decision with the run. A decided row stays terminal.
 On the next fire, `lionhub/src/lionhub/orchestration/scheduler/engine.py::SchedulerEngine._evaluate_due_fire`
 allocates a new run ID and `lionhub/src/lionhub/orchestration/scheduler/engine.py::SchedulerEngine._write_occurrence`
 inserts that fire's row.

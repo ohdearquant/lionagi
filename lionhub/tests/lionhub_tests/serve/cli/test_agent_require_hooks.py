@@ -12,13 +12,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
 from lionagi._errors import RequireHooksRefusedError
+from lionagi._settings import user_settings_path
 from lionhub.orchestration.spawn import AgentProfile
 from lionhub.serve.mcp import config
+
+from . import _agent_run_stubs as run_stubs
 
 _SETTINGS_HOOK = "hooks_external:\n  - event: pre_tool\n    command: [/bin/true]\n"
 
@@ -33,10 +35,10 @@ def agent_run(tmp_path, monkeypatch):
     home = tmp_path / "home"
     (home / ".lionagi").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     cause = tmp_path / "terminal_cause.json"
     monkeypatch.setenv(config.CAUSE_FILE_ENV_VAR, str(cause))
-    monkeypatch.setattr(iModelManager, "shutdown", AsyncMock())
-    monkeypatch.setattr(agent_mod, "resolve_persisted_effort", lambda *a, **kw: None)
+    run_stubs.patch_model_defaults(monkeypatch, agent_mod, iModelManager)
     monkeypatch.setattr(agent_mod, "log_error", lambda msg: None)
     ended: list[str] = []
 
@@ -49,15 +51,7 @@ def agent_run(tmp_path, monkeypatch):
 
     monkeypatch.setattr(agent_mod, "setup_agent_persist", setup)
     monkeypatch.setattr(agent_mod, "teardown_agent_persist", teardown)
-    monkeypatch.setattr(agent_mod, "save_last_branch_pointer", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        agent_mod,
-        "_provenance",
-        SimpleNamespace(
-            resolve_model_spec=lambda p, m: f"{p}/{m}", agent_definition_hash=lambda n: "abc"
-        ),
-    )
-    monkeypatch.setattr(agent_mod, "resolve_artifact_contract", lambda **_: None)
+    run_stubs.patch_run_metadata(monkeypatch, agent_mod)
     allocated: list[str] = []
 
     def allocate():
@@ -198,7 +192,7 @@ async def test_a_refusal_at_launch_names_the_hook_entries_a_hooks_file_carries(
         )
 
     text = str(raised.value)
-    assert "these would not run: hooks_external in ~/.lionagi/settings.yaml." in text
+    assert f"these would not run: hooks_external in {user_settings_path(check=False)}." in text
     assert (
         "It does run the hook entries its hooks_from file carries: hooks.PreToolUse[0].hooks[0]."
         in text
@@ -229,7 +223,7 @@ async def test_a_resume_naming_no_profile_is_refused_when_a_hook_cannot_run(
         await agent_run.mod._run_agent(None, "go on", resume=branch_id)
 
     assert "this branch was launched with require_hooks" in str(raised.value)
-    assert "hooks_external in ~/.lionagi/settings.yaml" in str(raised.value)
+    assert f"hooks_external in {user_settings_path(check=False)}" in str(raised.value)
     assert agent_run.turns == []
     assert json.loads(agent_run.cause.read_text())["class"] == "RequireHooksRefusedError"
 

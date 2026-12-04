@@ -15,21 +15,13 @@ import time
 import uuid
 
 import pytest
-import pytest_asyncio
 
 from lionhub.state.db import StateDB
 from lionhub.state.reasons import RunReasons
 from lionhub.state.transitions import Actor, StateReason, TransitionRequest, transition
+from tests._state_db_fixtures import db as db
 
 # Fixtures
-
-
-@pytest_asyncio.fixture
-async def db():
-    state = StateDB(":memory:")
-    await state.open()
-    yield state
-    await state.close()
 
 
 def _uid() -> str:

@@ -11,11 +11,10 @@ from typing import Any
 
 import pytest
 
-import lionhub.state.db as state_db_mod
-
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
 
+from lionagi_studio_tests.server._state_fixtures import db_path as db_path
 from lionhub.state.db import StateDB  # noqa: E402
 
 pytestmark = pytest.mark.asyncio
@@ -92,13 +91,6 @@ async def seed_branch(
             fields["ended_at"] = ended_at
         if fields:
             await db.update_branch(branch_id, **fields)
-
-
-@pytest.fixture
-def db_path(tmp_path: Path, monkeypatch: Any) -> Path:
-    path = tmp_path / "state.db"
-    monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", path)
-    return path
 
 
 async def test_run_progress_happy_path(db_path):

@@ -1,6 +1,6 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Read/write helper for the plugin-related blocks of ``~/.lionagi/settings.yaml``.
+"""Read/write helper for the plugin-related blocks of the user settings file.
 
 Trust records and the enable/disable flag are both user-level, never
 project-level — a repository must not be able to self-trust a plugin it
@@ -49,7 +49,10 @@ def _note_user_settings_write() -> None:
 
 
 def user_settings_path() -> Path:
-    return Path.home() / ".lionagi" / "settings.yaml"
+    """The user settings file, ``settings.yaml`` in ``LIONAGI_HOME``; see ``lionagi._settings``."""
+    from lionagi._settings import user_settings_path as _user_settings_path
+
+    return _user_settings_path()
 
 
 def user_settings_revision() -> tuple[Any, ...] | None:
@@ -147,7 +150,7 @@ def write_user_settings(data: dict[str, Any]) -> None:
 
 @contextlib.contextmanager
 def locked_user_settings():
-    """Read-modify-write ``~/.lionagi/settings.yaml`` under one exclusive
+    """Read-modify-write the user settings file (``user_settings_path()``) under one exclusive
     POSIX lock held for the whole critical section — the choke point every
     settings mutator must go through so a concurrent pair can never
     interleave and drop one's write.

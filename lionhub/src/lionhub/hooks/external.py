@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from lionagi._errors import HookRefusedError
 from lionagi.ln import (
     aterminate_process_group,
     capture_group_witnesses,
@@ -452,11 +453,17 @@ class HookVerdict:
     note), or ``"error"`` (hook itself misbehaved -- logged, never a block on
     an advisory seam; treated as deny on a blocking seam, since a guard that
     cannot run must not silently admit the action it was meant to gate).
+
+    ``kind`` says why a verdict is not an allow: ``"refused"`` (the hook decided to
+    block, and ``reason`` is the reason it declared), ``"ask"``, ``"timed_out"``,
+    ``"failed"``, ``"malformed"`` or ``"untrusted"``. Only a ``"refused"`` reason was
+    written by the hook as a reason; any other may hold whatever the hook printed.
     """
 
     outcome: str
     reason: str = ""
     updated_input: dict[str, Any] | None = None
+    kind: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -567,9 +574,12 @@ async def _run_hook_process(
     cwd: str,
     envelope_bytes: bytes,
     timeout: float,
+    *,
+    extra_env: Mapping[str, str] | None = None,
 ) -> tuple[int, _CappedRead, _CappedRead]:
     # A hook is a configured command: it names its own store if it needs one.
-    child_env, group_marker = prepare_process_group_env(env_without_state_db_url())
+    base_env = {**os.environ, **extra_env} if extra_env else None
+    child_env, group_marker = prepare_process_group_env(env_without_state_db_url(base_env))
     proc = await _spawn(argv, bound, cwd, env=child_env)
     leader_created = observe_process_group_leader(
         getattr(proc, "pid", None),
@@ -687,29 +697,33 @@ async def _execute_hook(
         return HookVerdict(
             outcome="deny" if blocking else "error",
             reason=f"hook envelope is not JSON-serializable: {exc}",
+            kind="failed",
         )
     try:
         returncode, stdout, stderr = await _run_hook_process(
             argv, bound, cwd, envelope_bytes, timeout
         )
     except _HookTimeoutError as exc:
-        return HookVerdict(outcome="deny" if blocking else "error", reason=str(exc))
+        return HookVerdict(
+            outcome="deny" if blocking else "error", reason=str(exc), kind="timed_out"
+        )
     except Exception as exc:  # noqa: BLE001 -- subprocess spawn/IO errors
         return HookVerdict(
             outcome="deny" if blocking else "error",
             reason=f"hook execution error: {exc}",
+            kind="failed",
         )
 
     if returncode == 2:
         reason = stderr.data.decode(errors="replace").strip() or f"hook blocked: {argv[0]!r}"
-        return HookVerdict(outcome="deny", reason=reason)
+        return HookVerdict(outcome="deny", reason=reason, kind="refused")
 
     if returncode != 0:
         reason = (
             stderr.data.decode(errors="replace").strip()
             or f"hook failed (exit {returncode}): {argv[0]!r}"
         )
-        return HookVerdict(outcome="deny" if blocking else "error", reason=reason)
+        return HookVerdict(outcome="deny" if blocking else "error", reason=reason, kind="failed")
 
     if stdout.truncated:
         return HookVerdict(
@@ -718,6 +732,7 @@ async def _execute_hook(
                 f"hook stdout exceeded {_MAX_STDOUT_BYTES} bytes and was "
                 "truncated; a truncated response is never parsed as a decision"
             ),
+            kind="malformed",
         )
 
     decision, reason, updated_input, malformed = _parse_stdout_decision(stdout.data)
@@ -728,11 +743,12 @@ async def _execute_hook(
         return HookVerdict(
             outcome="deny" if blocking else "error",
             reason=reason or "hook stdout did not contain a recognized decision; failing closed",
+            kind="malformed",
         )
     if decision is None or decision == "allow":
         return HookVerdict(outcome="allow", reason=reason, updated_input=updated_input)
     if decision == "deny":
-        return HookVerdict(outcome="deny", reason=reason or "denied")
+        return HookVerdict(outcome="deny", reason=reason or "denied", kind="refused")
     if decision == "ask":
         return HookVerdict(
             outcome="deny",
@@ -740,8 +756,53 @@ async def _execute_hook(
                 "hook requested interactive approval ('ask'); no interactive "
                 "approval surface exists in this runtime -- failing closed"
             ),
+            kind="ask",
         )
-    return HookVerdict(outcome="deny", reason=f"unrecognized decision {decision!r}; failing closed")
+    return HookVerdict(
+        outcome="deny",
+        reason=f"unrecognized decision {decision!r}; failing closed",
+        kind="malformed",
+    )
+
+
+# A declared reason is cut to this many characters before a refusal carries it.
+_DECLARED_REASON_CHARS = 300
+
+# What became of a hook, by verdict kind, as a refusal's message says it.
+_REFUSAL_OUTCOMES = {
+    "refused": "refused the prompt",
+    "ask": "asked for interactive approval, which this runtime cannot give",
+    "timed_out": "timed out",
+    "failed": "failed to run",
+    "malformed": "returned no decision lionagi could read",
+    "untrusted": "is untrusted; run `li hooks trust` to approve it",
+}
+
+
+def _declared_reason(text: str) -> str:
+    """The first non-empty line of *text*, redacted, made printable and bounded."""
+    from lionhub.serve.daemon.services.redact import scrub_text
+
+    line = next((part.strip() for part in text.splitlines() if part.strip()), "")
+    line = "".join(ch if ch.isprintable() else " " for ch in scrub_text(line))
+    if len(line) > _DECLARED_REASON_CHARS:
+        line = line[:_DECLARED_REASON_CHARS] + "…"
+    return line
+
+
+def _refusal(event: str, command: list[str], verdict: HookVerdict) -> HookRefusedError:
+    """The exception a blocking bus event raises for a *verdict* that is not an allow.
+
+    Only a reason the hook declared on purpose is carried, and only after redaction. What a
+    crashed, timed-out or unreadable hook printed is its own output: it goes to this
+    process's log, redacted, and never into the refusal that a run's status and notice read.
+    """
+    name = Path(command[0]).name or "hook"
+    outcome = _REFUSAL_OUTCOMES.get(verdict.kind, _REFUSAL_OUTCOMES["failed"])
+    if verdict.kind == "refused":
+        return HookRefusedError(event, name, outcome, _declared_reason(verdict.reason))
+    logger.warning("%s hook %r %s: %s", event, name, outcome, _declared_reason(verdict.reason))
+    return HookRefusedError(event, name, outcome)
 
 
 def external_hook_adapter(
@@ -788,7 +849,9 @@ def external_hook_adapter(
             bound, reason = _prepare_trusted_execution(command, source=source, cwd=resolved_cwd)
             if bound is None:
                 reason = f"{reason}; run `li hooks trust` to approve it"
-                return HookVerdict(outcome="deny" if blocking else "error", reason=reason)
+                return HookVerdict(
+                    outcome="deny" if blocking else "error", reason=reason, kind="untrusted"
+                )
         try:
             return await _execute_hook(
                 argv=command,
@@ -874,7 +937,7 @@ def external_hook_adapter(
         verdict = await _guarded_execute(envelope)
         if verdict.outcome == "deny":
             if blocking:
-                raise PermissionError(verdict.reason or "denied by external hook")
+                raise _refusal(event, command, verdict)
             logger.info("external hook %r reported block: %s", command, verdict.reason)
         elif verdict.outcome == "error":
             logger.warning("external hook %r failed: %s", command, verdict.reason)

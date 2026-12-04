@@ -44,6 +44,7 @@ def project(tmp_path: Path, monkeypatch) -> Path:
     (agents / "worker.md").write_text("---\nmodel: claude_code/sonnet\n---\nWork.\n")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     return root
 
 
@@ -61,6 +62,26 @@ def test_a_three_node_graph_becomes_a_plan_by_position(tmp_path, project):
     assert fields[2] == {"task": "do c", "assignee": "worker", "exit_criteria": "done"}
     assert source.sha256 == hashlib.sha256(Path(path).read_bytes()).hexdigest()
     assert source.record() == {"sha256": source.sha256, "path": path, "resolved": path}
+    # Existing producer-first plans keep the exact serialized fields, IDs and positions.
+    assert json.dumps((fields, agent_ids, dep_indices)).encode() == (
+        b'[[{"task": "do a", "assignee": "worker", "exit_criteria": null}, '
+        b'{"task": "do b", "assignee": "worker", "exit_criteria": null}, '
+        b'{"task": "do c", "assignee": "worker", "exit_criteria": "done"}], '
+        b'["a", "b", "c"], [[], [0], [1, 0]]]'
+    )
+
+
+def test_the_earliest_ready_node_in_the_file_is_planned_next(tmp_path, project):
+    nodes = [_node("join", ["right", "left", "right"]), _node("left"), _node("right"), _node("z")]
+    source = load_graph(_write(tmp_path / "g.json", {"nodes": nodes}))
+    check_graph(source, cwd=project)
+
+    fields, agent_ids, dep_indices = source.plan()
+
+    assert agent_ids == ["left", "right", "join", "z"]
+    assert [field["task"] for field in fields] == ["do left", "do right", "do join", "do z"]
+    assert dep_indices == [[], [], [1, 0], []]
+    assert [node.id for node in source.nodes] == ["join", "left", "right", "z"]
 
 
 def test_a_need_named_twice_is_one_dependency(tmp_path, project):

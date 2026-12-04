@@ -145,6 +145,58 @@ async def test_live_bootstrap_is_optional_and_creates_no_reader(live_backend):
     assert page == {"signals": [], "next_after_seq": 0, "through_seq": 0, "has_more": False}
 
 
+async def test_mirrored_assistant_model_is_shared_by_snapshot_poll_and_live_tail(live_backend):
+    from lionhub.state.db import StateDB
+
+    ids = await seed(live_backend, 5)
+    registry, path, url, sessions, _, _, aiosqlite = live_backend
+    first = {"version": 1, "source": "claude_jsonl", "served_model": "claude-first"}
+    second = {**first, "served_model": "claude-second"}
+    private = {**first, "usage": {"input_tokens": 7}, "provider_message_id": "msg-fixture"}
+    async with aiosqlite.connect(str(path)) as writer:
+        await writer.executemany(
+            "UPDATE messages SET node_metadata=? WHERE id=?",
+            (
+                (json.dumps({"mirror_attribution": private}), ids[0]),
+                (json.dumps({"mirror_attribution": {**first, "version": True}}), ids[1]),
+                (
+                    json.dumps({"mirror_attribution": {**first, "served_model": "<synthetic>"}}),
+                    ids[2],
+                ),
+                ("invalid JSON", ids[3]),
+            ),
+        )
+        await writer.commit()
+
+    detail, mark = await bootstrap(live_backend)
+    history = detail["branches"][0]["messages"]
+    assert [row.get("model_attribution") for row in history] == [first, None, None, None, None]
+    subscriber = await registry.subscribe("session", "messages", mark["message_cursor"])
+    iterator = subscriber.frames()
+    try:
+        async with StateDB(url=url) as writer:
+            await writer.insert_messages(
+                [
+                    {
+                        "id": "later-model",
+                        "created_at": 1006.0,
+                        "role": "assistant",
+                        "content": {"text": "next answer"},
+                        "node_metadata": {"mirror_attribution": second},
+                    }
+                ],
+                progression_ids=("branch-pool",),
+            )
+        _, live = await data(iterator)
+        assert live["id"] == "later-model"
+        assert live["model_attribution"] == second
+    finally:
+        await iterator.aclose()
+
+    poll = await sessions.get_session_messages_after("session", 0)
+    assert [row.get("model_attribution") for row in poll] == [first, None, None, None, None, second]
+
+
 async def test_same_snapshot_marks_and_backdated_handoff(live_backend, monkeypatch):
     from lionhub.state.db import StateDB
 

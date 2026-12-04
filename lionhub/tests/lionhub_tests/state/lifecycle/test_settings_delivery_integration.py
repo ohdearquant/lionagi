@@ -124,6 +124,7 @@ async def test_exec_replay_of_historical_transition_uses_null_run_context(tmp_pa
             "run_id": None,
             "label": None,
             "sender": None,
+            "correlation_id": None,
             "cwd": None,
             "output_dir": None,
         }

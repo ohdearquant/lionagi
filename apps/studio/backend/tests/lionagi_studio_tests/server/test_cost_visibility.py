@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._state_seed import seed_progression_session
+
 fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -48,19 +50,17 @@ async def _seed_session(
     sid = str(uuid.uuid4())
     async with StateDB(db_path) as db:
         pid = str(uuid.uuid4())
-        await db.create_progression(pid)
-        await db.create_session(
-            {
-                "id": sid,
-                "progression_id": pid,
-                "name": "test-session",
-                "status": status,
-                "started_at": started_at,
-                "ended_at": ended_at,
-                "project": project,
-                "agent_name": agent_name,
-                "playbook_name": playbook_name,
-            }
+        await seed_progression_session(
+            db,
+            id=sid,
+            progression_id=pid,
+            name="test-session",
+            status=status,
+            started_at=started_at,
+            ended_at=ended_at,
+            project=project,
+            agent_name=agent_name,
+            playbook_name=playbook_name,
         )
     # create_session has no total_cost_usd parameter — it is written later,
     # on a separate finalize path. Inject it directly, same as the activity

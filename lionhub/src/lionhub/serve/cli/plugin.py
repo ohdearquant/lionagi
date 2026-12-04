@@ -50,7 +50,7 @@ def add_plugin_subparser(subparsers: argparse._SubParsersAction) -> None:
         description=(
             "Renders the plugin's full inventory — every tool target, hook "
             "command argv, agent/playbook/pack file, and provider module — "
-            "then records a sha256 of each in ~/.lionagi/settings.yaml. Any "
+            "then records a sha256 of each in the user settings file. Any "
             "later change to any of these reverts the plugin to 'changed' "
             "until re-trusted. Use --yes to skip the confirmation prompt."
         ),
@@ -64,7 +64,7 @@ def add_plugin_subparser(subparsers: argparse._SubParsersAction) -> None:
 
     enable = plugin_sub.add_parser(
         "enable",
-        help="Enable a plugin (clears `enabled: false` in ~/.lionagi/settings.yaml).",
+        help="Enable a plugin (clears `enabled: false` in the user settings file).",
     )
     enable.add_argument(
         "name",
@@ -73,7 +73,7 @@ def add_plugin_subparser(subparsers: argparse._SubParsersAction) -> None:
 
     disable = plugin_sub.add_parser(
         "disable",
-        help="Disable a plugin (sets `enabled: false` in ~/.lionagi/settings.yaml).",
+        help="Disable a plugin (sets `enabled: false` in the user settings file).",
         description="A settings flag, not a file mutation — the bundle stays pristine.",
     )
     disable.add_argument(

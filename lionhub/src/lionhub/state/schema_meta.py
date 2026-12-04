@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
@@ -19,10 +20,17 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    event,
     text,
 )
 
 metadata = MetaData()
+
+# Token counts and token budgets can pass 2**31 - 1. SQLite's INTEGER already holds
+# 64 bits; PostgreSQL's integer does not, so these columns are bigint there only and
+# the SQLite DDL is unchanged. StateDB widens the same columns on an existing
+# PostgreSQL store (schema_migrations.MIGRATION_COLUMN_TYPES).
+_TOKEN_COUNT = Integer().with_variant(BigInteger(), "postgresql")
 
 # schema_meta
 
@@ -208,6 +216,7 @@ sessions = Table(
     Column("current_phase", Text),
     # Skill invocation FK.
     Column("invocation_id", Text, ForeignKey("invocations.id")),
+    Column("engine_preset_id", Text),
     # Provenance disclosure.
     Column("model", Text),
     Column("provider", Text),
@@ -224,8 +233,8 @@ sessions = Table(
     Column("artifact_contract_json", JSON),
     Column("artifact_verification_json", JSON),
     # Run usage.
-    Column("input_tokens", Integer),
-    Column("output_tokens", Integer),
+    Column("input_tokens", _TOKEN_COUNT),
+    Column("output_tokens", _TOKEN_COUNT),
     Column("total_cost_usd", Float),
     Column("num_turns", Integer),
     Column("duration_ms", Float),
@@ -252,6 +261,14 @@ Index(
     sessions.c.last_message_at,
     sqlite_where=text("status = 'running'"),
     postgresql_where=text("status = 'running'"),
+)
+Index(
+    "idx_sessions_engine_preset_recent",
+    sessions.c.engine_preset_id,
+    sessions.c.created_at.desc(),
+    sessions.c.id.desc(),
+    sqlite_where=text("engine_preset_id IS NOT NULL"),
+    postgresql_where=text("engine_preset_id IS NOT NULL"),
 )
 Index(
     "idx_sessions_invocation",
@@ -332,6 +349,62 @@ Index(
     cli_worker_spawns.c.session_id,
     cli_worker_spawns.c.confirmed_empty_at,
     cli_worker_spawns.c.generation_id,
+)
+
+# interactive_sessions: a provider CLI run in a terminal under a name (ADR-0143). One row per
+# session, relaunched in place by a resume; ``launch`` counts the launches so a write from an
+# earlier one never lands on a later one.
+
+interactive_sessions = Table(
+    "interactive_sessions",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("profile", Text),
+    Column("provider", Text, nullable=False),
+    Column("model", Text),
+    Column("effort", Text),
+    Column("account", Text),
+    Column("codex_home", Text),
+    Column("provider_session_id", Text),
+    Column("cwd", Text, nullable=False),
+    Column("terminal", Text, nullable=False),
+    Column("holder_pid", Integer),
+    Column("holder_started", Float),
+    Column("pid", Integer),
+    Column("pid_started", Float),
+    Column("launch", Integer, nullable=False, server_default=text("1")),
+    Column("started_at", Float, nullable=False),
+    Column("ended_at", Float),
+    Column("end_reason", Text),
+    Column("exit_code", Integer),
+    Column("accounts", Text, nullable=False, server_default=text("'[]'")),
+    Column("updated_at", Float, nullable=False),
+    CheckConstraint("provider IN ('claude_code','codex')", name="ck_interactive_sessions_provider"),
+    CheckConstraint(
+        "end_reason IS NULL OR end_reason IN ('exited','ended','found_dead','failed_to_start')",
+        name="ck_interactive_sessions_end_reason",
+    ),
+)
+
+Index(
+    "idx_interactive_sessions_live_name",
+    interactive_sessions.c.name,
+    unique=True,
+    sqlite_where=text("ended_at IS NULL"),
+    postgresql_where=text("ended_at IS NULL"),
+)
+Index(
+    "idx_interactive_sessions_live_terminal",
+    interactive_sessions.c.terminal,
+    unique=True,
+    sqlite_where=text("ended_at IS NULL"),
+    postgresql_where=text("ended_at IS NULL"),
+)
+Index(
+    "idx_interactive_sessions_name",
+    interactive_sessions.c.name,
+    interactive_sessions.c.started_at,
 )
 
 # branches
@@ -618,7 +691,7 @@ schedules = Table(
     Column("max_runs", Integer),
     # Cumulative spend budget: NULL means unlimited (see schema.sql).
     Column("budget_usd", Float),
-    Column("budget_tokens", Integer),
+    Column("budget_tokens", _TOKEN_COUNT),
     # Rolling-window fire cap: NULL means unlimited (see schema.sql).
     Column("rate_limit", JSON),
     Column("project", Text),
@@ -745,6 +818,9 @@ schedule_runs = Table(
     # Element.to_dict(mode="db") payload. NULL means no resume state has
     # been captured for this run.
     Column("resume_packet", JSON),
+    # What became of the result notice of a github run whose filter sets
+    # notify; see schema.sql.
+    Column("notice", JSON),
 )
 
 Index("idx_sched_runs_schedule", schedule_runs.c.schedule_id, schedule_runs.c.fired_at)
@@ -781,6 +857,26 @@ Index(
     schedule_runs.c.status,
     sqlite_where=text("status IN ('queued', 'running', 'retry_wait')"),
     postgresql_where=text("status IN ('queued', 'running', 'retry_wait')"),
+)
+
+# schedule_result_heads
+# First sight of each pull request head for a result_within schedule; see schema.sql.
+
+schedule_result_heads = Table(
+    "schedule_result_heads",
+    metadata,
+    Column(
+        "schedule_id",
+        Text,
+        ForeignKey("schedules.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("repo", Text, primary_key=True),
+    Column("pr_number", Integer, primary_key=True),
+    Column("head_sha", Text, primary_key=True),
+    Column("first_seen_at", Float, nullable=False),
+    Column("alerted_at", Float),
+    Column("settled_at", Float),
 )
 
 # workers
@@ -1062,10 +1158,23 @@ Index(
 
 # engine_defs
 
+_ENGINE_DEF_IDENTITY_EXPRESSION = "typeof(id) = 'text' AND typeof(kind) = 'text'"
+_ENGINE_DEF_IDENTITY_CHECK = "ck_engine_defs_text_identity"
+_engine_def_identity_check = CheckConstraint(
+    _ENGINE_DEF_IDENTITY_EXPRESSION, name=_ENGINE_DEF_IDENTITY_CHECK
+)
+
+
+@event.listens_for(_engine_def_identity_check, "after_parent_attach", propagate=True)
+def _restrict_engine_identity_check_to_sqlite(constraint: CheckConstraint, _table: Table) -> None:
+    # Table.to_metadata() copies constraint listeners but drops a directly attached ddl_if.
+    constraint.ddl_if(dialect="sqlite")
+
+
 engine_defs = Table(
     "engine_defs",
     metadata,
-    Column("id", Text, primary_key=True),
+    Column("id", Text, primary_key=True, nullable=False),
     Column("name", Text, nullable=False, unique=True),
     Column("kind", Text, nullable=False),
     Column("model", Text),
@@ -1075,29 +1184,58 @@ engine_defs = Table(
     Column("description", Text),
     Column("created_at", Float, nullable=False),
     Column("updated_at", Float, nullable=False),
+    _engine_def_identity_check,
 )
 
 Index("idx_engine_defs_name", engine_defs.c.name)
 Index("idx_engine_defs_kind", engine_defs.c.kind)
 Index("idx_engine_defs_updated", engine_defs.c.updated_at)
 
-# workflow_defs
-# Named workflow definitions from the Studio Designer; spec_json is the
-# versioned node/edge graph, validated in the studio service layer.
-
+# Logical workflow identities and their immutable, canonical graph revisions.
 workflow_defs = Table(
     "workflow_defs",
     metadata,
     Column("id", Text, primary_key=True),
-    Column("name", Text, nullable=False, unique=True),
+    Column("namespace", Text, nullable=False, server_default=""),
+    Column("name", Text, nullable=False),
     Column("description", Text),
-    Column("spec_json", JSON),
+    Column("head_revision_id", Text, nullable=False),
     Column("created_at", Float, nullable=False),
     Column("updated_at", Float, nullable=False),
+    Column("deleted_at", Float),
 )
-
-Index("idx_workflow_defs_name", workflow_defs.c.name)
+Index(
+    "idx_workflow_defs_live_name",
+    workflow_defs.c.namespace,
+    workflow_defs.c.name,
+    unique=True,
+    sqlite_where=text("deleted_at IS NULL"),
+    postgresql_where=text("deleted_at IS NULL"),
+)
 Index("idx_workflow_defs_updated", workflow_defs.c.updated_at)
+
+workflow_revisions = Table(
+    "workflow_revisions",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("workflow_def_id", Text, ForeignKey("workflow_defs.id"), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("spec_json", Text, nullable=False),
+    Column("content_hash", Text, nullable=False),
+    Column("source_kind", Text),
+    Column("source_session_id", Text),
+    Column("source_playbook_name", Text),
+    Column("source_plan_hash", Text),
+    Column("message", Text),
+    Column("created_at", Float, nullable=False),
+    UniqueConstraint("workflow_def_id", "revision"),
+)
+Index(
+    "idx_workflow_revisions_hash",
+    workflow_revisions.c.workflow_def_id,
+    workflow_revisions.c.content_hash,
+    workflow_revisions.c.revision,
+)
 
 # session_controls -- live-control transport
 # One row per operator control verb queued against a live session, polled by
@@ -1206,6 +1344,13 @@ Index(
     dispatch_outbox.c.session_id,
     sqlite_where=text("session_id IS NOT NULL"),
     postgresql_where=text("session_id IS NOT NULL"),
+)
+# The dispatch list reads the newest rows first; this index hands a bounded list
+# its rows in that order, so the list does not sort the whole outbox.
+Index(
+    "idx_dispatch_outbox_created",
+    dispatch_outbox.c.created_at.desc(),
+    dispatch_outbox.c.id,
 )
 
 # run_tags

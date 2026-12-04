@@ -12,7 +12,6 @@ from pathlib import Path
 
 import aiosqlite
 import pytest
-import pytest_asyncio
 
 from lionhub.state.db import (
     ADMIN_TRANSITION_TARGETS,
@@ -20,16 +19,9 @@ from lionhub.state.db import (
     VALID_SESSION_STATUSES,
     StateDB,
 )
+from tests._state_db_fixtures import db as db
 
 # Fixtures
-
-
-@pytest_asyncio.fixture
-async def db():
-    state = StateDB(":memory:")
-    await state.open()
-    yield state
-    await state.close()
 
 
 def _uid() -> str:

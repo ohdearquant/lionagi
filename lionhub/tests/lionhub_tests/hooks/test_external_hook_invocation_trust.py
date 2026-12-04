@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from lionagi._errors import HookRefusedError
 from lionagi.plugins._user_settings import write_user_settings
 from lionagi.protocols.action.tool_hooks import ToolPreDecision
 from lionhub.hooks.external import compute_trust_record, external_hook_adapter
@@ -71,6 +72,7 @@ def _mock_proc(returncode: int = 0) -> MagicMock:
 
 async def test_imported_hook_rechecks_trust_on_every_invocation(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     approved = tmp_path / "approved"
     marker = tmp_path / "marker"
     _write_guard(approved, marker)
@@ -99,6 +101,7 @@ async def test_imported_hook_rechecks_trust_on_every_invocation(monkeypatch, tmp
 
 async def test_content_change_between_invocations_refuses_the_next_call(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     approved = tmp_path / "approved"
     marker = tmp_path / "marker"
     _write_guard(approved, marker)
@@ -121,6 +124,7 @@ async def test_content_change_between_invocations_refuses_the_next_call(monkeypa
 
 async def test_executable_removed_after_approval_refuses_the_next_call(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     approved = tmp_path / "approved"
     marker = tmp_path / "marker"
     script = _write_guard(approved, marker)
@@ -142,6 +146,7 @@ async def test_executable_removed_after_approval_refuses_the_next_call(monkeypat
 
 async def test_sourceless_hook_is_not_trust_gated_on_repeated_invocations(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     project = tmp_path / "project"
     marker = tmp_path / "marker"
     _write_guard(project, marker)
@@ -161,6 +166,7 @@ async def test_unapproved_imported_pre_tool_use_denies_without_spawning_on_every
     approval record: the refusal must come from the trust match, not from a
     resolution failure, on both calls, with no spawn."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     project = tmp_path / "project"
     _write_guard(project, tmp_path / "marker")
 
@@ -187,6 +193,7 @@ async def test_unapproved_imported_user_prompt_submit_denial_raises_permission_e
     monkeypatch, tmp_path
 ):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     project = tmp_path / "project"
     _write_guard(project, tmp_path / "marker")
 
@@ -199,7 +206,7 @@ async def test_unapproved_imported_user_prompt_submit_denial_raises_permission_e
 
     with pytest.raises(PermissionError) as raised:
         await hook(session_id="s-1", prompt="do a thing")
-    assert type(raised.value) is PermissionError
+    assert type(raised.value) is HookRefusedError
     assert "untrusted" in str(raised.value)
     assert "not found" not in str(raised.value)
     spawn.assert_not_called()
@@ -209,6 +216,7 @@ async def test_unapproved_imported_advisory_seam_logs_and_returns_without_raisin
     monkeypatch, tmp_path, caplog
 ):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     project = tmp_path / "project"
     _write_guard(project, tmp_path / "marker")
 

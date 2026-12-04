@@ -71,8 +71,11 @@ and MCP discovery provenance (`mcp_config_source` is explicitly `null` when no
 source file was selected). A failed run launched with `li agent` also records
 `error`, the reason for that run's failure, so a provider's refusal can be told
 apart from a crash without opening the state store. Operator runs record their
-failure reason on the Operator turn instead. `branches/` contains resumable
-branch snapshots. `checkpoint.json` records flow progress.
+failure reason on the Operator turn instead. If the state store cannot confirm a
+terminal write, the turn names the Session and its last observed status. A new
+turn on that conversation reports a conflict while the Session is still running.
+The conversation can resume after the Session reaches a terminal status.
+`branches/` contains resumable branch snapshots. `checkpoint.json` records flow progress.
 When `--save DIR` is present, worker and synthesis artifacts go to that
 directory; otherwise they live below the run's own `artifacts/` directory.
 

@@ -293,6 +293,7 @@ async def test_selected_pack_reaches_worker_prompt(tmp_path, monkeypatch):
         policies={"researcher": RolePolicy(boundaries=("selected-pack-worker-boundary",))},
     )
     env = SimpleNamespace(
+        mcp_disabled_by_profile=False,
         run=SimpleNamespace(agent_artifact_dir=lambda name: tmp_path / name),
         worker_artifact_dirs={},
         session=_Session(),
@@ -365,6 +366,7 @@ async def test_pack_profile_collision_discloses_each_setting_source(tmp_path, mo
         },
     )
     env = SimpleNamespace(
+        mcp_disabled_by_profile=False,
         run=SimpleNamespace(agent_artifact_dir=lambda name: tmp_path / name),
         worker_artifact_dirs={},
         session=_Session(),
@@ -457,6 +459,7 @@ async def test_pack_profile_collision_model_source_is_profile_when_profile_has_n
         },
     )
     env = SimpleNamespace(
+        mcp_disabled_by_profile=False,
         run=SimpleNamespace(agent_artifact_dir=lambda name: tmp_path / name),
         worker_artifact_dirs={},
         session=_Session(),

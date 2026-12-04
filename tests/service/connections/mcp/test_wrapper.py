@@ -469,6 +469,35 @@ class TestMCPConnectionPoolCreateClient:
         assert "'kserver' closed the connection during the default handshake" in caplog.text
 
     @pytest.mark.asyncio
+    async def test_two_silent_handshakes_close_both_stdio_transports(self):
+        attempts = []
+
+        def client(target, mode="auto"):
+            attempts.append((target, mode))
+            instance = AsyncMock()
+            instance.__aenter__.side_effect = asyncio.Event().wait
+            return instance
+
+        first, second = AsyncMock(), AsyncMock()
+        with (
+            patch("fastmcp.Client", client),
+            patch("fastmcp.client.transports.StdioTransport", side_effect=[first, second]),
+            pytest.raises(TimeoutError, match="0.05s"),
+        ):
+            await asyncio.wait_for(
+                MCPConnectionPool.get_client(
+                    {"command": "kserver", "timeout": 0.05},
+                    security=MCPSecurityConfig(allow_commands=True),
+                ),
+                timeout=2,
+            )
+
+        assert attempts == [(first, "auto"), (second, "legacy")]
+        first.close.assert_awaited_once()
+        second.close.assert_awaited_once()
+        assert MCPConnectionPool._clients == {}
+
+    @pytest.mark.asyncio
     async def test_a_closed_pipe_on_the_initialize_retry_fails_the_connect(self):
         MCPConnectionPool._security = MCPSecurityConfig(allow_commands=True)
         calls = []
@@ -493,8 +522,7 @@ class TestMCPConnectionPoolCreateClient:
         [
             # A pinned initialize handshake has nothing to fall back to.
             ("legacy", _sdk_connection_closed),
-            # Only a closed connection is retried: an error reply, a timeout and a
-            # failure of another kind propagate from the first attempt.
+            # A server error or transport timeout propagates from the original attempt.
             ("auto", lambda: _sdk_error(-32601, "method not found")),
             ("auto", lambda: TimeoutError("did not complete its handshake")),
             ("auto", lambda: RuntimeError("server exited")),
@@ -502,9 +530,7 @@ class TestMCPConnectionPoolCreateClient:
         ids=["pinned-closed-pipe", "error-reply", "timeout", "other-failure"],
     )
     @pytest.mark.asyncio
-    async def test_stdio_handshake_failures_other_than_a_closed_default_are_not_retried(
-        self, handshake, failure
-    ):
+    async def test_stdio_preserves_other_handshake_errors_without_retry(self, handshake, failure):
         MCPConnectionPool._security = MCPSecurityConfig(allow_commands=True)
         calls = []
         transport = MagicMock()
@@ -702,20 +728,19 @@ class TestMCPConnectionPoolHandshakeBounds:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await asyncio.wait_for(connection, timeout=10)
 
+    @pytest.mark.parametrize("discovery", ["close", "ignore"])
     @pytest.mark.asyncio
-    async def test_stdio_server_that_closes_on_a_first_request_other_than_initialize(
-        self, tmp_path, caplog
+    async def test_initialize_only_stdio_server_connects_after_discovery(
+        self, tmp_path, caplog, discovery
     ):
-        """A stdio server that predates server/discover exits when its first request is
-        anything but initialize. The pool still connects to it and lists its tools: a
-        client that opens with discover retries with initialize, an older client sends
-        initialize first."""
+        """Exercise a real initialize-only server with both generations of the client."""
         import inspect
 
         from fastmcp import Client
 
         opens_with_discover = "mode" in inspect.signature(Client).parameters
         script = tmp_path / "initialize_only_server.py"
+        attempts = tmp_path / "attempts.txt"
         script.write_text(
             "import json, sys\n"
             "def send(msg):\n"
@@ -727,8 +752,11 @@ class TestMCPConnectionPoolHandshakeBounds:
             "    method = msg.get('method')\n"
             "    if first:\n"
             "        first = False\n"
+            "        with open(sys.argv[2], 'a') as attempts:\n"
+            "            print(method, file=attempts)\n"
             "        if method != 'initialize':\n"
-            "            sys.exit(0)\n"
+            "            if sys.argv[1] == 'close': sys.exit(0)\n"
+            "            continue\n"
             "        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {\n"
             "            'protocolVersion': msg['params']['protocolVersion'],\n"
             "            'capabilities': {'tools': {}},\n"
@@ -745,11 +773,18 @@ class TestMCPConnectionPoolHandshakeBounds:
         try:
             with caplog.at_level("WARNING", logger="lionagi.service.connections.mcp_wrapper"):
                 client = await MCPConnectionPool.get_client(
-                    {"command": sys.executable, "args": [str(script)], "timeout": 10},
+                    {
+                        "command": sys.executable,
+                        "args": [str(script), discovery, str(attempts)],
+                        "timeout": 2,
+                    },
                     security=MCPSecurityConfig(allow_commands=True),
                 )
             assert await client.list_tools() == []
-            retried = "closed the connection during the default handshake" in caplog.text
+            assert attempts.read_text().splitlines() == (
+                ["server/discover", "initialize"] if opens_with_discover else ["initialize"]
+            )
+            retried = "retrying once with initialize" in caplog.text
             assert retried == opens_with_discover
         finally:
             await MCPConnectionPool.cleanup()

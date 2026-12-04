@@ -19,13 +19,12 @@ import sys
 import time
 import warnings
 from copy import deepcopy
-from pathlib import Path
 
 import pytest
 
 from tests.contracts import _capture
-
-DATA_DIR = Path(__file__).parent / "data"
+from tests.contracts._snapshot import DATA_DIR
+from tests.contracts._snapshot import load_baseline as _load
 
 # The ONLY way a case's literal captured stdout/stderr may be committed here:
 # each entry states why that argv's output is safe (static argparse text,
@@ -73,11 +72,6 @@ def _volatile_argv_for(file_name: str) -> set[tuple[str, ...]]:
     return set()
 
 
-def _load(name: str):
-    with open(DATA_DIR / f"{name}.json") as f:
-        return json.load(f)
-
-
 def _sorted_json(value):
     return json.dumps(value, indent=2, sort_keys=True)
 
@@ -94,9 +88,9 @@ def specialized_cases(_specialized_snapshot):
     return deepcopy(_specialized_snapshot)
 
 
-def test_http_route_count_is_152():
+def test_http_route_count_is_162():
     live = _capture.capture_http()
-    assert live["count"] == 152
+    assert live["count"] == 162
 
 
 def _routes_by_key(payload: dict) -> dict[str, dict]:
@@ -142,6 +136,15 @@ def test_http_routes_match_baseline():
     assert _sorted_json(_openapi_by_shape(live)) == _sorted_json(_openapi_by_shape(expected))
 
 
+def test_changed_validation_response_is_reported_by_the_surface_gate(monkeypatch):
+    live = _capture.capture_http()
+    response = live["openapi"]["paths"]["/api/admin/doctor"]["get"]["responses"]["422"]
+    response["description"] += " (changed)"
+    monkeypatch.setattr(_capture, "capture_http", lambda: live)
+    with pytest.raises(AssertionError):
+        test_http_routes_match_baseline()
+
+
 def test_http_all_routes_have_responses_field():
     live = _capture.capture_http()
     for route in live["routes"]:
@@ -173,10 +176,10 @@ def test_http_openapi_has_full_operations_and_schemas():
     assert isinstance(sample_schema, dict) and sample_schema, "expected full schema definitions"
 
 
-def test_cli_registry_has_23_commands():
+def test_cli_registry_has_24_commands():
     live = _capture.capture_cli()
-    assert live["registry_count"] == 23
-    assert live["name_map_count"] == 25
+    assert live["registry_count"] == 25
+    assert live["name_map_count"] == 27
 
 
 def test_kill_quarantine_surface_counts_are_locked_by_hand():
@@ -190,6 +193,16 @@ def test_cli_surface_matches_baseline():
     expected = _load("cli")
     live = _capture.capture_cli()
     assert _sorted_json(live) == _sorted_json(expected)
+
+
+def test_changed_cli_help_is_reported_by_the_surface_gate(monkeypatch):
+    live = _capture.capture_cli()
+    action = live["per_command_detail"]["orchestrate"]["fanout"]["actions"][0]
+    assert action["dest"] == "help"
+    action["help"] += " (changed)"
+    monkeypatch.setattr(_capture, "capture_cli", lambda: live)
+    with pytest.raises(AssertionError):
+        test_cli_surface_matches_baseline()
 
 
 def _assert_stderr_matches_baseline(
@@ -359,7 +372,7 @@ def test_mcp_catalog_matches_baseline():
 def test_mcp_catalog_entry_shapes_are_locked_by_hand():
     """Second, independent lock on the shape of a catalog entry.
 
-    Every caller reads this listing, so a field added to or dropped from all 73
+    Every caller reads this listing, so a field added to or dropped from all 75
     entries changes what the whole surface says while leaving verb names and
     counts identical. Hand-typed rather than derived from the JSON, so the
     baseline and this test have to be wrong the same way to pass together.
@@ -372,11 +385,11 @@ def test_mcp_catalog_entry_shapes_are_locked_by_hand():
     assert shapes == {
         # a deliberately unavailable verb says so and routes the caller; its
         # reason is one targeted help call away, not in every read of the listing
-        ("available", "cli_path", "summary", "verb"): 27,
+        ("available", "cli_path", "summary", "verb"): 29,
         # a runnable verb with required parameters names them and nothing else
-        ("required", "summary", "verb"): 24,
+        ("required", "summary", "verb"): 27,
         # a runnable verb with no required parameters carries neither key
-        ("summary", "verb"): 18,
+        ("summary", "verb"): 22,
         # spawn verbs additionally publish what their fingerprint covers
         ("required_unenforced", "schema_fingerprint", "summary", "verb"): 2,
         ("required", "required_unenforced", "schema_fingerprint_varies_with", "summary", "verb"): 1,
@@ -388,7 +401,7 @@ def test_mcp_catalog_entry_shapes_are_locked_by_hand():
             "verb",
         ): 1,
     }
-    assert sum(shapes.values()) == 73
+    assert sum(shapes.values()) == 82
     # No shape pairs cli_path with an inline reason. A verb whose schema failed
     # to build is the one entry that does carry a reason inline, and it has no
     # cli_path — that path reports a defect in this server and must stay
@@ -407,9 +420,9 @@ def test_mcp_projections_match_baseline():
 def test_mcp_projects_every_available_path():
     live = _capture.capture_mcp()
     assert live["projection_count"] + live["projection_error_count"] == live["available_path_count"]
-    assert live["available_path_count"] == 87
-    assert live["projection_count"] == 67
-    assert live["projection_error_count"] == 20
+    assert live["available_path_count"] == 99
+    assert live["projection_count"] == 77
+    assert live["projection_error_count"] == 22
 
 
 def test_mcp_terminal_consumer_exposes_only_list():
@@ -451,7 +464,7 @@ def test_mcp_aliases_derived_from_live_seed_table():
 
 def test_mcp_absent_verbs_are_captured_in_full():
     live = _capture.capture_mcp()
-    assert live["absent_verb_count"] == 27
+    assert live["absent_verb_count"] == 29
     by_name = {v["name"]: v for v in live["absent_verbs"]}
     assert "mirror" in by_name
     assert "casts" in by_name
@@ -564,11 +577,11 @@ _KNOWN_CROSS_SEED_IMPORTS: dict[str, tuple[str, ...]] = {
 }
 
 
-def test_import_laziness_traces_all_23_seeds_cleanly():
+def test_import_laziness_traces_all_25_seeds_cleanly():
     live = _capture.capture_imports()
     trace = live["import_laziness"]
-    assert trace["seed_count"] == 23
-    assert len(trace["seed_names"]) == 23
+    assert trace["seed_count"] == 25
+    assert len(trace["seed_names"]) == 25
     for name, result in trace["traces"].items():
         assert not result.get("_error"), f"{name}: subprocess trace failed: {result.get('_error')}"
         assert not result["http_registry_realized"], (

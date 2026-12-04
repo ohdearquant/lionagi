@@ -105,3 +105,24 @@ async def test_workflow_engine_nodes_return_distinct_span_ids(monkeypatch) -> No
     assert first["engine_span_id"] == "engine-span-1"
     assert second["engine_span_id"] == "engine-span-2"
     assert first["engine_span_id"] != second["engine_span_id"]
+
+
+async def test_native_engine_receives_the_resolved_export_directory(monkeypatch, tmp_path):
+    from lionagi_studio.services import engine_defs
+    from lionagi_studio.services.workflow_compile import make_engine_operation
+    from lionhub.orchestration import engine_definitions
+
+    recorded = []
+    root = tmp_path / "engine-exports"
+
+    class RecordingEngine:
+        async def run(self, _spec, *, export_dir, **_options):
+            recorded.append(export_dir)
+            return "ok"
+
+    monkeypatch.setattr(engine_defs, "_ENGINE_EXPORT_ROOT", root)
+    monkeypatch.setattr(engine_definitions, "import_engine_class", lambda *_a: RecordingEngine)
+    operation = make_engine_operation(object())
+    await operation(engine_kind="hypothesis", engine_options={"export_dir": "weekly/report"})
+    assert recorded == [str(root.resolve() / "weekly/report")]
+    assert not root.exists()

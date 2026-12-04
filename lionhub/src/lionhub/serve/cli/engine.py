@@ -18,6 +18,7 @@ from lionhub.orchestration.console import log_error, progress, warn
 from lionhub.orchestration.engine_definitions import KIND_META, import_engine_class
 from lionhub.serve.cli.registration import CliDeclaration, auto_register
 from lionhub.state.cli_worker_context import _bind_cli_worker_recorder
+from lionhub.state.reasons import RunReasons
 
 if TYPE_CHECKING:
     from lionhub.state.cli_workers import _WorkerSpawnOwner
@@ -494,6 +495,17 @@ async def _do_engine_run_bound(args: argparse.Namespace) -> int:
             f"{emission_error}; {agent_error_text}" if emission_error else agent_error_text
         )
 
+    # A degraded run that ends with no result text did none of the work it was
+    # asked for (a budget that cancels every agent before it starts, say), so it
+    # fails the way a total agent failure does rather than reading as completed.
+    _degraded_empty: bool = (
+        _degraded and not _total_agent_failure and isinstance(result, str) and not result.strip()
+    )
+    if _degraded_empty:
+        empty_text = "degraded run produced no result"
+        emission_error = f"{emission_error}; {empty_text}" if emission_error else empty_text
+    _failed: bool = _total_agent_failure or _degraded_empty
+
     # Serialise result to stdout as JSON. export_dir sourcing: see docs/internals/cli.md.
     export_dir_from_args: str | None = args.export_dir if kind in ("coding", "hypothesis") else None
     export_dir_for_db: str | None = export_dir_from_args
@@ -524,28 +536,31 @@ async def _do_engine_run_bound(args: argparse.Namespace) -> int:
     await _finish_engine_run(
         db,
         run_id,
-        "failed" if _total_agent_failure else "completed",
+        "failed" if _failed else "completed",
         ended_at=ended_at,
         export_dir=export_dir_for_db,
-        error=emission_error if _total_agent_failure else None,
+        error=emission_error if _failed else None,
         outcome=_engine_outcome(
-            status="failed" if _total_agent_failure else "completed",
+            status="failed" if _failed else "completed",
             kind=kind,
             started_at=started_at,
             ended_at=ended_at,
             result=result,
             engine=engine,
             export_dir=export_dir_for_db,
+            reason_code="degraded_empty" if _degraded_empty else None,
             emission_failures=_emission_failures,
             agent_failure=_total_agent_failure,
         ),
         signal_session_id=signal_session_id,
         notify_sender=notify_sender,
+        session_reason=RunReasons.FAILED_DEGRADED_EMPTY if _degraded_empty else None,
         _worker_spawn_owner=worker_spawn_owner,
     )
-    # A run where every agent terminally errored is a failure: exit non-zero so
-    # shell/CI callers see it, matching the persisted "failed" status above.
-    return 1 if _total_agent_failure else 0
+    # A run where every agent terminally errored, or a degraded run with no
+    # result, is a failure: exit non-zero so shell/CI callers see it, matching
+    # the persisted "failed" status above.
+    return 1 if _failed else 0
 
 
 async def _finish_engine_run(
@@ -559,6 +574,7 @@ async def _finish_engine_run(
     outcome: dict[str, Any] | None = None,
     signal_session_id: str | None = None,
     notify_sender: str | None = None,
+    session_reason: str | None = None,
     _worker_spawn_owner: _WorkerSpawnOwner | None = None,
 ) -> None:
     """Drain ownership before final writes, preserving cancellation after close."""
@@ -575,6 +591,7 @@ async def _finish_engine_run(
                 # Only a successful idempotent re-await confirms completion.
     if cancelled is not None:
         status = "cancelled"
+        session_reason = None
         ended_at = time.time()
         error = f"{type(cancelled).__name__}: {cancelled}"
         if outcome is not None:
@@ -592,6 +609,7 @@ async def _finish_engine_run(
         outcome=outcome,
         signal_session_id=signal_session_id,
         notify_sender=notify_sender,
+        session_reason=session_reason,
     )
     if db is not None:
         await db.close()
@@ -610,8 +628,13 @@ async def _maybe_update_db(
     outcome: dict[str, Any] | None = None,
     signal_session_id: str | None = None,
     notify_sender: str | None = None,
+    session_reason: str | None = None,
 ) -> None:
-    """Update the engine run row if a DB handle is open; swallow errors."""
+    """Update the engine run row if a DB handle is open; swallow errors.
+
+    ``session_reason`` names the session row's reason when the status alone
+    does not; otherwise the reason follows the status.
+    """
     if db is None:
         return
     try:
@@ -648,9 +671,7 @@ async def _maybe_update_db(
         )
         _session_status = "completed" if status == "completed" else status
         try:
-            from lionhub.state.reasons import RunReasons
-
-            _reason = (
+            _reason = session_reason or (
                 RunReasons.COMPLETED_OK
                 if status == "completed"
                 else RunReasons.FAILED_EXCEPTION

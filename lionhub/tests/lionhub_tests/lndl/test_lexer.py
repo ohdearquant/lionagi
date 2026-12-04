@@ -23,6 +23,22 @@ class TestLexerTags:
         assert types[0] is TokenType.LACT_OPEN
         assert TokenType.LACT_CLOSE in types
 
+    def test_tag_prefixes_and_closers_preserve_following_token_positions(self):
+        tokens = Lexer("\n <lvarName>v</lvar><lactNext>call</lact>tail").tokenize()
+        assert tokens[1:-1] == [
+            Token(TokenType.LVAR_OPEN, "<lvar", 2, 1),
+            Token(TokenType.ID, "Name", 2, 6),
+            Token(TokenType.GT, ">", 2, 10),
+            Token(TokenType.ID, "v", 2, 11),
+            Token(TokenType.LVAR_CLOSE, "</lvar>", 2, 12),
+            Token(TokenType.LACT_OPEN, "<lact", 2, 19),
+            Token(TokenType.ID, "Next", 2, 24),
+            Token(TokenType.GT, ">", 2, 28),
+            Token(TokenType.ID, "call", 2, 29),
+            Token(TokenType.LACT_CLOSE, "</lact>", 2, 33),
+            Token(TokenType.ID, "tail", 2, 40),
+        ]
+
     def test_out_open_close(self):
         types = _types("OUT{a}")
         assert TokenType.OUT_OPEN in types

@@ -958,17 +958,48 @@ async def _vacuum() -> None:
 
 
 async def _migrate() -> str:
-    from lionhub.state.db import StateDB
+    from lionhub.state.db import SCHEMA_VERSION, StateDB
 
     db = StateDB()
     try:
         await db.migrate()
-        version = await db.schema_version()
+        if db._migration_result is None:
+            raise RuntimeError("The state store migration did not report a committed outcome.")
+        previous, changed = db._migration_result
     finally:
         await db.close()
-    if version is None:
-        raise RuntimeError("The state store has no schema version after migration.")
-    return version
+    if previous is None:
+        return f"Initialized state store at schema version {SCHEMA_VERSION}."
+    if str(previous) != SCHEMA_VERSION:
+        return f"Migrated state store schema from {previous} to {SCHEMA_VERSION}."
+    if changed:
+        return f"Repaired state store at schema version {SCHEMA_VERSION}."
+    if changed is None:
+        return f"Reconciled state store at schema version {SCHEMA_VERSION}."
+    return f"State store already at schema version {SCHEMA_VERSION}; nothing to migrate."
+
+
+def _state_version(argv: list[str]) -> dict[str, Any]:
+    from lionagi._feature_errors import MissingFeatureError
+    from lionagi.ln.concurrency import run_async
+    from lionhub.state.db import ForeignLineageError, StateDB, UnrecognizedStoreError
+
+    from .machine import MachineError
+
+    if argv:
+        raise MachineError("invalid_input", "li state version takes no arguments")
+    try:
+        return run_async(StateDB()._inspect_schema_version())
+    except (MissingFeatureError, ModuleNotFoundError):
+        raise
+    except (ForeignLineageError, UnrecognizedStoreError) as exc:
+        raise MachineError(
+            "unavailable", "The configured store has no recognized native schema."
+        ) from exc
+    except Exception as exc:
+        raise MachineError(
+            "unavailable", "Could not read the configured state store's schema."
+        ) from exc
 
 
 # Which sessions the prune deletes, written once. The prune selects ids with it
@@ -1812,6 +1843,11 @@ def add_state_subparser(subparsers: argparse._SubParsersAction) -> None:
         ),
     )
 
+    version = state_sub.add_parser("version", help="Read the configured store's schema version.")
+    version.add_argument(
+        "--machine", action="store_true", help="Emit the versioned machine-readable result."
+    )
+
     consumers = state_sub.add_parser(
         "terminal-consumer",
         help="Inspect durable terminal notification consumers.",
@@ -2056,13 +2092,33 @@ def run_state(args: argparse.Namespace) -> int:
         from lionhub.state.engine import mask_credentials
 
         try:
-            version = run_async(_migrate())
+            result = run_async(_migrate())
         except (ModuleNotFoundError, MissingFeatureError):
             raise
         except Exception as exc:  # noqa: BLE001 -- report store errors without their traceback
             log_error(f"error migrating state store: {mask_credentials(str(exc))}")
             return 1
-        print(f"State store schema version {version}.")
+        print(result)
+        return 0
+
+    if args.state_command == "version":
+        from lionhub.orchestration.console import log_error
+
+        from .machine import MachineError
+
+        try:
+            result = _state_version([])
+        except MachineError as exc:
+            log_error(str(exc))
+            return 1
+        target, recorded = result["target_version"], result["recorded_version"]
+        if recorded is None:
+            print(f"State store is {result['status']}. This build uses schema version {target}.")
+        else:
+            status = result["status"].replace("_", " ")
+            print(
+                f"State store schema version {recorded} ({status}). This build uses version {target}."
+            )
         return 0
 
     if args.state_command == "terminal-consumer":
@@ -2362,6 +2418,7 @@ def machine_result(argv: list[str]) -> dict[str, Any]:
         {
             "ls": _machine_ls,
             "stats": _machine_stats,
+            "version": _state_version,
             "terminal-consumer": _machine_terminal_consumer,
         },
         without_seam={

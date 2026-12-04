@@ -149,7 +149,7 @@ li schedule create agent pr-review \
 Read the full diff, then post one review comment: verdict, the head SHA you
 reviewed, and any findings with file:line anchors.' \
   --github myorg/myrepo \
-  --github-filter '{"draft": false, "same_repo_only": true}'
+  --github-filter '{"draft": false, "same_repo_only": true, "once_per_head": true}'
 ```
 
 Two filter notes that are really safety notes:
@@ -159,6 +159,76 @@ Two filter notes that are really safety notes:
   agent — so keep automated agents off them and route fork PRs to a human instead.
 - `"draft": false` skips drafts, so authors can push work-in-progress without
   burning review runs.
+
+`"once_per_head": true` fires once per head commit instead of once per change.
+Without it, anything that moves a PR's `updated_at` (a comment, a label, a title
+edit, an approval) lists the PR again and runs the action a second time on
+a commit it already read. With it, only a head the schedule has not run on fires,
+so a force-push back to an earlier head does not fire again either. A run that
+started and then failed still counts, and its head is not retried: watch the
+schedule's failed runs. A run refused before its process started does not count,
+and its head is offered again on the PR's next change. The match reads the
+schedule's run history, which retention prunes: terminal runs older than
+`LIONAGI_STUDIO_PRUNE_KEEP_DAYS` (30 days by default) are deleted, and a head
+whose runs were all pruned can fire again. The key is refused together with
+`"event": "pr_merged"`, which already fires once per merge.
+
+`"result_dir": "/absolute/path"` keeps each run's outcome as a file the next step can
+read without parsing logs. Once a run ends, the scheduler writes
+`<result_dir>/<owner>/<repo>/pr-<number>/<head_sha>.md`: a header between `---` lines
+naming `repo`, `pr`, `head`, `run_id`, `status`, `ended_at` and `truncated`, then, when the
+run completed, the action's standard output. The body keeps the last 1 MiB, and
+`truncated: true` says it is that tail and not the whole output. A run that started and then
+failed, timed out or was cancelled gets the header alone. A run refused before its process
+started writes nothing, the same line `once_per_head` draws, and its head is offered again.
+The action is never handed the path: the scheduler is the file's only writer, and when
+something else ended the run first (a cancel from the command line, for one) it writes no
+file. A chained follow-up writes none either. The file is replaced atomically, a temporary
+file in the same directory renamed over the old one, so a reader sees the previous file whole
+or the new one whole; a crash between the two can leave a `.<head_sha>.md.<random>.tmp` file
+beside it. The key requires `"once_per_head": true` and an absolute path, and the repository,
+pull request number and head are checked against GitHub's name characters and a lowercase
+hex commit id before any path is built. A file that cannot be written is logged and leaves
+the run's outcome as it was.
+
+Read only the first block between `---` lines as the outcome. The body is the action's own
+output and can hold any text, lines that look like a header included. The file is created
+readable and writable by its owner alone (mode 0600), so a reader runs as the scheduler's
+user. Files are kept until you remove them: the scheduler never deletes anything under
+`result_dir`, and an existing symlink under it is followed.
+
+`"notify": "<target>"` (requires `result_dir`) tells someone the file is there. The target
+may not start with `-`. Once the file is written and the run is recorded, the scheduler runs
+the delivery command terminal notices use: the schedule's
+`notify_command`, else the `notify.on_terminal` setting read for the schedule's directory.
+The command runs by argv, never through a shell, with `{target}`, `{run_id}` and `{status}`
+replaced in its arguments, and reads JSON on standard input carrying `repo`, `pr`, `head`,
+`run_id`, `status`, `result_path` and `target`. The run's `notice` field records
+`{target, delivered, reason, exit_code}`: `reason` is `notify_target_refused` when the stored
+target fails the check made when the schedule is saved, `no_delivery_command` when nothing is
+configured, `delivery_command_failed` when the command could not start,
+`delivery_command_timed_out` when it ran past its time, `delivery_command_exited_<code>` for a
+non-zero exit, `result_file_not_written` when the file could not be written and
+`scheduler_shutdown` when the scheduler stopped first; no command is run for a refused target
+or at shutdown. A notice that does not go out is logged and never changes
+the run's outcome.
+
+`"result_within": "30m"` (requires `notify`) says when a head has waited too long for its
+result. The value is a whole number with `s`, `m`, `h` or `d`, at most `30d`. Each poll notes
+when it first saw every head the filter admits. Once that much time has passed and the head's
+result file is missing or names a status other than `completed`, the scheduler reads the pull
+request from GitHub: if it is still open on that head, the delivery command runs with
+`{status}` replaced by `result_missing` and `{run_id}` by an empty string, and reads JSON
+carrying `repo`, `pr`, `head`, `status`, `case` (`none` when there is no file, `failed` when
+the file names another status), `first_seen_at`, `result_within_seconds`, `result_path` and
+`target`. A pull request that was closed or merged, or that moved to a new head, is not
+alerted about, and a new head starts its own clock. A head found with its completed result is
+not checked again. One check asks GitHub about at most 10 pull requests; the rest wait for the
+next poll. A pull request GitHub did not answer for is asked again after a minute, then after
+twice as long each time it fails again, up to an hour. The alert goes out at most once per head
+within the run retention period: once retention removes the record of an alert, a pull
+request still open on the same head is noted again and can be alerted about again after a
+fresh `result_within`. A head that has not yet fallen due is never removed by retention.
 
 Pinning the reviewed `head_sha` into the review output is what makes automated
 reviews trustworthy: a verdict is only meaningful for the exact commit it read,

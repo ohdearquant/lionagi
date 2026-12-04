@@ -967,7 +967,7 @@ class TestLaunchEngineKind:
 
     def test_launch_engine_resolves_by_name(self, tmp_path, monkeypatch):
         """A definition not found by id is resolved by name."""
-        _stub_db_and_spawn(monkeypatch)
+        db = _stub_db_and_spawn(monkeypatch)
         _stub_engine_def(monkeypatch, dict(_ENGINE_DEF), by_name_only=True)
         client = _make_client(monkeypatch, fake_db=tmp_path / "state.db")
 
@@ -980,6 +980,8 @@ class TestLaunchEngineKind:
             },
         )
         assert resp.status_code == 202, resp.text
+        metadata = db.create_invocation.await_args.args[0]["node_metadata"]
+        assert metadata["engine_preset_id"] == _ENGINE_DEF["id"]
 
     def test_launch_engine_unknown_def_422(self, tmp_path, monkeypatch):
         """An unresolvable definition reference returns 422, not 500."""

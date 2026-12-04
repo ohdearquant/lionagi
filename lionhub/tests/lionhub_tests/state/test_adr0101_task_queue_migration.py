@@ -13,7 +13,6 @@ import uuid
 
 import aiosqlite
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.schema import CreateTable
@@ -27,6 +26,7 @@ from lionhub.state.transitions import (
     TransitionRequest,
     transition,
 )
+from tests._state_db_fixtures import db as db
 
 
 def _uid() -> str:
@@ -220,6 +220,7 @@ async def test_migration_preserves_populated_pre_migration_rows(tmp_path):
             "execution_target",
             "library_ref",
             "library_content_hash",
+            "notice",
         ):
             assert row[col] is None
     finally:
@@ -531,14 +532,6 @@ async def test_backup_not_created_when_no_rebuild_needed(tmp_path):
 # 3. Transition-vocab enforcement via the CAS transition store
 
 
-@pytest_asyncio.fixture
-async def db():
-    state = StateDB(":memory:")
-    await state.open()
-    yield state
-    await state.close()
-
-
 async def test_schedule_run_registered_in_cas_entity_tables():
     from lionhub.state.transitions import _ENTITY_TABLES
 
@@ -780,6 +773,9 @@ _EXCLUDED_COLUMNS = {
     # (must be NULL for a schedule-spawned run that never set it); excluded
     # here for the same reason as the D2 columns above.
     "resume_packet",
+    # Result-notice record of a github run - additive, asserted separately (NULL
+    # for a run that owed no notice); excluded for the same reason.
+    "notice",
 }
 
 
@@ -832,6 +828,7 @@ async def test_schedule_spawned_run_stays_byte_identical(db: StateDB) -> None:
         "library_content_hash",
         "dispatched_at",
         "resume_packet",
+        "notice",
     ):
         assert row_after_create[col] is None
     # ADR-0071 D4 additive column — defaults to 0, not NULL.

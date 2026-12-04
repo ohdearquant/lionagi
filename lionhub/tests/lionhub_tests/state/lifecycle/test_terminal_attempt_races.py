@@ -5,9 +5,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
-import socket
-import subprocess
 import uuid
 
 import pytest
@@ -22,6 +19,7 @@ from lionhub.state.lifecycle.deliveries import (
     register_consumer,
 )
 from lionhub.state.lifecycle.reconciler import DeliveryOutcome, PreparedDelivery, TerminalReconciler
+from tests._offline_effects import forbid_external_effects
 
 
 def _forbid(*_args, **_kwargs):
@@ -30,15 +28,7 @@ def _forbid(*_args, **_kwargs):
 
 @pytest.fixture(autouse=True)
 def _offline(monkeypatch):
-    for name in ("Popen", "run", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, _forbid)
-    for name in ("create_subprocess_exec", "create_subprocess_shell"):
-        monkeypatch.setattr(asyncio, name, _forbid)
-    for name in ("kill", "killpg", "system"):
-        monkeypatch.setattr(os, name, _forbid, raising=False)
-    for name in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, name, _forbid)
-    monkeypatch.setattr(socket, "create_connection", _forbid)
+    forbid_external_effects(monkeypatch, _forbid)
 
 
 async def _seed(db):
@@ -65,6 +55,37 @@ async def _wait_admission_released(db, consumer, event_id):
         if not active:
             return
         await asyncio.sleep(0)
+
+
+def test_deadline_before_delivery_marks_no_attempt():
+    state = kernel._AttemptState()
+    assert state.failure(timed_out=True) == kernel.AttemptResult("failed")
+
+
+def test_deadline_after_delivery_starts_marks_the_attempt():
+    state = kernel._AttemptState()
+    state.advance()
+    assert state.failure(timed_out=True) == kernel.AttemptResult("failed", attempted=True)
+
+
+@pytest.mark.parametrize("outcome", [DeliveryOutcome.SUCCESS, DeliveryOutcome.NOT_APPLICABLE])
+def test_deadline_waiting_for_ack_preserves_the_observed_outcome(outcome):
+    state = kernel._AttemptState()
+    state.advance()
+    assert state.advance(outcome)
+    assert state.failure(timed_out=True) == kernel.AttemptResult("uncertain", outcome, True)
+    assert state.failure(timed_out=False) == kernel.AttemptResult("failed", attempted=True)
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [DeliveryOutcome.FAILURE, DeliveryOutcome.NO_SESSION, DeliveryOutcome.AMBIGUOUS_PROJECT],
+)
+def test_strict_outcome_that_does_not_ack_keeps_a_failed_attempt(outcome):
+    state = kernel._AttemptState()
+    state.advance()
+    assert not state.advance(outcome)
+    assert state.failure(timed_out=True) == kernel.AttemptResult("failed", attempted=True)
 
 
 @pytest.mark.asyncio

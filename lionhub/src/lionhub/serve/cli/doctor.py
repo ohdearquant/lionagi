@@ -351,6 +351,80 @@ def _check_codex_hooks(environ: Mapping[str, str] | None = None) -> dict[str, di
     return results
 
 
+def _check_codex_probe_record(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Whether the codex binary a launch would run has a probe record of the current format,
+    and which launches a present record refuses, with the arms each lacks.
+
+    While the child sandbox is on, a codex launch runs only on a binary whose record shows it
+    enforces lionagi's permission profile, so a binary with no record of the format this
+    release reads, or with an arm that did not pass, refuses launches at spawn. The record is
+    read as a launch reads it; nothing is probed here. Like a launch, the lookup runs
+    ``codex --version`` to name the record.
+    """
+    from lionagi._errors import ConfigurationError
+    from lionhub.agent.child_sandbox import resolve_child_sandbox
+    from lionhub.providers.openai import codex
+    from lionhub.providers.openai._codex_permissions import PROBE_COMMAND, probe_record_report
+
+    environ = os.environ if environ is None else environ
+    if not codex.CODEX_CLI:
+        return _result("ok", "codex is not installed, so no launch needs a probe record")
+    try:
+        enabled = resolve_child_sandbox(None).enabled
+    except Exception as exc:  # noqa: BLE001 -- an unanswerable check is unknown, not ok
+        reason = str(exc) if isinstance(exc, ConfigurationError) else f"{type(exc).__name__}: {exc}"
+        return _result(
+            "unknown",
+            f"the child sandbox settings cannot be read, so whether a codex launch reads a "
+            f"probe record is unknown: {reason}",
+        )
+    try:
+        report = probe_record_report(codex.CODEX_CLI, environ)
+    except Exception as exc:  # noqa: BLE001 -- an unanswerable check is unknown, not ok
+        return _result(
+            "unknown", f"the codex probe record could not be read: {type(exc).__name__}: {exc}"
+        )
+    off = (
+        ""
+        if enabled
+        else "the child sandbox is switched off, so no codex launch reads this record now; "
+    )
+    others = "".join(
+        f"; another record for this binary: {path} (format {fmt!r})"
+        for path, fmt in report.other_records
+    )
+    if report.version is None:
+        return _result("unknown" if enabled else "ok", f"{off}{report.problem}{others}")
+    where = f"codex {report.version} at {report.binary}"
+    if report.problem is not None:
+        detail = f"{off}{where}: {report.problem}"
+        if enabled:
+            detail += f"; every codex launch is refused until `{PROBE_COMMAND}` writes one"
+        return _result("warn" if enabled else "ok", detail + others)
+    # An arm the probe could not measure on its host refuses nothing, and is named as unknown.
+    unknown = (
+        f"; not measured on this host, so unknown: {', '.join(report.unmeasured)}"
+        if report.unmeasured
+        else ""
+    )
+    if report.refused:
+        refused = "; ".join(
+            f"{launch} (did not pass: {', '.join(arms)})" for launch, arms in report.refused
+        )
+        admitted = (
+            "; it admits " + "; ".join(report.admitted) if report.admitted else "; it admits none"
+        )
+        return _result(
+            "warn" if enabled else "ok",
+            f"{off}{where}: the record {report.path} refuses {refused}{admitted}{unknown}{others}",
+        )
+    return _result(
+        "ok",
+        f"{off}{where}: the record {report.path} admits every launch it is read against"
+        f"{unknown}{others}",
+    )
+
+
 def collect_checks() -> dict[str, dict[str, str]]:
     """Run every check and return a flat name -> {status, detail} mapping."""
     checks: dict[str, dict[str, str]] = {}
@@ -365,6 +439,7 @@ def collect_checks() -> dict[str, dict[str, str]]:
     checks["studio_daemon"] = _check_studio_daemon()
     checks["lionagi_home"] = _check_lionagi_home()
     checks.update(_check_codex_hooks())
+    checks["codex_probe_record"] = _check_codex_probe_record()
     return checks
 
 
@@ -395,6 +470,64 @@ def _run_account_probe(name: str, *, json_output: bool) -> int:
     return 0 if result.cleared else 1
 
 
+def _describe_resolution(resolution: Any) -> str:
+    if resolution is None:
+        return "not resolved"
+    if resolution.reason is not None:
+        return f"rejected ({resolution.reason}); no notice is sent"
+    handler = resolution.handler
+    if handler is None:
+        return "nothing configured; no notice is sent"
+    if handler.argv is not None:
+        return f"runs {json.dumps(list(handler.argv))}"
+    return f"calls {handler.python_ref}"
+
+
+def _run_notify_settings(project_dir: str | None, *, json_output: bool) -> int:
+    """Print where notify.on_terminal comes from; 1 when a settings file cannot be read."""
+    from lionhub.state.lifecycle.notify_settings import explain_notify_settings
+
+    report = explain_notify_settings(project_dir)
+    if json_output:
+        print(json.dumps(asdict(report), indent=2, default=str))
+        return 1 if report.error else 0
+    exists = "exists" if report.global_file_exists else "absent"
+    print(f"global settings: {report.global_file} ({exists})")
+    if report.error is not None:
+        print(f"error: {report.error}")
+        return 1
+    if report.search_root is None:
+        print("project search root: none, so the search is unbounded")
+    else:
+        where = "inside it" if report.inside_search_root else "outside it, so no project settings"
+        print(f"project search root: {report.search_root}, run directory {where}")
+    project = report.project_file or "none found"
+    if report.project_file_resolved is not None:
+        project = f"{project} (a link to {report.project_file_resolved})"
+    print(f"project settings: {project}")
+    if report.on_terminal is None:
+        print("notify.on_terminal: not set")
+    else:
+        print(f"notify.on_terminal: {json.dumps(report.on_terminal, default=str)}")
+        for source in report.sources:
+            print(f"  {source.part}: {source.file}")
+    print(f"resolves to: {_describe_resolution(report.resolution)}")
+    durable = report.durable
+    if durable is not None:
+        project = (
+            f"declared, {_describe_resolution(durable.project_config)}"
+            if durable.project_declared
+            else "not declared"
+        )
+        print(
+            f"durable mode: global {_describe_resolution(durable.global_config)}; "
+            f"project subscription {project}"
+        )
+    for note in report.notes:
+        print(f"note: {note}")
+    return 0
+
+
 def add_doctor_subparser(subparsers: argparse._SubParsersAction) -> None:
     """Register `li doctor` with argparse."""
     p = subparsers.add_parser(
@@ -403,13 +536,29 @@ def add_doctor_subparser(subparsers: argparse._SubParsersAction) -> None:
         description=(
             "Environment preflight: install location + editability, Python/venv, "
             "the import chain `li --version` traverses, core dependency "
-            "importability, Studio daemon reachability, and ~/.lionagi writability."
+            "importability, Studio daemon reachability, ~/.lionagi writability, codex hook "
+            "trust, and the codex sandbox probe record a codex launch would read."
         ),
     )
     p.add_argument(
         "--json",
         action="store_true",
         help="Emit JSON instead of plain text.",
+    )
+    p.add_argument(
+        "--notify-settings",
+        action="store_true",
+        help=(
+            "Name the settings files that supply the terminal callback (notify.on_terminal), "
+            "part by part, and how it resolves, without running it. Runs instead of the "
+            "ordinary environment checks."
+        ),
+    )
+    p.add_argument(
+        "--project-dir",
+        metavar="DIR",
+        default=None,
+        help="With --notify-settings: the run directory to read from (default: this one).",
     )
     p.add_argument(
         "--probe-anthropic-account",
@@ -426,6 +575,10 @@ def add_doctor_subparser(subparsers: argparse._SubParsersAction) -> None:
     area="doctor", cli=CliDeclaration(seed="doctor", parser_factory=add_doctor_subparser)
 )
 def run_doctor(args: argparse.Namespace) -> int:
+    if getattr(args, "notify_settings", False):
+        return _run_notify_settings(
+            getattr(args, "project_dir", None), json_output=getattr(args, "json", False)
+        )
     account = getattr(args, "probe_anthropic_account", None)
     if account is not None:
         # The probe spends a billed request and may lift a block, so it is an

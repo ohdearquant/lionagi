@@ -382,6 +382,32 @@ describe("fetchJson unsafe-request content type", () => {
     });
   });
 
+  it("preserves JSON body bytes, methods, and escaped IDs on ordinary writes", async () => {
+    const captured = captureFetch();
+    const { createProject, updateSchedule, updateProject } = await import("./api");
+
+    await createProject({ name: "café" });
+    await updateSchedule("a/b", { enabled: false, max_runs: 0, on_fail: null });
+    await updateProject("a b", { github: undefined, description: "" });
+
+    const calls = vi.mocked(fetch).mock.calls;
+    expect(calls.map(([url]) => new URL(String(url), "http://localhost").pathname)).toEqual([
+      "/api/projects/",
+      "/api/schedules/a%2Fb",
+      "/api/projects/a%20b",
+    ]);
+    expect(captured.map(({ method, body }) => [method, body])).toEqual([
+      ["POST", '{"name":"café"}'],
+      ["PATCH", '{"enabled":false,"max_runs":0,"on_fail":null}'],
+      ["PUT", '{"description":""}'],
+    ]);
+    for (const init of captured) {
+      expect(new Headers(init.headers).get("content-type")).toBe("application/json");
+      expect(new Headers(init.headers).has("X-Studio-Decision-Token")).toBe(false);
+      expect(init.redirect).toBe("follow");
+    }
+  });
+
   it("does not add a content type to safe GET requests", async () => {
     const captured = captureFetch();
     const { getStats } = await import("./api");
@@ -389,6 +415,19 @@ describe("fetchJson unsafe-request content type", () => {
     await getStats();
 
     expect(new Headers(captured[0]?.headers).has("content-type")).toBe(false);
+  });
+
+  it("reads the pinned revision through the workflow definition endpoint", async () => {
+    const captured = captureFetch();
+    const { getWorkflowRevision } = await import("./api");
+
+    await getWorkflowRevision("a b", 2);
+
+    const [[url]] = vi.mocked(fetch).mock.calls;
+    const request = new URL(String(url), "http://localhost");
+    expect(request.pathname).toBe("/api/workflow-defs/a%20b");
+    expect(request.search).toBe("?revision=2");
+    expect(captured[0]?.method ?? "GET").toBe("GET");
   });
 });
 
@@ -776,35 +815,6 @@ describe("engine defs API", () => {
     expect(calls[0]?.url).toContain("x%20y");
   });
 
-  it("createEngineDef — POST /api/engine-defs/ with body", async () => {
-    const response = { id: "new-id", name: "Research Bot", created_at: 1234567890 };
-    const calls = stubFetch(response, 200);
-    const { createEngineDef } = await import("./api");
-    const result = await createEngineDef({ name: "Research Bot", kind: "research" });
-    expect(result).toEqual(response);
-    expect(calls[0]?.init?.method).toBe("POST");
-    expect((calls[0]?.init?.headers as Record<string, string>)["Content-Type"]).toBe(
-      "application/json",
-    );
-    const body = JSON.parse(calls[0]?.init?.body as string);
-    expect(body.name).toBe("Research Bot");
-    expect(body.kind).toBe("research");
-  });
-
-  it("updateEngineDef — PUT /api/engine-defs/:id with body", async () => {
-    const calls = stubFetch({ ok: true });
-    const { updateEngineDef } = await import("./api");
-    const result = await updateEngineDef("def-1", { model: "claude-opus-4-5" });
-    expect(result).toEqual({ ok: true });
-    expect(calls[0]?.init?.method).toBe("PUT");
-    expect((calls[0]?.init?.headers as Record<string, string>)["Content-Type"]).toBe(
-      "application/json",
-    );
-    expect(calls[0]?.url).toMatch(/\/api\/engine-defs\/def-1/);
-    const body = JSON.parse(calls[0]?.init?.body as string);
-    expect(body.model).toBe("claude-opus-4-5");
-  });
-
   it("deleteEngineDef — DELETE /api/engine-defs/:id", async () => {
     const calls = stubFetch({ ok: true });
     const { deleteEngineDef } = await import("./api");
@@ -812,30 +822,6 @@ describe("engine defs API", () => {
     expect(result).toEqual({ ok: true });
     expect(calls[0]?.init?.method).toBe("DELETE");
     expect(calls[0]?.url).toMatch(/\/api\/engine-defs\/def-1/);
-  });
-
-  it("launchEngine — POST /api/launches/ with action_kind=engine", async () => {
-    const response = {
-      invocation_id: "inv-1",
-      action_kind: "engine",
-    };
-    const calls = stubFetch(response, 202);
-    const { launchEngine } = await import("./api");
-    const result = await launchEngine({
-      action_kind: "engine",
-      action_engine_def: "def-1",
-      action_prompt: "build a crawler",
-    });
-    expect(result).toEqual(response);
-    expect(calls[0]?.init?.method).toBe("POST");
-    expect(calls[0]?.url).toMatch(/\/api\/launches\//);
-    expect((calls[0]?.init?.headers as Record<string, string>)["Content-Type"]).toBe(
-      "application/json",
-    );
-    const body = JSON.parse(calls[0]?.init?.body as string);
-    expect(body.action_kind).toBe("engine");
-    expect(body.action_engine_def).toBe("def-1");
-    expect(body.action_prompt).toBe("build a crawler");
   });
 });
 
@@ -1782,4 +1768,32 @@ describe("a page paired by `li studio`", () => {
       expect(api.resolveAuthToken()).toBe("launch-bearer");
     },
   );
+});
+
+it("lists later workflow pages and preserves the structured compiler reason", async () => {
+  const { listWorkflowDefs, checkWorkflowRun } = await import("./api");
+  const result = (body: unknown, status: number = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(result(Array.from({ length: 200 }, (_, i) => ({ id: String(i) }))))
+    .mockResolvedValueOnce(result([{ id: "later-page" }]))
+    .mockResolvedValueOnce(
+      result({ detail: { error: "missing workflow input topic", node_id: "chat" } }, 422),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    expect((await listWorkflowDefs()).at(-1)?.id).toBe("later-page");
+    expect(fetcher.mock.calls[1][0]).toContain("offset=200");
+    await expect(
+      checkWorkflowRun(
+        "saved/id",
+        { inputs: {}, expected_spec: null },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow("missing workflow input topic");
+    expect(fetcher.mock.calls[2][0]).toContain("/saved%2Fid/check-run");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

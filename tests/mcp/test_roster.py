@@ -58,6 +58,7 @@ def roots(monkeypatch, tmp_path: Path):
 
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.chdir(project)
     # A temp directory is not a git repository, so the git-root probe finds
     # nothing and the walk starts at the working directory.
@@ -627,3 +628,41 @@ def test_fields_can_ask_for_settings_a_profile_need_not_declare(roots):
     profiles = {p["name"]: p["resolved"] for p in result["result"]["profiles"]}
     assert profiles["builder"] == {"idle_timeout": 300, "workload": "light"}
     assert profiles["plain"] == {"idle_timeout": None, "workload": None}
+
+
+@pytest.mark.parametrize(
+    ("model", "effort", "expected"),
+    [
+        ("gemini-code", "low", "Gemini 4 Argon (Low)"),
+        ("gemini_code/gemini-4-hydrogen", "xhigh", "Gemini 4 Hydrogen (XHigh)"),
+        ("gemini-code/gemini-4-hydrogen-low", "xhigh", "Gemini 4 Hydrogen (XHigh)"),
+        ("gemini-cli/custom-model-2027", "high", "custom-model-2027"),
+        ("gemini_code/Gemini 4 Hydrogen (Low)", "high", "Gemini 4 Hydrogen (Low)"),
+    ],
+)
+def test_show_gemini_profile_exposes_cli_model_and_account_availability(
+    roots, monkeypatch, model, effort, expected
+):
+    from lionhub.agent import subscription_accounts
+    from lionhub.providers.google import gemini_code
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("profile inspection attempted to run a provider or materialize its account")
+
+    monkeypatch.setattr(subscription_accounts, "resolve_leg_account", unexpected)
+    monkeypatch.setattr(gemini_code, "_confined_agy_command", unexpected)
+    write_profile(roots.proj, "reviewer", f"---\nmodel: {model}\neffort: {effort}\n---\nbody\n")
+    result = op("profile.show", {"name": "reviewer"})["result"]
+    assert result["resolved"]["model"] == model
+    assert result["cli_model"] == {
+        "name": expected,
+        "availability": "not_checked",
+        "check_command": ["agy", "models"],
+    }
+
+
+def test_slashless_model_outside_backend_shorthands_has_no_provider_report(roots):
+    write_profile(roots.proj, "reviewer", "---\nmodel: Gemini-CLI\n---\nbody\n")
+    result = op("profile.show", {"name": "reviewer"})["result"]
+    assert result["resolved"]["model"] == "Gemini-CLI"
+    assert "cli_model" not in result

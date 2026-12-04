@@ -13,6 +13,7 @@ import os
 import pytest
 
 from lionagi._errors import ConfigurationError
+from tests._provider_cli_fixtures import sandbox_on as sandbox_on
 
 _MESSAGE = "start the agent from a project directory"
 
@@ -23,14 +24,8 @@ def fake_home(tmp_path, monkeypatch):
     home = tmp_path / "users" / "u"
     (home / "project").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     return home
-
-
-@pytest.fixture
-def sandbox_on(monkeypatch):
-    import lionhub.agent.child_sandbox as child_sandbox
-
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
 
 
 def _respelled(path):
@@ -124,6 +119,7 @@ def test_the_real_account_home_is_refused_under_a_scratch_home(tmp_path, monkeyp
     pwd = pytest.importorskip("pwd")
     account = pwd.getpwuid(os.getuid()).pw_dir
     monkeypatch.setenv("HOME", str(tmp_path / "scratch"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "scratch" / ".lionagi"))
     from lionhub.agent.child_sandbox import _reaches_home
 
     assert _reaches_home(account)

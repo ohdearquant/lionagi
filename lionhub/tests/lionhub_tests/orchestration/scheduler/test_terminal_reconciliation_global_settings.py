@@ -16,6 +16,7 @@ from lionhub.state.db import StateDB
 from lionhub.state.lifecycle.callbacks import TerminalCallbackRegistry
 from lionhub.state.lifecycle.deliveries import is_acknowledged
 from lionhub.state.lifecycle.reconciler import TerminalReconciler
+from tests._state_seed import seed_progression_session
 
 
 @pytest.mark.parametrize("global_enabled", [False, True], ids=["project-only", "global-control"])
@@ -44,6 +45,7 @@ async def test_replay_uses_global_settings_only(tmp_path, monkeypatch, global_en
     else:
         global_file.write_text("{}\n", encoding="utf-8")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.chdir(daemon)
     seen = []
     for name in ("global", "project", "daemon"):
@@ -63,14 +65,8 @@ async def test_replay_uses_global_settings_only(tmp_path, monkeypatch, global_en
     async with StateDB(tmp_path / "state.db") as db:
         await db.create_project("alpha", path=str(project))
         session_id, progression_id = str(uuid.uuid4()), str(uuid.uuid4())
-        await db.create_progression(progression_id)
-        await db.create_session(
-            {
-                "id": session_id,
-                "progression_id": progression_id,
-                "status": "running",
-                "project": "alpha",
-            }
+        await seed_progression_session(
+            db, id=session_id, progression_id=progression_id, status="running", project="alpha"
         )
         db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         assert await db.update_status(

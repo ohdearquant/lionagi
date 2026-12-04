@@ -114,6 +114,7 @@ async def test_a_codex_home_the_secret_lookup_supplies_is_kept_and_its_config_re
     (home / "config.toml").write_text(_CONFIG)
     monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.setenv("OPENROUTER_API_KEY", TOKEN)
 
     async def fill(env, **_):

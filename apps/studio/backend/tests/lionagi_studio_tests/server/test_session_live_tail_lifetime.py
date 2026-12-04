@@ -14,6 +14,7 @@ import pytest
 from lionagi_studio_tests.server.test_session_live_tail import append, bootstrap, data, seed
 from lionagi_studio_tests.server.test_session_live_tail import live_backend as live_backend
 from lionagi_studio_tests.server.test_session_live_tail import live_http as live_http
+from tests._state_seed import seed_progression_session
 
 
 async def test_active_admission_rejects_changed_frontier_before_retained_data(
@@ -426,16 +427,14 @@ async def _install_terminal_writer(live_backend, monkeypatch, *, own_kind=None, 
 
     registry, path, url, _sessions, _signals, tail, sqlite = live_backend
     async with StateDB(url=url) as writer:
-        await writer.create_progression("unrelated-pool")
-        await writer.create_session(
-            {
-                "id": "unrelated",
-                "progression_id": "unrelated-pool",
-                "created_at": 1.0,
-                "updated_at": 1.0,
-                "name": "unrelated",
-                "status": "running",
-            }
+        await seed_progression_session(
+            writer,
+            id="unrelated",
+            progression_id="unrelated-pool",
+            created_at=1.0,
+            updated_at=1.0,
+            name="unrelated",
+            status="running",
         )
     original = tail._Tail._scalar
     state = {"observations": 0, "commits": 0, "own_inserted": False}

@@ -2,13 +2,24 @@
   "path": "doctor",
   "schema": {
     "additionalProperties": false,
-    "description": "Environment preflight: install location + editability, Python/venv, the import chain `li --version` traverses, core dependency importability, Studio daemon reachability, and ~/.lionagi writability.",
+    "description": "Environment preflight: install location + editability, Python/venv, the import chain `li --version` traverses, core dependency importability, Studio daemon reachability, ~/.lionagi writability, codex hook trust, and the codex sandbox probe record a codex launch would read.",
     "properties": {
       "json": {
         "default": false,
         "description": "Emit JSON instead of plain text.",
         "type": "boolean",
         "x-flag": "--json"
+      },
+      "notify_settings": {
+        "default": false,
+        "description": "Name the settings files that supply the terminal callback (notify.on_terminal), part by part, and how it resolves, without running it. Runs instead of the ordinary environment checks.",
+        "type": "boolean",
+        "x-flag": "--notify-settings"
+      },
+      "project_dir": {
+        "description": "With `notify_settings`: the run directory to read from (default: this one).",
+        "type": "string",
+        "x-flag": "--project-dir"
       }
     },
     "title": "doctor",

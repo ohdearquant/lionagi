@@ -8,7 +8,13 @@
  */
 
 import type { RunSummary, ScheduleSummary } from "@/lib/types";
-import type { AttentionDisposition, GatedPlaySummary, InvocationSummary } from "@/lib/api";
+import type {
+  AttentionBoardSample,
+  AttentionDisposition,
+  AttentionReadItem,
+  GatedPlaySummary,
+  InvocationSummary,
+} from "@/lib/api";
 import { deriveDisplayStatus, isOrphanedReason } from "@/lib/runStatus";
 import { resolveRunLabel } from "@/lib/runLabel";
 
@@ -36,8 +42,8 @@ export interface BoardState {
   /** Server-persisted discharge dispositions, keyed by attention item id. */
   dispositions: Record<string, AttentionDisposition>;
   /**
-   * Plays currently in the `gated` lifecycle status, read live from the
-   * shows/plays backend — the only real source of a production gate.
+   * Plays with a confirmed gate or an explicit unavailable marker, read
+   * live from the shows/plays backend.
    * Sessions and invocations have no `gated` status in their vocabulary.
    */
   gatedPlays: GatedPlaySummary[];
@@ -48,8 +54,8 @@ export interface BoardState {
    * default view, shown only when an operator asks to see them.
    */
   dischargedAttentionItems: AttentionItem[];
-  /** attentionItems with no disposition at all (excludes acknowledged). */
-  unacknowledgedAttentionCount: number;
+  /** Null when a server sample has an incomplete attention source. */
+  unacknowledgedAttentionCount: number | null;
   /**
    * True when the daemon has no work at all (no runs, invocations, or
    * schedules) — gates the zero-state guided cards. Stays false until
@@ -64,16 +70,14 @@ export interface BoardState {
   errorMessage: string | null;
 }
 
-export type AttentionReason = "streak" | "failed" | "stale" | "stuck" | "gated";
+export type AttentionReason = AttentionReadItem["reason"];
 
-export interface AttentionItem {
+export type AttentionItem = {
   id: string;
   kind: "run" | "invocation" | "schedule" | "play";
   name: string;
-  reason: AttentionReason;
-  startedAt: number | null;
+  startedAt: number | string | null;
   href: string;
-  status: string;
   /** Consecutive-failure count — present on "streak" items only. */
   streakCount?: number;
   /**
@@ -89,7 +93,10 @@ export interface AttentionItem {
    * landing on the bare fleet list.
    */
   sessionId?: string | null;
-}
+} & (
+  | { reason: "unavailable"; status: null }
+  | { reason: Exclude<AttentionReason, "unavailable">; status: string }
+);
 
 // ─── Actions ─────────────────────────────────────────────────────────────────
 
@@ -107,6 +114,7 @@ export type BoardAction =
       gatedPlays?: GatedPlaySummary[] | null;
       nowSec: number;
     }
+  | { type: "DATA_SAMPLE"; sample: AttentionBoardSample }
   | { type: "DATA_ERROR"; message: string }
   | { type: "MARK_STALE" };
 
@@ -178,10 +186,11 @@ function buildAttentionItems(
       id: play.id,
       kind: "play",
       name: `${play.topic} / ${play.play_name}`,
-      reason: "gated",
+      ...(play.live_state === "unavailable"
+        ? { reason: "unavailable" as const, status: null }
+        : { reason: "gated" as const, status: play.status ?? "gated" }),
       startedAt: play.started_at,
       href: play.session_id ? `/fleet?s=${play.session_id}` : "/fleet",
-      status: play.status ?? "gated",
       sessionId: play.session_id,
       ...(play.feedback ? { reasonSummary: play.feedback } : {}),
     });
@@ -277,6 +286,7 @@ function buildAttentionItems(
   const ORDER: Record<AttentionReason, number> = {
     streak: 0,
     gated: 1,
+    unavailable: 1,
     stuck: 2,
     failed: 3,
     stale: 4,
@@ -284,7 +294,7 @@ function buildAttentionItems(
   items.sort((a, b) => {
     const od = ORDER[a.reason] - ORDER[b.reason];
     if (od !== 0) return od;
-    return (b.startedAt ?? 0) - (a.startedAt ?? 0);
+    return Number(b.startedAt ?? 0) - Number(a.startedAt ?? 0);
   });
 
   // Deduplicate by id (a run could match multiple reasons — take first/worst)
@@ -320,7 +330,7 @@ function buildAttentionItems(
     // that a human explicitly acknowledged stayed in the active queue
     // forever, just restyled.
     const isDischarged = disposition
-      ? item.reason === "gated"
+      ? item.reason === "gated" || item.reason === "unavailable"
         ? disposition.state === "acknowledged"
         : DISCHARGED_STATES.has(disposition.state)
       : false;
@@ -331,6 +341,25 @@ function buildAttentionItems(
     }
   }
   return { active, discharged };
+}
+
+function displayAttentionItem(row: AttentionReadItem, runs: ReadonlyMap<string, RunSummary>) {
+  const run = row.kind === "run" ? runs.get(row.id.slice("run:".length)) : undefined;
+  const item: AttentionItem = {
+    id: row.id,
+    kind: row.kind,
+    name: run ? resolveRunLabel(run) : row.name,
+    ...(row.reason === "unavailable"
+      ? { reason: row.reason, status: null }
+      : { reason: row.reason, status: row.status ?? "" }),
+    startedAt: row.started_at,
+    href: row.href,
+  };
+  if (row.reason_summary !== undefined) item.reasonSummary = row.reason_summary;
+  if (row.streak_count !== undefined) item.streakCount = row.streak_count;
+  if (row.session_id !== undefined) item.sessionId = row.session_id;
+  if (row.disposition !== undefined) item.disposition = row.disposition;
+  return item;
 }
 
 // Board order (Running now): creation order, oldest first — never recency.
@@ -444,6 +473,25 @@ export function boardReducer(state: BoardState, action: BoardAction): BoardState
         dischargedAttentionItems,
         unacknowledgedAttentionCount,
         systemEmpty,
+        dataState: "live",
+        lastUpdatedMs: Date.now(),
+        errorMessage: null,
+      };
+    }
+
+    case "DATA_SAMPLE": {
+      const { sample } = action;
+      const runs = new Map(sample.runs.map((run) => [run.id, run]));
+      return {
+        ...state,
+        nowSec: Math.floor(sample.now),
+        activeRuns: deriveActiveRuns(sample.runs),
+        activeInvocations: deriveActiveInvocations(sample.invocations),
+        recentRuns: deriveRecentRuns(sample.runs),
+        attentionItems: sample.active.map((row) => displayAttentionItem(row, runs)),
+        dischargedAttentionItems: sample.discharged.map((row) => displayAttentionItem(row, runs)),
+        unacknowledgedAttentionCount: sample.unacknowledged_count,
+        systemEmpty: sample.system_empty,
         dataState: "live",
         lastUpdatedMs: Date.now(),
         errorMessage: null,

@@ -20,7 +20,7 @@ import time
 from typing import Any
 
 from lionagi.ln.concurrency import sleep
-from lionagi_studio.operator.store import OperatorStore
+from lionagi_studio.operator.store import OperatorStore, _ProposalRetentionError
 
 _TOOL_SCHEMA = {
     "name": "request_permission",
@@ -162,14 +162,16 @@ async def _dispatch(message: dict[str, Any]) -> dict[str, Any] | None:
                     ]
                 },
             }
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             # The provider gets a stable denial; local paths/DB errors are never
             # reflected into its prompt or the browser. The protocol has no
             # third verdict, so the message carries the distinction: this is
-            # an outage, not a human "no" — retrying later is legitimate.
+            # a retention refusal or an outage, both distinct from a human decision.
             decision = {
                 "behavior": "deny",
-                "message": (
+                "message": str(exc)
+                if isinstance(exc, _ProposalRetentionError)
+                else (
                     "Studio permission service is temporarily unavailable; "
                     "this is not a human denial — retry shortly"
                 ),

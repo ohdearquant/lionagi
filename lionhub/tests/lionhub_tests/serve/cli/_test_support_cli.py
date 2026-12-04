@@ -50,3 +50,21 @@ def restore_cli_logging():
                 del logger._lionagi_cli_fallback_level
         else:
             logger._lionagi_cli_fallback_level = fallback_level
+
+
+@pytest.fixture
+def stub_profiles(monkeypatch):
+    """Serve profiles from a dict instead of the user's agents directories."""
+    from lionhub.orchestration.spawn import AgentProfile
+    from lionhub.serve.cli.orchestrate import _orchestration as orch
+
+    table: dict[str, AgentProfile] = {}
+
+    def fake_load(name: str) -> AgentProfile:
+        try:
+            return table[name]
+        except KeyError:
+            raise FileNotFoundError(name) from None
+
+    monkeypatch.setattr(orch, "load_agent_profile", fake_load)
+    return table

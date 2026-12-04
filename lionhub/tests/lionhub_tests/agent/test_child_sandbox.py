@@ -20,6 +20,7 @@ import pytest
 
 import lionhub.agent.child_sandbox as child_sandbox
 from lionagi._errors import ConfigurationError
+from lionagi._settings import user_settings_path
 from lionhub.agent.child_sandbox import (
     CHILD_SANDBOX_OPT_OUT,
     CHILD_SANDBOX_SETTINGS_FIX,
@@ -97,6 +98,7 @@ def isolated_home(monkeypatch, tmp_path):
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
     monkeypatch.delenv("LIONAGI_LOGINS_DIR", raising=False)
     monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home / ".lionagi")
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     # The store path is fixed when lionhub.state.db is first imported, under whichever HOME
     # that was; the reconnect socket directory the deny list names sits beside it.
     monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", home / ".lionagi" / "state.db")
@@ -297,10 +299,12 @@ def test_claude_codes_user_files_are_denied_to_the_file_tools(path):
     assert f"Edit({path})" in rules
 
 
-# Studio's hook library and operator hooks, the operator's MCP configuration and house rules,
+# The user settings file, Studio's hook library and operator hooks, the operator's MCP
+# configuration and house rules,
 # the MCP server registry and its synced copy, and the playbooks and skills directories: later
 # runs load them and run what they name.
 _HOME_CONFIG_FILES = (
+    "settings.yaml",
     "operator_hooks.json",
     "operator_hooks.settings.json",
     "operator_mcp.json",
@@ -331,6 +335,17 @@ def test_the_lionagi_home_configuration_denial_follows_lionagi_home(tmp_path, mo
     rules = claude_settings_for(resolve_child_sandbox(None, {}))["permissions"]["deny"]
     assert f"Edit(/{elsewhere}/operator_hooks.json)" in rules
     assert f"Edit(/{elsewhere}/hooks/**)" in rules
+
+
+def test_the_settings_file_is_denied_where_the_environment_names_lionagi_home(
+    tmp_path, monkeypatch
+):
+    # The home in lionagi._paths is fixed at import; the settings file is read, and a child
+    # inherits LIONAGI_HOME, from the environment as it stands, so that file is denied too.
+    later = tmp_path / "later"
+    monkeypatch.setenv("LIONAGI_HOME", str(later))
+    rules = claude_settings_for(resolve_child_sandbox(None, {}))["permissions"]["deny"]
+    assert f"Edit(/{later}/settings.yaml)" in rules
 
 
 def test_a_linked_lionagi_home_configuration_entry_is_also_denied_at_its_target(
@@ -1394,9 +1409,9 @@ def test_a_launch_refusal_ends_with_the_opt_out_sentence(case, tmp_path, monkeyp
     with pytest.raises(ConfigurationError) as caught:
         _REFUSALS[case](tmp_path, monkeypatch)
     text = str(caught.value)
-    assert text.endswith(CHILD_SANDBOX_OPT_OUT)
+    assert text.endswith(f"{CHILD_SANDBOX_OPT_OUT}, {user_settings_path(check=False)}.")
     assert text.count(CHILD_SANDBOX_OPT_OUT) == 1
-    assert text != CHILD_SANDBOX_OPT_OUT
+    assert not text.startswith(CHILD_SANDBOX_OPT_OUT)
 
 
 @pytest.mark.parametrize("case", sorted(_SETTINGS_REFUSALS))
@@ -1425,15 +1440,45 @@ def test_a_settings_refusal_keeps_the_error_that_caused_it(tmp_path):
     assert isinstance(caught.value.__cause__, FileNotFoundError)
 
 
+def test_a_settings_refusal_is_rewritten_from_the_reason_the_refusal_carries(monkeypatch):
+    def refuse(profile, settings):
+        raise child_sandbox._refusal("child_sandbox: a made-up value is wrong.")
+
+    monkeypatch.setattr(child_sandbox, "_resolve_child_sandbox", refuse)
+    with pytest.raises(ConfigurationError) as caught:
+        resolve_child_sandbox(None, {})
+    assert (
+        str(caught.value)
+        == f"child_sandbox: a made-up value is wrong. {CHILD_SANDBOX_SETTINGS_FIX}"
+    )
+
+
+def test_an_error_that_only_quotes_the_opt_out_is_not_rewritten(monkeypatch):
+    quoted = ConfigurationError(f"elsewhere. {CHILD_SANDBOX_OPT_OUT}, /x/settings.yaml.")
+
+    def refuse(profile, settings):
+        raise quoted
+
+    monkeypatch.setattr(child_sandbox, "_resolve_child_sandbox", refuse)
+    with pytest.raises(ConfigurationError) as caught:
+        resolve_child_sandbox(None, {})
+    assert caught.value is quoted
+
+
 def test_the_settings_fix_sentence_does_not_offer_the_opt_out():
     assert "enabled: false" not in CHILD_SANDBOX_SETTINGS_FIX
     assert CHILD_SANDBOX_SETTINGS_FIX.endswith(".")
 
 
-def test_the_opt_out_sentence_names_the_key_and_the_file():
+def test_the_opt_out_sentence_names_the_key_and_the_settings_file_lionagi_reads(
+    tmp_path, monkeypatch
+):
     assert "`child_sandbox: {enabled: false}`" in CHILD_SANDBOX_OPT_OUT
-    assert "~/.lionagi/settings.yaml" in CHILD_SANDBOX_OPT_OUT
-    assert CHILD_SANDBOX_OPT_OUT.endswith(".")
+    # The file is named when a refusal is raised, from LIONAGI_HOME, never written in.
+    assert "settings.yaml" not in CHILD_SANDBOX_OPT_OUT
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path))
+    text = str(child_sandbox._refusal("refused"))
+    assert text == f"refused. {CHILD_SANDBOX_OPT_OUT}, {tmp_path / 'settings.yaml'}."
 
 
 # --------------------------------------------------------------------------- the project layer
@@ -1474,7 +1519,7 @@ def test_a_project_child_sandbox_block_is_reported_as_ignored(tmp_path, project_
     message = project_warnings[0]
     assert str(settings_file) in message
     assert "ignored" in message
-    assert "only the global settings file" in message
+    assert f"only the user settings file ({user_settings_path(check=False)})" in message
 
 
 def test_a_project_file_is_reported_once_per_process(tmp_path, project_warnings):

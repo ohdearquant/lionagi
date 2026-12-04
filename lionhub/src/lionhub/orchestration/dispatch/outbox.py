@@ -271,22 +271,17 @@ async def enqueue_dispatch(
 
 
 async def get_dispatch(db: Any, dispatch_id: str) -> dict[str, Any] | None:
-    async with db._read() as conn:
-        row = (
-            (
-                await conn.execute(
-                    text("SELECT * FROM dispatch_outbox WHERE id = :id"), {"id": dispatch_id}
-                )
-            )
-            .mappings()
-            .first()
-        )
-    if row is None:
+    from lionhub.state._dispatch_reads import dispatch_rows
+
+    if dispatch_id is None:
         return None
-    out = dict(row)
-    if isinstance(out.get("payload"), str):
-        out["payload"] = json.loads(out["payload"])
-    return out
+    async with db._read() as conn:
+        rows = await dispatch_rows(conn, dispatch_id=dispatch_id, limit=1)
+    if not rows:
+        return None
+    row = rows[0]
+    del row["current_reason"]
+    return row
 
 
 async def list_dispatches(
@@ -295,39 +290,13 @@ async def list_dispatches(
     status: str | None = None,
     limit: int = 50,
 ) -> list[dict[str, Any]]:
+    from lionhub.state._dispatch_reads import dispatch_rows
+
     async with db._read() as conn:
-        if status:
-            rows = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT * FROM dispatch_outbox WHERE status = :status "
-                            "ORDER BY created_at DESC LIMIT :lim"
-                        ),
-                        {"status": status, "lim": limit},
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        else:
-            rows = (
-                (
-                    await conn.execute(
-                        text("SELECT * FROM dispatch_outbox ORDER BY created_at DESC LIMIT :lim"),
-                        {"lim": limit},
-                    )
-                )
-                .mappings()
-                .all()
-            )
-    out = []
+        rows = await dispatch_rows(conn, status=status, limit=limit)
     for row in rows:
-        d = dict(row)
-        if isinstance(d.get("payload"), str):
-            d["payload"] = json.loads(d["payload"])
-        out.append(d)
-    return out
+        del row["current_reason"]
+    return rows
 
 
 async def deliver_due_dispatches(

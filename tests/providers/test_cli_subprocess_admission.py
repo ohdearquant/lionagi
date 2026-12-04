@@ -534,7 +534,9 @@ async def test_a_slot_written_in_part_keeps_its_lock_when_the_group_end_raises(
             await stream.__anext__()
     assert raised.value.pool == "all"
     assert "failed worker admission cleanup remains unconfirmed" in caplog.text
-    assert len(lengths) == 2
+    # The holder's record, the child's (cut short), then the cleanup-pending mark (cut short
+    # as well) and the record written back without it: the lock, not the record, keeps the slot.
+    assert len(lengths) == 4
     [pid] = pids
     [lease] = leases
     try:

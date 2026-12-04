@@ -322,14 +322,17 @@ def profile_show(name: str, *, cwd: str | None = None) -> dict[str, Any]:
     carrying the loader's own list of what is available.
     """
     from lionhub.orchestration.spawn import load_agent_profile, profile_config
+    from lionhub.providers.google._agy_models import _cli_model_report
 
     with _resolving_under(cwd):
         profile = load_agent_profile(name)
+        cli_model = _cli_model_report(profile.model, profile.effort)
         return {
             "cwd": os.getcwd(),
             "name": name,
             **_record_placement(name),
             "resolved": profile_config(profile),
+            **({"cli_model": cli_model} if cli_model is not None else {}),
             # Frontmatter keys with no runtime meaning, by name only — not a
             # second route to their contents.
             "declared_extra_keys": sorted(profile.extra),

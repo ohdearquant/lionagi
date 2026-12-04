@@ -43,6 +43,21 @@ else:
 for _name in [name for name in os.environ if name.upper() == "LIONAGI_STATE_DB_URL"]:
     del os.environ[_name]
 
+# The settings loader also reads `.env` under LIONAGI_HOME, in this process and in every lionagi
+# child the suite starts. A test home chosen on purpose may hold one; a store URL in it would
+# send the suite to that store, so the session refuses to start rather than read it.
+if os.environ.get("LIONAGI_TEST_HOME"):
+    from dotenv import dotenv_values
+
+    _home_dotenv = os.path.join(os.environ["LIONAGI_TEST_HOME"], ".env")
+    if os.path.isfile(_home_dotenv) and any(
+        str(key).upper() == "LIONAGI_STATE_DB_URL" for key in dotenv_values(_home_dotenv)
+    ):
+        raise RuntimeError(
+            f"{_home_dotenv} sets LIONAGI_STATE_DB_URL, so the tests would open that store; "
+            "remove the line or choose another LIONAGI_TEST_HOME."
+        )
+
 # A machine-wide agent cap exported by the calling shell would make every test that spawns a
 # CLI child wait for, or be refused, a slot held by work outside the suite. Tests that exercise
 # admission set their own caps.
@@ -95,50 +110,24 @@ if "lionagi._paths" in sys.modules:
         "LIONAGI_HOME; the run directory used by this session is not isolated."
     )
 
-import inspect
+# The settings loader also reads `.env`, `.env.local` and `.secrets.env` from the directory the
+# suite runs from. A store URL in one of them would send every test that opens the default store
+# to that store, so the suite's settings drop it here, before any module binds them. Tests that
+# need the setting set their own.
+import lionagi.config as _config  # noqa: E402
+
+if _config.settings.LIONAGI_STATE_DB_URL is not None:
+    _config.settings = _config.settings.model_copy(update={"LIONAGI_STATE_DB_URL": None})
+    _config.AppSettings._instance = _config.settings
+
+import asyncio
 import json
+import signal
+import socket
+import subprocess
 import types
 
 import pytest
-
-from scripts.quarantine import apply_quarantine_markers, load_manifest
-
-_QUARANTINE = load_manifest()
-
-
-def pytest_collection_modifyitems(config, items):
-    """Apply quarantine markers from the checked-in exact-nodeid manifest."""
-    # Both test roots register this shared hook; mark the collection only once.
-    if getattr(config, "_lionagi_quarantine_applied", False):
-        return
-    config._lionagi_quarantine_applied = True
-    apply_quarantine_markers(items, _QUARANTINE, pytest.mark.flaky_quarantine)
-
-
-def pytest_pycollect_makeitem(collector, name, obj):
-    """Mark every coroutine test not written for anyio as an asyncio test.
-
-    pytest-asyncio runs in strict mode (see pyproject.toml), so it only takes
-    tests that carry its marker, and anyio's plugin keeps the ones marked
-    ``anyio`` or taking ``anyio_backend`` as an argument. This marks the rest
-    before the test item is built, the same way anyio's plugin attaches its
-    fixture, so that no coroutine test is left without a runner. A test that
-    reaches ``anyio_backend`` only through another fixture is not seen here and
-    is marked asyncio; mark such a test ``anyio``.
-    """
-    if not collector.istestfunction(obj, name):
-        return
-    func = obj.hypothesis.inner_test if hasattr(obj, "hypothesis") else obj
-    if not inspect.iscoroutinefunction(func):
-        return
-    own_marks = {mark.name for mark in getattr(obj, "pytestmark", ())}
-    if own_marks & {"anyio", "asyncio"}:
-        return
-    if collector.get_closest_marker("anyio") or collector.get_closest_marker("asyncio"):
-        return
-    if "anyio_backend" in inspect.signature(func).parameters:
-        return
-    pytest.mark.asyncio(obj)
 
 
 @pytest.fixture(autouse=True)
@@ -188,94 +177,15 @@ except ImportError:
     pass
 
 
-import os
-
-_RSS_LOG_DIR = os.environ.get("PYTEST_RSS_LOG")
-
-if _RSS_LOG_DIR:
-    # Peak-RSS tracker for hunting worker OOM kills ("node down: Not properly
-    # terminated" with no traceback). ru_maxrss is the process-lifetime PEAK,
-    # so a nonzero delta marks the tests that pushed the high-water mark up —
-    # exactly the ones to inspect when a CI worker is killed by memory
-    # pressure. Off (zero overhead) unless PYTEST_RSS_LOG names a directory.
-    import resource as _resource
-
-    # ru_maxrss unit: kilobytes on Linux, bytes on macOS.
-    _RSS_DIV = 1024 if sys.platform == "darwin" else 1
-
-    os.makedirs(_RSS_LOG_DIR, exist_ok=True)
-
-
-@pytest.hookimpl(hookwrapper=True)
-def _trace_rss(item, nextitem):
-    # Both test roots can register this wrapper in the same pytest session.
-    if getattr(item, "_lionagi_rss_recording", False):
-        yield
-        return
-    item._lionagi_rss_recording = True
-    try:
-        worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
-        log_path = os.path.join(_RSS_LOG_DIR, f"rss-{worker}.jsonl")
-        before = _resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss
-        # Write a "start" row before running the test: if the worker is killed
-        # mid-test (the exact OOM/SIGKILL crash this log exists for), the
-        # crashing test never reaches the "end" row below, so a plain
-        # after-only log would silently omit it. The start row is the only
-        # trace of which test the worker was actually executing when it died.
-        with open(log_path, "a") as f:
-            f.write(
-                json.dumps(
-                    {
-                        "worker": worker,
-                        "test": item.nodeid,
-                        "phase": "start",
-                        "peak_kb": before // _RSS_DIV,
-                    }
-                )
-                + "\n"
-            )
-        yield
-        after = _resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss
-        delta_kb = (after - before) // _RSS_DIV
-        peak_kb = after // _RSS_DIV
-        with open(log_path, "a") as f:
-            f.write(
-                json.dumps(
-                    {
-                        "worker": worker,
-                        "test": item.nodeid,
-                        "phase": "end",
-                        "peak_kb": peak_kb,
-                        "delta_kb": delta_kb,
-                    }
-                )
-                + "\n"
-            )
-    finally:
-        del item._lionagi_rss_recording
-
-
-if _RSS_LOG_DIR:
-    pytest_runtest_protocol = _trace_rss
-
-
-def pytest_addoption(parser):
-    # Both test roots register this shared hook; argparse permits only one option.
-    if getattr(parser, "_lionagi_skip_missing_option_added", False):
-        return
-    parser.addoption(
-        "--skip-missing-deps",
-        action="store_true",
-        default=False,
-        help="Skip (instead of fail) tests that error solely due to a missing optional dependency.",
-    )
-    parser._lionagi_skip_missing_option_added = True
-
-
 @pytest.fixture
 def plugin_home(monkeypatch, tmp_path):
-    """Point HOME at a scratch dir and cd into it, so plugin discovery only sees test bundles."""
+    """Point HOME at a scratch dir and cd into it, so plugin discovery only sees test bundles.
+
+    LIONAGI_HOME names ``.lionagi`` in that dir too, so the user settings file a test writes
+    there is the one lionagi reads.
+    """
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.chdir(tmp_path)
     return tmp_path
 
@@ -390,66 +300,6 @@ def _reset_plugin_registry():
     PluginRegistry.reset()
     yield
     PluginRegistry.reset()
-
-
-_MISSING_DEP_HINTS = ("not installed", "is required for", "no module named")
-
-# Optional packages whose absence should be skipped (not failed) under --skip-missing-deps.
-# Bounds the captured-output scan so an unrelated assertion can't be silently masked.
-_OPTIONAL_DEPS = (
-    "pandas",
-    "fastmcp",
-    "ollama",
-    "xmltodict",
-    "matplotlib",
-)
-
-
-def _missing_optional_dep(exc):
-    """Return the dep message if exc (or its cause chain) names a missing OPTIONAL extra, else None.
-
-    Gated on _OPTIONAL_DEPS: a missing required/internal import (e.g. a typo or a
-    broken core dependency like orjson) is NOT a missing-optional-dep and must still
-    fail loudly rather than be silently skipped.
-    """
-    seen = set()
-    while exc is not None and id(exc) not in seen:
-        seen.add(id(exc))
-        low = str(exc).lower()
-        is_missing = isinstance(exc, ModuleNotFoundError) or any(
-            h in low for h in _MISSING_DEP_HINTS
-        )
-        if is_missing and any(d in low for d in _OPTIONAL_DEPS):
-            return str(exc)
-        exc = exc.__cause__ or exc.__context__
-    return None
-
-
-@pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_makereport(item, call):
-    outcome = yield
-    report = outcome.get_result()
-    if not item.config.getoption("--skip-missing-deps", default=False):
-        return
-    if not report.failed:
-        return
-    reason = _missing_optional_dep(call.excinfo.value) if call.excinfo is not None else None
-    if reason is None:
-        # Some paths swallow the ImportError and only log it (e.g. DataLogger.dump),
-        # so the failure surfaces as a plain assertion. Scan captured output, but only
-        # treat it as a missing-dep skip when a known optional extra is named alongside.
-        captured = "\n".join(content for _, content in report.sections).lower()
-        if any(h in captured for h in _MISSING_DEP_HINTS) and any(
-            d in captured for d in _OPTIONAL_DEPS
-        ):
-            reason = "missing optional dependency (captured in test output)"
-    if reason:
-        report.outcome = "skipped"
-        report.longrepr = (
-            str(item.fspath),
-            (item.location[1] or 0) + 1,
-            f"Skipped: missing optional dependency ({reason})",
-        )
 
 
 @pytest.fixture
@@ -621,3 +471,50 @@ def mock_streaming_response():
                 yield chunk
 
     return MockStreamingResponse()
+
+
+@pytest.fixture
+def offline_cli_teardown(monkeypatch):
+    """Block process creation, signals and network calls in opted-in teardown tests."""
+
+    def forbid(*_args, **_kwargs):
+        raise AssertionError("real subprocess, signal or network operation in an offline CLI test")
+
+    for target, names in (
+        (subprocess, ("Popen", "run", "call", "check_call", "check_output")),
+        (asyncio, ("create_subprocess_exec", "create_subprocess_shell")),
+        (socket.socket, ("connect", "connect_ex", "sendto")),
+        (socket, ("create_connection",)),
+    ):
+        for name in names:
+            monkeypatch.setattr(target, name, forbid)
+    for name in ("kill", "killpg", "getpgid", "system"):
+        monkeypatch.setattr(os, name, forbid, raising=False)
+    for name in ("pthread_kill", "raise_signal"):
+        if hasattr(signal, name):
+            monkeypatch.setattr(signal, name, forbid)
+
+
+@pytest.fixture
+def reject_next_cli_task(request):
+    """Fail one task creation on the running loop and restore its previous task factory."""
+
+    def install(error):
+        loop = asyncio.get_running_loop()
+        previous = loop.get_task_factory()
+        rejected = []
+
+        def reject(_loop, coro, **_kwargs):
+            loop.set_task_factory(previous)
+            rejected.append(coro)
+            raise error
+
+        def restore():
+            if loop.get_task_factory() is reject:
+                loop.set_task_factory(previous)
+
+        loop.set_task_factory(reject)
+        request.addfinalizer(restore)
+        return rejected
+
+    return install

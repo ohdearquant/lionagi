@@ -194,6 +194,7 @@ async def _run_fanout(
     mcp_config: str | None = None,
     no_mcp_config: bool = False,
     mcp_submit_snapshot: str | None = None,
+    correlation_id: str | None = None,
 ) -> tuple[str, str]:
     """Three-phase fan-out: decompose → fan out → synthesize.
 
@@ -258,7 +259,9 @@ async def _run_fanout(
         _pending_worker_cancel = None
         _notify_scope_name = None
         _notify_outcome_scope_name = None
-        notice_context = notice_context_for_run(env.run, cwd=cwd, sender=notify_sender)
+        notice_context = notice_context_for_run(
+            env.run, cwd=cwd, sender=notify_sender, correlation_id=correlation_id
+        )
         try:
             await start_live_persist(
                 env,
@@ -314,6 +317,7 @@ async def _run_fanout(
                     on_rejection=_notify_override_refused,
                     run=env.run,
                     final_response=lambda: _shared.get("final_response"),
+                    notice_context=notice_context,
                 )
                 if _notify_scope_name is not None:
                     _shared["final_response"] = None

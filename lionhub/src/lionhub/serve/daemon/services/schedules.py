@@ -11,6 +11,7 @@ import re
 import sqlite3
 import time
 from datetime import datetime
+from functools import partial as _partial
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,10 @@ from lionhub.orchestration.schedule.validation import (
 )
 from lionhub.orchestration.schedule.validation import (
     _GITHUB_FILTER_ALLOWED_KEYS as _GITHUB_FILTER_ALLOWED_KEYS,
+)
+from lionhub.orchestration.schedule.validation import (
+    _svc_validate_action_model,
+    _svc_validate_identifier,
 )
 from lionhub.orchestration.schedule.validation import (
     _svc_validate_budget_tokens as _svc_validate_budget_tokens,
@@ -119,25 +124,6 @@ _CHAIN_VALIDATION_FIELDS = frozenset(
 # These sets gate the root play checks and leave unrelated legacy edits alone.
 _PLAY_PROMPT_FIELDS = frozenset({"action_kind", "action_prompt", "action_playbook"})
 _PLAY_TARGET_FIELDS = _PLAY_PROMPT_FIELDS | {"action_extra_args"}
-
-
-def _svc_validate_action_model(model: str | None) -> None:
-    """Service-boundary check: reject action_model values that inject CLI flags."""
-    if not model:
-        return
-    from lionhub.orchestration.schedule.action_validation import _validate_action_model
-
-    _validate_action_model(model)
-
-
-def _svc_validate_identifier(value: str | None, field_name: str) -> None:
-    """Service-boundary check: reject identifier fields (agent/project/playbook)
-    starting with '-' — a leading '-' would make argparse treat it as a flag."""
-    if not value:
-        return
-    from lionhub.orchestration.schedule.parsing import _validate_identifier
-
-    _validate_identifier(value, field_name)
 
 
 def _svc_validate_github_cursor(cursor: str | None) -> None:
@@ -362,6 +348,13 @@ def _svc_validate_prompt(prompt: str | None) -> None:
     _validate_prompt(prompt)
 
 
+def _svc_validate_agent_prompt(kind: Any, prompt: Any) -> None:
+    """Service-boundary check: an agent launch passes action_prompt as its task, so an agent
+    schedule without one would start an agent with nothing to do at every fire."""
+    if kind == "agent" and not str(prompt or "").strip():
+        raise ValueError("action_prompt is required and must not be empty for action_kind='agent'")
+
+
 def _svc_validate_action_kind_type(kind: Any) -> None:
     if kind is not None and not isinstance(kind, str):
         raise ValueError(f"action_kind must be a string, got {type(kind).__name__}")
@@ -372,8 +365,9 @@ def _persisted_action_kind(kind: str) -> str:
 
     canonical_kind = _ALIAS_ACTION_KINDS.get(kind, kind)
     if canonical_kind not in _PERSISTED_ACTION_KINDS:
+        hint = " Engines are launch-only." if canonical_kind == "engine" else ""
         raise ValueError(
-            f"Invalid schedule action_kind {kind!r}. Supported kinds: "
+            f"Invalid schedule action_kind {kind!r}.{hint} Supported kinds: "
             f"{', '.join(sorted(_PERSISTED_ACTION_KINDS))}"
         )
     return canonical_kind
@@ -622,11 +616,14 @@ async def list_schedules(
     trigger_type: str | None = None,
     project: str | None = None,
     include_recent_runs: bool = False,
+    limit: int = 100,
 ) -> list[dict[str, Any]]:
     if state_db_known_absent():
         return []
     async with StateDB(readonly=read_only_open_supported()) as db:
-        rows = await db.list_schedules(enabled=enabled, trigger_type=trigger_type, project=project)
+        rows = await db.list_schedules(
+            enabled=enabled, trigger_type=trigger_type, project=project, limit=limit
+        )
         ids = [row["id"] for row in rows]
         used_by_id = await db.count_schedule_runs_batch(ids, chain_depth=0)
         streaks_by_id = await db.schedule_run_streaks(ids)
@@ -1291,6 +1288,7 @@ async def create_schedule(data: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(
             "action_command is required and must not be empty for action_kind='command'"
         )
+    _svc_validate_agent_prompt(data["action_kind"], data.get("action_prompt"))
 
     # ADR-0070 delta 1: snapshot a stable execution root once at creation time
     # (not re-resolved at every fire) so later project-registry or daemon-cwd
@@ -1437,6 +1435,10 @@ async def update_schedule(schedule_id: str, fields: dict[str, Any]) -> bool:
             raise ValueError(
                 "action_command is required and must not be empty for action_kind='command'"
             )
+        if "action_kind" in fields or "action_prompt" in fields:
+            # Only an edit to the kind or the prompt is checked, so a stored agent row without a
+            # prompt can still be disabled, renamed or removed.
+            _svc_validate_agent_prompt(effective["action_kind"], effective.get("action_prompt"))
         touches_trigger = "cron_expr" in fields or "trigger_type" in fields
         if touches_trigger and effective.get("trigger_type") == "cron":
             _svc_validate_cron_expr(effective.get("cron_expr"), required=True)
@@ -1693,7 +1695,11 @@ class UpdateScheduleRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-@studio_route("/schedules/", method="GET", area="schedules", name="list_schedules")
+_get = _partial(studio_route, method="GET", area="schedules")
+_post = _partial(studio_route, method="POST", area="schedules")
+
+
+@_get("/schedules/", name="list_schedules")
 async def list_schedules_route(
     enabled: bool | None = Query(default=None),
     trigger_type: str | None = Query(default=None),
@@ -1709,7 +1715,7 @@ async def list_schedules_route(
     return {"schedules": [_schedule_summary(row) for row in rows]}
 
 
-@studio_route("/schedules/limits", method="GET", area="schedules", name="schedule_limits")
+@_get("/schedules/limits", name="schedule_limits")
 async def schedule_limits_route() -> dict[str, Any]:
     # Registered before /{schedule_id} so "limits" resolves here, not as an id.
     from lionhub.orchestration.scheduler import settings as scheduler_settings
@@ -1729,7 +1735,7 @@ async def schedule_limits_route() -> dict[str, Any]:
     }
 
 
-@studio_route("/schedules/{schedule_id}", method="GET", area="schedules", name="get_schedule")
+@_get("/schedules/{schedule_id}", name="get_schedule")
 async def get_schedule_route(schedule_id: str) -> dict[str, Any]:
     data = await get_schedule(schedule_id)
     if data is None:
@@ -1741,13 +1747,7 @@ async def get_schedule_route(schedule_id: str) -> dict[str, Any]:
     return detail
 
 
-@studio_route(
-    "/schedules/",
-    method="POST",
-    area="schedules",
-    status_code=201,
-    name="create_schedule",
-)
+@_post("/schedules/", status_code=201, name="create_schedule")
 async def create_schedule_route(body: CreateScheduleRequest) -> dict[str, Any]:
     try:
         return _schedule_summary(await create_schedule(body.model_dump(exclude_none=True)))
@@ -1792,12 +1792,7 @@ async def delete_schedule_route(schedule_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
-@studio_route(
-    "/schedules/{schedule_id}/enable",
-    method="POST",
-    area="schedules",
-    name="enable_schedule",
-)
+@_post("/schedules/{schedule_id}/enable", name="enable_schedule")
 async def enable_schedule_route(schedule_id: str) -> dict[str, Any]:
     try:
         ok = await enable_schedule(schedule_id)
@@ -1808,12 +1803,7 @@ async def enable_schedule_route(schedule_id: str) -> dict[str, Any]:
     return {"ok": True, "enabled": True}
 
 
-@studio_route(
-    "/schedules/{schedule_id}/disable",
-    method="POST",
-    area="schedules",
-    name="disable_schedule",
-)
+@_post("/schedules/{schedule_id}/disable", name="disable_schedule")
 async def disable_schedule_route(
     schedule_id: str,
     body: DisableScheduleRequest | None = None,
@@ -1827,12 +1817,7 @@ async def disable_schedule_route(
     return {"ok": True, "enabled": False}
 
 
-@studio_route(
-    "/schedules/{schedule_id}/trigger",
-    method="POST",
-    area="schedules",
-    name="trigger_schedule",
-)
+@_post("/schedules/{schedule_id}/trigger", name="trigger_schedule")
 async def trigger_schedule_route(schedule_id: str) -> dict[str, Any]:
     from lionhub.orchestration.scheduler.engine import scheduler
 
@@ -1845,12 +1830,7 @@ async def trigger_schedule_route(schedule_id: str) -> dict[str, Any]:
     return {"ok": True, "run_id": run_id}
 
 
-@studio_route(
-    "/schedules/{schedule_id}/runs",
-    method="GET",
-    area="schedules",
-    name="list_schedule_runs",
-)
+@_get("/schedules/{schedule_id}/runs", name="list_schedule_runs")
 async def list_schedule_runs_route(
     schedule_id: str,
     status: list[str] | None = Query(default=None),  # noqa: B008
@@ -1869,13 +1849,7 @@ async def list_schedule_runs_route(
 
 
 # Top-level schedule-runs endpoint for looking up a single run by ID
-@studio_route(
-    "/schedules/runs/{run_id}",
-    method="GET",
-    area="schedules",
-    tags=["schedules", "schedule-runs"],
-    name="get_schedule_run",
-)
+@_get("/schedules/runs/{run_id}", tags=["schedules", "schedule-runs"], name="get_schedule_run")
 async def get_schedule_run_route(run_id: str) -> dict[str, Any]:
     data = await get_schedule_run(run_id)
     if data is None:
@@ -1885,12 +1859,7 @@ async def get_schedule_run_route(run_id: str) -> dict[str, Any]:
     return _run_record(data)
 
 
-@studio_route(
-    "/schedules/{schedule_id}/status",
-    method="GET",
-    area="schedules",
-    name="get_schedule_status",
-)
+@_get("/schedules/{schedule_id}/status", name="get_schedule_status")
 async def get_schedule_status_route(schedule_id: str) -> dict[str, Any]:
     data = await get_schedule_status(schedule_id)
     if data is None:

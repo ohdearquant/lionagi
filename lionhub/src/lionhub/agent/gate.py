@@ -12,6 +12,7 @@ from lionagi.protocols.action.gate import (
     GateResult,
     adapt_legacy_hook,
     adapt_session_gate,
+    adapt_tool_hook,
     run_gate_pass,
 )
 from lionagi.protocols.action.gate import (
@@ -25,5 +26,6 @@ __all__ = (
     "GateResult",
     "adapt_legacy_hook",
     "adapt_session_gate",
+    "adapt_tool_hook",
     "run_gate_pass",
 )
