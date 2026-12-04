@@ -99,6 +99,8 @@ _TOOL_EVENTS = frozenset({"PreToolUse", "PostToolUse", "PostToolUseFailure", "Pe
 _CONTEXT_EVENTS = frozenset({"SessionStart", "UserPromptSubmit"})
 _DECISIONS = frozenset({"approve", "allow", "block"})
 _PERMISSION_DECISIONS = frozenset({"allow", "ask", "deny"})
+# The behaviors a PermissionRequest answer's hookSpecificOutput.decision may carry.
+_PERMISSION_BEHAVIORS = frozenset({"allow", "deny"})
 # Events on which an entry D7 does not let run is a refusal; on the others it is skipped.
 _TRUST_REFUSING_EVENTS = frozenset({"PreToolUse", "UserPromptSubmit"})
 # The program names and module paths ``li`` runs as, followed by ``hooks run``.
@@ -831,6 +833,20 @@ def _judge(data: dict[str, Any]) -> _Outcome:
             )
         if permission == "deny":
             return _Outcome("relayed", data=data)
+    if "decision" in specific:
+        # A PermissionRequest answer: {"decision": {"behavior": "allow" | "deny", ...}}.
+        choice = specific["decision"]
+        behavior = choice.get("behavior") if isinstance(choice, dict) else None
+        if not isinstance(behavior, str) or behavior not in _PERMISSION_BEHAVIORS:
+            return _Outcome(
+                "refused_value",
+                reason=(
+                    f"answered a permission decision {_short(choice)}, whose behavior is not "
+                    "allow or deny"
+                ),
+            )
+        if behavior == "deny":
+            return _Outcome("relayed", data=data)
     return _Outcome("answered", data=data)
 
 
@@ -856,6 +872,7 @@ def _merge(
     """One answer for the entries that answered without refusing.
 
     On ``PreToolUse`` an ask outranks an allow, and an allow carries the last ``updatedInput``.
+    On ``PermissionRequest`` the last allowing entry's decision is the answer.
     Context is joined in entry order up to the cap, ``systemMessage`` is joined, and
     ``suppressOutput`` is set when any entry set it.
     """
@@ -864,8 +881,12 @@ def _merge(
     contexts: list[tuple[str, str]] = []
     messages: list[str] = []
     suppress = False
+    granted: dict[str, Any] | None = None
     for entry, outcome in answered:
         specific = _specific(outcome)
+        choice = specific.get("decision")
+        if isinstance(choice, dict) and choice.get("behavior") == "allow":
+            granted = choice
         permission = specific.get("permissionDecision")
         reason = specific.get("permissionDecisionReason")
         reason = reason if isinstance(reason, str) else ""
@@ -899,6 +920,8 @@ def _merge(
             joined = ""
         if joined:
             specific_out["permissionDecisionReason"] = joined
+    if event == "PermissionRequest" and granted is not None:
+        specific_out["decision"] = granted
     if contexts:
         specific_out["additionalContext"] = _join_context(contexts)
 

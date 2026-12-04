@@ -326,6 +326,54 @@ def test_a_decision_outside_the_vocabulary_is_a_refusal(env: Env) -> None:
     assert "'sure'" in result.stderr
 
 
+def behavior(choice: str) -> str:
+    specific = {"hookEventName": "PermissionRequest", "decision": {"behavior": choice}}
+    return f"print(json.dumps({{'hookSpecificOutput': {specific!r}}}))\n"
+
+
+def test_a_permission_request_deny_ends_the_chain_and_an_allow_is_answered(env: Env) -> None:
+    marker = env.path("second-ran")
+    deny = env.script(behavior("deny"))
+    second = env.script(touch(marker))
+    env.settings(
+        {
+            "PermissionRequest": [
+                group(hook(deny, direction="harness"), hook(second, direction="harness"))
+            ]
+        }
+    )
+    result = env.run("PermissionRequest", TOOL)
+    assert (result.exit_code, answer(result)) == (
+        0,
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PermissionRequest",
+                "decision": {"behavior": "deny"},
+            }
+        },
+    )
+    assert not marker.exists()
+
+    allow = env.script(behavior("allow"))
+    env.settings({"PermissionRequest": [group(hook(allow, direction="harness"))]})
+    result = env.run("PermissionRequest", TOOL)
+    assert (result.exit_code, answer(result)) == (
+        0,
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PermissionRequest",
+                "decision": {"behavior": "allow"},
+            }
+        },
+    )
+
+    odd = env.script(behavior("maybe"))
+    env.settings({"PermissionRequest": [group(hook(odd, direction="harness"))]})
+    result = env.run("PermissionRequest", TOOL)
+    assert result.exit_code == 2
+    assert "'maybe'" in result.stderr
+
+
 # --- Failure ----------------------------------------------------------------------------
 
 
