@@ -310,6 +310,8 @@ its area block.
   Numbering)
 - [ADR-0139](ADR-0139-cli-package-location-and-console-script-ownership.md) — CLI package
   location and console-script ownership (sequential number; see Numbering)
+- [ADR-0144](ADR-0144-bounded-session-detail-and-separate-session-statistics.md) — Bounded
+  session detail and separately loaded session statistics (sequential number; see Numbering)
 
 ### governance (0086-0089)
 
