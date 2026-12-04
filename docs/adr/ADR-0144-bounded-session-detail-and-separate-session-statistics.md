@@ -1,8 +1,12 @@
 # ADR-0144: Bounded session detail and separately loaded session statistics
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-04, #4849)
 - **Kind**: Aspirational
-- **Implementation-status**: not-started
+- **Implementation-status**: partial: D1, D2 and the D5 gating tests (#4849), and D3's first step,
+  where `inline` stays the default and Studio sends `deferred` (#4849). Remaining: D3's switch of
+  the default to `deferred` in the next minor release, after every first-party caller sends an
+  explicit `stats`; D4, which waits on ADR-0117; D5's tracked targets, not yet measured on the
+  benchmark host
 - **Area**: studio
 - **Date**: 2026-11-29
 - **Origin**: #3105
