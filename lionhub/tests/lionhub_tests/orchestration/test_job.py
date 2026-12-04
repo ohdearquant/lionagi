@@ -118,11 +118,13 @@ class TestValidateCwdExists:
         expanded path while forwarding the literal would pass validation and
         then fail deep in the provider layer, which never expands `~`."""
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         (tmp_path / "proj").mkdir()
         assert validate_cwd_exists("~/proj") == str(tmp_path / "proj")
 
     def test_tilde_path_to_nonexistent_dir_still_raises(self, tmp_path, monkeypatch):
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         with pytest.raises(ConfigurationError) as exc_info:
             validate_cwd_exists("~/does-not-exist-xyz")
         assert "~/does-not-exist-xyz" in str(exc_info.value)

@@ -79,6 +79,7 @@ def test_the_shipped_fallback_dirs_are_the_intended_ones_in_order(monkeypatch, t
     order in the shipped value would leave an installed CLI undiscoverable
     while the whole file stayed green."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     assert sub.cli_fallback_bin_dirs() == (
         tmp_path / ".local" / "bin",
         Path("/usr/local/bin"),
@@ -172,6 +173,7 @@ def test_home_is_read_at_call_time_not_import_time(tmp_path, monkeypatch, empty_
     user_bin.mkdir(parents=True)
     binary = _make_executable(user_bin / "somecli")
     monkeypatch.setenv("HOME", str(late_home))
+    monkeypatch.setenv("LIONAGI_HOME", str(late_home / ".lionagi"))
 
     assert discover_cli("somecli") == (True, str(binary))
 
@@ -189,6 +191,12 @@ async def test_missing_claude_cli_error_names_where_it_looked(monkeypatch):
     with pytest.raises(RuntimeError) as excinfo:
         await gen.__anext__()
     message = str(excinfo.value)
-    assert "PATH" in message
-    assert "fallback dirs" in message
-    assert "npm" not in message
+    # The searched locations echo this process's PATH and HOME, which can contain any
+    # text (a temporary home named tests-home-npm... did). Check them as a whole, then
+    # judge the remedy only on the rest of the message.
+    locations = cc.claude_cli_search_locations()
+    assert locations in message
+    assert "fallback dirs" in locations
+    advice = message.replace(locations, "")
+    assert "PATH" in advice
+    assert "npm" not in advice

@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import dagre from "dagre";
-import type { Edge, Node } from "reactflow";
+import { getViewportForBounds, type Edge, type Node } from "reactflow";
 import {
+  DAG_FIT_PADDING,
+  DAG_MAX_ZOOM,
   estimateNodeHeight,
+  FIT_ZOOM_FLOOR,
   FOLD_MAX_ROW_WIDTH,
   FOLD_ROW_GAP,
   getLayoutedElements,
@@ -412,6 +415,38 @@ describe("bounded graph layout", () => {
     expect(beforeFold.edges.some((entry) => entry.data?.continuation)).toBe(false);
     expect(afterFold.edges.some((entry) => entry.data?.continuation)).toBe(true);
     expect(layout).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([12, 13])("fits six deep-rank cards per row on an admitted %i-card chain", (length) => {
+    const layout = vi.spyOn(dagre, "layout");
+    const { nodes, edges } = chain(length);
+    const result = getLayoutedElements(nodes, edges);
+    expect(layout).toHaveBeenCalledTimes(1);
+    const rows = foldRows(result.nodes);
+    expect(rows.map((row) => row.length)).toEqual(length === 12 ? [6, 6] : [6, 6, 1]);
+    expect(rowWidths(result.nodes)[0]).toBe(FOLD_MAX_ROW_WIDTH);
+    expect(result.width).toBe(1556);
+
+    // The canvas fits whatever container it is mounted in, so there is no viewport size to
+    // import. 1280 x 560 is the reference panel FOLD_MAX_ROW_WIDTH is sized for (useLayout.ts)
+    // and the one the other fit tests use. Padding and zoom cap are the canvas fit options;
+    // a minimum zoom of 0 reads the raw fit before the readability clamp:
+    // 1280 / (1556 * 1.15) = 0.715.
+    const rawFit = (width: number) =>
+      getViewportForBounds(
+        { x: 0, y: 0, width, height: result.height },
+        1280,
+        560,
+        0,
+        DAG_MAX_ZOOM,
+        DAG_FIT_PADDING,
+      ).zoom;
+    const pitch = rows[0][1].position.x - rows[0][0].position.x;
+    expect(pitch - NODE_WIDTH).toBe(48);
+    const sixCardZoom = rawFit(result.width);
+    expect(sixCardZoom).toBeCloseTo(0.715, 3);
+    expect(sixCardZoom).toBeGreaterThan(FIT_ZOOM_FLOOR);
+    expect(rawFit(result.width + pitch)).toBeLessThan(FIT_ZOOM_FLOOR);
   });
 
   it.each(["LR", "TB"] as const)(

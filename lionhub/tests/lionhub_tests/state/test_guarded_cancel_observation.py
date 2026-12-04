@@ -29,20 +29,19 @@ from lionhub.state.lifecycle.models import (
     TransitionOutcome,
 )
 from lionhub.state.reasons import PlayReasons, RunReasons
+from tests._state_seed import seed_progression_session
 
 
 async def _seed(db: StateDB):
     session_id, generation, progression = (str(uuid.uuid4()) for _ in range(3))
     runner = {"pid": 32123, "pid_create_time": 123.5, "pid_host": "fixture-host"}
-    await db.create_progression(progression)
-    await db.create_session(
-        {
-            "id": session_id,
-            "progression_id": progression,
-            "status": "running",
-            "cli_worker_generation": generation,
-            "node_metadata": runner,
-        }
+    await seed_progression_session(
+        db,
+        id=session_id,
+        progression_id=progression,
+        status="running",
+        cli_worker_generation=generation,
+        node_metadata=runner,
     )
     await db.update_session(session_id, current_phase="executing")
     return session_id, generation, runner

@@ -4,11 +4,7 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
-import os
-import socket
-import subprocess
 from dataclasses import FrozenInstanceError, replace
 
 import pytest
@@ -22,6 +18,7 @@ from lionhub.state.lifecycle.notify_settings import (
     resolve_notify_config,
 )
 from lionhub.state.lifecycle.reconciler import DeliveryOutcome
+from tests._offline_effects import forbid_external_effects
 
 
 def _forbid(*_args, **_kwargs):
@@ -30,15 +27,7 @@ def _forbid(*_args, **_kwargs):
 
 @pytest.fixture(autouse=True)
 def _offline(monkeypatch):
-    for name in ("Popen", "run", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, _forbid)
-    for name in ("create_subprocess_exec", "create_subprocess_shell"):
-        monkeypatch.setattr(asyncio, name, _forbid)
-    for name in ("kill", "killpg", "system"):
-        monkeypatch.setattr(os, name, _forbid, raising=False)
-    for name in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, name, _forbid)
-    monkeypatch.setattr(socket, "create_connection", _forbid)
+    forbid_external_effects(monkeypatch, _forbid)
 
 
 def _layer(value):
@@ -198,6 +187,7 @@ def test_raw_layers_find_nearest_without_merging_and_keep_legacy_merge(tmp_path,
         "notify:\n  on_terminal:\n    filter:\n      kinds: [session]\n"
     )
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     global_layer = _settings.load_global_settings_layer()
     project_layer = _settings.load_project_settings_layer(nested)
     result = classify_notify_provenance(global_layer, project_layer)
@@ -237,6 +227,7 @@ def test_real_yaml_null_root_is_not_an_absent_layer(tmp_path, monkeypatch, text,
     settings_dir.mkdir(parents=True)
     (settings_dir / "settings.yaml").write_text(text)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     result = resolve_durable_global_config(_settings.load_global_settings_layer())
     assert result.reason == reason
     assert result.handler is None

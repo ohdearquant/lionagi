@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from "use-intl";
 import { buildRegistry, fuzzyMatch, type Command } from "@/lib/commands";
 import { OverlayLayer } from "@/lib/overlayStack";
 import { useOverlayFocus } from "@/lib/useOverlayFocus";
+import { IconFrame } from "@/components/ui/IconFrame";
 
 interface Props {
   open: boolean;
@@ -147,21 +148,10 @@ function PaletteInner({ onClose, toggleTheme, toggleOperator }: Omit<Props, "ope
       >
         {/* Input */}
         <div className="flex items-center gap-2 border-b border-edge px-4 py-3">
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-            className="shrink-0 text-content-muted"
-          >
+          <IconFrame size={14} className="shrink-0 text-content-muted">
             <circle cx="11" cy="11" r="8" />
             <path d="m21 21-4.35-4.35" />
-          </svg>
+          </IconFrame>
           <input
             ref={inputRef}
             role="combobox"

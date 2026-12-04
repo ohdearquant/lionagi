@@ -60,7 +60,8 @@ jobs:
       matrix:
         python-version: ${{ fromJSON(needs.source.outputs.python_versions) }}
     steps:
-    - name: Require the resolved source commit
+    - &require-resolved-source
+      name: Require the resolved source commit
       shell: bash
       env:
         RESOLVED_SHA: ${{ needs.source.outputs.sha }}
@@ -139,15 +140,7 @@ jobs:
     # job, which waits on this job, for GitHub's default job limit.
     timeout-minutes: 30
     steps:
-    - name: Require the resolved source commit
-      shell: bash
-      env:
-        RESOLVED_SHA: ${{ needs.source.outputs.sha }}
-      run: |
-        if [[ ! "${RESOLVED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
-          echo '::error::the release did not resolve a full source commit'
-          exit 1
-        fi
+    - *require-resolved-source
     - uses: actions/checkout@v7
       with:
         ref: ${{ needs.source.outputs.sha }}
@@ -193,15 +186,7 @@ jobs:
       digest: ${{ steps.image.outputs.digest }}
       publish_latest: ${{ steps.release.outputs.publish_latest }}
     steps:
-    - name: Require the resolved source commit
-      shell: bash
-      env:
-        RESOLVED_SHA: ${{ needs.source.outputs.sha }}
-      run: |
-        if [[ ! "${RESOLVED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
-          echo '::error::the release did not resolve a full source commit'
-          exit 1
-        fi
+    - *require-resolved-source
     # Keep current workflow helpers separate from an older release's source.
     - uses: actions/checkout@v7
       with:

@@ -20,6 +20,7 @@ from lionagi._errors import CLIInputRefusedError, ConfigurationError
 from lionhub.providers.anthropic.claude_code import ClaudeCodeRequest
 from lionhub.providers.google.gemini_code import GeminiCodeRequest
 from lionhub.providers.openai.codex import CodexCodeRequest
+from tests._provider_cli_fixtures import sandbox_on as sandbox_on
 
 
 def _codex(tmp_path, **kw) -> list[str]:
@@ -62,14 +63,6 @@ def _heavy_roots_pin(roots) -> str:
     from lionhub.providers.openai.codex import toml_override_value
 
     return f"sandbox_workspace_write.writable_roots={toml_override_value(list(roots))}"
-
-
-@pytest.fixture
-def sandbox_on(monkeypatch):
-    """The child sandbox on with the default policy (the suite switches it off by default)."""
-    import lionhub.agent.child_sandbox as child_sandbox
-
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
 
 
 @pytest.fixture(autouse=True)
@@ -185,7 +178,11 @@ def test_the_heavy_profile_beats_the_user_configs_writable_roots(tmp_path, sandb
     # The ignored config's `network_access = true` carries into the profile's network key.
     assert table == _expected_profile(env, write=_default_roots(env), network=True)
     assert "everything" not in str(table)
-    assert _pairs(args, "-c")[-1].startswith("permissions.lionagi_child=")
+    # The profile is the last of the overrides but one: its network is on, so the override that
+    # turns on codex's network proxy, whose policy the table's network entry is, follows it.
+    overrides = _pairs(args, "-c")
+    assert overrides[-2].startswith("permissions.lionagi_child=")
+    assert overrides[-1] == "features.network_proxy=true"
 
 
 @pytest.mark.parametrize(
@@ -640,6 +637,7 @@ def fake_home(tmp_path, monkeypatch):
     home = tmp_path / "users" / "u"
     (home / "inside").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     return home
 
 

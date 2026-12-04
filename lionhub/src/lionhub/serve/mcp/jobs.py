@@ -23,6 +23,7 @@ import stat
 import subprocess
 import sys
 import threading
+import unicodedata
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -43,6 +44,7 @@ from lionagi.ln._proc import (
 )
 from lionagi.ln.concurrency import current_time, sleep
 from lionhub.agent.khive_actor import MINTED_CHILD_ACTOR_ENV
+from lionhub.orchestration import _profile_mcp
 from lionhub.orchestration.runs import (
     _MCP_AGENT_RUN_ID,
     _MCP_FINAL_RESPONSE_FILENAME,
@@ -51,6 +53,7 @@ from lionhub.orchestration.runs import (
     _SubscriptionFallbackResumeError,
 )
 from lionhub.providers._subagent_admission import refuse_nested_agent
+from lionhub.state.lifecycle.notify_settings import check_correlation_id
 
 from . import config
 from ._child_actor import ChildActorError, SubmittingActorError, mint_child_actor_config
@@ -662,19 +665,13 @@ def _read_run_manifest(run_id: str) -> dict[str, Any] | None:
 def _pid_alive(pid: int | None) -> bool:
     if not pid or pid <= 1:
         return False
-    # Reap first: an unreaped exited child is a zombie and `kill -0` would still
-    # report it alive. waitpid: (pid, _) just exited, (0, 0) still running,
-    # ChildProcessError if not our child (e.g. after an MCP-server restart).
-    try:
-        reaped, _ = os.waitpid(pid, os.WNOHANG)
-        if reaped == pid:
-            return False
-        if reaped == 0:
-            return True
-    except ChildProcessError:
-        pass
-    except OSError:
-        pass
+    # An exited child of this process is a zombie, and `kill -0` would still
+    # report it alive, so it reads as gone here. It is read, never reaped: the
+    # exit status belongs to whoever waits on that child (a job's own waiter, or
+    # other code in this process whose child now holds a recorded pid number),
+    # and reaping it here would leave that waiter with no status to read.
+    if _is_exited_own_child(pid):
+        return False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -682,6 +679,23 @@ def _pid_alive(pid: int | None) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def _is_exited_own_child(pid: int) -> bool:
+    """Whether *pid* is a child of this process that has exited and is not yet reaped.
+
+    Read from the process table, which leaves the exit status for the child's
+    waiter. A read that fails answers False, and the signal probe decides.
+    """
+    import psutil
+
+    try:
+        proc = psutil.Process(pid)
+        return proc.ppid() == os.getpid() and proc.status() == psutil.STATUS_ZOMBIE
+    except psutil.ZombieProcess as exc:
+        return exc.ppid == os.getpid()
+    except (psutil.Error, OSError):
+        return False
 
 
 def _askable_pid(value: object) -> int | None:
@@ -1307,6 +1321,44 @@ def _refuse_anchor_outside_the_configured_roots(sender: str, anchor: str) -> Non
     )
 
 
+# Characters a notify_seat value may not hold besides whitespace, control (Cc) and
+# format (Cf) characters. It fills ``{target}`` in the delivery command's argv, and the
+# command runs from an argv list with no shell, so the value reaches the notifier as one
+# argument whatever it holds. These are refused because a notifier that passes its
+# arguments on to a parser would end a quoted string at a quote or read a backslash as
+# an escape. Shell metacharacters such as ``$`` or ``;`` are not refused: a notifier
+# that hands its arguments to a shell has to quote them itself.
+_NOTIFY_TARGET_QUOTING = frozenset("'\"`\\")
+
+
+def _refuse_unsafe_notify_target(notify_target: str | None) -> None:
+    """Refuse a notify_seat that cannot stand as one plain argument.
+
+    Checked at submit, before anything is recorded, so the caller learns now
+    rather than from a notice that never arrives. Whitespace, control (Cc) and
+    format (Cf) characters are judged by Unicode, so a non-breaking space or a
+    zero-width space is refused as a tab is. A leading '-' is refused because the delivery
+    command would read the value as an option.
+    """
+    # An empty value names no target, as None does: it puts no text in the argv.
+    if notify_target is None or notify_target == "":
+        return
+    if not isinstance(notify_target, str):
+        raise SubmitInputError("notify_seat must be a string")
+    for ch in notify_target:
+        if ch.isspace() or ch in _NOTIFY_TARGET_QUOTING or unicodedata.category(ch) in ("Cc", "Cf"):
+            raise SubmitInputError(
+                f"notify_seat {notify_target!r} holds {ch!r}: it fills {{target}} in the "
+                "delivery command's argv, so it takes no whitespace, control or format "
+                "character, quote, backtick or backslash"
+            )
+    if notify_target.startswith("-"):
+        raise SubmitInputError(
+            f"notify_seat {notify_target!r} starts with '-', which the delivery command "
+            "would read as an option"
+        )
+
+
 def _validate_notify_sender(
     sender: str | None, anchor: str | None, *, caller_named: bool = False
 ) -> None:
@@ -1412,6 +1464,7 @@ def submit(
     notify_command: str | None = None,
     notify_target: str | None = None,
     notify_sender: str | None = None,
+    correlation_id: str | None = None,
     mcp_config: str | None = None,
     no_mcp_config: bool = False,
     exclude_mcp_servers: list[str] | None = None,
@@ -1479,17 +1532,20 @@ def submit(
         raise ValueError(f"unknown job kind {kind!r}; expected one of {sorted(_KIND_ARGV)}")
     if hooks_from is not None and kind != "agent":
         raise SubmitInputError("hooks_from is taken by agent runs only")
+    if correlation_id is not None:
+        try:
+            check_correlation_id(correlation_id)
+        except ValueError as exc:
+            raise SubmitInputError(str(exc)) from None
+    _refuse_unsafe_notify_target(notify_target)
     # Checked in this server, which is alive and inside the tree of whatever started it: the
     # detached run checks again, but a server that exits first leaves it outside that tree
     # (ADR-0133 D7).
     refuse_nested_agent()
 
-    profile_disables_mcp = profile is not None and profile.mcp == "none"
-    if profile_disables_mcp and mcp_config is not None:
-        raise SubmitInputError(
-            f"agent profile {profile.name!r} declares mcp: none; "
-            "it cannot be combined with --mcp-config"
-        )
+    profile_disables_mcp = profile is not None and profile.mcp == _profile_mcp.MCP_NONE
+    if profile_disables_mcp:
+        _profile_mcp.check_config_for(SubmitInputError, mcp_config is not None, profile.name)
 
     exclusions = [] if exclude_mcp_servers is None else exclude_mcp_servers
     if not isinstance(exclusions, list) or any(
@@ -1709,8 +1765,9 @@ def submit(
 
         argv = [*config.li_command(), *_KIND_ARGV[kind], *options, *positionals]
 
-        # Drop the parent harness marker so the detached child does not inherit an
-        # environment that claims it is running under an interactive harness.
+        # The detached li worker records into this server's store under its migration
+        # policy. Its provider launcher removes both settings before starting an external
+        # CLI. Drop the interactive harness marker for the worker itself.
         env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
         env["LIONAGI_HOME"] = str(config.LIONAGI_HOME)
         env[config.RUN_ID_ENV_VAR] = run_id
@@ -1806,6 +1863,10 @@ def submit(
         "notify_command": notify_command,
         "notify_target": notify_target,
         "notify_sender": notify_sender,
+        # The caller's own correlation value, already on the child's argv as
+        # --correlation-id; kept here so a notice sent for a run that never got
+        # that far still carries it.
+        "correlation_id": correlation_id,
         "notify_warning": notify_warning,
         # The actor a write-capable run signs as, the config minted for it, and
         # the submitting actor it was derived from. None for every other submit.
@@ -1909,6 +1970,7 @@ def submit(
         "excluded_mcp_servers": recorded_exclusions,
         "mcp_config_servers": declared_mcp_servers,
         "notify_sender": notify_sender,
+        "correlation_id": correlation_id,
         **({"notify_warning": notify_warning} if notify_warning else {}),
         "child_actor": minted.actor if minted else None,
         "child_actor_config": minted.config_path if minted else None,

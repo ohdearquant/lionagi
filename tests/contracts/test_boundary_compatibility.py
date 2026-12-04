@@ -135,9 +135,11 @@ def _surface(root):
             elif isinstance(node, (ast.Assign, ast.AnnAssign)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 if any(
-                    isinstance(target, ast.Name)
-                    and (target.id == "__all__" or "LAZY" in target.id.upper())
+                    isinstance(name, ast.Name)
+                    and isinstance(name.ctx, ast.Store)
+                    and (name.id == "__all__" or "LAZY" in name.id.upper())
                     for target in targets
+                    for name in ast.walk(target)
                 ):
                     entries.append(ast.get_source_segment(source, node))
                 if path.name == "_moved.py" and any(

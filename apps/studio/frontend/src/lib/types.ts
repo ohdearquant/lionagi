@@ -136,6 +136,7 @@ export interface RunSummary {
 export interface RunMessage {
   role: string;
   content?: string;
+  servedModel?: string;
   sender?: string;
   timestamp?: number | null;
   function?: string;
@@ -541,6 +542,7 @@ export type OperatorErrorCode =
   | "stale_context"
   | "rate_limited"
   | "model_failure"
+  | "store_refused"
   | "provider_unavailable"
   | "service_failure"
   | "service_restarted"

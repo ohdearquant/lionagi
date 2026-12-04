@@ -11,10 +11,13 @@ import unittest
 from scripts.build_provider_inventory import HUB, INVENTORY, ROOT, verify_inventory
 
 MANIFEST = f"{HUB}/manifest.py"
-EMBEDDINGS = (
-    '            _Endpoint("EMBED", "embeddings", ("embed",), '
-    '"api", "openai.embed:OpenaiEmbedEndpoint"),\n'
-)
+EMBEDDINGS = """            _Endpoint(
+                member="EMBED",
+                key="embeddings",
+                aliases=("embed",),
+                target="openai.embed:OpenaiEmbedEndpoint",
+            ),
+"""
 
 _PURITY_CHILD = """
 import _thread
@@ -107,6 +110,17 @@ class TestProviderAuthorityInventory(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "differs from the provider source inventory"):
             verify_inventory(with_mutation, self.expected)
+
+    def test_keyword_order_and_explicit_api_default_preserve_the_inventory(self):
+        reversed_fields = EMBEDDINGS.replace(
+            'member="EMBED",\n                key="embeddings",',
+            'key="embeddings",\n                kind=EndpointType.API,\n                member="EMBED",',
+        )
+        self.assertNotEqual(EMBEDDINGS, reversed_fields)
+        changed = replaced(MANIFEST, EMBEDDINGS, reversed_fields)
+        verify_inventory(
+            lambda path: changed if path == MANIFEST else read_source(path), self.expected
+        )
 
     def test_dropping_a_manifest_declaration_is_detected(self):
         self.assert_stale({MANIFEST: replaced(MANIFEST, EMBEDDINGS, "")})

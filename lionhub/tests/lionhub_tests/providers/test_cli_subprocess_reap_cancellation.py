@@ -96,6 +96,9 @@ async def held_helpers(monkeypatch):
         def release(self):
             state.released += 1
 
+        def mark_cleanup_pending(self):
+            pass
+
     async def admit(**_kwargs):
         return Lease()
 

@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from lionagi.ln._lazy_init import lazy_import
+from lionagi.ln._lazy_init import _bind_lazy_exports, lazy_import
 
 
 @pytest.fixture
@@ -41,6 +41,49 @@ def lazy_package(tmp_path, monkeypatch):
                 sys.modules.pop(name, None)
         sys.modules.update(previous)
         importlib.invalidate_caches()
+
+
+def test_bound_package_exports_are_sorted_and_lazy(lazy_package):
+    package = importlib.import_module(lazy_package)
+    namespace = vars(package)
+    namespace.update(
+        lazy_import=lazy_import, _LAZY_MAP={"Z": ("exports", "value"), "A": ("exports", "value")}
+    )
+    package.__getattr__, package.__dir__, package.__all__ = _bind_lazy_exports(namespace)
+
+    assert package.__all__ == ("A", "Z")
+    assert package.__dir__() == ["A", "Z"]
+    assert package.__dir__() is not package.__dir__()
+    assert dir(package) == ["A", "Z"]
+    assert package.__getattr__.__name__ == "__getattr__"
+    assert package.__dir__.__name__ == "__dir__"
+    assert lazy_package + ".exports" not in sys.modules
+    assert "A" not in namespace and "Z" not in namespace
+
+    resolved = package.Z
+    assert namespace["Z"] is resolved
+    assert "A" not in namespace
+    assert importlib.import_module(lazy_package + ".exports").value is resolved
+    with pytest.raises(AttributeError, match="has no attribute 'unknown'"):
+        _ = package.unknown
+
+    calls = []
+    replacement = {"Alias": ("exports", "value")}
+
+    def record_resolution(name, module_map, package_name, globs):
+        assert module_map is replacement
+        assert package_name == lazy_package
+        assert globs is namespace
+        calls.append(name)
+        return lazy_import(name, module_map, package_name, globs)
+
+    namespace.update(lazy_import=record_resolution, _LAZY_MAP=replacement)
+    assert dir(package) == ["Alias"]
+    assert package.__all__ == ("A", "Z")
+    assert package.Alias is package.Z is resolved
+    assert namespace["Alias"] is resolved
+    assert package.Alias is resolved
+    assert calls == ["Alias"]
 
 
 @pytest.mark.parametrize("explicit_package", [True, False])

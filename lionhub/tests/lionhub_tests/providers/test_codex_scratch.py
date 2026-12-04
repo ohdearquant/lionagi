@@ -21,6 +21,7 @@ from lionhub.providers.openai._codex_permissions import (
     launch_arms,
 )
 from lionhub.providers.openai.codex import CodexCodeRequest
+from tests._provider_cli_fixtures import lionagi_home as lionagi_home
 
 _ENV_NAMES = ("TMPDIR", "TMP", "TEMP")
 
@@ -216,16 +217,6 @@ def test_a_scratch_directory_under_bypass_approvals_is_refused(tmp_path, monkeyp
     with pytest.raises(ConfigurationError, match="bypass_approvals turns codex's sandbox off"):
         _codex(tmp_path, scratch_dir=scratch, bypass_approvals=True)
     _codex(tmp_path, bypass_approvals=True)
-
-
-@pytest.fixture
-def lionagi_home(tmp_path, monkeypatch):
-    import lionagi._paths as paths
-
-    home = tmp_path / "lionagi-home"
-    (home / "codex-sandbox-probes").mkdir(parents=True)
-    monkeypatch.setattr(paths, "LIONAGI_HOME", home)
-    return home
 
 
 @pytest.mark.parametrize("where", ["above", "equal", "inside"])

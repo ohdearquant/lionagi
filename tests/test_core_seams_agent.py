@@ -66,6 +66,7 @@ def test_secret_settings_resolution_keeps_agent_unloaded_in_a_fresh_process(
     work.mkdir()
     env = os.environ.copy()
     env["HOME"] = str(home)
+    env["LIONAGI_HOME"] = str(settings_dir)
     source_paths = [str(ROOT), str(ROOT / "lionhub" / "src")]
     if env.get("PYTHONPATH"):
         source_paths.append(env["PYTHONPATH"])

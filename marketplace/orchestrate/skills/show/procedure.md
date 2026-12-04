@@ -76,9 +76,9 @@ structure so the four it does read are found:
 **`deps:` is not read by anything.** It records the ordering you intend, which is worth
 writing down and worth keeping accurate, but nothing parses it: the show importer extracts
 only goal, repo, base and integration from `_show.md`, and every play is imported with an
-empty `depends_on`. Nothing renders it either: the retired `/shows` route redirects to Fleet,
-and the `PlayDag` component in the source tree is imported by nothing. Sequencing is yours to
-enforce, by the order in which you fire plays and by the gate you apply between them.
+empty `depends_on`. The retired `/shows` route redirects to Fleet, which does not render
+these dependencies. Sequencing is yours to enforce, by the order in which you fire plays
+and by the gate you apply between them.
 
 ---
 

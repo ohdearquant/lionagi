@@ -9,6 +9,8 @@ import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from hashlib import sha256
+from io import BytesIO, TextIOWrapper
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -29,6 +31,9 @@ from lionagi.service.providers import (
     EFFORT_LEVELS,
     normalize_effort,
 )
+from lionhub.orchestration._plugin_files import _resolve_plugin_file, _warn_if_shadowing_plugin_file
+from lionhub.orchestration._profile_mcp import MCP_NONE
+from lionhub.orchestration.arguments import BoundedString
 from lionhub.orchestration.frontmatter import _strip_frontmatter_prefix
 from lionhub.orchestration.frontmatter import parse_frontmatter as _parse_frontmatter
 from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, WORKLOADS
@@ -103,13 +108,19 @@ __all__ = (
 
 
 def _add_codex_account_integration_kwargs(
-    extra: dict, account_connectors: tuple[str, ...], contain: bool
+    extra: dict,
+    account_connectors: tuple[str, ...],
+    contain: bool,
+    containment_profile: str | None = None,
 ) -> None:
     # Connector grants remain explicit; containment is resolved at the launch layer.
     if account_connectors:
         extra["account_connectors"] = list(account_connectors)
     if contain:
         extra["contain_account_integrations"] = True
+        # The agent profile containment was read from, which a containment refusal names.
+        if containment_profile is not None:
+            extra["containment_profile"] = containment_profile
 
 
 def resolve_account_integrations(profile: Any | None) -> tuple[tuple[str, ...], bool]:
@@ -209,13 +220,13 @@ def refuse_require_hooks(
 def _declared_lionagi_hooks(profile: Any) -> list[str]:
     """The lionagi hooks declared for a leg of *profile*, one label each: the global settings'
     ``hooks_external`` and ``hooks`` blocks, and the profile's own ``hooks``."""
-    from lionagi._settings import load_settings
+    from lionagi._settings import load_settings, user_settings_path
 
     settings = load_settings(include_project=False)
     declared: list[str] = []
     for key in ("hooks_external", "hooks"):
         if isinstance(settings, dict) and settings.get(key):
-            declared.append(f"{key} in ~/.lionagi/settings.yaml")
+            declared.append(f"{key} in {user_settings_path(check=False)}")
     if (getattr(profile, "extra", None) or {}).get("hooks"):
         declared.append("hooks in the agent profile")
     return declared
@@ -322,9 +333,9 @@ _NO_BUILTIN_TOOLS = "none"
 def _profile_tool_settings(profile: Any) -> dict[str, Any]:
     """The tool-set fields *profile* declares, as Claude Code request settings.
 
-    ``tools`` names the built-in tools the agent has at all and becomes the one
-    comma-separated value ``--tools`` takes; ``allowed_tools`` and ``disallowed_tools`` stay
-    lists. Each declared field must be a list of non-empty tool names, and ``tools`` must
+    ``tools`` names the built-in tools the agent has at all. The Claude CLI serializes
+    the list when it builds ``--tools``. Each declared field must be a list of non-empty
+    tool names, and ``tools`` must
     name at least one: an empty list there is refused rather than read as either "no tools"
     or "no restriction". The one other value ``tools`` takes is the word ``none``, which
     declares an agent with no built-in tool and becomes the empty ``--tools`` value: the
@@ -341,7 +352,7 @@ def _profile_tool_settings(profile: Any) -> dict[str, Any]:
             continue
         raw = extra[key]
         if key == "tools" and isinstance(raw, str) and raw == _NO_BUILTIN_TOOLS:
-            settings[key] = ""
+            settings[key] = []
             continue
         if not isinstance(raw, list) or not all(isinstance(t, str) and t.strip() for t in raw):
             shape = "a list of non-empty tool names"
@@ -360,7 +371,7 @@ def _profile_tool_settings(profile: Any) -> dict[str, Any]:
                 f"{key}: {_NO_BUILTIN_TOOLS} with no list around it."
             )
         elif names:
-            settings[key] = ",".join(names)
+            settings[key] = names
         else:
             raise ConfigurationError(
                 f"agent profile {name!r} sets {key} to an empty list; name at least one tool, "
@@ -402,6 +413,12 @@ def _is_light_codex(imodel: iModel) -> bool:
     )
 
 
+def _prepare_imodel_spec(spec: str, effort_override: str | None) -> tuple[ModelSpec, str | None]:
+    model = parse_model_spec(spec)
+    effort = normalize_effort(effort_override) if effort_override is not None else model.effort
+    return model, effort
+
+
 def build_imodel_from_spec(
     spec: str,
     *,
@@ -413,12 +430,14 @@ def build_imodel_from_spec(
     fast: bool = False,
     account_connectors: tuple[str, ...] = (),
     contain_account_integrations: bool = False,
+    containment_profile: str | None = None,
     workload: str = DEFAULT_WORKLOAD,
     ignore_user_config: bool = False,
     tool_settings: dict[str, Any] | None = None,
     env: Mapping[str, str] | None = None,
     secret_fill_skip: frozenset[str] | None = None,
     require_hooks: bool = False,
+    _prepared_spec: tuple[ModelSpec, str | None] | None = None,
 ) -> iModel:
     """Parse spec, build iModel. Effort in spec unless overridden.
 
@@ -432,10 +451,10 @@ def build_imodel_from_spec(
     refused. ``env`` is the whole environment the CLI child gets (a subscription account's,
     ``resolve_leg_account``), and the codex config profile and default effort are read from
     the codex home it names; ``secret_fill_skip`` names variables the secret lookup must not
-    fill into that child.
+    fill into that child. ``containment_profile`` is the agent profile
+    ``contain_account_integrations`` was read from; a codex containment refusal names it.
     """
-    ms = parse_model_spec(spec)
-    effort = normalize_effort(effort_override) if effort_override is not None else ms.effort
+    ms, effort = _prepared_spec or _prepare_imodel_spec(spec, effort_override)
 
     from lionagi.service.connections.registry import EndpointRegistry
 
@@ -523,7 +542,10 @@ def build_imodel_from_spec(
             and EndpointRegistry.canonical_provider(endpoint.config.provider) == "codex"
         ):
             _add_codex_account_integration_kwargs(
-                endpoint.config.kwargs, account_connectors, contain_account_integrations
+                endpoint.config.kwargs,
+                account_connectors,
+                contain_account_integrations,
+                containment_profile,
             )
     if tool_settings:
         _add_claude_tool_kwargs(
@@ -569,6 +591,7 @@ def build_chat_model(
     mcp_exclusive: bool = False,
     account_connectors: tuple[str, ...] = (),
     contain_account_integrations: bool = False,
+    containment_profile: str | None = None,
     workload: str = DEFAULT_WORKLOAD,
     tool_settings: dict[str, Any] | None = None,
     env: Mapping[str, str] | None = None,
@@ -589,7 +612,9 @@ def build_chat_model(
     that the endpoint took it (``endpoint._runtime_state``), since an endpoint with no child
     process would leave it unread. ``secret_fill_skip`` is a set of variable names the
     configured secret lookup must not fill into that child; it travels on the request
-    the way ``env`` does, and the caller checks it the same way.
+    the way ``env`` does, and the caller checks it the same way. ``containment_profile`` is
+    the agent profile ``contain_account_integrations`` was read from; a codex containment
+    refusal names it.
     """
     from lionagi.service.connections.registry import EndpointRegistry
 
@@ -638,7 +663,7 @@ def build_chat_model(
         extra.update(PROVIDER_FAST_KWARGS.get(canonical, {}))
     if canonical == "codex":
         _add_codex_account_integration_kwargs(
-            extra, account_connectors, contain_account_integrations
+            extra, account_connectors, contain_account_integrations, containment_profile
         )
         if require_hooks:
             extra["require_hooks"] = True
@@ -721,6 +746,23 @@ def resolve_persisted_effort(
 # ── CLI common args ───────────────────────────────────────────────────────
 
 
+class _CorrelationIdArgument(BoundedString):
+    """The ``--correlation-id`` value, refused by the parser where an MCP submit refuses it.
+
+    The length limits stay on the argument, where the MCP projection reads them; the
+    rest of the rule is ``check_correlation_id``, so the two entry points agree.
+    """
+
+    def __call__(self, raw: str) -> str:
+        from lionhub.state.lifecycle.notify_settings import check_correlation_id
+
+        value = super().__call__(raw)
+        try:
+            return check_correlation_id(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def add_common_cli_args(
     parser: argparse.ArgumentParser,
     *,
@@ -733,6 +775,8 @@ def add_common_cli_args(
     flag that appears in ``--help`` breaks callers whose invocations parse
     today, and instead say at parse time that it does nothing here.
     """
+    from lionhub.state.lifecycle.notify_settings import MAX_CORRELATION_ID_CHARS
+
     parser.add_argument(
         "--yolo",
         action="store_true",
@@ -793,6 +837,16 @@ def add_common_cli_args(
         "--notify-sender",
         metavar="LABEL",
         help="Include this sender label in the configured terminal notice.",
+    )
+    parser.add_argument(
+        "--correlation-id",
+        metavar="ID",
+        type=_CorrelationIdArgument(MAX_CORRELATION_ID_CHARS, allow_empty=False),
+        default=None,
+        help=(
+            "Your own value for matching this run to its terminal notice. It is "
+            "returned unchanged as correlation_id in every notice the run sends."
+        ),
     )
     parser.add_argument(
         "--timeout",
@@ -863,9 +917,11 @@ def add_common_cli_args(
         metavar="CMD",
         default=None,
         help=(
-            "Shell command template run once this run reaches its terminal "
-            "status. Overrides .lionagi/settings.yaml notify.on_terminal. "
-            "Substitutes {payload} (full JSON), {status}, {invocation_id}."
+            "Command run once this run reaches its terminal status, split into "
+            "arguments with no shell. Overrides .lionagi/settings.yaml "
+            "notify.on_terminal. The JSON payload arrives on stdin and in "
+            "LIONAGI_NOTIFY_PAYLOAD. {status} is substituted into arguments; "
+            "{payload} and {invocation_id} are refused there."
         ),
     )
 
@@ -877,7 +933,19 @@ def _validate_bare_name(name: str) -> None:
     validate_bare_name(name, label="agent profile name")
 
 
-def build_deadline_preamble(timeout_seconds: int) -> str:
+def split_run_deadline(total_seconds: float) -> tuple[float, float]:
+    """Divide one run deadline between a leg and its automatic continuation.
+
+    The continuation gets a tenth of the deadline, at least 60 seconds and never
+    more than half of it, so a short deadline still leaves the first leg the larger
+    share. The two shares add up to *total_seconds*, so the run as a whole ends
+    inside the deadline the caller or the profile set.
+    """
+    window = min(max(total_seconds / 10, 60), total_seconds / 2)
+    return total_seconds - window, window
+
+
+def build_deadline_preamble(timeout_seconds: float) -> str:
     """Build a [DEADLINE] preamble injected as the first user message when --timeout is set."""
     import time as _time
 
@@ -945,6 +1013,45 @@ class AgentProfile:
     codex home's hook trust on codex, refused when any lionagi hook is declared on an API model
     (a CLI-spawned API leg applies none), and refused on every other CLI provider (ADR-0048
     Amendment 2)."""
+    completion_marker: Any = None
+    """The profile's ``completion_marker`` mapping as written; ``li agent`` validates it at
+    launch (``lionhub.orchestration.completion_marker``, ADR-0108 Amendment 3)."""
+
+
+def _refuse_orchestrated_scratch(profile: AgentProfile | None) -> None:
+    """Refuse a profile that declares ``scratch`` as an orchestrator or worker.
+
+    Only a direct ``li agent`` run on a claude_code model makes a scratch directory (ADR-0041
+    Amendment 6); a flow, fan-out or play running such a role would leave it without the
+    directory it was declared to have.
+    """
+    if profile is not None and getattr(profile, "scratch", None) is not None:
+        raise ConfigurationError(
+            f"agent profile {profile.name!r} declares scratch, which a flow, fan-out or play "
+            "does not give its orchestrator or workers yet; only a direct `li agent` run on a "
+            "claude_code model has one. Remove scratch from the profile to use it here."
+        )
+
+
+@dataclass(frozen=True)
+class _PreparedFixedWorkflowProfile:
+    profile: AgentProfile
+    raw_model: str
+    selection: tuple[ModelSpec, str | None]
+    tool_settings: dict[str, Any]
+
+
+def _prepare_fixed_workflow_profile(profile: AgentProfile) -> _PreparedFixedWorkflowProfile:
+    _refuse_orchestrated_scratch(profile)
+    model = profile.model
+    if not isinstance(model, str) or not model.strip():
+        raise ConfigurationError("model must be a non-empty string")
+    return _PreparedFixedWorkflowProfile(
+        profile=profile,
+        raw_model=model,
+        selection=_prepare_imodel_spec(model, profile.effort or None),
+        tool_settings=_profile_tool_settings(profile),
+    )
 
 
 class AgentProfileNotFoundError(FileNotFoundError):
@@ -955,6 +1062,10 @@ class AgentProfileNotFoundError(FileNotFoundError):
     The two are the same exception type otherwise, and a caller acting on the
     first would silently swallow the second.
     """
+
+
+class _UnreadableAgentProfileError(AgentProfileNotFoundError):
+    """The matching profile path exists but its target is unreadable."""
 
 
 def _profile_path_candidates(agents_dir: Path, name: str) -> tuple[Path, ...]:
@@ -1058,6 +1169,8 @@ def profile_config(profile: AgentProfile) -> dict[str, Any]:
         config["deny_read"] = list(profile.deny_read)
     if profile.require_hooks:
         config["require_hooks"] = True
+    if profile.completion_marker is not None:
+        config["completion_marker"] = profile.completion_marker
     return config
 
 
@@ -1087,43 +1200,11 @@ def build_agent_profile_catalog(
 
 
 def _resolve_plugin_profile_path(name: str) -> Path | None:
-    """Resolve *name* against active plugins: an explicit ``<plugin>/<agent>`` token always
-
-    resolves; a bare name resolves only when exactly one active plugin declares it
-    (ambiguous bare names are left unresolved — namespacing exists precisely so a
-    caller can disambiguate).
-    """
-    plugin_profiles = _plugin_agent_profiles()
-    if "/" in name:
-        entry = plugin_profiles.get(name)
-        return entry[1] if entry is not None else None
-
-    matches = [
-        path for token, (_plugin, path) in plugin_profiles.items() if token.endswith(f"/{name}")
-    ]
-    if len(matches) == 1:
-        return matches[0]
-    return None
+    return _resolve_plugin_file(name, _plugin_agent_profiles())
 
 
 def _warn_if_shadowing_plugin_profile(name: str) -> None:
-    """Log a shadow warning when a local agent profile hides a same-named plugin profile.
-
-    The user's own explicit local file always wins on a bare-name collision;
-    this only makes the shadowing visible instead of silent.
-    """
-    plugin_profiles = _plugin_agent_profiles()
-    owners = sorted(
-        {token.split("/", 1)[0] for token in plugin_profiles if token.endswith(f"/{name}")}
-    )
-    if not owners:
-        return
-    from lionhub.orchestration.console import warn
-
-    warn(
-        f"agent profile {name!r} is also declared by plugin(s) {', '.join(owners)}; "
-        f"using the local file (load the plugin's version with '<plugin>/{name}')."
-    )
+    _warn_if_shadowing_plugin_file(name, _plugin_agent_profiles(), "agent profile")
 
 
 def load_agent_profile(name: str, *, cwd: Path | None = None) -> AgentProfile:
@@ -1134,6 +1215,36 @@ def load_agent_profile(name: str, *, cwd: Path | None = None) -> AgentProfile:
     enabled + version-compatible (see ``lionagi.plugins``). Project-local
     directories are found from *cwd*, the process working directory by default.
     """
+    return _load_agent_profile(name, cwd, Path.read_text)
+
+
+@dataclass(frozen=True)
+class _AgentProfileSource:
+    path: str
+    content_hash: str
+
+
+def _load_agent_profile_with_source(
+    name: str, *, cwd: Path | None = None
+) -> tuple[AgentProfile, _AgentProfileSource]:
+    source: _AgentProfileSource | None = None
+
+    def read_text(path: Path) -> str:
+        nonlocal source
+        data = path.read_bytes()
+        source = _AgentProfileSource(str(path.absolute()), sha256(data).hexdigest())
+        # Preserve Path.read_text's default decoding and universal newline handling.
+        with TextIOWrapper(BytesIO(data)) as stream:
+            return stream.read()
+
+    profile = _load_agent_profile(name, cwd, read_text)
+    assert source is not None
+    return profile, source
+
+
+def _load_agent_profile(
+    name: str, cwd: Path | None, read_text: Callable[[Path], str]
+) -> AgentProfile:
     plugin_token = "/" in name
     if plugin_token:
         # A `<plugin>/<name>` token is opaque to the bare-name validator
@@ -1160,7 +1271,7 @@ def load_agent_profile(name: str, *, cwd: Path | None = None) -> AgentProfile:
 
                 check_lionagi_dir("agent profile", path, d)
                 _warn_if_shadowing_plugin_profile(name)
-                text = path.read_text()
+                text = read_text(path)
                 profile = _parse_profile(name, text)
                 if not is_user_lionagi_dir(d):
                     _refuse_profile_account(name, path, profile)
@@ -1169,7 +1280,7 @@ def load_agent_profile(name: str, *, cwd: Path | None = None) -> AgentProfile:
 
     plugin_path = _resolve_plugin_profile_path(name)
     if plugin_path is not None:
-        profile = _parse_profile(name, plugin_path.read_text())
+        profile = _parse_profile(name, read_text(plugin_path))
         _refuse_profile_account(name, plugin_path, profile)
         return profile
 
@@ -1185,6 +1296,8 @@ def load_agent_profile(name: str, *, cwd: Path | None = None) -> AgentProfile:
         msg += f"\n{path} exists but its symlink target is unreadable: {target}"
     if available:
         msg += f"\nAvailable: {', '.join(available)}"
+    if unreadable_symlinks:
+        raise _UnreadableAgentProfileError(msg)
     raise AgentProfileNotFoundError(msg)
 
 
@@ -1525,12 +1638,15 @@ def _parse_profile_account(name: str, frontmatter: dict) -> tuple[str | None, st
     return account, codex_home
 
 
+_MCP_KEY = "mcp"
+
+
 def _parse_profile_mcp(name: str, frontmatter: dict) -> str | None:
     """Read the profile MCP policy without silently ignoring an invalid declaration."""
-    if "mcp" not in frontmatter:
+    if _MCP_KEY not in frontmatter:
         return None
-    raw = frontmatter["mcp"]
-    if isinstance(raw, str) and raw == "none":
+    raw = frontmatter[_MCP_KEY]
+    if isinstance(raw, str) and raw == MCP_NONE:
         return raw
     raise ConfigurationError(f"agent profile {name!r}: mcp must be 'none'")
 
@@ -1561,8 +1677,103 @@ def _parse_profile_scratch(name: str, frontmatter: dict) -> str | None:
 _MAX_FRONTMATTER_DEPTH = 64
 
 
-def _node_depth(root: Any) -> int:
-    """The deepest nesting of mapping and sequence nodes under *root*, as written.
+# Includes transitive merge-source visits and entries copied into each destination mapping.
+# A reference used twice is charged twice. Ordinary document entries have no merge cost.
+_MAX_PROFILE_MERGE_WORK = 65_536
+
+
+def _profile_collections(root: Any) -> Iterator[Any]:
+    """Visit each written collection once, including collections reached through aliases."""
+    import yaml
+
+    pending = [root]
+    seen: set[int] = set()
+    while pending:
+        node = pending.pop()
+        if not isinstance(node, yaml.CollectionNode) or id(node) in seen:
+            continue
+        seen.add(id(node))
+        yield node
+        if isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                pending.extend((key, value))
+        else:
+            pending.extend(node.value)
+
+
+def _check_profile_merge_work(name: str, root: Any) -> None:
+    """Bound flattening before construction, counting even merges whose sources are empty."""
+    import yaml
+
+    refusal = (
+        f"agent profile {name!r}: frontmatter YAML merge expansion exceeds "
+        f"the {_MAX_PROFILE_MERGE_WORK}-unit limit; simplify its merged settings"
+    )
+    # Each edge is a use, including repeat mentions of the same source. Only mappings
+    # participating in merges need counters; unrelated keys/values are traversed once.
+    users: dict[Any, list[Any]] = {}
+    remaining: dict[Any, int] = {}
+    widths: dict[Any, int] = {}
+    visits: dict[Any, int] = {}
+    work = 0
+    for node in _profile_collections(root):
+        if not isinstance(node, yaml.MappingNode):
+            continue
+        for key, value in node.value:
+            if key.tag != "tag:yaml.org,2002:merge":
+                continue
+            widths[node] = widths.get(node, len(node.value)) - 1
+            sources = value.value if isinstance(value, yaml.SequenceNode) else (value,)
+            work += len(sources)
+            if work > _MAX_PROFILE_MERGE_WORK:
+                raise ConfigurationError(refusal)
+            for source in sources:
+                if isinstance(source, yaml.MappingNode):
+                    users.setdefault(source, []).append(node)
+                    remaining[node] = remaining.get(node, 0) + 1
+    # Resolve source mappings before parents. Every destination pays its inherited entry
+    # count and the visits inherited from each source. Large totals stop at the first
+    # over-budget contribution, before allocating or enumerating the expanded entries.
+    visits.update(remaining)
+    ready = [node for node in users if node not in remaining]
+    while ready:
+        source = ready.pop()
+        width = widths.get(source, len(source.value))
+        inherited_visits = visits.get(source, 0)
+        for parent in users.get(source, ()):
+            work += width + inherited_visits
+            if work > _MAX_PROFILE_MERGE_WORK:
+                raise ConfigurationError(refusal)
+            widths[parent] += width
+            visits[parent] += inherited_visits
+            remaining[parent] -= 1
+            if not remaining[parent]:
+                del remaining[parent]
+                ready.append(parent)
+    if remaining:
+        # Cycles through merge edges have no finite transitive cost. A regular value
+        # alias (including a recursive value) adds no such edge.
+        raise ConfigurationError(refusal)
+
+
+def _load_profile_yaml(name: str, block: str) -> tuple[Any, Any]:
+    """Keep the original keys for policy checks: SafeLoader flattens its input in place."""
+    import yaml
+
+    from lionhub.orchestration.frontmatter import _load_frontmatter_yaml
+
+    try:
+        root = yaml.compose(block, Loader=yaml.SafeLoader)
+    except ValueError as exc:
+        # Scanner errors such as an out-of-range Unicode escape used to reach the
+        # same normalization in _load_frontmatter_yaml before this separate compose.
+        raise yaml.YAMLError(f"frontmatter contains an invalid YAML scalar: {exc}") from exc
+    _check_profile_merge_work(name, root)
+    return _load_frontmatter_yaml(block), root
+
+
+def _frontmatter_structure(root: Any) -> tuple[int, bool]:
+    """The written collection depth and whether any mapping has an MCP key.
 
     Depth is read from where each node is written, by how many other collections' text
     encloses its own, never from the edges between nodes: an alias edge can reach a deeply
@@ -1572,18 +1783,11 @@ def _node_depth(root: Any) -> int:
     import yaml
 
     spans: list[tuple[int, int]] = []
-    pending = [root]
-    seen: set[int] = set()
-    while pending:
-        node = pending.pop()
-        if id(node) in seen or not isinstance(node, yaml.CollectionNode):
-            continue
-        seen.add(id(node))
+    has_mcp_key = False
+    for node in _profile_collections(root):
         spans.append((node.start_mark.index, node.end_mark.index))
         if isinstance(node, yaml.MappingNode):
-            pending.extend(child for pair in node.value for child in pair)
-        else:
-            pending.extend(node.value)
+            has_mcp_key |= any(_is_mcp_node_key(key) for key, _ in node.value)
     # Enclosing spans come first: by start, and the longer of two that start together.
     spans.sort(key=lambda span: (span[0], -span[1]))
     deepest = 0
@@ -1593,7 +1797,7 @@ def _node_depth(root: Any) -> int:
             open_ends.pop()
         open_ends.append(end)
         deepest = max(deepest, len(open_ends))
-    return deepest
+    return deepest, has_mcp_key
 
 
 def _token_depth(tokens: list[Any]) -> int:
@@ -1608,12 +1812,34 @@ def _token_depth(tokens: list[Any]) -> int:
     )
     closing = (yaml.BlockEndToken, yaml.FlowMappingEndToken, yaml.FlowSequenceEndToken)
     depth = deepest = 0
+    stack: list[type] = []
+    after_mapping_indicator = False
     for token in tokens:
-        if isinstance(token, opening):
+        current = stack[-1] if stack else None
+        # PyYAML emits no collection-start/end tokens for an indentless sequence.
+        # The next key, value or end of its owning mapping closes that sequence.
+        if current is yaml.BlockEntryToken and isinstance(
+            token, (yaml.KeyToken, yaml.ValueToken, yaml.BlockEndToken)
+        ):
+            stack.pop()
+            depth -= 1
+        starts_indentless = (
+            isinstance(token, yaml.BlockEntryToken)
+            and after_mapping_indicator
+            and current is yaml.BlockMappingStartToken
+        )
+        if isinstance(token, opening) or starts_indentless:
+            stack.append(type(token))
             depth += 1
             deepest = max(deepest, depth)
         elif isinstance(token, closing):
+            # A scanner can emit unmatched closers on a parser-error recovery path.
+            if stack:
+                stack.pop()
             depth -= 1
+        # An anchor or tag may sit between the mapping indicator and the first item.
+        if not isinstance(token, (yaml.AnchorToken, yaml.TagToken)):
+            after_mapping_indicator = isinstance(token, (yaml.KeyToken, yaml.ValueToken))
     return deepest
 
 
@@ -1635,65 +1861,128 @@ def _malformed_opener_span(text: str) -> str | None:
     return text[3 : len(text) if second is None else second.start()]
 
 
-def _check_profile_mcp_frontmatter(name: str, text: str) -> None:
-    """Refuse an unreadable or ambiguous MCP declaration without changing other settings."""
+def _mentions_unread_profile_key(
+    block: str, key: str, *, unescaped: str | None = None, key_lines_only: bool = False
+) -> bool:
+    """Look for a setting in unreadable text with its existing recovery rules."""
+    from lionhub.orchestration.frontmatter import _with_unescaped_scalars
+
+    if key_lines_only:
+        # After prompt text only a declaration at the start of a line counts.
+        return (
+            re.search(
+                rf"""^[ \t]*["']?{re.escape(key)}["']?[ \t]*:""",
+                _with_unescaped_scalars(block),
+                re.M,
+            )
+            is not None
+        )
+    if key == _MCP_KEY:
+        # The MCP setting refuses any undecodable spelling, even in a value or comment.
+        return key in block.lower() or "\\" in block
+    return key in (unescaped if unescaped is not None else _with_unescaped_scalars(block))
+
+
+def _profile_tokens_have_key(block: str, key: str) -> bool:
+    import yaml
+
+    # An unclosed frontmatter block can itself be readable YAML. Preserve
+    # its existing key-token behavior, including anchors and aliases.
+    try:
+        tokens = list(yaml.scan(block, Loader=yaml.SafeLoader))
+    except yaml.YAMLError:
+        return False
+    if _token_depth(tokens) > _MAX_FRONTMATTER_DEPTH:
+        # Deeper than the bound reads as unreadable, at any recursion limit.
+        return _mentions_unread_profile_key(block, key)
+    anchors: dict[str, str] = {}
+    expecting_key = False
+    pending_anchor = None
+    for token in tokens:
+        if isinstance(token, yaml.AnchorToken):
+            pending_anchor = token.value
+        elif pending_anchor is not None and isinstance(token, yaml.ScalarToken):
+            anchors[pending_anchor] = token.value
+            pending_anchor = None
+        elif pending_anchor is not None and not isinstance(token, yaml.TagToken):
+            pending_anchor = None
+        if isinstance(token, yaml.KeyToken):
+            expecting_key = True
+        elif expecting_key and isinstance(token, yaml.ScalarToken):
+            expecting_key = False
+            if token.value == key:
+                return True
+        elif expecting_key and isinstance(token, yaml.AliasToken):
+            expecting_key = False
+            if anchors.get(token.value) == key:
+                return True
+        elif expecting_key and not isinstance(token, (yaml.TagToken, yaml.AnchorToken)):
+            expecting_key = False
+    return False
+
+
+def _is_mcp_node_key(key: Any) -> bool:
+    import yaml
+
+    return isinstance(key, yaml.ScalarNode) and key.value == _MCP_KEY
+
+
+def _mcp_declarations(root: Any) -> int:
+    """Count up to two declarations reaching the top mapping, including repeated aliases."""
+    import yaml
+
+    memo: dict[int, int] = {}
+    active: set[int] = set()
+
+    def count(node: Any) -> tuple[int, bool]:
+        if not isinstance(node, yaml.MappingNode):
+            return 0, True
+        identity = id(node)
+        if identity in active:
+            # This return depends on the current path. Never cache a count that uses it.
+            return 0, False
+        if identity in memo:
+            return memo[identity], True
+        active.add(identity)
+        total = 0
+        complete = True
+        for key, value in node.value:
+            if key.tag == "tag:yaml.org,2002:merge":
+                sources = value.value if isinstance(value, yaml.SequenceNode) else [value]
+                for source in sources:
+                    subtotal, independent = count(source)
+                    total += subtotal
+                    complete = complete and independent
+            elif _is_mcp_node_key(key):
+                total += 1
+        active.remove(identity)
+        total = min(2, total)
+        if complete:
+            memo[identity] = total
+        return total, complete
+
+    return count(root)[0]
+
+
+def _check_profile_mcp_frontmatter(name: str, text: str) -> tuple[dict, str, Any] | None:
+    """Validate the MCP declaration and return an already-read nonempty leading mapping."""
     if not text.startswith("---"):
         return
 
     import yaml
 
-    from lionhub.orchestration.frontmatter import _FM_SPLIT, _load_frontmatter_yaml
-
-    def unreadable_yaml_has_sensitive_text(block: str) -> bool:
-        # In unreadable YAML, no fragment can be reliably identified as a key
-        # or value. Refuse either signal even in comments or scalar text.
-        return "mcp" in block.lower() or "\\" in block
-
-    def readable_yaml_has_mcp_key(block: str) -> bool:
-        # An unclosed frontmatter block can itself be readable YAML. Preserve
-        # its existing key-token behavior, including anchors and aliases.
-        try:
-            tokens = list(yaml.scan(block, Loader=yaml.SafeLoader))
-        except yaml.YAMLError:
-            return False
-        if _token_depth(tokens) > _MAX_FRONTMATTER_DEPTH:
-            # Deeper than the bound reads as unreadable, at any recursion limit.
-            return unreadable_yaml_has_sensitive_text(block)
-        anchors: dict[str, str] = {}
-        expecting_key = False
-        pending_anchor = None
-        for token in tokens:
-            if isinstance(token, yaml.AnchorToken):
-                pending_anchor = token.value
-            elif pending_anchor is not None and isinstance(token, yaml.ScalarToken):
-                anchors[pending_anchor] = token.value
-                pending_anchor = None
-            elif pending_anchor is not None and not isinstance(token, yaml.TagToken):
-                pending_anchor = None
-            if isinstance(token, yaml.KeyToken):
-                expecting_key = True
-            elif expecting_key and isinstance(token, yaml.ScalarToken):
-                expecting_key = False
-                if token.value == "mcp":
-                    return True
-            elif expecting_key and isinstance(token, yaml.AliasToken):
-                expecting_key = False
-                if anchors.get(token.value) == "mcp":
-                    return True
-            elif expecting_key and not isinstance(token, (yaml.TagToken, yaml.AnchorToken)):
-                expecting_key = False
-        return False
+    from lionhub.orchestration.frontmatter import _FM_SPLIT
 
     malformed = _malformed_opener_span(text)
     parts = _FM_SPLIT.split(text.strip(), maxsplit=2)
     if malformed is not None or len(parts) < 3:
         block = text[3:] if malformed is None else malformed
-        try:
-            _load_frontmatter_yaml(block)
-        except (yaml.YAMLError, RecursionError):
-            sensitive = unreadable_yaml_has_sensitive_text(block)
-        else:
-            sensitive = readable_yaml_has_mcp_key(block)
+        reads, _ = _read_profile_settings(name, block)
+        sensitive = (
+            _profile_tokens_have_key(block, _MCP_KEY)
+            if reads
+            else _mentions_unread_profile_key(block, _MCP_KEY)
+        )
         if sensitive and malformed is not None:
             raise ConfigurationError(
                 f"agent profile {name!r}: frontmatter with mcp text or a backslash opens "
@@ -1709,9 +1998,9 @@ def _check_profile_mcp_frontmatter(name: str, text: str) -> None:
     try:
         # Check construction as well as syntax: an unsupported YAML tag can
         # otherwise make the ordinary frontmatter reader discard the block.
-        _load_frontmatter_yaml(block)
-        root = yaml.compose(block, Loader=yaml.SafeLoader)
-        too_deep = _node_depth(root) > _MAX_FRONTMATTER_DEPTH
+        document, root = _load_profile_yaml(name, block)
+        depth, has_mcp_key = _frontmatter_structure(root)
+        too_deep = depth > _MAX_FRONTMATTER_DEPTH
     except RecursionError:
         # The loaders recurse once per level, so the stack ran out either on a block nested
         # past what it allows or in a caller already deep in its own stack. The scanner does
@@ -1724,7 +2013,7 @@ def _check_profile_mcp_frontmatter(name: str, text: str) -> None:
             raise
         too_deep = True
     except yaml.YAMLError:
-        if unreadable_yaml_has_sensitive_text(block):
+        if _mentions_unread_profile_key(block, _MCP_KEY):
             raise ConfigurationError(
                 f"agent profile {name!r}: frontmatter could not be parsed (invalid YAML); "
                 "it mentions mcp or contains a backslash; fix the YAML to proceed"
@@ -1739,43 +2028,24 @@ def _check_profile_mcp_frontmatter(name: str, text: str) -> None:
             f"{_MAX_FRONTMATTER_DEPTH} levels; flatten its settings to proceed"
         )
 
-    def contains_mcp_key(node: Any) -> bool:
-        pending = [node]
-        seen: set[int] = set()
-        while pending:
-            current = pending.pop()
-            if id(current) in seen:
-                continue
-            seen.add(id(current))
-            if isinstance(current, yaml.MappingNode):
-                for key, value in current.value:
-                    if isinstance(key, yaml.ScalarNode) and key.value == "mcp":
-                        return True
-                    pending.extend((key, value))
-            elif isinstance(current, yaml.SequenceNode):
-                pending.extend(current.value)
-        return False
-
     # A profile frontmatter must be a mapping. Other YAML shapes are normally
     # ignored, but ignoring one that contains this policy could remove it.
-    if not isinstance(root, yaml.MappingNode) and contains_mcp_key(root):
+    if not isinstance(root, yaml.MappingNode) and has_mcp_key:
         raise ConfigurationError(f"agent profile {name!r}: mcp frontmatter is invalid or repeated")
 
-    def declarations(node: Any, path: frozenset[int]) -> int:
-        if not isinstance(node, yaml.MappingNode) or id(node) in path:
-            return 0
-        path = path | {id(node)}
-        total = 0
-        for key, value in node.value:
-            if key.tag == "tag:yaml.org,2002:merge":
-                sources = value.value if isinstance(value, yaml.SequenceNode) else [value]
-                total += sum(declarations(source, path) for source in sources)
-            elif isinstance(key, yaml.ScalarNode) and key.value == "mcp":
-                total += 1
-        return total
-
-    if declarations(root, frozenset()) > 1:
+    count = _mcp_declarations(root)
+    if count > 1:
         raise ConfigurationError(f"agent profile {name!r}: mcp frontmatter is invalid or repeated")
+    if not count and has_mcp_key:
+        # A nested mcp key reads as a policy to whoever wrote it, but only a top-level
+        # declaration sets one, so loading the profile would launch with every MCP server.
+        raise ConfigurationError(
+            f"agent profile {name!r}: mcp is nested inside another setting, where it does "
+            "not set the profile's MCP policy; declare mcp at the top level"
+        )
+    if isinstance(document, dict) and document:
+        return document, parts[2].strip(), root
+    return None
 
 
 _CONTAIN_KEY = "contain_user_settings"
@@ -1803,9 +2073,23 @@ _TOOL_KEY_LINE = re.compile(
     rf"|\{{(?:[^{{}}\n]*,)?[ \t]*(?:\?[ \t]+)?{_KEY_PROPERTIES}[\"']?{_TOOL_FIELD}[\"']?[ \t]*:",
     re.M,
 )
+# A line that sets model or effort as a key, in the same shapes as a tool field: a mapping
+# or a list item, quoted or not, with an anchor or tag, as an explicit ``?`` key, or as a key
+# of a flow mapping opened on that line. Each alternative captures the key it found.
+_MODEL_KEY_LINE = re.compile(
+    rf"^[ \t]*(?:-[ \t]+)*{_KEY_PROPERTIES}[\"']?(model|effort)[\"']?[ \t]*:"
+    rf"|^[ \t]*(?:-[ \t]+)*\?[ \t]+{_KEY_PROPERTIES}[\"']?(model|effort)\b"
+    rf"|\{{(?:[^{{}}\n]*,)?[ \t]*(?:\?[ \t]+)?{_KEY_PROPERTIES}[\"']?(model|effort)[\"']?[ \t]*:",
+    re.M,
+)
 
 
-def _contain_flag_values(block: str) -> list[Any]:
+def _model_keys(block: str) -> set[str]:
+    """Return the model and effort keys that lines of ``block`` set."""
+    return {key for match in _MODEL_KEY_LINE.finditer(block) for key in match.groups() if key}
+
+
+def _contain_flag_values(block: str, *, root: Any = None) -> list[Any]:
     """The value each top-level ``contain_user_settings`` key of *block*, a frontmatter block
     that reads as YAML, gives the flag. Keys are found on the parsed nodes, so a quoted key, an
     indented block, ``? contain_user_settings`` and a merge key all count; an explicit key wins
@@ -1828,10 +2112,10 @@ def _contain_flag_values(block: str) -> list[Any]:
                 explicit.append(value)
         return explicit or merged
 
-    loader = yaml.SafeLoader(block)
+    loader = yaml.SafeLoader(block if root is None else "")
     try:
         values: list[Any] = []
-        for node in value_nodes(loader.get_single_node(), set()):
+        for node in value_nodes(loader.get_single_node() if root is None else root, set()):
             if (
                 isinstance(node, yaml.ScalarNode)
                 and node.tag == "tag:yaml.org,2002:bool"
@@ -1930,13 +2214,12 @@ def _profile_body_blocks(
         _warn_unclosed_fence_tool_settings(name, lines, unmatched, line_offset=line_offset)
 
 
-def _read_profile_settings(block: str) -> tuple[bool, Any]:
+def _read_profile_settings(name: str, block: str) -> tuple[bool, Any]:
     import yaml
 
-    from lionhub.orchestration.frontmatter import _load_frontmatter_yaml
-
     try:
-        return True, _load_frontmatter_yaml(block)
+        document, _ = _load_profile_yaml(name, block)
+        return True, document
     except (yaml.YAMLError, RecursionError):
         return False, None
 
@@ -2007,7 +2290,7 @@ def _warn_unclosed_fence_tool_settings(
     rules = [i for i in range(fence_start + 1, len(lines)) if lines[i].rstrip() == "---"]
     for opening, end in pairwise(rules):
         block = "\n".join(lines[opening + 1 : end])
-        reads, document = _read_profile_settings(block)
+        reads, document = _read_profile_settings(name, block)
         if reads and (
             location := _tool_setting_location(
                 block, document, _PROFILE_TOOL_FIELDS, require_list=True
@@ -2073,7 +2356,7 @@ def _check_readable_profile_settings(
                 f"{body_line_offset + opening_line + 1} sets deny_read outside the leading "
                 "frontmatter, where it would be ignored; move it to the top of the file"
             )
-        reads, document = _read_profile_settings(block)
+        reads, document = _read_profile_settings(name, block)
         if reads:
             _refuse_readable_tool_settings(
                 name,
@@ -2086,7 +2369,7 @@ def _check_readable_profile_settings(
 
 
 def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -> dict[str, Any]:
-    """Retain containment and refuse discarded tool settings.
+    """Retain containment and refuse discarded tool, deny_read, model and effort settings.
 
     A containment flag in a readable mapping, or a mention in an unreadable block,
     enables the corresponding containment. The light workload also restricts the
@@ -2112,9 +2395,16 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             settings = dict.fromkeys((key for key in _CONTAINMENT_KEYS if key in document), True)
             light = document.get("workload") == "light"
         else:
-            block = _with_unescaped_scalars(block)
-            settings = dict.fromkeys((key for key in _CONTAINMENT_KEYS if key in block), True)
-            light = _LIGHT_WORKLOAD_LINE.search(block) is not None
+            unescaped = _with_unescaped_scalars(block)
+            settings = dict.fromkeys(
+                (
+                    key
+                    for key in _CONTAINMENT_KEYS
+                    if _mentions_unread_profile_key(block, key, unescaped=unescaped)
+                ),
+                True,
+            )
+            light = _LIGHT_WORKLOAD_LINE.search(unescaped) is not None
         if light:
             settings["workload"] = "light"
         return settings
@@ -2147,6 +2437,24 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
                 "read what it denies; fix the frontmatter to proceed"
             )
 
+    def refuse_unread_model_settings(block: str, *, key_lines_only: bool = False) -> None:
+        """Refuse a frontmatter whose model or effort cannot be read.
+
+        Ignoring it would run the worker on the default model and effort rather than the
+        ones the profile names, so a block that opens the file refuses on any mention, and
+        a hidden one on a line that sets either as a key, as for tools and deny_read.
+        """
+        block = _with_unescaped_scalars(block)
+        if key_lines_only:
+            found = _model_keys(block)
+        else:
+            found = {key for key in ("model", "effort") if key in block}
+        if named := [key for key in ("model", "effort") if key in found]:
+            raise ConfigurationError(
+                f"agent profile {name!r}: {' and '.join(named)} could not be read, and the "
+                "worker would run on the defaults; fix the frontmatter to proceed"
+            )
+
     def refuse_misplaced_tools(block: str, reads: bool, document: Any, opening: int) -> None:
         if reads:
             _refuse_readable_tool_settings(
@@ -2156,9 +2464,8 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             refuse_unread_tool_settings(block, key_lines_only=True)
 
     def refuse_misplaced_mcp(block: str, reads: bool, document: Any, line: int) -> None:
-        if (reads and isinstance(document, dict) and "mcp" in document) or (
-            not reads
-            and re.search(r"^[ \t]*[\"']?mcp[\"']?[ \t]*:", _with_unescaped_scalars(block), re.M)
+        if (reads and isinstance(document, dict) and _MCP_KEY in document) or (
+            not reads and _mentions_unread_profile_key(block, _MCP_KEY, key_lines_only=True)
         ):
             raise ConfigurationError(
                 f"agent profile {name!r}: the --- block on line {line} follows prompt text "
@@ -2166,11 +2473,13 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             )
 
     def refuse_misplaced_settings(block: str, opening: int) -> None:
-        reads, document = _read_profile_settings(block)
+        reads, document = _read_profile_settings(name, block)
         refuse_misplaced_mcp(block, reads, document, opening + 1)
         unescaped = _with_unescaped_scalars(block)
-        declared = set(_FLAG_KEY_LINE.findall(unescaped)) | set(
-            _DENY_READ_KEY_LINE.findall(unescaped)
+        declared = (
+            set(_FLAG_KEY_LINE.findall(unescaped))
+            | set(_DENY_READ_KEY_LINE.findall(unescaped))
+            | _model_keys(unescaped)
         )
         refuse_misplaced_tools(block, reads, document, opening)
         if not reads or isinstance(document, dict):
@@ -2196,14 +2505,15 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             parts = _FM_SPLIT.split(text, maxsplit=2)
             # An unclosed block runs to the end, since where it was meant to end is not known.
             block = parts[1] if len(parts) == 3 else text[3:]
-        reads, document = _read_profile_settings(block)
+        reads, document = _read_profile_settings(name, block)
         # A block with no settings in it, empty or comments only, has none to lose.
         if reads and document is None:
             return {}
         refuse_unread_tool_settings(block)
         refuse_unread_deny_read(block)
+        refuse_unread_model_settings(block)
         settings = containment_settings(block, document)
-        if _CONTAIN_KEY in _with_unescaped_scalars(block):
+        if _mentions_unread_profile_key(block, _CONTAIN_KEY):
             # Keep containment for mentions in an unclosed user-settings block.
             settings[_CONTAIN_KEY] = True
         what = f"its frontmatter does not read as YAML settings ({reason})"
@@ -2225,10 +2535,11 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         closing = next((i for i in delimiters if lines[i].rstrip() == "---"), None)
         end = len(lines) if closing is None else closing
         block = "\n".join("" if i in fenced else lines[i] for i in range(1, end))
-        reads, document = _read_profile_settings(block)
+        reads, document = _read_profile_settings(name, block)
         refuse_misplaced_mcp(block, reads, document, 1)
         refuse_misplaced_tools(block, reads, document, 0)
         refuse_unread_deny_read(block, key_lines_only=True)
+        refuse_unread_model_settings(block, key_lines_only=True)
         if closing is not None and closing != delimiters[-1]:
             # The closing rule opens a later span only if another rule bounds it.
             # The final fence has already been checked.
@@ -2271,13 +2582,17 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
     original = text
     text = _strip_frontmatter_prefix(original)
     line_offset = _profile_line_offset(original, len(original) - len(text))
-    _check_profile_mcp_frontmatter(name, text)
-    frontmatter, body = _parse_frontmatter(text)
+    checked = _check_profile_mcp_frontmatter(name, text)
+    if checked is None:
+        frontmatter, body = _parse_frontmatter(text)
+        root = None
+    else:
+        frontmatter, body, root = checked
     if not frontmatter:
         frontmatter = _settings_of_unread_frontmatter(name, text, line_offset=line_offset)
     else:
         source = _check_readable_profile_settings(name, text, frontmatter, line_offset=line_offset)
-        values = _contain_flag_values(source)
+        values = _contain_flag_values(source, root=root)
         if len(values) > 1:
             # YAML keeps the last of a repeated key; the flag is off only when every one reads
             # false, so moving a line cannot turn containment off.
@@ -2343,6 +2658,7 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
         scratch=_parse_profile_scratch(name, frontmatter),
         deny_read=profile_deny_read(name, frontmatter.get("deny_read")),
         require_hooks=_parse_profile_require_hooks(name, frontmatter),
+        completion_marker=frontmatter.get("completion_marker"),
         extra={
             k: v
             for k, v in frontmatter.items()
@@ -2369,6 +2685,7 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
                 "scratch",
                 "deny_read",
                 "require_hooks",
+                "completion_marker",
             )
         },
     )

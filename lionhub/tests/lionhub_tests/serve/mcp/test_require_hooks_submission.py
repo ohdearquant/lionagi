@@ -54,6 +54,7 @@ def submission(tmp_path, monkeypatch):
     home = tmp_path / "home"
     (home / ".lionagi").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     server_codex = Path(os.path.realpath(tmp_path)) / "server-codex"
     server_codex.mkdir()
     monkeypatch.setenv("CODEX_HOME", str(server_codex))

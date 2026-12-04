@@ -28,6 +28,7 @@ def write_settings(tmp_path, monkeypatch):
     leg.mkdir(parents=True)
     invocation.mkdir()
     monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.chdir(invocation)
 
     def write(user=None, local=None):

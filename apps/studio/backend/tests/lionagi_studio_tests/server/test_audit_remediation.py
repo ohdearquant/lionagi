@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 import pytest
 
+from tests._state_seed import seed_progression_session
+
 fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -481,15 +483,8 @@ class TestInvocationReasonAggregation:
         await db.create_invocation(
             {"id": inv_id, "skill": "show", "started_at": 0.0, "status": "running"}
         )
-        await db.create_progression(prog)
-        await db.create_session(
-            {
-                "id": sid,
-                "progression_id": prog,
-                "status": "running",
-                "started_at": 0.0,
-                "invocation_id": inv_id,
-            }
+        await seed_progression_session(
+            db, id=sid, progression_id=prog, status="running", started_at=0.0, invocation_id=inv_id
         )
         # Transition to aborted with a concrete reason (what the SIGINT handler,
         # admin router, or doctor would record).
@@ -939,6 +934,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "../../other-endpoint",
             },
         )
@@ -958,6 +954,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "owner/name/extra",
             },
         )
@@ -973,6 +970,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "owner",
             },
         )
@@ -988,6 +986,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "-owner/repo",
             },
         )
@@ -1003,6 +1002,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "%2e%2e/repo",
             },
         )
@@ -1018,6 +1018,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "owner/repo.name-x_1",
             },
         )
@@ -1037,6 +1038,7 @@ class TestGithubRepoRealServiceValidation:
                 "cron_expr": "0 * * * *",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
             },
         )
         assert create_r.status_code == 201, f"setup create failed: {create_r.text}"
@@ -1063,6 +1065,7 @@ class TestGithubRepoRealServiceValidation:
                 "cron_expr": "0 * * * *",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
             },
         )
         assert create_r.status_code == 201, f"setup create failed: {create_r.text}"
@@ -1086,6 +1089,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "github/.github",
             },
         )
@@ -1102,6 +1106,7 @@ class TestGithubRepoRealServiceValidation:
                 "cron_expr": "0 * * * *",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
             },
         )
         assert create_r.status_code == 201, f"setup create failed: {create_r.text}"
@@ -1125,6 +1130,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "a" * 1000 + "/repo",
             },
         )
@@ -1140,6 +1146,7 @@ class TestGithubRepoRealServiceValidation:
                 "trigger_type": "github_poll",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
                 "github_repo": "owner/" + "a" * 1000,
             },
         )
@@ -1156,6 +1163,7 @@ class TestGithubRepoRealServiceValidation:
                 "cron_expr": "0 * * * *",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
             },
         )
         assert create_r.status_code == 201, f"setup create failed: {create_r.text}"
@@ -1178,6 +1186,7 @@ class TestGithubRepoRealServiceValidation:
                 "cron_expr": "0 * * * *",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
             },
         )
         assert create_r.status_code == 201, f"setup create failed: {create_r.text}"
@@ -1222,6 +1231,7 @@ class TestGithubRepoRealServiceValidation:
                 "cron_expr": "0 * * * *",
                 "action_kind": "agent",
                 "action_model": "sonnet",
+                "action_prompt": "hello",
             },
         )
         assert setup_r.status_code == 201, f"schema seed failed: {setup_r.text}"

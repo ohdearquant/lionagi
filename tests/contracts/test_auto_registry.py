@@ -13,6 +13,7 @@ from contextlib import contextmanager
 import pytest
 
 from lionhub.serve.cli import registration as _auto
+from tests._environment_fixtures import _cleanup_fake_modules as _cleanup_fake_modules
 
 
 def _make_module(name: str, source: str) -> types.ModuleType:
@@ -20,14 +21,6 @@ def _make_module(name: str, source: str) -> types.ModuleType:
     sys.modules[name] = module
     exec(compile(source, name, "exec"), module.__dict__)
     return module
-
-
-@pytest.fixture(autouse=True)
-def _cleanup_fake_modules():
-    before = set(sys.modules)
-    yield
-    for name in set(sys.modules) - before:
-        del sys.modules[name]
 
 
 # --- value objects ----------------------------------------------------------

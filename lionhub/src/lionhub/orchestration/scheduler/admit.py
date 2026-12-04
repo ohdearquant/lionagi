@@ -103,6 +103,15 @@ class WorkerCaps:
     claimed_keys: set[str] = field(default_factory=set)
 
 
+def _normalize_json_list(value: Any) -> list[Any]:
+    """Decode JSON text from SQLite or copy a native PostgreSQL list."""
+    if not value:
+        return []
+    if isinstance(value, str):
+        return json.loads(value)
+    return list(value)
+
+
 def normalize_action_args(value: Any) -> dict[str, Any]:
     """Normalize a row's ``action_args`` column: a JSON string on SQLite, a
     native dict on Postgres, or already-parsed. Malformed/absent input
@@ -243,7 +252,7 @@ async def admit(
         )
 
     # 1. Capability match -- unchanged D4 behavior, deferred not terminal.
-    required = capabilities.matching_tokens(_as_list(row.get("required_capabilities")))
+    required = capabilities.matching_tokens(_normalize_json_list(row.get("required_capabilities")))
     if not capabilities.worker_can_serve(required, worker.advertised_capabilities):
         return AdmissionDecision(
             admitted=False,
@@ -295,15 +304,3 @@ async def admit(
             )
 
     return AdmissionDecision(admitted=True)
-
-
-def _as_list(value: Any) -> list[Any]:
-    """Normalize a JSON column that is a string on SQLite but a native list
-    on Postgres -- mirrors ``worker._normalize_json_list`` (duplicated here,
-    not imported, to avoid a circular import with ``worker.py``, which
-    imports this module)."""
-    if not value:
-        return []
-    if isinstance(value, str):
-        return json.loads(value)
-    return list(value)

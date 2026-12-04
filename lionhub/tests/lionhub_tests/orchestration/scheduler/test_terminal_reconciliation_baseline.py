@@ -46,6 +46,7 @@ async def test_first_pass_baselines_history_and_later_rows_drain_by_budget(
     (home / ".lionagi").mkdir(parents=True)
     (home / ".lionagi" / "settings.yaml").write_text("{}\n", encoding="utf-8")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     store = tmp_path / "state.db"
     monkeypatch.setattr(
         state_db_mod,
@@ -136,6 +137,7 @@ async def test_replay_delivers_global_notification_independently_of_context(
         encoding="utf-8",
     )
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     store = tmp_path / "state.db"
     monkeypatch.setattr(
         state_db_mod,

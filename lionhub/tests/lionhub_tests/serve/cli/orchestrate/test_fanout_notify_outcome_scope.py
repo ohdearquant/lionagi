@@ -18,15 +18,9 @@ from lionhub.serve.cli.orchestrate import fanout as fanout_module
 from lionhub.state.lifecycle.callbacks import DEFAULT_TERMINAL_CALLBACKS
 from lionhub.state.lifecycle.notify_settings import register_settings_terminal_callback
 from lionhub.state.reasons import RunReasons
+from tests._state_path_fixtures import temp_db_path as temp_db_path
 
 from .test_fanout_artifacts import _fanout_env
-
-
-@pytest.fixture
-def temp_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    db_path = tmp_path / "state.db"
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", db_path)
-    return db_path
 
 
 def _capture_command(out_file: Path) -> list[str]:
@@ -66,6 +60,7 @@ async def _run_settings_only_fanout(
     """Fan-out with a settings-configured exec adapter and no `--notify`,
     short-circuited to an empty plan so only the terminal path runs."""
     monkeypatch.setenv("HOME", str(tmp_path / "isolated_home"))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "isolated_home" / ".lionagi"))
     env, run, _session = _fanout_env(tmp_path)
     out_file = tmp_path / "captured.json"
     repo_dir = tmp_path / "repo"

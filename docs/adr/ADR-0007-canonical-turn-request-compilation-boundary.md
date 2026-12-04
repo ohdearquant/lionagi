@@ -562,10 +562,10 @@ lines:
   (`lionagi/protocols/context_providers.py::ContextProviderRegistry.gather`). Only the surviving texts
   are threaded into compilation, as `context_blocks: Sequence[str]`
   (`lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`), and joined into the first instruction's guidance,
-  or prefixed to its plain content, with no marker (`lionagi/operations/chat/_prepare.py::_prepare_run_kwargs.f`, `lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`); when no instruction
-  renders, nonblank blocks are sent as one user message of their own (`lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`); with
+  or prefixed to its plain content, with no marker (`lionagi/operations/chat/_prepare.py::_render_merged.guidance`, `lionagi/operations/chat/_prepare.py::_render_merged`); when no instruction
+  renders, nonblank blocks are sent as one user message of their own (`lionagi/operations/chat/_prepare.py::_render_merged`); with
   ADR-0127's prompt-cache option on, they are kept on the turn's instruction and sent after it as
-  one more block (`lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`). The prompt therefore shows the kept
+  one more block (`lionagi/operations/chat/_prepare.py::_render_placed`). The prompt therefore shows the kept
   state alone and never says material was dropped;
 - outside the call, aggregate counters exist (`lionagi/protocols/context_providers.py::ContextProviderRegistry.__init__`)
   and render per session (`lionhub/src/lionhub/serve/cli/monitor.py::_format_khive_injection_line` at `7b60f151b2b907b1b3e14a256c6e9c1d6d8d727e`), and `branch.last_context_report`
@@ -594,28 +594,27 @@ lines:
   amendment generalizes the posture, not the shape; that provider's own bounds are unchanged;
 - refusal exists twice on the active path. `_prepare_run_kwargs()` raises a `ValueError` when the
   first retained message under a system message is not an Instruction
-  (`lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`, quoted by D2 §3 above), and it raises
+  (`lionagi/operations/chat/_prepare.py::_system_head`, quoted by D2 §3 above), and it raises
   `EmptyOutgoingContentError` when the current turn renders empty despite carrying caller text
-  or images (`lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`). That guard tests the current turn, the last entry appended to the
-  assembled list, not the whole list: `_current_turn_rendered` is captured for
-  `_last_index` (`lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`) and `_has_real_instruction_text()` deliberately ignores
+  or images (`lionagi/operations/chat/_prepare.py::_render_entries`). That guard tests the current turn, the last entry appended to the
+  assembled list, not the whole list: `current_rendered` is captured for
+  its final index (`lionagi/operations/chat/_prepare.py::_render_entries`) and `_has_real_instruction_text()` deliberately ignores
   the guidance and prompt context this module injects (`lionagi/operations/chat/_prepare.py::_has_real_instruction_text`). No section boundary refuses
   over its own budget;
 - authority: no type exists. Retrieved blocks arrive as bare strings, system text is
   `branch.msgs.system.rendered`, caller guidance is the durable `guidance`, and folded action
-  results are dicts appended to `prompt_context` (`lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`,
-  `lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`); all of them meet in one minimal-YAML rendering, where caller prompt context and
+  results are dicts appended to `prompt_context` (`lionagi/operations/chat/_prepare.py::_render_merged`); all of them meet in one minimal-YAML rendering, where caller prompt context and
   tool output share the same "Context" field
   (`lionagi/protocols/messages/instruction.py::InstructionContent._format_text_content`). Material and instruction are one
   untyped list. With ADR-0127's prompt-cache option on
   (`lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`), the system text and the tool set, rendered once
-  (`lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`), go out as their own system blocks instead (`lionagi/operations/chat/_prepare.py::_prepare_run_kwargs.f`, `lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`), a round's
+  (`lionagi/operations/chat/_prepare.py::_render_placed`), go out as their own system blocks instead, a round's
   tool results go out as a text block of their own at the head of the user message after the
-  round (`lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`), and the rest still meet in the instruction;
+  round (`lionagi/operations/chat/_prepare.py::_render_placed`), and the rest still meet in the instruction;
 - a second, narrower removal exists inside one ReAct turn's later calls: the current request
   renders the caller's context once, on the first rendered instruction carrying it, and later
   rendered instructions, the current turn included, go out with those items removed
-  (`lionagi/operations/chat/_prepare.py::_prepare_run_kwargs`). Only that request's copies change, and no
+  (`lionagi/operations/chat/_prepare.py::_turn_history`). Only that request's copies change, and no
   marker or record states the removal. No item leaves the request, since each renders once, so
   it is a de-duplication rather than a left-out: D2 §2 now states it as a compiler step, and D7
   records why it carries no `left_out` entry;

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """`li lionagi-dir` — trust a project's `.lionagi` directory for runs the MCP server starts.
 
-With ``lionagi_dir_trust.gate: mcp`` in ``~/.lionagi/settings.yaml``, a run the MCP server starts
+With ``lionagi_dir_trust.gate: mcp`` in the user settings file, a run the MCP server starts
 takes agent profiles, playbooks and settings from a project ``.lionagi`` directory only when that
 directory is recorded here (ADR-0088 Amendment 2). This command is the record's only writer, and a
 run the server started refuses to run its trust step.
@@ -42,7 +42,7 @@ def add_lionagi_dir_subparser(subparsers: argparse._SubParsersAction) -> None:
         "lionagi-dir",
         help="Trust a project's .lionagi directory for runs the MCP server starts.",
         description=(
-            "With lionagi_dir_trust.gate set to mcp in ~/.lionagi/settings.yaml, a run the MCP "
+            "With lionagi_dir_trust.gate set to mcp in the user settings file, a run the MCP "
             "server starts takes agent profiles, playbooks and settings from a project .lionagi "
             "directory only when that directory is trusted here. Trust is of the path: files "
             "added or edited there later are used as they are."
@@ -56,7 +56,7 @@ def add_lionagi_dir_subparser(subparsers: argparse._SubParsersAction) -> None:
         description=(
             "Lists every agent profile and playbook in DIR/.lionagi and every notify and "
             "dispatch.notify_template entry in its settings.yaml, then asks before recording "
-            "the directory, by its resolved path, in ~/.lionagi/settings.yaml. Use --yes to "
+            "the directory, by its resolved path, in the user settings file. Use --yes to "
             "skip the prompt."
         ),
     )

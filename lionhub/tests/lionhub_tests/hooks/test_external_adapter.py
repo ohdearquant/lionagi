@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from lionagi._errors import HookRefusedError
 from lionagi.protocols.action.tool_hooks import ToolPostDecision, ToolPreDecision
 from lionhub.hooks.external import (
     ExternalHookConfigError,
@@ -142,11 +143,13 @@ def test_is_command_trusted_no_source_is_project_authored():
 
 def test_is_command_trusted_imported_without_record_is_untrusted(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     assert is_command_trusted(["guard"], source="imported:claude", cwd=str(tmp_path)) is False
 
 
 def test_is_command_trusted_imported_with_matching_record(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     from lionagi.plugins._user_settings import write_user_settings
 
     command = [sys.executable, "-c", "pass"]
@@ -249,6 +252,7 @@ def test_trust_does_not_carry_over_when_relative_command_resolves_elsewhere(monk
     resolves to in a different directory (or after the file at that path
     changed) -- content pinning, not argv-only hashing, must gate this."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     from lionagi.plugins._user_settings import write_user_settings
 
     approved_dir = tmp_path / "approved"
@@ -620,6 +624,50 @@ async def test_user_prompt_submit_deny_raises_permission_error(monkeypatch):
         await hook(session_id="s-1", branch_id="b-1", prompt="do a thing")
 
 
+async def test_user_prompt_submit_refusal_carries_only_the_first_line_of_its_reason_redacted(
+    monkeypatch,
+):
+    """A refusal names the hook by its program name and carries the reason the hook
+    declared, redacted and cut to one line, so a run's status can show it."""
+    stderr = (
+        b"blocked: GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123 in /Users/someone/notes.txt\n"
+        b"second line of the hook's output"
+    )
+    monkeypatch.setattr(
+        asyncio, "create_subprocess_exec", AsyncMock(return_value=_mock_proc(2, stderr=stderr))
+    )
+    hook = external_hook_adapter(event="UserPromptSubmit", command=["/opt/hooks/hygiene"])
+    with pytest.raises(HookRefusedError) as raised:
+        await hook(session_id="s-1", branch_id="b-1", prompt="do a thing")
+
+    message = str(raised.value)
+    assert message.startswith("UserPromptSubmit hook 'hygiene' refused the prompt: blocked:")
+    assert "ghp_" not in message
+    assert "/Users/someone" not in message
+    assert "notes.txt" in message
+    assert "second line" not in message
+    assert "/opt/hooks" not in message
+
+
+async def test_user_prompt_submit_crash_output_stays_out_of_the_refusal(monkeypatch, caplog):
+    """A hook that fails instead of deciding is refused by what became of it alone; what it
+    printed goes to the log, redacted."""
+    stderr = b"Traceback: api_key=sk-live-0123456789abcdef"
+    monkeypatch.setattr(
+        asyncio, "create_subprocess_exec", AsyncMock(return_value=_mock_proc(17, stderr=stderr))
+    )
+    hook = external_hook_adapter(event="UserPromptSubmit", command=["hygiene"])
+    with caplog.at_level(logging.WARNING, logger="lionagi.hooks.external"):
+        with pytest.raises(HookRefusedError) as raised:
+            await hook(session_id="s-1", branch_id="b-1", prompt="do a thing")
+
+    assert str(raised.value) == "UserPromptSubmit hook 'hygiene' failed to run"
+    assert raised.value.reason == ""
+    logged = " ".join(record.getMessage() for record in caplog.records)
+    assert "Traceback" in logged
+    assert "sk-live" not in logged
+
+
 async def test_user_prompt_submit_allow_does_not_raise(monkeypatch):
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=_mock_proc(0)))
     hook = external_hook_adapter(event="UserPromptSubmit", command=["hygiene"])
@@ -648,6 +696,7 @@ async def test_post_tool_use_failure_stringifies_error_into_tool_response(monkey
 
 async def test_untrusted_imported_pre_tool_use_denies_without_spawning(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     spawn = AsyncMock()
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
 
@@ -660,6 +709,7 @@ async def test_untrusted_imported_pre_tool_use_denies_without_spawning(monkeypat
 
 async def test_trusted_imported_pre_tool_use_executes(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     from lionagi.plugins._user_settings import write_user_settings
 
     command = [sys.executable, "-c", "pass"]
@@ -675,6 +725,7 @@ async def test_trusted_imported_pre_tool_use_executes(monkeypatch, tmp_path):
 
 async def test_untrusted_imported_advisory_event_is_error_not_raise(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     spawn = AsyncMock()
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
 
@@ -691,6 +742,7 @@ async def test_approved_relative_command_runs_from_approval_cwd_not_process_cwd(
     OTHER directory (containing a different, attacker-controlled `./guard`)
     is the calling process's own cwd. Only the approved program may run."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     from lionagi.plugins._user_settings import write_user_settings
 
     approved_dir = tmp_path / "approved"
@@ -741,6 +793,7 @@ async def test_content_pinned_trust_survives_same_path_replacement_after_prepare
     behavior (not the attacker's exit-2/``ATTACKER-RAN``) must be what
     executed."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     import lionhub.hooks.external as ext_mod
     from lionagi.plugins._user_settings import write_user_settings
 
@@ -779,6 +832,7 @@ async def test_content_pinned_trust_survives_symlink_swap_after_prepare(monkeypa
     """Same race as above, via a symlink retarget instead of an in-place
     overwrite, swapped after ``_prepare_trusted_execution`` returns."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     import lionhub.hooks.external as ext_mod
     from lionagi.plugins._user_settings import write_user_settings
 
@@ -832,6 +886,7 @@ async def test_content_pinned_trust_survives_overwrite_between_copy_and_hash(mon
     too late to matter and the original (exit 0) approved bytes are what
     execute -- the attacker's exit-2/'ATTACKER-RAN' must never appear."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     import lionhub.hooks.external as ext_mod
     from lionagi.plugins._user_settings import write_user_settings
 
@@ -875,6 +930,7 @@ async def test_trusted_exec_spawns_a_private_copy_not_the_configured_path(monkey
     and that private directory must be cleaned up once the hook process
     has exited."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     from lionagi.plugins._user_settings import write_user_settings
 
     approved_dir = tmp_path / "approved"

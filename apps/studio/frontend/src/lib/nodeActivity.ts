@@ -71,67 +71,149 @@ function firstNumber(payload: Record<string, unknown> | undefined, keys: string[
   return null;
 }
 
+/** A node's activity as folded so far, with the arrival order of the row that
+ * last set each field.  The orders let two partial folds of one node be merged
+ * as if their rows had been folded together in arrival order, which is how the
+ * live signal projection files rows that arrive before their node's name. */
+export interface NodeActivityAggregate extends NodeActivitySnapshot {
+  firstOrder: number;
+  activityOrder: number;
+  textOrder: number;
+  counterOrder: number;
+}
+
+export function emptyActivity(): NodeActivityAggregate {
+  return {
+    activity: null,
+    activityDetail: null,
+    lastText: null,
+    counter: null,
+    lastEventAt: null,
+    liveSignalAt: null,
+    eventCount: 0,
+    firstOrder: Number.POSITIVE_INFINITY,
+    activityOrder: -1,
+    textOrder: -1,
+    counterOrder: -1,
+  };
+}
+
+// The one reading of the tool, text, counter and lifecycle fields of a row.
+// The full-history derivation below and the live signal projection both fold
+// through it.  Last write wins per field, in the order rows are folded;
+// `order` is this row's place in that order.
+export function foldActivity(
+  target: NodeActivityAggregate,
+  event: SignalEvent,
+  order: number,
+): void {
+  target.firstOrder = Math.min(target.firstOrder, order);
+  target.eventCount += 1;
+  if (target.lastEventAt === null || event.ts > target.lastEventAt) {
+    target.lastEventAt = event.ts;
+  }
+
+  const text = firstString(event.payload, ["text", "assistant_text", "delta"]);
+  if (text) {
+    target.lastText = text;
+    target.textOrder = order;
+  }
+
+  const count = firstNumber(event.payload, ["token_count", "tokens", "event_count"]);
+  if (count !== null) {
+    target.counter = count;
+    target.counterOrder = order;
+  }
+
+  const toolName = firstString(event.payload, ["tool_name", "tool"]);
+
+  // Recognised as reporting work in progress, rather than enumerated as
+  // "not a lifecycle kind". Framed positively so a lifecycle kind added
+  // later cannot start arming the stall clock by being unlisted, while a
+  // future kind that carries text or a tool name arms it without edits
+  // here — the same defensive-read stance as the fields above.
+  if (
+    TOOL_KINDS.has(event.kind) ||
+    STREAM_KINDS.has(event.kind) ||
+    text ||
+    toolName ||
+    count !== null
+  ) {
+    if (target.liveSignalAt === null || event.ts > target.liveSignalAt) {
+      target.liveSignalAt = event.ts;
+    }
+  }
+
+  if (TOOL_KINDS.has(event.kind) || toolName) {
+    target.activity = "tool";
+    target.activityDetail = toolName;
+    target.activityOrder = order;
+  } else if (STREAM_KINDS.has(event.kind) || text) {
+    target.activity = "streaming";
+    target.activityDetail = null;
+    target.activityOrder = order;
+  } else if (event.kind === "NodeStarted") {
+    target.activity = "thinking";
+    target.activityDetail = null;
+    target.activityOrder = order;
+  } else if (event.kind === "NodeQueued") {
+    target.activity = "waiting";
+    target.activityDetail = null;
+    target.activityOrder = order;
+  }
+}
+
+// Merges a second partial fold of the same node into `target`, keeping for
+// each field the value its later-ordered row set.
+export function mergeActivity(target: NodeActivityAggregate, source: NodeActivityAggregate): void {
+  target.firstOrder = Math.min(target.firstOrder, source.firstOrder);
+  target.eventCount += source.eventCount;
+  if (
+    source.lastEventAt !== null &&
+    (target.lastEventAt === null || source.lastEventAt > target.lastEventAt)
+  ) {
+    target.lastEventAt = source.lastEventAt;
+  }
+  if (
+    source.liveSignalAt !== null &&
+    (target.liveSignalAt === null || source.liveSignalAt > target.liveSignalAt)
+  ) {
+    target.liveSignalAt = source.liveSignalAt;
+  }
+  if (source.textOrder > target.textOrder) {
+    target.lastText = source.lastText;
+    target.textOrder = source.textOrder;
+  }
+  if (source.counterOrder > target.counterOrder) {
+    target.counter = source.counter;
+    target.counterOrder = source.counterOrder;
+  }
+  if (source.activityOrder > target.activityOrder) {
+    target.activity = source.activity;
+    target.activityDetail = source.activityDetail;
+    target.activityOrder = source.activityOrder;
+  }
+}
+
+export function activitySnapshot(source: NodeActivityAggregate): NodeActivitySnapshot {
+  return {
+    activity: source.activity,
+    activityDetail: source.activityDetail,
+    lastText: source.lastText,
+    counter: source.counter,
+    lastEventAt: source.lastEventAt,
+    liveSignalAt: source.liveSignalAt,
+    eventCount: source.eventCount,
+  };
+}
+
 // Folds events in whatever order they're given — last-write-wins per field —
 // so a caller may pass either the full per-node event log or just the tail of
 // it; both produce the same snapshot as long as order is preserved.
 export function deriveNodeActivity(events: readonly SignalEvent[]): NodeActivitySnapshot {
-  let lastText: string | null = null;
-  let counter: number | null = null;
-  let lastEventAt: number | null = null;
-  let liveSignalAt: number | null = null;
-  let activity: NodeActivityKind | null = null;
-  let activityDetail: string | null = null;
-
-  for (const ev of events) {
-    if (lastEventAt === null || ev.ts > lastEventAt) lastEventAt = ev.ts;
-
-    const text = firstString(ev.payload, ["text", "assistant_text", "delta"]);
-    if (text) lastText = text;
-
-    const count = firstNumber(ev.payload, ["token_count", "tokens", "event_count"]);
-    if (count !== null) counter = count;
-
-    const toolName = firstString(ev.payload, ["tool_name", "tool"]);
-
-    // Recognised as reporting work in progress, rather than enumerated as
-    // "not a lifecycle kind". Framed positively so a lifecycle kind added
-    // later cannot start arming the stall clock by being unlisted, while a
-    // future kind that carries text or a tool name arms it without edits
-    // here — the same defensive-read stance as the fields above.
-    if (
-      TOOL_KINDS.has(ev.kind) ||
-      STREAM_KINDS.has(ev.kind) ||
-      text ||
-      toolName ||
-      count !== null
-    ) {
-      if (liveSignalAt === null || ev.ts > liveSignalAt) liveSignalAt = ev.ts;
-    }
-
-    if (TOOL_KINDS.has(ev.kind) || toolName) {
-      activity = "tool";
-      activityDetail = toolName;
-    } else if (STREAM_KINDS.has(ev.kind) || text) {
-      activity = "streaming";
-      activityDetail = null;
-    } else if (ev.kind === "NodeStarted") {
-      activity = "thinking";
-      activityDetail = null;
-    } else if (ev.kind === "NodeQueued") {
-      activity = "waiting";
-      activityDetail = null;
-    }
-  }
-
-  return {
-    activity,
-    activityDetail,
-    lastText,
-    counter,
-    lastEventAt,
-    liveSignalAt,
-    eventCount: events.length,
-  };
+  const aggregate = emptyActivity();
+  events.forEach((event, order) => foldActivity(aggregate, event, order));
+  return activitySnapshot(aggregate);
 }
 
 // Correlates the raw event stream against a PLANNED graph, whose node ids are
@@ -148,6 +230,12 @@ export function deriveNodeActivity(events: readonly SignalEvent[]): NodeActivity
 // the name learned from that op's Node* events is remembered and used to place
 // it. An event whose op has never carried a name is dropped rather than filed
 // under a guess.
+//
+// The live signal projection (./signalProjection) applies the same rule in one
+// pass as rows arrive, holding a nameless op's rows until the op is named, and
+// that is what Run Detail's canvas reads. This two-pass version learns every
+// name first; it stays as the full-history reference the projection is tested
+// against, and folds each node through the same deriveNodeActivity.
 export function buildNodeActivityByName(
   events: readonly SignalEvent[],
 ): Map<string, NodeActivitySnapshot> {

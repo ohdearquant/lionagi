@@ -25,9 +25,6 @@
     "footer": {
       "healthy": "Backend correcto",
       "unhealthy": "Backend inaccesible",
-      "db": "DB",
-      "version": "v",
-      "ecosystemLink": "khive.ai",
       "ecosystemPrefix": "Lion Studio forma parte del",
       "ecosystemSuffix": "ecosistema",
       "ecosystemNewTab": "se abre en una pestaña nueva"
@@ -39,143 +36,27 @@
       "attention": "Atención"
     },
     "topbar": {
-      "khiveLink": "khive.ai",
       "newTab": "se abre en una pestaña nueva"
     }
   },
   "runResume": {
-    "title": "Continue this run",
-    "description": "Send a follow-up into the saved branch, even after the original run finished.",
-    "branch": "Branch",
-    "chooseBranch": "Choose a branch",
-    "instruction": "Follow-up instruction",
-    "placeholder": "What should this branch do next?",
-    "instructionRequired": "Enter a follow-up instruction.",
-    "noBranches": "This run has no resumable branch.",
-    "failed": "Could not resume this run.",
-    "copyFailed": "Could not copy the command.",
-    "accepted": "Follow-up accepted",
-    "viewActivity": "View activity",
-    "submitting": "Resuming…",
-    "submit": "Resume",
-    "shortcut": "⌘/Ctrl+Enter",
     "checkingAvailability": "Comprobando si esta ejecución se puede reanudar…",
     "availabilityFailed": "No se pudo determinar si esta ejecución se puede reanudar.",
     "notResumable": "Esta ejecución no se puede reanudar.",
     "continueDescription": "Reproduce el plan guardado desde donde se detuvo; sin nueva instrucción ni rama que elegir.",
-    "continueSubmit": "Continuar",
-    "cli": {
-      "title": "CLI escape hatch",
-      "copy": "Copy",
-      "copied": "Copied",
-      "help": "Use this command in a terminal if browser resume is unavailable."
-    }
+    "continueSubmit": "Continuar"
   },
   "operator": {
-    "title": "Operator",
-    "command": "Toggle Operator",
-    "ariaLabel": "Operator conversation",
-    "close": "Close Operator",
-    "resize": "Resize Operator",
-    "loading": "Loading conversation",
-    "stop": "Stop",
-    "stopping": "Stopping…",
-    "retry": "Retry",
-    "newConversation": "Start a new conversation",
-    "jumpToLatest": "Jump to latest",
-    "loadOlder": "Load earlier activity",
-    "connection": {
-      "idle": "Ready",
-      "connecting": "Connecting",
-      "open": "Live",
-      "reconnecting": "Reconnecting",
-      "error": "Connection error"
-    },
-    "empty": {
-      "title": "What should we do?",
-      "body": "Ask Operator to investigate, explain, launch work, or prepare a change. Work it starts remains visible across Studio.",
-      "example": "Try: “Show me what needs attention.”"
-    },
-    "error": {
-      "title": "Conversation unavailable"
-    },
-    "errors": {
-      "load": "Could not load this conversation.",
-      "send": "Could not send this instruction.",
-      "stop": "Could not stop the current turn.",
-      "decision": "Could not record that decision.",
-      "effect": "Could not acknowledge this interface action.",
-      "rename": "Could not rename this conversation.",
-      "pin": "Could not update this conversation.",
-      "archive": "Could not update this conversation.",
-      "fork": "Could not fork this conversation."
-    },
     "composer": {
-      "label": "Instruction",
-      "placeholder": "Ask Operator to investigate or run something…",
-      "busyPlaceholder": "Operator is working…",
-      "hint": "Enter to send · Shift+Enter for a new line",
-      "send": "Send",
-      "sending": "Sending…",
       "autoAllow": "Permitir propuestas automáticamente"
-    },
-    "message": {
-      "you": "You",
-      "operator": "Operator",
-      "copy": "Copy",
-      "copied": "Copied"
-    },
-    "tool": {
-      "read": "read",
-      "draft": "draft",
-      "done": "Tool completed",
-      "failed": "Tool failed"
-    },
-    "proposal": {
-      "ariaLabel": "Action requiring permission",
-      "title": "Permission required",
-      "noTarget": "No versioned target",
-      "review": "Review exact command",
-      "elided": "Part of this command is hidden. Allow approves all of it.",
-      "elidedCharacters": "{count} characters are hidden. Allow approves all of it.",
-      "risk": {
-        "mutate": "change",
-        "execute": "execute",
-        "admin": "admin"
-      },
-      "allow": "Allow",
-      "deny": "Deny",
-      "deciding": "Saving…",
-      "resolved": "Decision recorded"
-    },
-    "confirmation": {
-      "required": "Waiting for your decision",
-      "confirmed": "Permission granted",
-      "denied": "Permission denied",
-      "cancelled": "Action cancelled",
-      "expired": "Permission expired",
-      "executed": "Approved action completed"
-    },
-    "effect": {
-      "requested": "Requested interface action: {kind}"
     },
     "truncation": {
       "title": "Parte de este turno no se conservó",
       "summary": "No se conservaron {frames} fotogramas · {size}",
       "limit": " · límite: {limit}"
     },
-    "outcome": {
-      "completed": "Turn completed",
-      "failed": "Turn failed",
-      "cancelled": "Turn stopped"
-    },
-    "run": {
-      "open": "Open run"
-    },
     "model": {
-      "label": "Model",
       "default": "Predeterminado",
-      "unavailable": "{model} (unavailable)",
       "recommendedGroup": "{provider} · recomendado",
       "legacyGroup": "Selección heredada",
       "efforts": "Esfuerzo: {efforts}",
@@ -185,27 +66,6 @@
     "effort": {
       "label": "Esfuerzo",
       "default": "Predeterminado"
-    },
-    "list": {
-      "toggle": "Conversations",
-      "ariaLabel": "Conversations",
-      "ariaLabelSelected": "Conversations: {title}",
-      "filter": {
-        "active": "Active",
-        "archived": "Archived",
-        "all": "All"
-      },
-      "pin": "Pin",
-      "unpin": "Unpin",
-      "archive": "Archive",
-      "unarchive": "Unarchive",
-      "fork": "Fork",
-      "forking": "Forking…",
-      "rename": "Rename",
-      "renameAriaLabel": "Rename {title}",
-      "renamePlaceholder": "Conversation title",
-      "empty": "No conversations yet",
-      "untitled": "Untitled conversation"
     }
   },
   "playfield": {
@@ -230,17 +90,10 @@
     "filterAll": "Todo",
     "filterAgent": "Agente",
     "filterWorkflow": "Flujo de trabajo",
-    "filterPlaybook": "Playbook",
-    "filterSkill": "Skill",
-    "filterPlugin": "Plugin",
-    "filterEngine": "Motor",
     "searchPlaceholder": "Filtrar por nombre o descripción…",
     "newWorkflow": "Nuevo flujo de trabajo",
     "newAgent": "Nuevo agente",
     "loading": "Cargando…",
-    "loadError": "Some catalog sources are unavailable.",
-    "detailEmptyTitle": "Choose something to inspect",
-    "detailEmptyBody": "Select an item from the catalog to see its configuration and activity.",
     "empty": {
       "all": "No se encontraron elementos.",
       "allHint": "Crea tu primer agente o flujo de trabajo para empezar.",
@@ -266,7 +119,6 @@
       "provider": "Proveedor",
       "description": "Descripción",
       "path": "Ruta",
-      "skillCount": "Skills",
       "agentCount": "Agentes",
       "version": "Versión",
       "save": "Guardar",
@@ -281,7 +133,6 @@
       "saveDone": "Guardado",
       "createTitle": "Nuevo flujo de trabajo",
       "createName": "Nombre del flujo de trabajo",
-      "createNamePlaceholder": "my-workflow",
       "createSpec": "Especificación (YAML)",
       "createSpecPlaceholder": "description: Qué hace este flujo de trabajo\nprompt: |\\n  Tu instrucción aquí",
       "creating": "Creando…",
@@ -299,8 +150,6 @@
       "fieldModel": "Modelo",
       "fieldEffort": "Esfuerzo",
       "fieldPermission": "Permiso",
-      "fieldYolo": "Yolo",
-      "modelPlaceholder": "e.g. claude/claude-sonnet-4-6",
       "systemPromptPlaceholder": "Prompt del sistema…",
       "versionCount": "{count, plural, one {# versión} other {# versiones}}",
       "engineKind": "Tipo",
@@ -319,11 +168,8 @@
       "readOnly": "Solo lectura",
       "skillTools": "Herramientas permitidas",
       "skillInstructions": "Instrucciones",
-      "pluginHooks": "Hooks",
-      "pluginMcp": "MCP",
       "pluginMcpServers": "Servidores MCP",
       "pluginHooksSection": "Configuración de hooks",
-      "pluginReadmeSection": "README",
       "yes": "Sí",
       "no": "No",
       "usageCoverage": "Se desconoce la cobertura de seguimiento de esta habilidad o complemento; solo se muestran las invocaciones registradas. El éxito cuenta las ejecuciones completadas entre los registros finalizados. Las edades recientes indican actualizaciones.",
@@ -350,50 +196,12 @@
       "fieldType": "Tipo",
       "fieldDefault": "Valor predeterminado",
       "fieldHelp": "Ayuda",
-      "promptTitle": "Prompt",
       "recentRunsTitle": "Ejecuciones recientes"
     },
     "tabsAria": "Pestañas de biblioteca",
     "masterAria": "Catálogo de biblioteca",
     "detailAria": "Detalle del elemento",
-    "filterMcp": "MCP Server",
-    "newMcpServer": "New MCP Server",
-    "mcp": {
-      "transport": "Transport",
-      "transportStdio": "Command (stdio)",
-      "transportHttp": "URL (http)",
-      "command": "Command",
-      "commandPlaceholder": "e.g. npx",
-      "args": "Arguments",
-      "argsPlaceholder": "One argument per line",
-      "env": "Environment",
-      "envPlaceholder": "KEY=value, one per line",
-      "envHint": "Values are never shown once saved. Leave a KEY= line as-is to keep it, or delete the line to remove that key.",
-      "envValuesHidden": "Values are never sent back to the browser once saved.",
-      "noEnv": "No environment variables configured.",
-      "url": "URL",
-      "timeout": "Timeout (seconds)",
-      "enabled": "Enabled",
-      "disabled": "Disabled",
-      "checkConnection": "Check connection",
-      "checking": "Checking…",
-      "lastCheck": "Last connection check",
-      "neverChecked": "Never checked",
-      "connectionOk": "Connected",
-      "connectionFailed": "Failed",
-      "validationOk": "Configuration is valid.",
-      "remove": "Remove",
-      "confirmDelete": "Remove MCP server \"{name}\"? This cannot be undone.",
-      "createTitle": "New MCP Server",
-      "createName": "Server name",
-      "createNamePlaceholder": "my-server",
-      "creating": "Creating…",
-      "create": "Create",
-      "createError": "Could not create this server."
-    },
-    "filterHooks": "Hooks",
     "hooks": {
-      "title": "Hooks",
       "description": "Hooks reutilizables con nombre, definidos una vez aquí y ensamblados por agente: cada agente vincula hooks de esta biblioteca a eventos (antes de una llamada de herramienta, al enviar el prompt, después de una respuesta). El mismo ensamblaje funciona en cualquier CLI de proveedor.",
       "libraryTitle": "Biblioteca de hooks",
       "newHook": "Nuevo hook",
@@ -414,14 +222,11 @@
       "nameRequired": "Un hook necesita un nombre.",
       "timeoutInvalid": "El tiempo de espera debe ser un número.",
       "noAttachments": "No hay hooks adjuntos.",
-      "attachmentHook": "Hook",
       "attachmentOn": "en",
       "attachmentEvent": "Evento",
-      "attachmentMatcher": "Matcher",
       "matcherPlaceholder": "matcher (opcional)",
       "removeAttachment": "Quitar adjunto",
-      "addAttachment": "Adjuntar hook",
-      "agentSectionTitle": "Hooks"
+      "addAttachment": "Adjuntar hook"
     }
   },
   "history": {
@@ -465,14 +270,11 @@
       "noArtifacts": "Sin artefactos.",
       "noSessions": "Sin sesiones.",
       "topic": "Tema",
-      "skill": "Skill",
       "model": "Modelo",
       "effort": "Esfuerzo",
       "project": "Proyecto",
-      "id": "ID",
       "started": "Inicio",
       "duration": "Duración",
-      "plays": "Plays",
       "openRun": "Abrir vista completa de ejecución →"
     },
     "tabsAria": "Pestañas de historial",
@@ -494,7 +296,6 @@
       "statTokensIn": "Tokens de entrada",
       "statTokensOut": "Tokens de salida",
       "statTopic": "Tema",
-      "statPlay": "Play",
       "statPlaybook": "Flujo de trabajo",
       "waitingMessages": "Esperando mensajes…",
       "noMessages": "No hay mensajes registrados",
@@ -547,34 +348,8 @@
       "collapseGraph": "Contraer gráfico de ejecución",
       "closeExpandedGraph": "Cerrar",
       "nodeNoBranch": "No se encontró ninguna rama para «{node}» — este paso aún no ha comenzado.",
-      "viewGraph": "Graph",
-      "viewList": "List",
-      "viewToggleLabel": "Graph or list view",
-      "selectedNode": "Selected: {node}",
       "controls": {
-        "pause": "Pause",
-        "pausePhasePausing": "Pausing…",
-        "pausePhasePaused": "Paused",
-        "resume": "Resume gate",
-        "steer": "Steer",
-        "steerSend": "Send",
-        "steerPlaceholder": "Message to steer the run…",
-        "confirmYes": "Confirm",
-        "confirmCancel": "Cancel",
-        "proposeFailed": "Could not propose the command.",
-        "confirmFailed": "Could not confirm the command.",
-        "confirm": {
-          "pause": "Confirm pause?",
-          "resume": "Confirm resume?",
-          "message": "Confirm sending this message?"
-        },
         "reason": {
-          "run-terminal": "This run has ended.",
-          "agent-no-pause-seam": "An agent run has no pause seam inside a single turn — steer instead.",
-          "no-live-consumer": "This run is a mirrored or imported session, so no runner would deliver a control.",
-          "already-pause-requested": "A pause has already been requested.",
-          "not-paused": "The run is not paused.",
-          "still-pausing": "Still finishing in-flight operations.",
           "no-executable-path": "Todavía no existe ningún comando que ejecute esta acción.",
           "no-project-scope": "Esta ejecución no tiene proyecto, por lo que no se puede autorizar ningún control."
         }
@@ -596,8 +371,6 @@
     "health": {
       "stateDb": "DB de estado",
       "stateDbSuffix": "DB de estado",
-      "wal": "WAL",
-      "walSuffix": "WAL",
       "phantoms": "Sesiones fantasma",
       "phantomsNone": "No se detectó nada",
       "manageLink": "Gestionar en Mantenimiento →",
@@ -607,8 +380,6 @@
       "manageBelow": "gestionar a continuación"
     },
     "maintenance": {
-      "vacuum": "Vacuum",
-      "checkpoint": "Checkpoint",
       "prune": "Purgar fantasmas",
       "running": "Ejecutándose…",
       "done": "Listo",
@@ -724,7 +495,6 @@
     "cal": {
       "today": "Hoy",
       "next": "siguiente",
-      "runCount": "×{count}",
       "more": "+{count, plural, one {# más} other {# más}}",
       "noItems": "Nada en este día.",
       "prevPeriod": "Anterior",
@@ -748,7 +518,6 @@
       "description": "Descripción",
       "descriptionPlaceholder": "Descripción opcional",
       "triggerType": "Tipo de disparador",
-      "triggerCron": "Cron",
       "triggerInterval": "Intervalo",
       "triggerGithub": "Sondeo de GitHub",
       "cronExpr": "Expresión cron",
@@ -767,13 +536,10 @@
       "actionKind": "Tipo de acción",
       "kindAgent": "Agente",
       "kindFlow": "Flujo",
-      "kindFanout": "Fanout",
-      "kindPlay": "Play",
       "model": "Modelo",
       "modelHint": "Las acciones programadas se ejecutan mediante la CLI — usa un modelo claude_code/, codex/, gemini-cli/ o pi/. Las cadenas de proveedor de API fallan al dispararse.",
       "agentName": "Nombre del agente",
       "playbookName": "Nombre del Playbook",
-      "prompt": "Prompt",
       "promptPlaceholder": "Prompt de tarea para la ejecución programada…",
       "project": "Proyecto",
       "missedFire": "Disparo perdido",
@@ -800,7 +566,6 @@
       "descriptionPlaceholder": "Descripción opcional…",
       "sectionTrigger": "Disparador",
       "triggerType": "Tipo de disparador",
-      "triggerCron": "Cron",
       "triggerInterval": "Intervalo",
       "triggerGithub": "Sondeo de GitHub",
       "cronExpr": "Expresión cron",
@@ -819,13 +584,10 @@
       "actionKind": "Tipo de acción",
       "kindAgent": "Agente",
       "kindFlow": "Flujo",
-      "kindFanout": "Fanout",
-      "kindPlay": "Play",
       "model": "Modelo",
       "modelHint": "Cadena de modelo de motor CLI, p. ej. claude_code/sonnet",
       "agentName": "Nombre del agente",
       "playbookName": "Nombre del Playbook",
-      "prompt": "Prompt",
       "promptPlaceholder": "Qué debe hacer el agente cada vez que se dispare…",
       "githubVarsHint": "Variables de plantilla disponibles para el prompt:",
       "project": "Proyecto",
@@ -867,7 +629,6 @@
       "colNextFire": "Próxima ejecución",
       "colActions": "Acciones",
       "neverRun": "Nunca",
-      "notScheduled": "—",
       "editAction": "Editar"
     },
     "trigger": {
@@ -939,7 +700,6 @@
       "back": "Volver",
       "loading": "Cargando sesión…",
       "loadError": "No se pudo cargar la sesión.",
-      "id": "ID",
       "branches": "Ramas",
       "model": "Modelo",
       "provider": "Proveedor",
@@ -963,22 +723,6 @@
       "empty": "Ninguna sesión anterior coincide con este filtro.",
       "loadMore": "Cargar más",
       "loadingMore": "Cargando…"
-    },
-    "filters": {
-      "searchPlaceholder": "Search sessions…",
-      "searchAria": "Search sessions by name or agent",
-      "allProjects": "All projects",
-      "noProject": "No project",
-      "projectAria": "Filter by project",
-      "projectSearchPlaceholder": "Search projects…",
-      "projectSearchAria": "Search projects",
-      "groupRecent": "Recent",
-      "groupAll": "All projects",
-      "noMatches": "No projects match your search",
-      "loadError": "Failed to load projects",
-      "retry": "Retry",
-      "dismiss": "Dismiss",
-      "clear": "Clear filters"
     }
   },
   "mission": {
@@ -986,9 +730,11 @@
       "title": "Centro de control",
       "subtitle": "Estado del sistema en vivo — atención, ejecuciones activas e historial reciente",
       "ariaLabel": "Centro de control",
-      "summary": "{running, plural, one {# en ejecución} other {# en ejecución}} · {attention, plural, one {# requiere atención} other {# requieren atención}}"
+      "summary": "{running, plural, one {# en ejecución} other {# en ejecución}} · {attention, plural, one {# requiere atención} other {# requieren atención}}",
+      "summaryRunningOnly": "{running, plural, one {# en ejecución} other {# en ejecución}}"
     },
     "attention": {
+      "incomplete": "Los datos de los elementos que requieren atención están incompletos.",
       "title": "Requiere atención",
       "viewAll": "Ver todo →",
       "open": "Abrir →",
@@ -997,7 +743,8 @@
         "failed": "fallo de infraestructura",
         "stale": "inactivo · sin actividad",
         "stuck": "bloqueado · sin progreso",
-        "gated": "esperando aprobación"
+        "gated": "esperando aprobación",
+        "unavailable": "No disponible"
       },
       "more": "+{count, plural, one {# más} other {# más}} — ver todo →",
       "digestLatest": "último: {name} · hace {age}",
@@ -1054,8 +801,7 @@
         "colStatus": "Estado",
         "colUptime": "Tiempo activo",
         "colLastActivity": "Última actividad",
-        "colKind": "Tipo",
-        "colId": "ID"
+        "colKind": "Tipo"
       }
     },
     "recent": {
@@ -1069,10 +815,6 @@
     "pulse": {
       "title": "Pulso",
       "windowLabel": "Ventana de actividad",
-      "window": {
-        "24h": "24h",
-        "7d": "7d"
-      },
       "loading": "Cargando actividad…",
       "error": "Actividad no disponible · {message}",
       "unreachable": "API inaccesible",
@@ -1191,6 +933,12 @@
     "tabAria": "pestaña {label} {position} de {total}"
   },
   "workflow": {
+    "pinnedRevision": "Flujo {name} · revisión {version}",
+    "unpinnedRevision": "Flujo {name} · revisión sin fijar",
+    "recordedProfiles": "Perfiles de flujo de trabajo registrados",
+    "profileSourcePath": "Ruta de origen del perfil",
+    "profileContentHash": "Hash del contenido",
+    "profileToolSettings": "Configuración de herramientas",
     "editorTitle": "Editor de flujos de trabajo",
     "save": "Guardar",
     "saving": "Guardando…",
@@ -1207,9 +955,13 @@
     "nodeLabel": "Etiqueta",
     "deleteNode": "Quitar nodo",
     "paletteLabel": "Paleta de nodos",
+    "runInputs": "Entradas de ejecución (JSON)",
+    "runBaseDir": "Directorio base",
+    "inputsObject": "Introduce las entradas como un objeto JSON.",
+    "sensitiveInput": "Las entradas sensibles requieren un resolvedor de referencias.",
+    "saveBeforeRun": "Guarda los cambios antes de ejecutar.",
     "createTitle": "Nuevo flujo de trabajo",
     "createName": "Nombre",
-    "createNamePlaceholder": "my-workflow",
     "createDescription": "Descripción",
     "createDescriptionPlaceholder": "¿Qué hace este flujo de trabajo?",
     "create": "Crear",
@@ -1221,27 +973,21 @@
     "engineModel": "Sobrescritura de modelo",
     "engineModelPlaceholder": "Déjalo en blanco para usar el valor predeterminado del motor",
     "gateCondition": "Condición",
-    "gateConditionPlaceholder": "verdict == \"APPROVE\"",
     "gateConditionHint": "La segunda arista saliente es la rama else.",
-    "chatPrompt": "Prompt",
     "chatPromptPlaceholder": "Instrucción para este paso de chat…",
     "outgoingEdges": "Aristas salientes",
     "edgeCondition": "Condición",
-    "edgeConditionPlaceholder": "output == \"ok\"",
     "edgeConditionHint": "Se valida al guardar o ejecutar.",
     "edgeConditionWarning": "Puede que no sea una expresión válida — se volverá a comprobar al guardar.",
-    "edgeConditionTarget": "→ {target}",
     "edgeConditionInputUnsupported": "Las condiciones no son compatibles en aristas que parten de un nodo de entrada — enruta a través de un nodo intermedio.",
     "noOutgoingEdges": "Sin aristas salientes",
     "kinds": {
+      "agent": "Agente",
       "input": "Entrada",
-      "chat": "Chat",
       "parse": "Analizar",
-      "fanout": "Fan Out",
       "engine": "Motor",
       "gate": "Compuerta"
     },
-    "yamlPaneTitle": "YAML",
     "yamlApply": "Aplicar",
     "yamlDiscard": "Descartar",
     "yamlMoreErrors": "+{count, plural, one {# más} other {# más}}",
@@ -1254,26 +1000,11 @@
     "rackEmpty": "Aún no hay flujos de trabajo."
   },
   "daemon": {
-    "unreachable": {
-      "title": "Studio needs a local lionagi daemon",
-      "body": "Studio couldn't reach a daemon at {base}. Default port is 8765; your data stays on your machine.",
-      "install": "pip install \"lionagi[studio]\"",
-      "run": "li studio"
-    },
-    "wrongApp": {
-      "title": "Another program is using this port",
-      "body": "Something answered at {base}, but it isn't a lionagi daemon.",
-      "fix": "Stop that program, or point the daemon at a different port:",
-      "command": "li studio --port 8766"
-    },
     "accessRequired": {
       "title": "Este daemon necesita un token de acceso",
       "body": "Un daemon de lionagi respondió en {base}, pero rechazó esta página. Un daemon solo acepta una página de otro origen con un token de acceso, y el comando li studio le da uno a esta página al abrirla.",
-      "fix": "Ejecuta esto donde se ejecuta el daemon para abrir Studio con acceso:",
-      "command": "li studio"
-    },
-    "retry": "Retry",
-    "dismiss": "Dismiss"
+      "fix": "Ejecuta esto donde se ejecuta el daemon para abrir Studio con acceso:"
+    }
   },
   "teams": {
     "title": "Equipos",
@@ -1321,7 +1052,6 @@
       "started": "Inicio",
       "ended": "Fin",
       "exportDir": "Directorio de exportación",
-      "error": "Error",
       "spec": "Especificación"
     }
   },

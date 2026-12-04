@@ -233,7 +233,6 @@
     "filterPlaybook": "Playbook",
     "filterSkill": "Skill",
     "filterPlugin": "Plugin",
-    "filterEngine": "Engine",
     "filterMcp": "MCP Server",
     "searchPlaceholder": "Filter by name or description…",
     "newWorkflow": "New Workflow",
@@ -986,9 +985,11 @@
       "title": "Mission Control",
       "subtitle": "Live system state — attention, active runs, recent history",
       "ariaLabel": "Mission Control",
-      "summary": "{running} running · {attention} need attention"
+      "summary": "{running} running · {attention} need attention",
+      "summaryRunningOnly": "{running} running"
     },
     "attention": {
+      "incomplete": "Attention data is incomplete.",
       "title": "Needs attention",
       "viewAll": "View all →",
       "open": "Open →",
@@ -997,7 +998,8 @@
         "failed": "infra failure",
         "stale": "stale · no activity",
         "stuck": "stuck · no progress",
-        "gated": "awaiting approval"
+        "gated": "awaiting approval",
+        "unavailable": "Unavailable"
       },
       "more": "+{count} more — view all →",
       "digestLatest": "latest: {name} · {age} ago",
@@ -1191,6 +1193,12 @@
     "tabAria": "{label} tab {position} of {total}"
   },
   "workflow": {
+    "pinnedRevision": "Workflow {name} · revision {version}",
+    "unpinnedRevision": "Workflow {name} · revision unpinned",
+    "recordedProfiles": "Recorded workflow profiles",
+    "profileSourcePath": "Profile source path",
+    "profileContentHash": "Content hash",
+    "profileToolSettings": "Tool settings",
     "editorTitle": "Workflow Editor",
     "save": "Save",
     "saving": "Saving…",
@@ -1207,6 +1215,11 @@
     "nodeLabel": "Label",
     "deleteNode": "Remove node",
     "paletteLabel": "Node palette",
+    "runInputs": "Run inputs (JSON)",
+    "runBaseDir": "Base directory",
+    "inputsObject": "Enter inputs as a JSON object.",
+    "sensitiveInput": "Sensitive inputs require a reference resolver.",
+    "saveBeforeRun": "Save your changes before running.",
     "createTitle": "New Workflow",
     "createName": "Name",
     "createNamePlaceholder": "my-workflow",
@@ -1234,6 +1247,7 @@
     "edgeConditionInputUnsupported": "Conditions aren't supported on edges from an input node — gate through an intermediate node.",
     "noOutgoingEdges": "No outgoing edges",
     "kinds": {
+      "agent": "Agent",
       "input": "Input",
       "chat": "Chat",
       "parse": "Parse",

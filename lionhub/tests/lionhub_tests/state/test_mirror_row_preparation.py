@@ -13,6 +13,7 @@ import pytest
 from lionhub.state import claude_mirror, codex_mirror
 from lionhub.state._mirror_common import SourceLine, bound_mirror_content
 from lionhub.state.db import StateDB
+from tests._mirror_test_support import _assistant
 
 CLAUDE_UID = "11111111-2222-3333-4444-555555555555"
 ROLLOUT_UID = "0199aaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -169,3 +170,176 @@ async def test_a_message_without_a_source_line_is_stored_whole_under_a_bound(
     assert len(unbounded) == len(bounded) == 1
     assert bounded[0]["content"] == unbounded[0]["content"]
     assert "mirror_source" not in bounded[0]["node_metadata"]
+
+
+@pytest.mark.asyncio
+async def test_claude_assistant_attribution_follows_each_source_event_through_replay(tmp_path):
+    from lionhub.state._mirror_common import content_sha256
+
+    first = _assistant(
+        "a1",
+        [
+            {"type": "text", "text": "first fragment"},
+            {"type": "tool_use", "id": "t1", "name": "noop", "input": {}},
+            {"type": "text", "text": "second fragment"},
+        ],
+    )
+    first["message"].update(
+        model="claude-model-a",
+        id="msg_1",
+        usage={"input_tokens": 5, "output_tokens": 0, "cache_read_input_tokens": 2},
+    )
+    second = _assistant("a2", [{"type": "text", "text": "switched"}])
+    second["message"].update(
+        model="claude-model-b", id="msg_2", usage={"cache_creation_input_tokens": 4}
+    )
+    update = _assistant("a3", [{"type": "text", "text": "another observation"}])
+    update["message"].update(model="claude-model-a", id="msg_1", usage={"output_tokens": 12})
+    missing = _assistant("a4", [{"type": "text", "text": "unattributed"}])
+    del missing["message"]["model"]
+    events = [first, second, update, missing]
+    path = tmp_path / "example.jsonl"
+    sources = _write(path, events)
+    raw = path.read_bytes()
+    sid = claude_mirror.session_db_id(CLAUDE_UID)
+    async with StateDB(tmp_path / "state.db") as db:
+
+        async def ingest():
+            await claude_mirror.mirror_session(
+                db,
+                session_uid=CLAUDE_UID,
+                events=events,
+                tool_names={},
+                model="session-default",
+                source_path=str(path),
+                event_sources=sources,
+                max_preview_chars=4,
+            )
+            return await _rows(db, sid)
+
+        rows = await ingest()
+        assert rows == await ingest()
+        assert (await db.get_session(sid))["model"] == "session-default"
+
+    assert path.read_bytes() == raw
+    expected = {
+        "version": 1,
+        "source": "claude_jsonl",
+        "served_model": "claude-model-a",
+        "source_event_id": "a1",
+        "provider_message_id": "msg_1",
+    }
+    assert [r["node_metadata"].get("mirror_attribution") for r in rows] == [
+        {**expected, "usage": first["message"]["usage"]},
+        None,  # tool call between the two text fragments
+        expected,
+        {
+            **expected,
+            "served_model": "claude-model-b",
+            "source_event_id": "a2",
+            "provider_message_id": "msg_2",
+            "usage": {"cache_creation_input_tokens": 4},
+        },
+        {**expected, "source_event_id": "a3", "usage": {"output_tokens": 12}},
+        None,
+    ]
+    for row, i in zip(rows, [0, 0, 0, 1, 2, 3], strict=True):
+        pointer = row["node_metadata"]["mirror_source"]
+        start, length, digest = sources[i]
+        assert (
+            pointer["source_sha256"]
+            == hashlib.sha256(raw[start : start + length]).hexdigest()
+            == digest
+        )
+    for row, text in zip(
+        [rows[0], rows[2], *rows[3:]],
+        ["first fragment", "second fragment", "switched", "another observation", "unattributed"],
+        strict=True,
+    ):
+        assert row["content"]["assistant_response"] == text[:4]
+        assert row["node_metadata"]["mirror_source"]["content_sha256"] == content_sha256(
+            {**row["content"], "assistant_response": text}
+        )
+
+
+@pytest.mark.parametrize(
+    ("event_fields", "message_fields"),
+    [
+        ({}, {"model": None}),
+        ({}, {"model": {"label": "model"}}),
+        ({}, {"model": "model\n"}),
+        ({}, {"model": "unknown"}),
+        ({}, {"model": "<synthetic>"}),
+        ({}, {"model": "a" * 129}),
+        ({}, {"model": "https://example.invalid/model"}),
+        ({}, {"model": "token-example"}),
+        ({"isSynthetic": True}, {}),
+        ({"isApiErrorMessage": True}, {}),
+        ({}, {"role": "user"}),
+    ],
+)
+def test_claude_unobserved_assistant_model_keeps_its_text_without_attribution(
+    event_fields, message_fields
+):
+
+    event = _assistant("a1", [{"type": "text", "text": "visible text"}])
+    event.update(event_fields)
+    event["message"].update(message_fields)
+    row = claude_mirror.messages_for_event(event, CLAUDE_UID, {})[0].to_dict(mode="db")
+    assert row["content"]["assistant_response"] == "visible text"
+    assert "mirror_attribution" not in row["node_metadata"]
+    assert ("mirror_provider_error" in row["node_metadata"]) == bool(event.get("isApiErrorMessage"))
+
+
+@pytest.mark.parametrize(
+    ("event_id", "message_id", "usage", "expected"),
+    [
+        (
+            "a1",
+            "msg_1",
+            {
+                "input_tokens": True,
+                "output_tokens": -1,
+                "cache_read_input_tokens": 1.5,
+                "cache_creation_input_tokens": 2**63,
+                "private_note": "discard",
+            },
+            None,
+        ),
+        (
+            "a1",
+            "msg_1",
+            {"output_tokens": 2**63 - 1, "cache_read_input_tokens": "3"},
+            {"output_tokens": 2**63 - 1},
+        ),
+        ("a1", "msg_1", [], None),
+        ("a1", None, {"input_tokens": 3}, None),
+        (None, "msg_1", {"input_tokens": 3}, None),
+    ],
+)
+def test_claude_usage_requires_identified_source_and_observed_counts(
+    event_id, message_id, usage, expected
+):
+
+    event = _assistant(event_id, [{"type": "text", "text": "example"}])
+    event["message"].update(id=message_id, usage=usage)
+    row = claude_mirror.messages_for_event(event, CLAUDE_UID, {})[0].to_dict(mode="db")
+    observed = row["node_metadata"]["mirror_attribution"]
+    assert observed["served_model"] == event["message"]["model"]
+    assert observed.get("source_event_id") == event_id
+    assert observed.get("provider_message_id") == message_id
+    assert observed.get("usage") == expected
+
+
+def test_claude_mirror_attributes_only_emitted_assistant_text():
+    events = [
+        _claude_input()[0],
+        _assistant("a1", [{"type": "tool_use", "id": "t1", "name": "noop", "input": {}}]),
+        _assistant("a2", [{"type": "thinking", "thinking": "example"}]),
+    ]
+    rows = []
+    for event in events:
+        event["message"].update(model="claude-model-a", id="msg_1", usage={"input_tokens": 8})
+        rows.extend(claude_mirror.messages_for_event(event, CLAUDE_UID, {}))
+    assert [type(row).__name__ for row in rows] == ["Instruction", "ActionRequest"]
+    assert all("mirror_attribution" not in row.metadata for row in rows)

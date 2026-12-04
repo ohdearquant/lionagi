@@ -121,6 +121,7 @@ def test_local_shadow_logs_a_warning(write_plugin, plugin_home, caplog):
     _write_plugin_profile(
         write_plugin, "wr", "web-research", "researcher", "---\nmodel: from-plugin\n---\n\nbody\n"
     )
+    _write_plugin_profile(write_plugin, "zz", "another", "researcher", "a plugin role")
     agents_dir = plugin_home / ".lionagi" / "agents"
     agents_dir.mkdir(parents=True)
     (agents_dir / "researcher.md").write_text("---\nmodel: from-local\n---\n\nlocal body\n")
@@ -128,7 +129,10 @@ def test_local_shadow_logs_a_warning(write_plugin, plugin_home, caplog):
     with caplog.at_level("WARNING", logger="lionagi.cli.warn"):
         load_agent_profile("researcher")
 
-    assert any("web-research" in rec.message for rec in caplog.records)
+    assert [msg for msg in caplog.messages if "declared by plugin" in msg] == [
+        "agent profile 'researcher' is also declared by plugin(s) another, web-research; "
+        "using the local file (load the plugin's version with '<plugin>/researcher')."
+    ]
 
 
 def test_disabled_plugin_profile_is_unreachable(write_plugin):

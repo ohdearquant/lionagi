@@ -445,6 +445,10 @@ def _resolve_agent_target(target: AgentTarget, cwd: Path) -> dict[str, Any]:
         _validate_prompt,
     )
 
+    if not target.prompt.strip():
+        raise ValueError(
+            "target.prompt must not be empty: an agent schedule passes it to the agent as its task"
+        )
     source = "target.model" if target.model else f"profile {target.profile!r}"
     if not isinstance(resolved_model, str):
         raise ValueError(
@@ -1794,6 +1798,8 @@ class ApplyResult:
     unchanged: int
     disabled: int
     adopted: int = 0
+    # The id each CREATE row was written with, by qualified name.
+    created_ids: dict[str, str] = field(default_factory=dict)
 
 
 async def apply_schedule_set(
@@ -1908,4 +1914,5 @@ async def apply_schedule_set(
         unchanged=sum(1 for e in plan if e.action == "UNCHANGED"),
         disabled=sum(1 for e in plan if e.action == "DISABLE"),
         adopted=sum(1 for e in plan if e.action == "ADOPT"),
+        created_ids={row["name"]: row["id"] for row in creates},
     )

@@ -158,6 +158,29 @@ async def test_a_normal_stop_keeps_the_shutdown_order(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.asyncio
+async def test_dispatch_read_engine_is_lazy_and_disposed_at_each_shutdown(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from lionhub.state import _dispatch_reads
+
+    app, _ = _recording_lifespan(monkeypatch)
+    instance = _instance()
+    first = SimpleNamespace(dispose=AsyncMock())
+    second = SimpleNamespace(dispose=AsyncMock())
+    make_engine = Mock(side_effect=[first, second])
+    monkeypatch.setattr(_dispatch_reads, "make_engine", make_engine)
+    for position, expected in enumerate((first, second)):
+        async with app.lifespan(instance):
+            assert make_engine.call_count == position
+            borrow = instance.state.dispatch_read_engine
+            assert borrow("synthetic-store") is borrow("synthetic-store") is expected
+            expected.dispose.assert_not_awaited()
+        assert instance.state.dispatch_read_engine is None
+        expected.dispose.assert_awaited_once()
+    assert make_engine.call_count == 2
+
+
+@pytest.mark.asyncio
 async def test_a_failed_reconciliation_stops_the_scheduler_and_disarms(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

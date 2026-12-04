@@ -265,7 +265,7 @@ def test_operator_grants_are_exact_and_never_restore_state_store_settings(grant)
 
 @pytest.mark.parametrize(
     ("global_metadata", "detail"),
-    [("unreadable", "could not be read"), ("invalid-lookup", "secrets.lookup section")],
+    [("unreadable", "could not be read"), ("invalid-lookup", "secrets.lookup in")],
 )
 def test_unknown_declarations_refuse_instead_of_using_a_partial_deny_set(
     monkeypatch, global_metadata, detail
@@ -288,12 +288,34 @@ def test_unknown_declarations_refuse_instead_of_using_a_partial_deny_set(
         command_environment()
 
     message = str(excinfo.value)
-    assert "~/.lionagi/settings.yaml" in message
+    from lionagi.version import __version__
+
+    # The file this process reads and the release reading it.
+    assert str(settings_source.user_settings_path()) in message
+    assert f"lionagi {__version__}" in message
     assert detail in message
     assert file_text not in message
     assert excinfo.value.__cause__ is None
     if global_metadata == "unreadable":
         assert excinfo.value.__suppress_context__ is True
+
+
+def test_settings_kept_under_home_while_lionagi_home_names_none_refuse_as_they_are(
+    tmp_path, monkeypatch
+):
+    from lionagi._settings import SettingsLocationError
+    from lionhub.tools.command_env_metadata import command_environment
+
+    home = tmp_path / "home"
+    (home / ".lionagi").mkdir(parents=True)
+    (home / ".lionagi" / "settings.yaml").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / "chosen"))
+
+    # The refusal names both files; it is not reported as a file that could not be read.
+    with pytest.raises(SettingsLocationError) as excinfo:
+        command_environment()
+    assert "could not be read" not in str(excinfo.value)
 
 
 @pytest.mark.parametrize("declared", [False, True], ids=["undeclared", "declared"])

@@ -266,6 +266,7 @@ is:
 |---|---|
 | `completed` | `run.completed.ok` |
 | `completed_empty` | `run.completed_empty.no_evidence` |
+| `completed_empty` when a declared completion marker is still present, its file is missing, or its path resolves outside the run's working directory, after the last allowed continuation (ADR-0108 Amendment 3) | `run.completed_empty.marker_present` |
 | `timed_out` | `run.timed_out.deadline` |
 | `aborted` | `run.cancelled.sigint` in `resolve_run_reason`; other writers may use `run.aborted.user` |
 | `cancelled` after external SIGTERM | `run.cancelled.sigterm` |
@@ -526,8 +527,7 @@ changing it changes which reason scripts and operators see.
 
 ### D5 — Status writes are atomic, guarded, and auditable
 
-[ADR-0141 D1](ADR-0141-recorded-chain-decisions-for-schedule-runs.md#d1-the-scheduler-records-its-selection-in-the-terminal-write)
-proposes schedule-run rules for terminal changes and carrying forward a stored decision.
+Schedule-run terminal writes follow [ADR-0141 D1](ADR-0141-recorded-chain-decisions-for-schedule-runs.md#d1-the-scheduler-records-its-selection-in-the-terminal-write).
 
 The universal write contract is:
 

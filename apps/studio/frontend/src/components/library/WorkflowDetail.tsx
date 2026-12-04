@@ -9,22 +9,35 @@ import {
 } from "@/lib/api";
 import type { CreatedWorkflowDef, WorkflowDef, WorkflowSpec, EngineDef } from "@/lib/api";
 import { emptySpec } from "@/lib/workflow/validation";
+import WorkflowLaunch from "./WorkflowLaunch";
 import WorkflowEditor from "@/components/workflow/WorkflowEditor";
 import DrawerBackButton from "@/components/ui/DrawerBackButton";
 import DrawerHeader from "@/components/ui/DrawerHeader";
 import SectionLabel from "@/components/ui/SectionLabel";
 import Button from "@/components/ui/Button";
+import { observeRead } from "@/lib/observeRead";
 
 interface WorkflowDetailProps {
   id: string;
   onBack?: () => void;
+  onSaved?: () => void;
+  onLaunched?: (id: string) => void;
   /** Runs after the workflow is deleted; the list drops its row and selection. */
   onDeleted?: () => void;
 }
 
-export function WorkflowDetail({ id, onBack, onDeleted }: WorkflowDetailProps) {
+export function WorkflowDetail({
+  id,
+  onBack,
+  onDeleted,
+  onSaved,
+  onLaunched,
+}: WorkflowDetailProps) {
   const t = useTranslations("workflow");
-  const [def, setDef] = useState<WorkflowDef | null>(null);
+  const [def, setDef] = useState<Pick<
+    WorkflowDef,
+    "id" | "name" | "revision" | "spec_json"
+  > | null>(null);
   const [engineDefs, setEngineDefs] = useState<EngineDef[]>([]);
   // The editor's engine picker reads its own catalog, which is a separate
   // source from the workflow: a failure or a pending response there must leave
@@ -44,7 +57,6 @@ export function WorkflowDetail({ id, onBack, onDeleted }: WorkflowDetailProps) {
   }, [id]);
 
   useEffect(() => {
-    let alive = true;
     /* eslint-disable react-hooks/set-state-in-effect */
     setLoading(true);
     setError(null);
@@ -52,20 +64,12 @@ export function WorkflowDetail({ id, onBack, onDeleted }: WorkflowDetailProps) {
     setArmedDelete(false);
     /* eslint-enable react-hooks/set-state-in-effect */
 
-    getWorkflowDef(id)
-      .then((d) => {
-        if (alive) setDef(d);
-      })
-      .catch((e) => {
-        if (alive) setError(e instanceof Error ? e.message : t("loadError"));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-
-    return () => {
-      alive = false;
-    };
+    return observeRead(
+      getWorkflowDef(id),
+      setDef,
+      (e) => setError(e instanceof Error ? e.message : t("loadError")),
+      setLoading,
+    );
   }, [id, t]);
 
   useEffect(() => {
@@ -99,14 +103,19 @@ export function WorkflowDetail({ id, onBack, onDeleted }: WorkflowDetailProps) {
       const savedId = def.id;
       setSaving(true);
       try {
-        await updateWorkflowDef(def.id, { spec_json: spec });
-        const updated = await getWorkflowDef(def.id);
-        if (currentId.current === savedId) setDef(updated);
+        const updated = await updateWorkflowDef(savedId, {
+          spec_json: spec,
+          expected_revision: def.revision,
+        });
+        if (currentId.current === savedId) {
+          setDef({ ...def, revision: updated.revision, spec_json: spec });
+          onSaved?.();
+        }
       } finally {
         setSaving(false);
       }
     },
-    [def],
+    [def, onSaved],
   );
 
   const handleDelete = useCallback(async () => {
@@ -132,10 +141,19 @@ export function WorkflowDetail({ id, onBack, onDeleted }: WorkflowDetailProps) {
     );
   }
   if (error || !def) {
-    return <div className="p-4 text-meta text-status-failure">{error ?? t("notFound")}</div>;
+    return (
+      <div>
+        {onBack && <DrawerBackButton onClick={onBack}>{t("back")}</DrawerBackButton>}
+        <div role="alert" className="p-4 text-meta text-status-failure">
+          {error ?? t("notFound")}
+        </div>
+      </div>
+    );
   }
 
-  const spec: WorkflowSpec = def.spec_json ?? emptySpec();
+  const spec: WorkflowSpec = def.spec_json
+    ? { ...def.spec_json, nodes: def.spec_json.nodes ?? [], edges: def.spec_json.edges ?? [] }
+    : emptySpec();
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -162,6 +180,17 @@ export function WorkflowDetail({ id, onBack, onDeleted }: WorkflowDetailProps) {
       <div className="min-h-0 flex-1">
         <WorkflowEditor
           initialSpec={spec}
+          runControls={
+            onLaunched &&
+            ((dirty) => (
+              <WorkflowLaunch
+                key={`${def.id}:${def.revision}`}
+                workflow={def}
+                dirty={dirty || saving}
+                onLaunched={onLaunched}
+              />
+            ))
+          }
           engineDefs={engineDefs}
           engineCatalog={engineCatalog}
           onRetryEngineCatalog={() => setEngineAttempt((attempt) => attempt + 1)}

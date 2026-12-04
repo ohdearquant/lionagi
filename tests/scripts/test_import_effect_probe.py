@@ -84,6 +84,7 @@ def test_main_reports_import_failure_in_record_and_exit_status(tmp_path, monkeyp
         probe, "pwd", SimpleNamespace(getpwuid=lambda uid: SimpleNamespace(pw_dir=str(account)))
     )
     monkeypatch.setenv("HOME", str(scratch))
+    monkeypatch.setenv("LIONAGI_HOME", str(scratch / ".lionagi"))
     monkeypatch.setenv("TMPDIR", str(scratch))
     monkeypatch.setattr(
         sys,

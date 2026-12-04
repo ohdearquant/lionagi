@@ -24,6 +24,9 @@ from lionhub.providers.model_spec import (
     reclamp_effort_for_model,
 )
 from tests._core_imports import ROOT
+from tests._provider_cli_fixtures import (
+    refuse_codex_compatibility_lookup as refuse_codex_compatibility_lookup,
+)
 from tests.service.test_hub_absent_characterization import _run_blocked
 
 
@@ -34,16 +37,6 @@ def global_ultra(tmp_path, monkeypatch):
     )
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
     return tmp_path
-
-
-@pytest.fixture
-def refuse_codex_compatibility_lookup(monkeypatch):
-    from lionhub.providers import model_spec
-
-    def unexpected_lookup(*args, **kwargs):
-        pytest.fail("A selected Codex adapter called the adapter-less default")
-
-    monkeypatch.setattr(model_spec, "codex_unset_effort_default", unexpected_lookup)
 
 
 class TestTheStudioOperatorSeam:
@@ -238,6 +231,7 @@ class TestTheRequestModelBackstop:
         (parent / "codex" / "work.config.toml").write_text('model = "gpt-5.6-sol"\n')
         (child / "codex" / "work.config.toml").write_text('model = "gpt-5.3-codex-spark"\n')
         monkeypatch.setenv("HOME", str(parent))
+        monkeypatch.setenv("LIONAGI_HOME", str(parent / ".lionagi"))
 
         from lionhub.providers.openai.codex import CodexCodeRequest
 
@@ -343,6 +337,7 @@ class TestTheRequestModelBackstop:
         ambient_home = tmp_path / "ambient-home"
         ambient_home.mkdir()
         monkeypatch.setenv("HOME", str(ambient_home))
+        monkeypatch.setenv("LIONAGI_HOME", str(ambient_home / ".lionagi"))
 
         from lionhub.providers.openai.codex import CodexCodeRequest
 
@@ -382,6 +377,7 @@ class TestTheRequestModelBackstop:
 
         monkeypatch.delenv("CODEX_HOME", raising=False)
         monkeypatch.setenv("HOME", str(decoy_home))
+        monkeypatch.setenv("LIONAGI_HOME", str(decoy_home / ".lionagi"))
         monkeypatch.setattr(_codex_profile, "_account_home", lambda: account_home)
 
         from lionhub.providers.openai.codex import CodexCodeRequest

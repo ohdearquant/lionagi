@@ -557,11 +557,24 @@ following fields. A nullable value is `null` when the producer lacks that fact.
 | `sender` | string or null | Sender label for routing. CLI `--notify-sender` is caller-supplied and carries no attestation. MCP submit retains its sender validation. |
 | `cwd` | string or null | The run's working directory. MCP may launch the notifier from a different directory for signing. |
 | `output_dir` | string or null | The known artifact root or recorded run output directory. |
+| `correlation_id` | string or null | The caller's own value, given as `--correlation-id` on `li agent`, `li o flow`, `li o fanout` and `li play`, or as `correlation_id` on an MCP submit. At most 200 characters, never empty, and holding no control, format or surrogate character and no line or paragraph separator: any other value is refused at the flag and at submit, so the run never starts; a caller with no value leaves it out. Returned unchanged; `null` when the caller gave none. A resumed flow keeps the value it started with unless the resume passes its own, which replaces it. Like `sender`, it is caller-supplied and carries no attestation. It is stored in the job record, on the child's argv and in the notice environment, so it must not hold a secret. |
+| `correlation` | object | The run's lifecycle ids: `invocation_id`, `session_id`, `schedule_run_id` and `run_id`, each a string or `null`. |
 
-Existing payload fields remain available as extensions, including `entity`,
-`correlation` and `artifacts` on lifecycle notices, and `target` on MCP
-notices. The explicit flow/play `--notify` override keeps its legacy payload.
-Python callbacks receive the existing `RunTerminalEnvelope`.
+Three producers send a terminal notice. Each sends every field above, so one
+reader handles all three; they differ only in the fields they add beside them.
+
+| Producer | Sent when | Fields added beside the common ones |
+| --- | --- | --- |
+| `notify.on_terminal` executable in settings | A CLI run ends, or a durable notice is replayed | `schema`, `event_id`, `durable`, `entity`, `previous_status`, `terminal_status`, `occurred_at`, `artifacts` |
+| MCP job notice | An MCP job completes or is reaped | `target`, `reason_detail` when one was recorded, `resume_id` for agent jobs |
+| `--notify` override on `li agent`, `li o flow`, `li o fanout` and `li play` | That run ends | `invocation_id`, `kind`, `playbook`, `save_dir`, `exit_class`, `started_at`, `ended_at`, `final_response`, `final_response_truncated`, `final_response_path`, and `completion_marker_state` (`present`, `cleared`, `missing` or `outside`) for a `li agent` run whose completion marker a check decided |
+
+On an MCP notice `output_dir` is the run's recorded artifact root when that is an
+absolute path, and the `correlation` ids are kept only when each is a string of
+at most 200 characters. The `--notify` override keeps every key it sent before
+the common fields joined it. Engine notices do not take `--correlation-id`, so
+their `correlation_id` is `null`. Python callbacks receive the existing
+`RunTerminalEnvelope`.
 
 ### `state/artifact_verifier.py`
 
@@ -585,6 +598,11 @@ Python callbacks receive the existing `RunTerminalEnvelope`.
   `refused_spawn` evidence distinguish it from a run that never requested more
   work. The same reason is preserved when child sessions roll up to an
   invocation.
+- `RunReasons.FAILED_DEGRADED_EMPTY`: an engine run degraded (budget or
+  deadline) and ended with no result text at all. `li engine run` records it
+  `failed`, names it `degraded_empty` in the outcome envelope, and exits 1, as
+  it does when every agent fails. A degraded run that still produced text stays
+  `completed`.
 - `ScheduleReasons` — the `schedule.skipped.` prefix is **not** the full set of
   reasons a skipped `schedule_run` can carry. `DEFERRED_CAPACITY` and
   `BUDGET_EXHAUSTED` land on skipped rows without that prefix, and a third
@@ -1470,20 +1488,9 @@ compat even though the underlying binary is `agy`.
   `model` (a concrete agy display name) wins over `effort` by default. `reapply_effort=True`
   exists specifically to let a new `effort` replace the suffix baked into a *persisted* prior
   resolution (e.g. `li agent -r ... --effort ...`), while a `model` the caller explicitly typed
-  in the current turn still wins regardless. A free-form name that is neither a listed alias nor
-  an exact display name, and contains `pro`, `flash`, `gemini` or a Gemini 4 family word, picks
-  its family in this order: Pro (3.1 Pro); a dotted version it spells out, with a one- or
-  two-digit major and any number of dotted parts (3.8 or 3.6 Flash, any other 3.5 Flash; a date
-  such as `2026.10` or a three-digit number is not a version); exactly one Gemini 4 family word
-  (that family); a major version 4 that is not part of a longer number and is followed by neither
-  a letter nor a numeral of any script, nor by a dot and one of those, with no other word than
-  a tier or one of `gemini`, `google`, `v`, `preview`, `latest`, `exp`, `experimental`
-  (4 Argon); otherwise 3.5 Flash. A name with two
-  family words, or a major version 4 beside another word (`gemini-4-flash`, `gemini-4-xenon`),
-  could name a family the table does not list, so it passes through unchanged for agy to accept
-  or reject rather than being served as Argon. Its tier comes from a `low` / `high` / `xhigh` /
-  `max` word in the name (`xhigh` / `max` are XHigh on Neon and Hydrogen), else Medium (Low for
-  Pro). Any other name passes through unchanged for agy to reject. `li agent` records the
+  in the current turn still wins regardless. Known aliases also accept release qualifiers such as `preview` and
+  supported tier words. A new version, unknown family, custom model or unfamiliar display name
+  passes verbatim to agy, even when its name contains `pro`, `flash` or an effort suffix. `li agent` records the
   resolved name in run.json as `resolved_model`, beside `model`.
 - **No per-tool stdout events.** `stream_gemini_cli`'s `on_tool_use`/`on_tool_result`
   callbacks are accepted for interface parity with other CLI providers but never fire in this
@@ -1674,6 +1681,32 @@ and Hydrogen families, and Gemini 3.1 Pro has no Medium tier, so lionagi's 8-lev
 `none|minimal|low|medium|high|xhigh|max|ultra` vocabulary collapses onto this scale via
 `_GEMINI_EFFORT_CLAMP`, with `xhigh`, `max` and `ultra` taking XHigh where it exists.
 
+An agy invalid-model refusal records `run.failed.provider_invalid_model`. A failed sign-in
+records `run.failed.provider_auth`. An exhausted individual quota records
+`run.failed.provider_quota_exhausted`. Each is terminal for the current request. If agy gives
+a reset duration, the run manifest and MCP failure cause include `retry_after_seconds`.
+Other rate limits and temporary capacity failures retain their retry classification.
+
+A Codex or OpenAI refusal that asks the caller to check the plan and billing details is a spend
+or billing limit. It also records `run.failed.provider_quota_exhausted`, with no
+`retry_after_seconds`, because the provider names no reset.
+
+Retry eligibility by class, as the run reason and the MCP job record's `failure_cause.retryable`
+report it:
+
+| Class | Run reason | Retry |
+|-------|------------|-------|
+| `ProviderQuotaExhaustedError` | `run.failed.provider_quota_exhausted` | No. `retry_after_seconds` says when, if the provider gave a reset |
+| `ProviderQuotaError` | `run.failed.provider_retryable` | Yes, after the limit resets. A Codex limit's reset time, in the provider's words, is `last_limit` in `account.list` |
+| `ProviderAuthError` | `run.failed.provider_auth` | No. Sign in again first |
+| `ProviderInvalidModelError` | `run.failed.provider_invalid_model` | No. Name a model the provider knows |
+| `ProviderUnsupportedModelError`, `ProviderContextError`, `ProviderSafetyError`, `ProviderPermissionError` | `run.failed.provider_nonretryable` | No |
+| `ProviderCapacityError`, `ProviderStreamDisconnectError`, `ProviderTeardownError`, `ProviderAdapterError` | `run.failed.provider_retryable` | Yes |
+
+`li agent` prints the classified provider's first diagnostic line and run reason code once.
+Use `li agent --debug` to include the traceback. A turn that delivered partial text keeps its
+partial-output exit code.
+
 ### `rate_limited_processor.py`
 
 - `start_replenishing()` — its cancellation handler wraps `await self.start()` too, so a
@@ -1758,6 +1791,35 @@ emits (recall, compose, auto_feedback, remember) to isolate its writes to a name
 posteriors — pinning a namespace is required, not optional, wherever writes must stay isolated.
 Currently only the write verb honors namespace (read verbs reject unknown params); this is
 forward-wired for when reads grow namespace scoping too.
+
+An agent profile names the khive store the provider uses with
+`khive_injection: {mcp_config: <path>}`. The path is absolute (a leading `~` expands) and names
+an MCP config file in the `{"mcpServers": {...}}` form that holds exactly one khive server, a
+server whose command is `kkernel`; recall, compose, auto_feedback and writeback all call that
+server in place of the default `kkernel mcp`. `agent/factory.py::_register_providers` reads the
+file when the agent is built, before the fail-open around policy construction, through
+`tools/khive_injection.py::_named_store_server`. A path that is not absolute, a file that cannot
+be read or parsed, a file naming no khive server or more than one, and a command not found on
+this machine each raise a `ValueError` naming the profile, so the agent does not start and its
+recall never falls back to the default store. So does a server whose env sets `KHIVE_NAMESPACE`,
+`KHIVE_CONFIG`, `KHIVE_DB`, `KHIVE_SOCKET`, `KHIVE_PID` or `HOME`: attribution removes those
+names from the `env` of every server whose command is `kkernel` that an agent is handed (the
+socket and its pid hand the server to a khive process that is already running and serves its
+own store, and `HOME` holds the default database and config), so the file names a database or
+config file in the server's args. The removal covers the server entry's own `env` only: a
+server starts with the environment of the process that launches it, with the entry's `env` on
+top, so a value set in that environment still reaches it. A namespace cannot be chosen in the
+args either: attribution removes a namespace option from them. This is the one store a child's
+khive server may choose. `_named_store_server` returns the server as a `_NamedStoreServer`, and
+`KhiveInjectionProvider` keeps `--config` and `--db` only on a server of that type. On every
+other server whose command is `kkernel` that a child is handed, one passed straight to
+`KhiveInjectionProvider` with an `actor` included, attribution
+(`agent/khive_actor.py::attribute_khive_servers`) refuses `--config` and `--db` in the args with
+a `ConfigurationError` naming the server and the option, since each would choose another store
+and `--config` would also choose the namespaces the actor reads. A setting that names no store
+keeps the fail-open: a policy that fails to construct is logged and the agent runs without
+injection.
+Once the agent runs, a named store's transport failures degrade a turn like the default's do.
 
 ### `sandbox.py`
 

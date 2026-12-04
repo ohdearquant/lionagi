@@ -319,8 +319,10 @@ FIELD_CASES: dict[str, tuple[object, object, object]] = {
 # reduction through ``model_copy``. ``profile_deny_read`` renders only into a permission
 # profile, so its command line is tested with the child sandbox's own tests. ``scratch_dir`` is
 # runtime state that renders only with a permission profile, so its command line is tested
-# with the codex scratch tests. Each has its own test below.
+# with the codex scratch tests. ``containment_profile`` never renders: only a containment
+# refusal reads it. Each has its own test below.
 EXTRA_REDUCED_FIELDS: tuple[str, ...] = (
+    "containment_profile",
     "env",
     "exclusive_mcp_names",
     "profile_deny_read",
@@ -345,6 +347,21 @@ def test_profile_deny_read_reduces_hostile_copy_values(tmp_path):
     assert codex_mod._plain_request(request).profile_deny_read == ("/opt/keys",)
     request = request.model_copy(update={"profile_deny_read": [1]})
     with pytest.raises(TypeError, match="profile_deny_read entry 0"):
+        codex_mod._plain_request(request)
+
+
+def test_containment_profile_reduces_hostile_copy_values(tmp_path):
+    request = _contained(tmp_path).model_copy(
+        update={"containment_profile": _TextThatReadsAsSomethingElse("reviewer")}
+    )
+    plain = codex_mod._plain_request(request).containment_profile
+    assert type(plain) is str
+    assert plain == "reviewer"
+    tail = request._containment_refusal_tail()
+    assert "Agent profile 'reviewer' contains this launch" in tail
+    assert HOSTILE not in tail
+    request = request.model_copy(update={"containment_profile": 1})
+    with pytest.raises(TypeError, match="containment_profile must be text"):
         codex_mod._plain_request(request)
 
 
@@ -1191,6 +1208,7 @@ _CHECK_AND_SPAWN_PATH: dict[str, set[str]] = {
         "_argument_text_fields",
         "_ndjson_from_cli",
         "_refuse_an_unusable_working_directory",
+        "_containment_refusal_tail",
     },
     "_cli_subprocess.py": {
         "raise_if_env_is_not_a_string_map",

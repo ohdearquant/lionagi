@@ -442,7 +442,7 @@ class OperatorCoordinator:
             """Keep the turn's outcome for the record written after teardown.
 
             Teardown closes the canonical run before the turn becomes terminal.
-            Its result can also override the engine outcome in compatibility mode.
+            A lost terminal write or a compatibility refusal can change the recorded outcome.
             """
             nonlocal deferred_outcome, deferred_error
             deferred_outcome = outcome
@@ -587,16 +587,36 @@ class OperatorCoordinator:
             # canonical snapshot still exists before the run link is emitted.
             await write_resumable_operator_snapshot(run_branch, run_dir.branches_dir)
 
-            live = await cli_runs.setup_agent_persist(
-                run_branch,
-                agent_name="Operator",
-                artifacts_path=str(run_dir.artifact_root),
-                model=resolved_model,
-                provider=resolved_provider,
-                project=turn_row["context"].get("project"),
-                run_id=run_dir.run_id,
-                share_db=False,
-            )
+            try:
+                live = await cli_runs.setup_agent_persist(
+                    run_branch,
+                    agent_name="Operator",
+                    artifacts_path=str(run_dir.artifact_root),
+                    model=resolved_model,
+                    provider=resolved_provider,
+                    project=turn_row["context"].get("project"),
+                    run_id=run_dir.run_id,
+                    share_db=False,
+                )
+            except cli_runs._RunningSessionAdmissionError as exc:
+                # Setup refused before admitting this turn. Its fresh run id cannot identify
+                # the execution already attached to the conversation's branch.
+                terminal_status = "failed"
+                terminal_exc = exc
+                await record(
+                    "failed",
+                    {
+                        "code": "conflict",
+                        "message": str(exc),
+                        "retryable": False,
+                        "details": {
+                            "runId": None,
+                            "blockingSessionId": exc.session_id,
+                            "href": f"/runs/{exc.session_id}",
+                        },
+                    },
+                )
+                return
             if live is None:
                 raise RuntimeError("Could not create the canonical Operator run")
             run_id = live["session_id"]
@@ -726,7 +746,8 @@ class OperatorCoordinator:
             # concluding nothing was recorded.
             from lionhub.state.compat import refusal_in
 
-            refusal = refusal_in(exc)
+            original_refusal = refusal_in(exc)
+            refusal = original_refusal
             orphaned_session = None
             recovery_complete = run_dir is None
             recovery_cancelled = None
@@ -756,6 +777,7 @@ class OperatorCoordinator:
                     )
                     from lionhub.state.db import (
                         ForeignLineageError,
+                        SchemaMigrationRequiredError,
                         SchemaTooNewError,
                         UnrecognizedStoreError,
                     )
@@ -763,11 +785,17 @@ class OperatorCoordinator:
                     refusal = refusal_in(recovery_exc)
                     if refusal is None and isinstance(
                         recovery_exc,
-                        (ForeignLineageError, SchemaTooNewError, UnrecognizedStoreError),
+                        (
+                            ForeignLineageError,
+                            SchemaMigrationRequiredError,
+                            SchemaTooNewError,
+                            UnrecognizedStoreError,
+                        ),
                     ):
                         # The recovery opens the store natively, and a store another application
                         # manages, one at a later schema than this package, or one holding tables
-                        # this package never creates refuses that open: no retry would change it.
+                        # this package never creates refuses that open. A store requiring explicit
+                        # migration also refuses until the operator runs the migration.
                         refusal = recovery_exc
             if live is not None:
                 run_id = live["session_id"]
@@ -794,7 +822,7 @@ class OperatorCoordinator:
                         "code": "store_refused",
                         "message": (
                             f"{refusal}; run recovery did not complete"
-                            if not recovery_complete and refusal is not refusal_in(exc)
+                            if not recovery_complete and refusal is not original_refusal
                             else str(refusal)
                         ),
                         "retryable": False,
@@ -894,13 +922,11 @@ class OperatorCoordinator:
                                 last_link.exception(),
                             )
                 if live is not None:
-                    from lionhub.orchestration.runs import teardown_agent_persist
-
                     # Teardown runs to its end through a cancel, held like the checkpoint's:
                     # interrupted, it would leave the session and run.json as they stood and
                     # lose the status a refusal decided.
                     teardown = asyncio.ensure_future(
-                        teardown_agent_persist(
+                        cli_runs.teardown_agent_persist(
                             live,
                             status=terminal_status,
                             exception=terminal_exc,
@@ -913,7 +939,31 @@ class OperatorCoordinator:
                             early_failure = early_failure or exc
                     if not teardown.cancelled() and teardown.exception() is None:
                         status = teardown.result()
-                        if _in_compatibility_mode(live.get("db")):
+                        lost = cli_runs.lost_terminal_write(
+                            live, requested=terminal_status, exception=terminal_exc, returned=status
+                        )
+                        if lost is not None:
+                            run_id = live["session_id"]
+                            terminal_status = (
+                                "cancelled" if deferred_outcome == "cancelled" else "failed"
+                            )
+                            error = dict(deferred_error or {"code": "service_failure"})
+                            previous = error.get("message", "")
+                            error.update(
+                                message=(
+                                    f"{previous} The state store could not confirm the "
+                                    f"{lost['status']} status for Session {run_id}. "
+                                    f"The recorded status is {status}."
+                                ).lstrip(),
+                                retryable=False,
+                                details={
+                                    **error.get("details", {}),
+                                    "runId": run_id,
+                                    "href": f"/runs/{run_id}",
+                                },
+                            )
+                            await record(terminal_status, error)
+                        elif _in_compatibility_mode(live.get("db")):
                             # In compatibility mode run.json records the status teardown
                             # decided, as `li agent`'s does: a turn the engine finished fails
                             # when the store refused one of its writes (ADR-0128 D6). Only a
@@ -1008,9 +1058,9 @@ class OperatorCoordinator:
         """Write a turn's record after teardown has decided the run's status.
 
         In compatibility mode, the record follows the status teardown decided and a refused
-        write fails the turn. Otherwise it keeps the engine's outcome. When the outcome is
-        unchanged, preserve its error, including a cancellation's own message. A failure to
-        write the turn record is logged: run.json must still be written.
+        write fails the turn. A lost terminal write is reflected in the recorded outcome and error.
+        Preserve the recorded error when the outcome is unchanged, including on cancellation.
+        Log a turn-record failure so the final run.json write can still proceed.
         """
         outcome = _TURN_OUTCOME_BY_STATUS.get(terminal_status, "failed")
         error = recorded_error

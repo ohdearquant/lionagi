@@ -149,23 +149,13 @@ class Parser:
 
             if self.match(TokenType.LVAR_OPEN):
                 lvar = self.parse_lvar()
-                if lvar.alias in aliases:
-                    raise ParseError(
-                        f"Duplicate alias '{lvar.alias}' - aliases must be unique across lvars and lacts",
-                        self.current_token(),
-                    )
-                aliases.add(lvar.alias)
+                self._register_alias(aliases, lvar)
                 lvars.append(lvar)
                 continue
 
             if self.match(TokenType.LACT_OPEN):
                 lact = self.parse_lact()
-                if lact.alias in aliases:
-                    raise ParseError(
-                        f"Duplicate alias '{lact.alias}' - aliases must be unique across lvars and lacts",
-                        self.current_token(),
-                    )
-                aliases.add(lact.alias)
+                self._register_alias(aliases, lact)
                 lacts.append(lact)
                 continue
 
@@ -186,157 +176,90 @@ class Parser:
 
         return Program(lvars=lvars, lacts=lacts, out_block=out_block)
 
-    def parse_lvar(self) -> Lvar | RLvar:
-        self.expect(TokenType.LVAR_OPEN)
+    def _register_alias(self, aliases: set[str], declaration: Lvar | RLvar | Lact) -> None:
+        if declaration.alias in aliases:
+            raise ParseError(
+                f"Duplicate alias '{declaration.alias}' - aliases must be unique across lvars and lacts",
+                self.current_token(),
+            )
+        aliases.add(declaration.alias)
+
+    def _parse_declaration(
+        self, opener: TokenType, closer: TokenType, tag: str, subject: str
+    ) -> tuple[str | None, str | None, str, str | None, str]:
+        self.expect(opener)
         self.skip_newlines()
 
-        first_id = self.expect(TokenType.ID).value
-        extra_id: str | None = None
-
+        first = self.expect(TokenType.ID).value
+        model = field = extra_id = None
+        has_explicit_alias = False
         if self.match(TokenType.DOT):
             self.advance()
+            model = first
             field = self.expect(TokenType.ID).value
-            model = first_id
-
+            alias = field
             if self.match(TokenType.ID):
                 alias = self.current_token().value
                 self.advance()
                 has_explicit_alias = True
-            else:
-                alias = field
-                has_explicit_alias = False
-
-            is_raw = False
         elif self.match(TokenType.ID):
-            # Forgiving 2-ID no-dot pattern: <lvar name alias>...</lvar>
-            # First ID is treated as a redundant hint, second as the alias.
+            # The first ID in the two-token form is a hint for OUT shortcuts.
             alias = self.current_token().value
             self.advance()
-            extra_id = first_id
-            model = None
-            field = None
-            has_explicit_alias = True
-            is_raw = True
+            extra_id = first
         else:
-            alias = first_id
-            model = None
-            field = None
-            has_explicit_alias = False
-            is_raw = True
+            alias = first
 
         self.expect(TokenType.GT)
         self.skip_newlines()
-
         if not self.source_text:
             raise ParseError(
-                "Parser requires source_text for content extraction",
-                self.current_token(),
+                f"Parser requires source_text for {subject} extraction", self.current_token()
             )
 
-        if is_raw:
-            if extra_id:
-                pattern = rf"<lvar\s+{re.escape(extra_id)}\s+{re.escape(alias)}\s*>(.*?)</lvar>"
-            else:
-                pattern = rf"<lvar\s+{re.escape(alias)}\s*>(.*?)</lvar>"
-        else:
+        # Only manually constructed ID tokens can supply an empty model name.
+        # Preserve the historical action parser's bare-pattern fallback for it.
+        if model is not None and (tag == "lvar" or model):
+            header = rf"{re.escape(model)}\.{re.escape(field)}"
             if has_explicit_alias:
-                pattern = rf"<lvar\s+{re.escape(model)}\.{re.escape(field)}\s+{re.escape(alias)}\s*>(.*?)</lvar>"
-            else:
-                pattern = rf"<lvar\s+{re.escape(model)}\.{re.escape(field)}\s*>(.*?)</lvar>"
+                header += rf"\s+{re.escape(alias)}"
+        elif extra_id:
+            header = rf"{re.escape(extra_id)}\s+{re.escape(alias)}"
+        else:
+            header = re.escape(alias)
 
+        closing = f"</{tag}>"
+        pattern = rf"<{tag}\s+{header}\s*>(.*?){closing}"
+        missing_close = f"Unclosed {tag} tag - missing {closing}"
         match = re.search(pattern, self.source_text, re.DOTALL)
         if not match:
-            if "</lvar>" not in self.source_text:
-                raise ParseError("Unclosed lvar tag - missing </lvar>", self.current_token())
+            if closing not in self.source_text:
+                raise ParseError(missing_close, self.current_token())
             raise ParseError(
-                f"Could not extract lvar content with pattern: {pattern}",
+                f"Could not extract {tag} {subject} with pattern: {pattern}",
                 self.current_token(),
             )
 
-        content = match.group(1).strip()
-
-        while not self.match(TokenType.LVAR_CLOSE):
+        value = match.group(1).strip()
+        while not self.match(closer):
             if self.match(TokenType.EOF):
-                raise ParseError("Unclosed lvar tag - missing </lvar>", self.current_token())
+                raise ParseError(missing_close, self.current_token())
             self.advance()
+        self.expect(closer)
+        return model, field, alias, extra_id, value
 
-        self.expect(TokenType.LVAR_CLOSE)
-
-        if is_raw:
+    def parse_lvar(self) -> Lvar | RLvar:
+        model, field, alias, extra_id, content = self._parse_declaration(
+            TokenType.LVAR_OPEN, TokenType.LVAR_CLOSE, "lvar", "content"
+        )
+        if model is None:
             return RLvar(alias=alias, content=content, extra_id=extra_id)
         return Lvar(model=model, field=field, alias=alias, content=content)
 
     def parse_lact(self) -> Lact:
-        self.expect(TokenType.LACT_OPEN)
-        self.skip_newlines()
-
-        first_id = self.expect(TokenType.ID).value
-        has_explicit_alias = False
-        extra_id: str | None = None
-
-        if self.match(TokenType.DOT):
-            self.advance()
-            field = self.expect(TokenType.ID).value
-            model = first_id
-
-            if self.match(TokenType.ID):
-                alias = self.current_token().value
-                self.advance()
-                has_explicit_alias = True
-            else:
-                alias = field
-                has_explicit_alias = False
-        elif self.match(TokenType.ID):
-            # Forgiving 2-ID no-dot pattern: <lact name alias>...</lact>
-            # First ID is a redundant hint (often a function name); second is the alias.
-            alias = self.current_token().value
-            self.advance()
-            extra_id = first_id
-            model = None
-            field = None
-            has_explicit_alias = True
-        else:
-            model = None
-            field = None
-            alias = first_id
-            has_explicit_alias = True
-
-        self.expect(TokenType.GT)
-        self.skip_newlines()
-
-        if not self.source_text:
-            raise ParseError(
-                "Parser requires source_text for call extraction", self.current_token()
-            )
-
-        if model:
-            if has_explicit_alias:
-                pattern = rf"<lact\s+{re.escape(model)}\.{re.escape(field)}\s+{re.escape(alias)}\s*>(.*?)</lact>"
-            else:
-                pattern = rf"<lact\s+{re.escape(model)}\.{re.escape(field)}\s*>(.*?)</lact>"
-        elif extra_id:
-            pattern = rf"<lact\s+{re.escape(extra_id)}\s+{re.escape(alias)}\s*>(.*?)</lact>"
-        else:
-            pattern = rf"<lact\s+{re.escape(alias)}\s*>(.*?)</lact>"
-
-        match = re.search(pattern, self.source_text, re.DOTALL)
-        if not match:
-            if "</lact>" not in self.source_text:
-                raise ParseError("Unclosed lact tag - missing </lact>", self.current_token())
-            raise ParseError(
-                f"Could not extract lact call with pattern: {pattern}",
-                self.current_token(),
-            )
-
-        call = match.group(1).strip()
-
-        while not self.match(TokenType.LACT_CLOSE):
-            if self.match(TokenType.EOF):
-                raise ParseError("Unclosed lact tag - missing </lact>", self.current_token())
-            self.advance()
-
-        self.expect(TokenType.LACT_CLOSE)
-
+        model, field, alias, extra_id, call = self._parse_declaration(
+            TokenType.LACT_OPEN, TokenType.LACT_CLOSE, "lact", "call"
+        )
         if alias in PYTHON_RESERVED and alias not in _warned_action_names:
             _warned_action_names.add(alias)
             warnings.warn(

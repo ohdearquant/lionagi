@@ -114,6 +114,7 @@ class TestSymlinkEscapeIsRejected:
 
         # Patch Path.home() so lionagi_home resolves inside tmp_path.
         monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
 
         # Invoke _start_docker directly; it will call our fake subprocess.run.
         studio_mod._start_docker(host="127.0.0.1", api_port=8765, frontend_port=3000)

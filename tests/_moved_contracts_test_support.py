@@ -148,7 +148,7 @@ profile = SimpleNamespace(
     name="example", extra={"tools": ["Read"], "allowed_tools": ["Read"]}
 )
 with patch(old + "._PROFILE_TOOL_FIELDS", ("tools",)):
-    assert second._profile_tool_settings(profile) == {"tools": "Read"}
+    assert second._profile_tool_settings(profile) == {"tools": ["Read"]}
 with patch(new + "._PROFILE_TOOL_FIELDS", ("allowed_tools",)):
     assert first._profile_tool_settings(profile) == {"allowed_tools": ["Read"]}
 """

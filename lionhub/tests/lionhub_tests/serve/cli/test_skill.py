@@ -83,6 +83,7 @@ class TestResolveSkillPath:
         (skills_dir / "alpha").mkdir(parents=True)
         (skills_dir / "alpha" / "SKILL.md").write_text("body\n")
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         p, err = resolve_skill_path("missing")
         assert p is None
         assert "not found" in err
@@ -95,6 +96,7 @@ class TestResolveSkillPath:
         target = target_dir / "SKILL.md"
         target.write_text("---\nname: empaco\n---\nbody\n")
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         p, err = resolve_skill_path("empaco")
         assert err is None
         assert str(p) == str(target)
@@ -108,6 +110,7 @@ class TestResolveSkillPath:
         linked.mkdir()
         (linked / "SKILL.md").symlink_to("../shared/body.md")
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
 
         path, err = resolve_skill_path("foo")
 
@@ -118,6 +121,7 @@ class TestResolveSkillPath:
 class TestListSkillNames:
     def test_empty_when_no_dir(self, monkeypatch, tmp_path):
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         assert list_skill_names() == []
 
     def test_lists_only_dirs_with_skill_md(self, monkeypatch, tmp_path):
@@ -130,6 +134,7 @@ class TestListSkillNames:
         (skills_dir / "incomplete").mkdir()  # no SKILL.md
         (skills_dir / "stray_file.md").write_text("stray\n")  # file, not dir
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         assert list_skill_names() == ["alpha", "beta"]
 
 
@@ -141,12 +146,14 @@ class TestReadSkillBody:
             "---\nname: x\ndescription: y\n---\n\n# Body\n\ncontent\n"
         )
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         body, err = read_skill_body("x")
         assert err is None
         assert body == "# Body\n\ncontent\n"
 
     def test_missing_skill_returns_error(self, monkeypatch, tmp_path):
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         body, err = read_skill_body("nope")
         assert body is None
         assert "not found" in err
@@ -160,6 +167,7 @@ class TestLiSkillCLI:
             "---\nname: hello\ndescription: greet\n---\n# Greeting\n\nHi.\n"
         )
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
 
         code = cli_main(["skill", "hello"])
         assert code == 0
@@ -172,6 +180,7 @@ class TestLiSkillCLI:
             d.mkdir(parents=True)
             (d / "SKILL.md").write_text("x\n")
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
 
         code = cli_main(["skill", "list"])
         assert code == 0
@@ -185,6 +194,7 @@ class TestLiSkillCLI:
         content = "---\nname: full\n---\nbody\n"
         (d / "SKILL.md").write_text(content)
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
 
         code = cli_main(["skill", "show", "full"])
         assert code == 0
@@ -192,11 +202,13 @@ class TestLiSkillCLI:
 
     def test_skill_no_args_usage(self, monkeypatch, tmp_path, capsys):
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         code = cli_main(["skill"])
         assert code == 1
         assert "Usage" in capsys.readouterr().out
 
     def test_skill_flag_before_name_errors(self, monkeypatch, tmp_path):
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
         code = cli_main(["skill", "--bad"])
         assert code == 1

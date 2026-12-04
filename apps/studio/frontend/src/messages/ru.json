@@ -25,9 +25,6 @@
     "footer": {
       "healthy": "Бэкенд исправен",
       "unhealthy": "Бэкенд недоступен",
-      "db": "DB",
-      "version": "v",
-      "ecosystemLink": "khive.ai",
       "ecosystemPrefix": "Lion Studio — часть экосистемы ",
       "ecosystemSuffix": " для разработчиков.",
       "ecosystemNewTab": "открывается в новой вкладке"
@@ -39,143 +36,27 @@
       "attention": "Внимание"
     },
     "topbar": {
-      "khiveLink": "khive.ai",
       "newTab": "открывается в новой вкладке"
     }
   },
   "runResume": {
-    "title": "Continue this run",
-    "description": "Send a follow-up into the saved branch, even after the original run finished.",
-    "branch": "Branch",
-    "chooseBranch": "Choose a branch",
-    "instruction": "Follow-up instruction",
-    "placeholder": "What should this branch do next?",
-    "instructionRequired": "Enter a follow-up instruction.",
-    "noBranches": "This run has no resumable branch.",
-    "failed": "Could not resume this run.",
-    "copyFailed": "Could not copy the command.",
-    "accepted": "Follow-up accepted",
-    "viewActivity": "View activity",
-    "submitting": "Resuming…",
-    "submit": "Resume",
-    "shortcut": "⌘/Ctrl+Enter",
     "checkingAvailability": "Проверяется, можно ли возобновить этот запуск…",
     "availabilityFailed": "Не удалось определить, можно ли возобновить этот запуск.",
     "notResumable": "Этот запуск нельзя возобновить.",
     "continueDescription": "Повторяет сохранённый план с места остановки — без новой инструкции, без выбора ветки.",
-    "continueSubmit": "Продолжить",
-    "cli": {
-      "title": "CLI escape hatch",
-      "copy": "Copy",
-      "copied": "Copied",
-      "help": "Use this command in a terminal if browser resume is unavailable."
-    }
+    "continueSubmit": "Продолжить"
   },
   "operator": {
-    "title": "Operator",
-    "command": "Toggle Operator",
-    "ariaLabel": "Operator conversation",
-    "close": "Close Operator",
-    "resize": "Resize Operator",
-    "loading": "Loading conversation",
-    "stop": "Stop",
-    "stopping": "Stopping…",
-    "retry": "Retry",
-    "newConversation": "Start a new conversation",
-    "jumpToLatest": "Jump to latest",
-    "loadOlder": "Load earlier activity",
-    "connection": {
-      "idle": "Ready",
-      "connecting": "Connecting",
-      "open": "Live",
-      "reconnecting": "Reconnecting",
-      "error": "Connection error"
-    },
-    "empty": {
-      "title": "What should we do?",
-      "body": "Ask Operator to investigate, explain, launch work, or prepare a change. Work it starts remains visible across Studio.",
-      "example": "Try: “Show me what needs attention.”"
-    },
-    "error": {
-      "title": "Conversation unavailable"
-    },
-    "errors": {
-      "load": "Could not load this conversation.",
-      "send": "Could not send this instruction.",
-      "stop": "Could not stop the current turn.",
-      "decision": "Could not record that decision.",
-      "effect": "Could not acknowledge this interface action.",
-      "rename": "Could not rename this conversation.",
-      "pin": "Could not update this conversation.",
-      "archive": "Could not update this conversation.",
-      "fork": "Could not fork this conversation."
-    },
     "composer": {
-      "label": "Instruction",
-      "placeholder": "Ask Operator to investigate or run something…",
-      "busyPlaceholder": "Operator is working…",
-      "hint": "Enter to send · Shift+Enter for a new line",
-      "send": "Send",
-      "sending": "Sending…",
       "autoAllow": "Автоматически разрешать предложения"
-    },
-    "message": {
-      "you": "You",
-      "operator": "Operator",
-      "copy": "Copy",
-      "copied": "Copied"
-    },
-    "tool": {
-      "read": "read",
-      "draft": "draft",
-      "done": "Tool completed",
-      "failed": "Tool failed"
-    },
-    "proposal": {
-      "ariaLabel": "Action requiring permission",
-      "title": "Permission required",
-      "noTarget": "No versioned target",
-      "review": "Review exact command",
-      "elided": "Part of this command is hidden. Allow approves all of it.",
-      "elidedCharacters": "{count} characters are hidden. Allow approves all of it.",
-      "risk": {
-        "mutate": "change",
-        "execute": "execute",
-        "admin": "admin"
-      },
-      "allow": "Allow",
-      "deny": "Deny",
-      "deciding": "Saving…",
-      "resolved": "Decision recorded"
-    },
-    "confirmation": {
-      "required": "Waiting for your decision",
-      "confirmed": "Permission granted",
-      "denied": "Permission denied",
-      "cancelled": "Action cancelled",
-      "expired": "Permission expired",
-      "executed": "Approved action completed"
-    },
-    "effect": {
-      "requested": "Requested interface action: {kind}"
     },
     "truncation": {
       "title": "Часть этого оборота не сохранена",
       "summary": "Не сохранено кадров: {frames} · {size}",
       "limit": " · предел: {limit}"
     },
-    "outcome": {
-      "completed": "Turn completed",
-      "failed": "Turn failed",
-      "cancelled": "Turn stopped"
-    },
-    "run": {
-      "open": "Open run"
-    },
     "model": {
-      "label": "Model",
       "default": "По умолчанию",
-      "unavailable": "{model} (unavailable)",
       "recommendedGroup": "{provider} · рекомендуется",
       "legacyGroup": "Устаревший выбор",
       "efforts": "Усилие: {efforts}",
@@ -185,27 +66,6 @@
     "effort": {
       "label": "Усилие",
       "default": "По умолчанию"
-    },
-    "list": {
-      "toggle": "Conversations",
-      "ariaLabel": "Conversations",
-      "ariaLabelSelected": "Conversations: {title}",
-      "filter": {
-        "active": "Active",
-        "archived": "Archived",
-        "all": "All"
-      },
-      "pin": "Pin",
-      "unpin": "Unpin",
-      "archive": "Archive",
-      "unarchive": "Unarchive",
-      "fork": "Fork",
-      "forking": "Forking…",
-      "rename": "Rename",
-      "renameAriaLabel": "Rename {title}",
-      "renamePlaceholder": "Conversation title",
-      "empty": "No conversations yet",
-      "untitled": "Untitled conversation"
     }
   },
   "playfield": {
@@ -233,14 +93,10 @@
     "filterPlaybook": "Плейбук",
     "filterSkill": "Навык",
     "filterPlugin": "Плагин",
-    "filterEngine": "Движок",
     "searchPlaceholder": "Фильтр по имени или описанию…",
     "newWorkflow": "Новый рабочий процесс",
     "newAgent": "Новый агент",
     "loading": "Загрузка…",
-    "loadError": "Some catalog sources are unavailable.",
-    "detailEmptyTitle": "Choose something to inspect",
-    "detailEmptyBody": "Select an item from the catalog to see its configuration and activity.",
     "empty": {
       "all": "Элементы не найдены.",
       "allHint": "Создайте первого агента или рабочий процесс, чтобы начать.",
@@ -281,7 +137,6 @@
       "saveDone": "Сохранено",
       "createTitle": "Новый рабочий процесс",
       "createName": "Имя рабочего процесса",
-      "createNamePlaceholder": "my-workflow",
       "createSpec": "Спецификация (YAML)",
       "createSpecPlaceholder": "description: Что делает этот рабочий процесс\nprompt: |\\n  Ваша инструкция здесь",
       "creating": "Создание…",
@@ -299,7 +154,6 @@
       "fieldModel": "Модель",
       "fieldEffort": "Усилие",
       "fieldPermission": "Разрешение",
-      "fieldYolo": "Yolo",
       "modelPlaceholder": "например, claude/claude-sonnet-4-6",
       "systemPromptPlaceholder": "Системный промпт…",
       "versionCount": "{count, plural, one {# версия} few {# версии} many {# версий} other {# версии}}",
@@ -320,10 +174,8 @@
       "skillTools": "Разрешённые инструменты",
       "skillInstructions": "Инструкции",
       "pluginHooks": "Хуки",
-      "pluginMcp": "MCP",
       "pluginMcpServers": "MCP-серверы",
       "pluginHooksSection": "Настройка хуков",
-      "pluginReadmeSection": "README",
       "yes": "Да",
       "no": "Нет",
       "usageCoverage": "Охват отслеживания этого навыка или плагина неизвестен; показаны только зарегистрированные вызовы. Доля успеха учитывает успешные выполнения среди завершённых записей. Время недавних записей отсчитывается от обновления.",
@@ -356,41 +208,6 @@
     "tabsAria": "Вкладки библиотеки",
     "masterAria": "Каталог библиотеки",
     "detailAria": "Сведения об элементе",
-    "filterMcp": "MCP Server",
-    "newMcpServer": "New MCP Server",
-    "mcp": {
-      "transport": "Transport",
-      "transportStdio": "Command (stdio)",
-      "transportHttp": "URL (http)",
-      "command": "Command",
-      "commandPlaceholder": "e.g. npx",
-      "args": "Arguments",
-      "argsPlaceholder": "One argument per line",
-      "env": "Environment",
-      "envPlaceholder": "KEY=value, one per line",
-      "envHint": "Values are never shown once saved. Leave a KEY= line as-is to keep it, or delete the line to remove that key.",
-      "envValuesHidden": "Values are never sent back to the browser once saved.",
-      "noEnv": "No environment variables configured.",
-      "url": "URL",
-      "timeout": "Timeout (seconds)",
-      "enabled": "Enabled",
-      "disabled": "Disabled",
-      "checkConnection": "Check connection",
-      "checking": "Checking…",
-      "lastCheck": "Last connection check",
-      "neverChecked": "Never checked",
-      "connectionOk": "Connected",
-      "connectionFailed": "Failed",
-      "validationOk": "Configuration is valid.",
-      "remove": "Remove",
-      "confirmDelete": "Remove MCP server \"{name}\"? This cannot be undone.",
-      "createTitle": "New MCP Server",
-      "createName": "Server name",
-      "createNamePlaceholder": "my-server",
-      "creating": "Creating…",
-      "create": "Create",
-      "createError": "Could not create this server."
-    },
     "filterHooks": "Хуки",
     "hooks": {
       "title": "Хуки",
@@ -469,7 +286,6 @@
       "model": "Модель",
       "effort": "Усилие",
       "project": "Проект",
-      "id": "ID",
       "started": "Запущено",
       "duration": "Длительность",
       "plays": "Play",
@@ -494,7 +310,6 @@
       "statTokensIn": "Входные токены",
       "statTokensOut": "Выходные токены",
       "statTopic": "Тема",
-      "statPlay": "Play",
       "statPlaybook": "Рабочий процесс",
       "waitingMessages": "Ожидание сообщений…",
       "noMessages": "Сообщения не записаны",
@@ -547,34 +362,8 @@
       "collapseGraph": "Свернуть граф выполнения",
       "closeExpandedGraph": "Закрыть",
       "nodeNoBranch": "Ветка для «{node}» не найдена — этот шаг ещё не начался.",
-      "viewGraph": "Graph",
-      "viewList": "List",
-      "viewToggleLabel": "Graph or list view",
-      "selectedNode": "Selected: {node}",
       "controls": {
-        "pause": "Pause",
-        "pausePhasePausing": "Pausing…",
-        "pausePhasePaused": "Paused",
-        "resume": "Resume gate",
-        "steer": "Steer",
-        "steerSend": "Send",
-        "steerPlaceholder": "Message to steer the run…",
-        "confirmYes": "Confirm",
-        "confirmCancel": "Cancel",
-        "proposeFailed": "Could not propose the command.",
-        "confirmFailed": "Could not confirm the command.",
-        "confirm": {
-          "pause": "Confirm pause?",
-          "resume": "Confirm resume?",
-          "message": "Confirm sending this message?"
-        },
         "reason": {
-          "run-terminal": "This run has ended.",
-          "agent-no-pause-seam": "An agent run has no pause seam inside a single turn — steer instead.",
-          "no-live-consumer": "This run is a mirrored or imported session, so no runner would deliver a control.",
-          "already-pause-requested": "A pause has already been requested.",
-          "not-paused": "The run is not paused.",
-          "still-pausing": "Still finishing in-flight operations.",
           "no-executable-path": "Пока нет команды, которая бы это выполнила.",
           "no-project-scope": "У этого запуска нет проекта, поэтому управление не может быть авторизовано."
         }
@@ -596,8 +385,6 @@
     "health": {
       "stateDb": "БД состояния",
       "stateDbSuffix": "БД состояния",
-      "wal": "WAL",
-      "walSuffix": "WAL",
       "phantoms": "Фантомные сессии",
       "phantomsNone": "Не обнаружено",
       "manageLink": "Управлять в обслуживании →",
@@ -608,12 +395,10 @@
     },
     "maintenance": {
       "vacuum": "VACUUM",
-      "checkpoint": "Checkpoint",
       "prune": "Удалить фантомы",
       "running": "Выполняется…",
       "done": "Готово",
       "error": "Ошибка",
-      "checkpointWal": "Checkpoint WAL",
       "pruneOldData": "Очистить старые данные",
       "vacuumDb": "VACUUM DB",
       "prunePhantoms": "{count, plural, one {Удалить # фантомную сессию} few {Удалить # фантомные сессии} many {Удалить # фантомных сессий} other {Удалить # фантомной сессии}}",
@@ -657,7 +442,6 @@
       "switchToLight": "Переключить на светлую",
       "switchToDark": "Переключить на темную",
       "switchToEn": "Переключить на английский",
-      "switchToZh": "切换为中文",
       "english": "английский",
       "chinese": "китайский"
     },
@@ -724,7 +508,6 @@
     "cal": {
       "today": "Сегодня",
       "next": "след.",
-      "runCount": "×{count}",
       "more": "+{count, plural, one {# еще} few {# еще} many {# еще} other {# еще}}",
       "noItems": "На этот день ничего нет.",
       "prevPeriod": "Предыдущий",
@@ -748,7 +531,6 @@
       "description": "Описание",
       "descriptionPlaceholder": "Необязательное описание",
       "triggerType": "Тип триггера",
-      "triggerCron": "Cron",
       "triggerInterval": "Интервал",
       "triggerGithub": "Опрос GitHub",
       "cronExpr": "Выражение Cron",
@@ -768,7 +550,6 @@
       "kindAgent": "Агент",
       "kindFlow": "Поток",
       "kindFanout": "Разветвление",
-      "kindPlay": "Play",
       "model": "Модель",
       "modelHint": "Запланированные действия выполняются через CLI — используйте модель claude_code/, codex/, gemini-cli/ или pi/. Строки провайдеров API завершаются ошибкой при срабатывании.",
       "agentName": "Имя агента",
@@ -800,7 +581,6 @@
       "descriptionPlaceholder": "Необязательное описание…",
       "sectionTrigger": "Триггер",
       "triggerType": "Тип триггера",
-      "triggerCron": "Cron",
       "triggerInterval": "Интервал",
       "triggerGithub": "Опрос GitHub",
       "cronExpr": "Выражение Cron",
@@ -820,7 +600,6 @@
       "kindAgent": "Агент",
       "kindFlow": "Поток",
       "kindFanout": "Разветвление",
-      "kindPlay": "Play",
       "model": "Модель",
       "modelHint": "Строка модели движка CLI, например claude_code/sonnet",
       "agentName": "Имя агента",
@@ -867,7 +646,6 @@
       "colNextFire": "Следующий запуск",
       "colActions": "Действия",
       "neverRun": "Никогда",
-      "notScheduled": "—",
       "editAction": "Изменить"
     },
     "trigger": {
@@ -939,7 +717,6 @@
       "back": "Назад",
       "loading": "Загрузка сессии…",
       "loadError": "Не удалось загрузить сессию.",
-      "id": "ID",
       "branches": "Ветки",
       "model": "Модель",
       "provider": "Провайдер",
@@ -963,22 +740,6 @@
       "empty": "Нет прошлых сессий, соответствующих фильтру.",
       "loadMore": "Загрузить еще",
       "loadingMore": "Загрузка…"
-    },
-    "filters": {
-      "searchPlaceholder": "Search sessions…",
-      "searchAria": "Search sessions by name or agent",
-      "allProjects": "All projects",
-      "noProject": "No project",
-      "projectAria": "Filter by project",
-      "projectSearchPlaceholder": "Search projects…",
-      "projectSearchAria": "Search projects",
-      "groupRecent": "Recent",
-      "groupAll": "All projects",
-      "noMatches": "No projects match your search",
-      "loadError": "Failed to load projects",
-      "retry": "Retry",
-      "dismiss": "Dismiss",
-      "clear": "Clear filters"
     }
   },
   "mission": {
@@ -986,9 +747,11 @@
       "title": "Центр управления",
       "subtitle": "Живое состояние системы — внимание, активные запуски, недавняя история",
       "ariaLabel": "Центр управления",
-      "summary": "{running, plural, one {# выполняется} few {# выполняются} many {# выполняются} other {# выполняется}} · {attention, plural, one {# требует внимания} few {# требуют внимания} many {# требуют внимания} other {# требует внимания}}"
+      "summary": "{running, plural, one {# выполняется} few {# выполняются} many {# выполняются} other {# выполняется}} · {attention, plural, one {# требует внимания} few {# требуют внимания} many {# требуют внимания} other {# требует внимания}}",
+      "summaryRunningOnly": "{running, plural, one {# выполняется} few {# выполняются} many {# выполняются} other {# выполняется}}"
     },
     "attention": {
+      "incomplete": "Данные об элементах, требующих внимания, неполны.",
       "title": "Требует внимания",
       "viewAll": "Показать все →",
       "open": "Открыть →",
@@ -997,7 +760,8 @@
         "failed": "сбой инфраструктуры",
         "stale": "устарело · нет активности",
         "stuck": "зависло · нет прогресса",
-        "gated": "ожидает подтверждения"
+        "gated": "ожидает подтверждения",
+        "unavailable": "Недоступно"
       },
       "more": "+{count, plural, one {# еще — показать все →} few {# еще — показать все →} many {# еще — показать все →} other {# еще — показать все →}}",
       "digestLatest": "последнее: {name} · {age} назад",
@@ -1054,8 +818,7 @@
         "colStatus": "Статус",
         "colUptime": "Время работы",
         "colLastActivity": "Последняя активность",
-        "colKind": "Тип",
-        "colId": "ID"
+        "colKind": "Тип"
       }
     },
     "recent": {
@@ -1191,6 +954,12 @@
     "tabAria": "вкладка {label}, {position} из {total}"
   },
   "workflow": {
+    "pinnedRevision": "Процесс {name} · версия {version}",
+    "unpinnedRevision": "Процесс {name} · версия не зафиксирована",
+    "recordedProfiles": "Записанные профили рабочих процессов",
+    "profileSourcePath": "Путь к исходному профилю",
+    "profileContentHash": "Хеш содержимого",
+    "profileToolSettings": "Настройки инструментов",
     "editorTitle": "Редактор рабочего процесса",
     "save": "Сохранить",
     "saving": "Сохранение…",
@@ -1207,9 +976,13 @@
     "nodeLabel": "Метка",
     "deleteNode": "Удалить узел",
     "paletteLabel": "Палитра узлов",
+    "runInputs": "Входные данные (JSON)",
+    "runBaseDir": "Базовый каталог",
+    "inputsObject": "Введите данные в виде объекта JSON.",
+    "sensitiveInput": "Для конфиденциальных данных нужен механизм разрешения ссылок.",
+    "saveBeforeRun": "Сохраните изменения перед запуском.",
     "createTitle": "Новый рабочий процесс",
     "createName": "Имя",
-    "createNamePlaceholder": "my-workflow",
     "createDescription": "Описание",
     "createDescriptionPlaceholder": "Что делает этот рабочий процесс?",
     "create": "Создать",
@@ -1221,19 +994,17 @@
     "engineModel": "Переопределение модели",
     "engineModelPlaceholder": "Оставьте пустым, чтобы использовать значение движка по умолчанию",
     "gateCondition": "Условие",
-    "gateConditionPlaceholder": "verdict == \"APPROVE\"",
     "gateConditionHint": "Второе исходящее ребро — ветка else.",
     "chatPrompt": "Промпт",
     "chatPromptPlaceholder": "Инструкция для этого шага чата…",
     "outgoingEdges": "Исходящие рёбра",
     "edgeCondition": "Условие",
-    "edgeConditionPlaceholder": "output == \"ok\"",
     "edgeConditionHint": "Проверяется при сохранении или запуске.",
     "edgeConditionWarning": "Возможно, это не является допустимым выражением — будет проверено повторно при сохранении.",
-    "edgeConditionTarget": "→ {target}",
     "edgeConditionInputUnsupported": "Условия не поддерживаются на рёбрах, исходящих от входного узла — используйте промежуточный узел для ветвления.",
     "noOutgoingEdges": "Нет исходящих рёбер",
     "kinds": {
+      "agent": "Агент",
       "input": "Ввод",
       "chat": "Чат",
       "parse": "Парсинг",
@@ -1241,7 +1012,6 @@
       "engine": "Движок",
       "gate": "Шлюз"
     },
-    "yamlPaneTitle": "YAML",
     "yamlApply": "Применить",
     "yamlDiscard": "Сбросить",
     "yamlMoreErrors": "+{count, plural, one {# еще} few {# еще} many {# еще} other {# еще}}",
@@ -1254,26 +1024,11 @@
     "rackEmpty": "Рабочих процессов пока нет."
   },
   "daemon": {
-    "unreachable": {
-      "title": "Studio needs a local lionagi daemon",
-      "body": "Studio couldn't reach a daemon at {base}. Default port is 8765; your data stays on your machine.",
-      "install": "pip install \"lionagi[studio]\"",
-      "run": "li studio"
-    },
-    "wrongApp": {
-      "title": "Another program is using this port",
-      "body": "Something answered at {base}, but it isn't a lionagi daemon.",
-      "fix": "Stop that program, or point the daemon at a different port:",
-      "command": "li studio --port 8766"
-    },
     "accessRequired": {
       "title": "Этому демону нужен токен доступа",
       "body": "Демон lionagi ответил по адресу {base}, но отклонил эту страницу. Демон принимает страницу с другого источника только с токеном доступа, а команда li studio передаёт его этой странице, когда открывает её.",
-      "fix": "Выполните это там, где работает демон, чтобы открыть Studio с доступом:",
-      "command": "li studio"
-    },
-    "retry": "Retry",
-    "dismiss": "Dismiss"
+      "fix": "Выполните это там, где работает демон, чтобы открыть Studio с доступом:"
+    }
   },
   "teams": {
     "title": "Команды",

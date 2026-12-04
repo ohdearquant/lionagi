@@ -32,7 +32,7 @@ from lionagi.ln.concurrency.errors import shield_quietly
 from lionagi.session.exchange import Exchange
 from lionhub.agent.casts.emission import SpawnRequest, TaskAssignment
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
-from lionhub.orchestration import normalize_dep_indices, plan, role_node_builder
+from lionhub.orchestration import _profile_mcp, normalize_dep_indices, plan, role_node_builder
 from lionhub.orchestration.console import progress
 from lionhub.orchestration.console import warn as _warn
 from lionhub.orchestration.flow.checkpoint import (
@@ -47,12 +47,14 @@ from lionhub.orchestration.flow.graph import (
     write_graph_copy,
 )
 from lionhub.orchestration.job import classify_exception
+from lionhub.orchestration.runs import RunDir
 from lionhub.orchestration.spawn import (
     _PROFILE_TOOL_FIELDS,
     _is_light_codex,
     parse_model_spec,
     strip_connector_grant,
 )
+from lionhub.state.lifecycle.notify_settings import check_correlation_id
 from lionhub.tools.communication.messenger import LionMessenger
 
 from .._agent_depth import stamp_worker_depth
@@ -432,6 +434,155 @@ def _artifact_directive(run, node_id: str, leg_expected: list[dict]) -> str:
     return note
 
 
+def _prior_artifact_dirs(
+    checkpoint_ops: dict[str, dict], source_run: RunDir | None
+) -> dict[str, Path]:
+    """Where each op a checkpoint completed keeps its files, keyed by agent id.
+
+    The op's own recorded directory wins: a resume carries the entry over unchanged,
+    so a chain of resumes still names the run that wrote the files. An entry from a
+    checkpoint written before ops recorded their directory falls back to the run
+    being resumed; a resume whose run being resumed was itself a resume is refused
+    before this, by _refuse_an_unrecorded_resume_chain.
+    """
+    dirs: dict[str, Path] = {}
+    for agent_id, entry in checkpoint_ops.items():
+        if not isinstance(entry, dict) or entry.get("status") != "completed":
+            continue
+        recorded = entry.get("artifact_dir")
+        if isinstance(recorded, str) and recorded:
+            dirs[agent_id] = Path(recorded)
+        elif source_run is not None:
+            dirs[agent_id] = source_run.agent_artifact_dir(agent_id)
+    return dirs
+
+
+class _ResumeLinkUnknownError(Exception):
+    """The records cannot say whether the run being resumed was itself a resume."""
+
+
+async def _source_run_resumed_from(source_run: RunDir, session_id: object) -> str | None:
+    """The run or session that the run being resumed itself resumed, or None when it resumed none.
+
+    run.json names the run for a resume made since runs recorded that link; before that,
+    only the session row's node_metadata named the session.
+
+    Raises:
+        _ResumeLinkUnknownError: run.json does not name the link and the session row cannot
+            answer: the checkpoint names no session, there is no state store, the store
+            cannot be read, or it holds no row for the session. None of these says the
+            run was not a resume.
+    """
+    with contextlib.suppress(OSError, UnicodeError, json.JSONDecodeError, AttributeError):
+        recorded = source_run.read_manifest().get("resumed_from_run")
+        if isinstance(recorded, str) and recorded:
+            return recorded
+    if not isinstance(session_id, str) or not session_id:
+        raise _ResumeLinkUnknownError("its checkpoint names no session")
+    from lionhub.state.db import StateDB, read_only_open_supported, state_db_known_absent
+
+    if state_db_known_absent():
+        raise _ResumeLinkUnknownError("there is no state store to read its session record from")
+    try:
+        async with StateDB(readonly=read_only_open_supported()) as db:
+            row = await db.get_session(session_id)
+    except Exception as exc:  # noqa: BLE001 - any failure leaves the question open
+        raise _ResumeLinkUnknownError(
+            f"its session record could not be read from the state store "
+            f"({type(exc).__name__}: {exc})"
+        ) from exc
+    if row is None:
+        raise _ResumeLinkUnknownError(
+            f"the state store holds no record of its session {session_id}"
+        )
+    node_metadata = row.get("node_metadata")
+    earlier = node_metadata.get("resumed_from") if isinstance(node_metadata, dict) else None
+    return earlier if isinstance(earlier, str) and earlier else None
+
+
+async def _refuse_an_unrecorded_resume_chain(
+    checkpoint: dict[str, Any], source_run: RunDir | None
+) -> None:
+    """Refuse a resume that cannot tell which run holds a completed op's files.
+
+    A checkpoint entry with no recorded directory was written before ops recorded one,
+    and _prior_artifact_dirs then takes the run being resumed as the run that wrote the
+    op. When that run was itself a resume it carried the op over without running it,
+    so the op's files are in an earlier run and its own directory for the op holds
+    none of them. The workers downstream would read nothing, so the resume is refused.
+    It is refused too when the records cannot say whether that run was a resume.
+    """
+    if source_run is None:
+        return
+    ops = checkpoint.get("ops")
+    unrecorded = sorted(
+        agent_id
+        for agent_id, entry in (ops.items() if isinstance(ops, dict) else ())
+        if isinstance(entry, dict)
+        and entry.get("status") == "completed"
+        and not (isinstance(entry.get("artifact_dir"), str) and entry["artifact_dir"])
+    )
+    if not unrecorded:
+        return
+    try:
+        earlier = await _source_run_resumed_from(source_run, checkpoint.get("session_id"))
+    except _ResumeLinkUnknownError as unknown:
+        raise FlowResumeError(
+            f"Resume refused: the checkpoint of run {source_run.run_id} does not record where "
+            f"operation(s) {', '.join(unrecorded)} wrote their files, and whether that run was "
+            f"itself a resume cannot be told: {unknown}. If it was, an earlier run holds those "
+            "files. Start a fresh run."
+        ) from unknown
+    if earlier is None:
+        return
+    raise FlowResumeError(
+        f"Resume refused: run {source_run.run_id} was itself a resume of {earlier}, and its "
+        f"checkpoint does not record where operation(s) {', '.join(unrecorded)} wrote their "
+        "files, which an earlier run holds. Start a fresh run."
+    )
+
+
+def _upstream_note(
+    run,
+    agent_ids: list[str],
+    deps: list[int],
+    prior_artifact_dirs: dict[str, Path],
+    *,
+    will_run: bool,
+) -> str:
+    """The upstream-deps pointer for one worker's artifact instructions.
+
+    An upstream op an earlier run completed is pointed at that run's directory, named
+    read-only in the worker's prompt. When the worker will run and such a directory is gone, the
+    resume is refused here, before any worker starts, rather than handing over a
+    directory that holds nothing.
+    """
+    parts = []
+    earlier = False
+    for j in deps:
+        dep_id = agent_ids[j]
+        prior = prior_artifact_dirs.get(dep_id)
+        if prior is None:
+            parts.append(f"step {j + 1} ({dep_id}): {run.agent_artifact_dir(dep_id)}/")
+            continue
+        if will_run and not prior.is_dir():
+            raise FlowResumeError(
+                f"Resume refused: operation {dep_id} completed in an earlier run, but its "
+                f"artifact directory {prior} is missing, so the operations that read its "
+                "files cannot run. Restore that directory or start a fresh run."
+            )
+        earlier = True
+        parts.append(f"step {j + 1} ({dep_id}): {prior}/ (earlier run, read-only)")
+    note = f" Upstream deps: {'; '.join(parts)}."
+    if earlier:
+        note += (
+            " A directory marked earlier run holds files an earlier run of this flow wrote;"
+            " read them there and do not change them. Write your own files only in your"
+            " artifact directory."
+        )
+    return note
+
+
 # ── Control poller (ADR-0069 D1–D3: session-control transport) ──────────────
 # `li o ctl pause|resume|msg` enqueues a session_controls row from a separate
 # process; this poller is the only consumer, verb-specific apply/stamp order.
@@ -716,171 +867,86 @@ async def _resolve_invocation_terminal_flow(
     *,
     fallback_status: str,
 ) -> tuple[str, str, str, list[dict], dict]:
+    from lionhub.orchestration._invocation_terminal import (
+        _child_evidence_refs,
+        _child_outcome,
+        _inspect_child_sessions,
+    )
     from lionhub.state.db import StateDB
     from lionhub.state.reasons import RunReasons
 
     async with StateDB() as db:
         sessions = await db.list_sessions_for_invocation(invocation_id)
-        child_statuses = [str(s.get("status") or "") for s in sessions]
-        evidence_refs = [{"kind": "session", "id": s["id"]} for s in sessions if s.get("id")]
-        metadata: dict = {"child_statuses": child_statuses}
+        status, evidence_refs, metadata = _inspect_child_sessions(sessions)
 
-        # Precedence: timed_out > failed > aborted > cancelled > completed_empty
-        # > completed. completed_empty outranks completed so one silently
-        # empty leg still taints the flow's terminal status.
-        if child_statuses:
-            if any(s == "timed_out" for s in child_statuses):
-                return (
-                    "timed_out",
-                    RunReasons.TIMED_OUT_DEADLINE,
-                    "Flow timed out because at least one child session timed out.",
-                    evidence_refs,
-                    metadata,
-                )
-            if any(s == "failed" for s in child_statuses):
-                return (
-                    "failed",
-                    RunReasons.FAILED_EXCEPTION,
-                    "Flow failed because at least one child session failed.",
-                    evidence_refs,
-                    metadata,
-                )
-            if any(s == "aborted" for s in child_statuses):
-                return (
-                    "aborted",
-                    RunReasons.CANCELLED_SIGINT,
-                    "Flow was aborted because at least one child session was aborted (SIGINT).",
-                    evidence_refs,
-                    metadata,
-                )
-            if any(s == "cancelled" for s in child_statuses):
-                return (
-                    "cancelled",
-                    RunReasons.CANCELLED_SYSTEM,
-                    "Flow was cancelled because at least one child session was cancelled.",
-                    evidence_refs,
-                    metadata,
-                )
-            if any(s == "completed_empty" for s in child_statuses) and all(
-                s in ("completed", "completed_empty") for s in child_statuses
+        if status == "completed":
+            # These reasons can qualify a clean completion in this order.
+            for reason, evidence_key, summary in (
+                (
+                    RunReasons.COMPLETED_SPAWN_REFUSED,
+                    "spawn_refused_session_ids",
+                    "Flow completed, but at least one child session refused "
+                    "reactively requested work because its spawn capacity "
+                    "was exhausted.",
+                ),
+                (
+                    RunReasons.COMPLETED_GATE_REJECTED,
+                    "gate_rejected_session_ids",
+                    "Flow completed successfully, but a gate rejected "
+                    "mid-DAG in at least one child session and its "
+                    "dependent subtree was short-circuited instead of "
+                    "running against the rejected baseline.",
+                ),
+                (
+                    RunReasons.COMPLETED_FINALIZE_ERROR,
+                    "finalize_error_session_ids",
+                    "Flow completed successfully, but at least one child "
+                    "session recorded a non-output finalize error (a "
+                    "best-effort teardown step failed after that "
+                    "child's own DAG already produced its result).",
+                ),
             ):
-                return (
-                    "completed_empty",
-                    RunReasons.COMPLETED_EMPTY_NO_EVIDENCE,
-                    "Flow exited clean but at least one child session produced no "
-                    "commits ahead of base and no artifacts.",
-                    evidence_refs,
-                    metadata,
-                )
-            if all(s == "completed" for s in child_statuses):
-                spawn_refused = [
-                    s
-                    for s in sessions
-                    if str(s.get("status_reason_code") or "") == RunReasons.COMPLETED_SPAWN_REFUSED
+                matching = [
+                    session
+                    for session in sessions
+                    if str(session.get("status_reason_code") or "") == reason
                 ]
-                if spawn_refused:
-                    spawn_metadata = dict(metadata)
-                    spawn_metadata["spawn_refused_session_ids"] = [
-                        s["id"] for s in spawn_refused if s.get("id")
-                    ]
-                    return (
-                        "completed",
-                        RunReasons.COMPLETED_SPAWN_REFUSED,
-                        "Flow completed, but at least one child session refused "
-                        "reactively requested work because its spawn capacity "
-                        "was exhausted.",
-                        [{"kind": "session", "id": s["id"]} for s in spawn_refused if s.get("id")],
-                        spawn_metadata,
-                    )
-                # A "completed" child may still carry COMPLETED_GATE_REJECTED
-                # (a gate rejected mid-DAG and short-circuited its dependent
-                # subtree) — surface that at the invocation level too, or it
-                # flattens back to a plain clean-pass COMPLETED_OK and the
-                # distinction this reason code exists for is lost.
-                gate_rejected = [
-                    s
-                    for s in sessions
-                    if str(s.get("status_reason_code") or "") == RunReasons.COMPLETED_GATE_REJECTED
-                ]
-                if gate_rejected:
-                    gate_metadata = dict(metadata)
-                    gate_metadata["gate_rejected_session_ids"] = [
-                        s["id"] for s in gate_rejected if s.get("id")
-                    ]
-                    return (
-                        "completed",
-                        RunReasons.COMPLETED_GATE_REJECTED,
-                        "Flow completed successfully, but a gate rejected "
-                        "mid-DAG in at least one child session and its "
-                        "dependent subtree was short-circuited instead of "
-                        "running against the rejected baseline.",
-                        [{"kind": "session", "id": s["id"]} for s in gate_rejected if s.get("id")],
-                        gate_metadata,
-                    )
-                # A "completed" child may still carry COMPLETED_FINALIZE_ERROR
-                # (a guarded best-effort teardown step failed) — surface that
-                # degraded reason at the invocation level rather than hiding it.
-                degraded = [
-                    s
-                    for s in sessions
-                    if str(s.get("status_reason_code") or "") == RunReasons.COMPLETED_FINALIZE_ERROR
-                ]
-                if degraded:
-                    degraded_metadata = dict(metadata)
-                    degraded_metadata["finalize_error_session_ids"] = [
-                        s["id"] for s in degraded if s.get("id")
-                    ]
-                    return (
-                        "completed",
-                        RunReasons.COMPLETED_FINALIZE_ERROR,
-                        "Flow completed successfully, but at least one child "
-                        "session recorded a non-output finalize error (a "
-                        "best-effort teardown step failed after that "
-                        "child's own DAG already produced its result).",
-                        [{"kind": "session", "id": s["id"]} for s in degraded if s.get("id")],
-                        degraded_metadata,
-                    )
-                return (
-                    "completed",
-                    RunReasons.COMPLETED_OK,
-                    "All child sessions completed successfully.",
-                    evidence_refs,
-                    metadata,
-                )
+                if matching:
+                    matched_evidence = _child_evidence_refs(matching)
+                    metadata[evidence_key] = [ref["id"] for ref in matched_evidence]
+                    return ("completed", reason, summary, matched_evidence, metadata)
 
-        if fallback_status == "completed":
-            return (
-                "completed",
-                RunReasons.COMPLETED_OK,
-                "Flow completed successfully.",
-                evidence_refs,
-                metadata,
+        if status == "aborted":
+            outcome = (
+                "aborted",
+                RunReasons.CANCELLED_SIGINT,
+                "Flow was aborted because at least one child session was aborted (SIGINT).",
             )
-        if fallback_status == "timed_out":
-            return (
+        elif status is not None:
+            outcome = _child_outcome(status, "Flow")
+        elif fallback_status == "completed":
+            outcome = ("completed", RunReasons.COMPLETED_OK, "Flow completed successfully.")
+        elif fallback_status == "timed_out":
+            outcome = (
                 "timed_out",
                 RunReasons.TIMED_OUT_DEADLINE,
                 "Flow exceeded its configured timeout.",
-                evidence_refs,
-                metadata,
             )
-        if fallback_status == "aborted":
-            return (
+        elif fallback_status == "aborted":
+            outcome = (
                 "aborted",
                 RunReasons.CANCELLED_SIGINT,
                 "Flow was aborted by the user (SIGINT).",
-                evidence_refs,
-                metadata,
             )
-        if fallback_status == "cancelled":
-            return (
+        elif fallback_status == "cancelled":
+            outcome = (
                 "cancelled",
                 RunReasons.CANCELLED_SYSTEM,
                 "Flow was cancelled by the runtime.",
-                evidence_refs,
-                metadata,
             )
-        return "failed", RunReasons.FAILED_EXCEPTION, "Flow failed.", evidence_refs, metadata
+        else:
+            outcome = ("failed", RunReasons.FAILED_EXCEPTION, "Flow failed.")
+        return (*outcome, evidence_refs, metadata)
 
 
 def _fallback_notify_reason(status: str) -> str:
@@ -929,6 +995,9 @@ def _flow_header_fn(w: dict, i: int, n: int) -> list[str]:
     deps = w.get("depends_on") or []
     dep_str = f"  deps: {', '.join(deps)}" if deps else ""
     tag = "  [spawned]" if w.get("spawned") else ""
+    status = w.get("status", "completed")
+    if status != "completed":
+        tag += f"  [{status}]"
     return [f"  {w['id']} ({w['name']}){tag}  [{w['model']}]{dep_str}"]
 
 
@@ -970,7 +1039,10 @@ class _DagState:
     # planned leg's actions= wiring. Populated in _build_dag's per-leg loop.
     worker_branches: dict[str, object] = field(default_factory=dict)
     messenger_bound: dict[str, bool] = field(default_factory=dict)
-    worker_profile_mcp_sources: dict[str, str] = field(default_factory=dict)
+    contained_worker_profiles: dict[str, str] = field(default_factory=dict)
+    # agent_id → the earlier run's directory for each op a resumed checkpoint
+    # completed; the op's checkpoint entry keeps naming it on every later resume.
+    prior_artifact_dirs: dict[str, Path] = field(default_factory=dict)
 
 
 @dataclass
@@ -1044,8 +1116,16 @@ async def _build_dag(
     reactive_spec: str,
     max_spawn: int,
     checkpoint_plan: list[dict] | None = None,
+    prior_artifact_dirs: dict[str, Path] | None = None,
 ) -> _DagState:
-    """Wire worker branches into the operation graph builder and snapshot to Studio."""
+    """Wire worker branches into the operation graph builder and snapshot to Studio.
+
+    *prior_artifact_dirs* names, for each op a resumed checkpoint completed, the
+    directory an earlier run wrote its files to. A worker that will run is pointed
+    there for such an upstream op, and the resume is refused before any worker
+    starts when that directory is gone.
+    """
+    prior_artifact_dirs = prior_artifact_dirs or {}
     assignments = plan_result.assignments
     agent_ids = plan_result.agent_ids
     dep_indices = plan_result.dep_indices
@@ -1068,7 +1148,7 @@ async def _build_dag(
     role_artifact_defaults: dict[str, dict | None] = {}
     worker_branches: dict[str, object] = {}
     worker_messenger_bound: dict[str, bool] = {}
-    worker_profile_mcp_sources: dict[str, str] = {}
+    contained_worker_profiles: dict[str, str] = {}
     spawn_assignees = sorted({ta.assignee for ta in assignments})
 
     # The plan is the run's own statement of which workers it will have, made
@@ -1080,7 +1160,7 @@ async def _build_dag(
     for i, ta in enumerate(assignments):
         try:
             entry = checkpoint_plan[i] if checkpoint_plan is not None else {}
-            recorded_source = (
+            recorded_profile_name = (
                 entry.get("profile_mcp_source") if entry.get("profile_mcp_disabled") else None
             )
             w_branch, w_model, w_profile, messenger_bound = await build_worker_branch(
@@ -1092,17 +1172,21 @@ async def _build_dag(
                 grant_spawn=_may_spawn(ta.assignee),
                 spawn_assignees=spawn_assignees,
                 modes=ta.modes or None,
-                **({"recorded_profile_mcp_source": recorded_source} if recorded_source else {}),
+                **(
+                    {"recorded_profile_mcp_source": recorded_profile_name}
+                    if recorded_profile_name
+                    else {}
+                ),
             )
         except BaseException as exc:
             attribute_worker_build_failure(exc, agent_id=agent_ids[i], role=ta.assignee)
             raise
         worker_branches[agent_ids[i]] = w_branch
         worker_messenger_bound[agent_ids[i]] = messenger_bound
-        if recorded_source:
-            worker_profile_mcp_sources[agent_ids[i]] = recorded_source
-        elif not env.bare and getattr(w_profile, "mcp", None) == "none":
-            worker_profile_mcp_sources[agent_ids[i]] = w_profile.name
+        if recorded_profile_name:
+            contained_worker_profiles[agent_ids[i]] = recorded_profile_name
+        elif not env.bare and getattr(w_profile, "mcp", None) == _profile_mcp.MCP_NONE:
+            contained_worker_profiles[agent_ids[i]] = w_profile.name
         worker_models.append(w_model)
         role_base.setdefault(ta.assignee, w_branch)
 
@@ -1128,11 +1212,13 @@ async def _build_dag(
             ctx.append({"assignment_inputs": list(ta.inputs)})
         artifact_note = _artifact_directive(env.run, agent_ids[i], leg_expected)
         if dep_indices[i]:
-            ups = "; ".join(
-                f"step {j + 1} ({agent_ids[j]}): {env.run.agent_artifact_dir(agent_ids[j])}/"
-                for j in dep_indices[i]
+            artifact_note += _upstream_note(
+                env.run,
+                agent_ids,
+                dep_indices[i],
+                prior_artifact_dirs,
+                will_run=agent_ids[i] not in prior_artifact_dirs,
             )
-            artifact_note += f" Upstream deps: {ups}."
         ctx.append({"artifact_instructions": artifact_note})
         if env.team_data:
             ctx.append(
@@ -1240,7 +1326,8 @@ async def _build_dag(
         role_artifact_defaults=role_artifact_defaults,
         worker_branches=worker_branches,
         messenger_bound=worker_messenger_bound,
-        worker_profile_mcp_sources=worker_profile_mcp_sources,
+        contained_worker_profiles=contained_worker_profiles,
+        prior_artifact_dirs=prior_artifact_dirs,
     )
 
 
@@ -1446,11 +1533,9 @@ def _reconstruct_spawned_nodes(
         # instruction and context.
         role_branch = rebuild_branch(assignee)
         if profile_mcp_disabled and entry["status"] == "failed" and retry_failed:
-            if getattr(env, "mcp_config_explicit", False):
-                raise CLIInputRefusedError(
-                    "resume refused: an agent profile declares mcp: none and cannot be combined "
-                    "with --mcp-config."
-                )
+            _profile_mcp.check_config_for(
+                CLIInputRefusedError, env.mcp_config_explicit, action="resume"
+            )
             # Reconstructed nodes are already in the graph, so the reactive spawn
             # callback never runs. Give this retry its own contained branch rather
             # than reusing the (possibly unrestricted) role or orchestrator.
@@ -1462,14 +1547,7 @@ def _reconstruct_spawned_nodes(
                 model = getattr(role_branch, "chat_model", None)
                 if model is not None:
                     strip_connector_grant(model.endpoint.config.kwargs)
-            role_branch.metadata["mcp_launch"] = {
-                "mcp_config": None,
-                "no_mcp_config": True,
-                "no_mcp_config_source": "profile",
-                "launch_dir": str(
-                    Path(getattr(env, "mcp_launch_dir", None) or os.getcwd()).resolve()
-                ),
-            }
+            _profile_mcp.record_on_branch(role_branch, env.mcp_launch_dir)
             model = getattr(role_branch, "chat_model", None)
             if model is not None and getattr(model, "is_cli", False):
                 from ._orchestration import _isolate_worker_cli_config
@@ -2007,7 +2085,15 @@ async def _execute_dag(
             _checkpoint_tasks.append(
                 _asyncio.ensure_future(
                     _checkpoint_writer.record(
-                        sig.name, status=status, response=response, flow_context=flow_ctx
+                        sig.name,
+                        status=status,
+                        response=response,
+                        flow_context=flow_ctx,
+                        # A pre-completed op's files stay in the run that wrote them.
+                        artifact_dir=str(
+                            dag_state.prior_artifact_dirs.get(sig.name)
+                            or env.run.agent_artifact_dir(sig.name)
+                        ),
                     )
                 )
             )
@@ -2067,7 +2153,7 @@ async def _execute_dag(
                 retry_branch = executor.operation_branches.get(escalation_retry.id)
                 if _claude_worker_contained(getattr(retry_branch, "chat_model", None)):
                     spawn_fields["emitter_contains_user_settings"] = True
-                if _profile_disabled_mcp(retry_branch):
+                if _profile_mcp.branch_disables_mcp(retry_branch):
                     spawn_fields["profile_mcp_disabled"] = True
             _checkpoint_tasks.append(
                 _asyncio.ensure_future(
@@ -2365,15 +2451,6 @@ async def _execute_dag(
         else None
     )
 
-    def _profile_disabled_mcp(branch: Any) -> bool:
-        metadata = getattr(branch, "metadata", None)
-        launch = metadata.get("mcp_launch") if isinstance(metadata, dict) else None
-        return (
-            isinstance(launch, dict)
-            and launch.get("no_mcp_config") is True
-            and launch.get("no_mcp_config_source") == "profile"
-        )
-
     def _build_spawn_node(req: SpawnRequest, emitter: Any) -> Any:
         # Whether the worker that emitted the request ran contained is recorded for
         # _spawn_branch_setup. A request naming no assignee can be cloned from the
@@ -2451,13 +2528,12 @@ async def _execute_dag(
             if req.assignee
             else None
         )
-        profile_mcp_disabled = _profile_disabled_mcp(emitter_branch) or _profile_disabled_mcp(
-            target_branch
-        )
-        if profile_mcp_disabled and getattr(env, "mcp_config_explicit", False):
-            raise CLIInputRefusedError(
-                "spawn refused: an agent profile declares mcp: none and cannot be combined "
-                "with --mcp-config."
+        profile_mcp_disabled = _profile_mcp.branch_disables_mcp(
+            emitter_branch
+        ) or _profile_mcp.branch_disables_mcp(target_branch)
+        if profile_mcp_disabled:
+            _profile_mcp.check_config_for(
+                CLIInputRefusedError, env.mcp_config_explicit, action="spawn"
             )
         node = _role_spawn_node(req, emitter)
         if workload is not None:
@@ -2482,26 +2558,18 @@ async def _execute_dag(
         chat_model = getattr(branch, "chat_model", None)
         is_cli = bool(chat_model and getattr(chat_model, "is_cli", False))
         source_branch = getattr(branch, "metadata", {}).get("clone_from")
+        orchestrator_clone = source_branch is env.orc_branch
         profile_mcp_disabled = (
             bool(operation.metadata.get("profile_mcp_disabled"))
-            or _profile_disabled_mcp(source_branch)
-            or getattr(env, "mcp_disabled_by_profile", False)
+            or _profile_mcp.branch_disables_mcp(source_branch)
+            or env.mcp_disabled_by_profile
         )
-        if profile_mcp_disabled and getattr(env, "mcp_config_explicit", False):
-            raise CLIInputRefusedError(
-                "spawn refused: an agent profile declares mcp: none and cannot be combined "
-                "with --mcp-config."
-            )
         if profile_mcp_disabled:
+            _profile_mcp.check_config_for(
+                CLIInputRefusedError, env.mcp_config_explicit, action="spawn"
+            )
             operation.metadata["profile_mcp_disabled"] = True
-            branch.metadata["mcp_launch"] = {
-                "mcp_config": None,
-                "no_mcp_config": True,
-                "no_mcp_config_source": "profile",
-                "launch_dir": str(
-                    Path(getattr(env, "mcp_launch_dir", None) or os.getcwd()).resolve()
-                ),
-            }
+            _profile_mcp.record_on_branch(branch, env.mcp_launch_dir)
         # The clone inherits the emitter's prompt. Retarget its destination and
         # only describe that destination as a workspace when one is assigned.
         _retarget_spawn_prompt(
@@ -2512,7 +2580,7 @@ async def _execute_dag(
 
         if not is_cli:
             return
-        if getattr(branch, "metadata", {}).get("clone_from") is env.orc_branch:
+        if orchestrator_clone:
             # A copy of the orchestrator's model carries the tool settings of the
             # orchestrator's profile, which confine the orchestrator's own process. With
             # no role behind the request the spawn runs as a planned worker with no role
@@ -2549,14 +2617,15 @@ async def _execute_dag(
                 getattr(env, "mcp_servers", None), spawn_khive_actor, cwd=artifact_dir
             )
         )
+        assignee = operation.metadata.get("assignee")
         _isolate_worker_cli_config(
             chat_model,
             contain_user_settings=bool(operation.metadata.get("emitter_contains_user_settings")),
             mcp_server_names=worker_mcp_servers or (),
-            role=operation.metadata.get("assignee"),
+            role=role_by_worker.get(assignee, assignee),
         )
         contained = _claude_worker_contained(chat_model)
-        if getattr(branch, "metadata", {}).get("clone_from") is env.orc_branch and not env.effort:
+        if orchestrator_clone and not env.effort:
             # A copy of the orchestrator's model carries the effort that model was
             # built with, which a codex orchestrator derives from the user config
             # this node no longer loads. With no run-wide effort asked for, it runs
@@ -2584,7 +2653,7 @@ async def _execute_dag(
         # obtain a heavy agent. The orchestrator's own class confines only its own
         # process: with no worker behind the request, the spawn runs as a bare
         # worker does, heavy, the class an absent key means.
-        if branch.metadata.get("clone_from") is env.orc_branch:
+        if orchestrator_clone:
             emitter_workload = operation.metadata.get("emitter_workload")
             if emitter_workload is None:
                 kwargs.pop("workload", None)
@@ -2841,6 +2910,15 @@ async def _execute_dag(
             agent_dir.mkdir(parents=True, exist_ok=True)
             (agent_dir / f"{result['id']}.md").write_text(result["response"])
 
+    def _result_status(nid: str) -> str:
+        # What the node's run came to. Only a completed node's response is output: a
+        # failed node's is its error and a skipped node's is the skip payload.
+        if nid in failed_op_ids:
+            return "failed"
+        if nid in skipped_op_ids:
+            return "skipped"
+        return "completed" if nid in observed_op_ids else "no_result"
+
     for i in range(len(assignments)):
         nid = node_ids[i]
         res = op_results.get(nid)
@@ -2852,6 +2930,7 @@ async def _execute_dag(
                 "model": worker_models[i],
                 "depends_on": final_deps.get(str(nid), deps_by_node[nid]),
                 "spawned": False,
+                "status": _result_status(str(nid)),
                 "response": str(res) if res is not None else "(no response)",
                 "time_ms": t_exec_elapsed * 1000,
             }
@@ -2922,6 +3001,7 @@ async def _execute_dag(
                 # the graph like every other node rather than reporting none.
                 "depends_on": final_deps.get(str(nid), []),
                 "spawned": True,
+                "status": _result_status(str(nid)),
                 "response": str(res) if res is not None else "(no response)",
                 "time_ms": t_exec_elapsed * 1000,
             }
@@ -2985,10 +3065,11 @@ async def _synthesize(
     dep_indices = plan_result.dep_indices
     node_ids = dag_state.node_ids
 
-    synth_spec = synthesis_model or model_spec
-    synth_label = str(parse_model_spec(synth_spec))
-    await _persist_session_phase(env, "synthesizing")
-    progress(f"Synthesis [{synth_label}]...")
+    # Only a worker that completed has output to synthesize: a failed worker's response is
+    # its error and a skipped worker's is the skip payload. Those are named to the
+    # synthesis as work not done and are never handed to it as output.
+    delivered = [r for r in agent_results if r.get("status", "completed") == "completed"]
+    not_delivered = [r for r in agent_results if r.get("status", "completed") != "completed"]
 
     # Leaf nodes = those nothing else depends on.
     depended: set[str] = set()
@@ -2997,10 +3078,38 @@ async def _synthesize(
             depended.add(node_ids[j])
     leaf_nodes = [n for n in node_ids if n not in depended] or list(node_ids)
 
-    artifacts = [f"[{r['id']} via {r['name']}]: {r['response']}" for r in agent_results]
+    # The synthesis node depends on the leaves and runs only through one that completed.
+    # With none, the executor would skip it and its skip payload would be written out as
+    # the synthesis, so no synthesis pass is made.
+    status_by_agent = {r["id"]: r.get("status", "completed") for r in agent_results}
+    leaf_set = set(leaf_nodes)
+    if not delivered or (
+        leaf_set
+        and not any(
+            status_by_agent.get(plan_result.agent_ids[i], "completed") == "completed"
+            for i in range(len(assignments))
+            if node_ids[i] in leaf_set
+        )
+    ):
+        progress("Synthesis not run: no final worker completed.")
+        return None
+
+    synth_spec = synthesis_model or model_spec
+    synth_label = str(parse_model_spec(synth_spec))
+    await _persist_session_phase(env, "synthesizing")
+    progress(f"Synthesis [{synth_label}]...")
+
+    artifacts = [f"[{r['id']} via {r['name']}]: {r['response']}" for r in delivered]
     # Derived from agent_results, not the plan-time agent_ids array, so
     # reactively spawned nodes' own artifact dirs aren't omitted here.
-    adirs = [str(env.run.agent_artifact_dir(r["agent_id"])) for r in agent_results]
+    adirs = [str(env.run.agent_artifact_dir(r["agent_id"])) for r in delivered]
+    not_done_note = ""
+    if not_delivered:
+        listed = ", ".join(f"{r['id']} ({r.get('status')})" for r in not_delivered)
+        not_done_note = (
+            f"\n\nNOT DONE: these ops produced no output, so their part of the task is not "
+            f"done: {listed}. Name it as a gap; do not present it as covered."
+        )
     team_synth_note = ""
     if env.team_data:
         team_synth_note = (
@@ -3022,6 +3131,7 @@ async def _synthesize(
             "reactively spawned follow-ups.\n"
             "4. RESUME: End with branch IDs so the user can follow up with any agent."
             f"\n\nARTIFACT CHAIN: Read ALL files in: {', '.join(adirs)}."
+            f"{not_done_note}"
             f"{team_synth_note}"
         ),
         context=artifacts,
@@ -3068,6 +3178,11 @@ async def _synthesize(
                 in_flight_exc=synth_exc,
             )
     t_synth_elapsed = time.monotonic() - t_synth
+    if str(synth_node) in {str(x) for x in synth_result_raw.get("skipped_operations", ())}:
+        # The executor skipped the synthesis node, as it does when a final worker is a gate
+        # that rejected: the skip payload it left is not a synthesis.
+        progress("Synthesis not run: the executor skipped it.")
+        return None
     synth_res = synth_result_raw.get("operation_results", {}).get(synth_node)
     if capture_response and synth_res is not None:
         reply = env.orc_branch.msgs.last_response
@@ -3297,10 +3412,12 @@ async def _run_flow(
     project: str | None = None,
     pack: str | None = None,
     resume_checkpoint: dict | None = None,
+    resume_source_run: RunDir | None = None,
     allow_degraded_context: bool = False,
     retry_failed: bool = False,
     notify: str | None = None,
     notify_sender: str | None = None,
+    correlation_id: str | None = None,
     mcp_config: str | None = None,
     no_mcp_config: bool = False,
     mcp_submit_snapshot: str | None = None,
@@ -3377,6 +3494,7 @@ async def _run_flow(
             "mcp_config": _canonical_mcp_config(mcp_config, base=mcp_launch_dir),
             "no_mcp_config": no_mcp_config,
             "mcp_launch_dir": mcp_launch_dir,
+            "correlation_id": correlation_id,
         }
         if no_mcp_config_source is not None:
             _checkpoint_config["no_mcp_config_source"] = no_mcp_config_source
@@ -3419,9 +3537,8 @@ async def _run_flow(
                 else {}
             ),
         )
-        if getattr(env, "mcp_disabled_by_profile", False):
-            _checkpoint_config["no_mcp_config"] = True
-            _checkpoint_config["no_mcp_config_source"] = "profile"
+        if env.mcp_disabled_by_profile:
+            _checkpoint_config.update(_profile_mcp.recorded_choice())
             _checkpoint_config.pop("mcp_submit_snapshot", None)
             _checkpoint_config.pop("mcp_config_origin", None)
         if _checkpoint_config.get("mcp_config_origin") == "explicit" and (
@@ -3457,7 +3574,9 @@ async def _run_flow(
         _notify_scope_name: str | None = None
         _notify_entity_kind = "invocation" if invocation_id else "session"
         _notify_entity_id = invocation_id if invocation_id else str(env.session.id)
-        notice_context = notice_context_for_run(env.run, cwd=cwd, sender=notify_sender)
+        notice_context = notice_context_for_run(
+            env.run, cwd=cwd, sender=notify_sender, correlation_id=correlation_id
+        )
         if notify:
             from lionhub.state.lifecycle.notify_settings import (
                 record_notify_rejection_to_run,
@@ -3482,6 +3601,7 @@ async def _run_flow(
                 on_rejection=_notify_override_refused,
                 run=env.run,
                 final_response=lambda: getattr(env, "_notify_final_response", None),
+                notice_context=notice_context,
             )
             env._capture_notify_response = _notify_scope_name is not None
 
@@ -3534,6 +3654,14 @@ async def _run_flow(
         }
         if resume_checkpoint is not None and resume_checkpoint.get("session_id"):
             _extra_node_metadata["resumed_from"] = resume_checkpoint["session_id"]
+        # run.json names the run and session a resumed run continues, so the link
+        # survives without the state database.
+        _resume_manifest: dict = {}
+        if resume_checkpoint is not None:
+            if resume_source_run is not None:
+                _resume_manifest["resumed_from_run"] = resume_source_run.run_id
+            if resume_checkpoint.get("session_id"):
+                _resume_manifest["resumed_from_session"] = resume_checkpoint["session_id"]
         # The playbook file that ran and, when it hid one, the user's global file of the
         # same name; a resume replays them from the checkpoint config.
         _extra_node_metadata.update(playbook_resolution or {})
@@ -3563,6 +3691,7 @@ async def _run_flow(
                 project=project,
                 artifact_contract=artifact_contract,
                 extra_node_metadata=_extra_node_metadata,
+                run_manifest_extra=_resume_manifest,
             )
 
             _worker_owner = (env._live_persist or {}).get("worker_spawn_owner")
@@ -3605,6 +3734,7 @@ async def _run_flow(
                 show_graph=show_graph,
                 reactive_spec=reactive_spec,
                 resume_checkpoint=resume_checkpoint,
+                resume_source_run=resume_source_run,
                 allow_degraded_context=allow_degraded_context,
                 retry_failed=retry_failed,
                 checkpoint_config=_checkpoint_config,
@@ -3847,6 +3977,7 @@ async def _run_flow_inner(
     retry_failed: bool = False,
     checkpoint_config: dict | None = None,
     graph_source: GraphSource | None = None,
+    resume_source_run: RunDir | None = None,
 ) -> str:
     """Sequence the flow phases: plan → [dry-run] → build → execute → synthesize → finalize.
 
@@ -4094,6 +4225,11 @@ async def _run_flow_inner(
         reactive_spec=reactive_spec,
         max_spawn=max_spawn,
         checkpoint_plan=plan_entries if resume_checkpoint is not None else None,
+        prior_artifact_dirs=(
+            _prior_artifact_dirs(resume_checkpoint.get("ops") or {}, resume_source_run)
+            if resume_checkpoint is not None
+            else None
+        ),
     )
 
     if resume_checkpoint is not None:
@@ -4116,7 +4252,7 @@ async def _run_flow_inner(
     # Preserve each planned worker's profile-origin refusal and its source.
     # A current profile can tighten a resumed plan, never loosen one.
     for i, agent_id in enumerate(agent_ids):
-        source = dag_state.worker_profile_mcp_sources.get(agent_id)
+        source = dag_state.contained_worker_profiles.get(agent_id)
         if source is not None:
             checkpoint_plan[i]["profile_mcp_disabled"] = True
             checkpoint_plan[i]["profile_mcp_source"] = source
@@ -4184,11 +4320,14 @@ async def _resume_flow(
     show_graph: bool = False,
     notify: str | None = None,
     notify_sender: str | None = None,
+    correlation_id: str | None = None,
 ) -> tuple[str, str]:
     """Resolve a checkpointed run/session id and replay it through _run_flow.
     dry_run/show_graph/notify/notify_sender come from the current invocation (presentation
-    overrides); every other _run_flow kwarg replays the persisted config."""
+    overrides). correlation_id replays the checkpointed value unless this invocation passes
+    its own, which replaces it. Every other _run_flow kwarg replays the persisted config."""
     _run_dir, checkpoint = await resolve_checkpoint_target(target)
+    await _refuse_an_unrecorded_resume_chain(checkpoint, _run_dir)
     config = dict(checkpoint.get("config") or {})
     # A written graph's run: its plan is replayed from the checkpoint, and the copy of the
     # graph in the run's directory must still hold the bytes the checkpoint recorded.
@@ -4202,29 +4341,28 @@ async def _resume_flow(
     # as authorizations or provenance claims in the checkpoint itself.
     config.pop("reject_legacy_mcp_snapshot", None)
     config.pop("mcp_launch_dir_unrecorded", None)
-    from lionhub.orchestration.mcp_config import LegacyMcpReplayError, _format_recorded_mcp_path
+    from lionhub.orchestration.mcp_config import (
+        LegacyMcpReplayError,
+        _format_recorded_mcp_path,
+        _valid_recorded_mcp_origin,
+        _valid_recorded_mcp_path,
+    )
+
+    def absolute(path: str) -> bool:
+        return Path(path).is_absolute()
 
     origin = config.get("mcp_config_origin")
     snapshot = config.get("mcp_submit_snapshot")
     launch_dir = config.get("mcp_launch_dir")
     if "no_mcp_config" in config and not isinstance(config["no_mcp_config"], bool):
         raise FlowResumeError("The recorded MCP choice is invalid; start a fresh run.")
-    if launch_dir is not None and (
-        not isinstance(launch_dir, str)
-        or not launch_dir.strip()
-        or not Path(launch_dir).is_absolute()
-    ):
+    if launch_dir is not None and not _valid_recorded_mcp_path(launch_dir, absolute):
         raise FlowResumeError("The recorded MCP launch directory is invalid; start a fresh run.")
     if "mcp_config_named" in config:
         # A checkpoint that names the config it was given points at the run directory's copy
         # of that set; the named path is provenance and is never read (ADR-0041 Amendment 8).
         named = config["mcp_config_named"]
-        if (
-            origin != "explicit"
-            or not isinstance(named, str)
-            or not named.strip()
-            or not Path(named).is_absolute()
-        ):
+        if origin != "explicit" or not _valid_recorded_mcp_path(named, absolute):
             raise FlowResumeError(
                 "The checkpoint has an invalid record of the MCP config it was named; "
                 "start a fresh run."
@@ -4238,23 +4376,12 @@ async def _resume_flow(
             )
     if origin is not None or snapshot is not None:
         named_config = config.get("mcp_config")
-        valid_explicit = (
-            origin == "explicit"
-            and snapshot is None
-            and isinstance(named_config, str)
-            and bool(named_config.strip())
-            and Path(named_config).is_absolute()
-            and config.get("no_mcp_config") is False
+        chosen, other = (
+            (snapshot, named_config) if origin == "submit_snapshot" else (named_config, snapshot)
         )
-        valid_snapshot = (
-            origin == "submit_snapshot"
-            and isinstance(snapshot, str)
-            and bool(snapshot.strip())
-            and Path(snapshot).is_absolute()
-            and named_config is None
-            and config.get("no_mcp_config") is False
-        )
-        if not (valid_explicit or valid_snapshot):
+        if not _valid_recorded_mcp_origin(
+            origin, chosen, config.get("no_mcp_config"), other_path=other, is_absolute=absolute
+        ):
             raise FlowResumeError(
                 "Checkpoint has an invalid MCP config origin for recorded file "
                 f"{_format_recorded_mcp_path(snapshot)}; start a fresh run."
@@ -4303,10 +4430,22 @@ async def _resume_flow(
     if notify is not None:
         config["notify"] = notify
     config["notify_sender"] = notify_sender
+    # The caller's id belongs to the run, so a resume without one keeps the id the
+    # run started with; the checkpoint is a file, so its value is checked again.
+    if correlation_id is not None:
+        config["correlation_id"] = correlation_id
+    elif config.get("correlation_id") is not None:
+        try:
+            config["correlation_id"] = check_correlation_id(config["correlation_id"])
+        except ValueError as exc:
+            raise FlowResumeError(
+                f"The recorded correlation_id is unusable ({exc}); pass --correlation-id to replace it."
+            ) from None
     try:
         return await _run_flow(
             prompt=checkpoint.get("prompt", ""),
             resume_checkpoint=checkpoint,
+            resume_source_run=_run_dir,
             allow_degraded_context=allow_degraded_context,
             retry_failed=retry_failed,
             **({"graph_source": graph_source} if graph_source is not None else {}),

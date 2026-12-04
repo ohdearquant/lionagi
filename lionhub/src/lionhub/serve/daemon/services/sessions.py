@@ -10,6 +10,7 @@ import math
 import re
 import time
 from dataclasses import asdict
+from functools import partial as _partial
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -31,7 +32,7 @@ from lionhub.serve.daemon.routes import studio_route
 from lionhub.serve.daemon.services._io import parse_json_col as _parse_json_col
 from lionhub.serve.daemon.services.artifact_verification import resolve_artifact_verification
 from lionhub.serve.daemon.services.control_consumers import session_has_control_consumer
-from lionhub.state.claude_mirror import session_db_id
+from lionhub.state.claude_mirror import _observed_mirror_identifier, session_db_id
 from lionhub.state.db import SESSION_TERMINAL_STATUSES, StateDB
 from lionhub.state.session_naming import normalize_session_user_label, resolve_display_name
 
@@ -242,13 +243,28 @@ _ACTION_ID = (
     f"1, {MAX_ACTION_ID_CHARS})"
 )
 
+# Select only the versioned model marker from bounded metadata. Message usage and
+# producer IDs stay out of history and both tail transports.
+_MIRROR_ATTRIBUTION_PATH = "$.mirror_attribution"
+_SERVED_MODEL = (
+    "CASE WHEN m.role = 'assistant' AND length(m.node_metadata) <= 4096 THEN "
+    "CASE WHEN json_valid(m.node_metadata) THEN "
+    f"CASE WHEN json_type(m.node_metadata, '{_MIRROR_ATTRIBUTION_PATH}.version') = 'integer' "
+    f"AND json_extract(m.node_metadata, '{_MIRROR_ATTRIBUTION_PATH}.version') = 1 "
+    f"AND json_extract(m.node_metadata, '{_MIRROR_ATTRIBUTION_PATH}.source') = 'claude_jsonl' "
+    f"AND json_type(m.node_metadata, '{_MIRROR_ATTRIBUTION_PATH}.served_model') = 'text' "
+    f"THEN json_extract(m.node_metadata, '{_MIRROR_ATTRIBUTION_PATH}.served_model') "
+    "END END END"
+)
+
 _BOUNDED_CONTENT_COLUMNS = (
     "CASE WHEN length(m.content) > ? THEN NULL ELSE m.content END AS content, "
     "CASE WHEN length(m.content) > ? THEN 1 ELSE 0 END AS content_oversized, "
     "CASE WHEN length(m.content) > ? THEN 0 ELSE length(m.content) END AS content_length, "
     # The charged length is 0 for a withheld row, so its true size is carried separately to
     # bound what the link-id pass may parse.
-    "length(m.content) AS content_bytes"
+    "length(m.content) AS content_bytes, "
+    f"{_SERVED_MODEL} AS mirrored_served_model"
 )
 
 
@@ -300,6 +316,13 @@ def _format_message(row: aiosqlite.Row | dict[str, Any]) -> dict[str, Any]:
         "timestamp": row["created_at"],
         "lion_class": row["lion_class_str"] or "",
     }
+    model = _observed_mirror_identifier(row["mirrored_served_model"])
+    if model is not None:
+        formatted["model_attribution"] = {
+            "version": 1,
+            "source": "claude_jsonl",
+            "served_model": model,
+        }
     return formatted
 
 
@@ -1810,7 +1833,25 @@ async def get_session(
         artifacts_path=session_row["artifacts_path"],
     )
 
+    metadata = _parse_metadata(session_row["node_metadata"]) or {}
+    workflow = {}
+    if metadata.get("workflow_def_id"):
+        keys = ("workflow_revision_id", "workflow_revision", "workflow_content_hash")
+        pinned = all(metadata.get(key) for key in keys)
+        workflow = {
+            "workflow_provenance": "pinned" if pinned else "unpinned",
+            "workflow_revision_id": metadata["workflow_revision_id"] if pinned else None,
+            "workflow_def_id": metadata["workflow_def_id"],
+            "workflow_def_name": metadata.get("workflow_def_name"),
+        }
+        if pinned:
+            workflow.update({key: metadata[key] for key in keys})
+        profiles = metadata.get("workflow_profiles")
+        if isinstance(profiles, dict) and profiles:
+            workflow["workflow_profiles"] = profiles
+
     return {
+        **workflow,
         **({"stream_snapshot": stream_snapshot} if live_snapshot else {}),
         "id": session_row["id"],
         # Nullable CLI-run provenance; consumers must use ``id`` for this
@@ -1876,7 +1917,7 @@ async def get_session(
         "input_tokens": session_row["input_tokens"],
         "output_tokens": session_row["output_tokens"],
         "graph": _graph_from_metadata(session_row["node_metadata"]),
-        "segments": (_parse_metadata(session_row["node_metadata"]) or {}).get("segments"),
+        "segments": metadata.get("segments"),
         # Raw node_metadata (carries pid/pid_create_time) so callers like
         # get_run()'s liveness check can find the recorded pid.
         "node_metadata": session_row["node_metadata"],
@@ -2178,7 +2219,10 @@ def is_session_stream_done(state: dict[str, Any] | None, *, now: float) -> bool:
 # ---------------------------------------------------------------------------
 
 
-@studio_route("/sessions/", method="GET", area="sessions", name="list_sessions")
+_get = _partial(studio_route, method="GET", area="sessions")
+
+
+@_get("/sessions/", name="list_sessions")
 async def list_sessions_route(
     limit: int = Query(
         default=MAX_SESSION_PAGE,
@@ -2207,7 +2251,7 @@ async def list_sessions_route(
     }
 
 
-@studio_route("/sessions/{session_id}", method="GET", area="sessions", name="get_session")
+@_get("/sessions/{session_id}", name="get_session")
 async def get_session_route(
     session_id: str,
     message_limit: int = DEFAULT_MESSAGE_LIMIT,
@@ -2253,13 +2297,7 @@ async def label_session_route(session_id: str, body: SessionLabelBody) -> dict[s
     return await get_session_route(session_id)
 
 
-@studio_route(
-    "/sessions/{session_id}/stream",
-    method="GET",
-    area="sessions",
-    name="stream_session",
-    response_class=None,
-)
+@_get("/sessions/{session_id}/stream", name="stream_session", response_class=None)
 async def stream_session_route(
     session_id: str,
     cursor: str | None = Query(
@@ -2364,13 +2402,7 @@ async def stream_session_route(
 # ---------------------------------------------------------------------------
 
 
-@studio_route(
-    "/sessions/{session_id}/signals",
-    method="GET",
-    area="sessions",
-    name="stream_signals",
-    response_class=None,
-)
+@_get("/sessions/{session_id}/signals", name="stream_signals", response_class=None)
 async def stream_signals(
     session_id: str,
     after_seq: int = 0,
@@ -2439,12 +2471,7 @@ async def stream_signals(
     return sse_response(generate())
 
 
-@studio_route(
-    "/sessions/{session_id}/signals/page",
-    method="GET",
-    area="sessions",
-    name="session_signals_page",
-)
+@_get("/sessions/{session_id}/signals/page", name="session_signals_page")
 async def session_signals_page(
     session_id: str,
     through_seq: int = Query(..., ge=0),

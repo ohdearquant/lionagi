@@ -19,12 +19,13 @@ import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
 from lionhub.orchestration.spawn import AgentProfile, _parse_profile
+
+from . import _agent_run_stubs as run_stubs
 
 # Unit tests: profile field parsing/validation
 
@@ -171,22 +172,12 @@ def _wire_agent_stubs(
         return operate_side_effect(idx)
 
     monkeypatch.setattr(Branch, "operate", fake_operate)
-    monkeypatch.setattr(iModelManager, "shutdown", AsyncMock())
-    monkeypatch.setattr(agent_mod, "resolve_persisted_effort", lambda *a, **kw: None)
+    run_stubs.patch_model_defaults(monkeypatch, agent_mod, iModelManager)
     monkeypatch.setattr(agent_mod, "build_chat_model", lambda *a, **kw: "claude_code/sonnet")
 
     _sids = session_ids or ["sess-0"]
     call_count["contexts"] = _wire_owned_persistence(monkeypatch, agent_mod, session_id=_sids[0])
-    monkeypatch.setattr(agent_mod, "save_last_branch_pointer", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        agent_mod,
-        "_provenance",
-        SimpleNamespace(
-            resolve_model_spec=lambda p, m: f"{p}/{m}",
-            agent_definition_hash=lambda n: "abc",
-        ),
-    )
-    monkeypatch.setattr(agent_mod, "resolve_artifact_contract", lambda **_: None)
+    run_stubs.patch_run_metadata(monkeypatch, agent_mod)
     call_count["runs"] = _wire_run_directories(monkeypatch, agent_mod, tmp_path)
 
     if profile is not None:
@@ -263,7 +254,9 @@ async def test_auto_resume_fires_once_on_timeout(monkeypatch, tmp_path, caplog):
     assert len({run.run_id for run in call_count["runs"]}) == 2
     assert len({run.state_root for run in call_count["runs"]}) == 2
     assert insts[1].endswith("continue and conclude the task")
-    assert timeouts == [30, 30]  # resumed leg gets the same timeout budget
+    # The two legs share the one 30-second deadline; under two minutes it is halved.
+    assert timeouts == [pytest.approx(15.0, abs=1.0), pytest.approx(15.0, abs=1.0)]
+    assert all(t <= 15.0 for t in timeouts), timeouts
     warn_text = " ".join(rec.message for rec in caplog.records)
     assert "auto-resume" in warn_text
     assert "sess-timeout" in warn_text
@@ -372,8 +365,7 @@ def _wire_agent_stubs_real_chat_model(
         return operate_side_effect(idx)
 
     monkeypatch.setattr(Branch, "operate", fake_operate)
-    monkeypatch.setattr(iModelManager, "shutdown", AsyncMock())
-    monkeypatch.setattr(agent_mod, "resolve_persisted_effort", lambda *a, **kw: None)
+    run_stubs.patch_model_defaults(monkeypatch, agent_mod, iModelManager)
     monkeypatch.setattr(
         agent_mod,
         "build_chat_model",
@@ -382,16 +374,7 @@ def _wire_agent_stubs_real_chat_model(
 
     _sids = session_ids or ["sess-0"]
     call_count["contexts"] = _wire_owned_persistence(monkeypatch, agent_mod, session_id=_sids[0])
-    monkeypatch.setattr(agent_mod, "save_last_branch_pointer", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        agent_mod,
-        "_provenance",
-        SimpleNamespace(
-            resolve_model_spec=lambda p, m: f"{p}/{m}",
-            agent_definition_hash=lambda n: "abc",
-        ),
-    )
-    monkeypatch.setattr(agent_mod, "resolve_artifact_contract", lambda **_: None)
+    run_stubs.patch_run_metadata(monkeypatch, agent_mod)
     call_count["runs"] = _wire_run_directories(monkeypatch, agent_mod, tmp_path)
 
     if profile is not None:
@@ -502,23 +485,13 @@ def _wire_agent_stubs_real_persist(
         return operate_side_effect(idx)
 
     monkeypatch.setattr(Branch, "operate", fake_operate)
-    monkeypatch.setattr(iModelManager, "shutdown", AsyncMock())
-    monkeypatch.setattr(agent_mod, "resolve_persisted_effort", lambda *a, **kw: None)
+    run_stubs.patch_model_defaults(monkeypatch, agent_mod, iModelManager)
     monkeypatch.setattr(
         agent_mod,
         "build_chat_model",
         lambda provider, model, *a, **kw: iModel(provider=provider, model=model, api_key="dummy"),
     )
-    monkeypatch.setattr(agent_mod, "save_last_branch_pointer", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        agent_mod,
-        "_provenance",
-        SimpleNamespace(
-            resolve_model_spec=lambda p, m: f"{p}/{m}",
-            agent_definition_hash=lambda n: "abc",
-        ),
-    )
-    monkeypatch.setattr(agent_mod, "resolve_artifact_contract", lambda **_: None)
+    run_stubs.patch_run_metadata(monkeypatch, agent_mod)
     call_count["runs"] = _wire_run_directories(monkeypatch, agent_mod, tmp_path)
 
     return call_count

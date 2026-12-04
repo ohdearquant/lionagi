@@ -431,6 +431,7 @@ def test_the_write_set_denies_reading_the_child_sandbox_credential_list(monkeypa
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setattr(_seatbelt, "_uv_cache_dir", lambda **kwargs: tmp_path / "uv-cache")
 
     spec = agent_mod._make_api_agent_spec(
@@ -470,6 +471,7 @@ def test_the_write_set_denies_reading_the_subscription_account_sign_ins(monkeypa
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setattr(_seatbelt, "_uv_cache_dir", lambda **kwargs: tmp_path / "uv-cache")
     signins = _accounts(tmp_path, monkeypatch)
 
@@ -507,6 +509,7 @@ async def test_bash_cannot_read_a_subscription_account_sign_in(roots, monkeypatc
     home = roots / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     signins = _accounts(roots / "outside", monkeypatch)
     workspace = roots / "workspace"
     (workspace / "own.txt").write_text("own\n")
@@ -961,6 +964,7 @@ def test_the_write_set_denies_reading_the_paths_the_settings_add(monkeypatch, tm
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setattr(_seatbelt, "_uv_cache_dir", lambda **kwargs: tmp_path / "uv-cache")
 
     spec = agent_mod._make_api_agent_spec(
@@ -981,6 +985,7 @@ def test_the_write_set_denies_reading_every_credential_location_the_child_sandbo
     home = (tmp_path / "home").resolve()
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -1009,6 +1014,7 @@ def test_a_malformed_settings_block_refuses_the_write_set_without_an_opt_out(mon
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.setattr(_seatbelt, "_uv_cache_dir", lambda **kwargs: tmp_path / "uv-cache")
 
     with pytest.raises(ConfigurationError, match="deny_read") as refused:

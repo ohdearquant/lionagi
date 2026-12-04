@@ -1,7 +1,8 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-from collections.abc import AsyncGenerator, Callable
+import inspect
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Literal, overload
 
@@ -487,7 +488,27 @@ class Branch(Element, Relational):
         await _gather(*tasks, return_exceptions=True)
 
     async def _observed_run(self, coro: Any) -> Any:
-        """Wrap an operation with RunStart/RunEnd lifecycle + signal drain."""
+        """Observe an operation whose caller already prepared its awaitable.
+
+        When observation ends before the awaitable is awaited, as when the task is
+        cancelled while the start signal is delivered, the operation never ran and its
+        coroutine is closed, so it is not reported as never awaited.
+        """
+        awaited = False
+
+        def call() -> Any:
+            nonlocal awaited
+            awaited = True
+            return coro
+
+        try:
+            return await self._observe_call(call)
+        finally:
+            if not awaited and inspect.iscoroutine(coro):
+                coro.close()
+
+    async def _observe_call(self, call: Callable[[], Awaitable[Any]]) -> Any:
+        """Start observation before invoking the operation; drain signals after restoring task state."""
         import time as _time  # noqa: PLC0415
 
         has_observer = self._observer is not None
@@ -496,14 +517,12 @@ class Branch(Element, Relational):
 
             await self._safe_emit(RunStart())
         _t0 = _time.monotonic()
-        # This wrapper owns the lifecycle pair for the operation; suppress the
-        # nested run() generator's own pair so one CLI-backed operate() emits
-        # exactly one RunStart/RunEnd (same task-scoped mechanism ReAct uses).
+        # Nested CLI-backed runs share this operation's lifecycle in the current task.
         from ._lifecycle_ctx import suppress_lifecycle_var
 
         _lc_token = suppress_lifecycle_var.set(True)
         try:
-            result = await coro
+            result = await call()
         except BaseException as exc:
             suppress_lifecycle_var.reset(_lc_token)
             await self.drain_signals()
@@ -1225,71 +1244,19 @@ class Branch(Element, Relational):
         **kwargs,
     ):
         """Multi-step think-act-observe loop with optional interpretation and extensions."""
-        from lionagi.operations.ReAct.ReAct import ReAct
+        from lionagi.operations.ReAct.ReAct import ReAct, _react_options
 
         instruct = _merge_instruct(instruct, instruction, guidance, context)
         kwargs_filtered = {
             k: v for k, v in kwargs.items() if k not in {"verbose_analysis", "verbose_action"}
         }
 
-        # Emitted directly (not via _observed_run) to guarantee exactly ONE
-        # RunStart per ReAct call, decoupled from operate()'s own emission.
-        import time as _time  # noqa: PLC0415
-
-        has_observer = self._observer is not None
-        if has_observer:
-            from .signal import RunStart
-
-            await self._safe_emit(RunStart())
-        # Task-scoped ContextVar suppresses nested run() emission inside
-        # ReActStream without affecting concurrent runs on the same branch.
-        from ._lifecycle_ctx import suppress_lifecycle_var
-
-        _t0_react = _time.monotonic()
-        _token = suppress_lifecycle_var.set(True)
-        try:
-            result = await ReAct(
-                self,
-                instruct,
-                interpret=interpret,
-                interpret_domain=interpret_domain,
-                interpret_style=interpret_style,
-                interpret_sample=interpret_sample,
-                interpret_kwargs=interpret_kwargs,
-                tools=tools,
-                tool_schemas=tool_schemas,
-                response_format=response_format,
-                extension_allowed=extension_allowed,
-                max_extensions=max_extensions,
-                response_kwargs=response_kwargs,
-                return_analysis=return_analysis,
-                analysis_model=analysis_model,
-                verbose_analysis=verbose,
-                verbose_length=verbose_length,
-                interpret_model=interpret_model,
-                intermediate_response_options=intermediate_response_options,
-                intermediate_listable=intermediate_listable,
-                reasoning_effort=reasoning_effort,
-                display_as=display_as,
-                include_token_usage_to_model=include_token_usage_to_model,
-                **kwargs_filtered,
+        options = _react_options(locals(), verbose_analysis=verbose)
+        return await self._observe_call(
+            lambda: ReAct(
+                self, instruct, return_analysis=return_analysis, **options, **kwargs_filtered
             )
-        except BaseException as exc:
-            suppress_lifecycle_var.reset(_token)
-            await self.drain_signals()
-            if has_observer:
-                from .signal import RunFailed
-
-                await self._safe_emit(RunFailed(data=exc))
-            raise
-        suppress_lifecycle_var.reset(_token)
-        await self.drain_signals()
-        if has_observer:
-            from .signal import build_run_end
-
-            _dur_react = (_time.monotonic() - _t0_react) * 1000.0
-            await self._safe_emit(build_run_end(self, duration_ms=_dur_react, result=result))
-        return result
+        )
 
     async def ReActStream(  # noqa: N802
         self,
@@ -1319,33 +1286,14 @@ class Branch(Element, Relational):
         include_token_usage_to_model: bool = True,
         **kwargs,
     ) -> AsyncGenerator:
-        from lionagi.operations.ReAct.ReAct import ReActStream, prepare_react_kw
+        from lionagi.operations.ReAct.ReAct import ReActStream, _react_options, prepare_react_kw
 
         instruct_dict = _merge_instruct(instruct, instruction, guidance, context)
         kw = prepare_react_kw(
             self,
             instruct_dict,
             instruction_fallback=str(instruct),
-            interpret=interpret,
-            interpret_domain=interpret_domain,
-            interpret_style=interpret_style,
-            interpret_sample=interpret_sample,
-            interpret_model=interpret_model,
-            interpret_kwargs=interpret_kwargs,
-            tools=tools,
-            tool_schemas=tool_schemas,
-            response_format=response_format,
-            intermediate_response_options=intermediate_response_options,
-            intermediate_listable=intermediate_listable,
-            reasoning_effort=reasoning_effort,
-            extension_allowed=extension_allowed,
-            max_extensions=max_extensions,
-            response_kwargs=response_kwargs,
-            display_as=display_as,
-            analysis_model=analysis_model,
-            verbose_analysis=verbose,
-            verbose_length=verbose_length,
-            include_token_usage_to_model=include_token_usage_to_model,
+            **_react_options(locals(), verbose_analysis=verbose),
             imodel_kw=kwargs,
         )
 

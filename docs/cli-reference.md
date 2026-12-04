@@ -35,7 +35,7 @@ worker.
 | `li casts [NAME]` | Inspect built-in roles or modes |
 | `li skill {NAME,list,show}` | Read installed static skill instructions |
 | `li plugin {list,info,trust,enable,disable}` | Inspect and activate trusted plugin bundles |
-| `li hooks {import,trust}` | Import Claude Code / Codex hook configs and trust the imported commands |
+| `li hooks {import,trust}` | Import Claude Code / Codex hook configs and trust the imported commands. Over MCP, `agent.submit` carries one leg's hook file instead: `hooks_from`, `hooks_from_format` and `hooks_from_carry` (ADR-0048 Amendment 1) |
 | `li lionagi-dir {trust,untrust,list}` | Trust a project's `.lionagi` directory for runs the MCP server starts |
 | `li invoke {start,end,list}` | Group sessions under one higher-level invocation |
 | `li studio [start]` | Start the Studio backend and selected frontend mode |
@@ -44,10 +44,40 @@ worker.
 | `li state {import,import-teams,ls,stats,checkpoint,vacuum,prune,doctor,migrate}` | Inspect and maintain StateDB |
 | `li dispatch {ls,show,ack,retry,purge}` | Operate the durable dispatch outbox |
 | `li stats runs` | Aggregate run reporting from StateDB |
+| `li stats host` | Load average and memory pressure level of this machine, read in process |
+| `li stats accounts` | Each subscription account's usage windows, as its provider last reported them ([details](internals/subscription-accounts.md#usage-windows)) |
 | `li mirror` | Mirror Claude Code transcripts into StateDB/Studio |
 | `li mcp` | Serve an MCP server that submits `li` runs as background jobs ([details](#li-mcp)) |
-| `li doctor` | Check installation, dependencies, Studio reachability, and writable state |
+| `li profile show NAME [--check-availability]` | Inspect the configured agent model and its resolved Antigravity CLI name. Add `--machine` for the profile record. |
+| `li session {start,resume,end,list,show}` | Run a profile's Claude Code or Codex model interactively in this terminal under a name, on a named account; `list`, `show` and `end` also answer with `--machine` ([ADR-0143](adr/ADR-0143-named-interactive-sessions.md)) |
+| `li doctor` | Check installation, dependencies, Studio reachability, writable state, and the codex sandbox probe record ([details](#codex-sandbox-probe-record)) |
 | `li doctor --probe-anthropic-account NAME` | Send one billed request on a named account blocked for low credit or its spend limit and clear its block only on a 2xx response; runs only from an interactive terminal |
+
+For a Gemini CLI profile, ordinary inspection reports `cli_model.name` and
+`cli_model.availability` (`not_checked`). Add `--check-availability` to run
+`agy models` using the workspace and login a run would use. The result is `available` when
+the model is listed, `unavailable` when the CLI returns a complete recognized list that
+omits it, and `unknown` when the CLI is missing, refuses the probe, times out, or produces
+an inconclusive response. Inspection sends no prompt. The model list and account credentials
+are absent from the result.
+
+### Codex sandbox probe record
+
+While the child sandbox is on, a codex launch runs only on a codex binary whose probe
+record shows that it enforces lionagi's permission profile. The `codex_probe_record`
+check of `li doctor` reads the record of the codex binary a launch would run, the way a
+launch reads it, and probes nothing: the only process it starts is `codex --version`,
+which a launch also runs to find the record. It warns when the record is missing, is of a format
+this release does not read, or was made for other bytes of the binary: every codex launch
+is refused at spawn until `python -m lionhub.providers.openai.codex_sandbox_probe` writes
+a new one. For a present record it names each kind of launch the record refuses (a run
+with the network off, a heavy run whose codex config sets `network_access` on, a run with
+a scratch directory, a read-only run with a scratch directory) with the probe arms that
+did not pass, and the kinds it admits, and it names an arm the probe could not measure on
+its host (the proxy fetch of a heavy run with the network on, when the probe itself could
+not fetch) as unknown. It also lists record files of other formats for
+the same binary. With the child sandbox switched off no launch reads the record, so the
+check reports it without a warning.
 
 `play`, `skill`, and `wait` are compatibility-friendly top-level conveniences handled
 before the normal argparse registry, so they may not appear in the command list printed
@@ -81,7 +111,7 @@ Available on `li agent`, `li o fanout`, `li o flow`. Source: `lionhub/src/lionhu
 | `--theme {light,dark}` | none | Terminal theme |
 | `--effort LEVEL` | none | Override effort; provider-specific limits are normalized or clamped. Gemini CLI folds effort into its resolved model tier; direct `gemini` API has no effort setting |
 | `--cwd DIR` | none | Working directory for CLI endpoint |
-| `--timeout SECONDS` | none | Hard wall-clock timeout; partial branches saved. Injects a `[DEADLINE]` preamble into the agent's first message so it can pace itself |
+| `--timeout SECONDS` | none | Hard wall-clock timeout for the whole run, an automatic continuation included; partial branches saved. Injects a `[DEADLINE]` preamble into the agent's first message so it can pace itself |
 | `--invocation ID` | none | Group the session under an ID from `li invoke start` |
 | `--project NAME` | auto | Override project detection from config/git metadata |
 
@@ -130,7 +160,10 @@ li agent [model] prompt [flags]
 | `--context-from REF` | none | Inject distilled context from a prior session id, branch id, run id, or file path into the new branch's first instruction (above the prompt). Repeatable — refs concatenate in argv order, sharing one budget. `cli/_context_from.py` |
 | `--context-budget N` | `8000` | Total token budget (~4 chars/token) for `--context-from` content, shared across all refs. |
 | `--idle-timeout SECONDS` | `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`) | Stop the run as stalled (`WorkerLivenessError`) when the worker emits nothing for this long after it has started answering. `1` to `2**53 - 1`; `0` is refused. A profile's `idle_timeout` sets it for a role, and the flag wins over the profile. Raise it for a model that thinks long between outputs. It watches a CLI worker's streamed output; an API-model leg's turn is bounded by `--timeout` instead. |
-| `--resume-on-timeout` | false | Resume a timed-out agent session once with a bounded continuation |
+| `--resume-on-timeout` | false | Resume a timed-out agent session once, within the last part of the run's deadline (see below) |
+| `--completion-file PATH` | profile's `completion_marker.file` | A file under the working directory that holds the `--completion-marker` text until the task is done (see below) |
+| `--completion-marker TEXT` | profile's `completion_marker.text` | One line of at most 200 characters |
+| `--max-continuations N` | profile's `completion_marker.max_continuations`, else `1` | `0` to `5`; `0` checks the marker without continuing. Refused without a completion file. |
 | `--workload light\|heavy` | profile's `workload`, else `heavy` | How the leg counts against the machine-wide agent caps and how a CLI worker is confined; see [Agent caps and workload](#agent-caps-and-workload). |
 
 `-r` and `-c` are mutually exclusive. `--context-from` is rejected together with `-r` / `-c` (resume already carries the source context). Common flags apply.
@@ -141,6 +174,30 @@ and a new generation. A separate invocation cannot resume a session that is stil
 running. `--resume-on-timeout` continues that same execution once: it keeps the
 session and generation, waits for the parent's owned work and database close,
 and starts a new diagnostic run directory through a single-use in-process handoff.
+
+The deadline (`--timeout`, or the profile's `timeout`) bounds the whole run, the
+continuation included. With `--resume-on-timeout` the first attempt gets the
+deadline minus a continuation window, and the continuation gets the window. The
+window is 10% of the deadline, at least 60 seconds and never more than half of
+it: a 3600 s deadline splits 3240 s + 360 s, a 300 s deadline 240 s + 60 s, a
+100 s deadline 50 s + 50 s. Without it the first attempt has the whole deadline.
+The run's `deadline` record in `run.json` lists the two shares as `legs`. A
+timed-out run returns within 1 second of its deadline; stopping the provider's
+process after the cancel is not counted in that second.
+
+A completion marker keeps a run going until its task is done. Each time a turn
+ends normally, `li agent` reads the first 1 MiB of `--completion-file`, a relative
+path under the working directory with no `..`. While the file still holds the
+`--completion-marker` text, is missing, or resolves outside the working directory,
+the run takes another turn on the same branch with a prompt that names the file and
+the text, up to `--max-continuations` times. A run whose marker is still there after
+the last one ends `completed_empty` with the reason
+`run.completed_empty.marker_present` and exits 1. The continuations share the run's
+deadline. `run.json` records the settings, each continuation with the state before
+it, and the `final_state`; a `--notify` notice carries that state as
+`completion_marker_state`. A profile sets the same three values as
+`completion_marker: {file, text, max_continuations}`, and each flag wins over its
+field. `li o flow` and `li o fanout` do not take these flags.
 
 `--context-from` resolves the ref in order — session id, branch id, run id, then file path — erroring loudly on an unresolvable or ambiguous (2+ match) ref rather than spawning with silently-missing context. Distillation is mechanical (no LLM): a saved artifact/summary verbatim if it fits, else the initial instruction plus final assistant message, else a loudly-marked head/tail truncation.
 
@@ -255,7 +312,10 @@ refuses every failed node, so a run in which one failed is re-run from scratch.
 
 `li monitor` prints the held slots per pool under its table, for example
 `subagents: all 3/30, heavy 1/6, codex 2/4`, using the caps in its own environment, and
-`li monitor --machine` carries the same data under `subagents`.
+`li monitor --machine` carries the same data under `subagents`. A slot whose agent has ended
+while the end of its process group could not be confirmed stays held until the process that
+started the agent exits; the line counts it, as in `all 3/30 (1 cleanup pending)`, and each pool
+under `subagents` reports `cleanup_pending` and `available`, the room the next admission finds.
 
 ---
 
@@ -543,11 +603,13 @@ prompt: |
   Run a {mode} audit of {input}. Cite source evidence for every finding.
 ```
 
+A template fills each `{identifier}` once. Legacy playbooks warn about an undeclared or unbound placeholder and preserve its text. Add `strict_args: true` to refuse an undeclared or unbound placeholder before execution. Strict playbooks retain the existing `str`, `int`, `float`, and `bool` argument types and defaults. `{input}` names the positional argument. A supplied empty string, zero or false is a bound argument.
+
 A playbook carries two kinds of key, read by different code.
 
 **Runtime fields** configure the flow: `model`, `agent`, `effort`, `prompt`,
 `workers`, `max_ops`, deprecated `max_agents`, `with_synthesis`, `bare`,
-`dry_run`, `show_graph`, `save`, `team_mode`, `team_attach`, `reactive`, and
+`dry_run`, `show_graph`, `strict_args`, `save`, `team_mode`, `team_attach`, `reactive`, and
 `artifacts`. `_validate_spec_fields` in `cli/orchestrate/__init__.py` checks
 the type and bounds of whichever of these are present. It is a type check, not
 a field list: it does not enumerate a closed set and does not reject unknown
@@ -869,12 +931,68 @@ li hooks import claude                   # reads .claude/settings.json
 li hooks import codex .codex/hooks.json  # explicit config path
 li hooks trust                           # review and approve pending commands
 li hooks trust --yes                     # record trust without the prompt
+li hooks trust --project                 # let `li hooks run` read this project's settings
+li hooks run PreToolUse --harness claude # answer a hook event read from stdin
 ```
 
 | Subcommand | Flags | Notes |
 |------------|-------|-------|
 | `import SOURCE [PATH]` | `--cwd` | `SOURCE` is `claude` or `codex`; `PATH` defaults to `.claude/settings.json` or `.codex/hooks.json` |
-| `trust` | `--cwd`, `--yes` | Lists pending imported hook commands and records approval (content-hashed argv) |
+| `trust` | `--cwd`, `--yes`, `--from`, `--format`, `--project` | Lists pending imported hook commands and records approval (content-hashed argv). `--project` instead records the project's `.lionagi/settings.yaml` (resolved path and SHA-256) for `li hooks run` |
+| `run EVENT` | `--harness`, `--cwd`, `--deadline` | Runs the `hooks_external` entries for `EVENT` and answers the harness once; see below |
+
+### `li hooks run`
+
+`li hooks run` is the other direction of the same registry: a Claude Code or Codex session runs
+lionagi's `hooks_external` entries as its own hooks (ADR-0048 Amendment 3). Register it once in
+the harness's user settings, one command per event, for example in Claude Code:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "*", "hooks": [{"type": "command",
+        "command": "li hooks run PreToolUse --harness claude || exit 2"}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "li hooks run Stop --harness claude"}]}
+    ]
+  }
+}
+```
+
+- The envelope is read on stdin. Entries for the event run one at a time, global settings first,
+  then the project's. Every event the harness sends is accepted.
+- The project's `.lionagi/settings.yaml` takes part only after `li hooks trust --project`, and only
+  while its content is the content trusted. Otherwise it is left out and named on stderr.
+- An entry declares `direction: agent`, `harness` or `both` (default `both`); `li hooks run` skips
+  `agent` entries and lionagi's own runtime skips `harness` entries. An entry for an event lionagi
+  has no hook point for, such as `Stop`, declares `direction: harness`.
+- An entry that exits non-zero other than 2, times out or prints more than 1 MiB of stdout fails.
+  It declares `on_failure: allow` (skipped and named, the default) or `block` (a refusal).
+- An imported entry not approved with `li hooks trust`, or whose program changed since, does not
+  run, whatever its `on_failure`: on `PreToolUse` and `UserPromptSubmit` it is a refusal naming
+  the command, on other events it is skipped and named.
+- The first refusal ends the chain: exit 2 with its stderr, `decision: block`,
+  `permissionDecision: deny`, or `continue: false`. Otherwise on `PreToolUse` an ask outranks an
+  allow, and an allow carries the last `updatedInput`. Context is joined up to 256 KiB.
+- `--deadline` (default 50 seconds) bounds the whole dispatch and stays below the harness's own
+  timeout for the command. An entry the deadline stops is a failure under its own `on_failure`.
+- On `PreToolUse` the command exits only 0 or 2; the `|| exit 2` above covers a `li` that cannot
+  start. Its own failure answers deny there; with `LIONAGI_HOOKS_DISPATCH_FAIL_OPEN=1` it answers
+  no decision instead, never an allow, so the harness's own permission flow decides. On other
+  events its own failure exits 1.
+- Each entry's environment carries `LIONAGI_HOOK_HARNESS`, `LIONAGI_HOOK_WINDOW` and
+  `LIONAGI_HOOK_FIRST_IN_WINDOW`, so an entry can act once per context window. A window ends at a
+  `SessionStart` from compaction or `/clear`. Only the SHA-256 of the session id is kept, under
+  `hook_sessions/` in the lionagi home. When that record cannot be kept, entries still run, as the
+  first in their window, and the fault is named once on stderr.
+- Entries also see `LIONAGI_HOOKS_DISPATCHING`, the SHA-256 of the session id. A `li hooks run`
+  started with it for that same session answers nothing, so an entry that starts the dispatcher
+  again ends there; another session started from an entry dispatches normally. With no session
+  id in the envelope the mark is `no-session`, and a nested `li hooks run` whose envelope has none
+  either fails as its own failure and runs no entry. `li hooks import` rejects a hook whose command
+  is `li hooks run`.
 
 ---
 
@@ -1007,11 +1125,14 @@ When a background run finishes, the server records its terminal status and, if a
 delivery command is configured, runs it — on **every** terminal state, including
 failure and kill. Nothing is configured out of the box, so the default is no
 notice. The command is an argv list run directly (never through a shell); the
-placeholders `{run_id}`, `{status}`, `{label}`, and `{target}` are substituted
-into its arguments, and the same fields are offered as a JSON object on stdin.
-`{sender}` names the actor signing the notice, `{reason_code}` carries the
-run's terminal reason when one was recorded, and `{reason_detail}` its finer
-detail; a reason placeholder with no value becomes empty.
+placeholders `{run_id}`, `{status}` and `{target}` are substituted into its
+arguments, `{sender}` names the actor signing the notice, and `{reason_code}`
+carries the run's terminal reason when one was recorded (empty when none was).
+Every field is also offered as one JSON object on stdin, together with the run's
+`label` and the finer `reason_detail`. Those two are text the server did not
+choose, so they reach the command on stdin only: a command whose arguments name
+`{label}` or `{reason_detail}` is not run, and its outcome records
+`delivery_command_takes_free_text_in_argv` with the placeholders it named.
 
 Configure the command once via lionagi's own `notify.on_terminal` setting
 (`~/.lionagi/settings.yaml` or a project `.lionagi/settings.yaml`):
@@ -1024,10 +1145,21 @@ notify:
       argv: ["/usr/local/bin/notify-run", "{run_id}", "{status}", "{target}"]
 ```
 
-Or per submit: `notify` overrides the delivery command for one run (a JSON argv
-list), `notify_seat` fills the `{target}` placeholder, and `notify_sender` fills
-`{sender}`, naming the actor signing the notice. A submission that names either
-but has no delivery command from `notify`, the environment or the settings still
+Or per submit: `notify_command` overrides the delivery command for one run (a
+JSON argv list), `notify_seat` fills the `{target}` placeholder, and
+`notify_sender` fills `{sender}`, naming the actor signing the notice. A
+`notify_seat` must be one plain argument: no whitespace, control or format
+character, quote, backtick or backslash, and not starting with `-`; any other
+value is refused at submit. An empty `notify_seat` means no target, as an absent
+one does. The delivery command runs with no shell, so a
+notifier that passes the value on to a shell must quote it. `correlation_id` is a value of
+the caller's own: the job handle and every terminal notice for the run return it
+unchanged in the `correlation_id` field, the same field a CLI run started with
+`--correlation-id` uses. It is at most 200 characters and never empty, and a
+resumed flow keeps it unless the resume passes its own. It carries no attestation
+and is stored in the job record, on the child's argv and in the notice
+environment, so it must not hold a secret. A submission that names `notify_seat` or `notify_sender`
+but has no delivery command from `notify_command`, the environment or the settings still
 runs, and its submit handle carries a `notify_warning` saying nothing will be
 sent. By default an explicit sender is
 checked against the submitting directory, as before. A deployment that wants
@@ -1056,6 +1188,40 @@ result was interrupted or it was stopped for running past its deadline, or
 `none` when no notifier was configured — so a run whose notice never went out
 is spotted while scanning runs, not only when one is looked up. The full `job.status.notify_delivery`
 object is null only for a non-terminal run.
+
+### Where a terminal callback comes from
+
+`li doctor --notify-settings` names the settings files that supply
+`notify.on_terminal` and how it resolves, without running it. It runs in place of
+the ordinary `li doctor` checks. `--project-dir DIR` reads as a run started in
+`DIR` would (default: the current directory), and `--json` prints the same report
+as JSON. For each part of the value (the whole value when it is a string, otherwise
+`enabled`, `adapter.kind`, `adapter.ref` and each element of a list such as
+`adapter.argv`) it names the file that supplied it, so a list built from the global
+and the project file shows which elements came from which. It also prints the
+project file it found and where that file resolves when it is a link, the search
+root in force, and how durable mode classifies the two files. It exits 0 whatever
+it finds, and 1 when a settings file cannot be read or
+`LIONAGI_PROJECT_SEARCH_ROOT` is invalid. Values are printed as the files hold
+them, arguments included, so a notifier keeps a secret in its environment rather
+than in its arguments.
+
+The project file is the nearest `.lionagi/settings.yaml` at or above the run's
+directory. A nearest entry that is not a readable file, a dangling link included,
+is a read failure; the search does not pass over it to a farther file. Without a
+bound the search reaches every parent directory, so a run started in a scratch
+directory takes whatever project settings sit above it.
+`LIONAGI_PROJECT_SEARCH_ROOT`, an absolute path to an existing directory, stops the
+search at that directory. A run whose directory, with its links resolved, is not
+inside it has no project settings, and a settings file inside it that is a link
+leading out of it is a read failure naming both paths. The bound applies to every
+setting the project layer carries, and child processes inherit it. To run fully
+apart from the account's settings, point `HOME`, `LIONAGI_HOME` and
+`LIONAGI_PROJECT_SEARCH_ROOT` into one scratch directory. The search ends with no
+project file when it reaches the account home's own `.lionagi` (the home the
+password database names, not `HOME`) or the global settings file itself, each
+compared as the same directory or file rather than by spelling, so in that mode
+the global file is not read a second time as the project file.
 
 ### Spawning and the MCP server set
 
@@ -1230,6 +1396,11 @@ Provider workers belong to the engine's persisted signal-session row; a supplied
 `--session-id` remains a parent association. Owned worker work drains before the
 engine/session is terminalized and its database closes.
 
+The command exits 1 and records the run `failed` when every sub-agent fails, and
+when the run degrades (budget or deadline) without producing any result text. A
+degraded run that still produced text is recorded `completed` and exits 0, with
+the degradation in its JSON and outcome.
+
 ```bash
 li engine run research 'What are the latest advances in GQA?'
 li engine run review   'See artifact.py' --model claude/sonnet
@@ -1302,18 +1473,18 @@ All frontmatter fields are optional; matching CLI flags override them at invocat
 | `effort` | Reasoning effort level (e.g. `high`, `xhigh`) |
 | `yolo` | Auto-approve tool calls. For Codex, `yolo: true` enables sandboxed file access. |
 | `fast_mode` | Route via the OpenAI priority tier (codex only) |
-| `mcp` | Set to `none` to launch the agent or worker with no MCP servers, as with `--no-mcp-config`. Any other value is refused. An explicit `--mcp-config` conflicts with this setting and is refused before that agent starts. A resumed branch retains profile-origin containment and refuses `--mcp-config`, whether or not a profile is named on resume; a resumed flow retains its orchestrator's recorded choice. The flow planner runs under the orchestrator's profile and its containment; each worker uses its own profile. |
+| `mcp` | Set to `none` to start without MCP servers. See [Profile MCP selection](#profile-mcp-selection). |
 | `contain_account_integrations` | Codex only. `true` turns the signed-in account's `apps` and `plugins` features off for this role (`--disable apps --disable plugins`); `false` leaves them as the account and config set them. A codex launch that is not contained fetches the plugin catalog into its codex home at startup (measured on codex-cli 0.162.1). When the key is omitted, a codex launch is contained unless the profile names `account_connectors`, and a launch with no profile, or a bare worker, is contained. Contained by default: `li agent` new runs and resumes, orchestration planners and workers, and branches cloned from the orchestrator (spawned nodes, fanout synthesis, retried nodes). Opt-in only, until #4267 changes their default: `AgentSpec` / `create_agent`, `OrchestrationEngine`, and a codex request built directly, which take `contain_account_integrations=True`. A branch cloned from the orchestrator does not carry its `account_connectors`; it is contained unless the orchestrator opted out with `false` and named no connectors, in which case the clone keeps that opt-out. A codex profile's resolved view in the agent roster reports the containment it gets, including when the key is omitted |
 | `account_connectors` | Codex only. List of the account's app connectors the role is for. Naming any leaves both features as the account and config set them, even when contained. Never written into run records or branch snapshots |
-| `contain_user_settings` | Claude only, for this role's workers in `li o flow` and `li o fanout`, and for every Claude agent such a worker spawns, whatever role it names: a codex one runs with `--ignore-user-config`, as every codex worker does, under its own role's sandbox and approval settings, and a spawn on any other CLI is refused. `true` has the CLI load no settings files for the worker (`--setting-sources ""`): your user, project and local settings do not apply to it, so **your own hooks, PreToolUse guards included, and your permission rules stop gating that worker**, and its plugins, subagent definitions and slash commands are gone too. The files stay on disk, where the worker's own Read and Bash tools can still open them. In their place the worker gets the built-in tools Read, Glob, Grep, Edit, Write, Bash, WebFetch and WebSearch and only the MCP servers the run hands it, none when the run resolves no set, runs those without asking (`--permission-mode dontAsk`, which also replaces `yolo`), and cannot start Agent or Task subagents. The role's tool fields can narrow that and never widen it: its `tools` replace the list of eight and must all lie within it, and `tools: none` leaves the worker no built-in tool, only the servers' tools; its `allowed_tools` may name only those tools or the tools of the servers the run hands the worker (`mcp__<name>` or `mcp__<name>__...`), each entry as one rule, which is a tool name with no whitespace, comma or parenthesis, optionally followed by one parenthesised argument pattern that closes at the end of the entry (`Bash(git status:*)` is judged by `Bash`); its `disallowed_tools` are denied beside Agent and Task. Anything else is refused when the worker is built, naming the tool or entry, the role and the contained set, and the worker is granted only the tools it has. An agent such a worker spawns with no role named takes none of the orchestrator profile's tool fields (see below), so it gets the eight tools and the run's servers. The flag is read from the block's top-level keys as YAML parses them, its key matched as written, so a key nested under another setting, or spelled in another letter case or with dashes, is not the flag, and when no top-level key sets the flag such a key warns that it does not: an indented block, a quoted or `?` key and a `<<` merge key all count, an explicit key wins over a merged one, and a key given more than once, of which YAML keeps the last, warns and leaves the flag off only when every one reads `false`. A value other than `true` or `false` warns and contains: an empty one, `null`, `0` and the YAML 1.1 words `off`, `no`, `yes` and `on` included. A profile whose frontmatter does not read as YAML warns that every setting in it is ignored, and contains when the block names `contain_user_settings` anywhere; a block with no closing `---` runs to the end of the file. A block with no settings in it, empty or comments only, neither warns nor contains, even when a comment names the flag. A byte-order mark or another invisible format character ahead of the frontmatter does not hide it. Any other character on the delimiter's line hides the block and every setting in it, with a warning when the block reads as settings, names the flag, or does not read and ends at a closing `---`. Such a block contains when it sets the flag, whatever value it gives, or names it anywhere while reading as a list or a line of text or not reading at all, as a frontmatter that does not read does: a block that opens the profile was written as its frontmatter and none of its settings apply, so the worker is contained rather than run on your settings, and your own hooks and permission rules do not gate it until the profile is fixed. Text on lines of its own ahead of the first line that is exactly `---` leaves the profile all prompt, as before, and no block after it applies, the flag included. So that a containment request is never lost in silence, a profile is refused, naming the block's line and asking for the block to be moved to the top of the file, when any block after that text, closed or not, has a line setting the flag as a key, reads as settings that set it, or does not read and names it. Every span between two lines of three or more dashes counts as a block there, the one after a closing line included, so a rule in the prompt cannot hide a declaration; an unclosed one runs to the end. Lines inside code fences are examples and stay prompt. Containment is unchanged for `li agent -a`, which prints the same profile warnings. Default `false` |
+| `contain_user_settings` | Isolate Claude flow and fanout workers from user, project and local settings. Default `false`. See [Claude worker setting containment](#claude-worker-setting-containment). |
 | `tools` | Claude Code only. List of the built-in tools the agent has at all, for example `[Read, Grep, Glob]`; it becomes `--tools`. Each entry is a non-empty string and the list must name at least one tool: an empty list is refused rather than read as "no tools" or "no restriction". The one other value is the word `none`, written with no list around it (`tools: none`): the agent has no built-in tool at all (`--tools ""`) and works only through the MCP servers it is handed, so a role that also names its servers with `--mcp-config` reads, writes and runs commands nowhere but through them. A list that names `none` as a tool is refused. Leave the field out to keep every built-in tool |
 | `allowed_tools` | Claude Code only. List of tools (or tool patterns such as `Bash(git status:*)`) the agent may use without asking; it becomes `--allowedTools`. Each entry is a non-empty string |
 | `disallowed_tools` | Claude Code only. List of tools the agent may not use; it becomes `--disallowedTools`. Each entry is a non-empty string. A `light` workload adds `Edit`, `Write` and `NotebookEdit` to this list |
-| `timeout` | Default hard timeout in seconds |
+| `timeout` | Default hard timeout in seconds. `--timeout` (or the `timeout` a caller passes) wins over it. The run records the deadline it is held to as `deadline` in its `run.json`, with `seconds` and `origin` (`explicit` or `profile`), plus `legs` (the first attempt's share and the continuation's) when `resume_on_timeout` splits it, which `job.status` returns under `run`; a run past it ends as `timed_out` |
 | `idle_timeout` | Seconds of silence from an answering worker before the run counts as stalled; defaults to `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`). `--idle-timeout` overrides it |
 | `workload` | `light` or `heavy` (default). Sets how the role's CLI workers count against the agent caps and how they are confined; see [Agent caps and workload](#agent-caps-and-workload). Any other value reads as `heavy` with a warning. `--workload` overrides it, and orchestration workers take their own profile's value |
 | `scratch` | `true` or `keep` gives each `li agent` run of the role a writable directory of its own, `scratch` in the run's state directory; see [Scratch directory](#scratch-directory). `false` or no key gives none, and any other value refuses the profile |
-| `resume_on_timeout` | Set to `once` for one bounded automatic continuation |
+| `resume_on_timeout` | Set to `once` for one automatic continuation inside the run's deadline; see [`li agent`](#li-agent) for how the deadline is split |
 | `lion_system` | Prepend `LION_SYSTEM_MESSAGE` to the body (default: `true`) |
 | `artifact_defaults` | Expected-artifact defaults; see [ADR-0064](adr/ADR-0064-cli-execution-outcome-and-completion-record.md) |
 
@@ -1330,6 +1501,90 @@ no role does, with the contained tools and the run's servers when the worker tha
 is run with `contain_user_settings`, and with none of the three fields otherwise. The denials
 of a `light` workload do not depend on these fields: the copy takes the workload of the worker
 that asked for it.
+
+#### Claude worker setting containment
+
+Claude only, for this role's workers in `li o flow` and `li o fanout`, and for every Claude
+agent such a worker spawns, whatever role it names: a codex one runs with
+`--ignore-user-config`, as every codex worker does, under its own role's sandbox and approval
+settings, and a spawn on any other CLI is refused.
+
+`true` has the CLI load no settings files for the worker (`--setting-sources ""`): your user,
+project and local settings do not apply to it, so **your own hooks, PreToolUse guards included,
+and your permission rules stop gating that worker**, and its plugins, subagent definitions and
+slash commands are gone too. The files stay on disk, where the worker's own Read and Bash tools
+can still open them. In their place the worker gets the built-in tools Read, Glob, Grep, Edit,
+Write, Bash, WebFetch and WebSearch and only the MCP servers the run hands it, none when the run
+resolves no set, runs those without asking (`--permission-mode dontAsk`, which also replaces
+`yolo`), and cannot start Agent or Task subagents.
+
+The role's tool fields can narrow that and never widen it: its `tools` replace the list of eight
+and must all lie within it, and `tools: none` leaves the worker no built-in tool, only the
+servers' tools; its `allowed_tools` may name only those tools or the tools of the servers the
+run hands the worker (`mcp__<name>` or `mcp__<name>__...`), each entry as one rule, which is a
+tool name with no whitespace, comma or parenthesis, optionally followed by one parenthesised
+argument pattern that closes at the end of the entry (`Bash(git status:*)` is judged by `Bash`);
+its `disallowed_tools` are denied beside Agent and Task. Anything else is refused when the
+worker is built, naming the tool or entry, the role and the contained set, and the worker is
+granted only the tools it has. An agent such a worker spawns with no role named takes none of
+the orchestrator profile's tool fields (see below), so it gets the eight tools and the run's
+servers.
+
+The flag is read from the block's top-level keys as YAML parses them, its key matched as
+written, so a key nested under another setting, or spelled in another letter case or with
+dashes, is not the flag, and when no top-level key sets the flag such a key warns that it does
+not: an indented block, a quoted or `?` key and a `<<` merge key all count, an explicit key wins
+over a merged one, and a key given more than once, of which YAML keeps the last, warns and
+leaves the flag off only when every one reads `false`.
+
+A value other than `true` or `false` warns and contains: an empty one, `null`, `0` and the YAML
+1.1 words `off`, `no`, `yes` and `on` included.
+
+An unreadable leading frontmatter block that names `model` or `effort` anywhere causes refusal,
+as does one that names `tools` or `deny_read`. This keeps the worker from running on default
+model and effort after losing those declarations.
+
+An unreadable profile that can continue warns that every setting in its frontmatter is ignored.
+It contains when the block names `contain_user_settings` anywhere. A block with no closing
+`---` runs to the end of the file. A block with no settings in it, empty or comments only,
+neither warns nor contains, even when a comment names the flag.
+
+A byte-order mark or another invisible format character ahead of the frontmatter does not hide
+it. Any other character on the delimiter's line hides the block and every setting in it. A line
+in the hidden block setting `model` or `effort` as a key causes refusal, as does a line setting
+`tools` or `deny_read`. A profile that can continue warns when its hidden block reads as
+settings, names the flag, or does not read and ends at a closing `---`. Such a block contains
+when it sets the flag, whatever value it gives, or names it
+anywhere while reading as a list or a line of text or not reading at all, as a frontmatter that
+does not read does: a block that opens the profile was written as its frontmatter and none of
+its settings apply, so the worker is contained rather than run on your settings, and your own
+hooks and permission rules do not gate it until the profile is fixed.
+
+Text on lines of its own ahead of the first line that is exactly `---` leaves the profile all
+prompt, as before, and no block after it applies, the flag included. So that a containment
+request is never lost in silence, a profile is refused, naming the block's line and asking for
+the block to be moved to the top of the file, when any block after that text, closed or not, has
+a line setting the flag as a key, reads as settings that set it, or does not read and names it.
+A line in such a block setting `model` or `effort` as a key also causes refusal, since these
+settings would have no effect. Every span between two lines of three or more dashes counts as
+a block there, including the block after a closing line. A rule in the prompt cannot hide a
+declaration. An unclosed block runs to the end. Lines inside code fences are examples and stay
+prompt.
+
+Containment is unchanged for `li agent -a`, which prints the same profile warnings. Default
+`false`
+
+#### Profile MCP selection
+
+Set `mcp: none` at the top level of a profile to launch its agent or worker with no MCP servers.
+This has the same effect as `--no-mcp-config`. An explicit `--mcp-config` conflicts with the
+profile and is refused before that agent starts. Any profile value other than `none` is refused.
+A nested `mcp` key without a top-level declaration is refused: it would leave the choice unset.
+
+A resumed branch keeps its recorded profile choice and refuses `--mcp-config`, even if the
+caller omits the profile on resume. A resumed flow keeps its orchestrator's recorded choice.
+The planner runs with the orchestrator's profile and its MCP containment. Each planned worker
+uses its own profile.
 
 #### Scratch directory
 
@@ -1404,6 +1659,7 @@ li agent -c "continue most recent"
 |----------|---------|--------|
 | `LIONAGI_RUN_ID` | When explicitly set for a task-producing child process, reuse the supplied run ID | `lionhub/src/lionhub/orchestration/runs.py` |
 | `LIONAGI_HOME` | Override `~/.lionagi/` base dir | `lionagi/utils.py` |
+| `LIONAGI_PROJECT_SEARCH_ROOT` | Stops the project-settings search at this directory (an absolute path to an existing directory); unset or empty, the search reaches every parent. See [Where a terminal callback comes from](#where-a-terminal-callback-comes-from) | `lionagi/_settings.py` |
 | `LIONAGI_WORKER_LIVENESS_TIMEOUT` | Seconds `run()` waits for a CLI worker's first stream chunk before retrying once, then raising `WorkerLivenessError`; default `120`, `0` disables. Applied by default only to endpoints that stream output early (`claude_code`, `codex`) — buffered endpoints (`gemini-cli`, `pi`) are unaffected unless `liveness_timeout` is passed explicitly to `run()` | `lionagi/operations/run/run.py` |
 | `LIONAGI_WORKER_IDLE_TIMEOUT` | Maximum silence between chunks from an early-streaming CLI worker; resets per chunk, defaults to `600`, and `0` disables. A miss after partial output raises `WorkerLivenessError` (`worker.stream_idle`) without retry. Buffered endpoints are unaffected unless `idle_timeout` is passed explicitly to `run()` | `lionagi/operations/run/run.py` |
 | `LIONAGI_MAX_SUBAGENTS`, `LIONAGI_MAX_SUBAGENTS_HEAVY`, `LIONAGI_MAX_SUBAGENTS_<ENGINE>` | Machine-wide caps on CLI workers; unset or `0` means no cap. See [Agent caps and workload](#agent-caps-and-workload) | `lionhub/src/lionhub/providers/_subagent_admission.py` |

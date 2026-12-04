@@ -23,13 +23,12 @@ import {
   listWorkflowDefs,
   listSkills,
   listPlugins,
-  listEngineDefs,
   listBuiltinPlaybooks,
   listPlaybooks,
   listMcpServers,
 } from "@/lib/api";
 import type { AgentProfileSummary } from "@/lib/types";
-import type { CreatedWorkflowDef, EngineDef } from "@/lib/api";
+import type { CreatedWorkflowDef } from "@/lib/api";
 
 // Kinds with no creation flow at all — the toolbar's "+ New" button and the
 // empty-state's create CTA are both meaningless here (skills come from
@@ -44,17 +43,10 @@ const LIBRARY_TABS = [
   "playbook",
   "skill",
   "plugin",
-  "engine",
   "mcp",
   "hooks",
 ] as const;
 type LibraryTab = (typeof LIBRARY_TABS)[number];
-
-// Kinds whose surfaces are not finished yet. They stay in LIBRARY_TABS so an
-// existing deep link still parses, but they get no tab and their items are
-// withheld from every list, including "all". Drop a kind from this set to
-// bring its surface back.
-const UNFINISHED_KINDS = new Set<string>(["workflow", "engine"]);
 
 export const Route = createFileRoute("/library")({
   validateSearch: (search: Record<string, unknown>): { tab?: LibraryTab; sel?: string } => {
@@ -95,7 +87,6 @@ type CatalogSource =
   | "workflows"
   | "skills"
   | "plugins"
-  | "engines"
   | "mcpServers";
 
 const KIND_SOURCES: Record<LibraryKind, CatalogSource[]> = {
@@ -104,16 +95,13 @@ const KIND_SOURCES: Record<LibraryKind, CatalogSource[]> = {
   workflow: ["workflows"],
   skill: ["skills"],
   plugin: ["plugins"],
-  engine: ["engines"],
   mcp: ["mcpServers"],
 };
 
-// Rows one source contributes, plus the detail lookups a routed pane reads
-// (agent profiles, engine defs).
+// Rows one source contributes, plus the agent profiles a routed pane reads.
 interface SourceData {
   items: LibraryItem[];
   agents?: AgentProfileSummary[];
-  engines?: EngineDef[];
 }
 
 // A source's settled result, held for the page's life so revisiting a tab
@@ -216,19 +204,6 @@ const SOURCE_REQUESTS: Record<CatalogSource, () => Promise<SourceData>> = {
     }
     return { items };
   },
-  engines: async () => {
-    const value = await listEngineDefs();
-    return {
-      engines: value,
-      items: value.map((e) => ({
-        key: `engine:${e.id}`,
-        kind: "engine",
-        name: e.name,
-        description: e.description ?? undefined,
-        meta: e.kind,
-      })),
-    };
-  },
   mcpServers: async () => {
     const value = await listMcpServers();
     return {
@@ -250,7 +225,6 @@ function useLibraryData(
     retryToken: number;
     invalidation: CatalogInvalidation;
   },
-  hidden = false,
 ) {
   const { reloadToken, retryToken, invalidation } = refresh;
   const [cache, setCache] = useState<SourceCache>({});
@@ -268,15 +242,9 @@ function useLibraryData(
     [],
   );
 
-  const wants = (kind: LibraryKind) =>
-    (tab === kind && (hidden || !UNFINISHED_KINDS.has(kind))) ||
-    (tab === "all" && !UNFINISHED_KINDS.has(kind));
+  const wants = (kind: LibraryKind) => tab === "all" || tab === kind;
   const wantedKinds = LIBRARY_KINDS.filter(wants);
   const wantedSources = Array.from(new Set(wantedKinds.flatMap((kind) => KIND_SOURCES[kind])));
-  // The effect runs on the scope and refresh tokens; wantedKinds is derived
-  // from the scope, so a stable key stands in for the wanted set.
-  const scope = `${tab ?? ""}:${hidden}`;
-
   useEffect(() => {
     const reload = reloadToken !== prevReloadToken.current;
     const retry = !reload && retryToken !== prevRetryToken.current;
@@ -351,8 +319,8 @@ function useLibraryData(
         },
       );
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- wantedSources derives from tab/hidden; cache is read only to pick what to request
-  }, [scope, reloadToken, retryToken, invalidation.token, hidden]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- wantedSources derives from tab; cache is read only to pick what to request
+  }, [tab, reloadToken, retryToken, invalidation.token]);
 
   const items = wantedKinds.flatMap((kind) =>
     KIND_SOURCES[kind].flatMap((source) => {
@@ -369,13 +337,11 @@ function useLibraryData(
   }
 
   const agentsEntry = wants("agent") ? cache["agents"] : undefined;
-  const enginesEntry = wants("engine") ? cache["engines"] : undefined;
   return {
     items,
     loading: wantedSources.some((source) => cache[source] === undefined),
     error: wantedKinds.some((kind) => kindStatus[kind] === "failed") ? "degraded" : null,
     allAgents: agentsEntry && agentsEntry !== "failed" ? (agentsEntry.agents ?? []) : [],
-    allEngines: enginesEntry && enginesEntry !== "failed" ? (enginesEntry.engines ?? []) : [],
     kindStatus,
     writtenVersion,
     requestedVersion,
@@ -383,23 +349,17 @@ function useLibraryData(
 }
 
 const PLAYBOOK_SUB_KINDS: PlaybookSubKind[] = ["builtin", "custom"];
-const LIBRARY_KINDS: LibraryKind[] = [
-  "agent",
-  "workflow",
-  "playbook",
-  "skill",
-  "plugin",
-  "engine",
-  "mcp",
-];
+const LIBRARY_KINDS: LibraryKind[] = ["agent", "workflow", "playbook", "skill", "plugin", "mcp"];
 
 /**
  * Parse a ?sel param into kind + name (+ subKind for "playbook" items, which
  * split two ways: builtin template / user's own installed copy).
  */
-function parseSel(
-  sel: string | undefined,
-): { kind: LibraryKind; name: string; subKind?: PlaybookSubKind } | null {
+function parseSel(sel: string | undefined): {
+  kind: LibraryKind;
+  name: string;
+  subKind?: PlaybookSubKind;
+} | null {
   if (!sel) return null;
   const colon = sel.indexOf(":");
   if (colon === -1) return null;
@@ -443,6 +403,10 @@ function parseSel(
   return { kind, name: rest };
 }
 
+function itemSelection(item: LibraryItem): string {
+  return encodeSel(item.kind, item.name, item.subKind);
+}
+
 function encodeSel(kind: LibraryKind, name: string, subKind?: PlaybookSubKind): string {
   if (kind === "playbook") {
     return `playbook:${subKind ?? "custom"}:${name}`;
@@ -479,7 +443,11 @@ function LibraryPage() {
   const kindFilter: LibraryTab = tab ?? "all";
   const parsedSel = parseSel(sel);
   const selectedHiddenKind =
-    kindFilter !== "hooks" && parsedSel && UNFINISHED_KINDS.has(parsedSel.kind)
+    kindFilter !== "hooks" &&
+    parsedSel &&
+    parsedSel.kind === "workflow" &&
+    kindFilter !== "all" &&
+    kindFilter !== parsedSel.kind
       ? parsedSel.kind
       : undefined;
   const mounted = useRef(false);
@@ -511,14 +479,13 @@ function LibraryPage() {
     invalidation,
   });
   // Detail navigation must not reload or hide the visible catalog.
-  const hidden = useLibraryData(
-    selectedHiddenKind,
-    { reloadToken, retryToken: hiddenRetryToken, invalidation },
-    true,
-  );
+  const hidden = useLibraryData(selectedHiddenKind, {
+    reloadToken,
+    retryToken: hiddenRetryToken,
+    invalidation,
+  });
   const items = [...visible.items, ...hidden.items];
   const { loading, allAgents } = visible;
-  const { allEngines } = hidden;
   const error = visible.error;
   const kindStatus = { ...visible.kindStatus };
   if (selectedHiddenKind) kindStatus[selectedHiddenKind] = hidden.kindStatus[selectedHiddenKind];
@@ -602,21 +569,18 @@ function LibraryPage() {
     (kindFilter === "all" || parsedSel.kind === kindFilter) &&
     (visible.writtenVersion[awaitedSel.source] ?? 0) <= awaitedSel.version;
 
-  const ALL_KIND_TABS: Array<{ value: LibraryTab; label: string }> = [
+  const KIND_TABS: Array<{ value: LibraryTab; label: string }> = [
     { value: "all", label: t("filterAll") },
     { value: "agent", label: t("filterAgent") },
     { value: "workflow", label: t("filterWorkflow") },
     { value: "playbook", label: t("filterPlaybook") },
     { value: "skill", label: t("filterSkill") },
     { value: "plugin", label: t("filterPlugin") },
-    { value: "engine", label: t("filterEngine") },
     { value: "mcp", label: t("filterMcp") },
     { value: "hooks", label: t("filterHooks") },
   ];
-  const KIND_TABS = ALL_KIND_TABS.filter((tab) => !UNFINISHED_KINDS.has(tab.value));
 
   const filtered = items.filter((item) => {
-    if (UNFINISHED_KINDS.has(item.kind)) return false;
     if (kindFilter !== "all" && item.kind !== kindFilter) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
@@ -630,10 +594,7 @@ function LibraryPage() {
     return true;
   });
 
-  const scopedItems = items.filter(
-    (item) =>
-      !UNFINISHED_KINDS.has(item.kind) && (kindFilter === "all" || item.kind === kindFilter),
-  );
+  const scopedItems = items.filter((item) => kindFilter === "all" || item.kind === kindFilter);
 
   // The row the detail pane shows when the URL names no selection: the first
   // row of the tab, or the first search match.
@@ -642,11 +603,10 @@ function LibraryPage() {
 
   // A workflow's detail loads by id, not by name, so a selection is only a
   // row while the catalog (or the create that just made it) still has it.
-  const selectedWorkflowId =
-    parsedSel?.kind === "workflow"
-      ? (items.find((i) => i.kind === "workflow" && i.name === parsedSel.name)?.meta ??
-        (optimisticWorkflow?.name === parsedSel.name ? optimisticWorkflow.id : null))
-      : null;
+  const workflowId = (name: string) =>
+    items.find((i) => i.kind === "workflow" && i.name === name)?.meta ??
+    (optimisticWorkflow?.name === name ? optimisticWorkflow.id : null);
+  const linkedWorkflowId = parsedSel?.kind === "workflow" && workflowId(parsedSel.name);
 
   // A selection belongs to the tab that shows it. A selection whose catalog
   // can still tell whether the row exists — a kind the tab is still fetching,
@@ -662,10 +622,9 @@ function LibraryPage() {
       ? hidden.loading ||
         hidden.kindStatus[selectedHiddenKind] === "failed" ||
         kindStatus[parsedSel.kind] === "failed" ||
-        !!selectedWorkflowId ||
-        // The engine detail renders a not-found state with its Back control.
-        parsedSel.kind === "engine"
-      : scopedItems.some(
+        !!linkedWorkflowId
+      : !!linkedWorkflowId ||
+        scopedItems.some(
           (item) =>
             item.kind === parsedSel.kind &&
             item.name === parsedSel.name &&
@@ -682,15 +641,13 @@ function LibraryPage() {
   // names no selection, but it is not a detail request: the URL is not
   // rewritten and `detailPaneActive` does not follow it.
   const fallbackParsed =
-    !urlSelection && fallbackItem
-      ? parseSel(encodeSel(fallbackItem.kind, fallbackItem.name, fallbackItem.subKind))
-      : null;
+    !urlSelection && fallbackItem ? parseSel(itemSelection(fallbackItem)) : null;
 
   const selectItem = useCallback(
     (item: LibraryItem) => {
       setShowCreate(false);
       void navigate({
-        search: (prev) => ({ ...prev, sel: encodeSel(item.kind, item.name, item.subKind) }),
+        search: (prev) => ({ ...prev, sel: itemSelection(item) }),
         replace: false,
       });
     },
@@ -700,8 +657,9 @@ function LibraryPage() {
   // The detail pane shows the selection the URL names on this tab, and the
   // auto-selected row when it names none.
   const parsed = urlSelection ?? fallbackParsed;
+  const selectedWorkflowId = parsed?.kind === "workflow" && workflowId(parsed.name);
 
-  // Resolve the agent/engine objects from the selection.
+  // Resolve the agent object from the selection.
   const selectedAgent =
     parsed?.kind === "agent"
       ? (allAgents.find((a) => a.name === parsed.name) ?? {
@@ -710,9 +668,6 @@ function LibraryPage() {
           model: "",
         })
       : null;
-
-  const selectedEngine =
-    parsed?.kind === "engine" ? allEngines.find((e) => e.name === parsed?.name) : null;
 
   const isEmpty = !loading && filtered.length === 0;
   // A search is only responsible for an empty result when clearing it would
@@ -735,9 +690,7 @@ function LibraryPage() {
     kindFilter === "hooks"
       ? false
       : kindFilter === "all"
-        ? LIBRARY_KINDS.some(
-            (kind) => !UNFINISHED_KINDS.has(kind) && visible.kindStatus[kind] === "failed",
-          )
+        ? LIBRARY_KINDS.some((kind) => visible.kindStatus[kind] === "failed")
         : visible.kindStatus[kindFilter as LibraryKind] === "failed";
 
   const createLabel =
@@ -768,7 +721,7 @@ function LibraryPage() {
           className="min-w-0 flex-1 rounded border border-edge bg-surface-overlay px-2 py-1 font-ui text-[length:var(--t-sm)] text-content-primary focus:outline-none"
         />
         {!NO_CREATE_KINDS.has(kindFilter as LibraryKind) && (
-          <Button size="sm" variant="primary" onClick={openCreate}>
+          <Button size="sm" variant="primary" data-create onClick={openCreate}>
             + {createLabel}
           </Button>
         )}
@@ -782,9 +735,7 @@ function LibraryPage() {
         >
           <span>
             {t("loadError")}{" "}
-            {ALL_KIND_TABS.filter(
-              (tab) => visible.kindStatus[tab.value as LibraryKind] === "failed",
-            )
+            {KIND_TABS.filter((tab) => visible.kindStatus[tab.value as LibraryKind] === "failed")
               .map((tab) => tab.label)
               .join(", ")}
           </span>
@@ -847,7 +798,7 @@ function LibraryPage() {
                   {t("empty.clearFilters")}
                 </Button>
               ) : !NO_CREATE_KINDS.has(kindFilter as LibraryKind) ? (
-                <Button size="sm" variant="primary" onClick={openCreate}>
+                <Button size="sm" variant="primary" data-create onClick={openCreate}>
                   + {createLabel}
                 </Button>
               ) : undefined
@@ -875,6 +826,7 @@ function LibraryPage() {
                 return (
                   <tr
                     key={item.key}
+                    data-selection={itemSelection(item)}
                     onClick={() => selectItem(item)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" || event.key === " ") {
@@ -1029,7 +981,7 @@ function LibraryPage() {
         <DrawerBackButton onClick={handleBack}>{t("drawer.back")}</DrawerBackButton>
         <DrawerHeader
           name={parsed!.name}
-          badge={ALL_KIND_TABS.find((tab) => tab.value === selectedHiddenKind)?.label}
+          badge={KIND_TABS.find((tab) => tab.value === selectedHiddenKind)?.label}
         />
         <div className="flex items-center gap-3 p-4" role={failed ? "alert" : "status"}>
           <span>{t(failed ? "loadError" : "loading")}</span>
@@ -1092,7 +1044,10 @@ function LibraryPage() {
   } else if (parsed?.kind === "workflow" && selectedWorkflowId) {
     detailPane = (
       <WorkflowDetail
+        key={selectedWorkflowId}
         id={selectedWorkflowId}
+        onSaved={() => invalidate("workflow")}
+        onLaunched={(id) => void navigate({ to: "/fleet", search: { s: id } })}
         onBack={handleBack}
         onDeleted={() => {
           if (!mounted.current) return;
@@ -1139,10 +1094,6 @@ function LibraryPage() {
     detailPane = <SkillDetail name={parsed.name} onBack={handleBack} />;
   } else if (parsed?.kind === "plugin") {
     detailPane = <PluginDetail name={parsed.name} onBack={handleBack} />;
-  } else if (parsed?.kind === "engine") {
-    detailPane = (
-      <EngineDetail name={parsed.name} def={selectedEngine ?? null} onBack={handleBack} />
-    );
   } else {
     detailPane = (
       <EmptyState
@@ -1188,55 +1139,6 @@ function LibraryPage() {
             ariaLabelMaster={t("masterAria")}
             ariaLabelDetail={t("detailAria")}
           />
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ── Engine detail ──────────────────────────────────────────────────────────
-
-interface EngineDetailProps {
-  name: string;
-  def: EngineDef | null;
-  onBack?: () => void;
-}
-
-function EngineDetail({ name, def, onBack }: EngineDetailProps) {
-  const t = useTranslations("library.drawer");
-  return (
-    <div className="flex h-full flex-col overflow-hidden">
-      {onBack && <DrawerBackButton onClick={onBack}>{t("back")}</DrawerBackButton>}
-      <DrawerHeader name={name} badge={def?.kind} />
-      <div className="flex-1 overflow-auto p-4">
-        {def ? (
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-wrap gap-x-5 gap-y-2 text-[length:var(--t-xs)]">
-              {[
-                { label: t("engineKind"), value: def.kind },
-                def.model ? { label: t("engineModel"), value: def.model } : null,
-                def.max_depth ? { label: t("engineMaxDepth"), value: String(def.max_depth) } : null,
-                def.max_agents
-                  ? { label: t("engineMaxAgents"), value: String(def.max_agents) }
-                  : null,
-              ]
-                .filter(Boolean)
-                .map(
-                  (c) =>
-                    c && (
-                      <div key={c.label} className="flex items-center gap-1.5">
-                        <span className="text-content-muted">{c.label}</span>
-                        <span className="font-data text-content-primary">{c.value}</span>
-                      </div>
-                    ),
-                )}
-            </div>
-            {def.description && (
-              <p className="text-[length:var(--t-sm)] text-content-secondary">{def.description}</p>
-            )}
-          </div>
-        ) : (
-          <p className="italic text-[length:var(--t-sm)] text-content-muted">{t("notFound")}</p>
         )}
       </div>
     </div>

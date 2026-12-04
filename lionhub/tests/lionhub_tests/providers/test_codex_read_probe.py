@@ -407,12 +407,14 @@ def test_the_record_is_named_as_the_sandbox_record_in_a_directory_of_its_own(tmp
 
     path = read_probe.write_record(str(binary), arms, ["/r"], table)
 
-    from lionhub.providers.openai._codex_permissions import binary_sha256
+    from lionhub.providers.openai._codex_permissions import _record_stem, binary_sha256
 
     resolved = os.path.realpath(binary)
     expected = probe_record_path(resolved, "0.162.1", binary_sha256(resolved))
+    stem = _record_stem(resolved, "0.162.1", binary_sha256(resolved))
     assert path.parent == read_probe.read_record_dir() != probe_record_dir()
-    assert path.name == expected.name
+    assert path.name == f"{stem}.json"
+    assert expected.name.startswith(f"{stem}.")
     record = json.loads(path.read_text())
     assert record["format"] == 1
     assert record["read_roots"] == ["/r"]

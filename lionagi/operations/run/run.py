@@ -35,7 +35,10 @@ from lionagi.protocols.messages import (
 from lionagi.service._admission_notice import _on_subagent_admission
 from lionagi.service.accounts._usage_shape import CACHE_WRITE_LIFETIMES, cache_write_split
 from lionagi.service.connections import AgenticEndpoint
-from lionagi.service.connections.agentic_endpoint import _UNHELD_SESSION_TEXT
+from lionagi.service.connections.agentic_endpoint import (
+    _UNHELD_SESSION_TEXT,
+    _turn_continuation,
+)
 from lionagi.service.types.stream_chunk import StreamChunk
 
 from .._api_hooks import emit_api_post_call, emit_api_pre_call, emit_api_stream_chunk
@@ -199,18 +202,22 @@ async def _stream_with_liveness(
     max_attempts: int = 2,
     *,
     idle_timeout: float | None = None,
+    continuation: str | None = None,
 ) -> AsyncGenerator:
     """Enforce first-output and between-chunk worker liveness windows.
 
     See docs/internals/providers.md#run-worker-liveness-watchdog for the retry
     and deadline-interaction contract. ``api_call_holder`` is a caller-owned
-    list; the winning attempt's ``api_call`` is recorded at index 0.
+    list; the winning attempt's ``api_call`` is recorded at index 0. A
+    ``continuation`` given here replaces the one each created call records.
     """
     liveness_timeout = liveness_timeout if liveness_timeout and liveness_timeout > 0 else None
     idle_timeout = idle_timeout if idle_timeout and idle_timeout > 0 else None
 
     if liveness_timeout is None and idle_timeout is None:
         api_call = await model.create_event(**kw)
+        if continuation is not None:
+            api_call.metadata["continuation"] = continuation
         api_call_holder.append(api_call)
         agen = _stream_with_deadline(model, api_call, stream_deadline)
         try:
@@ -242,6 +249,8 @@ async def _stream_with_liveness(
     attempts = max_attempts if liveness_timeout is not None else 1
     for attempt in range(attempts):
         api_call = await model.create_event(**kw)
+        if continuation is not None:
+            api_call.metadata["continuation"] = continuation
         if api_call_holder:
             api_call_holder[0] = api_call
         else:
@@ -440,6 +449,8 @@ async def _stream_resending_unheld_session(
             liveness_timeout,
             api_call_holder,
             idle_timeout=idle_timeout,
+            # The second send is the turn the CLI refused to resume, sent with the whole history.
+            continuation="resume_failed" if attempt else None,
         )
         refused = False
         try:
@@ -489,6 +500,14 @@ async def _stream_resending_unheld_session(
         kw.pop("resume", None)
         endpoint.session_id = None
         api_call_holder.clear()
+
+
+def _continues_natively(endpoint) -> bool:
+    """Whether a request to ``endpoint`` may carry the session id the model holds.
+
+    An agentic endpoint that does not continue natively is sent the whole conversation instead.
+    """
+    return not isinstance(endpoint, AgenticEndpoint) or endpoint.continues_natively
 
 
 # Result-chunk metadata fields some CLI providers (codex) emit as a per-turn
@@ -636,12 +655,13 @@ async def run(
         provider_ins, context_report = await _apply_context_providers(
             branch, instruction, param, ins=ins
         )
-        ins, kw = _prepare_run_kwargs(
+        ins, kw, _ = _prepare_run_kwargs(
             branch,
             instruction,
             param,
             ins=provider_ins or ins,
             context_blocks=context_report.blocks if context_report else None,
+            include_cache_view=False,
         )
 
         # Committed before yielding: a consumer receiving this Instruction must
@@ -650,7 +670,9 @@ async def run(
 
         yield ins
 
-        if branch.chat_model.provider_session_id is not None:
+        if branch.chat_model.provider_session_id is not None and _continues_natively(
+            branch.chat_model.endpoint
+        ):
             kw["resume"] = branch.chat_model.provider_session_id
 
         model = branch.chat_model
@@ -908,6 +930,7 @@ async def run(
                         call_meta = Note.from_dict(_final_api_call.to_dict())
                         call_meta.pop(["execution", "response"], None)
                         res.metadata["api_call_meta"] = call_meta.to_dict()
+                        res.metadata.update(_turn_continuation(_final_api_call))
                     _check_control(branch)
                     yield res
             except _StopStream:

@@ -28,11 +28,12 @@ from lionhub.serve.mcp._terminal_cause import allowed_cause_classes, read_termin
 
 # Verbatim from lionhub/src/lionhub/providers/google/gemini_code.py, where it is raised.
 AUTO_DENY = (
-    "agy reported status=SUCCESS with no response content. "
-    "A tool call was most likely auto-denied, because headless "
-    "print mode cannot prompt for a tool permission. Re-run with "
-    "yolo to auto-approve tools, or add an allow-rule under "
-    "permissions.allow in the agy settings."
+    "agy reported status=SUCCESS with no response content, and "
+    "named no cause. A refused new file is not it: headless print "
+    "mode creates new files without asking. A tool call auto-denied for "
+    "want of a permission prompt is a cause this cannot rule out; "
+    "re-run with yolo to auto-approve tools, or add an allow-rule "
+    "under permissions.allow in the agy settings."
 )
 
 

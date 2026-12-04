@@ -14,6 +14,8 @@ from lionagi.protocols.messages.action_request import ActionRequest
 from lionagi.protocols.messages.action_response import ActionResponse
 from lionagi.protocols.messages.assistant_response import AssistantResponse
 from lionagi.protocols.messages.instruction import Instruction
+from lionagi.service.accounts._types import INT64_MAX as _INT64_MAX
+from lionagi.service.accounts._usage_shape import _is_count
 
 from ._mirror_common import (
     MIRROR_PROVIDER_ERROR_KEY,
@@ -76,6 +78,69 @@ def _tool_result_text(content: Any) -> str:
     if isinstance(content, dict):
         return content.get("text") or json.dumps(content, default=str)
     return str(content)
+
+
+def _observed_mirror_identifier(value: Any) -> str | None:
+    """Return a bounded, verbatim diagnostic identifier from the source, if usable."""
+    if (
+        not isinstance(value, str)
+        or len(value) > 128
+        or not value.isascii()
+        or not value.isprintable()
+        or value.startswith(("/", "./", "../"))
+        or value[1:3] == ":/"
+        or "://" in value
+    ):
+        return None
+    from lionagi.operations._api_hooks import _safe_identifier
+
+    identifier = _safe_identifier(value)
+    return None if identifier == "unknown" else identifier
+
+
+def _assistant_metadata(
+    event: dict[str, Any], message: dict[str, Any], *, first_text: bool
+) -> dict[str, Any]:
+    if event.get("isApiErrorMessage") is True:
+        marker = {}
+        if isinstance(event.get("error"), str) and event["error"]:
+            marker["error"] = event["error"]
+        if isinstance(event.get("apiErrorStatus"), int):
+            marker["status"] = event["apiErrorStatus"]
+        return {MIRROR_PROVIDER_ERROR_KEY: marker}
+
+    if (
+        event.get("isSynthetic")
+        or event.get("isApiErrorMessage")
+        or message.get("role", "assistant") != "assistant"
+    ):
+        return {}
+    model = _observed_mirror_identifier(message.get("model"))
+    if model is None:
+        return {}
+    attribution: dict[str, Any] = {"version": 1, "source": "claude_jsonl", "served_model": model}
+    if event_id := _observed_mirror_identifier(event.get("uuid")):
+        attribution["source_event_id"] = event_id
+    if message_id := _observed_mirror_identifier(message.get("id")):
+        attribution["provider_message_id"] = message_id
+
+    # A source event can emit several assistant rows. Retain its observation once.
+    # Other events with the same native message ID may report revised counts.
+    usage = message.get("usage")
+    if first_text and event_id and message_id and isinstance(usage, dict):
+        counts = {}
+        for key in (
+            "input_tokens",
+            "output_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        ):
+            value = usage.get(key)
+            if _is_count(value) and value <= _INT64_MAX:
+                counts[key] = value
+        if counts:
+            attribution["usage"] = counts
+    return {"mirror_attribution": attribution}
 
 
 def messages_for_event(
@@ -159,14 +224,6 @@ def messages_for_event(
     elif etype == "assistant":
         buf: list[str] = []
         flush_n = 0
-        metadata: dict[str, Any] = {}
-        if event.get("isApiErrorMessage") is True:
-            marker: dict[str, Any] = {}
-            if isinstance(event.get("error"), str) and event["error"]:
-                marker["error"] = event["error"]
-            if isinstance(event.get("apiErrorStatus"), int):
-                marker["status"] = event["apiErrorStatus"]
-            metadata[MIRROR_PROVIDER_ERROR_KEY] = marker
 
         def _flush() -> None:
             nonlocal flush_n
@@ -175,6 +232,7 @@ def messages_for_event(
             if not txt:
                 return
             mid = _det(session_uid, euid, "text", str(flush_n))
+            metadata = _assistant_metadata(event, msg, first_text=flush_n == 0)
             specs.append(
                 (
                     mid,

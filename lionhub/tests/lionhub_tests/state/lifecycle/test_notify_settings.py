@@ -40,6 +40,8 @@ from lionhub.state.lifecycle.notify_settings import (
     resolve_notify_config,
 )
 
+_NOTIFY_DEADMAN = 10
+
 
 def _envelope() -> RunTerminalEnvelope:
     return RunTerminalEnvelope(
@@ -79,6 +81,16 @@ def test_executable_notice_and_lifecycle_envelope_share_a_schema_version():
             "exec_adapter_argv_not_a_list_of_strings",
         ),
         ({"adapter": {"kind": "exec", "argv": []}}, "on_terminal_command_is_empty"),
+        ("notify-run --payload={payload}", "on_terminal_placeholder_in_argv"),
+        ("notify-run {payload}", "on_terminal_placeholder_in_argv"),
+        (
+            {"adapter": {"kind": "exec", "argv": ["sh", "-c", "notify {payload}"]}},
+            "on_terminal_placeholder_in_argv",
+        ),
+        (
+            {"adapter": {"kind": "exec", "argv": ["notify-run", "{invocation_id}"]}},
+            "on_terminal_placeholder_in_argv",
+        ),
         ({"adapter": {"kind": "python", "ref": "unqualified"}}, "python_adapter_ref_invalid"),
         ({"adapter": {"kind": "unsupported"}}, "adapter_kind_unsupported"),
     ],
@@ -123,6 +135,75 @@ def test_durable_resolution_reports_only_scope_and_reason(scope, caplog):
     assert [record.getMessage() for record in caplog.records] == [
         f"notify.on_terminal {scope} configuration rejected: {outcome.reason}"
     ]
+
+
+_PAYLOAD_ENV = "LIONAGI_NOTIFY_PAYLOAD"
+_INVOCATION_ID_ENV = "LIONAGI_NOTIFY_INVOCATION_ID"
+
+
+@pytest.mark.parametrize(
+    ("source", "token", "env_var"),
+    [
+        ("notify-run --payload={payload}", "--payload={payload}", _PAYLOAD_ENV),
+        # Quoting keeps the script one token, so the shell check passes it.
+        ("sh -c 'notify {payload}'", "notify {payload}", _PAYLOAD_ENV),
+        (
+            {"adapter": {"kind": "exec", "argv": ["notify", "x{payload}"]}},
+            "x{payload}",
+            _PAYLOAD_ENV,
+        ),
+        # A whole argument is refused too: the program it is handed to may evaluate it.
+        ("notify-run {payload}", "{payload}", _PAYLOAD_ENV),
+        ("notify-run '{payload}'", "{payload}", _PAYLOAD_ENV),
+        ("sh -c {payload}", "{payload}", _PAYLOAD_ENV),
+        (
+            {"adapter": {"kind": "exec", "argv": ["/bin/sh", "-c", "{payload}"]}},
+            "{payload}",
+            _PAYLOAD_ENV,
+        ),
+        # The payload as the program itself.
+        ("{payload}", "{payload}", _PAYLOAD_ENV),
+        ({"adapter": {"kind": "exec", "argv": ["{payload}"]}}, "{payload}", _PAYLOAD_ENV),
+        ("notify-run --id={invocation_id}", "--id={invocation_id}", _INVOCATION_ID_ENV),
+        (
+            {"adapter": {"kind": "exec", "argv": ["notify-run", "{invocation_id}"]}},
+            "{invocation_id}",
+            _INVOCATION_ID_ENV,
+        ),
+    ],
+)
+def test_a_placeholder_carrying_outside_text_is_refused_anywhere_in_argv(
+    source, token, env_var, caplog
+):
+    with caplog.at_level(logging.WARNING, logger=notify_settings.__name__):
+        resolution = resolve_notify_config(override=source)
+
+    assert resolution.handler is None
+    assert resolution.reason == "on_terminal_placeholder_in_argv"
+    [record] = caplog.records
+    assert repr(token) in record.getMessage()
+    assert env_var in record.getMessage()
+    assert "stdin" in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    ("source", "argv"),
+    [
+        ("notify-run --status={status}", ("notify-run", "--status={status}")),
+        ("notify-run {status}", ("notify-run", "{status}")),
+        ("notify-run", ("notify-run",)),
+        (
+            {"adapter": {"kind": "exec", "argv": ["notify-run", "{status}"]}},
+            ("notify-run", "{status}"),
+        ),
+    ],
+)
+def test_a_template_without_those_placeholders_still_resolves(source, argv):
+    resolution = resolve_notify_config(override=source)
+
+    assert resolution.reason is None
+    assert resolution.handler is not None
+    assert resolution.handler.argv == argv
 
 
 def test_legacy_resolution_keeps_diagnostic_and_disabled_config_is_silent(caplog):
@@ -1107,8 +1188,10 @@ async def test_unscoped_entity_records_nothing_never_last_writer_wins(monkeypatc
     assert not run.notify_outcome_path.exists()
 
 
-# Registry cancellation must reap the child both before and after the handler
-# receives the process handle.
+def _notify_exec_handler(argv, *, safe_logging):
+    handler = build_handler(ResolvedNotifyHandler(argv=argv), safe_logging=safe_logging)
+    assert handler is not None
+    return handler
 
 
 def _capture_notify_deadline(monkeypatch: pytest.MonkeyPatch):
@@ -1124,20 +1207,44 @@ def _capture_notify_deadline(monkeypatch: pytest.MonkeyPatch):
     return scope_ready
 
 
+@contextlib.asynccontextmanager
+async def _notify_deadline_at(monkeypatch, handler, milestone, release_spawn):
+    # The outer registry budget can expire before the handler's inner wait. Twice the milestone
+    # timeout leaves room for a slow launch so we can force that race at the selected point.
+    scope_ready = _capture_notify_deadline(monkeypatch)
+    registry = TerminalCallbackRegistry(budget_seconds=2 * _NOTIFY_DEADMAN)
+    registry.register("notify", handler)
+    delivery = asyncio.create_task(registry.emit(_envelope()))
+    try:
+        await asyncio.wait_for(milestone.wait(), _NOTIFY_DEADMAN)
+        yield
+        assert scope_ready.done(), "the registry never entered its deadline scope"
+        scope = scope_ready.result()
+        scope.deadline = current_time()
+        await asyncio.wait_for(delivery, _NOTIFY_DEADMAN)
+        assert scope.cancelled_caught
+    finally:
+        if not delivery.done():
+            release_spawn.set()
+            delivery.cancel()
+        await asyncio.gather(delivery, return_exceptions=True)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("safe_logging", [True, False])
 @pytest.mark.parametrize(
     "park_spawn",
     [False, True],
-    ids=["child-starts-promptly", "budget-expires-during-spawn"],
+    ids=["cancel-during-communicate", "cancel-during-parked-spawn"],
 )
-async def test_cancelled_exec_handler_still_kills_its_child_process_group(
+async def test_cancelled_exec_handler_reaps_the_child_leader(
     monkeypatch: pytest.MonkeyPatch,
     park_spawn: bool,
     safe_logging: bool,
 ):
     argv = (sys.executable, "-c", "import time; time.sleep(60)")
-    real_popen = subprocess.Popen
+    # Observe Popen at OS launch, even before the handler receives its handle. These seams
+    # rely on module lookups for Popen, create_subprocess_exec, Process.communicate and move_on_after.
     real_spawn = asyncio.create_subprocess_exec
     real_communicate = asyncio.subprocess.Process.communicate
     started: list[subprocess.Popen] = []
@@ -1146,11 +1253,10 @@ async def test_cancelled_exec_handler_still_kills_its_child_process_group(
     release_spawn = asyncio.Event()
     communicating = asyncio.Event()
 
-    class RecordingPopen(real_popen):
+    class RecordingPopen(subprocess.Popen):
         def __init__(self, args, *popen_args, **popen_kwargs):
             super().__init__(args, *popen_args, **popen_kwargs)
             if isinstance(args, (list, tuple)) and tuple(args) == argv:
-                # Count the OS launch even while the handler lacks the handle.
                 started.append(self)
 
     async def track_spawn(*args, **kwargs):
@@ -1170,39 +1276,31 @@ async def test_cancelled_exec_handler_still_kills_its_child_process_group(
     monkeypatch.setattr(subprocess, "Popen", RecordingPopen)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", track_spawn)
     monkeypatch.setattr(asyncio.subprocess.Process, "communicate", track_communicate)
-    scope_ready = _capture_notify_deadline(monkeypatch)
 
-    handler = build_handler(ResolvedNotifyHandler(argv=argv), safe_logging=safe_logging)
-    assert handler is not None
-    registry = TerminalCallbackRegistry(budget_seconds=2 * _NOTIFY_DEADMAN)
-    registry.register("slow-notify", handler)
-    delivery = asyncio.create_task(registry.emit(_envelope()))
+    handler = _notify_exec_handler(argv, safe_logging=safe_logging)
+    milestone = spawn_ready if park_spawn else communicating
     try:
-        milestone = spawn_ready if park_spawn else communicating
-        await asyncio.wait_for(milestone.wait(), _NOTIFY_DEADMAN)
-        (process,) = handles
-        assert [child.pid for child in started] == [process.pid]
-        assert process.returncode is None
-        assert communicating.is_set() == (not park_spawn)
-        child_identity = psutil.Process(process.pid)
-
-        scope = await scope_ready
-        scope.deadline = current_time()
-        await asyncio.wait_for(delivery, _NOTIFY_DEADMAN)
-        assert scope.cancelled_caught
+        async with _notify_deadline_at(monkeypatch, handler, milestone, release_spawn):
+            assert len(handles) == 1, f"expected one notifier handle, got {len(handles)}"
+            process = handles[0]
+            assert [child.pid for child in started] == [process.pid]
+            assert process.returncode is None
+            assert communicating.is_set() == (not park_spawn)
+            child_identity = psutil.Process(process.pid)
         if park_spawn:
             assert not communicating.is_set()
             release_spawn.set()
         else:
             assert process.returncode is not None
 
-        assert await asyncio.wait_for(process.wait(), _NOTIFY_DEADMAN) < 0
+        returncode = await asyncio.wait_for(process.wait(), _NOTIFY_DEADMAN)
+        if returncode == 255:
+            # The asyncio watcher reports 255 if Popen already read the wait status.
+            returncode = started[0].returncode
+        assert returncode is not None and returncode < 0
         assert not child_identity.is_running(), "the notifier child was not reaped"
     finally:
         release_spawn.set()
-        if not delivery.done():
-            delivery.cancel()
-        await asyncio.gather(delivery, return_exceptions=True)
         for process in handles:
             if process.returncode is None:
                 with contextlib.suppress(ProcessLookupError):
@@ -1216,7 +1314,6 @@ async def test_cancelled_exec_handler_still_kills_its_child_process_group(
                 await asyncio.to_thread(child.wait, timeout=_NOTIFY_DEADMAN)
 
 
-_NOTIFY_DEADMAN = 10
 _NOTIFY_GROUP_SCRIPT = """\
 import json
 import os
@@ -1365,38 +1462,21 @@ async def _notify_process_group(tmp_path, monkeypatch, *, park_spawn):
         await group.clean_up()
 
 
-def _notify_group_handler(group, *, safe_logging):
-    handler = build_handler(ResolvedNotifyHandler(argv=group.argv), safe_logging=safe_logging)
-    assert handler is not None
-    return handler
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("safe_logging", [False, True], ids=["legacy", "safe"])
 @pytest.mark.parametrize("park_spawn", [True, False], ids=["during-spawn", "prompt-spawn"])
 async def test_notify_deadline_reaps_the_spawned_group(
     tmp_path, monkeypatch, safe_logging, park_spawn
 ):
-    scope_ready = _capture_notify_deadline(monkeypatch)
     async with _notify_process_group(tmp_path, monkeypatch, park_spawn=park_spawn) as group:
-        registry = TerminalCallbackRegistry(budget_seconds=2 * _NOTIFY_DEADMAN)
-        registry.register("notify", _notify_group_handler(group, safe_logging=safe_logging))
-        delivery = asyncio.create_task(registry.emit(_envelope()))
-        try:
-            milestone = group.ready if park_spawn else group.communicating
-            await asyncio.wait_for(milestone.wait(), _NOTIFY_DEADMAN)
-            scope = await scope_ready
-            scope.deadline = current_time()
-            await asyncio.wait_for(delivery, _NOTIFY_DEADMAN)
-            assert scope.cancelled_caught
-            if park_spawn:
-                assert not group.communicating.is_set()
-                group.release.set()
-            await group.assert_group_stopped()
-        finally:
-            if not delivery.done():
-                delivery.cancel()
-            await asyncio.gather(delivery, return_exceptions=True)
+        handler = _notify_exec_handler(group.argv, safe_logging=safe_logging)
+        milestone = group.ready if park_spawn else group.communicating
+        async with _notify_deadline_at(monkeypatch, handler, milestone, group.release):
+            assert group.group_alive()
+        if park_spawn:
+            assert not group.communicating.is_set()
+            group.release.set()
+        await group.assert_group_stopped()
 
 
 @pytest.mark.asyncio
@@ -1404,7 +1484,7 @@ async def test_second_notify_cancellation_preserves_abandoned_spawn_cleanup(tmp_
     caller_unwinding = asyncio.Event()
     caller_parked = asyncio.Event()
     async with _notify_process_group(tmp_path, monkeypatch, park_spawn=True) as group:
-        handler = _notify_group_handler(group, safe_logging=True)
+        handler = _notify_exec_handler(group.argv, safe_logging=True)
 
         async def deliver():
             try:

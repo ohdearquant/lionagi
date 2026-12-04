@@ -8,6 +8,7 @@ from pydantic import JsonValue
 from lionagi._errors import ExecutionError
 from lionagi.protocols.generic import EventStatus
 from lionagi.protocols.messages import AssistantResponse, Instruction
+from lionagi.service.connections.agentic_endpoint import _turn_continuation
 
 from .._api_hooks import emit_api_post_call, emit_api_pre_call
 from .._turn_origin import consume_turn_origin
@@ -63,16 +64,13 @@ async def chat(
     # host-side context fold) shapes the request it precedes rather than the next one.
     await emit_api_pre_call(branch, imodel)
     try:
-        places_cache = getattr(getattr(imodel, "endpoint", None), "places_prompt_cache", False)
-        cache_view: dict | None = {} if places_cache else None
-        ins, kw = _prepare_run_kwargs(
+        ins, kw, cache_view = _prepare_run_kwargs(
             branch,
             instruction,
             chat_param,
             ins=provider_ins or ins,
             context_blocks=context_report.blocks if context_report else None,
             imodel=imodel,
-            cache_view=cache_view,
         )
 
         if not chat_param._is_sentinel(chat_param.include_token_usage_to_model):
@@ -130,14 +128,12 @@ async def chat(
         # Recorded only as text: no cause, and an exception the caller is handling stays the context.
         raise error
 
-    if return_ins_res_message:
-        return ins, AssistantResponse.from_response(
-            api_call.response,
-            sender=branch.id,
-            recipient=branch.user,
-        )
-    return AssistantResponse.from_response(
+    res = AssistantResponse.from_response(
         api_call.response,
         sender=branch.id,
         recipient=branch.user,
-    ).response
+    )
+    res.metadata.update(_turn_continuation(api_call))
+    if return_ins_res_message:
+        return ins, res
+    return res.response

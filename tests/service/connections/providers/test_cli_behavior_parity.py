@@ -1055,6 +1055,7 @@ async def test_gemini_ndjson_defaults_stdin_devnull():
     """agy runs headless print mode and reads nothing from stdin — gemini must
     NOT pass a stdin override, leaving ndjson_from_cli's DEVNULL default."""
     from lionhub.providers.google import gemini_code as gemini_models
+    from lionhub.tools import _seatbelt
 
     call_kwargs: list[dict] = []
 
@@ -1066,6 +1067,9 @@ async def test_gemini_ndjson_defaults_stdin_devnull():
     with (
         patch.object(gemini_models, "AGY_CLI", "/fake/agy"),
         patch.object(gemini_models, "ndjson_from_cli", _fake_ndjson),
+        # A gemini run is built only under the macOS sandbox; the spawn is replaced, so the
+        # policy is built and never applied, on any host.
+        patch.object(_seatbelt, "seatbelt_available", lambda: True),
     ):
         req = gemini_models.GeminiCodeRequest(prompt="hello")
         workspace = req.cwd()

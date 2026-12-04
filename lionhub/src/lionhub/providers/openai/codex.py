@@ -14,7 +14,7 @@ import stat
 import subprocess
 import unicodedata
 import warnings
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from textwrap import shorten
@@ -38,9 +38,11 @@ from lionagi._errors import (
     ConfigurationError,
     ContainmentRefusedError,
     RequireHooksRefusedError,
+    _EmptyMcpArgvError,
     _ExclusiveMcpSelectionError,
 )
 from lionagi._provider_errors import classify_provider_error
+from lionagi._settings import user_settings_path
 from lionagi.libs.path_safety import check_add_dirs_safe as check_add_dir_entries_safe
 from lionagi.libs.path_safety import check_path_safe, check_paths_safe
 from lionagi.libs.path_safety import contain_paths_in_root as contain_paths_in_repo
@@ -53,19 +55,17 @@ from lionagi.service.types.cli_session import CLISession
 from lionagi.service.types.stream_chunk import StreamChunk
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
+from lionhub.providers._cli_runtime_fields import ChildEnvironment, SecretFillSkip, SpawnCallback
 from lionhub.providers._cli_subprocess import (
     Redacted,
-    SpawnedProcess,
+    _cli_field_options,
     _resolve_cli_path,
     build_declarative_cli_args,
-    declarative_cli_flags,
     discover_cli,
     env_as_the_spawn_encodes_it,
-    make_cli_flag,
     ndjson_from_cli,
     nul_refusal_message,
     print_readable,
-    raise_if_env_is_not_a_string_map,
     redact_runtime_fields_in_place,
     refuse_oversized_argument,
     refuse_oversized_command,
@@ -74,15 +74,21 @@ from lionhub.providers._cli_subprocess import (
     reveal_redacted,
     validate_message_prompt,
 )
+from lionhub.providers._cli_subprocess import (
+    make_cli_flag as make_cli_flag,
+)
 from lionhub.providers._empty_turn import empty_turn_chunk, empty_turn_error, is_empty_turn
 from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, SubagentWorkload
 
 from ._codex_permissions import (
+    NETWORK_PROXY_FEATURE,
     PERMISSION_PROFILE,
     _child_home,
     _expand_home,
+    _network_on,
     deny_entries,
     permission_profile_table,
+    refuse_a_second_network_proxy_setting,
     refuse_a_second_sandbox_setting,
     refuse_write_roots_on_denied_paths,
     refuse_write_roots_on_probe_record_dir,
@@ -128,6 +134,23 @@ _CONTAINMENT_OPT_OUT = (
     " To run without containment, launch through an agent profile that sets"
     " contain_account_integrations: false."
 )
+
+
+def _containment_opt_out(profile: str | None) -> str:
+    """The sentence a containment refusal ends with: how to run without containment.
+
+    ``profile`` is the agent profile the launch read its containment from
+    (``CodexCodeRequest.containment_profile``). Named, the sentence says what that profile set
+    and what to change in it; unnamed, it says how to launch through one.
+    """
+    if profile is None:
+        return _CONTAINMENT_OPT_OUT
+    return (
+        f" Agent profile {profile!r} contains this launch: it sets contain_account_integrations"
+        " to true, or leaves it unset and names no account_connectors. To run without"
+        " containment, set contain_account_integrations: false in that profile."
+    )
+
 
 _BOOL_ADAPTER = TypeAdapter(bool)
 
@@ -410,20 +433,27 @@ CODEX_MAX_TURN_INPUT_CHARS = 1_048_576
 _refuse_oversized_argument = functools.partial(refuse_oversized_argument, cli="Codex CLI")
 
 
-def _refuse_oversized_command(cmd: list[str]) -> None:
-    flags = declarative_cli_flags(CodexCodeRequest) | {
-        "--json",
-        "--add-dir",
-        "--sandbox",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "-s",
-        "--enable",
-        "--disable",
-        "-i",
-        "-C",
-        "-c",
+@functools.cache
+def _argv_option_arities() -> dict[str, int]:
+    """The options emitted by the Codex renderer and the number of operands each takes."""
+    arities = {
+        "--json": 0,
+        "--dangerously-bypass-approvals-and-sandbox": 0,
+        "--sandbox": 1,
+        "-s": 1,
+        "-i": 1,
+        "-C": 1,
+        "-c": 1,
     }
-    refuse_oversized_command(cmd, "Codex CLI", known_flags=flags)
+    for field in CodexCodeRequest.model_fields.values():
+        extra = field.json_schema_extra
+        if isinstance(extra, dict) and "cli_flag" in extra:
+            arities[extra["cli_flag"]] = 0 if extra["cli_kind"] == "bool" else 1
+    return arities
+
+
+def _refuse_oversized_command(cmd: list[str]) -> None:
+    refuse_oversized_command(cmd, "Codex CLI", known_flags=frozenset(_argv_option_arities()))
 
 
 _refuse_text_strict_utf8_cannot_encode = functools.partial(
@@ -754,6 +784,7 @@ class _PlainRequest:
     workload: str
     profile_deny_read: tuple[str, ...] = ()
     scratch_dir: str | None = None
+    containment_profile: str | None = None
 
     def contains_account_integrations(self) -> bool:
         # A light request is contained whatever it set: its sandbox keeps the network out,
@@ -879,6 +910,7 @@ def _plain_request(
         workload=text("workload") or DEFAULT_WORKLOAD,
         profile_deny_read=tuple(texts("profile_deny_read")),
         scratch_dir=text("scratch_dir"),
+        containment_profile=text("containment_profile"),
     )
 
 
@@ -1163,7 +1195,7 @@ def _refuse_sandbox_off_while_confined(plain: _PlainRequest, cwd: Path) -> None:
             "a codex child runs in its sandbox while the child sandbox is enabled; "
             + "; ".join(reasons)
             + ". To run codex children without it, set `child_sandbox: {enabled: false}` in "
-            "~/.lionagi/settings.yaml."
+            f"{user_settings_path(check=False)}."
         )
 
 
@@ -1240,8 +1272,8 @@ def _heavy_writable_roots(
     The user config's ``[sandbox_workspace_write] writable_roots`` reach every
     workspace-write session, and a user config that lists a home or projects directory
     there lets any heavy agent delete files across it. A heavy agent instead gets the child
-    sandbox's ``allow_write`` list (toolchain caches by default, extended in
-    ``~/.lionagi/settings.yaml``), beside its working directory, ``add_dir`` and its
+    sandbox's ``allow_write`` list (toolchain caches by default, extended in the user
+    settings file), beside its working directory, ``add_dir`` and its
     linked worktree's git directory, which codex takes from ``--add-dir``. ``None`` leaves
     the setting alone: when the run's own overrides set ``writable_roots`` (the caller
     chose them), or when ``child_sandbox`` is switched off. ``expand`` expands a leading ``~``
@@ -1561,7 +1593,7 @@ def _profiled_scratch(plain: _PlainRequest, policy: ChildSandboxPolicy | None) -
         raise ConfigurationError(
             "the child sandbox is switched off, so a codex child has no permission profile to "
             "add the run's scratch directory to; enable child_sandbox in "
-            "~/.lionagi/settings.yaml or remove scratch from the agent profile"
+            f"{user_settings_path(check=False)} or remove scratch from the agent profile"
         )
     return _scratch_root(plain)
 
@@ -1626,8 +1658,8 @@ def _permission_profile_args(
     carried: Any,
     scratch: str | None = None,
 ) -> list[str]:
-    """The two ``-c`` overrides that put a codex child under the permission profile
-    ``_permission_profile_launch_table`` renders."""
+    """The ``-c`` overrides that put a codex child under the permission profile
+    ``_permission_profile_launch_table`` renders (``_permission_profile_overrides``)."""
     return _permission_profile_overrides(
         _permission_profile_launch_table(plain, cwd, env, policy, carried, scratch)
     )
@@ -1709,19 +1741,26 @@ def _permission_profile_launch_table(
 
 
 def _permission_profile_overrides(table: Mapping[str, Any]) -> list[str]:
-    """The ``-c`` pair that defines the permission profile ``table`` and selects it.
+    """The ``-c`` pair that defines the permission profile ``table`` and selects it, and, for a
+    table with the network on, the ``-c`` that turns on codex's network proxy.
 
     The one rendering of the profile onto a command line: a launch and the sandbox probe both
     emit it through here, so a probe record vouches for the overrides a launch really carries.
+    With the network on and no proxy, a sandboxed child connects to a unix socket inside a
+    denied directory; under the proxy the sandbox refuses that connect, and the table's
+    ``network`` entry is the proxy's policy (``_network_table``).
     """
     name = _rendered_override_value(PERMISSION_PROFILE, "The permission profile name")
     rendered = _rendered_override_value(table, "The permission profile")
-    return [
+    overrides = [
         "-c",
         f"default_permissions={name}",
         "-c",
         f"permissions.{PERMISSION_PROFILE}={rendered}",
     ]
+    if _network_on(table):
+        overrides += ["-c", f"features.{NETWORK_PROXY_FEATURE}=true"]
+    return overrides
 
 
 def _gate_a_profiled_launch(
@@ -1737,7 +1776,9 @@ def _gate_a_profiled_launch(
     directory, or None. The probe record is read against the table the launch renders, so the
     socket arm asked for is the one of the launch's own network state (ADR-0133, "the socket
     arm per network state"), and a launch with a scratch directory needs the arm that measured
-    its delivery (ADR-0041 Amendment 6). When the user config sets a root
+    its delivery (ADR-0041 Amendment 6). A launch whose table has the network on runs under
+    codex's network proxy, and is refused when another layer sets that feature
+    (``refuse_a_second_network_proxy_setting``). When the user config sets a root
     ``sandbox_mode`` the profile governs over it; one line in the log says so, naming the config
     and the probe record the binary's check rests on.
     """
@@ -1754,6 +1795,15 @@ def _gate_a_profiled_launch(
     if policy is not None:
         carried = _ignored_user_config_carry(plain, cwd) if plain.ignore_user_config else None
         table = _permission_profile_launch_table(plain, cwd, env, policy, carried, scratch)
+        if _network_on(table):
+            refuse_a_second_network_proxy_setting(
+                flags=_command_line_layer(plain),
+                decoded_flags=_command_line_layer_decoded(plain),
+                env=env,
+                profile=plain.profile,
+                ignore_user_config=plain.ignore_user_config,
+                disable_features=plain.disable_features,
+            )
     # With no policy there is no table, and the record is then asked for every arm.
     record = require_passing_probe_record(
         CODEX_CLI, env=env, cwd=cwd, table=table, scratch=scratch is not None
@@ -1778,19 +1828,19 @@ class CodexCodeRequest(BaseModel):
 
     # ── model & runtime (order 10–19) ─────────────────────────────
     model: str | None = Field(
-        default="gpt-5.3-codex",
-        description="Codex model to use",
-        json_schema_extra=make_cli_flag("-m", 10),
+        default="gpt-5.3-codex", **_cli_field_options("-m", 10, description="Codex model to use")
     )
     profile: str | None = Field(
         default=None,
-        description="Configuration profile from ~/.codex/config.toml",
-        json_schema_extra=make_cli_flag("-p", 11),
+        **_cli_field_options(
+            "-p", 11, description="Configuration profile from ~/.codex/config.toml"
+        ),
     )
     oss: bool = Field(
         default=False,
-        description="Use local open-source model provider (Ollama)",
-        json_schema_extra=make_cli_flag("--oss", 12, "bool"),
+        **_cli_field_options(
+            "--oss", 12, "bool", description="Use local open-source model provider (Ollama)"
+        ),
     )
     search: bool = Field(
         default=False,
@@ -1827,45 +1877,15 @@ class CodexCodeRequest(BaseModel):
     ws: str | None = Field(default=None, exclude=True)
     add_dir: list[str] | None = Field(
         default=None,
-        description="Additional directories to grant write access",
-        json_schema_extra=make_cli_flag("--add-dir", 30, "repeat"),
+        **_cli_field_options(
+            "--add-dir", 30, "repeat", description="Additional directories to grant write access"
+        ),
     )
 
     # ── process (runtime-only, never rendered as CLI args) ─────────
-    # Runtime-only, and kept out of the generated JSON schema as well as out
-    # of serialization: this model's schema describes the request payload, and
-    # a callable has no JSON schema at all — asking for one raises.
-    env: SkipJsonSchema[dict[str, str] | None] = Field(
-        default=None,
-        exclude=True,
-        repr=False,
-        description=(
-            "Complete environment for the CLI process. None inherits this "
-            "process's environment; a mapping REPLACES it wholesale, so a "
-            "caller setting one variable supplies the rest itself."
-        ),
-    )
-    on_spawn: SkipJsonSchema[Callable[[SpawnedProcess], None | Awaitable[None]] | None] = Field(
-        default=None,
-        exclude=True,
-        repr=False,
-        description=(
-            "Called once with a SpawnedProcess as soon as the CLI process "
-            "exists, for a caller that must record the identity of a process "
-            "it did not spawn itself. May be a coroutine function."
-        ),
-    )
-    secret_fill_skip: SkipJsonSchema[frozenset[str]] = Field(
-        default=frozenset(),
-        exclude=True,
-        repr=False,
-        description=(
-            "Environment variable names the configured secret lookup must not "
-            "fill into this CLI process, in addition to the routed account key "
-            "names. Names only, never values. Empty leaves the lookup's fill "
-            "exactly as it is."
-        ),
-    )
+    env: ChildEnvironment = None
+    on_spawn: SpawnCallback = None
+    secret_fill_skip: SecretFillSkip = frozenset()
     scratch_dir: SkipJsonSchema[str | None] = Field(
         default=None,
         exclude=True,
@@ -1876,54 +1896,6 @@ class CodexCodeRequest(BaseModel):
             "for the commands the child runs. None adds nothing."
         ),
     )
-
-    @field_validator("env", mode="before")
-    @classmethod
-    def _env_is_a_string_map(cls, value):
-        """Reject a malformed environment without printing anything from it.
-
-        TypeError is the escape from a pydantic ValidationError, which quotes
-        the whole rejected input — and a child environment routinely holds
-        credentials. Unwrapped here (from the ``Redacted`` a model-level
-        validator applied) since this is the code that needs to look at it;
-        see docs/internals/providers.md#cli-subprocess-lifecycle.
-        """
-        if isinstance(value, Redacted):
-            value = value.reveal()
-        if value is None:
-            return value
-        if not isinstance(value, Mapping):
-            # Not "leave it for pydantic": pydantic quotes the rejected value,
-            # and for a wrongly shaped env the value IS the credential.
-            raise TypeError(
-                f"env must be a mapping of strings to strings, got {type(value).__name__}"
-            )
-        # Checked and reduced on the plain copy that is returned: a mapping whose iteration
-        # and storage disagree would otherwise pass the check with one set of keys and hand
-        # pydantic another, and a ``str`` subclass left in place is rejected by pydantic —
-        # which runs strict UTF-8 on a subclass and quotes it, a credential among others, into
-        # the validation error. The copy is read exactly as the spawn encodes it, so the text
-        # returned here is the text the child receives.
-        value = dict(value)
-        raise_if_env_is_not_a_string_map(value)
-        return env_as_the_spawn_encodes_it(value)
-
-    @field_validator("on_spawn", mode="before")
-    @classmethod
-    def _unwrap_on_spawn(cls, value):
-        """Undo the ``Redacted`` wrapping a model-level validator applied.
-
-        A bound callback carries its receiver into its own ``repr``, so a
-        supervisor holding a credential would print it from an unrelated
-        field's error if left wrapped past this point.
-        """
-        if isinstance(value, Redacted):
-            value = value.reveal()
-        if value is None or callable(value):
-            return value
-        # Rejected here, not handed back to pydantic: pydantic renders a
-        # failing field's input, which would re-expose the unwrapped value.
-        raise TypeError(f"on_spawn must be callable, got {type(value).__name__}")
 
     @field_validator("config_overrides", mode="before")
     @classmethod
@@ -1971,64 +1943,59 @@ class CodexCodeRequest(BaseModel):
     # ── output (order 50–59) ──────────────────────────────────────
     output_schema: str | Path | None = Field(
         default=None,
-        description="Path to JSON Schema file for structured output",
-        json_schema_extra=make_cli_flag("--output-schema", 50),
+        **_cli_field_options(
+            "--output-schema", 50, description="Path to JSON Schema file for structured output"
+        ),
     )
     output_last_message: str | Path | None = Field(
         default=None,
-        description="Write the final message to a file",
-        json_schema_extra=make_cli_flag("--output-last-message", 51),
+        **_cli_field_options(
+            "--output-last-message", 51, description="Write the final message to a file"
+        ),
     )
     color: CodexColorMode | None = Field(
-        default=None,
-        description="ANSI color mode",
-        json_schema_extra=make_cli_flag("--color", 52),
+        default=None, **_cli_field_options("--color", 52, description="ANSI color mode")
     )
 
     # ── features (order 60–69) ────────────────────────────────────
     skip_git_repo_check: bool = Field(
         default=True,
-        description=(
-            "Allow running outside a git repository. Default True: agents routinely "
-            "run in per-task artifact dirs that are not git repos, where codex would "
-            "otherwise refuse with 'Not inside a trusted directory'."
+        **_cli_field_options(
+            "--skip-git-repo-check",
+            60,
+            "bool",
+            description="Allow running outside a git repository. Default True: agents routinely run in per-task artifact dirs that are not git repos, where codex would otherwise refuse with 'Not inside a trusted directory'.",
         ),
-        json_schema_extra=make_cli_flag("--skip-git-repo-check", 60, "bool"),
     )
     ephemeral: bool = Field(
         default=False,
-        description="Don't persist session to disk",
-        json_schema_extra=make_cli_flag("--ephemeral", 61, "bool"),
+        **_cli_field_options(
+            "--ephemeral", 61, "bool", description="Don't persist session to disk"
+        ),
     )
     no_alt_screen: bool = Field(
         default=False,
-        description="Disable alternate screen mode for TUI",
-        json_schema_extra=make_cli_flag("--no-alt-screen", 62, "bool"),
+        **_cli_field_options(
+            "--no-alt-screen", 62, "bool", description="Disable alternate screen mode for TUI"
+        ),
     )
     include_plan_tool: bool = Field(
         default=False,
-        description="Include the plan tool in the conversation",
-        json_schema_extra=make_cli_flag("--include-plan-tool", 63, "bool"),
+        **_cli_field_options(
+            "--include-plan-tool",
+            63,
+            "bool",
+            description="Include the plan tool in the conversation",
+        ),
     )
     ignore_user_config: bool = Field(
         default=False,
-        description=(
-            "Do not load CODEX_HOME/config.toml for this invocation, so the user's "
-            "MCP servers and profiles stay out of the run. Codex keeps its normal "
-            "authentication store. The flag does not cover project layers, so a run "
-            "with this set is refused when one of them declares `mcp_servers`. The user "
-            "config's `sandbox_mode` and `[sandbox_workspace_write]` settings are passed "
-            "beside the flag unless the run's overrides set them, and the mode or a setting "
-            "that widens the sandbox refuses the run where a project layer sets it otherwise. "
-            "Its hook trust records and `[projects]` trust decisions are merged with any the "
-            "overrides write, so the hooks it trusts in CODEX_HOME/hooks.json still run and "
-            "codex derives a trusted project's sandbox and loads its layers as with the file. "
-            "A user config that cannot be read, declares hooks, sets a root `profile` key or "
-            "sets `default_permissions` is refused, since what it holds cannot ride beside the "
-            "flag. A `profile`, or overrides that select one, are refused with the flag, since "
-            "codex then loads no profile."
+        **_cli_field_options(
+            "--ignore-user-config",
+            64,
+            "bool",
+            description="Do not load CODEX_HOME/config.toml for this invocation, so the user's MCP servers and profiles stay out of the run. Codex keeps its normal authentication store. The flag does not cover project layers, so a run with this set is refused when one of them declares `mcp_servers`. The user config's `sandbox_mode` and `[sandbox_workspace_write]` settings are passed beside the flag unless the run's overrides set them, and the mode or a setting that widens the sandbox refuses the run where a project layer sets it otherwise. Its hook trust records and `[projects]` trust decisions are merged with any the overrides write, so the hooks it trusts in CODEX_HOME/hooks.json still run and codex derives a trusted project's sandbox and loads its layers as with the file. A user config that cannot be read, declares hooks, sets a root `profile` key or sets `default_permissions` is refused, since what it holds cannot ride beside the flag. A `profile`, or overrides that select one, are refused with the flag, since codex then loads no profile.",
         ),
-        json_schema_extra=make_cli_flag("--ignore-user-config", 64, "bool"),
     )
     require_hooks: bool = Field(
         default=False,
@@ -2047,13 +2014,11 @@ class CodexCodeRequest(BaseModel):
     # ── feature flags (order 70–79) ───────────────────────────────
     enable_features: list[str] | None = Field(
         default=None,
-        description="Feature flags to enable",
-        json_schema_extra=make_cli_flag("--enable", 70, "repeat"),
+        **_cli_field_options("--enable", 70, "repeat", description="Feature flags to enable"),
     )
     disable_features: list[str] | None = Field(
         default=None,
-        description="Feature flags to disable",
-        json_schema_extra=make_cli_flag("--disable", 71, "repeat"),
+        **_cli_field_options("--disable", 71, "repeat", description="Feature flags to disable"),
     )
     contain_account_integrations: bool = Field(
         default=False,
@@ -2185,6 +2150,9 @@ class CodexCodeRequest(BaseModel):
         from lionhub.providers.model_spec import _clamp_codex_effort
 
         _redact_codex_runtime_fields_in_place(values)
+        if not isinstance(values, Mapping):
+            # Pydantic reports input that is not a mapping as a model_type error.
+            return values
         values = cls._resolve_config_profile(values)
 
         model = values.get("model", cls.model_fields["model"].default)
@@ -2265,6 +2233,15 @@ class CodexCodeRequest(BaseModel):
             "The agent profile's deny_read entries, added to the permission profile's "
             "unreadable list. A request that names any where no permission profile applies "
             "(the child sandbox off, or bypass_approvals) is refused."
+        ),
+    )
+    containment_profile: str | None = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "The agent profile this request's containment was read from. A containment "
+            "refusal names it and says what to change in it, in place of the advice to "
+            "launch through a profile. Changes nothing else."
         ),
     )
     workload: SubagentWorkload = Field(
@@ -2370,7 +2347,7 @@ class CodexCodeRequest(BaseModel):
         if unresolved:
             raise ContainmentRefusedError(
                 "contain_account_integrations cannot use the working directory: it cannot be resolved."
-                + _CONTAINMENT_OPT_OUT
+                + self._containment_refusal_tail()
             ) from None
         unavailable = False
         try:
@@ -2380,12 +2357,12 @@ class CodexCodeRequest(BaseModel):
         if unavailable:
             raise ContainmentRefusedError(
                 "contain_account_integrations cannot use the working directory: it is unavailable."
-                + _CONTAINMENT_OPT_OUT
+                + self._containment_refusal_tail()
             ) from None
         if not os.access(self.repo, os.R_OK | os.X_OK):
             raise ContainmentRefusedError(
                 "contain_account_integrations cannot use the working directory: "
-                "this process cannot list and enter it." + _CONTAINMENT_OPT_OUT
+                "this process cannot list and enter it." + self._containment_refusal_tail()
             )
 
     @model_validator(mode="after")
@@ -2406,7 +2383,7 @@ class CodexCodeRequest(BaseModel):
         if value_refused:
             message = (
                 "contain_account_integrations cannot use the working directory: "
-                "it cannot be resolved." + _CONTAINMENT_OPT_OUT
+                "it cannot be resolved." + self._containment_refusal_tail()
             )
             raise CLIInputRefusedError(message) from ContainmentRefusedError(message)
         # Each path is read the way the snapshot reads it, `str.__str__(os.fspath(x))`, so
@@ -2741,6 +2718,10 @@ class CodexCodeRequest(BaseModel):
     def _contains_account_integrations(self) -> bool:
         return _plain_request(self).contains_account_integrations()
 
+    def _containment_refusal_tail(self) -> str:
+        """The sentence this request's containment refusals end with."""
+        return _containment_opt_out(_plain_request(self).containment_profile)
+
     def _argument_text_fields(self) -> list[tuple[str, str]]:
         """The fields ``as_cmd_args`` renders into an argument of their own, by name.
 
@@ -2770,7 +2751,8 @@ class CodexCodeRequest(BaseModel):
             raise ValueError(
                 f"contain_account_integrations cannot be combined with profile={plain.profile!r}: "
                 "codex before 0.135 applies a profile's features after --disable, so the "
-                "profile could turn apps or plugins back on." + _CONTAINMENT_OPT_OUT
+                "profile could turn apps or plugins back on."
+                + _containment_opt_out(plain.containment_profile)
             )
         for index, (key, _value) in enumerate(plain.overrides):
             # A key that holds '=' is refused by position where as_cmd_args renders the
@@ -2790,7 +2772,7 @@ class CodexCodeRequest(BaseModel):
                     "contain_account_integrations cannot be combined with the config "
                     f"override entry {index}: it selects or changes a profile, and codex "
                     "before 0.135 applies a profile's features after --disable."
-                    + _CONTAINMENT_OPT_OUT
+                    + _containment_opt_out(plain.containment_profile)
                 )
         if plain.profile is not None:
             # The profile lionagi writes is a file of its own, but codex before 0.135 reads `-p`
@@ -2801,7 +2783,8 @@ class CodexCodeRequest(BaseModel):
                 raise ValueError(
                     f"contain_account_integrations cannot be combined with profile={plain.profile!r} "
                     f"while {str(defined)!r} defines a profile of that name: codex before 0.135 "
-                    "applies its features after --disable." + _CONTAINMENT_OPT_OUT
+                    "applies its features after --disable."
+                    + _containment_opt_out(plain.containment_profile)
                 )
         else:
             sources = [("the codex config", configured_codex_profile(plain.env))]
@@ -2820,7 +2803,7 @@ class CodexCodeRequest(BaseModel):
                     f"contain_account_integrations cannot be combined with {named} in {where}: "
                     "with no -p, codex before 0.135 makes it the active profile and applies "
                     "its features after --disable (from 0.135 codex refuses the key itself)."
-                    + _CONTAINMENT_OPT_OUT
+                    + _containment_opt_out(plain.containment_profile)
                 )
 
     def _refuse_a_config_profile_for_light(self, plain: _PlainRequest, cwd: Path) -> None:
@@ -3306,7 +3289,9 @@ def _command_line_layer(plain: _PlainRequest) -> dict[str, Any]:
     """The table codex builds from the run's `-c` overrides, as its loader builds it: the
     key trimmed and split at every `.`, quotes included, and a later override replacing
     whatever an earlier one left at its key. (Codex merges instead at a few
-    `features.<name>` keys; nothing read from this table is one.) Codex reads any key
+    `features.<name>` keys; the one read from this table, `features.network_proxy`, is read
+    only for a launch with the network on, and refused there whenever it is set, so how its
+    values merge decides nothing.) Codex reads any key
     this way, one TOML cannot read included, such as `projects./home/u/repo.trust_level`,
     so none is refused here."""
     root: dict[str, Any] = {}
@@ -3480,10 +3465,91 @@ def _exclusive_check(fn, *args, **kwargs):
         raise _ExclusiveMcpSelectionError(str(exc)) from exc
 
 
+def _final_argv_keeps_mcp_empty(
+    cmd: list[str], child_env: dict[str, str], cwd: Path, excluded: set[str] | None
+) -> bool:
+    """Recognize the rendered native switch or a complete, explicit set of server disables."""
+    if cmd[1:2] != ["exec"] or cmd[-2:] != ["--", "-"]:
+        return False
+    operands = iter(cmd[2:-2])
+    arities = _argv_option_arities()
+    ignore_user_config = False
+    profile = None
+    overrides = []
+    for option in operands:
+        if option not in arities:
+            return False
+        if arities[option]:
+            value = next(operands, None)
+            if value is None:
+                return False
+            if option == "-c":
+                overrides.append(value)
+            elif option == "-p":
+                profile = value
+        elif option == "--ignore-user-config":
+            ignore_user_config = True
+    # The native switch ignores the config file. Command-line overrides still apply.
+    disabled = set()
+    for entry in overrides:
+        if ignore_user_config and entry == "mcp_servers={}":
+            continue
+        key, _, value = entry.partition("=")
+        raw_root = key.strip(_TRIMMED).split(".", 1)[0]
+        if (
+            ignore_user_config
+            and raw_root != "mcp_servers"
+            and _TOML_BARE_KEY_RE.fullmatch(raw_root)
+        ):
+            continue
+        try:
+            parts = _override_key_path(key, "a rendered override")
+        except ValueError:
+            if not ignore_user_config:
+                return False
+            # Codex also accepts non-TOML dotted paths. Read the first component alone
+            # so an unrelated path stays unrelated even if later components are opaque.
+            try:
+                parts = _override_key_path(raw_root, "a rendered override root")
+            except ValueError:
+                parts = [raw_root]
+        if not ignore_user_config and parts[0] == "profile":
+            return False
+        if parts[0] == "mcp_servers" or raw_root == "mcp_servers":
+            if (
+                len(parts) != 3
+                or parts[2] != "enabled"
+                or value != "false"
+                or key != f"mcp_servers.{parts[1]}.enabled"
+            ):
+                return False
+            disabled.add(parts[1])
+    if ignore_user_config:
+        return True
+    if not disabled:
+        return False
+    try:
+        config = _read_codex_config(codex_home_for_env(child_env) / "config.toml")
+        user_servers = config.get("mcp_servers") if config is not None else None
+        if (
+            not isinstance(user_servers, dict)
+            or not user_servers
+            or not user_servers.keys() <= disabled
+        ):
+            return False
+        if excluded is None:
+            refuse_unsafe_exclusive_profile(cwd, child_env, set(), profile)
+            excluded = project_mcp_server_names(cwd, child_env, set(), include_user=True)
+    except (OSError, ValueError):
+        return False
+    return bool(excluded) and excluded <= disabled
+
+
 def _exclusive_cmd_args(
     request: CodexCodeRequest, plain: _PlainRequest, cwd: Path, child_env: dict[str, str]
 ) -> list[str]:
     """Check the final child environment and render argv immediately before spawn."""
+    projected_exclusions = None
     plain = replace(plain, env=child_env)
     if plain.exclusive_mcp_names is not None:
         selected = set(plain.exclusive_mcp_names)
@@ -3558,7 +3624,7 @@ def _exclusive_cmd_args(
             set(plain.exclusive_mcp_names),
             selected_profile,
         )
-        project_names = _exclusive_check(
+        projected_exclusions = _exclusive_check(
             project_mcp_server_names,
             cwd,
             child_env,
@@ -3570,7 +3636,7 @@ def _exclusive_cmd_args(
         plain = replace(
             plain,
             overrides=[
-                *((f"mcp_servers.{name}.enabled", False) for name in sorted(project_names)),
+                *((f"mcp_servers.{name}.enabled", False) for name in sorted(projected_exclusions)),
                 *plain.overrides,
             ],
         )
@@ -3604,6 +3670,12 @@ def _exclusive_cmd_args(
     # Under the permission profile ``_cmd_args`` runs the launch gate against ``child_env``.
     cmd = [CODEX_CLI, *request._cmd_args(plain, cwd, child_env)]
     _refuse_oversized_command(cmd)
+    if plain.exclusive_mcp_names == [] and not _final_argv_keeps_mcp_empty(
+        cmd, child_env, cwd, projected_exclusions
+    ):
+        raise _EmptyMcpArgvError(
+            "The final Codex command cannot establish the empty MCP server set."
+        )
     return cmd
 
 
@@ -4093,7 +4165,12 @@ async def stream_codex_cli(
     on_tool_result: Callable[[dict[str, Any]], None] | None = None,
     on_final: Callable[[CLISession], None] | None = None,
 ) -> AsyncIterator[StreamChunk | CLISession]:
-    """Consume the JSONL stream from Codex CLI, yield StreamChunks and populate a CodexSession."""
+    """Normalize Codex CLI JSONL into StreamChunks and populate a CLI session.
+
+    Completed MCP calls and web searches emit paired tool-use and tool-result
+    events. They carry the native item ID, the qualified MCP name or
+    ``web_search``, and the outcome without including native tool payloads.
+    """
     if session is None:
         session = CLISession()
     theme = request.cli_display_theme or "light"
@@ -4111,9 +4188,8 @@ async def stream_codex_cli(
     # call-markup check reads only the last one, when a turn completes or the
     # stream ends. Code regions of that text are removed before matching.
     _last_agent_text: str | None = None
-    # Whether a completed item was a call or a call's result, of any type in
-    # `_CALL_ITEM_TYPES`: some (an MCP tool call, a web search) are not kept as tool uses,
-    # and a turn that made one is not an empty turn.
+    # A completed call or call result of any type in `_CALL_ITEM_TYPES` keeps
+    # the turn from being treated as empty.
     _made_call = False
     # Whether the stream had any item event, and whether the last turn.completed reported
     # usage whose every count is zero. Both together mean the prompt never reached the model.
@@ -4282,6 +4358,45 @@ async def stream_codex_cli(
                         tool_output=tr["content"],
                         is_error=is_error,
                         metadata=obj,
+                    )
+                    session.chunks.append(sc)
+                    yield sc
+
+                elif item_type in ("mcp_tool_call", "web_search"):
+                    native_id = item.get("id")
+                    item_id = native_id if isinstance(native_id, str) else ""
+                    name = item_type
+                    is_error = False
+                    if item_type == "mcp_tool_call":
+                        server, tool = item.get("server"), item.get("tool")
+                        if isinstance(server, str) and server and isinstance(tool, str) and tool:
+                            name = f"mcp__{server}__{tool}"
+                        is_error = item.get("status") == "failed" or item.get("error") is not None
+                    outcome = "failed" if is_error else "completed"
+
+                    tu = {"id": item_id, "name": name, "input": {}}
+                    session.tool_uses.append(tu)
+                    if on_tool_use:
+                        await maybe_await(on_tool_use(tu))
+                    if request.verbose_output:
+                        _pp_tool_use(tu, theme)
+                    sc = StreamChunk(
+                        type="tool_use", tool_name=name, tool_id=item_id, tool_input={}
+                    )
+                    session.chunks.append(sc)
+                    yield sc
+
+                    tr = {"tool_use_id": item_id, "content": outcome, "is_error": is_error}
+                    session.tool_results.append(tr)
+                    if on_tool_result:
+                        await maybe_await(on_tool_result(tr))
+                    if request.verbose_output:
+                        _pp_tool_result(tr, theme)
+                    sc = StreamChunk(
+                        type="tool_result",
+                        tool_id=item_id,
+                        tool_output=outcome,
+                        is_error=is_error,
                     )
                     session.chunks.append(sc)
                     yield sc
@@ -4776,11 +4891,14 @@ class CodexCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
                 self.session_id = session.session_id
             empty = empty_turn_error(session)
             if empty is not None:
+                empty.provider_session_id = session.session_id or None
                 raise empty
-            raise classify_provider_error(
+            failure = classify_provider_error(
                 "\n".join(named or failures) or "Codex session failed",
                 status=session.error_status,
             )
+            failure.provider_session_id = session.session_id or None
+            raise failure
         if not session.result:
             texts = [c.content for c in session.chunks if c.type == "text" and c.content]
             session.result = "\n".join(texts)

@@ -195,14 +195,14 @@ def _li(home_dir: Path, *argv: str) -> subprocess.CompletedProcess:
 
 
 def _li_kill(home_dir: Path, session_id: str, child_pid: int) -> subprocess.CompletedProcess:
-    """Run `li kill` while reaping the submitted child, as a server would.
+    """Run `li kill` while polling the submitted child, as a server would.
 
     The child is spawned detached but is still this process's child, so once it
     exits on SIGTERM it lingers as a zombie until someone waits on it — and a
     zombie has no readable command line, which `li kill` reads back to confirm
-    it is not escalating SIGKILL onto a recycled pid. A live server polls
-    ``status()`` throughout a run and reaps there; this loop stands in for that
-    poll so the kill sees the process actually go away.
+    it is not escalating SIGKILL onto a recycled pid. The waiter ``submit()``
+    starts for the child reaps it; this loop stands in for the ``status()`` poll
+    a live server keeps up throughout a run.
     """
     proc = subprocess.Popen(  # noqa: S603 — the test's own shim, no shell
         [sys.executable, str(home_dir / "li"), "kill", session_id],
@@ -211,7 +211,7 @@ def _li_kill(home_dir: Path, session_id: str, child_pid: int) -> subprocess.Comp
         text=True,
     )
     while proc.poll() is None:
-        jobs._pid_alive(child_pid)  # reaps the child once it exits
+        jobs._pid_alive(child_pid)  # reads only; the child's own waiter reaps it
         time.sleep(0.05)
     out, err = proc.communicate()
     return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)

@@ -4,7 +4,7 @@
 
 Content-pinned: any change to the manifest or a declared file reverts the
 plugin to ``changed`` and it stops loading until re-approved. Trust is
-recorded user-level (``~/.lionagi/settings.yaml``), never project-level.
+recorded user-level (``settings.yaml`` in ``LIONAGI_HOME``), never project-level.
 See docs/internals/plugin-runtime.md#trust-model for the full contract.
 """
 

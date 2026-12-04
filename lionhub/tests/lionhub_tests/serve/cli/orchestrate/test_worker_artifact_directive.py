@@ -822,6 +822,7 @@ async def _spawned_branch_kwargs(
 
             _isolate_worker_cli_config(role_branch.chat_model, contain_user_settings=True)
     env = SimpleNamespace(
+        mcp_disabled_by_profile=False,
         orc_branch=orchestrator,
         run=SimpleNamespace(agent_artifact_dir=lambda aid: tmp_path / "artifacts" / aid),
         session=SimpleNamespace(branches=[], observe=lambda *a, **k: None),
@@ -1188,7 +1189,7 @@ async def test_an_agent_a_contained_worker_asks_for_by_role_keeps_that_roles_nar
         role_kwargs={"tools": "Read,Grep"},
     )
 
-    assert kwargs["tools"] == "Read,Grep"
+    assert kwargs["tools"] == ["Read", "Grep"]
     assert kwargs["allowed_tools"] == ["Read", "Grep"]
 
 
@@ -1255,7 +1256,7 @@ async def test_an_unrouted_spawn_of_a_contained_worker_does_not_carry_the_orches
 
     contained = ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "WebFetch", "WebSearch"]
     assert kwargs["setting_sources"] == ""
-    assert kwargs["tools"] == ",".join(contained)
+    assert kwargs["tools"] == list(contained)
     assert kwargs["allowed_tools"] == [*contained, "mcp__control__*"]
     assert kwargs["disallowed_tools"] == ["Agent", "Task"]
     assert kwargs["permission_mode"] == "dontAsk"
@@ -1347,7 +1348,7 @@ async def test_a_dependent_spawn_of_a_contained_worker_keeps_the_tools_that_work
         servers=_RUN_SERVERS,
     )
 
-    assert kwargs["tools"] == "Read,Grep"
+    assert kwargs["tools"] == ["Read", "Grep"]
     assert kwargs["allowed_tools"] == [
         "Read",
         "Grep",
@@ -1573,3 +1574,22 @@ def test_a_cast_worker_runs_its_pre_turn_khive_client_as_its_profile_actor(tmp_p
 
     assert built["spec"].khive_injection is True
     assert built["create_agent_kwargs"]["khive_actor"] == "agent:researcher"
+
+
+@pytest.mark.asyncio
+async def test_team_round_tool_refusal_names_the_resolved_profile(tmp_path, monkeypatch):
+    from lionagi._errors import ConfigurationError
+
+    with pytest.raises(ConfigurationError, match=r"agent profile 'reviewer'.*'Read,Grep'"):
+        await _spawned_branch_kwargs(
+            tmp_path,
+            monkeypatch,
+            DEFAULT_WORKLOAD,
+            team_data={"id": "team-1"},
+            provider="claude_code",
+            emitted_by=DEFAULT_WORKLOAD,
+            emitter_contained=True,
+            assignee="reviewer",
+            role_alias="reviewer-2",
+            role_kwargs={"tools": ["Read,Grep"]},
+        )

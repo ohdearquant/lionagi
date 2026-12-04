@@ -29,6 +29,7 @@ def test_save_last_branch_pointer_visible_to_discovery(monkeypatch, tmp_path):
 
     lionagi_home = tmp_path / ".lionagi"
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(runs_mod, "LIONAGI_HOME", lionagi_home)
     monkeypatch.setattr(runs_mod, "_LAST_BRANCH_POINTER", lionagi_home / "last_branch.json")
@@ -50,6 +51,7 @@ def test_run_dir_ensure_state_dirs_visible_to_discovery(monkeypatch, tmp_path):
 
     lionagi_home = tmp_path / ".lionagi"
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.chdir(tmp_path)
 
     assert paths.find_lionagi_dirs() == []
@@ -72,6 +74,7 @@ def test_write_user_settings_visible_to_discovery(monkeypatch, tmp_path):
 
     lionagi_home = tmp_path / ".lionagi"
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.chdir(tmp_path)
 
     assert paths.find_lionagi_dirs() == []
@@ -90,6 +93,7 @@ def test_locked_user_settings_visible_to_discovery(monkeypatch, tmp_path):
 
     lionagi_home = tmp_path / ".lionagi"
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.chdir(tmp_path)
 
     assert paths.find_lionagi_dirs() == []
@@ -117,6 +121,7 @@ async def test_stream_persist_default_dir_visible_to_discovery(monkeypatch, tmp_
 
     lionagi_home = tmp_path / ".lionagi"
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.chdir(tmp_path)
 
     default_persist_dir = lionagi_home / "logs" / "runs"
@@ -161,6 +166,7 @@ def test_find_lionagi_dirs_follows_git_redirect_env_every_call(monkeypatch, tmp_
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     # Two independently initialized repos, each with its own `.lionagi/`.
     repo_a = tmp_path / "repo_a"

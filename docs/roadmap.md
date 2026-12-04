@@ -63,6 +63,29 @@ Removing an adapter is not part of any step. The `lion1/` directory stays as
 the reference implementation until the last step that draws on it has landed,
 and is then removed in one change.
 
+## The `li` command from 2.0
+
+Through 1.x, `pip install lionagi` installs one distribution that carries the
+core library, `lionhub` and the `li` command, as it does today.
+
+At 2.0, `lionagi` and `lionhub` become separate distributions
+([ADR-0136](adr/ADR-0136-moving-non-core-packages-into-lionhub.md) D1). The
+`li` command ships with `lionhub`, and `lionagi` gains a `cli` extra that
+depends on a compatible `lionhub`, so one command installs the core, the hub
+and `li`:
+
+```text
+pip install "lionagi[cli]"
+```
+
+`pip install lionagi` alone installs the core library without `li`. The
+`cli` extra and its installation tests arrive in one pull request as part of
+the 2.0 split, before the 2.0 release
+([#4971](https://github.com/ohdearquant/lionagi/issues/4971)). The decision and the installations
+those tests cover are recorded in
+[ADR-0139](adr/ADR-0139-cli-package-location-and-console-script-ownership.md)
+Amendment 7.
+
 ## Progress
 
 Step 1 is tracked in

@@ -16,6 +16,7 @@ import socket
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from importlib import metadata as importlib_metadata
 from pathlib import Path
 
@@ -518,6 +519,79 @@ async def _publish_command_process(
         )
 
 
+@dataclass
+class GroupEnd:
+    """What :func:`spawn_and_wait` learned about the end of its child's process group.
+
+    ``spawned`` is set once the child exists. ``gone`` is set once the child has exited and
+    been reaped (a normal exit, a deadline and a cancellation alike) and signal 0 sent to its
+    process group then finds no process. While a live member carries this launch's marker,
+    the whole group is sent SIGTERM and, after the grace, SIGKILL: with the leader gone, the
+    marker is what tells this group from another that took its number since. A group left with
+    no marked member is never signalled, so it does not end and ``gone`` stays False. A descendant that
+    moved itself into another session or group is not a member and is not seen here.
+    """
+
+    spawned: bool = False
+    gone: bool = False
+
+
+async def _end_group(proc: asyncio.subprocess.Process, group_marker: str) -> bool:
+    """Whether *proc*'s process group is confirmed empty, after ending what is left of it."""
+    pgid = safe_pgid_value(getattr(proc, "pid", None))
+    if os.name != "posix" or pgid is None or proc.returncode is None:
+        return False
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        if not _group_has_members(pgid):
+            return True
+        # The leader is gone, so only a live member carrying this launch's marker tells this
+        # group from another that reused the number.
+        members, _ = live_group_members(pgid, marker_var=_PROCESS_GROUP_MARKER)
+        marked = tuple(
+            (pid, created)
+            for pid, created, marker, marker_read in members
+            if marker_read and _marker_matches(marker, group_marker)
+        )
+        if marked:
+            signal_group_if_witnessed(pgid, marked, sig)
+        deadline = loop.time() + _PROCESS_TERMINATION_GRACE_SECONDS
+        while _group_has_members(pgid) and loop.time() < deadline:
+            await asyncio.sleep(0.05)
+    return not _group_has_members(pgid)
+
+
+async def _run_to_end(
+    work: Awaitable[None], *, cancel: asyncio.CancelledError | None = None
+) -> None:
+    """Await *work* until it ends, even when the caller is cancelled meanwhile, then raise the cancel.
+
+    Ending a child or its group sends SIGTERM, waits out a grace period and only then sends
+    SIGKILL. A cancel landing in that wait would skip the SIGKILL and leave a member that
+    ignores SIGTERM running, so the caller waits the work out and sees the cancel only after
+    it. A shield would not do: it hands the caller its cancel at once, so a caller that goes on
+    to its next step runs that step beside the work still in flight, and a work left running on
+    its own is cancelled in turn when the loop shuts down. *work* bounds its own time, since
+    nothing here can stop it.
+
+    *cancel* is a cancel the caller caught before the work began; it is raised after the work
+    like one that lands meanwhile. When a cancel came, the work's failure is logged and the
+    cancel raised, so the caller still ends cancelled. When none came, the failure is raised.
+    """
+    inner = asyncio.ensure_future(work)
+    while not inner.done():
+        try:
+            await asyncio.wait({inner})
+        except asyncio.CancelledError as exc:
+            cancel = exc
+    if cancel is None:
+        inner.result()
+        return
+    if not inner.cancelled() and (failure := inner.exception()) is not None:
+        _log.error("Work run to its end after a cancel failed", exc_info=failure)
+    raise cancel
+
+
 def _validated_deadline_seconds(value: str | int | float) -> float:
     try:
         seconds = float(value)
@@ -581,6 +655,7 @@ async def spawn_and_wait(
     env: Mapping[str, str] | None = None,
     stdout_sink: Callable[[bytes, int], None] | None = None,
     stdout_sink_bytes: int = _TAIL_BYTES,
+    group_end: GroupEnd | None = None,
 ) -> tuple[int, str]:
     """Spawn subprocess and wait for completion. Returns (exit_code, output_tail).
 
@@ -608,6 +683,16 @@ async def spawn_and_wait(
     is called once after a normal exit with the last *stdout_sink_bytes* of
     standard output and the total byte count, so a caller can keep more of it than
     the diagnostic tail holds.
+
+    *group_end*, if given, is filled in as :class:`GroupEnd` describes, on every way
+    out after the child exists: before returning, and before re-raising a deadline or a
+    cancellation. A caller that reads files the child's processes wrote reads them only
+    when ``group_end.gone`` is True. Without it, a normal exit leaves the group as it is.
+
+    A cancel that lands while the child or its group is being ended waits for that to finish,
+    through the grace after SIGTERM and, for a member that ignores it, the one after SIGKILL,
+    and is raised after it, in place of a deadline's error. A failure to end them is then logged,
+    and the caller still ends cancelled.
     """
     if deadline_seconds is None:
         from lionhub.orchestration.scheduler.settings import invocation_deadline_seconds
@@ -641,11 +726,17 @@ async def spawn_and_wait(
         # otherwise grandchildren survive scheduler shutdown as orphans.
         start_new_session=True,
     )
+    if group_end is not None:
+        group_end.spawned = True
     leader_created = observe_process_group_leader(
         getattr(proc, "pid", None),
         expected_marker=group_marker,
     )
     # Pgid == proc.pid; cleanup authority remains bound to this spawn identity.
+
+    async def _settle_group() -> None:
+        if group_end is not None:
+            group_end.gone = await _end_group(proc, group_marker)
 
     stdout_total = [0]
     drain = asyncio.gather(
@@ -686,6 +777,10 @@ async def spawn_and_wait(
             group_witnesses=group_witnesses,
         )
 
+    async def _end_child_and_group() -> None:
+        await _stop_child()
+        await _settle_group()
+
     try:
 
         async def _wait_for_exit() -> tuple[bytes, bytes]:
@@ -714,22 +809,25 @@ async def spawn_and_wait(
             invocation_id,
             deadline_seconds,
         )
-        await _stop_child()
+        await _run_to_end(_end_child_and_group())
         raise SubprocessDeadlineExceededError(
             invocation_id=invocation_id,
             deadline_seconds=deadline_seconds,
         ) from exc
-    except asyncio.CancelledError:
+    except asyncio.CancelledError as cancelled:
         # Stop the group before re-raising, so a cancelled poll doesn't leave the
         # spawned tree detached.
         _log.warning("spawn_and_wait cancelled; terminating child for %s", invocation_id)
-        await _stop_child()
+        # A second cancel waits for the end too, so the SIGKILL after the grace is never skipped.
+        # Handing over this cancel keeps a failure to end the child from replacing it.
+        await _run_to_end(_end_child_and_group(), cancel=cancelled)
         raise
     finally:
         if tmp_path is not None:
             with contextlib.suppress(OSError):
                 os.unlink(tmp_path)
 
+    await _run_to_end(_settle_group())
     exit_code = proc.returncode or 0
     if stdout_sink is not None:
         try:

@@ -6,12 +6,16 @@ from __future__ import annotations
 
 import json
 import random
+import resource
 import sqlite3
-from contextlib import asynccontextmanager, closing
+import time
+import tracemalloc
+from contextlib import asynccontextmanager, closing, contextmanager
 
 import pytest
 
 import lionhub.state.db as state_db_mod
+from tests._state_seed import seed_progression_session
 
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 
@@ -91,16 +95,14 @@ async def _seed(path, members_by_branch, *, raw_by_branch=None, rows=None):
             for index, mid in enumerate(unique)
         ]
     async with StateDB(path) as db:
-        await db.create_progression("session-pool")
-        await db.create_session(
-            {
-                "id": "session",
-                "progression_id": "session-pool",
-                "created_at": 100.0,
-                "updated_at": 100.0,
-                "status": "completed",
-                "name": "session",
-            }
+        await seed_progression_session(
+            db,
+            id="session",
+            progression_id="session-pool",
+            created_at=100.0,
+            updated_at=100.0,
+            status="completed",
+            name="session",
         )
         for index, members in enumerate(members_by_branch):
             await db.create_progression(f"branch-{index}-pool")
@@ -531,29 +533,239 @@ async def test_deferred_honors_positions_if_sqlite_yields_an_unordered_window(st
     assert [m["id"] for m in page["branches"][0]["messages"]] == ["c", "d"]
 
 
-@pytest.mark.parametrize("size", [1_000, 10_000, 100_000])
-async def test_deferred_page_hydrates_only_its_window_at_scale(
-    store, monkeypatch, size, record_property
+# The detail fields a deferred response leaves to /stats (ADR-0144 D1 and D3).
+_STATISTICS_FIELDS = frozenset(
+    {
+        "message_stats",
+        "first_message_at",
+        "last_message_at",
+        "tool_call_count",
+        "error_count",
+        "errors",
+        "files",
+    }
+)
+
+
+async def test_each_statistics_mode_pins_its_detail_field_set(store):
+    await _seed(store, [["a", "b", "pruned"], ["b"]])
+
+    inline = await svc.get_session("session")
+    deferred = await svc.get_session("session", stats="deferred")
+
+    assert "stats" not in inline
+    assert {"message_stats", "last_message_at"} <= inline.keys()
+    assert {"tool_call_count", "error_count", "errors", "files"} <= inline["message_stats"].keys()
+    for branch in inline["branches"]:
+        assert {"message_stats", "first_message_at", "last_message_at"} <= branch.keys()
+    assert deferred["stats"] == {"state": "deferred", "href": "/api/sessions/session/stats"}
+    for level in (deferred, *deferred["branches"]):
+        assert not _STATISTICS_FIELDS & level.keys(), sorted(_STATISTICS_FIELDS & level.keys())
+    # Apart from the statistics fields, both modes describe the session the same way.
+    assert inline.keys() - _STATISTICS_FIELDS == deferred.keys() - {"stats"}
+
+
+@pytest.mark.parametrize(
+    ("token", "headers"),
+    [
+        pytest.param("test-only-token", {}, id="no-bearer"),
+        pytest.param("test-only-token", {"Authorization": "Bearer wrong"}, id="wrong-bearer"),
+        pytest.param(None, {"Origin": "https://elsewhere.example"}, id="foreign-origin"),
+    ],
+)
+async def test_statistics_refuse_every_caller_the_detail_route_refuses(
+    store, monkeypatch, token, headers
 ):
-    members = [f"{i:032x}" for i in range(size)]
-    raw = json.dumps(members, separators=(",", ":"))
-    await _seed(store, [members], raw_by_branch=[raw])
-    meter = _StatsMeter(monkeypatch, {raw})
-    window_sizes = []
+    import httpx
+
+    from lionagi_studio.app import app
+
+    await _seed(store, [["a"]])
+    if token is None:
+        monkeypatch.delenv("LIONAGI_STUDIO_AUTH_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", token)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as client:
+        for session_id in ("session", "absent"):
+            detail = await client.get(
+                f"/api/sessions/{session_id}", params={"stats": "deferred"}, headers=headers
+            )
+            stats = await client.get(f"/api/sessions/{session_id}/stats", headers=headers)
+            assert detail.status_code == 401, detail.text
+            assert (stats.status_code, stats.json()) == (detail.status_code, detail.json())
+        if token is not None:
+            # The same client with the bearer is admitted to both, and to neither for a
+            # session that does not exist.
+            admitted = {"Authorization": f"Bearer {token}"}
+            page = await client.get(
+                "/api/sessions/session", params={"stats": "deferred"}, headers=admitted
+            )
+            assert page.status_code == 200, page.text
+            assert (
+                await client.get(page.json()["stats"]["href"], headers=admitted)
+            ).status_code == 200
+            for path in ("/api/sessions/absent", "/api/sessions/absent/stats"):
+                assert (await client.get(path, headers=admitted)).status_code == 404
+
+
+_STATISTICS_HELPERS = (
+    "_fetch_action_messages",
+    "_fetch_action_file_paths",
+    "_fetch_role_counts",
+    "_fetch_message_bounds",
+)
+
+
+@contextmanager
+def _detail_work_meter(raw):
+    """Count what one detail request asks of the store; every patch is undone on exit.
+
+    `rows_returned` is every row a statement hands to Python, so it covers each table row the
+    request reads by key. `vm_steps` counts SQLite virtual machine instructions, which includes
+    every JSON entry `json_each` visits. No timing is taken while this meter is installed.
+    """
+    work = {
+        "rows_returned": 0,
+        "statements": 0,
+        "vm_steps": 0,
+        "hydrated_ids": [],
+        "statistics_helper_calls": 0,
+        "collection_bytes": len(raw.encode()),
+        "collection_bytes_decoded_in_python": 0,
+    }
+    undo = []
+
+    def patch(owner, name, value):
+        undo.append((owner, name, getattr(owner, name)))
+        setattr(owner, name, value)
+
+    for name in ("fetchone", "fetchmany", "fetchall"):
+        fetch = getattr(aiosqlite.Cursor, name)
+
+        async def counted_fetch(self, *args, _fetch=fetch, **kwargs):
+            result = await _fetch(self, *args, **kwargs)
+            if isinstance(result, list):
+                work["rows_returned"] += len(result)
+            elif result is not None:
+                work["rows_returned"] += 1
+            return result
+
+        patch(aiosqlite.Cursor, name, counted_fetch)
+
+    execute = aiosqlite.Connection.execute
+
+    def counted_execute(self, *args, **kwargs):
+        work["statements"] += 1
+        return execute(self, *args, **kwargs)
+
+    patch(aiosqlite.Connection, "execute", counted_execute)
+    open_db = svc._open_db
+
+    @asynccontextmanager
+    async def measured_open(path):
+        async with open_db(path) as db:
+
+            def step():
+                work["vm_steps"] += 1
+                return 0
+
+            await db.set_progress_handler(step, 1)
+            try:
+                yield db
+            finally:
+                await db.set_progress_handler(None, 0)
+
+    patch(svc, "_open_db", measured_open)
     hydrate = svc._fetch_messages_by_ids
 
-    async def measured_hydrate(db, msg_ids, *, budget):
-        window_sizes.append(len(msg_ids))
-        return await hydrate(db, msg_ids, budget=budget)
+    async def measured_hydrate(db, msg_ids, **kwargs):
+        work["hydrated_ids"].append(len(msg_ids))
+        return await hydrate(db, msg_ids, **kwargs)
 
-    monkeypatch.setattr(svc, "_fetch_messages_by_ids", measured_hydrate)
-    page = await svc.get_session("session", stats="deferred", message_limit=200)
-    branch = page["branches"][0]
-    assert branch["message_total"] == size
-    assert [message["id"] for message in branch["messages"]] == members[-200:]
-    assert window_sizes == [200]
-    assert not meter.binds and not meter.decoded_bytes
-    record_property(
-        "deferred_page_work",
-        json.dumps({"members": size, "hydrated_ids": window_sizes, **meter.cost(size)}),
-    )
+    patch(svc, "_fetch_messages_by_ids", measured_hydrate)
+    for name in _STATISTICS_HELPERS:
+        helper = getattr(svc, name)
+
+        async def counted_helper(*args, _helper=helper, **kwargs):
+            work["statistics_helper_calls"] += 1
+            return await _helper(*args, **kwargs)
+
+        patch(svc, name, counted_helper)
+    loads = json.loads
+
+    def counted_loads(value, *args, **kwargs):
+        if isinstance(value, str) and value == raw:
+            work["collection_bytes_decoded_in_python"] += len(value.encode())
+        return loads(value, *args, **kwargs)
+
+    patch(json, "loads", counted_loads)
+    try:
+        yield work
+    finally:
+        for owner, name, value in reversed(undo):
+            setattr(owner, name, value)
+
+
+async def _fastest(rounds, **kwargs):
+    """Best of `rounds` timings for each named request shape, the shapes interleaved."""
+    best = dict.fromkeys(kwargs, float("inf"))
+    for _ in range(rounds):
+        for label, options in kwargs.items():
+            started = time.perf_counter()
+            await svc.get_session("session", message_limit=200, **options)
+            best[label] = min(best[label], time.perf_counter() - started)
+    return best
+
+
+async def test_deferred_detail_work_stays_flat_from_1k_to_100k(
+    tmp_path, monkeypatch, record_property
+):
+    """ADR-0144 D5: the gating lines, each able to fail the change.
+
+    On one-branch fixtures of 1k, 10k and 100k messages with `message_limit=200`, a deferred detail
+    returns the same number of rows to Python and holds no more Python memory at 100k than at 1k,
+    and it is not slower than an inline detail of the same session at any size. JSON entries
+    visited and collection bytes grow with history until ADR-0117's membership is the reader
+    authority; they are reported beside the gated numbers, never gated here.
+    """
+    report = {}
+    for size in (1_000, 10_000, 100_000):
+        path = tmp_path / str(size) / "state.db"
+        path.parent.mkdir()
+        monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", path)
+        monkeypatch.setattr(svc, "store_path", lambda path=path: str(path))
+        members = [f"{index:032x}" for index in range(size)]
+        raw = json.dumps(members, separators=(",", ":"))
+        await _seed(path, [members], raw_by_branch=[raw])
+
+        with _detail_work_meter(raw) as work:
+            # Traced from inside the meter, so only the request's own allocations count.
+            tracemalloc.start()
+            try:
+                page = await svc.get_session("session", stats="deferred", message_limit=200)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        branch = page["branches"][0]
+        assert branch["message_total"] == size
+        assert [message["id"] for message in branch["messages"]] == members[-200:]
+        assert work["hydrated_ids"] == [200]
+        assert work["statistics_helper_calls"] == 0
+        assert work["collection_bytes_decoded_in_python"] == 0
+
+        elapsed = await _fastest(5, deferred={"stats": "deferred"}, inline={})
+        report[size] = {
+            **work,
+            "python_peak_bytes": peak,
+            "deferred_seconds": elapsed["deferred"],
+            "inline_seconds": elapsed["inline"],
+            "process_peak_rss": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        }
+    record_property("deferred_detail_scale", json.dumps(report))
+
+    small, large = report[1_000], report[100_000]
+    assert large["rows_returned"] == small["rows_returned"], report
+    assert large["python_peak_bytes"] <= small["python_peak_bytes"] + 256 * 1024, report
+    for size, measured in report.items():
+        assert measured["deferred_seconds"] <= measured["inline_seconds"], (size, report)

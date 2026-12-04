@@ -27,7 +27,8 @@ The **Attention** tab expands the overview's compact queue. Filter active,
 discharged, or all items. You can acknowledge an item as seen, or resolve,
 snooze, or mark an eligible item as expected. Acknowledgement keeps the item
 visible. Pending gates only allow acknowledgement here: follow the item to
-make the actual approval decision.
+make the actual approval decision. If Studio cannot read a play’s current metadata,
+its row shows **Unavailable**. You can still follow the play name to Fleet.
 
 Backend areas: runs, invocations, schedules, stats, and attention provide the
 execution summaries, activity, spend, and persistent attention dispositions.
@@ -94,6 +95,14 @@ Create a schedule, enable or disable it, open its definition, edit it, request
 a fire, and inspect recent fire history. A fire with a linked invocation can
 open the corresponding execution view.
 
+Schedules support the action kinds `agent`, `command`, `fanout`, `flow`,
+`flow_yaml`, and `play`. Engines are launch-only. Start an engine on demand
+with `li engine run <kind> <input>`.
+
+A legacy engine schedule can still be renamed. If its engine kind becomes
+unavailable, a manual trigger returns HTTP 400 and an automatic fire records
+a failed occurrence. Restoring the kind permits subsequent fires.
+
 Backend area: schedules owns definitions, fire requests, history, and limits.
 See [Automate work with schedules](../guides/studio-schedules.md).
 
@@ -103,13 +112,17 @@ service `schedules.py`.
 ## Library
 
 **Library** groups reusable definitions. Browse all visible kinds together or
-choose a kind tab, search by name, and select an item for its detail.
+choose a kind tab, search by name, and select an item for its detail. The
+[Studio information architecture decision](../adr/ADR-0080-studio-six-space-cockpit-information-architecture.md)
+describes the navigation and its implementation boundaries.
 
-The kind tabs read **Agent**, **Playbook**, **Skill**, **Plugin**,
+The kind tabs read **Agent**, **Workflow**, **Playbook**, **Skill**, **Plugin**,
 **MCP Server**, and **Hooks**.
 
 - **Agent**: named profiles. Inspect their configuration and use the creation
   and editing controls for profiles that are not protected.
+- **Workflow**: saved graph definitions. Select a workflow to inspect its graph,
+  check its inputs, and launch the checked revision. Open the resulting session in Fleet.
 - **Playbook**: bundled templates and your installed playbooks. Inspect their
   agent, inputs, and prompt; clone a bundled template to customize it, or use
   **Run** to launch it. Bundled templates remain read-only.
@@ -119,30 +132,18 @@ The kind tabs read **Agent**, **Playbook**, **Skill**, **Plugin**,
 - **MCP Server**: server registrations and their configuration.
 - **Hooks**: hook assemblies and configuration.
 
-### Currently unavailable Library kinds
+### Engine blueprints and presets
 
-Workflow and Engine tabs are hidden, and their items are excluded from the
-combined list. Their backend definition services exist, but there is no
-usable Designer page in the current navigation. Playbooks is available.
+The Library has no engine tab: it does not list engine blueprints or presets. A workflow
+engine node names a saved preset, and presets are stored through `/api/engine-defs/`. An
+engine launch records the resolved preset ID and its canonical engine session retains that
+ID. Historical sessions without this association have no preset history entry. State
+schema 10 adds the nullable column and lookup index. Upgrade an existing writable store with
+`li state migrate`.
 
-This boundary comes from `UNFINISHED_KINDS` in
-`apps/studio/frontend/src/routes/library.tsx`, currently containing
-`workflow` and `engine`. Update this callout when entries are removed, and
-remove it when the set is empty. The
-[Studio information architecture decision](../adr/ADR-0080-studio-six-space-cockpit-information-architecture.md)
-records the intended navigation and its implementation boundaries.
+The engine catalog provides the following reads.
 
-Backend areas: agents, playbooks, skills, plugins, mcp, hooks, and operator
-supply the visible definitions and hook settings. The workflow-defs and
-engine-defs areas exist independently of their hidden tabs.
-
-Sources: UI `routes/library.tsx` and `components/library/`; services
-`agents.py`, `playbooks.py`, `skills.py`, `plugins.py`, `mcp_servers.py`,
-`hooks_library.py`, `operator_hooks.py`, `workflow_defs.py`, and `engine_defs.py`.
-
-The backend also exposes a read-only Engine preset catalog while its tab is hidden:
-
-- `GET /api/engine-catalog/blueprints` describes registered engine kinds and their preset inputs.
+- `GET /api/engine-catalog/blueprints` describes registered engine kinds and their preset inputs. The reviewed topology and its SHA-256 version come from the same packaged resource used by the offline Designer.
 - `GET /api/engine-catalog/presets` lists presets in ID order, with `limit` (default 100,
   maximum 200), optional `kind`, and an opaque `cursor`. It is not a snapshot: an insertion
   before a cursor may be missed; deleting or renaming a preset does not change its ID order.
@@ -156,8 +157,9 @@ When all IDs on a page exceed that bound, the page has no next cursor and includ
 request-line limits on encoded IDs and cursors.
 Unregistered kinds and unreadable options remain listed as unavailable; their stored data is not
 rewritten. The descriptor's model and budget constraints describe preset/Studio admission only.
-Workflow engine-node overrides follow their existing validation path and are not governed by this
-descriptor.
+Workflow compilation checks each engine node's effective options against its registered kind.
+Node options override the stored preset before the compiler checks allowed keys, required keys
+and option values. A refusal identifies the workflow node.
 
 Preset creation and updates accept only registered kinds and options consumed by the selected
 kind. `PUT /api/engine-defs/{id}` uses field presence: omitted fields stay unchanged; null clears
@@ -168,7 +170,9 @@ unless the same request supplies a replacement.
 Unrelated edits with an unchanged kind preserve legacy options exactly, including unreadable
 or unused values. Presets with an unavailable kind remain read-only. Concurrent updates validate
 and write the same current row atomically; direct StateDB writers are internal and unvalidated.
-These write rules do not tighten legacy CLI or workflow execution.
+Legacy CLI launches continue to accept their existing options. The catalog can list a recognized
+option under `unused_option_keys` when it belongs to another kind. A workflow referencing that
+preset needs options supported by its selected kind.
 
 ## Teams
 

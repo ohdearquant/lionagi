@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from typing import Any, Protocol
 
+from lionhub.orchestration._invocation_terminal import _child_outcome, _inspect_child_sessions
 from lionhub.orchestration.scheduler import coordination as _coordination
 from lionhub.state.db import (
     NO_CURSOR_CLAIM,
@@ -26,6 +27,11 @@ from lionhub.state.lifecycle import ReasonRecord, ScheduleAuditContext
 from lionhub.state.reasons import RunReasons
 
 _log = logging.getLogger("lionagi.studio.services.scheduler_state")
+
+
+def _target_generation_kwargs(generation: int | None) -> dict[str, int]:
+    """Keep generation zero fenced and omit the optional claim for legacy unfenced writes."""
+    return {} if generation is None else {"expect_target_generation": generation}
 
 
 class SchedulerStateService(Protocol):
@@ -90,6 +96,52 @@ class SchedulerStateService(Protocol):
     ) -> bool: ...
 
     async def schedule_run_exists_since(self, schedule_id: str, since: float) -> bool: ...
+
+    async def dispatched_github_heads(
+        self, schedule_id: str, heads: Iterable[tuple[Any, Any]]
+    ) -> set[tuple[int, str]]: ...
+
+    async def record_github_result_heads(
+        self,
+        schedule_id: str,
+        repo: str,
+        heads: Iterable[tuple[Any, Any]],
+        *,
+        seen_at: float,
+    ) -> None: ...
+
+    async def due_github_result_heads(
+        self, schedule_id: str, *, seen_before: float
+    ) -> list[dict[str, Any]]: ...
+
+    async def claim_github_result_alert(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        head_sha: str,
+        *,
+        alerted_at: float,
+    ) -> bool: ...
+
+    async def settle_github_result_head(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        head_sha: str,
+        *,
+        settled_at: float,
+    ) -> bool: ...
+
+    async def delete_github_result_heads(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        *,
+        head_sha: str | None = None,
+    ) -> int: ...
 
     async def create_failed_schedule_run_and_advance(
         self,
@@ -243,11 +295,7 @@ class _DBSchedulerStateService:
                 guard_cursor_forward=guard_cursor_forward,
                 expect_next_fire_at=expect_next_fire_at,
                 expect_github_cursor=expect_github_cursor,
-                **(
-                    {"expect_target_generation": expect_target_generation}
-                    if expect_target_generation is not None
-                    else {}
-                ),
+                **_target_generation_kwargs(expect_target_generation),
                 audit_context=audit_context,
                 reason=reason,
                 **fields,
@@ -324,11 +372,7 @@ class _DBSchedulerStateService:
                 schedule_fields=schedule_fields,
                 expect_next_fire_at=expect_next_fire_at,
                 expect_github_cursor=expect_github_cursor,
-                **(
-                    {"expect_target_generation": expect_target_generation}
-                    if expect_target_generation is not None
-                    else {}
-                ),
+                **_target_generation_kwargs(expect_target_generation),
                 audit_context=audit_context,
                 reason=reason,
             )
@@ -350,13 +394,77 @@ class _DBSchedulerStateService:
                 schedule_fields=schedule_fields,
                 expect_next_fire_at=expect_next_fire_at,
                 expect_github_cursor=expect_github_cursor,
-                expect_target_generation=expect_target_generation,
+                **_target_generation_kwargs(expect_target_generation),
                 seed_chain_decision=True,
             )
 
     async def schedule_run_exists_since(self, schedule_id: str, since: float) -> bool:
         async with self._db_context() as db:
             return await db.schedule_run_exists_since(schedule_id, since)
+
+    async def dispatched_github_heads(
+        self, schedule_id: str, heads: Iterable[tuple[Any, Any]]
+    ) -> set[tuple[int, str]]:
+        async with self._db_context() as db:
+            return await db.dispatched_github_heads(schedule_id, heads)
+
+    async def record_github_result_heads(
+        self,
+        schedule_id: str,
+        repo: str,
+        heads: Iterable[tuple[Any, Any]],
+        *,
+        seen_at: float,
+    ) -> None:
+        async with self._db_context() as db:
+            await db.record_github_result_heads(schedule_id, repo, heads, seen_at=seen_at)
+
+    async def due_github_result_heads(
+        self, schedule_id: str, *, seen_before: float
+    ) -> list[dict[str, Any]]:
+        async with self._db_context() as db:
+            return await db.due_github_result_heads(schedule_id, seen_before=seen_before)
+
+    async def claim_github_result_alert(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        head_sha: str,
+        *,
+        alerted_at: float,
+    ) -> bool:
+        async with self._db_context() as db:
+            return await db.claim_github_result_alert(
+                schedule_id, repo, pr_number, head_sha, alerted_at=alerted_at
+            )
+
+    async def settle_github_result_head(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        head_sha: str,
+        *,
+        settled_at: float,
+    ) -> bool:
+        async with self._db_context() as db:
+            return await db.settle_github_result_head(
+                schedule_id, repo, pr_number, head_sha, settled_at=settled_at
+            )
+
+    async def delete_github_result_heads(
+        self,
+        schedule_id: str,
+        repo: str,
+        pr_number: int,
+        *,
+        head_sha: str | None = None,
+    ) -> int:
+        async with self._db_context() as db:
+            return await db.delete_github_result_heads(
+                schedule_id, repo, pr_number, head_sha=head_sha
+            )
 
     async def list_undispatched_schedule_runs(self) -> list[dict[str, Any]]:
         async with self._db_context() as db:
@@ -522,151 +630,71 @@ async def resolve_invocation_terminal(
 ) -> tuple[str, str, str, list[dict], dict]:
     """Resolve terminal invocation status from child sessions."""
     sessions = await svc.list_sessions_for_invocation(invocation_id)
-    child_statuses = [str(s.get("status") or "") for s in sessions]
-    evidence_refs = [{"kind": "session", "id": s["id"]} for s in sessions if s.get("id")]
-    metadata: dict = {"child_statuses": child_statuses}
+    status, evidence_refs, metadata = _inspect_child_sessions(sessions)
     if exit_code is not None:
         metadata["exit_code"] = exit_code
     if exception is not None:
         metadata["exception_class"] = type(exception).__name__
 
-    # Precedence: timed_out > failed > aborted > cancelled > completed_empty
-    # > completed. completed_empty outranks completed so one silently empty
-    # child still taints the invocation's terminal status instead of being
-    # averaged away by its siblings' real completions — this is what feeds
-    # the scheduler's exit_code-based on_success/on_fail chain decision.
-    if child_statuses:
-        if any(s == "timed_out" for s in child_statuses):
-            return (
-                "timed_out",
-                RunReasons.TIMED_OUT_DEADLINE,
-                "Invocation timed out because at least one child session timed out.",
-                evidence_refs,
-                metadata,
-            )
-        if any(s == "failed" for s in child_statuses):
-            return (
-                "failed",
-                RunReasons.FAILED_EXCEPTION,
-                "Invocation failed because at least one child session failed.",
-                evidence_refs,
-                metadata,
-            )
-        if any(s == "aborted" for s in child_statuses):
-            aborted_reasons = {
-                str(sess.get("status_reason_code") or "")
-                for sess in sessions
-                if sess.get("status") == "aborted"
-            }
-            if RunReasons.CANCELLED_SIGINT in aborted_reasons:
-                reason_code = RunReasons.CANCELLED_SIGINT
-                reason_summary = "Invocation was interrupted (SIGINT) because a child session was."
-            else:
-                reason_code = RunReasons.ABORTED_USER
-                reason_summary = (
-                    "Invocation was aborted because at least one child session was aborted."
-                )
-            return ("aborted", reason_code, reason_summary, evidence_refs, metadata)
-        if any(s == "cancelled" for s in child_statuses):
-            return (
-                "cancelled",
-                RunReasons.CANCELLED_SYSTEM,
-                "Invocation was cancelled because at least one child session was cancelled.",
-                evidence_refs,
-                metadata,
-            )
-        if any(s == "completed_empty" for s in child_statuses) and all(
-            s in ("completed", "completed_empty") for s in child_statuses
-        ):
-            return (
-                "completed_empty",
-                RunReasons.COMPLETED_EMPTY_NO_EVIDENCE,
-                "Invocation exited clean but at least one child session produced no "
-                "commits ahead of base and no artifacts.",
-                evidence_refs,
-                metadata,
-            )
-        if all(s == "completed" for s in child_statuses):
-            return (
-                "completed",
-                RunReasons.COMPLETED_OK,
-                "All child sessions completed successfully.",
-                evidence_refs,
-                metadata,
-            )
-        # Nothing above matched: at least one child session has not reached
-        # ANY terminal status (e.g. still "running") even though the
-        # invocation's own leader process has already exited. The leader's
-        # exit is not evidence that a child's own work finished -- it is
-        # only evidence that the leader's stderr pipe closed.
-        # Never silently trust fallback_status="completed" here; route to
-        # the same no-evidence bucket a known-empty child already uses.
-        if fallback_status == "completed":
-            return (
-                "completed_empty",
-                RunReasons.COMPLETED_EMPTY_NO_EVIDENCE,
-                "Invocation's leader process exited 0 while at least one "
-                "child session had not reached a terminal status; the "
-                "leader's exit is not evidence that the child's work finished.",
-                evidence_refs,
-                metadata,
-            )
-
-    if fallback_status == "completed":
-        return (
+    if status == "aborted":
+        aborted_reasons = {
+            str(session.get("status_reason_code") or "")
+            for session in sessions
+            if session.get("status") == "aborted"
+        }
+        if RunReasons.CANCELLED_SIGINT in aborted_reasons:
+            reason = RunReasons.CANCELLED_SIGINT
+            summary = "Invocation was interrupted (SIGINT) because a child session was."
+        else:
+            reason = RunReasons.ABORTED_USER
+            summary = "Invocation was aborted because at least one child session was aborted."
+        outcome = ("aborted", reason, summary)
+    elif status is not None:
+        outcome = _child_outcome(status, "Invocation")
+    elif metadata["child_statuses"] and fallback_status == "completed":
+        # A clean leader exit doesn't establish completion of an unfinished child.
+        outcome = (
+            "completed_empty",
+            RunReasons.COMPLETED_EMPTY_NO_EVIDENCE,
+            "Invocation's leader process exited 0 while at least one "
+            "child session had not reached a terminal status; the "
+            "leader's exit is not evidence that the child's work finished.",
+        )
+    elif fallback_status == "completed":
+        outcome = (
             "completed",
             RunReasons.COMPLETED_OK,
             "Invocation process completed successfully.",
-            evidence_refs,
-            metadata,
         )
-    if fallback_status == "timed_out":
-        return (
+    elif fallback_status == "timed_out":
+        outcome = (
             "timed_out",
             RunReasons.TIMED_OUT_DEADLINE,
             "Invocation process exceeded its deadline.",
-            evidence_refs,
-            metadata,
         )
-    if fallback_status == "aborted":
-        return (
-            "aborted",
-            RunReasons.ABORTED_USER,
-            "Invocation process was aborted.",
-            evidence_refs,
-            metadata,
-        )
-    if fallback_status == "cancelled":
-        return (
+    elif fallback_status == "aborted":
+        outcome = ("aborted", RunReasons.ABORTED_USER, "Invocation process was aborted.")
+    elif fallback_status == "cancelled":
+        outcome = (
             "cancelled",
             RunReasons.CANCELLED_SYSTEM,
             "Invocation process was cancelled by the runtime.",
-            evidence_refs,
-            metadata,
         )
-    if exception is not None:
-        return (
+    elif exception is not None:
+        outcome = (
             "failed",
             RunReasons.FAILED_EXCEPTION,
             f"{type(exception).__name__}: {exception}",
-            evidence_refs,
-            metadata,
         )
-    if exit_code is not None and exit_code != 0:
-        return (
+    elif exit_code is not None and exit_code != 0:
+        outcome = (
             "failed",
             RunReasons.FAILED_EXIT_NONZERO,
             f"Invocation process failed with exit code {exit_code}.",
-            evidence_refs,
-            metadata,
         )
-    return (
-        "failed",
-        RunReasons.FAILED_EXCEPTION,
-        "Invocation process failed.",
-        evidence_refs,
-        metadata,
-    )
+    else:
+        outcome = ("failed", RunReasons.FAILED_EXCEPTION, "Invocation process failed.")
+    return (*outcome, evidence_refs, metadata)
 
 
 async def flush_run_telemetry(

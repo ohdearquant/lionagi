@@ -279,6 +279,19 @@ def _table_entry(path: Path, provider: str, name: str, row: object) -> Subscript
     return SubscriptionAccount(name, provider, source, tuple(spec[k] for k in keys), cap)
 
 
+def _codex_account_homes(accounts_file: Path, rows: dict) -> list[str]:
+    """All declared home paths as written, including currently absent directories."""
+    homes = []
+    for name, row in sorted(rows.items()):
+        home = row.get("home") if isinstance(row, dict) else None
+        if not isinstance(home, str) or home.startswith("~") or not os.path.isabs(home):
+            raise SubscriptionAccountError(
+                f"{str(accounts_file)!r} [codex.{name}] home must be an absolute path."
+            )
+        homes.append(home)
+    return homes
+
+
 def credential_paths(environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
     """Every file or directory the accounts directory or a global profile names a sign-in in.
 
@@ -306,13 +319,7 @@ def credential_paths(environ: Mapping[str, str] | None = None) -> tuple[str, ...
         account = _table_entry(accounts_file, "claude_code", name, row)
         if account.source == "dotenv":
             paths.append(account.location[0])
-    for name, row in sorted(data.get("codex", {}).items()):
-        home = row.get("home") if isinstance(row, dict) else None
-        if not isinstance(home, str) or home.startswith("~") or not os.path.isabs(home):
-            raise SubscriptionAccountError(
-                f"{str(accounts_file)!r} [codex.{name}] home must be an absolute path."
-            )
-        paths.append(home)
+    paths.extend(_codex_account_homes(accounts_file, data.get("codex", {})))
     # A role's profile may name a Codex home directly; only the global profiles are honoured.
     from lionhub.orchestration.spawn import global_profile_codex_homes
 

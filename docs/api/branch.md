@@ -355,7 +355,8 @@ await branch.adump_logs(clear=False)
 [ADR-0001](../adr/ADR-0001-element-identity-and-polymorphic-serialization-envelope.md) D3
 describes, which can import a module the data names, and its stored models choose the
 provider, model, base URL and request settings. Restore only data that your own process, or a
-writer you trust, produced.
+writer you trust, produced. Older message records may include an unused `template: null`
+entry. The message loader ignores that entry when the message type declares no template field.
 
 Some settings lionagi sends with an HTTP model's requests belong to the process restoring the
 data rather than to the data, so a stored model never supplies them, whoever wrote it: a

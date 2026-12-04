@@ -88,6 +88,42 @@ async def test_checkpoint_writer_concurrent_records_stay_valid_and_lose_nothing(
     assert writer._seq == 20
 
 
+async def test_checkpoint_writer_record_keeps_the_recorded_artifact_dir_when_none_is_passed(
+    tmp_path: Path,
+):
+    path = tmp_path / "checkpoint.json"
+    writer = CheckpointWriter(
+        path=path,
+        session_id="s",
+        prompt="p",
+        plan=[],
+        config={},
+        ops={
+            "carried": {
+                "agent_id": "carried",
+                "status": "completed",
+                "response": "x",
+                "artifact_dir": "/runs/first/carried",
+            }
+        },
+    )
+
+    await writer.record("carried", status="completed", response="y")
+    await writer.record("fresh", status="completed", response="z")
+    await writer.record("moved", status="completed", response="a", artifact_dir="/runs/a/moved")
+    await writer.record("moved", status="completed", response="b", artifact_dir="/runs/b/moved")
+
+    ops = load_checkpoint(path)["ops"]
+    assert ops["carried"] == {
+        "agent_id": "carried",
+        "status": "completed",
+        "response": "y",
+        "artifact_dir": "/runs/first/carried",
+    }
+    assert "artifact_dir" not in ops["fresh"]
+    assert ops["moved"]["artifact_dir"] == "/runs/b/moved"
+
+
 async def test_checkpoint_writer_flush_persists_without_touching_ops(tmp_path: Path):
     path = tmp_path / "checkpoint.json"
     writer = CheckpointWriter(

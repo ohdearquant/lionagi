@@ -385,6 +385,24 @@ async def test_a_schedule_no_longer_polled_forgets_when_it_last_polled(monkeypat
 
 
 @pytest.mark.asyncio
+async def test_a_schedule_no_longer_polled_forgets_its_result_read_waits(monkeypatch):
+    svc = _make_svc()
+    engine = SchedulerEngine(svc=svc)
+    _quiet_tick(engine)
+    kept = ("poll", "o/r", 7, "a" * 40)
+    engine._result_read_retry.update(
+        {kept: (10_060.0, 1), ("gone", "o/r", 8, "b" * 40): (10_060.0, 1)}
+    )
+    svc.list_schedules.return_value = [_poll_row()]
+    monkeypatch.setattr(engine, "_start_github_tick", lambda schedule, now: None)
+
+    with patch("lionhub.orchestration.scheduler.engine.time.time", return_value=10_010.0):
+        await engine._tick()
+
+    assert engine._result_read_retry == {kept: (10_060.0, 1)}
+
+
+@pytest.mark.asyncio
 async def test_scheduler_reads_a_fresh_row_after_an_inflight_poll_settles(monkeypatch):
     svc = _make_svc()
     engine = SchedulerEngine(svc=svc)

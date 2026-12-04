@@ -285,6 +285,7 @@ ALL_TABLES = {
     "projects",
     "sessions",
     "cli_worker_spawns",
+    "interactive_sessions",
     "branches",
     "definitions",
     "shows",
@@ -294,6 +295,7 @@ ALL_TABLES = {
     "invocations",
     "schedules",
     "schedule_runs",
+    "schedule_result_heads",
     "admin_events",
     "artifacts",
     "status_transitions",
@@ -303,6 +305,7 @@ ALL_TABLES = {
     "engine_runs",
     "engine_defs",
     "workflow_defs",
+    "workflow_revisions",
     "session_controls",
     "dispatch_outbox",
     "run_tags",
@@ -665,7 +668,7 @@ async def test_metadata_check_constraint_parity_vs_schema_sql(tmp_path, sqlite_m
         meta_checks = _checks(await conn.run_sync(_meta_rows))
 
     # Guard against the regex silently extracting nothing (would make equality trivial).
-    assert len(raw_checks) == 20, f"expected 20 enum CHECK columns, got {len(raw_checks)}"
+    assert len(raw_checks) == 22, f"expected 22 enum CHECK columns, got {len(raw_checks)}"
     drift = {
         k: {
             "schema_sql": sorted(raw_checks.get(k) or []),

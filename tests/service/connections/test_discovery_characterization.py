@@ -178,6 +178,7 @@ _EXPECTED_PROVIDER_MODULES = frozenset(
     {
         "lionagi.testing._endpoint",
         "lionhub.providers._agentic_handlers",
+        "lionhub.providers._cli_runtime_fields",
         "lionhub.providers._cli_subprocess",
         "lionhub.providers._empty_turn",
         "lionhub.providers._multipart",
@@ -207,6 +208,7 @@ _EXPECTED_PROVIDER_MODULES = frozenset(
         "lionhub.providers.firecrawl.map",
         "lionhub.providers.firecrawl.scrape",
         "lionhub.providers.google",
+        "lionhub.providers.google._agy_models",
         "lionhub.providers.google._config",
         "lionhub.providers.google.chat",
         "lionhub.providers.google.gemini_code",

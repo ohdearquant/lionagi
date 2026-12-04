@@ -424,9 +424,14 @@ async def test_flow_operation_error_handling():
     assert op_fail.execution.error is not None or (
         isinstance(failed_result, dict) and "error" in failed_result
     )
-    # In the current implementation, errors don't stop dependent operations
-    # The next operation will still execute (receiving error result as predecessor result)
-    assert op_next.id in result["completed_operations"]
+    # A failed operation opens no path, so its only dependent is skipped and
+    # names the failure it traces back to.
+    assert op_next.id in result["skipped_operations"]
+    assert op_next.id not in result["completed_operations"]
+    skipped = result["operation_results"][op_next.id]
+    assert skipped["reason_code"] == "upstream_failed"
+    assert [origin["id"] for origin in skipped["failed_operations"]] == [str(op_fail.id)]
+    assert all(c.kwargs.get("instruction") != "Next task" for c in branch.chat.call_args_list)
 
 
 # Test session-based flow

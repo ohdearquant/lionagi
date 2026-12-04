@@ -1,10 +1,314 @@
 # ADR-0073: Fixed workflow-definition execution
 
-- **Status**: Accepted
+- **Status**: Accepted; Amendment 1 (2026-11-29) Accepted; Amendment 2 (2026-11-29) Accepted
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0102, v0-0103
+
+## Amendment 1 (2026-11-29) — immutable workflow revisions and declared input and output binding
+
+**Status: Accepted (2026-11-29).** Origin: #3116 and #3117. This amendment decides delta 2 and delta 6 of the
+delta table below. Deltas 1, 3, 4 and 5 are unchanged, and so is every decision for a version 1
+spec that A2 does not name.
+
+A definition today is one mutable row. `update_workflow_def` rewrites `spec_json` in place
+(`lionhub/src/lionhub/state/db.py`), and a run records only `workflow_def_id`,
+`workflow_def_name` and `early_graph` (`apps/studio/backend/src/lionagi_studio/services/workflow_run.py`,
+`run_workflow_def`). An edit therefore makes the exact definition of every earlier run
+unrecoverable (D1, D6). D1 also validates `inputs` and `outputs` as string lists that the compiler
+never reads. An engine node takes its main input from the first truthy `*_result` key in the flow
+context, else from every primitive value joined (`workflow_compile.py`, `_derive_engine_input`), so
+with two predecessors its input depends on dictionary insertion order.
+
+### A1 — revisions
+
+The choice left open under "Promote `workflow_defs` versus widen `definitions`" is made for
+promoting `workflow_defs`. The `definitions` table admits only agent and playbook kinds with
+file-oriented fields, and a workflow definition is a database-current JSON graph.
+
+- `workflow_defs` keeps one row per logical definition and gains `namespace` (default `''`),
+  `head_revision_id` and `deleted_at`. Uniqueness moves from `name` to `(namespace, name)` and
+  holds among rows whose `deleted_at` is null. A create under a deleted name makes a new
+  definition id, and the deleted definition's revisions stay readable under its own id.
+- Nothing in this amendment sets `namespace`: every row holds `''` and the column is reserved, so
+  no caller supplies one.
+- A new `workflow_revisions` table holds `id`, `workflow_def_id`, `revision` (1, 2, ... per
+  definition), `spec_json`, `content_hash`, `source_kind`, `source_session_id`,
+  `source_playbook_name`, `source_plan_hash`, `message` and `created_at`, unique on
+  `(workflow_def_id, revision)`. A revision row is never updated, and never deleted while a run
+  refers to it.
+- `content_hash` is SHA-256 over one canonical JSON encoding of the validated spec: sorted keys, no
+  insignificant whitespace, UTF-8, a number with an integral value written as an integer (`1.0` as
+  `1`), and any other number in its shortest round-trip form. Validation adds and fills nothing, so
+  the hash covers the spec exactly as saved; defaults stay in their declarations and apply at
+  binding. The encoding is written once in code and pinned by a test. Specs equal after this
+  encoding hash the same; any changed value hashes differently.
+- Create writes revision 1. Update appends revision N+1 and moves head in one transaction. An update
+  may carry `expected_revision`. The rules apply in order: an `expected_revision` that is not
+  head's revision, behind head or beyond it, is answered 409 and nothing is written; then an update
+  whose `content_hash` equals head's appends nothing and returns head with its revision. Of two
+  concurrent saves carrying the same `expected_revision`, at most one appends, and when both change
+  the spec the other is answered 409: never two rows with one revision and never a lost update. An
+  update without `expected_revision` skips the first rule; when its hash differs from head's it
+  appends, and its response keeps its shape.
+  Concurrent saves without it each append in turn, and no two rows share a revision.
+- A read without a revision or a hash returns head, in today's response shape plus `revision` and
+  `content_hash`. A read by revision or by hash is explicit and returns that revision unchanged. A
+  read by hash is scoped to one definition and returns the newest revision with that hash: after an
+  edit from A to B and back to A, one hash names two revisions, because the no-op above compares
+  with head only.
+- Delete sets `deleted_at` and hides the definition from lists and name lookup. It removes no
+  revision and hides none: under a deleted definition's id, every revision stays readable by
+  revision and by hash, and a read that names neither returns its head, as for a definition that
+  is not deleted. Every revision read goes through the same routes and checks as a definition
+  read today, and `deleted_at` is not one of those checks.
+- A run resolves one frozen revision before it compiles, and records `workflow_revision_id`,
+  `workflow_revision` and `workflow_content_hash` beside `workflow_def_id` and `workflow_def_name`.
+  The compiler takes that resolved revision, never a mutable row, so a run admitted on revision 2
+  executes revision 2 even if head moves before compilation. Run detail returns the revision and can
+  load its graph after later edits.
+- Provenance records the source kind, session, playbook name and plan hash where they exist. It
+  copies no prompt text, runtime input value or secret. Pinning a spec does not pin the profiles,
+  models and tools it names: their resolved identities are not claimed by this amendment. A value
+  saved into a spec stays in its revision; removing one is an owner operation outside this
+  amendment.
+- One idempotent migration writes each existing row as its revision 1 and sets head, leaving the
+  row's id, its name and every current field of the read response unchanged. Sessions recorded
+  before the migration keep their id and name and are unpinned: their `workflow_revision_id` is
+  null, and no hash is invented for them.
+- These are tables of the state store that Studio and the daemon read. The migration bumps the
+  store's schema version, and the change is announced to the store's readers before it merges.
+
+### A2 — declared inputs and outputs (spec version 2)
+
+Here a version is the spec's schema version, its integer key `version`, and never a revision. A
+version 1 spec keeps today's behaviour exactly: inputs become shared context, no output is
+selected, and an engine node uses `_derive_engine_input`. A spec with `"version": 2` opts in to
+binding. The key must be the integer 1 or 2: a spec without it, or with any other value such as
+`0`, `3`, `2.0`, `"2"` or `true`, is refused at save, as a spec without version 1 is refused today.
+
+- `inputs` is an object mapping a name to a declaration: `type` (string, integer, number, boolean,
+  object or array), `required`, `default`, and the bounds that type takes (`max_length`,
+  `minimum`, `maximum`, `max_items`, `max_depth`). A default is definition data and cannot be
+  marked sensitive. A declared default must satisfy its own type and bounds, or the save is refused;
+  it is never first checked at run. A required input takes no default: a declaration with both is
+  refused at save. An input marked `sensitive` is refused until a resolver for secret references
+  exists.
+- A placeholder keeps the narrow form `{identifier}`. Braces around anything else stay literal.
+  There are no expressions, attribute access, filters, includes or evaluation. At save, every
+  placeholder must name a declared input that is required or carries a default, so every
+  placeholder has a value at binding; a placeholder naming anything else is refused, so a literal
+  `{identifier}` is not representable in a version 2 template. At run, every required input must be
+  supplied, and an undeclared input is refused. No input type admits null: a null value fails as
+  the wrong type, for a required and an optional input alike, and never takes the default.
+- The order is: validate the inputs, render the templates, then check the assembled prompt against
+  its length limit, so a small template with an oversized input fails. Object and array values
+  render as canonical JSON. Zero, false and the empty string are values, never absence.
+- A chat node keeps `config.prompt` as its template. An engine node in a version 2 spec names its
+  input with exactly one of two fields. `config.input` is a template over declared inputs under the
+  same rules as `config.prompt`. `config.input_from` is the id of one authored predecessor joined to
+  it by an edge, and the engine receives that node's result: a string as it is, any other value as
+  canonical JSON. A node with both fields or neither, or whose `config.input_from` names no authored
+  node with an edge into it, is refused at save. A predecessor that produced no value fails the run
+  naming both nodes, and a predecessor whose result is null produced no value, as for an output;
+  the empty string is a value. A version 2 spec never reaches
+  `_derive_engine_input`.
+- `outputs` is an object mapping a name to `{from_node, type, required}`, where `from_node` names
+  an authored node. A run returns only declared outputs and checks their types. A missing required
+  output fails the run with the node and the output named; a missing optional one is returned under
+  its name with the value null. No declared output type admits null, so a node that produced null
+  produced no value: a required output then fails as missing and an optional one returns null,
+  and neither is a wrong-type failure.
+- Every input binding failure happens before a session is created and names the field and the node,
+  never the rejected value. The node is null where none applies, as for an undeclared input or a
+  missing required input that no node uses. Bound values are data: they are never evaluated and never reach an edge
+  expression.
+- An output failure happens after the run, names the output and its node, and for a wrong type
+  its declared type, and never carries the produced value.
+- An engine's `config.input_from` value is held, after encoding, to the length limit of an
+  assembled prompt. It and every declared output are held to 32 levels of nesting, because the
+  canonical encoder and the run route's response encoder recurse once per level. Neither is limited
+  in how many values it holds, and an output is not limited in length. An `input_from` value over
+  a limit fails the run naming both nodes before the engine starts; an output over it fails as an
+  output failure. Neither failure carries the value.
+- The compiled graph receives the rendered prompts. The persisted early graph keeps the templates
+  and redacted binding metadata, never the values, and no revision holds a runtime value.
+- Playbook arguments come onto the same binder in steps. The playbook scan in
+  `lionhub/src/lionhub/serve/cli/orchestrate/__init__.py` finds `{identifier}` placeholders and
+  leaves an unmatched one literal. Existing playbooks keep that rendering and gain warnings for
+  undeclared or unbound placeholders. A playbook with `strict_args: true` has undeclared and unbound
+  placeholders refused, over the playbook's existing argument types (str, int, float, bool) and
+  defaults. The six declaration types and their bounds are not added to playbooks here, and making
+  strict the default is a later decision.
+
+Out of scope: branching or merging of revisions, automatic semantic versions, a file watcher,
+Jinja or JSONPath, a secret manager, and the planned lane's unforwarded assignment inputs (#2942).
+
+Acceptance, in the implementing changes' tests:
+
+- create then two saves give revisions 1, 2 and 3, each old revision readable byte for byte;
+- a run admitted on revision 2 executes revision 2 when head advances before compilation, and its
+  detail returns that revision and loads its graph after later edits;
+- two concurrent saves carrying the same `expected_revision` against one head, each changing the
+  spec, give one successor and one 409, and an `expected_revision` beyond head is a 409;
+- saving the same spec twice leaves one revision;
+- after saves of A, B and A again, a read by A's hash returns revision 3;
+- delete then create under the same name gives a new definition id, and under each definition id
+  its revisions stay readable by revision and by hash;
+- a read of a deleted definition's id that names no revision and no hash returns its head;
+- every row's `namespace` is `''` after create and after the migration;
+- a string default on an integer input is refused at save, never at run;
+- a `default: null` is refused at save;
+- a spec whose `version` is absent, `0`, `3`, `2.0`, `"2"` or `true` is refused at save;
+- an input declared required with a default is refused at save;
+- a placeholder naming an optional input that has no default is refused at save;
+- an engine node's `config.input` renders under the `config.prompt` rules; `config.input_from`
+  passes a string result as it is and any other result as canonical JSON, and a predecessor that
+  produced no value or null fails the run naming both nodes;
+- an engine node with both `config.input` and `config.input_from`, with neither, or whose
+  `config.input_from` names no node with an edge into it is refused at save;
+- a node that produced null fails a required output as missing and returns null for an optional
+  one, and neither is a wrong-type failure;
+- specs equal after the canonical encoding hash the same (`1.0` and `1` included), and a semantic
+  change hashes differently;
+- the migration turns each existing row into revision 1 with its id, name and every read
+  response field unchanged, and a referenced revision survives deletion of its definition;
+- missing, undeclared, null, wrong-type, over-length, over-depth and unresolved-placeholder inputs
+  fail before session creation, naming field and node;
+- zero, false and the empty string bind; object values render as canonical JSON; an oversized input
+  in a small template fails the assembled-prompt limit;
+- only declared outputs are returned, and a required output of the wrong type fails naming the
+  output, its node and its declared type, never the produced value;
+- an `input_from` value longer than the assembled-prompt limit once encoded, or nested deeper than
+  32 levels, fails the run naming both nodes and the engine never runs; an output nested deeper
+  than 32 levels fails naming the output and its node; an output of more than 4096 values or longer
+  than the prompt limit is returned;
+- no runtime value appears in a revision or in the early graph;
+- version 1 specs and existing playbooks behave as today, with playbook warnings.
+
+## Amendment 2 (2026-11-29) — agent and gate nodes in a version 2 spec
+
+**Status: Accepted (2026-11-29).** Origin: #2836, and ADR-0114 Amendment 2, which applies that ADR's D2 to D6
+to version 2 nodes and leaves each new node kind to an amendment here. This amendment admits two
+node kinds, `agent` and `gate`, in a version 2 spec only. A version 1 spec keeps its kinds, its
+refusals and its behaviour exactly.
+
+### What is refused today
+
+- The storage validator, `_validate_spec` in
+  `apps/studio/backend/src/lionagi_studio/services/workflow_defs.py`, refuses any `version` other
+  than 1, so no version 2 spec saves until Amendment 1's
+  [A2](#a2--declared-inputs-and-outputs-spec-version-2) is built. It admits the kinds in `_VALID_NODE_KINDS`
+  (`input`, `chat`, `parse`, `fanout`, `engine`). It refuses every other kind at save, `agent` and
+  `gate` included, naming the node and listing the valid kinds. Its config check covers chat nodes
+  only.
+- The definition read route in the same file, `get_workflow_def_route`, answers 422 for a stored
+  definition that holds a `gate` node and directs the caller to an edge condition. The refusal is
+  at load, so it also covers a row saved before `gate` left the validator's set.
+- The compiler, `compile_workflow_def` in `workflow_compile.py` beside it, builds only
+  `EXECUTABLE_NODE_KINDS` (`input`, `chat`, `engine`). It refuses a kind in `DROPPED_NODE_KINDS`
+  (`parse`, `fanout`, `gate`) as not executable and any other kind, `agent` included, as unknown.
+  Each of these refusals is a `WorkflowCompileError` carrying the node id. `build_early_graph`
+  leaves out every kind the compiler does not build.
+- The shared flow executor already runs gates. The graph builder's `is_gate=True` marks an
+  operation. When such an operation completes with a mapping whose `gate_verdict` is `reject`
+  (case and surrounding space ignored), every dependent is skipped with the reason
+  `upstream_gate_reject`, transitively, even where it has another valid incoming path. Any other
+  result leaves the flow as it would be without the gate. A non-gate result carrying the same key
+  changes nothing. No WorkflowDef can produce a gate operation today.
+
+### B1 — the kinds of a version 2 spec
+
+The version 2 storage set is `input`, `chat`, `parse`, `fanout`, `engine`, `agent` and `gate`.
+The version 2 executable set is `input`, `chat`, `engine`, `agent` and `gate`. `parse` and
+`fanout` keep their refusal at compile in both versions. An `agent` or `gate` node in a version 1
+spec is refused at save. The read route keeps refusing a version 1 definition that holds a `gate`
+node, and loads a version 2 definition that holds one. The Designer's node kind list changes in
+the same change as the validator's set, as the comment on `_VALID_NODE_KINDS` requires.
+
+### B2 — an agent node
+
+- An agent node runs one turn of one agent profile. `config.role` names the profile and
+  `config.prompt` is the instruction. Both are required non-empty strings, and the prompt is a
+  template under A2's rules for `config.prompt`. The config of an agent node admits only these two
+  keys: any other key is refused at save.
+- The profile supplies the model, the effort and the system prompt, as ADR-0114 D2 decides. A node
+  never overrides them, so `config.model` and `config.effort` are refused at save under the rule
+  above. A node that needs another model names another profile.
+- Save checks shape only. The compiler resolves the profile by name and refuses a name with no
+  profile with a `WorkflowCompileError` naming the node, as it refuses an unknown
+  `engine_def_id` today. A profile that exists and cannot be read is refused the same way with a
+  message that says so, so the two cases stay distinct.
+- Each agent node is its own entity on its own branch, addressed by its node id. Two nodes naming
+  one profile are two entities, and nothing in a version 2 spec addresses a node by profile name.
+  This keeps the instance ambiguity of ADR-0114 D2 (#2929) out of a saved definition. It does not
+  decide #2929 for the planner's instances.
+- Predecessor results reach the node as they reach a chat node today, through the executor's
+  predecessor context. This amendment adds no binding of a predecessor's value into a template:
+  that is the assignment form owed as an ADR-0069 Amendment 4 amendment, and it applies to these
+  kinds as that amendment writes it.
+- The node's result is the turn's response, and an A2 output may name the node.
+- A version 2 run executes the authored nodes and no others. The compiled turn is not given the
+  spawn path, so the spawn allowance of ADR-0114 D4 does not arise. A version 2 run has no replan
+  and no retry, so the refusal budget of D5 and the `fresh` flag of D6 do not arise either, and
+  none of them is a config key here.
+
+### B3 — a gate node
+
+- A gate node is an agent node whose turn returns a verdict. It takes the same `config.role` and
+  `config.prompt`, under the same closed config and the same compile-time refusals.
+- The verdict belongs to the kind and not to the profile, because a profile declares no emissions
+  today (`AgentProfile` in `lionhub/src/lionhub/orchestration/spawn.py` has no such field). The
+  compiled turn asks for one structured verdict: `verdict`, one of `approve`,
+  `approve_with_fixes` or `reject`, and `findings`, text.
+- The mapping is explicit and runs one way, as ADR-0114 D3 decides. The operation is compiled with
+  `is_gate=True`. A `reject` verdict puts `gate_verdict: "reject"` on the node's result, and the
+  executor then skips the dependents as described above. Every other verdict is recorded under
+  `verdict` and leaves `gate_verdict` absent.
+- A gate fails closed. A turn that ends without a verdict, or with a value outside the set, is a
+  reject for its dependents: the compiled gate puts `gate_verdict: "reject"` on its result and
+  names the missing or invalid verdict there, so a run never shows that gate as approving.
+- A gate whose turn fails is a veto too. Today the executor counts a failed operation as no valid
+  path, so a dependent with only that incoming edge is skipped, but a dependent with a second
+  valid incoming path runs past a gate that raised, timed out or was cancelled. The executor
+  closes this: an operation marked `is_gate` that ends failed, for any cause, cancellation
+  included, is recorded as a gate rejection with the reason `upstream_gate_reject`, exactly as
+  a recorded reject is, and its dependents are skipped transitively. The node keeps its own
+  failed status and error, so the failure is not reported as a verdict, and the compiled turn
+  catches nothing, so a cancellation still propagates. This applies to every `is_gate`
+  operation, not only those compiled from a WorkflowDef, and the implementing change updates
+  the gate-reject contract in `docs/internals/core.md` with it.
+- Edge conditions stay the way a definition routes. A gate vetoes its dependents and chooses no
+  branch. A condition on an edge leaving a gate is evaluated like any edge condition, and a reject
+  vetoes regardless of it. "Conditions as dedicated gate nodes" under Alternatives stays rejected
+  for routing, and the read route's guidance stays true for a version 1 spec.
+
+Out of scope: the assignment form, ADR-0114 D4 to D6 beyond what B2 states, instance addressing
+(#2929), structured output for an agent node, and the Designer canvas beyond its kind list. The
+closed config of B2 governs a saved definition; whether a role may be declared inline in a
+pipeline file is a question for the assignment-form amendment and is not decided here.
+
+Acceptance, in the implementing changes' tests:
+
+- a version 2 spec holding an agent node and a gate node saves, loads and compiles. The same nodes
+  in a version 1 spec are refused at save, and a version 1 definition holding a `gate` node is
+  refused at load as today;
+- an agent or gate node without `config.role` or `config.prompt`, or with `config.model`,
+  `config.effort` or any other key, is refused at save;
+- a node naming no profile is refused at compile with its node id, and a profile that exists but
+  cannot be read is refused with a different message;
+- two agent nodes naming one profile run on two branches;
+- the same flow run twice: when its gate returns `reject`, every dependent is skipped with
+  `upstream_gate_reject`, transitively, and when the gate returns `approve_with_fixes`, they run;
+- a gate whose turn returns no verdict, or a value outside the set, vetoes its dependents and
+  names the verdict problem on its result;
+- a gate node whose turn raises, with a dependent that has a second valid incoming path, skips
+  that dependent with `upstream_gate_reject`, and the gate node reads failed with the error it
+  raised; a gate cancelled mid-turn vetoes the same way and the cancellation propagates;
+- an agent node whose response contains `gate_verdict: reject` changes nothing;
+- `parse` and `fanout` are refused at compile in both versions;
+- version 1 specs behave as today.
 
 ## Context
 

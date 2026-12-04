@@ -13,6 +13,7 @@ from lionagi.session.branch import Branch
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path / ".lionagi"))
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.delenv("LIONAGI_STATE_DB_URL", raising=False)
     monkeypatch.setattr("lionagi._paths._find_git_root", lambda _cwd: None)

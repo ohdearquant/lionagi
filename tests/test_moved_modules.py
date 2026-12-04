@@ -31,6 +31,7 @@ import pytest
 
 from lionagi import _moved
 from lionagi.version import __version__
+from scripts.check_feature_boundaries import Scanner
 from tests._moved_contracts_test_support import (
     COLD_ORDERS,
     CONTRACTS,
@@ -1362,17 +1363,6 @@ def test_removal_release_is_ahead_of_this_version(row):
     )
 
 
-def _absolute(module: str | None, level: int, path: Path) -> str | None:
-    if level == 0:
-        return module
-    root = next((r for r in SOURCE_ROOTS if path.is_relative_to(r)), None)
-    if root is None:
-        return None
-    package = [root.name, *path.relative_to(root).with_suffix("").parts][:-1]
-    package = package[: len(package) - (level - 1)]
-    return ".".join([*package, module] if module else package)
-
-
 def _module_of(path: Path) -> str | None:
     root = next((r for r in SOURCE_ROOTS if path.is_relative_to(r)), None)
     if root is None:
@@ -1392,13 +1382,22 @@ _RETAINED_DEPRECATION_MESSAGES = {
 def _old_references(path: Path, source: str | None = None) -> list[str]:
     if source is None:
         source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(path))
+    scanner = Scanner(_module_of(path) or "", path, set(), {})
+    scanner.visit(tree)
+    # The shared scanner resolves dynamic imports, including aliases and relative names.
+    dynamic = {
+        (line, target)
+        for _, target, line, kind in scanner.edges
+        if kind == "dynamic_literal" and _moved.resolve(target) is not None
+    }
     found = []
-    for node in ast.walk(ast.parse(source, filename=str(path))):
+    for node in ast.walk(tree):
         names: list[str] = []
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
-            base = _absolute(node.module, node.level, path)
+            base = scanner.resolve("." * node.level + (node.module or ""))
             if base:
                 names = [base, *(f"{base}.{alias.name}" for alias in node.names)]
         elif isinstance(node, ast.Call):
@@ -1465,11 +1464,13 @@ def _old_references(path: Path, source: str | None = None) -> list[str]:
                     and isinstance(arg.value, str)
                     and not (index == 0 and arg.value in retained)
                 ]
-        found += [
-            f"{path.relative_to(ROOT)}:{node.lineno}: {name}"
-            for name in names
-            if _moved.resolve(name) is not None
-        ]
+        # Positional strings can be old references even on a non-import call.
+        # Emit each as before, removing any import edge it already accounts for.
+        for name in names:
+            if _moved.resolve(name) is not None:
+                found.append(f"{path.relative_to(ROOT)}:{node.lineno}: {name}")
+                dynamic.discard((node.lineno, name))
+    found.extend(f"{path.relative_to(ROOT)}:{line}: {name}" for line, name in sorted(dynamic))
     return found
 
 
@@ -1522,6 +1523,32 @@ def test_the_reference_check_sees_each_form_of_old_reference():
     assert [int(hit.split(":")[1]) for hit in hits] == [1, 2, 2, 3, 3, 4, 5], hits
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        "importlib.import_module(name={old!r})",
+        "__import__(name={old!r})",
+        "from builtins import __import__ as load\nload(name={old!r})",
+        "import importlib as lib\nlib.import_module(name={relative!r}, package={parent!r})",
+        "from importlib import import_module as load\nload(name={old!r})",
+        "lionagi.ln.import_module(package_name={parent!r}, module_name={leaf!r})",
+        "lionagi.ln.import_module(package_name={old!r})",
+        "from lionagi.ln import import_module as load\nload(package_name={old!r})",
+    ],
+)
+def test_old_reference_check_reads_the_dynamic_import_module_keyword(call):
+    probe = SOURCE_ROOTS[0] / "test_probe.py"
+    old = _moved.MOVED[0].old
+    parent, _, leaf = old.rpartition(".")
+    source = call.format(old=old, relative="." + leaf, parent=parent, leaf=leaf)
+    source += (
+        "\nfrom other import import_module as load\n"
+        f"load(name={old!r})\nother(package_name={old!r})\n"
+    )
+    hits = _old_references(probe, source)
+    assert hits == [f"{probe.relative_to(ROOT)}:{len(call.splitlines())}: {old}"]
+
+
 def test_a_moved_module_may_keep_only_its_own_old_logger_name():
     row = _moved.MOVED[0]
     inside = ROOT / "lionhub" / "src" / Path(*row.new.split(".")) / "_probe.py"
@@ -1554,8 +1581,8 @@ LIONHUB_USERS_UNDER_LIONAGI = frozenset({"protocols", "service"})
 _LIONHUB_NAME = re.compile(r"lionhub(\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
-def _lionhub_names(path: Path, source: str | None = None) -> list[str]:
-    """Every import of lionhub, or string naming a lionhub module, in ``path``."""
+def _module_names(pattern: re.Pattern[str], path: Path, source: str | None = None) -> list[str]:
+    """Find imports and string literals naming modules that match the package pattern."""
     text = path.read_text(encoding="utf-8") if source is None else source
     tree = ast.parse(text, filename=str(path))
     hits = []
@@ -1568,7 +1595,7 @@ def _lionhub_names(path: Path, source: str | None = None) -> list[str]:
             names = [node.value]
         else:
             continue
-        hits += [f"{path}:{node.lineno}: {n}" for n in names if _LIONHUB_NAME.fullmatch(n)]
+        hits += [f"{path}:{node.lineno}: {n}" for n in names if pattern.fullmatch(n)]
     return hits
 
 
@@ -1577,7 +1604,7 @@ def test_only_packages_with_listed_interim_edges_name_lionhub():
     users = {}
     # _moved.py names lionhub as data: the table of new paths it serves old names from.
     for path in lionagi.rglob("*.py"):
-        if path.name != "_moved.py" and _lionhub_names(path):
+        if path.name != "_moved.py" and _module_names(_LIONHUB_NAME, path):
             top = path.relative_to(lionagi).parts[0]
             users.setdefault(top.removesuffix(".py"), []).append(str(path.relative_to(ROOT)))
     assert set(users) == LIONHUB_USERS_UNDER_LIONAGI, users
@@ -1588,7 +1615,11 @@ def test_the_protocols_interim_edge_is_only_the_postgres_adapter_hook():
     the import of the adapter module, and the name it compares a missing module against."""
     protocols = SOURCE_ROOTS[0] / "protocols"
     node = protocols / "graph" / "node.py"
-    hits = {path: _lionhub_names(path) for path in protocols.rglob("*.py") if _lionhub_names(path)}
+    hits = {
+        path: names
+        for path in protocols.rglob("*.py")
+        if (names := _module_names(_LIONHUB_NAME, path))
+    }
     assert set(hits) == {node}, hits
     tree = ast.parse(node.read_text(encoding="utf-8"), filename=str(node))
     (hook,) = [
@@ -1613,28 +1644,11 @@ def test_the_lionhub_check_sees_each_form_of_reference():
         "importlib.import_module('lionhub.orchestration.patterns')\n"
         "PREFIXES = ('lionhub.', 'lionhubx.orchestration')\n"
     )
-    hits = _lionhub_names(probe, source)
+    hits = _module_names(_LIONHUB_NAME, probe, source)
     assert [int(hit.split(":")[1]) for hit in hits] == [1, 2, 3], hits
 
 
 _STUDIO_NAME = re.compile(r"lionagi_studio(\.[A-Za-z_][A-Za-z0-9_]*)*")
-
-
-def _studio_names(path: Path, source: str | None = None) -> list[str]:
-    """Every import of the Studio backend, or string naming one of its modules, in ``path``."""
-    text = path.read_text(encoding="utf-8") if source is None else source
-    hits = []
-    for node in ast.walk(ast.parse(text, filename=str(path))):
-        if isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            names = [node.module or ""]
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            names = [node.value]
-        else:
-            continue
-        hits += [f"{path}:{node.lineno}: {n}" for n in names if _STUDIO_NAME.fullmatch(n)]
-    return hits
 
 
 def test_the_core_names_no_studio_backend_module():
@@ -1644,9 +1658,14 @@ def test_the_core_names_no_studio_backend_module():
     lionagi = SOURCE_ROOTS[0]
     paths = sorted(lionagi.rglob("*.py"))
     assert len(paths) > 100, "the core tree was not found, so this checks nothing"
-    hits = [hit for path in paths if path.name != "_moved.py" for hit in _studio_names(path)]
+    hits = [
+        hit
+        for path in paths
+        if path.name != "_moved.py"
+        for hit in _module_names(_STUDIO_NAME, path)
+    ]
     assert hits == []
-    assert _studio_names(lionagi / "_moved.py"), "_moved.py names no Studio module"
+    assert _module_names(_STUDIO_NAME, lionagi / "_moved.py"), "_moved.py names no Studio module"
 
 
 def test_the_studio_check_sees_each_form_of_reference():
@@ -1657,7 +1676,7 @@ def test_the_studio_check_sees_each_form_of_reference():
         "importlib.import_module('lionagi_studio.services.agents')\n"
         "PREFIXES = ('lionagi_studio.', 'lionagi_studiox.app')\n"
     )
-    hits = _studio_names(probe, source)
+    hits = _module_names(_STUDIO_NAME, probe, source)
     assert [int(hit.split(":")[1]) for hit in hits] == [1, 2, 3], hits
 
 
@@ -1678,6 +1697,7 @@ def _provider_references(path: Path, source: str | None = None) -> list[tuple[st
     ``lionhub.providers.openai`` and ``from lionhub import providers`` to ``lionhub.providers``.
     """
     text = path.read_text(encoding="utf-8") if source is None else source
+    resolver = Scanner(_module_of(path) or "", path, set(), {})
     hits: list[tuple[str, int, str]] = []
     pending: list[tuple[ast.AST, str]] = [(ast.parse(text, filename=str(path)), "module")]
     while pending:
@@ -1686,7 +1706,7 @@ def _provider_references(path: Path, source: str | None = None) -> list[tuple[st
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
-            base = _absolute(node.module, node.level, path)
+            base = resolver.resolve("." * node.level + (node.module or ""))
             if base and _HUB_PROVIDER.fullmatch(base):
                 names = [base]
             elif base:
@@ -2077,7 +2097,7 @@ def test_lndl_interim_edge_inventory():
             continue
         names = sorted(
             name
-            for name in (hit.rsplit(": ", 1)[1] for hit in _lionhub_names(path))
+            for name in (hit.rsplit(": ", 1)[1] for hit in _module_names(_LIONHUB_NAME, path))
             if _HUB_LNDL.fullmatch(name)
         )
         if names:

@@ -13,6 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from lionagi.ln.types import Spec
+from lionagi.models import FieldModel
+from lionagi.operations.operate.step import Step
 from lionagi.session.branch import Branch
 from lionagi.session.session import Session
 from lionhub.agent.casts.emission import SpawnRequest, TaskAssignment
@@ -443,8 +446,19 @@ class TestPlan:
         )
         out = await plan(orc, "task", roles={"researcher", "implementer"})
         assert [a.task for a in out] == ["a", "b"]
-        # planning asks for the assignments structured field
-        assert orc.calls[0]["field_models"]
+        (field,) = orc.calls[0]["field_models"]
+        legacy = FieldModel(list[TaskAssignment], name="assignments").to_spec()
+        assert isinstance(field, Spec)
+        assert field == legacy
+
+        model = Step.request_operative(field_models=[field]).create_request_model()
+        previous = Step.request_operative(field_models=[legacy]).create_request_model()
+        assert model.model_json_schema() == previous.model_json_schema()
+        assert model.model_fields["assignments"].is_required()
+        assert (
+            model.model_validate({"assignments": [item.model_dump() for item in out]}).assignments
+            == out
+        )
 
     @pytest.mark.asyncio
     async def test_drops_unknown_assignees(self):

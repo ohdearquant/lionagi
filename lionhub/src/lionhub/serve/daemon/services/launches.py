@@ -9,17 +9,24 @@ import contextlib
 import logging
 import os
 import time
-from typing import Any
+from collections.abc import Iterator
+from pathlib import Path
+from typing import IO, Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from pydantic import BaseModel
+from starlette.responses import StreamingResponse
 
 from lionagi.ln import short_id
-from lionagi.ln.concurrency.errors import shield_quietly
 from lionhub.orchestration.schedule.execution_root import _is_usable_execution_root
 from lionhub.orchestration.scheduler import settings as config
-from lionhub.orchestration.scheduler.subprocess import build_argv, resolve_li_executable
-from lionhub.serve.daemon import leg_host
+from lionhub.orchestration.scheduler.subprocess import (
+    GroupEnd,
+    _run_to_end,
+    build_argv,
+    resolve_li_executable,
+)
+from lionhub.serve.daemon import leg_files, leg_host
 from lionhub.serve.daemon.routes import studio_route
 from lionhub.serve.daemon.services import engine_lookup
 from lionhub.serve.daemon.services.engine_lookup import is_registered_engine_kind
@@ -80,10 +87,19 @@ def _validate_request(data: dict[str, Any]) -> None:
     """Raise ValueError if *data* fails security or structural checks."""
     if leg_host.enabled():
         leg_host.validate_launch(data)
-    elif data.get("action_repo") or data.get("action_head") or data.get("action_account"):
+    elif any(
+        data.get(field)
+        for field in (
+            "action_repo",
+            "action_head",
+            "action_account",
+            "action_inputs",
+            "action_outputs",
+        )
+    ):
         raise ValueError(
-            "action_repo, action_head and action_account are served only by a Studio daemon in "
-            "leg-host mode"
+            "action_repo, action_head, action_account, action_inputs and action_outputs are "
+            "served only by a Studio daemon in leg-host mode"
         )
     kind = data.get("action_kind") or ""
     if kind not in _LAUNCH_VALID_KINDS:
@@ -155,12 +171,16 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
         "action_command_args": data.get("action_command_args") or [],
     }
     cwd = data.get("action_cwd")
+    metadata = {"cwd": cwd} if cwd else {}
     if data["action_kind"] == "engine":
         defn = await _resolve_engine_def(data["action_engine_def"])
         if not is_registered_engine_kind(defn.get("kind")):
             raise ValueError("Engine preset kind is not registered")
         # The saved definition supplies engine kind/model/flags; the request
         # supplies the spec prompt and may override the model.
+        # A legacy definition found by name can predate a usable text ID.
+        if isinstance(def_id := defn.get("id"), str):
+            metadata["engine_preset_id"] = def_id
         schedule_dict["action_agent"] = defn["kind"]
         if not schedule_dict["action_model"]:
             schedule_dict["action_model"] = defn.get("model") or ""
@@ -186,31 +206,44 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
         )
 
     leg = leg_host.validate_launch(data) if leg_host.enabled() else None
-    if leg is not None:
-        # The leg reaches no MCP server: none is configured on a leg host, and this
-        # turns off the search for one from the worktree upward.
-        flags = ["--no-mcp-config"]
-        if leg.account is not None:
-            flags += ["--account", leg.account]
-        separator = argv.index("--")
-        argv[separator:separator] = flags
-        # A worktree a crash or restart left behind goes before another is made.
-        await leg_host.sweep_worktrees(leg.repo, live=_live_invocation_ids())
-    inv_id = await launch_detached_argv(
-        argv,
-        skill=f"launch:{data['action_kind']}",
-        plugin="studio_launch",
-        prompt=data.get("action_prompt") or data.get("action_playbook"),
-        tmp_path=tmp_path,
-        action_kind=data["action_kind"],
-        node_metadata=(
-            {"repo": leg.repo.name, "head": leg.head}
-            if leg is not None
-            else ({"cwd": cwd} if cwd else None)
-        ),
-        cwd=cwd,
-        leg=leg,
-    )
+    digests = [item.sha256 for item in leg.inputs] if leg is not None else []
+    # Pinned before anything awaits, so no sweep can remove an input between the check that
+    # it is stored and its placement; the launched task releases the pins when it ends.
+    pins = leg_files.pin_blobs(digests)
+    try:
+        if leg is not None:
+            # The leg reaches no MCP server: none is configured on a leg host, and this
+            # turns off the search for one from the worktree upward.
+            metadata = {"repo": leg.repo.name, "head": leg.head}
+            if leg.inputs:
+                metadata["inputs"] = _input_refs(leg)
+            if leg.outputs:
+                metadata["outputs"] = list(leg.outputs)
+            flags = ["--no-mcp-config"]
+            if leg.account is not None:
+                flags += ["--account", leg.account]
+            separator = argv.index("--")
+            argv[separator:separator] = flags
+            # A worktree a crash or restart left behind goes before another is made.
+            await leg_host.sweep_worktrees(leg.repo, live=_live_invocation_ids())
+            leg_files.sweep_blobs()
+        inv_id = await launch_detached_argv(
+            argv,
+            skill=f"launch:{data['action_kind']}",
+            plugin="studio_launch",
+            prompt=data.get("action_prompt") or data.get("action_playbook"),
+            tmp_path=tmp_path,
+            action_kind=data["action_kind"],
+            node_metadata=metadata or None,
+            cwd=cwd,
+            leg=leg,
+            pins=pins,
+        )
+    except BaseException:
+        # Releasing is done once whichever path comes first, so this cannot undo a pin the
+        # launched task already released, nor one another launch holds.
+        pins.release()
+        raise
 
     response = {"invocation_id": inv_id, "action_kind": data["action_kind"]}
     if leg is not None:
@@ -219,7 +252,15 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
             # Echoed so a caller can tell a host that ran the account from one that dropped
             # the field and ran the role's own.
             response["action_account"] = leg.account
+        if leg.inputs:
+            response["action_inputs"] = _input_refs(leg)
+        if leg.outputs:
+            response["action_outputs"] = list(leg.outputs)
     return response
+
+
+def _input_refs(leg: leg_host.LegLaunch) -> list[dict[str, str]]:
+    return [{"path": item.path, "sha256": item.sha256} for item in leg.inputs]
 
 
 def _with_action_kind(
@@ -246,17 +287,20 @@ async def launch_detached_argv(
     node_metadata: dict[str, Any] | None = None,
     cwd: str | None = None,
     leg: leg_host.LegLaunch | None = None,
+    pins: leg_files.BlobPins | None = None,
 ) -> str:
     """Record and supervise one already-validated argv launch.
 
     Callers own argv construction and validation, including *cwd*, the directory
     the process starts in (``None`` inherits the daemon's own). This helper owns
     the shared launch admission cap, canonical invocation row, detached task
-    retention, cancellation lookup, and terminal status update.
+    retention, cancellation lookup, and terminal status update. *pins*, if given,
+    are released when the launched task ends.
     """
     if not argv or any(not isinstance(token, str) or "\x00" in token for token in argv):
         raise ValueError("argv must be a non-empty list of NUL-free string tokens")
 
+    leg_host._check_hold_lock()
     sem = _get_semaphore()
     if sem.locked():
         raise TooManyLaunchesError(
@@ -293,6 +337,9 @@ async def launch_detached_argv(
         raise
 
     task.add_done_callback(lambda _t: sem.release())
+    if pins is not None:
+        # The pins launch() took for this leg's inputs end with the leg.
+        task.add_done_callback(lambda _t: pins.release())
     _detached_tasks.add(task)
     task.add_done_callback(_detached_tasks.discard)
     return inv_id
@@ -339,14 +386,84 @@ def _failure_reason_summary(status: str, output_tail: str) -> str:
 
 
 async def _remove_leg_worktree(leg: leg_host.LegLaunch | None, inv_id: str) -> None:
-    """Remove a leg's worktree, shielded so a second cancel cannot leave it half removed."""
+    """Remove a leg's worktree; a cancel waits for the removal to end, so it is never half done."""
     if leg is None:
         return
+
+    async def _remove() -> None:
+        try:
+            if not await leg_host.remove_worktree(leg.repo, inv_id):
+                _log.warning("Leg worktree for invocation %s was not removed", inv_id)
+        except Exception:
+            _log.exception("Removing the leg worktree for invocation %s failed", inv_id)
+
+    await _run_to_end(_remove())
+
+
+def _collect_and_record(
+    leg: leg_host.LegLaunch, inv_id: str, worktree: Path | None, group_end: GroupEnd
+) -> None:
     try:
-        if not await shield_quietly(leg_host.remove_worktree(leg.repo, inv_id)):
-            _log.warning("Leg worktree for invocation %s was not removed", inv_id)
+        if worktree is None or not group_end.spawned:
+            outputs = [{"path": path, "error": "not_run"} for path in leg.outputs]
+        else:
+            outputs = leg_files.collect_outputs(worktree, leg.outputs, group_gone=group_end.gone)
+        leg_host.write_outputs(inv_id, outputs)
     except Exception:
-        _log.exception("Removing the leg worktree for invocation %s failed", inv_id)
+        _log.exception("Keeping the outputs of invocation %s failed", inv_id)
+
+
+async def _collect_leg_outputs(
+    leg: leg_host.LegLaunch | None,
+    inv_id: str,
+    worktree: Path | None,
+    group_end: GroupEnd | None,
+) -> None:
+    """Keep the files a leg named as outputs and record them, before its worktree goes.
+
+    Collection and the record are one step in a worker thread, and a cancel waits for that step
+    to end: it cannot leave files kept and no record naming them, nor let the worktree be removed
+    while the files are still being read.
+    """
+    if leg is None or not leg.outputs or group_end is None:
+        return
+    try:
+        await _run_to_end(asyncio.to_thread(_collect_and_record, leg, inv_id, worktree, group_end))
+    except Exception:
+        _log.exception("Keeping the outputs of invocation %s failed", inv_id)
+
+
+async def _write_exit(inv_id: str, status: str, reason: str, output_tail: str) -> None:
+    """Move a launch's row from running to the terminal *status* it ended with."""
+    try:
+        async with StateDB() as db:
+            exit_written = await db.update_status(
+                "invocation",
+                inv_id,
+                new_status=status,
+                reason_code=reason,
+                reason_summary=(
+                    output_tail
+                    if status == "timed_out"
+                    else _failure_reason_summary(status, output_tail)
+                ),
+                evidence_refs=[],
+                source="executor",
+                actor=inv_id,
+                metadata={},
+                expected_statuses={"running"},
+                extra_fields={"ended_at": time.time()},
+            )
+            if not exit_written:
+                stored = await db.get_invocation(inv_id)
+                _log.info(
+                    "Refused exit write for launch invocation %s: stored status %s refused %s.",
+                    inv_id,
+                    (stored or {}).get("status"),
+                    status,
+                )
+    except Exception:
+        _log.exception("Failed to update invocation %s after detached launch", inv_id)
 
 
 def _live_invocation_ids() -> set[str]:
@@ -367,7 +484,9 @@ async def _spawn_detached(
 
     A leg-host launch (*leg*) first gets a worktree at its head, runs there with the
     leg's allow-listed environment, keeps its standard output as the result, and has the
-    worktree removed on every way out, cancellation included.
+    worktree removed on every way out, cancellation included. A leg that names outputs
+    has them kept first, on every way out too, read only once its process group is
+    confirmed gone.
     """
     from lionhub.orchestration.scheduler.subprocess import (
         SubprocessDeadlineExceededError,
@@ -376,9 +495,13 @@ async def _spawn_detached(
     from lionhub.state.reasons import RunReasons
 
     output_tail = ""
+    worktree: Path | None = None
+    group_end = GroupEnd() if leg is not None and leg.outputs else None
     try:
         if leg is not None:
             worktree = await leg_host.make_worktree(leg, inv_id)
+            # Placed before the configuration check, so that check sees the placed files.
+            await asyncio.to_thread(leg_files.place_inputs, worktree, leg.inputs)
             refusal = leg_host.worktree_refusal(worktree)
             if refusal is not None:
                 raise leg_host.LegSetupError(refusal)
@@ -391,6 +514,7 @@ async def _spawn_detached(
                 env=leg_host.leg_env(os.environ),
                 stdout_sink=lambda out, total: leg_host.write_result(inv_id, out, total=total),
                 stdout_sink_bytes=leg_host.RESULT_CAP_BYTES,
+                group_end=group_end,
             )
         else:
             exit_code, output_tail = await spawn_and_wait(
@@ -401,6 +525,13 @@ async def _spawn_detached(
         else:
             status, reason = "failed", RunReasons.FAILED_EXIT_NONZERO
     except asyncio.CancelledError:
+        # Outputs are kept and the worktree removed before the row reads cancelled, in the order
+        # of every other way out, so a caller that reads the terminal status reads the outputs'
+        # record with it.
+        with contextlib.suppress(asyncio.CancelledError):
+            await _collect_leg_outputs(leg, inv_id, worktree, group_end)
+        with contextlib.suppress(asyncio.CancelledError):
+            await _remove_leg_worktree(leg, inv_id)
         # Write a terminal row before propagating; distinguish user vs shutdown.
         is_user = inv_id in _user_cancelled
         _user_cancelled.discard(inv_id)
@@ -440,49 +571,38 @@ async def _spawn_detached(
                 "Failed to record cancellation for launch invocation %s",
                 inv_id,
             )
-        with contextlib.suppress(asyncio.CancelledError):
-            await _remove_leg_worktree(leg, inv_id)
         raise
     except SubprocessDeadlineExceededError as exc:
         status, reason = "timed_out", RunReasons.TIMED_OUT_DEADLINE
         output_tail = str(exc)
-    except leg_host.LegSetupError as exc:
+    except (leg_host.LegSetupError, leg_files.LegFileError) as exc:
         status, reason = "failed", RunReasons.FAILED_EXCEPTION
         output_tail = str(exc)
     except Exception:
         _log.exception("Detached launch failed for invocation %s", inv_id)
         status, reason = "failed", RunReasons.FAILED_EXCEPTION
-    await _remove_leg_worktree(leg, inv_id)
 
+    # The leg's process has ended, so the status set above is the one it earned: its exit code,
+    # its deadline or its setup failure. A cancel that lands from here on finds nothing left to
+    # stop and does not change that status. Each step below runs to its end, the row is written
+    # terminal, and only then is the cancel raised again.
+    tail_cancel: asyncio.CancelledError | None = None
     try:
-        async with StateDB() as db:
-            exit_written = await db.update_status(
-                "invocation",
-                inv_id,
-                new_status=status,
-                reason_code=reason,
-                reason_summary=(
-                    output_tail
-                    if status == "timed_out"
-                    else _failure_reason_summary(status, output_tail)
-                ),
-                evidence_refs=[],
-                source="executor",
-                actor=inv_id,
-                metadata={},
-                expected_statuses={"running"},
-                extra_fields={"ended_at": time.time()},
-            )
-            if not exit_written:
-                stored = await db.get_invocation(inv_id)
-                _log.info(
-                    "Refused exit write for launch invocation %s: stored status %s refused %s.",
-                    inv_id,
-                    (stored or {}).get("status"),
-                    status,
-                )
-    except Exception:
-        _log.exception("Failed to update invocation %s after detached launch", inv_id)
+        await _collect_leg_outputs(leg, inv_id, worktree, group_end)
+    except asyncio.CancelledError as exc:
+        tail_cancel = exc
+    try:
+        await _remove_leg_worktree(leg, inv_id)
+    except asyncio.CancelledError as exc:
+        tail_cancel = tail_cancel or exc
+    try:
+        await _run_to_end(_write_exit(inv_id, status, reason, output_tail))
+    except asyncio.CancelledError as exc:
+        tail_cancel = tail_cancel or exc
+    if tail_cancel is not None:
+        # A user's cancel arriving now leaves a mark nothing else would clear.
+        _user_cancelled.discard(inv_id)
+        raise tail_cancel
 
 
 class LaunchRequest(BaseModel):
@@ -502,6 +622,8 @@ class LaunchRequest(BaseModel):
     action_repo: str | None = None
     action_head: str | None = None
     action_account: str | None = None
+    action_inputs: list[dict[str, Any]] | None = None
+    action_outputs: list[str] | None = None
 
 
 @studio_route("/launches/", method="POST", area="launches", status_code=202)
@@ -514,7 +636,7 @@ async def launch_run(body: LaunchRequest) -> dict[str, Any]:
         return await launch(body.model_dump(exclude_none=True))
     except TooManyLaunchesError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
-    except LiExecutableUnavailableError as exc:
+    except (LiExecutableUnavailableError, leg_host._HoldLockError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -526,12 +648,108 @@ async def launch_capabilities() -> dict[str, Any]:
     return leg_host.capabilities()
 
 
+@studio_route("/leg-blobs/{digest}", method="PUT", area="launches")
+async def put_leg_blob(digest: str, request: Request) -> dict[str, Any]:
+    """Store a file a leg launch can name as an input, under its SHA-256.
+
+    The body is the file's bytes, with a required Content-Length (411 without one). A body
+    whose length or digest differs from what it declares is refused 422 and nothing is
+    stored; one over the size of a blob is refused 413, and one that would take the store
+    past its total is refused 507. A digest already stored is kept, marked used, and its body
+    is not read. Only a leg host stores blobs; any other daemon answers 404.
+    """
+    if not leg_host.enabled():
+        raise HTTPException(status_code=404, detail="Only a leg host stores leg inputs")
+    raw_length = request.headers.get("content-length") or ""
+    if not raw_length.isdigit():
+        raise HTTPException(
+            status_code=411, detail="A leg input upload must declare its Content-Length"
+        )
+    try:
+        leg_files.sweep_blobs()
+        stored = await leg_files.store_blob(digest, request.stream(), length=int(raw_length))
+    except leg_files.BlobTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except leg_files.StoreFullError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"sha256": digest, "size": leg_files.blob_size(digest), "stored": stored}
+
+
+class _BlobResponse(StreamingResponse):
+    """A blob's bytes, so the route's published contract names their media type.
+
+    The open file is closed once the response is sent or abandoned, also when the client
+    goes before the first chunk is read. ``status_code`` stays in the signature because the
+    route's published contract reads its default from there.
+    """
+
+    media_type = "application/octet-stream"
+
+    def __init__(self, handle: IO[bytes], *, size: int, status_code: int = 200) -> None:
+        self._handle = handle
+        super().__init__(
+            self._chunks(), status_code=status_code, headers={"Content-Length": str(size)}
+        )
+
+    def _chunks(self) -> Iterator[bytes]:
+        while chunk := self._handle.read(1024 * 1024):
+            yield chunk
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._handle.close()
+
+
+@studio_route("/leg-blobs/{digest}", method="GET", area="launches", response_class=_BlobResponse)
+async def get_leg_blob(digest: str) -> _BlobResponse:
+    """The bytes of blob *digest*: an uploaded input, or a file a leg left at an output path.
+
+    A blob read is marked used. A digest the host does not hold is 404. Only a leg host
+    stores blobs; any other daemon answers 404.
+    """
+    if not leg_host.enabled():
+        raise HTTPException(status_code=404, detail="Only a leg host stores leg files")
+    try:
+        opened = leg_files.open_blob(digest)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if opened is None:
+        raise HTTPException(status_code=404, detail=f"This host holds no blob {digest}")
+    handle, size = opened
+    try:
+        leg_files.refresh_blob(digest)
+    except BaseException:
+        handle.close()
+        raise
+    return _BlobResponse(handle, size=size)
+
+
+@studio_route("/leg-blobs/{digest}/stat", method="GET", area="launches")
+async def leg_blob_stat(digest: str) -> dict[str, Any]:
+    """Whether a leg host holds blob *digest*, and its size. A blob found is marked used."""
+    if not leg_host.enabled():
+        raise HTTPException(status_code=404, detail="Only a leg host stores leg inputs")
+    try:
+        size = leg_files.blob_size(digest)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if size is not None:
+        leg_files.refresh_blob(digest)
+    return {"sha256": digest, "present": size is not None, "size": size}
+
+
 @studio_route("/launches/{invocation_id}/result", method="GET", area="launches")
 async def launch_result(invocation_id: str) -> dict[str, Any]:
     """A leg-host launch's result: the last part of the leg's standard output, once it exits.
 
     ``result`` is null while the leg runs, and stays null for a leg that never started.
-    Only a leg host keeps results; any other daemon answers 404.
+    ``outputs`` is null until the leg's named outputs are kept, and then one entry per
+    path: its digest and size, readable at ``GET /api/leg-blobs/{digest}``, or the reason
+    none was kept. Only a leg host keeps results; any other daemon answers 404.
     """
     if not leg_host.enabled():
         raise HTTPException(status_code=404, detail="Only a leg host keeps launch results")
@@ -546,8 +764,9 @@ async def launch_result(invocation_id: str) -> dict[str, Any]:
     return {
         "invocation_id": invocation_id,
         "status": row["status"],
-        "result": stored["result"] if stored else None,
-        "truncated": bool(stored and stored["truncated"]),
+        "result": stored.get("result") if stored else None,
+        "truncated": bool(stored and stored.get("truncated")),
+        "outputs": stored.get("outputs") if stored else None,
     }
 
 

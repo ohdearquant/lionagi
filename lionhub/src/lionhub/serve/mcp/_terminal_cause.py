@@ -22,12 +22,14 @@ a file that gets read, quoted, and passed on by the observer verbs — would ope
 second one onto the same secret for no classification value: the class and the
 retry hint are the parts a caller branches on.
 
-Two classes are the exception. A ``ProviderEmptyTurnError`` has no provider message: its
+Three classes are the exception. A ``ProviderEmptyTurnError`` has no provider message: its
 text is this library's own sentence plus the end of the CLI's stderr, which passed the
 same credential redaction as every message the CLI subprocess layer logs or raises, and
 that stderr is the only evidence of why the turn was empty. A ``RequireHooksRefusedError``
 is a refusal lionagi writes before any provider is started, naming the profile and the
-hooks that would not run (ADR-0048 Amendment 2). Each one's text is carried as ``detail``,
+hooks that would not run (ADR-0048 Amendment 2). A ``HookRefusedError`` is lionagi's sentence
+naming the hook that refused a prompt, with only the reason that hook declared, redacted.
+Each one's text is carried as ``detail``,
 bounded to ``DETAIL_CHARS``, and the job record shows it as ``reason_detail``.
 """
 
@@ -39,8 +41,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from lionagi._errors import RequireHooksRefusedError
-from lionagi._provider_errors import ProviderEmptyTurnError, ProviderError
+from lionagi._errors import HookRefusedError, RequireHooksRefusedError, _find_cause
+from lionagi._provider_errors import (
+    ProviderEmptyTurnError,
+    ProviderError,
+    ProviderQuotaExhaustedError,
+)
 from lionhub.serve.mcp import config
 
 __all__ = [
@@ -72,7 +78,13 @@ UNKNOWN_CAUSE = "unknown"
 DETAIL_CHARS = 2400
 
 # The classes whose text is carried; see the module docstring.
-_DETAIL_CLASSES = frozenset({ProviderEmptyTurnError.__name__, RequireHooksRefusedError.__name__})
+_DETAIL_CLASSES = frozenset(
+    {
+        ProviderEmptyTurnError.__name__,
+        RequireHooksRefusedError.__name__,
+        HookRefusedError.__name__,
+    }
+)
 
 # Bounds the read. The file this module writes is a few short fields and at most
 # DETAIL_CHARS of detail, six bytes a character at worst once JSON escapes it; a
@@ -95,7 +107,12 @@ def allowed_cause_classes() -> frozenset[str]:
             names |= walk(sub)
         return names
 
-    return frozenset(walk(ProviderError) | walk(RequireHooksRefusedError) | {UNKNOWN_CAUSE})
+    return frozenset(
+        walk(ProviderError)
+        | walk(RequireHooksRefusedError)
+        | walk(HookRefusedError)
+        | {UNKNOWN_CAUSE}
+    )
 
 
 def provider_status(exc: BaseException) -> tuple[str, int | None]:
@@ -131,20 +148,7 @@ def provider_status(exc: BaseException) -> tuple[str, int | None]:
 
 
 # The classes a cause is recorded under by name; anything else is UNKNOWN_CAUSE.
-_RECORDED = (ProviderError, RequireHooksRefusedError)
-
-
-def _provider_error_in(exc: BaseException) -> BaseException:
-    """*exc*, or the provider error (or require_hooks refusal) it wraps. iModel re-raises
-    every stream failure as a ``ValueError`` whose ``__cause__`` is the provider's typed
-    error, so this is the same walk the run row's reason takes
-    (``lionhub.orchestration.runs``)."""
-    cause: BaseException | None = exc
-    seen: set[int] = set()
-    while cause is not None and not isinstance(cause, _RECORDED) and id(cause) not in seen:
-        seen.add(id(cause))
-        cause = cause.__cause__
-    return cause if isinstance(cause, _RECORDED) else exc
+_RECORDED = (ProviderError, RequireHooksRefusedError, HookRefusedError)
 
 
 def write_terminal_cause(exc: BaseException) -> None:
@@ -163,7 +167,7 @@ def write_terminal_cause(exc: BaseException) -> None:
     if not target:
         return
     try:
-        exc = _provider_error_in(exc)
+        exc = _find_cause(exc, _RECORDED) or exc
         # Read off the class, never the instance: `retryable` is a ClassVar
         # classification hint, and an instance attribute shadowing it would be
         # some other subsystem's runtime state, not this classification.
@@ -180,7 +184,9 @@ def write_terminal_cause(exc: BaseException) -> None:
         # code and a code can never be confused with its own absence.
         if code is not None:
             record["provider_status"] = code
-        if isinstance(exc, (ProviderEmptyTurnError, RequireHooksRefusedError)):
+        if isinstance(exc, ProviderQuotaExhaustedError) and exc.retry_after_seconds is not None:
+            record["retry_after_seconds"] = exc.retry_after_seconds
+        if isinstance(exc, (ProviderEmptyTurnError, RequireHooksRefusedError, HookRefusedError)):
             record["detail"] = str(exc)[:DETAIL_CHARS]
         Path(target).write_text(json.dumps(record))
     except Exception:  # noqa: BLE001, S110 — see docstring: this must not raise
@@ -222,6 +228,9 @@ def read_terminal_cause(path: str | os.PathLike[str] | None) -> dict[str, Any] |
         "retryable": loaded.get("retryable") is True,
         "status_source": source,
     }
+    delay = loaded.get("retry_after_seconds")
+    if name == "ProviderQuotaExhaustedError" and type(delay) is int and delay >= 0:
+        cause["retry_after_seconds"] = delay
     code = loaded.get("provider_status")
     # A code is carried only alongside the state that claims one, and only as an
     # int. `isinstance(True, int)` is True in Python, so bools are excluded

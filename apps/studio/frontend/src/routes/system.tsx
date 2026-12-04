@@ -8,6 +8,7 @@ import type { AdminDoctorResponse, AdminEvent, MaintenanceAction } from "@/lib/a
 import { IconHealth, IconTool, IconSettings, IconLog, IconEngine } from "@/components/ui/icons";
 import { LOCALES } from "@/i18n/locales";
 import { applyTheme, getTheme, THEME_CHANGE_EVENT } from "@/lib/theme";
+import { observeRead } from "@/lib/observeRead";
 
 // Old tab values are accepted so deep links keep working; the page itself
 // renders every section in one column.
@@ -269,26 +270,18 @@ function AdminEventsSection() {
   const [targetFilter, setTargetFilter] = useState("");
 
   const load = useCallback((action: string, targetId: string) => {
-    let alive = true;
     setLoading(true);
     setError(false);
-    getAdminEvents({
-      action: action.trim() || undefined,
-      target_id: targetId.trim() || undefined,
-      limit: ADMIN_EVENTS_LIMIT,
-    })
-      .then((res) => {
-        if (alive) setEvents(res);
-      })
-      .catch(() => {
-        if (alive) setError(true);
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
+    return observeRead(
+      getAdminEvents({
+        action: action.trim() || undefined,
+        target_id: targetId.trim() || undefined,
+        limit: ADMIN_EVENTS_LIMIT,
+      }),
+      setEvents,
+      () => setError(true),
+      setLoading,
+    );
   }, []);
 
   useEffect(() => {

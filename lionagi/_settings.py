@@ -12,15 +12,78 @@ from typing import Any
 
 import yaml
 
+from lionagi._errors import ConfigurationError
 from lionagi._paths import is_account_lionagi_dir
 from lionagi.libs.nested import deep_merge as _deep_merge_impl
 
 __all__ = (
+    "SettingsLocationError",
     "find_project_settings_file",
     "load_global_settings_layer",
     "load_project_settings_layer",
     "load_settings",
+    "project_search_root",
+    "user_settings_path",
 )
+
+
+class SettingsLocationError(ConfigurationError):
+    """``LIONAGI_HOME`` names a home with no settings file while ``~/.lionagi`` has one.
+
+    Raised instead of reading no settings at all: the file under ``HOME`` is not read while
+    ``LIONAGI_HOME`` is set, so carrying on would run every launch on default settings.
+    """
+
+    def __init__(self, path: Path, home_path: Path) -> None:
+        self.path = path
+        self.home_path = home_path
+        super().__init__(
+            f"LIONAGI_HOME is set, and the settings file it names, {path}, does not exist, but "
+            f"{home_path} does. lionagi reads its user settings from {path} alone while "
+            f"LIONAGI_HOME is set, so it refuses rather than run without them. Copy {home_path} "
+            f"to {path}, or unset LIONAGI_HOME."
+        )
+
+
+def user_settings_path(*, check: bool = True) -> Path:
+    """The user-level settings file: ``settings.yaml`` in ``LIONAGI_HOME``.
+
+    ``LIONAGI_HOME`` is read when this is called and defaults to ``~/.lionagi``, so without it
+    this is ``~/.lionagi/settings.yaml``. A home chosen with ``LIONAGI_HOME`` keeps its own
+    settings, as it keeps its own store and runs. A message that names the settings file names
+    this path, read with ``check=False`` so that naming it never raises.
+
+    Raises:
+        SettingsLocationError: ``check`` is true, ``LIONAGI_HOME`` is set, its ``settings.yaml``
+            does not exist and ``~/.lionagi/settings.yaml`` does.
+    """
+    home_path = Path.home() / ".lionagi" / "settings.yaml"
+    configured = os.environ.get("LIONAGI_HOME")
+    if not configured:
+        return home_path
+    path = Path(configured).expanduser() / "settings.yaml"
+    if (
+        check
+        and not os.path.lexists(path)
+        and os.path.lexists(home_path)
+        and not _is_one_settings_file(path, home_path)
+    ):
+        raise SettingsLocationError(path, home_path)
+    return path
+
+
+def _is_one_settings_file(path: Path, home_path: Path) -> bool:
+    """Whether ``LIONAGI_HOME`` names the directory of ``~/.lionagi``, directly or through a link.
+
+    The two existence checks above read one file at two moments in that case, and a first write
+    that creates it between them would otherwise read as a missing file beside an existing one.
+    """
+    if os.path.abspath(path) == os.path.abspath(home_path):
+        return True
+    try:
+        return os.path.samefile(path.parent, home_path.parent)
+    except OSError:
+        return False
 
 
 def _layer_entry_present(path: Path) -> bool:
@@ -56,7 +119,7 @@ def _read_layer(path: Path) -> Any:
         return {}
     try:
         if not S_ISREG(os.fstat(fd).st_mode):
-            raise OSError("settings layer is not a regular file")
+            raise OSError(f"settings layer {path} is not a regular file")
         with os.fdopen(fd, closefd=False) as stream:
             source = stream.read()
     finally:
@@ -75,29 +138,120 @@ def _read_layer(path: Path) -> Any:
 
 def load_global_settings_layer() -> Any:
     """Read the raw global layer without merging or hiding malformed roots."""
-    return _read_layer(Path.home() / ".lionagi" / "settings.yaml")
+    return _read_layer(user_settings_path())
+
+
+def project_search_root() -> Path | None:
+    """The directory the project-settings search stops at, or ``None`` for no bound.
+
+    Read from ``LIONAGI_PROJECT_SEARCH_ROOT`` on every call and returned with its links
+    resolved. Unset or empty means the search may reach the filesystem root.
+
+    Raises:
+        ConfigurationError: the value is not an absolute path to an existing directory. A
+            bound that cannot be applied is refused rather than read as no bound.
+    """
+    configured = os.environ.get("LIONAGI_PROJECT_SEARCH_ROOT")
+    if not configured:
+        return None
+    path = Path(configured)
+    if not path.is_absolute() or not path.is_dir():
+        raise ConfigurationError(
+            f"LIONAGI_PROJECT_SEARCH_ROOT must be an absolute path to an existing directory, "
+            f"not {configured!r}. Unset it to let the project-settings search reach every "
+            f"parent directory."
+        )
+    return path.resolve()
+
+
+def _project_search_dirs(project_dir: str | Path | None) -> tuple[Path, ...]:
+    """The directories the project-settings search examines, nearest first.
+
+    Under a search root, the run's directory and its parents up to and including the root,
+    compared after resolving links; none when the run's directory is outside the root.
+    """
+    search_root = project_search_root()
+    if search_root is None:
+        # Absolute before the walk: a relative path's parents end at '.', so the search would
+        # stop short of the working directory's own parents. abspath also removes a '..' with
+        # the name before it, as text and without reading the filesystem, so 'link/..' is the
+        # directory holding 'link'; it keeps links as written, as the unbounded walk always has.
+        root = Path(os.path.abspath(project_dir)) if project_dir else Path.cwd()
+        return (root, *root.parents)
+    # Under a root the directory is resolved as written, so a '..' after a link leads to the
+    # parent of the link's target, the directory the run is in, wherever that is.
+    start = (Path(project_dir) if project_dir else Path.cwd()).resolve()
+    if start != search_root and search_root not in start.parents:
+        return ()
+    dirs: list[Path] = []
+    for parent in (start, *start.parents):
+        dirs.append(parent)
+        if parent == search_root:
+            break
+    return tuple(dirs)
 
 
 def find_project_settings_file(project_dir: str | Path | None = None) -> Path | None:
     """Path of the nearest project settings file, or ``None`` when there is none.
 
     The account home's own ``.lionagi`` directory holds the global layer, so reaching it ends
-    the search with no project file.
+    the search with no project file. So does reaching the global settings file itself, the one
+    ``user_settings_path`` names, compared as a file rather than by spelling: with ``HOME`` and
+    ``LIONAGI_HOME`` pointed into the directory a run starts in, that file is the global layer
+    and is not read a second time as the project layer. ``LIONAGI_PROJECT_SEARCH_ROOT`` bounds the search (see
+    :func:`project_search_root`). An entry at the nearest ``.lionagi/settings.yaml`` that is
+    not a readable file, a dangling link included, is returned rather than passed over, so
+    reading it fails instead of a farther file being read. So is a file inside the search root
+    that resolves outside it: this returns its path, and reading it fails.
     """
-    root = Path(project_dir) if project_dir else Path.cwd()
-    for parent in (root, *root.parents):
+    global_file = user_settings_path(check=False)
+    for parent in _project_search_dirs(project_dir):
         candidate = parent / ".lionagi" / "settings.yaml"
         if _layer_entry_present(candidate):
-            if is_account_lionagi_dir(candidate.parent):
+            if is_account_lionagi_dir(candidate.parent) or _same_file(candidate, global_file):
                 return None
             return candidate
     return None
 
 
+def _same_file(path: Path, other: Path) -> bool:
+    # Identity, not spelling; a path that cannot be compared, a dangling link included,
+    # is not the other file.
+    try:
+        return os.path.samefile(path, other)
+    except OSError:
+        return False
+
+
+def _refuse_link_out_of_search_root(candidate: Path) -> None:
+    """Refuse a project settings file that resolves outside ``LIONAGI_PROJECT_SEARCH_ROOT``.
+
+    The search found *candidate* inside the root, through a link at the file or at its
+    ``.lionagi`` directory that leads out of it. Reading it would take settings from outside
+    the root, and passing over it would read a farther file instead, so it is a read failure
+    that names both paths.
+    """
+    search_root = project_search_root()
+    if search_root is None:
+        return
+    resolved = Path(os.path.realpath(candidate))
+    if resolved == search_root or search_root in resolved.parents:
+        return
+    raise ConfigurationError(
+        f"The project settings file {candidate} resolves to {resolved}, outside "
+        f"LIONAGI_PROJECT_SEARCH_ROOT ({search_root}). It is the nearest project settings file, "
+        f"so the search stops there and nothing farther is read. Point the link inside the "
+        f"root, or remove it."
+    )
+
+
 def load_project_settings_layer(project_dir: str | Path | None = None) -> Any:
     """Read the nearest project layer without merging it with global settings."""
     candidate = find_project_settings_file(project_dir)
-    return {} if candidate is None else _read_layer(candidate)
+    if candidate is None:
+        return {}
+    _refuse_link_out_of_search_root(candidate)
+    return _read_layer(candidate)
 
 
 def load_settings(
@@ -105,37 +259,83 @@ def load_settings(
     *,
     include_project: bool = True,
 ) -> dict[str, Any]:
-    """Load and merge ~/.lionagi/settings.yaml with project-local override; auto-detects cwd."""
-    merged: dict[str, Any] = {}
+    """Load and merge the user settings file with project-local override; auto-detects cwd.
 
-    global_path = Path.home() / ".lionagi" / "settings.yaml"
-    if global_path.is_file():
-        with open(global_path) as f:
-            global_settings = yaml.safe_load(f) or {}
-        _deep_merge(merged, global_settings)
-
-    if not include_project:
-        return merged
-
-    project_root = Path(project_dir) if project_dir else Path.cwd()
-    for parent in [project_root, *project_root.parents]:
-        candidate = parent / ".lionagi" / "settings.yaml"
-        if candidate.is_file():
-            # The account home's own file is the global layer, read above through
-            # HOME or not at all. As the nearest file it still ends the search, so
-            # excluding it never promotes a farther one.
-            if not is_account_lionagi_dir(candidate.parent):
-                # A run the MCP server started takes this layer only from a trusted
-                # directory (ADR-0088 Amendment 2); ungated, this does nothing.
-                from lionagi._lionagi_dir_trust import check_lionagi_dir
-
-                check_lionagi_dir("project settings", candidate, candidate.parent)
-                with open(candidate) as f:
-                    local_settings = yaml.safe_load(f) or {}
-                _deep_merge(merged, local_settings)
-            break
-
+    The user settings file is ``user_settings_path()``, ``settings.yaml`` in ``LIONAGI_HOME``. It
+    is read as ``load_global_settings_layer()`` reads it: an absent file is no settings, and an
+    entry that is there but is not a readable regular file (a dangling link, a directory) raises.
+    """
+    merged, _sources = _merge_settings_layers(
+        _settings_layers(project_dir, include_project=include_project)
+    )
     return merged
+
+
+def _settings_layers(
+    project_dir: str | Path | None, *, include_project: bool
+) -> list[tuple[Path, Any]]:
+    """The layers :func:`load_settings` merges, in merge order, each with its file.
+
+    The project layer is found by :func:`find_project_settings_file`, the one search every
+    reader of that layer uses. The account home's own file is the global layer, read through
+    ``LIONAGI_HOME`` or not at all; as the nearest file it still ends the search, so excluding
+    it never promotes a farther one.
+    """
+    user_path = user_settings_path()
+    layers: list[tuple[Path, Any]] = [(user_path, _read_layer(user_path) or {})]
+    if not include_project:
+        return layers
+    candidate = find_project_settings_file(project_dir)
+    if candidate is not None:
+        _refuse_link_out_of_search_root(candidate)
+        # A run the MCP server started takes this layer only from a trusted
+        # directory (ADR-0088 Amendment 2); ungated, this does nothing.
+        from lionagi._lionagi_dir_trust import check_lionagi_dir
+
+        check_lionagi_dir("project settings", candidate, candidate.parent)
+        with open(candidate) as f:
+            layers.append((candidate, yaml.safe_load(f) or {}))
+    return layers
+
+
+def _merge_settings_layers(
+    layers: list[tuple[Path, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Merge *layers* in order, and record the file behind each part of the result.
+
+    The one merge :func:`load_settings` uses, so a reader that names where a setting came
+    from reads the value a run uses rather than working the files out again. The rules are
+    ``deep_merge(mutate=True)``'s: mappings merge key by key, two lists concatenate, and
+    anything else replaces. The record has the value's shape: a mapping for each mapping, a
+    list holding one file per element for each list, and a file for anything else.
+    """
+    merged: dict[str, Any] = {}
+    sources: dict[str, Any] = {}
+    for path, layer in layers:
+        _merge_layer(merged, sources, layer, str(path))
+    return merged, sources
+
+
+def _merge_layer(base: dict, base_sources: dict, override: dict, file: str) -> None:
+    for key, value in override.items():
+        current = base.get(key)
+        if key in base and isinstance(current, dict) and isinstance(value, dict):
+            _merge_layer(current, base_sources[key], value, file)
+        elif key in base and isinstance(current, list) and isinstance(value, list):
+            base[key] = current + value
+            base_sources[key] = [*base_sources[key], *([file] * len(value))]
+        else:
+            base[key] = value
+            base_sources[key] = _sources_of(value, file)
+
+
+def _sources_of(value: Any, file: str) -> Any:
+    """The source record for *value*, taken whole from *file*."""
+    if isinstance(value, dict):
+        return {key: _sources_of(item, file) for key, item in value.items()}
+    if isinstance(value, list):
+        return [file] * len(value)
+    return file
 
 
 def _deep_merge(base: dict, override: dict) -> dict:

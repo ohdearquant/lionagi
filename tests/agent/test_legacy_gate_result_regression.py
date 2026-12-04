@@ -35,7 +35,7 @@ def _hook(return_value, asynchronous):
 async def _invoke(hook, *, user_hook=None):
     calls = []
 
-    async def execute(action: str, value: str) -> str:
+    async def execute(action: str = "default-action", value: str = "default-value") -> str:
         calls.append((action, value))
         return value
 
@@ -74,23 +74,6 @@ async def test_gate_result_denial_stops_real_tool_and_preserves_verdict(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
-async def test_allowed_gate_result_rewrite_reaches_the_tool(asynchronous):
-    verdict = GateResult(
-        True,
-        "policy_alpha",
-        "execute",
-        "read",
-        "allow",
-        mutated_args={"action": "write", "value": "rewritten"},
-    )
-    event, calls = await _invoke(_hook(verdict, asynchronous))
-    assert event.status is EventStatus.COMPLETED
-    assert calls == [("write", "rewritten")]
-    assert event.response == "rewritten"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
 @pytest.mark.parametrize("value", [False, True, 0, "untrusted", [], object(), _SensitiveUnknown()])
 async def test_unknown_legacy_result_fails_closed_without_logging_value(
     asynchronous, value, caplog
@@ -110,12 +93,36 @@ async def test_unknown_legacy_result_fails_closed_without_logging_value(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
-@pytest.mark.parametrize("rewrite", [False, True], ids=["none", "dict-rewrite"])
-async def test_legacy_none_and_dict_results_keep_existing_behavior(asynchronous, rewrite):
-    value = {"action": "write", "value": "rewritten"} if rewrite else None
-    event, calls = await _invoke(_hook(value, asynchronous))
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        pytest.param(None, ("read", "original"), id="none"),
+        pytest.param({}, ("default-action", "default-value"), id="empty-dict"),
+        pytest.param({"action": "write", "value": "new"}, ("write", "new"), id="dict"),
+        pytest.param(
+            GateResult(True, "policy", "execute", "read", "allow", mutated_args={}),
+            ("default-action", "default-value"),
+            id="empty-verdict",
+        ),
+        pytest.param(
+            GateResult(
+                True,
+                "policy",
+                "execute",
+                "read",
+                "allow",
+                mutated_args={"action": "write", "value": "new"},
+            ),
+            ("write", "new"),
+            id="verdict",
+        ),
+    ],
+)
+async def test_allowed_hook_result_reaches_tool(asynchronous, result, expected):
+    event, calls = await _invoke(_hook(result, asynchronous))
+    assert calls == [expected]
     assert event.status is EventStatus.COMPLETED
-    assert calls == [("write", "rewritten") if rewrite else ("read", "original")]
+    assert event.response == expected[1]
 
 
 @pytest.mark.asyncio

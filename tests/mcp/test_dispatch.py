@@ -79,11 +79,11 @@ def test_catalog_names_an_unavailable_verb_and_routes_it():
     # The catalog states that it cannot run and where it does run; the paragraph
     # on why is one targeted call away, so every caller does not pay for it.
     entries = {e["verb"]: e for e in call(help=True)["verbs"]}
-    absent = entries["schedule.apply"]
+    absent = entries["schedule.run"]
     assert absent["available"] is False
-    assert absent["cli_path"] == "schedule apply"
+    assert absent["cli_path"] == "schedule run"
     assert "reason" not in absent
-    assert "machine result" in call(help="schedule.apply")["reason"]
+    assert "machine result" in call(help="schedule.run")["reason"]
 
 
 def test_catalog_omits_available_and_required_at_their_defaults():

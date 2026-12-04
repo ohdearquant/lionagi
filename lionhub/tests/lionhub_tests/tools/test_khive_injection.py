@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from lionagi._errors import ConfigurationError
 from lionagi.operations.fields import ActionResponseModel
 from lionagi.protocols.context_providers import ContextProviderRegistry
 from lionhub.tools.khive_injection import (
@@ -25,6 +26,7 @@ from lionhub.tools.khive_injection import (
     WritebackPolicy,
     _extract_writeback_pairs,
     _first_op_error,
+    _NamedStoreServer,
 )
 
 
@@ -239,6 +241,36 @@ async def test_actor_does_not_touch_a_supplied_config_that_is_not_khive():
     config = await _config_sent_to_pool(provider)
 
     assert config == supplied
+
+
+@pytest.mark.parametrize(
+    ("args", "option"),
+    [(["mcp", "--db", "/s/khive.db"], "--db"), (["mcp", "--config=/s/config.toml"], "--config")],
+)
+def test_a_khive_config_passed_straight_to_the_provider_may_not_choose_a_store(args, option):
+    policy = KhiveInjectionPolicy(profile_id="implementer-recall-v1")
+
+    with pytest.raises(ConfigurationError, match=f"passes {option} in its args"):
+        KhiveInjectionProvider(policy, {"command": "kkernel", "args": args}, actor="agent:x")
+
+
+def test_a_plain_copy_of_a_named_store_server_may_not_choose_a_store():
+    policy = KhiveInjectionPolicy(profile_id="implementer-recall-v1")
+    named = _NamedStoreServer(command="kkernel", args=["mcp", "--db", "/s/khive.db"])
+
+    with pytest.raises(ConfigurationError, match="passes --db in its args"):
+        KhiveInjectionProvider(policy, dict(named), actor="agent:x")
+
+
+@pytest.mark.asyncio
+async def test_the_server_a_profile_named_keeps_its_store_args():
+    policy = KhiveInjectionPolicy(profile_id="implementer-recall-v1")
+    named = _NamedStoreServer(command="kkernel", args=["mcp", "--db", "/s/khive.db"])
+    provider = KhiveInjectionProvider(policy, named, actor="agent:x")
+
+    config = await _config_sent_to_pool(provider)
+
+    assert config["args"] == ["mcp", "--actor", "agent:x", "--db", "/s/khive.db"]
 
 
 @pytest.mark.asyncio

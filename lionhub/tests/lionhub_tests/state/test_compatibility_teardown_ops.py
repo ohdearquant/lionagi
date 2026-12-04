@@ -3,9 +3,8 @@
 
 """Compatibility-mode signal and teardown operations (ADR-0128 Appendix A.2).
 
-The store is the synthetic managed store of ``test_compatibility_owner_ops``: lionagi's native
-schema with an owner column on the tables that carry one, a principals table, and another
-lineage's version stamp.
+The managed test store adds row owners, a principals table and another lineage's version stamp
+to the native schema.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import event
 
 from lionagi.hooks.bus import HookPoint
@@ -25,39 +23,21 @@ from lionhub.state.compat import StateCompatibilityRefused
 from lionhub.state.db import StateDB, TransitionRejectedError
 from lionhub.state.reasons import RunReasons, ShowReasons
 
-from .test_compatibility_owner_ops import (
+from ._managed_store import (
     OWNER,
+    _execute,
     _managed_store,
     _profile,
     _rows,
     _setup_run,
 )
-
-
-@pytest_asyncio.fixture
-async def store(tmp_path: Path) -> Path:
-    return await _managed_store(tmp_path / "managed.db")
-
-
-@pytest_asyncio.fixture
-async def db(store: Path):
-    handle = StateDB(store, compatibility=_profile(store), owner="principal:a")
-    await handle.open()
-    try:
-        yield handle
-    finally:
-        await handle.close()
+from ._managed_store import db as db
+from ._managed_store import store as store
 
 
 def _dump(store: Path) -> list[str]:
     with closing(sqlite3.connect(store)) as conn:
         return list(conn.iterdump())
-
-
-def _execute(store: Path, sql: str, params: tuple = ()) -> None:
-    with closing(sqlite3.connect(store)) as conn:
-        conn.execute(sql, params)
-        conn.commit()
 
 
 def _node_metadata(store: Path, session_id: str = "s1") -> dict:

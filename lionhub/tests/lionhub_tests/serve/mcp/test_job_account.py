@@ -65,6 +65,7 @@ def profiles(monkeypatch, sandbox, tmp_path):
     )
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     return sandbox
 
 
@@ -112,6 +113,26 @@ def test_a_submit_naming_no_account_records_nulls(sandbox):
 
     assert (handle["account"], handle["account_provider"]) == (None, None)
     assert _account_fields(handle["run_id"]) == [(None, None)] * 3
+
+
+@pytest.mark.parametrize("terminal", ["failed", "timed_out", "completed"])
+def test_a_run_that_ended_still_names_the_account_it_ran_on(sandbox, terminal):
+    # A failed run is the one whose account a reader most needs, to tell a spent account from
+    # a broken leg, so ending the run keeps the pair on every read.
+    handle = jobs.submit(
+        "agent",
+        [],
+        prompt="work",
+        no_mcp_config=True,
+        account="main",
+        account_provider="claude_code",
+    )
+    run_id = handle["run_id"]
+
+    jobs.mark_terminal(run_id, terminal)
+
+    assert jobs.status(run_id)["status"] == terminal
+    assert _account_fields(run_id) == [("main", "claude_code")] * 3
 
 
 def test_a_record_written_before_the_fields_existed_reads_null(sandbox):

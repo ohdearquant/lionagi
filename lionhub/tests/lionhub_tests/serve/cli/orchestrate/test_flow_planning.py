@@ -17,26 +17,7 @@ from lionhub.serve.cli.orchestrate import _orchestration as orch
 from lionhub.serve.cli.orchestrate import flow as flow_module
 from lionhub.serve.cli.orchestrate.flow import FlowPlanError, _parse_reactive, _run_flow_inner
 
-
-@pytest.fixture
-def stub_profiles(monkeypatch):
-    """Serve agent profiles from a dict instead of the machine's agents directories.
-
-    Profiles are discovered from the git root, the working directory and its
-    parents, and the home directory, so a test that asserts on which source
-    supplied a model reads whatever profiles happen to be installed unless the
-    loader is stubbed.
-    """
-    table: dict[str, AgentProfile] = {}
-
-    def fake_load(name: str) -> AgentProfile:
-        try:
-            return table[name]
-        except KeyError:
-            raise FileNotFoundError(name) from None
-
-    monkeypatch.setattr(orch, "load_agent_profile", fake_load)
-    return table
+from .._test_support_cli import stub_profiles as stub_profiles
 
 
 class _FakeOrcBranch:

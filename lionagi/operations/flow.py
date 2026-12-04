@@ -54,6 +54,7 @@ UNLIMITED_CONCURRENCY = int(os.environ.get("LIONAGI_MAX_CONCURRENCY", "10000"))
 GATE_VERDICT_KEY = "gate_verdict"
 GATE_VERDICT_REJECT = "reject"
 SKIP_REASON_UPSTREAM_GATE_REJECT = "upstream_gate_reject"
+SKIP_REASON_UPSTREAM_FAILED = "upstream_failed"
 
 # Lifecycle status to announce for an operation that is already terminal when
 # the flow reaches it -- a resumed run replaying work an earlier attempt
@@ -199,7 +200,7 @@ class DependencyAwareExecutor:
         # open dependency paths or contribute their restored error payloads.
         self._preterminal_failed_operations = set()
         # Gate-reject bookkeeping (see the module-level contract comment).
-        # ``_gate_rejections``: op_id of a completed ``is_gate`` node -> the
+        # ``_gate_rejections``: op_id of a rejecting or failed gate -> the
         # reason payload to attribute to anything downstream of it.
         # ``_skip_reasons``: op_id of any node this executor decided to skip
         # because of a (possibly transitive) upstream gate reject -> the same
@@ -207,6 +208,11 @@ class DependencyAwareExecutor:
         # rather than just "my parent was skipped".
         self._gate_rejections: dict[Any, dict[str, Any]] = {}
         self._skip_reasons: dict[Any, dict[str, Any]] = {}
+        # op_id of a node skipped because every path into it ran through a
+        # failed operation -> the failed operations it traces back to, as
+        # ``{"id", "name"}`` rows. Dependents inherit the rows, like
+        # ``_skip_reasons``.
+        self._failure_skip_origins: dict[Any, list[dict[str, str]]] = {}
         # emitter op id -> the escalation retry that stands in for it on every
         # downstream edge (ReactiveExecutor only; always empty otherwise). A
         # dependent's incoming edge is resolved once, up front, so a retry
@@ -302,8 +308,8 @@ class DependencyAwareExecutor:
         return [op_id for op_id in self.results if op_id not in excluded]
 
     def _gate_result_fields(self) -> dict[str, Any]:
-        """``gate_rejected_operations``: ``is_gate`` nodes whose result carried
-        a REJECT verdict. ``gate_short_circuited_operations``: nodes skipped
+        """``gate_rejected_operations``: gates that rejected, failed or were cancelled.
+        ``gate_short_circuited_operations``: nodes skipped
         (directly or transitively) as a consequence -- a subset of
         ``skipped_operations``. Both empty when no gate ever rejected, so a
         caller checking ``bool(result["gate_rejected_operations"])`` sees no
@@ -577,11 +583,62 @@ class DependencyAwareExecutor:
         elapsed = _time.monotonic() - self._op_start_times.get(operation.id, _time.monotonic())
         self._emit_terminal_once(operation, branch_name, status, elapsed, name_is_fallback)
 
+    def _restored_failure_origins(self, operation: Operation) -> list[dict[str, str]]:
+        """The failed operations a node restored already ``SKIPPED`` traced back to.
+
+        Read from the ``skip_reason_failed_operations`` its skip left in its metadata, as
+        ``{"id", "name"}`` rows; empty for a node skipped for any other reason.
+        """
+        failed_ids = operation.metadata.get("skip_reason_failed_operations") or ()
+        nodes = {str(node_id): node for node_id, node in self.graph.internal_nodes.items()}
+        origins: list[dict[str, str]] = []
+        for failed_id in failed_ids:
+            node = nodes.get(str(failed_id))
+            name = self._display_name(node)[0] if isinstance(node, Operation) else str(failed_id)
+            origin = {"id": str(failed_id), "name": name}
+            if origin not in origins:
+                origins.append(origin)
+        return origins
+
+    def _restored_gate_reason(self, operation: Operation) -> dict[str, Any] | None:
+        """The gate veto a node restored already ``SKIPPED`` carried.
+
+        Read from the ``skip_reason_*`` keys its skip left in its metadata; None for a node
+        skipped for any other reason.
+        """
+        metadata = operation.metadata
+        if metadata.get("skip_reason_code") != SKIP_REASON_UPSTREAM_GATE_REJECT:
+            return None
+        return {
+            "reason_code": SKIP_REASON_UPSTREAM_GATE_REJECT,
+            "gate_id": metadata.get("skip_reason_gate_id"),
+            "gate_name": metadata.get("skip_reason_gate_name"),
+        }
+
     async def _execute_operation(self, operation: Operation, limiter: CapacityLimiter):
         if operation.execution.status in Event._TERMINAL_STATUSES:
             if operation.execution.status == EventStatus.FAILED:
                 self.failed_operations.add(operation.id)
                 self._preterminal_failed_operations.add(operation.id)
+            elif operation.execution.status == EventStatus.SKIPPED:
+                # Restored already skipped, it opens no path, as a node skipped in this
+                # run does, and a dependent it leaves with none names the failed
+                # operations its skip traced back to.
+                self.skipped_operations.add(operation.id)
+                origins = self._restored_failure_origins(operation)
+                if origins:
+                    self._failure_skip_origins[operation.id] = origins
+                # A node a rejected gate skipped keeps that veto on every path through
+                # it, as in the run that skipped it, and its dependents name the same gate.
+                gate_reason = self._restored_gate_reason(operation)
+                if gate_reason is not None:
+                    self._skip_reasons[operation.id] = gate_reason
+            elif operation.execution.status == EventStatus.COMPLETED and operation.metadata.get(
+                "is_gate"
+            ):
+                # A gate restored completed with a REJECT verdict vetoes its dependents
+                # as it did when it ran.
+                self._record_gate_verdict(operation)
             if self.verbose:
                 logger.debug(
                     "Skipping %s operation: %s",
@@ -605,7 +662,7 @@ class DependencyAwareExecutor:
                     operation, branch_name, announce_status, 0.0, name_is_fallback
                 )
 
-            self.completion_events[operation.id].set()
+            self._finish_operation(operation)
             return
 
         try:
@@ -630,6 +687,16 @@ class DependencyAwareExecutor:
                         "gate_id": gate_reason["gate_id"],
                         "gate_name": gate_reason["gate_name"],
                     }
+                elif (failed_origins := self._failure_skip_origins.get(operation.id)) is not None:
+                    operation.metadata["skip_reason_code"] = SKIP_REASON_UPSTREAM_FAILED
+                    operation.metadata["skip_reason_failed_operations"] = [
+                        origin["id"] for origin in failed_origins
+                    ]
+                    self.results[operation.id] = {
+                        "skipped": True,
+                        "reason_code": SKIP_REASON_UPSTREAM_FAILED,
+                        "failed_operations": [dict(origin) for origin in failed_origins],
+                    }
 
                 if self.verbose:
                     logger.debug(
@@ -641,7 +708,6 @@ class DependencyAwareExecutor:
                 branch_name, name_is_fallback = self._branch_display_name(operation, branch)
                 self._emit_terminal_once(operation, branch_name, "skipped", 0.0, name_is_fallback)
 
-                self.completion_events[operation.id].set()
                 return
 
             await self._wait_for_dependencies(operation)
@@ -746,7 +812,6 @@ class DependencyAwareExecutor:
                     )
 
         except (get_cancelled_exc_class(), KeyboardInterrupt, SystemExit):
-            self.completion_events[operation.id].set()
             # Cancellation (task-group teardown, timeout, abandonment) skips
             # the normal completed/failed paths above; emit the terminal
             # this started operation is still owed so it never renders as
@@ -773,7 +838,16 @@ class DependencyAwareExecutor:
             self._emit_abandoned_terminal(operation)
 
         finally:
-            self.completion_events[operation.id].set()
+            self._finish_operation(operation)
+
+    def _finish_operation(self, operation: Operation) -> None:
+        # Publish the veto before waking dependents on another incoming path.
+        if operation.metadata.get("is_gate") and (
+            operation.execution.status in (EventStatus.FAILED, EventStatus.CANCELLED)
+            or operation.id in self.failed_operations
+        ):
+            self._record_gate_rejection(operation)
+        self.completion_events[operation.id].set()
 
     def _record_gate_verdict(self, operation: Operation) -> None:
         """Called on a completed ``is_gate`` operation; records a REJECT
@@ -789,6 +863,9 @@ class DependencyAwareExecutor:
         if not isinstance(verdict, str) or verdict.strip().lower() != GATE_VERDICT_REJECT:
             return
 
+        self._record_gate_rejection(operation)
+
+    def _record_gate_rejection(self, operation: Operation) -> None:
         display_name, _ = self._display_name(operation)
         self._gate_rejections[operation.id] = {
             "reason_code": SKIP_REASON_UPSTREAM_GATE_REJECT,
@@ -801,7 +878,10 @@ class DependencyAwareExecutor:
         edges; False if all incoming edges failed. A transitive gate reject
         is an absolute veto on top of that (docs/internals/core.md), recorded
         in ``self._skip_reasons`` so it propagates to dependents via the
-        existing `skipped_operations` check below.
+        existing `skipped_operations` check below. A predecessor that failed,
+        in this run or restored already FAILED, opens no path; when that
+        leaves the node with none, the failed operations are recorded in
+        ``self._failure_skip_origins`` and inherited by its dependents.
         """
         # Snapshot before awaiting: iterating the live adjacency dict across
         # an await would raise RuntimeError if reactive injection attaches an
@@ -820,6 +900,7 @@ class DependencyAwareExecutor:
 
         has_valid_path = False
         gate_reason: dict[str, Any] | None = None
+        failed_origins: list[dict[str, str]] = []
 
         # Every incoming edge must be inspected before honoring a valid path:
         # the veto is "any incoming path through a rejected gate", not "the
@@ -856,7 +937,21 @@ class DependencyAwareExecutor:
                 gate_reason = gate_reason or upstream_reason
                 continue
 
-            if head_id in self.skipped_operations or head_id in self._preterminal_failed_operations:
+            if head_id in self.failed_operations:
+                # A failed operation opens no path, whether it failed in this
+                # run or was restored already FAILED.
+                origin = {
+                    "id": str(head_id),
+                    "name": self._display_name(self.graph.internal_nodes[head_id])[0],
+                }
+                if origin not in failed_origins:
+                    failed_origins.append(origin)
+                continue
+
+            if head_id in self.skipped_operations:
+                for origin in self._failure_skip_origins.get(head_id, ()):
+                    if origin not in failed_origins:
+                        failed_origins.append(origin)
                 continue
 
             if has_valid_path:
@@ -879,6 +974,8 @@ class DependencyAwareExecutor:
             self._skip_reasons[operation.id] = gate_reason
             return False
 
+        if not has_valid_path and failed_origins:
+            self._failure_skip_origins[operation.id] = failed_origins
         return has_valid_path
 
     async def _wait_for_dependencies(self, operation: Operation):
@@ -930,10 +1027,7 @@ class DependencyAwareExecutor:
                     seen_predecessors.add(pred_id)
                     pred = self.graph.internal_nodes[pred_id]
 
-                if (
-                    pred.id in self.skipped_operations
-                    or pred.id in self._preterminal_failed_operations
-                ):
+                if pred.id in self.skipped_operations or pred.id in self.failed_operations:
                     continue
 
                 if pred.id in self.results:

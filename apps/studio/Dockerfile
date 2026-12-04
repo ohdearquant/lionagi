@@ -41,6 +41,7 @@ COPY apps/studio/frontend/package.json apps/studio/frontend/package-lock.json* .
 # indistinguishable from a slow one for as long as the build is allowed to run.
 RUN npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 COPY apps/studio/frontend/ ./
+COPY apps/studio/backend/src/lionagi_studio/engine_topologies.json /backend/src/lionagi_studio/engine_topologies.json
 RUN npm run build
 
 # ── Stage 2: Final image ─────────────────────────────────────────────────────
@@ -54,6 +55,7 @@ WORKDIR /app
 
 # Install lionagi
 COPY pyproject.toml README.md LICENSE ./
+COPY examples/playbooks/ ./examples/playbooks/
 COPY lionagi/ ./lionagi/
 COPY lionhub/src/lionhub/ ./lionhub/src/lionhub/
 COPY apps/studio/backend/src/lionagi_studio/ ./apps/studio/backend/src/lionagi_studio/

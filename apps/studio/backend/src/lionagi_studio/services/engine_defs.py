@@ -6,9 +6,13 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 import re
 import sqlite3
 import time
+from functools import partial as _partial
+from itertools import accumulate
+from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException, Query
@@ -16,13 +20,20 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import IntegrityError as SAIntegrityError
 
 import lionhub.orchestration.engine_definitions as _engine_registry
+from lionagi._paths import LIONAGI_HOME
+from lionagi.libs.path_safety import contain_relative_path
 from lionagi.ln import short_id
+from lionhub.orchestration.schedule.validation import (
+    _svc_validate_action_model,
+    _svc_validate_identifier,
+)
 from lionhub.serve.daemon.services.engine_lookup import (  # noqa: F401
     get_engine_def,
     get_engine_def_by_name,
     is_registered_engine_kind,
 )
 from lionhub.state.db import (
+    _CATALOG_OPTIONS_MAX_BYTES,
     StateDB,
     _get_engine_def_for_update_in_tx,
     _update_engine_def_in_tx,
@@ -38,9 +49,13 @@ class NameConflictError(Exception):
     """Engine definition name is already taken."""
 
 
-# Allowed keys in the options JSON object.
-_ALLOWED_OPTIONS_KEYS: frozenset[str] = frozenset({"test_cmd", "export_dir"})
 _PRESET_BUDGET_BOUNDS = (1, 100)
+
+_ENGINE_EXPORT_ROOT = Path(
+    os.environ.get(
+        "LIONAGI_STUDIO_ENGINE_EXPORT_ROOT", (LIONAGI_HOME / "engine-exports").absolute()
+    )
+)
 
 # Safe shell-token pattern: no leading '-', no shell metacharacters.
 _SAFE_TOKEN_RE = re.compile(r"^[a-zA-Z0-9_./:@\-\+= ]+$")
@@ -53,36 +68,42 @@ def _validate_kind(kind: str) -> None:
         )
 
 
-def _validate_option_value(
-    key: str, val: Any, *, echo_value: bool = True, strict: bool = False
-) -> None:
-    """Share value checks while preserving the legacy validator's error text."""
+def _option_value_error(key: str, val: Any, *, allow_final_newline: bool = False) -> str | None:
     if not isinstance(val, str):
-        raise ValueError(f"options.{key} must be a string, got {type(val).__name__}")
+        return f"options.{key} must be a string, got {type(val).__name__}"
     if val.startswith("-"):
-        shown = f" {val!r}" if echo_value else ""
-        raise ValueError(f"options.{key}{shown} starts with '-' and would inject a CLI flag")
-    if not (_SAFE_TOKEN_RE.fullmatch(val) if strict else _SAFE_TOKEN_RE.match(val)):
-        shown = f" {val!r}" if echo_value else ""
+        return f"options.{key} starts with '-' and would inject a CLI flag"
+    if not (_SAFE_TOKEN_RE.match(val) if allow_final_newline else _SAFE_TOKEN_RE.fullmatch(val)):
+        return f"options.{key} contains shell metacharacters not allowed in engine option values"
+    return None
+
+
+def _missing_preset_options(definitions: dict, options: dict) -> list[str]:
+    return [
+        key
+        for key, definition in definitions.items()
+        if definition.get("required") and not str(options.get(key) or "").strip()
+    ]
+
+
+def _resolve_engine_export_dir(value: str) -> str:
+    """Resolve an export option inside the daemon's configured output directory."""
+    try:
+        root = _ENGINE_EXPORT_ROOT.expanduser()
+        if not root.is_absolute():
+            raise ValueError("the configured root must be absolute")
+        target = contain_relative_path(value, root, "options.export_dir")
+        if target.exists() and not target.is_dir():
+            raise ValueError("the export destination is not a directory")
+        return str(target)
+    except (ValueError, OSError, RuntimeError):
         raise ValueError(
-            f"options.{key}{shown} contains shell metacharacters not allowed in engine option values"
-        )
+            "options.export_dir must name a directory inside the Studio export root"
+        ) from None
 
 
-def _validate_options(options: dict[str, Any] | None) -> None:
-    if not options:
-        return
-    bad_keys = set(options) - _ALLOWED_OPTIONS_KEYS
-    if bad_keys:
-        raise ValueError(
-            f"options contains disallowed keys {sorted(bad_keys)}. Allowed: {sorted(_ALLOWED_OPTIONS_KEYS)}"
-        )
-    for key, val in options.items():
-        _validate_option_value(key, val)
-
-
-def _validate_preset_write_options(kind: str, options: Any) -> None:
-    """Validate submitted options without changing legacy workflow admission."""
+def _validate_preset_options(kind: str, options: Any) -> None:
+    """Check submitted or compiled options against the registered kind's descriptor."""
     if not isinstance(options, dict):
         raise ValueError("options must be an object")
     if any(not isinstance(key, str) for key in options):
@@ -94,20 +115,12 @@ def _validate_preset_write_options(kind: str, options: Any) -> None:
             f"options contains disallowed keys {sorted(bad_keys)}. Allowed: {sorted(definitions)}"
         )
     for key, val in options.items():
-        _validate_option_value(key, val, echo_value=False, strict=True)
-    for key, definition in definitions.items():
-        if definition.get("required") and not str(options.get(key) or "").strip():
-            raise ValueError(f"the {kind!r} engine kind requires a non-blank options.{key}")
-
-
-def _validate_kind_options(kind: str, options: dict[str, Any] | None) -> None:
-    """Reject kind/options combinations the engine CLI would refuse to run."""
-    test_cmd = (options or {}).get("test_cmd")
-    if kind == "coding" and not str(test_cmd or "").strip():
-        raise ValueError(
-            "the 'coding' engine kind requires a non-blank options.test_cmd "
-            "(e.g. {'test_cmd': 'pytest tests/'})"
-        )
+        if error := _option_value_error(key, val):
+            raise ValueError(error)
+        if key == "export_dir":
+            _resolve_engine_export_dir(val)
+    if missing := _missing_preset_options(definitions, options):
+        raise ValueError(f"the {kind!r} engine kind requires a non-blank options.{missing[0]}")
 
 
 def _validate_budget(field: str, val: Any) -> None:
@@ -119,22 +132,6 @@ def _validate_budget(field: str, val: Any) -> None:
     low, high = _PRESET_BUDGET_BOUNDS
     if not (low <= val <= high):
         raise ValueError(f"{field} must be in [{low}, {high}], got {val}")
-
-
-def _svc_validate_action_model(model: str | None) -> None:
-    if not model:
-        return
-    from lionhub.orchestration.schedule.action_validation import _validate_action_model
-
-    _validate_action_model(model)
-
-
-def _svc_validate_identifier(value: str | None, field_name: str) -> None:
-    if not value:
-        return
-    from lionhub.orchestration.schedule.parsing import _validate_identifier
-
-    _validate_identifier(value, field_name)
 
 
 async def list_engine_defs(
@@ -171,7 +168,7 @@ async def create_engine_def(data: dict[str, Any]) -> dict[str, Any]:
         options = dict(options)
     elif options is None:
         options = {}
-    _validate_preset_write_options(kind, options)
+    _validate_preset_options(kind, options)
 
     if "options" in data:
         stored_options = options
@@ -243,14 +240,14 @@ async def update_engine_def(def_id: str, fields: dict[str, Any]) -> dict[str, An
                     raise ValueError("Stored engine kind is unavailable")
                 effective_kind = fields.get("kind", old_kind)
                 if "options" in fields:
-                    _validate_preset_write_options(effective_kind, fields["options"])
+                    _validate_preset_options(effective_kind, fields["options"])
                 elif effective_kind != old_kind:
                     options, reason = _catalog_options(existing.get("options"))
                     if reason is not None or options is None:
                         raise ValueError(
                             "Stored options cannot be validated; supply replacement options"
                         )
-                    _validate_preset_write_options(effective_kind, options)
+                    _validate_preset_options(effective_kind, options)
                 if not await _update_engine_def_in_tx(conn, def_id, fields):
                     return False
         except (sqlite3.IntegrityError, SAIntegrityError) as exc:
@@ -289,7 +286,10 @@ class UpdateEngineDefRequest(BaseModel):
     description: str | None = None
 
 
-@studio_route("/engine-defs/", method="GET", area="engine-defs", name="list_engine_defs")
+_get = _partial(studio_route, method="GET", area="engine-defs")
+
+
+@_get("/engine-defs/", name="list_engine_defs")
 async def list_engine_defs_route(
     kind: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=200),
@@ -310,7 +310,7 @@ async def create_engine_def_route(body: CreateEngineDefRequest) -> dict[str, Any
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@studio_route("/engine-defs/{def_id}", method="GET", area="engine-defs", name="get_engine_def")
+@_get("/engine-defs/{def_id}", name="get_engine_def")
 async def get_engine_def_route(def_id: str) -> dict[str, Any]:
     data = await get_engine_def(def_id)
     if data is None:
@@ -343,9 +343,13 @@ async def delete_engine_def_route(def_id: str) -> dict[str, Any]:
 
 
 _CATALOG_CURSOR_ID_BYTES = 4096
-_CATALOG_OPTIONS_MAX_BYTES = 65536
 _CATALOG_OPTIONS_MAX_DEPTH = 32
 _CATALOG_JSON_STRING = r'"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"'
+# The depth preflight skips whole quoted strings, including unterminated ones.
+# Escape validity is classified by the JSON decoder after checking the depth.
+_CATALOG_QUOTED = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"?', re.DOTALL)
+_CATALOG_DEPTH_STEPS = bytes.maketrans(b"{[}]", b"\x01\x01\xff\xff")
+_CATALOG_NON_BRACKETS = bytes(range(256)).translate(None, b"{[}]")
 _CATALOG_CURSOR_SHAPE = re.compile(
     rf'\{{"v":1,"after":{_CATALOG_JSON_STRING},"kind":(?:null|{_CATALOG_JSON_STRING})\}}'
 )
@@ -409,30 +413,20 @@ def _catalog_options(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
         if len(raw) > _CATALOG_OPTIONS_MAX_BYTES:
             return None, "options_undecodable"
         try:
-            if len(raw.encode("utf-8")) > _CATALOG_OPTIONS_MAX_BYTES:
+            utf8 = raw.encode("utf-8")
+            if len(utf8) > _CATALOG_OPTIONS_MAX_BYTES:
                 return None, "options_undecodable"
         except UnicodeEncodeError:
             return None, "options_undecodable"
-        # Check depth before decoding: json.loads itself can recurse on deeply nested input.
-        depth = 0
-        quoted = False
-        escaped = False
-        for char in raw:
-            if quoted:
-                if escaped:
-                    escaped = False
-                elif char == "\\":
-                    escaped = True
-                elif char == '"':
-                    quoted = False
-            elif char == '"':
-                quoted = True
-            elif char in "[{":
-                depth += 1
-                if depth > _CATALOG_OPTIONS_MAX_DEPTH:
-                    return None, "options_undecodable"
-            elif char in "]}":
-                depth -= 1
+        # Only inputs with enough openers to exceed the limit need a depth pass.
+        if utf8.count(b"{") + utf8.count(b"[") > _CATALOG_OPTIONS_MAX_DEPTH:
+            # Each unquoted opener contributes +1 and each closer -1. Using the
+            # running sum preserves the old depth result even for malformed JSON.
+            steps = _CATALOG_QUOTED.sub(b"", utf8).translate(
+                _CATALOG_DEPTH_STEPS, _CATALOG_NON_BRACKETS
+            )
+            if _CATALOG_OPTIONS_MAX_DEPTH + 1 in accumulate(memoryview(steps).cast("b")):
+                return None, "options_undecodable"
 
         class NonJsonConstantError(ValueError):
             pass
@@ -481,7 +475,11 @@ def _catalog_annotate_row(row: dict[str, Any]) -> dict[str, Any]:
             isinstance(value, float) and not math.isfinite(value)
         ):
             result[field] = None
-    options, options_reason = _catalog_options(result.pop("options", None))
+    raw = result.pop("options", None)
+    if result.pop("had_options", False) and raw is None:
+        options, options_reason = None, "options_undecodable"
+    else:
+        options, options_reason = _catalog_options(raw)
     result["options"] = options
     result["unused_option_keys"] = None
     result["stored_option_keys"] = None
@@ -503,27 +501,21 @@ def _catalog_annotate_row(row: dict[str, Any]) -> dict[str, Any]:
         if registered:
             definitions = KIND_META[kind]["preset_options"]
             result["unused_option_keys"] = sorted(set(keys) - set(definitions))
-            missing_keys = sorted(
-                name
-                for name, definition in definitions.items()
-                if definition.get("required") and not str(options.get(name) or "").strip()
-            )
+            missing_keys = sorted(_missing_preset_options(definitions, options))
             result["missing_option_keys"] = missing_keys
-            result["invalid_option_keys"] = []
             if missing_keys:
                 reasons.append("required_option_missing")
-            try:
-                _validate_options(options)
-            except ValueError:
-                invalid_keys = []
-                for name in keys:
-                    try:
-                        _validate_options({name: options[name]})
-                    except ValueError:
-                        invalid_keys.append(name)
-                # Validator messages can include values; only expose the offending keys.
+            # The catalog also displays legacy options consumed by a different kind.
+            known_keys = {key for meta in KIND_META.values() for key in meta["preset_options"]}
+            invalid_keys = [
+                key
+                for key in keys
+                if key not in known_keys
+                or _option_value_error(key, options[key], allow_final_newline=True)
+            ]
+            result["invalid_option_keys"] = invalid_keys
+            if invalid_keys:
                 result["options"] = None
-                result["invalid_option_keys"] = invalid_keys
                 reasons.append("options_invalid")
     if budget_invalid:
         reasons.append("budget_invalid")
@@ -537,13 +529,25 @@ def _catalog_validate_kind(kind: str | None) -> None:
         raise HTTPException(status_code=422, detail="Invalid engine catalog kind")
 
 
+def _reviewed_topologies() -> tuple[dict[str, Any], str]:
+    import json
+    from hashlib import sha256
+    from importlib.resources import files
+
+    data = files("lionagi_studio").joinpath("engine_topologies.json").read_bytes()
+    return json.loads(data), sha256(data).hexdigest()
+
+
 def engine_catalog_blueprints() -> dict[str, Any]:
     """Describe preset inputs from the runtime engine registry."""
+    topologies, version = _reviewed_topologies()
     items = []
     for kind, meta in KIND_META.items():
         items.append(
             {
                 "kind": kind,
+                "topology": topologies.get(kind),
+                "topology_version": version if kind in topologies else None,
                 "input": {"name": meta["pos_arg"], "help": meta["pos_help"]},
                 "options": [
                     {"name": name, **option} for name, option in meta["preset_options"].items()
@@ -608,18 +612,20 @@ async def list_engine_catalog_presets(
 
 async def get_engine_catalog_preset(def_id: str) -> dict[str, Any] | None:
     """Return a text-ID preset independently of the loaded page."""
-    from lionhub.state.db import _get_engine_catalog_row
+    from lionhub.state.db import _get_engine_catalog_row, _recent_engine_preset_sessions
 
     if "\x00" in def_id or state_db_known_absent():
         return None
     async with StateDB() as db:
         row = await _get_engine_catalog_row(db, def_id)
-    return await asyncio.to_thread(_catalog_annotate_row, row) if row is not None else None
+        if row is None:
+            return None
+        recent = await _recent_engine_preset_sessions(db, def_id)
+    result = await asyncio.to_thread(_catalog_annotate_row, row)
+    return {**result, "recent_session_ids": recent}
 
 
-@studio_route(
-    "/engine-catalog/blueprints", method="GET", area="engine-defs", name="engine_catalog_blueprints"
-)
+@_get("/engine-catalog/blueprints", name="engine_catalog_blueprints")
 async def engine_catalog_blueprints_route() -> dict[str, Any]:
     return engine_catalog_blueprints()
 
@@ -643,10 +649,8 @@ _CATALOG_PRESETS_DESCRIPTION = (
 )
 
 
-@studio_route(
+@_get(
     "/engine-catalog/presets",
-    method="GET",
-    area="engine-defs",
     name="list_engine_catalog_presets",
     description=_CATALOG_PRESETS_DESCRIPTION,
 )
@@ -659,9 +663,7 @@ async def list_engine_catalog_presets_route(
     return await list_engine_catalog_presets(kind=kind, limit=limit, cursor=cursor)
 
 
-@studio_route(
-    "/engine-catalog/preset", method="GET", area="engine-defs", name="get_engine_catalog_preset"
-)
+@_get("/engine-catalog/preset", name="get_engine_catalog_preset")
 async def get_engine_catalog_preset_route(def_id: str = Query(..., alias="id")) -> dict[str, Any]:
     """Look up a text-ID preset by query parameter, including an empty ID."""
     row = await get_engine_catalog_preset(def_id)

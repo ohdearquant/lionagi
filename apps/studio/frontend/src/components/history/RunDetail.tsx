@@ -24,6 +24,10 @@ import OperationGraphSection from "@/components/history/OperationGraphSection";
 import StatusVerdictChips from "@/components/ui/StatusVerdictChips";
 import { useOverlayFocus } from "@/lib/useOverlayFocus";
 import ExpectedArtifacts from "@/components/runs/ExpectedArtifacts";
+import {
+  WorkflowProfileDetails,
+  WorkflowRevisionDetail,
+} from "@/components/history/WorkflowRevisionDetail";
 import ResumeRun from "@/components/history/ResumeRun";
 import { useReportOperatorProject } from "@/components/operator/OperatorProjectContext";
 import RunStepCard, { extractFilePaths } from "@/components/RunStepCard";
@@ -519,6 +523,7 @@ export function branchToRunStep(
   for (const m of msgs) {
     const kind = classifyLC(m.lion_class);
     const content = (m.content ?? {}) as Record<string, unknown>;
+    const servedModel = kind === "assistant" ? m.model_attribution?.served_model : undefined;
 
     // A withheld payload leaves nothing for the readers below to find, and each
     // fails differently and silently: a system message vanishes on its
@@ -530,6 +535,7 @@ export function branchToRunStep(
       runMessages.push({
         role: kind === "user" || kind === "assistant" ? kind : "system",
         content: "",
+        ...(servedModel ? { servedModel } : {}),
         withheld: true,
         sender: m.sender ?? "",
         timestamp: m.timestamp,
@@ -563,6 +569,7 @@ export function branchToRunStep(
       runMessages.push({
         role: "assistant",
         content: String(content.assistant_response ?? content.response ?? ""),
+        ...(servedModel ? { servedModel } : {}),
         sender: m.sender ?? "",
         timestamp: m.timestamp,
       });
@@ -3131,6 +3138,17 @@ export default function RunDetail({ id }: RunDetailProps) {
           )}
         </div>
       )}
+      {session.workflow_provenance && (
+        <WorkflowRevisionDetail
+          key={
+            session.workflow_revision_id
+              ? `workflow-revision:${session.workflow_revision_id}`
+              : `workflow-unpinned:${session.id}`
+          }
+          session={session}
+        />
+      )}
+      <WorkflowProfileDetails profiles={session.workflow_profiles} />
       {controlKind && hasAnyExecutablePath() && (
         <RunControls
           runId={session.id}

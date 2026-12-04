@@ -7,106 +7,12 @@ The tests exercise the real observer boundary with fake cleanup and lease seams.
 from __future__ import annotations
 
 import asyncio
-import os
-import signal
-import socket
-import subprocess
 from types import SimpleNamespace
 
 import anyio
 import pytest
 
 from lionhub.providers import _cli_subprocess as cli
-
-
-class FakeProcess:
-    pid = 42424242
-    returncode = None
-    stdout = None
-    stderr = None
-    stdin = None
-
-    def kill(self):
-        pytest.fail("fake process kill must not be called")
-
-    def terminate(self):
-        pytest.fail("fake process terminate must not be called")
-
-
-class FakeLease:
-    slots = (SimpleNamespace(pool="fake"),)
-
-    def __init__(self):
-        self.released = 0
-        self.recorded = []
-
-    def record_child(self, pid, create_time):
-        self.recorded.append((pid, create_time))
-
-    def release(self):
-        self.released += 1
-
-
-def _forbid(*_args, **_kwargs):
-    pytest.fail("real process, signal, or socket operation attempted")
-
-
-@pytest.fixture
-def fake_observer_boundary(monkeypatch):
-    process = FakeProcess()
-    lease = FakeLease()
-    seen = {"spawned": 0, "cleanup_started": 0, "cleanup_completed": 0, "interrupted": None}
-
-    async def fake_spawn(*_args, **_kwargs):
-        seen["spawned"] += 1
-        return process
-
-    async def fake_admit(**_kwargs):
-        return lease
-
-    async def fake_secrets(env):
-        return env, set()
-
-    async def fake_end(child, *, spawned=None, **_kwargs):
-        assert child is process
-        assert spawned is not None and spawned.pid == process.pid
-        seen["cleanup_started"] += 1
-        try:
-            await anyio.sleep(0)
-        except BaseException as exc:
-            seen["interrupted"] = type(exc).__name__
-            raise
-        seen["cleanup_completed"] += 1
-        return cli._ChildGroupCleanup.CONFIRMED_EMPTY
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_spawn)
-    monkeypatch.setattr(asyncio, "create_subprocess_shell", _forbid)
-    monkeypatch.setattr(subprocess, "Popen", _forbid)
-    monkeypatch.setattr(os, "kill", _forbid)
-    if hasattr(os, "killpg"):
-        monkeypatch.setattr(os, "killpg", _forbid)
-    if hasattr(os, "getpgid"):
-        monkeypatch.setattr(os, "getpgid", _forbid)
-    if hasattr(signal, "pthread_kill"):
-        monkeypatch.setattr(signal, "pthread_kill", _forbid)
-    if hasattr(signal, "raise_signal"):
-        monkeypatch.setattr(signal, "raise_signal", _forbid)
-    monkeypatch.setattr(socket.socket, "connect", _forbid)
-    monkeypatch.setattr(cli, "refuse_nested_agent", lambda _engine: None)
-    monkeypatch.setattr(cli, "fill_declared_secrets_and_names", fake_secrets)
-    monkeypatch.setattr(cli, "prepare_process_group_env", lambda _env: ({}, "fake-marker"))
-    monkeypatch.setattr(cli, "child_agent_depth", lambda: 0)
-    monkeypatch.setattr(cli, "admit_subagent", fake_admit)
-    monkeypatch.setattr(cli, "_require_cli_executable", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(cli, "_get_cli_worker_recorder", lambda: None)
-    monkeypatch.setattr(
-        cli,
-        "observe_spawned",
-        lambda pid, **_kwargs: cli.SpawnedProcess(pid, pid, 1.0, "fake-marker"),
-    )
-    monkeypatch.setattr(cli, "end_child_group", fake_end)
-    monkeypatch.setattr(cli, "_witnesses_for_spawn", lambda *_: ((process.pid, 1.0),))
-    return process, lease, seen
 
 
 @pytest.mark.asyncio
@@ -321,15 +227,12 @@ async def test_cleanup_task_cancellation_wins_over_observer_failure(
 
 @pytest.mark.asyncio
 async def test_synchronous_cleanup_cancellation_wins_over_observer_failure(
-    fake_observer_boundary, monkeypatch
+    fake_observer_boundary, reject_next_cli_task, monkeypatch
 ):
     process, lease, _seen = fake_observer_boundary
 
     async def observer(*_args):
         raise RuntimeError("observer sentinel")
-
-    def reject_cleanup_task(_coro):
-        raise RuntimeError("task factory sentinel")
 
     def cancelled_backstop(_proc, _witnesses, *, signal_gate):
         raise asyncio.CancelledError("backstop cancellation")
@@ -337,7 +240,7 @@ async def test_synchronous_cleanup_cancellation_wins_over_observer_failure(
     # Reject only cleanup task creation: the spawn task is already in flight
     # before the observer is invoked. All process and signalling calls are fake.
     async def install_failure(*_args):
-        monkeypatch.setattr(asyncio, "create_task", reject_cleanup_task)
+        reject_next_cli_task(RuntimeError("task factory sentinel"))
         await observer()
 
     monkeypatch.setattr(cli, "_end_group_with_evidence", cancelled_backstop)

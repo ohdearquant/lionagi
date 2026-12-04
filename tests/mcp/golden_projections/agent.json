@@ -23,6 +23,16 @@
         "type": "boolean",
         "x-flag": "--bypass"
       },
+      "completion_file": {
+        "description": "A file under the working directory that holds the `completion_marker` text until the task is done. When a turn ends with the text still there, or the file missing, the run takes another turn on the same branch, up to `max_continuations`; after the last it ends completed_empty (run.completed_empty.marker_present). Defaults to the profile's completion_marker.file.",
+        "type": "string",
+        "x-flag": "--completion-file"
+      },
+      "completion_marker": {
+        "description": "The one line of text, at most 200 characters, that `completion_file` holds until the task is done. Defaults to the profile's completion_marker.text.",
+        "type": "string",
+        "x-flag": "--completion-marker"
+      },
       "context_budget": {
         "description": "Total token budget for `context_from` content (default 8000; ~4 chars/token).",
         "type": "integer",
@@ -45,10 +55,23 @@
         ],
         "x-flag": "--continue-last"
       },
+      "correlation_id": {
+        "description": "Your own value for matching this run to its terminal notice. It is returned unchanged as correlation_id in every notice the run sends.",
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string",
+        "x-flag": "--correlation-id"
+      },
       "cwd": {
         "description": "Directory the agent's process runs in \u2014 the repo or worktree it acts on. Defaults to the current directory.",
         "type": "string",
         "x-flag": "--cwd"
+      },
+      "debug": {
+        "default": false,
+        "description": "Show tracebacks for classified provider failures.",
+        "type": "boolean",
+        "x-flag": "--debug"
       },
       "effort": {
         "description": "Override effort (overrides spec suffix). claude: low|medium|high|xhigh|max. codex: none|minimal|low|medium|high|xhigh|max|ultra (max/ultra clamp per model support). gemini-code/gemini-cli: folded into --model as Low|Medium|High (Gemini 3.1 Pro has no Medium).",
@@ -92,6 +115,13 @@
         "type": "boolean",
         "x-flag": "--list-profiles"
       },
+      "max_continuations": {
+        "description": "How many more turns the run may take while the completion marker is present, 0 to 5; 0 checks the marker without continuing. Defaults to the profile's completion_marker.max_continuations, else 1. Refused without a completion file.",
+        "maximum": 5,
+        "minimum": 0,
+        "type": "integer",
+        "x-flag": "--max-continuations"
+      },
       "mcp_config": {
         "description": "Read this MCP config and hand its servers to the leg explicitly. By default the nearest .mcp.json at or above the directory this command was run in is used, so the leg's tools come from the submission rather than from `cwd`. The file is read once at spawn.",
         "type": "string",
@@ -104,7 +134,7 @@
         "x-flag": "--no-mcp-config"
       },
       "notify": {
-        "description": "Shell command template run once this run reaches its terminal status. Overrides .lionagi/settings.yaml notify.on_terminal. Substitutes {payload} (full JSON), {status}, {invocation_id}.",
+        "description": "Command run once this run reaches its terminal status, split into arguments with no shell. Overrides .lionagi/settings.yaml notify.on_terminal. The JSON payload arrives on stdin and in LIONAGI_NOTIFY_PAYLOAD. {status} is substituted into arguments; {payload} and {invocation_id} are refused there.",
         "type": "string",
         "x-flag": "--notify"
       },

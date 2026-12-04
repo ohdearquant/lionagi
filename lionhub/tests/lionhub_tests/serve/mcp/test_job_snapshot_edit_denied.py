@@ -17,6 +17,7 @@ def test_a_claude_child_is_denied_edit_on_the_job_snapshot(monkeypatch, tmp_path
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
     monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home / ".lionagi")
     monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": {}})

@@ -18,9 +18,6 @@ hmac = "0.12"
 sha2 = "0.10"
 subtle = "2.5"
 
-# Error handling
-thiserror = "2.0"
-
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
 

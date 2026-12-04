@@ -248,7 +248,7 @@ async def test_named_marked_config_survives_flow_start_and_resume(
     monkeypatch.setattr(
         _checkpoint,
         "_find_run_dir_by_id",
-        lambda _: SimpleNamespace(checkpoint_path=checkpoint_path),
+        lambda _: SimpleNamespace(run_id="recorded-run", checkpoint_path=checkpoint_path),
     )
     await flow._resume_flow("recorded-run")
     assert seen == [{"named"}, {"named"}]
@@ -268,6 +268,7 @@ async def test_named_marked_config_survives_flow_start_and_resume(
 @pytest.mark.parametrize(
     "override",
     [
+        {"mcp_submit_snapshot": "/tmp/second-file.json", "mcp_config": "/tmp/named.json"},
         {"mcp_config": None},
         {"mcp_config": "relative.json"},
         {"mcp_config": ""},

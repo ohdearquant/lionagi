@@ -43,6 +43,16 @@ async def test_the_line_counts_each_capped_pool(home):
     assert line == "subagents: all 1/30, heavy 1/6, codex 1/4"
 
 
+def test_a_pool_with_slots_pending_cleanup_says_how_many():
+    status = {
+        "pools": {
+            "all": {"cap": 4, "held": 3, "cleanup_pending": 1, "available": 1},
+            "heavy": {"cap": 2, "held": 1, "cleanup_pending": 0, "available": 1},
+        }
+    }
+    assert _format_subagent_line(status) == "subagents: all 3/4 (1 cleanup pending), heavy 1/2"
+
+
 def test_an_unreadable_status_is_said_rather_than_hidden():
     assert "unreadable (PermissionError)" in _format_subagent_line({"error": "PermissionError"})
 
@@ -95,6 +105,7 @@ async def test_the_table_adds_the_slot_line_under_the_rows(home, monkeypatch):
     monkeypatch.setattr(state_db, "state_db_known_absent", lambda: False)
     monkeypatch.setattr(state_db, "StateDB", _FakeDB)
     monkeypatch.setattr(monitor, "_gather_table_rows", _rows)
+    monkeypatch.setattr(monitor, "_gather_live_sessions", _rows)
     monkeypatch.setenv("LIONAGI_MAX_SUBAGENTS", "3")
     monkeypatch.setenv("LIONAGI_MAX_SUBAGENTS_HEAVY", "1")
     lease = await admit_subagent(engine="claude", workload="heavy")

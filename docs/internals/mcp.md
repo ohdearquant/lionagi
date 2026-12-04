@@ -795,3 +795,20 @@ A top-level `decision` of `"block"` normalizes to `"deny"`;
 (allow) — this is the one place an explicit null is a documented
 convention rather than malformed, since the top-level shape's null means
 "no decision" the same way an absent field would.
+
+#### hooks-user-prompt-submit-refusal
+
+A `UserPromptSubmit` hook that does not allow the prompt raises
+`HookRefusedError`, a `PermissionError`. Its message is lionagi's own: the
+event, the file name of the hook's program and what became of the hook
+(refused the prompt, timed out, failed to run, returned no decision lionagi
+could read, asked for approval, or is untrusted). Only a hook that refused on
+purpose adds the reason it declared: the first line of its stderr after exit 2,
+or of its decision reason, with credentials and directory paths removed by the
+same redaction Studio applies to free text, and cut to 300 characters. What a
+hook that failed printed goes to the log, redacted, and never into the refusal.
+
+The run ends `failed` with reason `run.failed.hook_refused`, and its summary is
+the refusal's message. For a job submitted through the MCP server,
+`failure_cause` names `HookRefusedError`, `reason_detail` is the message, and
+the terminal notice carries both.

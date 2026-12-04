@@ -202,7 +202,8 @@ class MessageContent(DataClass):
             )
 
     def _touch_revision(self) -> None:
-        object.__setattr__(self, "_revision", self._revision + 1)
+        # Restoring a slotted result can rebuild a tracked dictionary before its revision slot.
+        object.__setattr__(self, "_revision", getattr(self, "_revision", 0) + 1)
 
     @property
     def _render_revision(self) -> int:
@@ -230,7 +231,7 @@ class Message(Node, Sendable):
     _content_type: ClassVar[type] = MessageContent
 
     content: Any = None
-    _render_cache: dict[str, tuple[Any, int, Any]] = PrivateAttr(default_factory=dict)
+    _render_cache: dict[str, tuple[Any, int | tuple, Any]] = PrivateAttr(default_factory=dict)
     # Memoized "fully JSON-safe" verdict, keyed by (content identity, tracked
     # revision) — see `_content_is_render_safe`. Only ever holds a *safe*
     # verdict; an unsafe (untracked-mutable) verdict is never cached.
@@ -275,6 +276,9 @@ class Message(Node, Sendable):
 
     def __init__(self, **kwargs):
         kwargs.pop("role", None)
+        # Older recordings serialized the unused template slot as null.
+        if kwargs.get("template", ...) is None and "template" not in type(self).model_fields:
+            kwargs.pop("template")
         super().__init__(**kwargs)
 
     sender: SenderRecipient | None = MessageRole.UNSET
@@ -336,7 +340,9 @@ class Message(Node, Sendable):
             else self.rendered,
         }
 
-    def _render_cached(self, variant: str, render: Callable[[], Any]) -> Any:
+    def _render_cached(
+        self, variant: str, render: Callable[[], Any], *, dependencies: tuple | None = None
+    ) -> Any:
         """Return a rendering cached by content identity and revision (not
         id(), which could cross-wire non-overlapping objects reusing an address).
         Bypasses the cache entirely when content holds a value the revision
@@ -346,12 +352,13 @@ class Message(Node, Sendable):
             return render()
 
         revision = getattr(content, "_render_revision", 0)
+        key = revision if dependencies is None else (revision, dependencies)
         cached = self._render_cache.get(variant)
-        if cached is not None and cached[0] is content and cached[1] == revision:
+        if cached is not None and cached[0] is content and cached[1] == key:
             return _copy_rendered(cached[2])
 
         rendered = render()
-        self._render_cache[variant] = (content, revision, _copy_rendered(rendered))
+        self._render_cache[variant] = (content, key, _copy_rendered(rendered))
         return rendered
 
     def _content_is_render_safe(self, content: Any) -> bool:

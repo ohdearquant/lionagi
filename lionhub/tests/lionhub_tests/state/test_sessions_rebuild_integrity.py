@@ -306,3 +306,29 @@ async def test_cancellation_at_the_disable_still_reaches_cleanup(tmp_path: Path,
         "cancellation at the disable never reached the restore, so the pragma is "
         "taking effect outside the try that installs cleanup"
     )
+
+
+@pytest.mark.parametrize(
+    ("columns", "values", "expected_status", "expected_end"),
+    [
+        ("status TEXT, ended_at REAL", "'completed', 7", "completed", 7),
+        ("ended_at REAL", "NULL", None, None),
+        ("status TEXT", "NULL", None, None),
+    ],
+    ids=["measured-terminal", "no-status-column", "null-status-no-end-column"],
+)
+async def test_preversioned_rows_without_end_time_work_open_normally(
+    tmp_path, columns, values, expected_status, expected_end
+):
+    path = tmp_path / "admitted.db"
+    async with aiosqlite.connect(path) as old:
+        await old.executescript(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, created_at REAL NOT NULL, "
+            f"progression_id TEXT NOT NULL, {columns});"
+            f"INSERT INTO sessions VALUES ('s', 1, 'p', {values});"
+        )
+    async with StateDB(path) as store:
+        row = await store.get_session("s")
+        assert row is not None
+        assert (row["status"], row["ended_at"]) == (expected_status, expected_end)
+        assert not row["ended_at_is_approximate"]
