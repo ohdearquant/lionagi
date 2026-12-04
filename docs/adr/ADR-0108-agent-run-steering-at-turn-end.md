@@ -41,7 +41,9 @@ walks the resolved path from a descriptor of the working directory one component
 follows no link. The resolved path holds no link, so a link met on the walk, or a file where a
 directory was, was put there after the comparison, and the file counts as `missing`. A parent
 directory replaced by a link to somewhere outside the working directory is caught that way. The
-walk does not catch a directory on the path that is moved out of the working directory while
+walk starts only from the directory found at the working directory's resolved path before the
+marker path was resolved, matched by device and inode, so the working directory, or a directory
+above it, replaced after that also leaves the file `missing`. The walk does not catch a directory on the path that is moved out of the working directory while
 the walk holds its descriptor: the file is read from where that directory now is. Where the
 platform has no such open (Windows), the resolved path is opened as one path, so a parent
 directory replaced between the comparison and the open is not caught, and a process that can
