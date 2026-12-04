@@ -882,6 +882,37 @@ def dialect_of(url: str) -> str:
 # How many times one connection asks for WAL before its refusal is raised.
 _WAL_SWITCH_ATTEMPTS = 3
 
+#: Held while a connection in this process may be the first here to read a store's write-ahead
+#: log index: by the lineage read's ``readonly_shm`` connection for its whole life, and by a new
+#: writable connection until its first statements have read the store. SQLite keeps one mapping
+#: of a store's ``-shm`` index per process, opened the way the connection that first needs it
+#: opens it. A writable connection that first reads the index while a ``readonly_shm``
+#: connection holds the only mapping shares a read-only one, and every write it begins fails
+#: with "attempt to write a readonly database" for as long as it lives.
+WAL_INDEX_LOCK = threading.Lock()
+
+
+def _take_wal_index_lock() -> None:
+    """Take :data:`WAL_INDEX_LOCK` in a connect listener.
+
+    Under SQLAlchemy's asyncio bridge a listener runs on the event loop, and a connection that
+    holds the lock there waits on the loop for each of its statements, so this waits on the
+    loop as well rather than blocking it. Outside the bridge it blocks.
+    """
+    from sqlalchemy.exc import MissingGreenlet
+
+    try:
+        from sqlalchemy.util import await_only
+    except ImportError:  # SQLAlchemy 2.1 names it await_
+        from sqlalchemy.util import await_ as await_only
+
+    while not WAL_INDEX_LOCK.acquire(blocking=False):
+        try:
+            await_only(asyncio.sleep(0.001))
+        except MissingGreenlet:
+            WAL_INDEX_LOCK.acquire()
+            return
+
 
 def _switch_to_wal(cursor) -> str:
     """Ask for WAL and return the journal mode the store reports, lowercased.
@@ -932,20 +963,25 @@ def make_engine(url: str, *, before_settings=None, **overrides):
             _stop_aiosqlite_once(connection_record.driver_connection)
             cursor = dbapi_conn.cursor()
             cursor.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
-            if before_settings is not None:
-                try:
-                    before_settings(dbapi_conn)
-                except BaseException:
-                    # SQLAlchemy does not close a connection whose connect listener raised, and
-                    # its driver thread would outlive the refusal.
+            # The connection's first reads of the store, and of its log's index, are below.
+            _take_wal_index_lock()
+            try:
+                if before_settings is not None:
                     try:
-                        cursor.close()
-                        dbapi_conn.close()
-                    except Exception:  # noqa: S110 -- the refusal below is the error to report
-                        pass
-                    raise
-            if _switch_to_wal(cursor) == "wal":
-                _warn_if_wal_reset_unfixed()
+                        before_settings(dbapi_conn)
+                    except BaseException:
+                        # SQLAlchemy does not close a connection whose connect listener raised,
+                        # and its driver thread would outlive the refusal.
+                        try:
+                            cursor.close()
+                            dbapi_conn.close()
+                        except Exception:  # noqa: S110 -- the refusal below is the error to report
+                            pass
+                        raise
+                if _switch_to_wal(cursor) == "wal":
+                    _warn_if_wal_reset_unfixed()
+            finally:
+                WAL_INDEX_LOCK.release()
             cursor.execute("PRAGMA synchronous = NORMAL")
             cursor.execute("PRAGMA foreign_keys = ON")
             cursor.execute("PRAGMA cache_size = -64000")
@@ -1015,7 +1051,12 @@ def make_compatibility_engine(url: str, guard, **overrides):
             cursor = dbapi_conn.cursor()
             cursor.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
             cursor.close()
-            guard.configure(dbapi_conn, connection_record)
+            # The guard's setup holds the connection's first reads of the store.
+            _take_wal_index_lock()
+            try:
+                guard.configure(dbapi_conn, connection_record)
+            finally:
+                WAL_INDEX_LOCK.release()
         except BaseException:
             # SQLAlchemy does not close a connection whose connect listener raised, and its
             # driver thread would outlive the refusal.

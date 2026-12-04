@@ -888,3 +888,92 @@ async def test_a_connection_opened_after_the_open_refuses_a_foreign_lineage_row(
             await db.fetch_all("SELECT 1")
     finally:
         await db.close()
+
+
+def _frames_left_in_the_log(path: Path) -> None:
+    """Commit a write to the store at *path* and close a read-only connection last: it folds
+    nothing into the file, so the log keeps its frames with no connection open."""
+    writer = sqlite3.connect(path, isolation_level=None)
+    writer.execute("PRAGMA journal_mode = wal")
+    # SQLite skips a write that leaves a row as it was, so the row changes and changes back.
+    writer.execute("UPDATE schema_meta SET value = value || '.' WHERE key = 'version'")
+    writer.execute("UPDATE schema_meta SET value = rtrim(value, '.') WHERE key = 'version'")
+    reader = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+    reader.execute("SELECT count(*) FROM schema_meta").fetchall()
+    writer.close()
+    reader.close()
+    assert os.path.getsize(f"{path}-wal") > 0
+
+
+async def _write(db: StateDB) -> None:
+    from sqlalchemy import text
+
+    async with db.transaction() as conn:
+        await conn.execute(text("UPDATE schema_meta SET value = value WHERE key = 'version'"))
+
+
+@pytest.mark.parametrize(
+    "open_first", [False, True], ids=["a-handle-opened-then", "a-new-connection-of-an-open-handle"]
+)
+def test_a_writer_connected_during_the_read_through_the_log_index_can_still_write(
+    tmp_path, monkeypatch, open_first
+):
+    """SQLite keeps one mapping of a store's log index per process. A writable connection that
+    first reads the index while the lineage read's ``readonly_shm`` connection holds the only
+    mapping would share a read-only one, and every write it began would fail with "attempt to
+    write a readonly database". Here one open's read through the index holds that mapping while
+    a writable connection in the same process is made, by a handle opened then or by one already
+    open; the two take turns, and the write lands."""
+    from lionhub.state import db as db_mod
+
+    path = tmp_path / "store.db"
+    asyncio.run(_open_and_close(path))
+    real_read = db_mod._read_lineage
+    mapped, written = threading.Event(), threading.Event()
+    held: list[str] = []
+
+    def read_holding_the_index(uri: str):
+        if "readonly_shm=1" in uri and not held:
+            held.append(uri)
+            with closing(sqlite3.connect(uri, uri=True)) as reader:
+                reader.execute("SELECT count(*) FROM schema_meta").fetchall()
+                mapped.set()
+                written.wait(1)
+        return real_read(uri)
+
+    monkeypatch.setattr(db_mod, "_read_lineage", read_holding_the_index)
+    failures: list[BaseException] = []
+
+    def open_in_a_thread() -> None:
+        try:
+            asyncio.run(_open_and_close(path))
+        except BaseException as exc:  # reported below
+            failures.append(exc)
+
+    opener = threading.Thread(target=open_in_a_thread)
+
+    async def write_while_the_index_is_held() -> None:
+        db = StateDB(path)
+        try:
+            if open_first:
+                await db.open()
+                # No connection stays open, so the write below makes a new one.
+                await db._engine.dispose()
+            _frames_left_in_the_log(path)
+            opener.start()
+            assert await asyncio.to_thread(mapped.wait, 10), "no open read through the index"
+            if not open_first:
+                await db.open()
+            await _write(db)
+        finally:
+            written.set()
+            await db.close()
+
+    try:
+        asyncio.run(write_while_the_index_is_held())
+    finally:
+        written.set()
+        if opener.ident is not None:
+            opener.join(30)
+    assert not opener.is_alive()
+    assert failures == []
