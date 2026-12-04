@@ -574,9 +574,12 @@ async def _run_hook_process(
     cwd: str,
     envelope_bytes: bytes,
     timeout: float,
+    *,
+    extra_env: Mapping[str, str] | None = None,
 ) -> tuple[int, _CappedRead, _CappedRead]:
     # A hook is a configured command: it names its own store if it needs one.
-    child_env, group_marker = prepare_process_group_env(env_without_state_db_url())
+    base_env = {**os.environ, **extra_env} if extra_env else None
+    child_env, group_marker = prepare_process_group_env(env_without_state_db_url(base_env))
     proc = await _spawn(argv, bound, cwd, env=child_env)
     leader_created = observe_process_group_leader(
         getattr(proc, "pid", None),
