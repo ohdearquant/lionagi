@@ -4,6 +4,7 @@ import { it, expect, vi } from "vitest";
 import {
   STATS_REFETCH_COST_MULTIPLE,
   STATS_REFETCH_INTERVAL_MS,
+  STATS_REFETCH_MAX_WAIT_MS,
   useSessionStatistics,
 } from "./useSessionStatistics";
 import { getSessionStatistics } from "./api";
@@ -219,6 +220,60 @@ it("waits longer after a slow reply, so a long session is asked less often", asy
     vi.unstubAllGlobals();
     vi.mocked(getSessionStatistics).mockReset();
   }
+});
+
+// Serves each request after `took` ms; `during` runs while the first reply is still out. After the
+// page moves, the next request goes out exactly `spacing` ms after the first was sent.
+async function expectNextAskAt(spacing: number, took: number, during: () => void = () => {}) {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  let served = 1;
+  vi.mocked(getSessionStatistics).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        const reply = totals(served);
+        setTimeout(() => resolve(reply), took);
+      }),
+  );
+  try {
+    await act(async () => root.render(<View page={detail("long", 1)} />));
+    during();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(took);
+    });
+    expect(element.textContent).toBe("1");
+    served = 2;
+    await act(async () => root.render(<View page={detail("long", 2)} />));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(spacing - took - 1);
+    });
+    expect(getSessionStatistics).toHaveBeenCalledTimes(1);
+    expect(element.textContent).toBe("1 changed");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(getSessionStatistics).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.mocked(getSessionStatistics).mockReset();
+  }
+}
+
+it("does not count a wall clock step while the reply is out as its cost", async () => {
+  const took = STATS_REFETCH_INTERVAL_MS / 2;
+  await expectNextAskAt(took * STATS_REFETCH_COST_MULTIPLE, took, () => {
+    vi.setSystemTime(Date.now() + 2 * STATS_REFETCH_INTERVAL_MS);
+  });
+});
+
+it("never waits longer than the longest wait after a slow reply", async () => {
+  const took = 10 * STATS_REFETCH_INTERVAL_MS;
+  expect(took * STATS_REFETCH_COST_MULTIPLE).toBeGreaterThan(STATS_REFETCH_MAX_WAIT_MS);
+  await expectNextAskAt(STATS_REFETCH_MAX_WAIT_MS, took);
 });
 
 it("stops the reply still out when the page unmounts", async () => {
