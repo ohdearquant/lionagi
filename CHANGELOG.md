@@ -6,6 +6,270 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-04
+
+### Added
+
+- `li doctor` reports the codex sandbox probe record of the codex binary a launch would run. A record that is missing, of another format or made for other bytes is a warning, because every codex launch under the child sandbox is refused at spawn until `python -m lionhub.providers.openai.codex_sandbox_probe` writes one. For a present record it names each kind of launch the record refuses (a run with the network off, a heavy run whose codex config sets `network_access` on, a run with a scratch directory, a read-only run with a scratch directory) and the probe arms it lacks, read the way a launch reads them. It also lists record files of other formats for the same binary. Nothing is probed: the only process it starts is `codex --version`, which a launch also runs to find the record.
+
+- `li stats host` and the MCP read verb `stats.host` report the 1, 5 and 15 minute load
+  averages and, on macOS, the kernel's memory pressure level (normal, warning or critical) of
+  the machine they run on. Both are read in process, so the command starts no other process.
+  A figure that cannot be read says why (`unsupported_platform`, `unreadable` or
+  `unrecognized`) instead of reporting a value.
+
+- A GitHub-triggered schedule takes `"once_per_head": true` in its `github_filter` to run at
+  most once per pull request head commit. A comment, label or title edit moves the PR's
+  `updated_at` and used to fire the action again on a commit it had already run on; with the
+  key set, only a head the schedule has not run on fires. A run that started and then failed
+  counts; a run refused before its process started does not. The match reads run history, so
+  a head whose runs were pruned by retention (`LIONAGI_STUDIO_PRUNE_KEEP_DAYS`) can fire
+  again. The key is refused together with `"event": "pr_merged"`.
+
+- `li stats accounts` and the MCP read verb `stats.accounts` show each declared subscription
+  account's usage windows as its provider last reported them. For Codex this is the newest
+  `token_count` record in the account's rollouts, with each window named by its length in
+  minutes; for Claude Code it is the stream's `rate_limit_event`, which an agent run now records
+  in its `run.json` as `rate_limit`. No provider is asked and no other process is started. An
+  account with no report, an unreadable one or one in an unknown shape says which instead of
+  reporting a value.
+
+- A GitHub-triggered schedule with `"once_per_head": true` takes `"result_dir"` (an absolute
+  path) in its `github_filter` to keep each run's outcome as a file at
+  `<result_dir>/<owner>/<repo>/pr-<number>/<head_sha>.md`. The scheduler writes it after the
+  run ends: a header naming the repository, pull request, head, run, status and whether the
+  body was cut, then the last 1 MiB of the action's standard output when the run completed. A
+  run that started and did not complete gets the header alone, and a run refused before it
+  started writes nothing. The file is replaced atomically, so a reader never sees a partial
+  file.
+
+- `li hooks run <event> --harness claude|codex` answers a Claude Code or Codex hook event from the
+  `hooks_external` registry (ADR-0048 Amendment 3). Entries run one at a time, global then project,
+  and the harness gets one answer for all of them: the first refusal ends the chain, `PreToolUse`
+  exits only 0 or 2, `--deadline` bounds the dispatch, and each entry learns its context window
+  from `LIONAGI_HOOK_WINDOW` and `LIONAGI_HOOK_FIRST_IN_WINDOW`. An imported entry not approved
+  with `li hooks trust` refuses on `PreToolUse` and `UserPromptSubmit`, and `li hooks import`
+  rejects a hook whose command is `li hooks run`.
+
+- `li hooks trust --project` records the project's `.lionagi/settings.yaml` by resolved path and
+  SHA-256. Without that record, or after the file changes, `li hooks run` leaves the project layer
+  out and says so.
+
+- `hooks_external` entries take `direction: agent|harness|both` and `on_failure: allow|block`, and
+  `parse_external_hooks` returns both keys. An entry for an event lionagi has no hook point for
+  loads when it declares `direction: harness`.
+
+- `li session start NAME -a PROFILE` runs Claude Code or Codex interactively in the current
+  terminal under a name, on the profile's account, holding that account's concurrency slot
+  while it runs. `li session list`, `show`, `end` and `resume` list, stop and relaunch named
+  sessions, `resume` optionally on another account; `li monitor` shows the live ones. The
+  MCP server offers `session.list`, `session.show` and `session.end`. Sessions are recorded
+  in a new `interactive_sessions` table in the state store (ADR-0143). A session's program
+  ended by signal N makes `start` and `resume` exit with 128 + N.
+
+- A GitHub-triggered schedule with `result_dir` takes `"notify": "<target>"` in its
+  `github_filter`. Once a head's result file is written, the scheduler hands the target to the
+  delivery command terminal notices use (the schedule's `notify_command`, else
+  `notify.on_terminal`), with the repository, pull request, head, run id, status and file path
+  as JSON on standard input. The run's new `notice` field records whether the notice went out
+  and why not; a notice that does not go out never changes the run's outcome.
+
+- A GitHub-triggered schedule with `notify` takes `"result_within": "<duration>"` in its
+  `github_filter`: a whole number with `s`, `m`, `h` or `d`, at most `30d`. When an open pull
+  request's head has gone that long since a poll first saw it without a result file naming
+  `completed`, the scheduler sends one alert through the same delivery command, with the
+  status `result_missing` and a `case` of `none` (no file) or `failed` (another status). A pull
+  request that was closed or moved to a new head is not alerted about, and a new head starts
+  its own clock. The alert goes out at most once per head within the run retention period.
+
+- `li remote run --input LOCAL PATH` hands a remote leg a file, placed read-only at `PATH` in its
+  worktree. The file is uploaded once to the leg host under its SHA-256, and a later run naming
+  the same content sends nothing. A leg host keeps uploads in `~/.lionagi/leg_blobs`, limited by
+  `LIONAGI_STUDIO_LEG_HOST_MAX_BLOB_BYTES` (default 64 MiB) and
+  `LIONAGI_STUDIO_LEG_HOST_MAX_STORE_BYTES` (default 4 GiB). It refuses an input path with a part
+  named `.git`, `.lionagi`, `.mcp.json` or `.claude` in any case, and fails the leg when an input
+  would replace a file the checkout has or pass through a symbolic link the checkout carries.
+
+- `li remote run --output PATH` brings back the file a remote leg leaves at `PATH` in its
+  worktree. Once every process in the leg's process group has ended, and before the worktree is
+  removed, the leg host keeps each named file in its blob store by SHA-256 and lists it in the result's
+  `outputs`; `li remote run` downloads it into `--output-dir` (default
+  `./remote-outputs/<invocation id>`), checks its size and digest, never overwrites a file, and
+  exits non-zero when an output was not brought back. The host refuses a symbolic link, a
+  non-regular file, a file with more than one link and a file on another device, and records why
+  for each path. `GET /api/leg-blobs/{sha256}` serves a stored blob.
+
+- `li remote run` records each remote run on the caller's machine: a local run listed by `li runs`
+  (its `run.json` has kind `remote`) and a state database row with skill `remote` listed by
+  `li monitor`. Both read running until the remote reports the run ended. `li kill` on the row
+  cancels the remote run and closes the row once the remote reports it ended, or exits non-zero
+  and leaves the row running when it could not be stopped. A row whose `li remote run` has died is
+  closed by the next `li remote` command for that remote, from the remote's own record.
+
+- `li agent` takes a completion marker: `--completion-file`, `--completion-marker` and
+  `--max-continuations`, or a profile's `completion_marker`. While the file still holds the
+  text when a turn ends, the run takes another turn on the same branch, up to the limit, and
+  then ends `completed_empty` with the reason `run.completed_empty.marker_present`. `run.json`
+  records each continuation, and a `--notify` notice carries the final state as
+  `completion_marker_state`.
+
+### Changed
+
+- Studio loads a session's message page before its lifetime statistics. Session detail takes
+  `stats=deferred`, which returns the newest message window and a link to
+  `GET /api/sessions/{id}/stats` for exact message, tool-call and error counts with bounded
+  error and file samples. A request without `stats`, or with `stats=inline`, returns the same
+  response as before.
+
+- A codex child with the network on now runs under codex's managed network proxy while the child sandbox is on. The launch adds `-c features.network_proxy=true`, and the permission profile's network table lets every host through, in full mode, with loopback allowed. Under the proxy the sandbox refuses the child's connects to unix sockets, which a network-on child could otherwise make to a socket inside a denied directory, such as a local daemon's. The child's traffic leaves through the proxy: proxy variables are set in its environment, loopback and the private address ranges are in its `NO_PROXY`, and a connection that bypasses the proxy, such as raw TCP or an ssh git remote, does not reach a public host. A network-on launch that sets `features.network_proxy` another way (a config override, `disable_features`, the user config or the selected codex profile) is refused.
+
+- The codex sandbox probe record moves to format 9. Its network-on runs carry the proxy, and a new arm, `proxy_fetch_network_on`, has the child fetch a public URL through it. When the probe cannot fetch that URL itself the arm is recorded as skipped and refuses nothing, and `li doctor` names it as not measured. A format 8 record admits no launch: run `python -m lionhub.providers.openai.codex_sandbox_probe` again.
+
+- State store schema version 11 adds a `notice` column to schedule runs and an empty
+  `schedule_result_heads` table that a later change reads. Run `li state migrate` to upgrade a
+  version 10 store. Runs recorded before the migration have no notice.
+
+- A GitHub schedule's result notice now goes out after the run's own records are written, so a
+  slow delivery command never holds them up. A run ended by scheduler shutdown records its
+  notice as `scheduler_shutdown` and runs no delivery command, so shutdown never waits on one.
+
+- `github_filter.notify` refuses a target that starts with `-`, which the delivery command
+  could read as an option.
+
+- `li remote run --output-dir` now defaults to the local run's artifacts directory.
+
+- A GitHub schedule with `result_within` reads a head's result file once: a head found with its
+  completed result is marked settled and not checked again. The new `settled_at` column of
+  `schedule_result_heads` is added to an existing store on its next writable open; the schema
+  version stays 11.
+
+- The `result_within` check reads GitHub at most 10 times per schedule per poll, and a pull
+  request GitHub did not answer for waits a minute before it is asked again, twice as long
+  after each further failure, up to an hour. The check runs after the poll has released its
+  fire slot.
+
+- An open pull request that GitHub returns without a head commit counts as not read, so its
+  head's row is no longer dropped as if the pull request had moved on.
+
+- A result notice or alert whose stored target fails the `notify` check is not sent and
+  records `notify_target_refused`.
+
+- A leg host writes uploads and collected outputs to its blob store through one shared
+  step.
+
+- `li kill` loads the remote-run record only for a remote run's row, no longer each time it
+  starts. The skill and actor names of a remote run's row have one definition, shared by the
+  scheduler, `li kill` and `li remote`.
+
+- Studio's session statistics read only the action fields they count, in progression order,
+  and the page asks for them again at most once per second while a live session grows.
+
+- `li orchestrate flow` and `li orchestrate fanout` warn once per run for each profile that sets
+  `completion_marker`, which only `li agent` checks.
+
+- `li play` names `li play` in its warning about a profile's `completion_marker`, where it named
+  `li orchestrate flow`.
+
+- Engine stages log a warning once per run for each role whose profile sets `completion_marker`,
+  which only `li agent` checks.
+
+- A saved Studio workflow refuses to compile when a node's profile sets `completion_marker`,
+  naming the node and the profile.
+
+### Fixed
+
+- A correlation id that holds a lone surrogate, which is what a byte that is not UTF-8
+  becomes in a command-line argument, is now refused before the run starts, from
+  `--correlation-id`, from an MCP submit's `correlation_id` and by `check_correlation_id`.
+  It used to pass that check, and the run could then fail when its arguments, environment
+  or notice were written.
+
+- A codex launch with the network on is no longer refused on a host where codex's network
+  proxy refuses every local socket. The probe's network-on socket check now passes when the
+  child is refused the control socket as well as the denied one, as the network-off check
+  already did, and the record names which case it saw. A host whose record failed that check
+  runs `python -m lionhub.providers.openai.codex_sandbox_probe` again.
+
+- With `LIONAGI_PROJECT_SEARCH_ROOT` set, a project directory written with a `..` after a link
+  is now judged by where it resolves. Before, the `..` was removed as text first, so
+  `inside/link/..` counted as `inside` and read the root's settings even when the link led
+  outside the root.
+
+- A GitHub-triggered schedule with `"once_per_head": true` no longer passes over a head whose
+  only run never started and was later ended as `timed_out` by the stale-run cleanup. Such a run
+  did nothing on that head, so the head is offered again on the PR's next change; a run that
+  started and then timed out still counts.
+
+- A cancel that lands while a scheduled or remote run's child is being ended no longer leaves a
+  process that ignores SIGTERM running. After a normal exit, a deadline or a first cancel, ending
+  the child and its process group now runs to its end, SIGKILL after the grace period included,
+  and the cancel is raised after it.
+
+- `li remote run --poll` refuses a wait under one second, and one that is not a finite number,
+  before it reaches the remote. A poll of 0 read the remote's status in a tight loop, and a
+  negative one stopped the run with a traceback at the first wait.
+
+- `li remote` no longer prints or saves a remote's text as it came. Control and format
+  characters in a remote's error detail, in a kept output's error and in a run's status are
+  written as escapes, so a remote cannot send terminal escape sequences through them, and the
+  remote's token, should its text echo it, is replaced with `[token]` in the printed error and
+  in the run's `run.json`.
+
+- `li remote cancel`, `status` and `output` send the request asked for before they close the
+  rows of earlier runs whose `li remote run` has exited. That sweep starts no read of the remote
+  once 5 seconds have passed, and each read is given the time left as its timeout, where a slow
+  remote could hold it for 30 seconds per row. Rows it has not read by then are left for the
+  next `li remote` command.
+
+- An upload whose digest another upload stored while it was being received keeps the stored
+  blob, removes its own copy and reports the blob as already held.
+
+- `li remote` refuses a remote token that holds a space, a control character or a non-ASCII
+  character, naming its variable and never its value. Such a token used to reach the request
+  header, and the resulting error printed it.
+
+- A queued task that runs longer than its five-minute lease is no longer handed back to the
+  queue and run a second time while its worker is alive and its renewals land. The worker
+  renews the lease while the run executes, and a renewal never takes back a row the reaper or
+  another worker now holds. Renewal stops one lease after the run's execution deadline, so a
+  run that never returns still loses its lease and is requeued or failed as before.
+
+- A finished queued task records when it ended, its exit code and its error detail on its row,
+  in the same write as its final status. A task the reaper fails after its last lease lapses
+  records its end and the reason, with no exit code.
+
+- A remote run's `run.json` is closed in one place. Closing the run's state row writes it, with
+  the outputs and error when `li remote run` has them, so a run closed by `li remote run`, by the
+  sweep of earlier runs or by `li kill` gets its `run.json` from the same code. `li remote run`
+  writes `run.json` itself only for a run that has no row, or whose row could not be closed.
+
+- Opening the state store no longer fails with `database is locked` when several connections
+  open a new store file at the same moment. SQLite refuses one of two connections that both switch
+  the file to WAL without waiting out the busy timeout; that connection now asks again, and the
+  second ask waits like any other statement. Any other error is raised as before.
+
+- The wait before a pull request is read again for `result_within` is forgotten once its
+  schedule is deleted, disabled or no longer polls GitHub, instead of staying in the
+  scheduler's memory until it restarts.
+
+- A pull request that keeps failing to read for `result_within` stays at the longest wait
+  between reads. After about a thousand failures in a row the doubled wait overflowed, and
+  the pull request was read on every pass from then on.
+
+- A state store open or write no longer fails with "database is locked" while another
+  connection in the same process holds the write lock. A statement that had failed left its
+  cursor to the garbage collector, and a collection on the event loop thread then waited on
+  the lock of the connection that was waiting, stopping the loop and the writer with it until
+  the busy timeout ran out. Such a cursor is now closed on its connection's own thread when
+  the statement fails.
+
+- A writable state store connection made while another open in the same process was reading the
+  store's write-ahead log could fail every write with "attempt to write a readonly database".
+
+- On Linux and macOS the completion marker check no longer reads a file outside the working
+  directory when a parent directory is replaced by a link between the path check and the open; the
+  marker then counts as missing.
+
 ## [1.2.0] - 2026-12-02
 
 ### Added
