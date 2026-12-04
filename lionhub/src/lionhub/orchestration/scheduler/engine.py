@@ -118,6 +118,7 @@ _RESULT_READS_PER_PASS = 10
 # with each failure in a row up to the most.
 _RESULT_READ_RETRY_SECONDS = 60.0
 _RESULT_READ_RETRY_MAX_SECONDS = 3600.0
+_RESULT_READ_RETRY_DOUBLINGS = 32
 
 # schedule_runs has no 'completed_empty' or 'aborted' status; _reconcile_dispatched_orphans() maps
 # the invocation-vocabulary result onto the nearest schedule_run status, and the finer distinction
@@ -1531,6 +1532,10 @@ class SchedulerEngine:
             self._drop_github_batch(sid)
         for sid in [sid for sid in self._github_poll_attempts if sid not in polled]:
             del self._github_poll_attempts[sid]
+        # A head's read wait is otherwise dropped only by its own schedule's due pass, which a
+        # schedule deleted, disabled or no longer polling GitHub never runs again.
+        for key in [key for key in self._result_read_retry if key[0] not in polled]:
+            del self._result_read_retry[key]
 
         def schedule_order(schedule: dict) -> float:
             # Every row is admitted in oldest-due order, a poll row at the due instant of its next
@@ -1871,9 +1876,11 @@ class SchedulerEngine:
         pull = await github_pull_head(repo, pr_number)
         if pull is None:
             failures = 1 if retry is None else retry[1] + 1
-            delay = min(
-                _RESULT_READ_RETRY_SECONDS * 2 ** (failures - 1), _RESULT_READ_RETRY_MAX_SECONDS
-            )
+            # The count goes on growing while the reads keep failing, and past about a thousand
+            # the power no longer fits a float; the wait is long past its most well before
+            # _RESULT_READ_RETRY_DOUBLINGS.
+            doublings = min(failures - 1, _RESULT_READ_RETRY_DOUBLINGS)
+            delay = min(_RESULT_READ_RETRY_SECONDS * 2**doublings, _RESULT_READ_RETRY_MAX_SECONDS)
             self._result_read_retry[key] = (now + delay, failures)
             return
         self._result_read_retry.pop(key, None)

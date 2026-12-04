@@ -393,6 +393,29 @@ async def test_the_wait_after_failed_reads_stops_growing_at_its_most(
 
 
 @pytest.mark.asyncio
+async def test_a_long_run_of_failed_reads_keeps_the_longest_wait(db, results, github, alerts):
+    """Past about a thousand failures the doubled wait no longer fits a float; it must not grow."""
+    schedule = await _schedule(db, results)
+    engine = SchedulerEngine(svc=_Service(db))
+    await _seen(engine, schedule, (7, _A))
+    github.pulls[7] = None
+    most = engine_module._RESULT_READ_RETRY_MAX_SECONDS
+    at = _NOW + _WITHIN + 1
+
+    await engine._check_result_deadlines(schedule, at)
+    [key] = engine._result_read_retry
+    engine._result_read_retry[key] = (at, 1100)
+
+    for _ in range(3):
+        await engine._check_result_deadlines(schedule, at)
+        await engine._check_result_deadlines(schedule, at + most - 1)
+        at += most
+
+    assert len(github.asked) == 4
+    assert engine._result_read_retry[key] == (at, 1103)
+
+
+@pytest.mark.asyncio
 async def test_one_pass_reads_github_at_most_its_cap(db, results, github, alerts):
     """Due heads past the cap wait for the next pass; a completed head past it still settles."""
     schedule = await _schedule(db, results)
