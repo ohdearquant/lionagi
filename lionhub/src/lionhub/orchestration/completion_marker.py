@@ -177,39 +177,35 @@ _OPENS_BY_COMPONENT = (
 )
 
 
-def _open_resolved(root: Path, target: Path, root_id: tuple[int, int]) -> int:
+def _open_resolved(root_fd: int | None, root: Path, target: Path) -> int:
     """A descriptor of *target*, a resolved path under the resolved *root*, opened to read.
 
     The file is opened without waiting and, where the platform has ``O_NOFOLLOW``, without
     following a link at its last component.
-    Where :data:`_OPENS_BY_COMPONENT` holds, *root* is opened first and must still be the
-    directory *root_id* (its device and inode) names, and each directory after it is opened
-    from the one before it without following a link, so a different directory at *root*, or a
-    link or a non-directory met on the way, which the resolved path did not hold, raises
-    ``OSError``. Elsewhere *target* is opened as one path.
+    With *root_fd*, a descriptor of *root* held since before *target* was resolved, the walk
+    starts there and opens each directory after it from the one before it without following a
+    link, so a link or a non-directory met on the way, which the resolved path did not hold,
+    raises ``OSError``. *root_fd* stays open. Without it *target* is opened as one path.
     Raises ``OSError`` when nothing opens.
     """
     file_flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
-    if not _OPENS_BY_COMPONENT:
+    if root_fd is None:
         return os.open(target, file_flags)
     parts = target.relative_to(root).parts
     if not parts:
         # A link to the working directory itself: a directory, not a marker file.
         raise IsADirectoryError(str(target))
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    fd = root_fd
     try:
-        opened = os.fstat(fd)
-        if (opened.st_dev, opened.st_ino) != root_id:
-            # The working directory, or a directory above it, was replaced after the target
-            # was resolved and compared: the walk would start somewhere else.
-            raise FileNotFoundError(str(root))
         for part in parts[:-1]:
             parent = fd
             fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-            os.close(parent)
+            if parent != root_fd:
+                os.close(parent)
         return os.open(parts[-1], file_flags, dir_fd=fd)
     finally:
-        os.close(fd)
+        if fd != root_fd:
+            os.close(fd)
 
 
 def check_marker(marker: CompletionMarker, cwd: str | Path) -> str:
@@ -220,15 +216,31 @@ def check_marker(marker: CompletionMarker, cwd: str | Path) -> str:
     with errors replaced. A path that cannot be resolved or read, or that is not a regular
     file, counts as MISSING: no readable file was there to show the marker cleared. The file is
     opened without waiting, so a pipe or device at the path cannot hold the check, and the run's
-    deadline with it. Where the platform allows, the open walks the resolved path from *cwd*
-    without following a link, starting from the directory found at *cwd* before the path was
-    resolved, so a link put in place of a directory after the resolve, or another directory put
-    at *cwd*, counts as MISSING; elsewhere it is not caught, and the read then decides only
-    whether the run continues (ADR-0108 Amendment 3, Check).
+    deadline with it. Where the platform allows, *cwd* is opened before the path is resolved
+    and the open walks the resolved path from that descriptor without following a link, so a
+    link put in place of a directory after the resolve counts as MISSING, and a directory put
+    at *cwd* or above it after the open is never read. That open is by path and follows links,
+    so a directory or a link put at *cwd* or above it between its resolve and the open is the
+    one read. Elsewhere neither is caught, and the read then decides only whether the run
+    continues (ADR-0108 Amendment 3, Check).
     """
     root = Path(cwd).resolve()
+    root_fd = None
+    if _OPENS_BY_COMPONENT:
+        try:
+            root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        except OSError:
+            return MISSING
     try:
-        found = os.stat(root)
+        return _read_state(marker, root_fd, root)
+    finally:
+        if root_fd is not None:
+            os.close(root_fd)
+
+
+def _read_state(marker: CompletionMarker, root_fd: int | None, root: Path) -> str:
+    """The state :func:`check_marker` reports, the working directory held as *root_fd*."""
+    try:
         target = (root / marker.file).resolve()
     except (OSError, RuntimeError):
         # A loop of symbolic links resolves to no file.
@@ -236,7 +248,7 @@ def check_marker(marker: CompletionMarker, cwd: str | Path) -> str:
     if not target.is_relative_to(root):
         return OUTSIDE
     try:
-        fd = _open_resolved(root, target, (found.st_dev, found.st_ino))
+        fd = _open_resolved(root_fd, root, target)
     except OSError:
         return MISSING
     try:
