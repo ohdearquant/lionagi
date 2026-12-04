@@ -74,7 +74,7 @@ async def test_mcp_detail_reports_unsupported_checkpoint(tmp_path, monkeypatch, 
             assert run_id == _RUN_ID
             return [{"id": "synthetic-session", "updated_at": 1}]
 
-    async def get_session(session_id):
+    async def get_session(session_id, **_kwargs):
         assert session_id == "synthetic-session"
         return {
             "graph": {"nodes": [{"id": "base-child"}, {"id": "journal-child"}]},

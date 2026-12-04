@@ -724,12 +724,14 @@ async def session_detail(arguments: dict[str, Any]) -> dict[str, Any]:
     from lionhub.serve.daemon.services import sessions as sessions_service
 
     source = "store"
+    # The tool reports message_stats, a lifetime statistic, so both reads name the mode.
     try:
         row = await sessions_service.get_session(
             args.session_id,
             message_limit=args.message_limit,
             message_offset=0,
             message_cursor=args.message_cursor,
+            stats="inline",
         )
     except sessions_service.MessageCursorError:
         if args.message_cursor is None:
@@ -739,6 +741,7 @@ async def session_detail(arguments: dict[str, Any]) -> dict[str, Any]:
             message_limit=args.message_limit,
             message_offset=0,
             message_cursor=None,
+            stats="inline",
         )
         source = "fallback"
     if row is None:
