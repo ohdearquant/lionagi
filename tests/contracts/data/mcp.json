@@ -413,6 +413,23 @@
             "default": false,
             "x-flag": "--no-mcp-config"
           },
+          "completion_file": {
+            "type": "string",
+            "description": "A file under the working directory that holds the `completion_marker` text until the task is done. When a turn ends with the text still there, or the file missing, the run takes another turn on the same branch, up to `max_continuations`; after the last it ends completed_empty (run.completed_empty.marker_present). Defaults to the profile's completion_marker.file.",
+            "x-flag": "--completion-file"
+          },
+          "completion_marker": {
+            "type": "string",
+            "description": "The one line of text, at most 200 characters, that `completion_file` holds until the task is done. Defaults to the profile's completion_marker.text.",
+            "x-flag": "--completion-marker"
+          },
+          "max_continuations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "description": "How many more turns the run may take while the completion marker is present, 0 to 5; 0 checks the marker without continuing. Defaults to the profile's completion_marker.max_continuations, else 1. Refused without a completion file.",
+            "x-flag": "--max-continuations"
+          },
           "yolo": {
             "type": "boolean",
             "description": "Auto-approve the agent's tool calls, so an unattended run is never left waiting.",
