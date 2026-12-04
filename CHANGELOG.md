@@ -93,8 +93,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - `li remote run --output PATH` brings back the file a remote leg leaves at `PATH` in its
   worktree. Once every process in the leg's process group has ended, and before the worktree is
   removed, the leg host keeps each named file in its blob store by SHA-256 and lists it in the result's
-  `outputs`; `li remote run` downloads it into `--output-dir` (default
-  `./remote-outputs/<invocation id>`), checks its size and digest, never overwrites a file, and
+  `outputs`; `li remote run` downloads it into `--output-dir` (by default
+  the local run's artifacts directory), checks its size and digest, never overwrites a file, and
   exits non-zero when an output was not brought back. The host refuses a symbolic link, a
   non-regular file, a file with more than one link and a file on another device, and records why
   for each path. `GET /api/leg-blobs/{sha256}` serves a stored blob.
