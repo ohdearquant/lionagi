@@ -575,6 +575,12 @@
       "run_schedule",
       "run_schedule_quick_create"
     ],
+    "lionhub/src/lionhub/serve/cli/session.py": [
+      "add_session_subparser",
+      "machine_result",
+      "public_session",
+      "run_session"
+    ],
     "lionhub/src/lionhub/serve/cli/skill.py": [
       "list_skill_names",
       "read_skill_body",

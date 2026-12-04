@@ -354,6 +354,8 @@ the block regime, so it holds no number block; its records carry sequential numb
   Numbering)
 - [ADR-0115](ADR-0115-orchestration-guidance-as-an-enforced-pack.md) — Orchestration
   guidance as an enforced pack (sequential number; see Numbering)
+- [ADR-0143](ADR-0143-named-interactive-sessions.md): Named interactive sessions
+  (sequential number; see Numbering)
 
 Remaining areas land here as their records are accepted.
 

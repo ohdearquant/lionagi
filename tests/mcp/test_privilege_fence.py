@@ -88,6 +88,16 @@ REVIEWED_PATHS = frozenset(
         "schedule status",
         "schedule trigger",
         "schedule validate",
+        # Read-only: list and show open the store read-only and judge each session's
+        # liveness from its recorded pid and start time without writing.
+        "session list",
+        "session show",
+        # Ends one named session: SIGTERM, then SIGKILL after a grace period, only
+        # while the pid still carries the recorded start time, and to the program's
+        # process group only when that group is provably the session's own. A
+        # process owned by another user is refused. Start and resume are not on this
+        # surface, so nothing here launches a program.
+        "session end",
         "state ls",
         "state stats",
         # Read-only: reads the recorded schema version over a read-only

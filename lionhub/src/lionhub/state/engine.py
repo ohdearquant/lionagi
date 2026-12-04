@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import logging
@@ -170,13 +171,36 @@ class _RollbackOnCloseConnection(sqlite3.Connection):
             super().close()
 
 
+def _close_on_failure(cursor: sqlite3.Cursor, fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """Call *fn* on the driver thread and close *cursor* there if the call raises.
+
+    A statement that fails while it runs stays in use until it is reset a second time, and
+    that reset takes its connection's lock. SQLAlchemy's aiosqlite adapter does not close
+    the cursor of a statement that raised, and the exception keeps that cursor in a reference
+    cycle, so the reset waited for a garbage collection on whatever thread ran one. A
+    connection waiting for the write lock holds its own lock for the whole wait: a collection
+    on the event loop thread then stopped the loop until that wait gave up, the writer it was
+    waiting for included. Closing the cursor here does the reset on the thread that owns the
+    connection, before anything else can wait on it.
+    """
+    try:
+        return fn(*args, **kwargs)
+    except BaseException:
+        # The call's own error is the one to raise; a cursor that cannot close belongs to a
+        # connection that is already closed, which has no lock left to wait on.
+        with contextlib.suppress(sqlite3.Error):
+            cursor.close()
+        raise
+
+
 @functools.cache
 def _stop_once_class(cls: type) -> type:
     """A subclass of the aiosqlite connection class *cls* that stops once.
 
     Every ``stop()`` returns the first call's future, and once stopped, the
     connection refuses new work with "no active connection", the error aiosqlite
-    gives once its sqlite3 connection is gone.
+    gives once its sqlite3 connection is gone. A call on one of its sqlite3 cursors
+    closes that cursor when the call fails (see ``_close_on_failure``).
     """
 
     class StopOnceConnection(cls):
@@ -191,6 +215,11 @@ def _stop_once_class(cls: type) -> type:
         async def _execute(self, fn, *args, **kwargs):
             if getattr(self, "_first_stop", _NOT_STOPPED) is not _NOT_STOPPED:
                 raise ValueError("no active connection")
+            # Every call an aiosqlite cursor makes arrives here as a bound method of its
+            # sqlite3 cursor; that cursor is closed on the driver thread if the call fails.
+            cursor = getattr(fn, "__self__", None)
+            if isinstance(cursor, sqlite3.Cursor):
+                return await super()._execute(_close_on_failure, cursor, fn, *args, **kwargs)
             return await super()._execute(fn, *args, **kwargs)
 
         @property

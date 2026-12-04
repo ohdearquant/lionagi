@@ -841,6 +841,23 @@ _REGISTERED: tuple[Verb, ...] = (
         "One plugin's version, trust state, and everything its manifest declares.",
         admits=("name",),
     ),
+    _machine(
+        "session list",
+        "Named interactive sessions, newest first, each judged live or ended as of this "
+        "read: the live ones, or every one with all.",
+        admits=("all", "limit"),
+    ),
+    _machine(
+        "session show",
+        "One named interactive session: its account, conversation id, process and state.",
+        admits=("name",),
+    ),
+    _machine(
+        "session end",
+        "Stop a live named interactive session: SIGTERM to its terminal job, SIGKILL "
+        "after five seconds, then the end recorded.",
+        admits=("name",),
+    ),
 )
 
 
@@ -957,6 +974,15 @@ ABSENT: tuple[AbsentVerb, ...] = (
         ("start",),
         "The Studio server.",
         _LONG_RUNNING,
+    ),
+    *_absent(
+        "session",
+        ("start", "resume"),
+        "Running a named interactive session.",
+        (
+            "it runs the provider's interactive program in the caller's own terminal for "
+            "as long as the session lives, and this server has no terminal to give it"
+        ),
     ),
     AbsentVerb(
         name="mirror",

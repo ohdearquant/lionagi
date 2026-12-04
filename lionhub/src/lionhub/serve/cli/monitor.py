@@ -1180,13 +1180,36 @@ async def _run_table(
                 rows = await _gather_table_rows(
                     db, since=since, entity_type=entity_type, project=project
                 )
+                live = await _gather_live_sessions(db)
             table = _format_table(rows)
+            if session_line := _format_session_line(live):
+                table = f"{table}\n{session_line}"
     except Exception as exc:  # noqa: BLE001
         # A catch-all around a store open, so the message can be one that names
         # the store. Masked here for the same reason the envelope sinks are.
         raise _MonitorReadError(f"error reading state.db: {mask_credentials(str(exc))}") from None
     line = _format_subagent_line(await _subagent_status())
     return f"{table}\n{line}" if line else table
+
+
+async def _gather_live_sessions(db: Any, *, persist: bool = True) -> list[dict[str, Any]]:
+    """The live interactive sessions (ADR-0143), each judged as of this read."""
+    from lionhub.agent.interactive_sessions import list_sessions
+
+    return await list_sessions(db, persist=persist)
+
+
+def _format_session_line(sessions: list[dict[str, Any]]) -> str | None:
+    """One line of live interactive sessions (ADR-0143), e.g.
+    ``sessions: work (claude_code/opus, max-a) pid 4242``; None when there are none."""
+    parts = []
+    for row in sessions:
+        where = f"pid {row['pid']}" if row.get("pid") else row.get("state", "starting")
+        account = f", {row['account']}" if row.get("account") else ""
+        parts.append(
+            f"{row['name']} ({row.get('provider')}/{row.get('model') or '-'}{account}) {where}"
+        )
+    return f"sessions: {'; '.join(parts)}" if parts else None
 
 
 async def _run_detail(entity_id: str) -> str:
@@ -2209,19 +2232,25 @@ async def _machine_monitor_data(
         "type": entity_type,
         "project": project,
     }
+    from .session import public_session
+
     async with readonly_state_db() as (db, why):
         if db is None:
             return {
                 "entities": why,
                 "filters": filters,
                 "subagents": await _subagent_status(),
+                "interactive_sessions": why,
                 "observed_at": time.time(),
             }
         entities = await _gather_entities(db, since=since, entity_type=entity_type, project=project)
+        # Judged now, without writing: this store is open read-only (ADR-0143).
+        live = await _gather_live_sessions(db, persist=False)
     return {
         "entities": _available([_machine_entity(kind, row) for kind, row in entities]),
         "filters": filters,
         "subagents": await _subagent_status(),
+        "interactive_sessions": _available([public_session(row) for row in live]),
         "observed_at": time.time(),
     }
 

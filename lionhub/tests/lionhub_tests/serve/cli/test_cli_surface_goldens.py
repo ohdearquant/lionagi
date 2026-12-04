@@ -147,6 +147,7 @@ TOP_LEVEL_COMMANDS = [
     "remote",
     "runs",
     "schedule",
+    "session",
     "state",
     "stats",
     "studio",
