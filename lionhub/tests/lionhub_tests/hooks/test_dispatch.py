@@ -374,6 +374,35 @@ def test_a_permission_request_deny_ends_the_chain_and_an_allow_is_answered(env: 
     assert "'maybe'" in result.stderr
 
 
+def test_the_permission_request_shape_on_another_event_ends_nothing(env: Env) -> None:
+    marker = env.path("third-ran")
+    deny = env.script(behavior("deny"))
+    odd = env.script(behavior("maybe"))
+    third = env.script(touch(marker))
+    env.settings({"PreToolUse": [group(hook(deny), hook(odd), hook(third))]})
+    result = env.run("PreToolUse", TOOL)
+    assert result.exit_code == 0
+    assert "permissionDecision" not in result.stdout
+    assert marker.exists()
+
+
+def test_a_permission_request_allow_keeps_an_earlier_allows_updated_input(env: Env) -> None:
+    rewrite = env.script(
+        "print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest', "
+        "'decision': {'behavior': 'allow', 'updatedInput': {'path': 'kept'}}}}))\n"
+    )
+    plain = env.script(behavior("allow"))
+    env.settings(
+        {
+            "PermissionRequest": [
+                group(hook(rewrite, direction="harness"), hook(plain, direction="harness"))
+            ]
+        }
+    )
+    specific = answer(env.run("PermissionRequest", TOOL))["hookSpecificOutput"]
+    assert specific["decision"] == {"behavior": "allow", "updatedInput": {"path": "kept"}}
+
+
 # --- Failure ----------------------------------------------------------------------------
 
 

@@ -436,7 +436,7 @@ async def _dispatch(
             NESTED_ENV: session_digest if session_digest is not None else _NO_SESSION_MARK,
         }
         outcome = await _run_entry(
-            entry, payload, project_dir, min(entry.timeout, remaining), extra_env
+            entry, payload, project_dir, min(entry.timeout, remaining), extra_env, event
         )
 
         if outcome.kind in ("failed", "untrusted") and claimed and windows is not None:
@@ -736,6 +736,7 @@ async def _run_entry(
     cwd: str,
     timeout: float,
     extra_env: Mapping[str, str],
+    event: str,
 ) -> _Outcome:
     """Run *entry* through the D4 adapter's process runner and read its answer."""
     from lionhub.hooks.external import _HookTimeoutError, _run_hook_process
@@ -755,7 +756,7 @@ async def _run_entry(
     finally:
         if bound is not None:
             shutil.rmtree(bound.private_dir, ignore_errors=True)
-    return _read_answer(returncode, stdout.data, stdout.truncated, stderr.data)
+    return _read_answer(returncode, stdout.data, stdout.truncated, stderr.data, event)
 
 
 def _bind(entry: _Entry, cwd: str) -> tuple[Any, str | None]:
@@ -779,8 +780,10 @@ def _bind(entry: _Entry, cwd: str) -> tuple[Any, str | None]:
     return None, f"{why}; run `li hooks trust` to approve it"
 
 
-def _read_answer(returncode: int, stdout: bytes, truncated: bool, stderr: bytes) -> _Outcome:
-    """Read an entry's exit code and output with the harness's rules."""
+def _read_answer(
+    returncode: int, stdout: bytes, truncated: bool, stderr: bytes, event: str
+) -> _Outcome:
+    """Read an entry's exit code and output with the harness's rules for *event*."""
     from lionhub.hooks.external import _MAX_STDOUT_BYTES
 
     if returncode == 2:
@@ -800,11 +803,11 @@ def _read_answer(returncode: int, stdout: bytes, truncated: bool, stderr: bytes)
         return _Outcome("answered", plain=text)
     if not isinstance(data, dict):
         return _Outcome("answered", plain=text)
-    return _judge(data)
+    return _judge(data, event)
 
 
-def _judge(data: dict[str, Any]) -> _Outcome:
-    """Classify a JSON answer: a refusal ends the chain, anything else is merged."""
+def _judge(data: dict[str, Any], event: str) -> _Outcome:
+    """Classify a JSON answer to *event*: a refusal ends the chain, anything else is merged."""
     if data.get("continue") is False:
         return _Outcome("relayed", data=data)
     decision = data.get("decision")
@@ -833,8 +836,10 @@ def _judge(data: dict[str, Any]) -> _Outcome:
             )
         if permission == "deny":
             return _Outcome("relayed", data=data)
-    if "decision" in specific:
-        # A PermissionRequest answer: {"decision": {"behavior": "allow" | "deny", ...}}.
+    if event == "PermissionRequest" and "decision" in specific:
+        # A PermissionRequest answer: {"decision": {"behavior": "allow" | "deny", ...}}. The
+        # shape is read on that event alone: elsewhere the harness ignores it, so relaying it
+        # would end the chain on an answer that refuses nothing and skip the entries after it.
         choice = specific["decision"]
         behavior = choice.get("behavior") if isinstance(choice, dict) else None
         if not isinstance(behavior, str) or behavior not in _PERMISSION_BEHAVIORS:
@@ -872,7 +877,8 @@ def _merge(
     """One answer for the entries that answered without refusing.
 
     On ``PreToolUse`` an ask outranks an allow, and an allow carries the last ``updatedInput``.
-    On ``PermissionRequest`` the last allowing entry's decision is the answer.
+    On ``PermissionRequest`` the last allowing entry's decision is the answer, and it carries the
+    last ``updatedInput`` an allowing entry gave when it names none itself.
     Context is joined in entry order up to the cap, ``systemMessage`` is joined, and
     ``suppressOutput`` is set when any entry set it.
     """
@@ -882,11 +888,14 @@ def _merge(
     messages: list[str] = []
     suppress = False
     granted: dict[str, Any] | None = None
+    granted_input: dict[str, Any] | None = None
     for entry, outcome in answered:
         specific = _specific(outcome)
         choice = specific.get("decision")
         if isinstance(choice, dict) and choice.get("behavior") == "allow":
             granted = choice
+            if isinstance(choice.get("updatedInput"), dict):
+                granted_input = choice["updatedInput"]
         permission = specific.get("permissionDecision")
         reason = specific.get("permissionDecisionReason")
         reason = reason if isinstance(reason, str) else ""
@@ -921,6 +930,8 @@ def _merge(
         if joined:
             specific_out["permissionDecisionReason"] = joined
     if event == "PermissionRequest" and granted is not None:
+        if "updatedInput" not in granted and granted_input is not None:
+            granted = {**granted, "updatedInput": granted_input}
         specific_out["decision"] = granted
     if contexts:
         specific_out["additionalContext"] = _join_context(contexts)
