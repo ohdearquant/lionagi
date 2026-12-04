@@ -53,7 +53,8 @@ effort and account from the agent profile. Only the `claude_code` and `codex` pr
 interactive program, and any other refuses. The account is resolved as `li agent` resolves it, and
 `--account` overrides the profile's. lionagi takes the account slot (D3), records the row, and runs
 the program in the caller's terminal in the foreground until it exits, then records the exit code.
-No first prompt is passed; the person types it.
+A program ended by signal N is recorded with the code -N and `li session start` exits with
+128 + N, as a shell reports a job. No first prompt is passed; the person types it.
 
 Claude Code is started with a conversation id lionagi chooses (`--session-id`), so the row has it
 before the program runs. Codex chooses its own: lionagi takes it from the rollout file Codex writes
@@ -90,8 +91,10 @@ the row the same way and marks the end as not recorded.
 `li session resume NAME [--account ACCOUNT]` relaunches an ended session's conversation in the
 caller's terminal, in the session's working directory, on the account it last ran on unless
 `--account` names another. A move to another account is appended to the row's account history
-with its time. A resume refuses while the session is live, when no conversation id was recorded,
-and when the working directory no longer exists. A Codex resume also refuses when the account's
+with its time. A resume refuses while the session is live, when its first launch never started
+the program (a Claude Code row holds the conversation id chosen before that launch, and it names
+no conversation), when no conversation id was recorded, and when the working directory no longer
+exists. Its exit status is reported as a start's is. A Codex resume also refuses when the account's
 Codex home is not the one that wrote the conversation, because Codex finds a conversation only in
 the home that wrote it.
 
@@ -100,9 +103,13 @@ the home that wrote it.
 `li session end NAME` sends SIGTERM to the program, to its process group when that is not the
 caller's, and SIGKILL after five seconds if it is still running. It signals only a process whose
 start time matches the record. The end is recorded with the reason `ended`. Ending a session that
-has already ended reports how it ended and signals nothing. Ending a session whose program cannot
-be checked closes its record without any signal and answers `closed_unchecked`, so the name and
-the terminal are free again; whoever can see that process stops it by hand if it still runs.
+has already ended reports how it ended and signals nothing. Ending a session whose program has
+exited while its launcher is still recording that closes the record with the reason `exited`,
+which the launcher would write, and signals nothing. Ending a session whose program cannot be
+checked closes its record without any signal and answers `closed_unchecked`, so the name and
+the terminal are free again; whoever can see that process stops it by hand if it still runs. A
+program that was sent SIGTERM and then cannot be checked gets the same answer, without SIGKILL,
+because nothing confirmed that it stopped.
 
 ### D7: Surfaces
 
@@ -146,7 +153,10 @@ run as they do in a session started by hand; lionagi gives them no path of its o
   program's arguments.
 - An end does not signal a process whose start time differs from the record.
 - An end of a session whose program cannot be checked closes the record, signals nothing and
-  answers `closed_unchecked`.
+  answers `closed_unchecked`; one whose program cannot be checked after SIGTERM answers the same.
+- An end of a session whose program has exited records `exited` and signals nothing.
+- A resume of a session whose first launch never started refuses.
+- A program ended by a signal is recorded as -N and reported as 128 + N.
 - A Codex resume across homes refuses, and a conversation another session has claimed is not
   taken again.
 - The machine channel refuses start and resume as unavailable, and the MCP catalog lists them as

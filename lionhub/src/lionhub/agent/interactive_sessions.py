@@ -542,7 +542,8 @@ async def _run_launch(
     conversation: str | None,
     popen: Callable[..., Any],
 ) -> int:
-    """Run the child in this terminal until it exits, keeping its row and slot current."""
+    """Run the child in this terminal until it exits, keeping its row and slot current; its
+    exit status, which is 128 + N when signal N ended it, as a shell reports a job."""
     from lionagi.ln._proc import process_create_time
     from lionagi.ln.concurrency import sleep
 
@@ -608,7 +609,9 @@ async def _run_launch(
                 "WHERE id = :id AND launch = :launch",
                 {"now": time.time(), "code": code, "id": row_id, "launch": launch_no},
             )
-        return code
+        # The row keeps the child's own return code, -N for signal N, which no exit code can
+        # be; the caller exits with the shell's 128 + N, which a status of -N would wrap to.
+        return 128 - code if code < 0 else code
     finally:
         # The slot is held while the child lives (D3). After a failed write or a cancellation
         # with the child still running it is left to ADR-0133's cleanup, which the child
@@ -658,7 +661,8 @@ async def start_session(
     parent_env: Mapping[str, str] | None = None,
     popen: Callable[..., Any] = subprocess.Popen,
 ) -> int:
-    """Start session *name* in *terminal* and run it until its program exits; its exit code.
+    """Start session *name* in *terminal* and run it until its program exits; its exit status
+    (128 + N when signal N ended the program).
 
     Refused, with nothing recorded: a live session already holds the name or the terminal;
     the profile does not run Claude Code or Codex; the account does not resolve; the
@@ -744,9 +748,11 @@ async def resume_session(
     popen: Callable[..., Any] = subprocess.Popen,
 ) -> int:
     """Relaunch ended session *name*'s conversation in *terminal* on *account* (default: the
-    one it last ran on) and run it until its program exits; its exit code.
+    one it last ran on) and run it until its program exits; its exit status (128 + N when
+    signal N ended the program).
 
-    Refused: the session is live; no conversation id was recorded; a Codex session would move
+    Refused: the session is live; its first launch never started the program; no
+    conversation id was recorded; a Codex session would move
     to another Codex home, where ``codex resume`` cannot find the thread; the account does not
     resolve or its slot is taken; another live session holds the terminal.
     """
@@ -757,6 +763,14 @@ async def resume_session(
         _refuse_held(name, terminal, await _clear_dead(db, name=name, terminal=terminal))
     if row["state"] != "ended":
         raise InteractiveSessionError("conflict", f"session {name!r} is {row['state']}.")
+    if row.get("end_reason") == "failed_to_start" and int(row["launch"]) == 1:
+        # A Claude Code row holds the conversation id chosen before the launch; the program
+        # never ran, so that id names no conversation for `--resume` to find.
+        raise InteractiveSessionError(
+            "conflict",
+            f"session {name!r} never started its program, so there is no conversation to "
+            "resume; start it again with `li session start`.",
+        )
     conversation = row.get("provider_session_id")
     if not conversation:
         raise InteractiveSessionError(
@@ -864,8 +878,12 @@ async def end_session(
 
     The process is signalled only while its pid still carries the recorded start time. A
     session that had already ended is reported as it is, and one found dead is closed as such.
-    A session whose process cannot be checked is closed without a signal, with the outcome
-    ``closed_unchecked``: whoever can see that process stops it themselves.
+    A session whose program has already exited, while its launcher records that, is closed
+    with the reason ``exited`` and nothing is signalled. A session whose process cannot be
+    checked is closed without a signal, with the outcome ``closed_unchecked``: whoever can see
+    that process stops it themselves. A session whose process was signalled and could not be
+    checked afterwards gets the same outcome, since nothing confirmed that it stopped.
+    ``signalled`` says whether a signal was sent.
     """
     from lionagi.ln.concurrency import sleep
 
@@ -874,24 +892,50 @@ async def end_session(
     async with store() as db:
         row = await get_session(db, name)
         if row["state"] == "ended":
-            return {"session": row, "ended": False, "outcome": row.get("end_reason") or "ended"}
+            return {
+                "session": row,
+                "ended": False,
+                "outcome": row.get("end_reason") or "ended",
+                "signalled": False,
+            }
         if row["state"] == "starting" or row.get("pid") is None:
             raise InteractiveSessionError(
                 "conflict", f"session {name!r} is still starting; end it once it runs."
             )
+        pid, started = row["pid"], row.get("pid_started")
+        alive = _process_alive(pid, started)
+        if alive is False:
+            # The program has exited and its launcher is recording that: nothing is ended
+            # here. The record is closed with the reason the launcher writes, which the
+            # launcher's own later write keeps while it adds the exit code.
+            await db.execute(
+                f"UPDATE {_TABLE} SET ended_at = COALESCE(ended_at, :now), "  # noqa: S608
+                "end_reason = COALESCE(end_reason, 'exited'), updated_at = :now "
+                "WHERE id = :id AND launch = :launch",
+                {"now": time.time(), "id": row["id"], "launch": row["launch"]},
+            )
+            after = await get_session(db, name)
+            return {
+                "session": after,
+                "ended": False,
+                "outcome": after.get("end_reason") or "exited",
+                "signalled": False,
+            }
         marked = await _write(
             db,
             f"UPDATE {_TABLE} SET end_reason = 'ended', updated_at = :now "  # noqa: S608
             "WHERE id = :id AND launch = :launch AND ended_at IS NULL",
             {"now": time.time(), "id": row["id"], "launch": row["launch"]},
         )
-    pid, started = row["pid"], row.get("pid_started")
     # None: the pid exists but its start time cannot be read (another user's process, for
     # one), so it is never signalled; the record is closed below and the outcome says so.
-    unchecked = bool(marked) and _process_alive(pid, started) is None
-    if marked and not unchecked and _process_alive(pid, started):
+    unchecked = bool(marked) and alive is None
+    stopping = bool(marked) and alive is True
+    signalled = False
+    if stopping:
         try:
             _signal(pid, signal.SIGTERM)
+            signalled = True
         except PermissionError:
             async with store() as db:
                 await db.execute(
@@ -915,7 +959,12 @@ async def end_session(
             while _process_alive(pid, started) and time.monotonic() < deadline + grace:
                 await sleep(0.1)
     async with store() as db:
-        if not _process_alive(pid, started):
+        final = _process_alive(pid, started)
+        if stopping and final is None:
+            # The process table could not be read once the stop began, so the wait ended
+            # and SIGKILL was not sent: nothing confirmed that the program stopped.
+            unchecked = True
+        if not final:
             await db.execute(
                 f"UPDATE {_TABLE} SET ended_at = COALESCE(ended_at, :now), "  # noqa: S608
                 "end_reason = COALESCE(end_reason, 'ended'), updated_at = :now "
@@ -928,4 +977,4 @@ async def end_session(
         outcome = "still_running"
     else:
         outcome = "closed_unchecked" if unchecked else "ended"
-    return {"session": after, "ended": ended, "outcome": outcome}
+    return {"session": after, "ended": ended, "outcome": outcome, "signalled": signalled}

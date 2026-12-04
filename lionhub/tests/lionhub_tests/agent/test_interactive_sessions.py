@@ -45,6 +45,8 @@ if thread and sys.argv[1:2] != ["resume"]:
     with open(os.path.join(day, "rollout-2026-12-03T00-00-00-" + thread + ".jsonl"), "w") as f:
         f.write(json.dumps(meta) + "\\n")
 time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
+if os.environ.get("FAKE_SIGNAL"):
+    os.kill(os.getpid(), int(os.environ["FAKE_SIGNAL"]))
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 """
 
@@ -83,7 +85,12 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setenv("FAKE_RECORD", str(tmp_path / "launches.jsonl"))
     monkeypatch.setenv("CODEX_HOME", str(codex["one"]))
-    for name in ("LIONAGI_SUBAGENT_ACCOUNT", "LIONAGI_SUBAGENT_ACCOUNT_CAP", "FAKE_SLEEP"):
+    for name in (
+        "LIONAGI_SUBAGENT_ACCOUNT",
+        "LIONAGI_SUBAGENT_ACCOUNT_CAP",
+        "FAKE_SLEEP",
+        "FAKE_SIGNAL",
+    ):
         monkeypatch.delenv(name, raising=False)
     work = tmp_path / "work"
     work.mkdir()
@@ -244,6 +251,19 @@ def test_the_exit_code_is_returned_and_recorded(env, monkeypatch):
     monkeypatch.setenv("FAKE_EXIT", "3")
     assert _run(_start(env)) == 3
     assert _run(_rows(env))[0]["exit_code"] == 3
+
+
+def test_a_program_ended_by_a_signal_exits_as_a_shell_reports_it(env, monkeypatch):
+    """The row keeps -N, which no exit code can be; the command exits with 128 + N."""
+    env.profile("worker", model="claude_code/sonnet")
+    monkeypatch.setenv("FAKE_SIGNAL", str(int(signal.SIGTERM)))
+    assert _run(_start(env)) == 128 + signal.SIGTERM
+    row = _run(_rows(env))[0]
+    assert (row["exit_code"], row["end_reason"]) == (-signal.SIGTERM, "exited")
+    assert (
+        _run(sessions.resume_session("work", terminal="/dev/ttys001", store=env.store))
+        == 128 + signal.SIGTERM
+    )
 
 
 # ---- one live session per name and per terminal -----------------------------------------
@@ -445,7 +465,7 @@ def test_the_slot_is_held_while_the_session_lives_and_freed_when_it_ends(env, mo
             await _start(env, "second", terminal="/dev/ttys002")
         assert caught.value.kind == "conflict"
         result = await sessions.end_session("work", store=env.store, grace=5.0)
-        assert await running == -signal.SIGTERM
+        assert await running == 128 + signal.SIGTERM
         return result
 
     result = _run(scenario())
@@ -576,7 +596,67 @@ def test_end_closes_a_session_whose_process_cannot_be_checked_and_signals_nothin
     assert (result["ended"], result["outcome"]) == (True, "closed_unchecked")
     assert result["session"]["state"] == "ended"
     assert result["session"]["end_reason"] == "ended"
+    assert result["signalled"] is False
     assert signalled == []
+
+
+def test_end_of_a_session_whose_program_has_exited_records_exited(env, monkeypatch):
+    """The program is gone and its launcher, still alive, has not yet recorded that: the end
+    signals nothing and records the reason the launcher would, never `ended`."""
+    holder, holder_started = _live_holder()
+    pid, started = _dead_process()
+    signalled: list[tuple[int, int]] = []
+    monkeypatch.setattr(sessions, "_signal", lambda pid, signum: signalled.append((pid, signum)))
+    _run(sessions_ensure_table(env))
+    _run(
+        _insert(env, holder_pid=holder, holder_started=holder_started, pid=pid, pid_started=started)
+    )
+    assert _run(_judged(env))["state"] == "ending"
+
+    result = _run(sessions.end_session("work", store=env.store, grace=0.2))
+
+    assert (result["ended"], result["outcome"], result["signalled"]) == (False, "exited", False)
+    assert (result["session"]["state"], result["session"]["end_reason"]) == ("ended", "exited")
+    assert signalled == []
+
+
+def test_end_that_loses_sight_of_the_process_after_sigterm_closes_unchecked(env, monkeypatch):
+    """The process table stops answering once SIGTERM is sent: no SIGKILL follows, and the
+    record is closed as unchecked, never as ended."""
+    import lionagi.ln._proc as proc
+
+    holder, holder_started = _live_holder()
+    child = _sleeper()
+    _, child_started = proc.process_create_time(child.pid)
+    signalled: list[tuple[int, int]] = []
+    real = proc.process_create_time
+    monkeypatch.setattr(
+        proc,
+        "process_create_time",
+        lambda pid: ("unknown", None) if pid == child.pid and signalled else real(pid),
+    )
+    monkeypatch.setattr(sessions, "_signal", lambda pid, signum: signalled.append((pid, signum)))
+    try:
+        _run(sessions_ensure_table(env))
+        _run(
+            _insert(
+                env,
+                holder_pid=holder,
+                holder_started=holder_started,
+                pid=child.pid,
+                pid_started=child_started,
+            )
+        )
+        assert _run(_judged(env))["state"] == "live"
+
+        result = _run(sessions.end_session("work", store=env.store, grace=0.2))
+
+        assert (result["ended"], result["outcome"]) == (True, "closed_unchecked")
+        assert result["signalled"] is True
+        assert signalled == [(child.pid, signal.SIGTERM)]
+    finally:
+        child.kill()
+        child.wait()
 
 
 def test_end_of_an_ended_session_reports_it_as_it_is(env):
@@ -825,6 +905,24 @@ def test_a_program_that_cannot_be_started_gives_its_slot_back(env):
     assert _run(_start(env, "second", terminal="/dev/ttys002")) == 0
     reasons = {row["name"]: row["end_reason"] for row in _run(_rows(env))}
     assert reasons == {"work": "failed_to_start", "second": "exited"}
+
+
+def test_a_session_that_never_started_cannot_be_resumed(env):
+    """A Claude Code row holds the conversation id chosen before its launch; the program never
+    ran, so there is no conversation behind that id and resume refuses."""
+    env.profile("worker", model="claude_code/sonnet")
+
+    def cannot_start(*args, **kwargs):
+        raise OSError("no such program")
+
+    with pytest.raises(InteractiveSessionError):
+        _run(_start(env, popen=cannot_start))
+    assert _run(_rows(env))[0]["provider_session_id"]
+
+    with pytest.raises(InteractiveSessionError, match="never started its program") as caught:
+        _run(sessions.resume_session("work", terminal="/dev/ttys001", store=env.store))
+    assert caught.value.kind == "conflict"
+    assert not (env.tmp / "launches.jsonl").exists()
 
 
 def test_a_store_failure_after_the_spawn_keeps_the_slot_while_the_program_runs(env, monkeypatch):

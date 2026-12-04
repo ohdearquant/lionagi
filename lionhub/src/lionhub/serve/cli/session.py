@@ -148,10 +148,17 @@ async def _human(args: argparse.Namespace) -> int:
             print(f"Session {row['name']} is still running (pid {row.get('pid')}).")
             return 1
         if result["outcome"] == "closed_unchecked":
-            print(
-                f"Session {row['name']} closed. Its process (pid {row.get('pid')}) could not "
-                "be checked, so nothing was signalled; stop it yourself if it still runs."
-            )
+            if result.get("signalled"):
+                print(
+                    f"Session {row['name']} closed. Its process (pid {row.get('pid')}) was "
+                    "sent SIGTERM and could not be checked after that; stop it yourself if it "
+                    "still runs."
+                )
+            else:
+                print(
+                    f"Session {row['name']} closed. Its process (pid {row.get('pid')}) could "
+                    "not be checked, so nothing was signalled; stop it yourself if it still runs."
+                )
             return 0
         if result["ended"]:
             print(f"Session {row['name']} ended.")
