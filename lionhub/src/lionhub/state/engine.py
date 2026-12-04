@@ -850,6 +850,31 @@ def dialect_of(url: str) -> str:
     return scheme
 
 
+# How many times one connection asks for WAL before its refusal is raised.
+_WAL_SWITCH_ATTEMPTS = 3
+
+
+def _switch_to_wal(cursor) -> str:
+    """Ask for WAL and return the journal mode the store reports, lowercased.
+
+    Two connections that both turn a new store file to WAL can each hold the shared lock the
+    other's switch has to wait out. SQLite then answers one of them "database is locked" at
+    once, without calling its busy handler, because that wait could never end. The refused
+    statement gives up its lock, so asking again waits in the busy handler like any other
+    statement and finds the file switched, or switches it. Any other error, or a refusal on
+    the last attempt, is raised.
+    """
+    attempt = 1
+    while True:
+        try:
+            cursor.execute("PRAGMA journal_mode = WAL")
+            return str(cursor.fetchone()[0]).lower()
+        except sqlite3.OperationalError as exc:
+            if str(exc) != "database is locked" or attempt >= _WAL_SWITCH_ATTEMPTS:
+                raise
+            attempt += 1
+
+
 def make_engine(url: str, *, before_settings=None, **overrides):
     """Create an AsyncEngine for *url*. SQLite gets a busy_timeout-first pragma
     listener; PostgreSQL gets pool_pre_ping and sslmode→ssl arg translation.
@@ -890,8 +915,7 @@ def make_engine(url: str, *, before_settings=None, **overrides):
                     except Exception:  # noqa: S110 -- the refusal below is the error to report
                         pass
                     raise
-            cursor.execute("PRAGMA journal_mode = WAL")
-            if str(cursor.fetchone()[0]).lower() == "wal":
+            if _switch_to_wal(cursor) == "wal":
                 _warn_if_wal_reset_unfixed()
             cursor.execute("PRAGMA synchronous = NORMAL")
             cursor.execute("PRAGMA foreign_keys = ON")

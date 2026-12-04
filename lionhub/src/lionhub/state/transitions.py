@@ -65,7 +65,16 @@ _ENTITY_TABLES: dict[str, str] = {
 # params); allowlist closes the latent injection surface — see docs/internals/runtime.md.
 _GUARD_PATCH_COLUMNS: dict[str, frozenset[str]] = {
     "dispatch": frozenset({"attempt", "next_attempt_at", "last_error"}),
-    "schedule_run": frozenset({"leased_by", "lease_expires_at", "lease_attempts"}),
+    "schedule_run": frozenset(
+        {
+            "leased_by",
+            "lease_expires_at",
+            "lease_attempts",
+            "ended_at",
+            "exit_code",
+            "error_detail",
+        }
+    ),
 }
 
 

@@ -30,10 +30,12 @@ import os
 import signal
 import subprocess
 import sys
+from pathlib import Path
 
 signal.signal(signal.SIGTERM, lambda *_: None)
 descendant = subprocess.Popen([sys.executable, "-c", *sys.argv[1:]])
 descendant.wait()
+Path(sys.argv[3]).with_name("leader.reaped").write_text(str(descendant.returncode))
 os._exit(0)
 """
 
@@ -72,11 +74,12 @@ async def _wait_stopped(process: psutil.Process) -> None:
 
 
 @pytest.mark.asyncio
-async def test_witness_after_one_grace_still_ends_real_descendant(tmp_path, monkeypatch):
+async def test_witness_after_one_grace_still_ends_real_descendant(tmp_path, monkeypatch, caplog):
     scratch_home = tmp_path / "home"
     scratch_home.mkdir()
     ready = tmp_path / "descendant.pid"
     stop = tmp_path / "stop"
+    reaped = tmp_path / "leader.reaped"
     env, marker = cs.prepare_process_group_env({"HOME": str(scratch_home), "TMPDIR": str(tmp_path)})
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -111,7 +114,15 @@ async def test_witness_after_one_grace_still_ends_real_descendant(tmp_path, monk
         result = await cs._bounded_cli_cleanup(proc, spawned, grace=_GRACE)
 
         assert not _is_running(descendant), "a witnessed descendant survived cleanup"
-        assert proc.returncode == 0  # The leader reaped its descendant and exited.
+        # The leader records that it reaped its descendant just before it exits.
+        assert reaped.exists(), "the leader never reaped its descendant"
+        # Its exit status reaches the test through asyncio's child watcher. When
+        # something else in the same test process collects the status first,
+        # asyncio logs "Unknown child process pid" and reports 255 instead of the
+        # real status; only that case is excused.
+        if proc.returncode != 0:
+            assert proc.returncode == 255, proc.returncode
+            assert f"Unknown child process pid {proc.pid}" in caplog.text
         assert result.outcome is cs._ChildGroupCleanup.CONFIRMED_EMPTY
         assert result.error is None
         assert result.cancellation is None
