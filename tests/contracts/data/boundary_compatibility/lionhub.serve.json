@@ -924,6 +924,8 @@
       "get_session_by_cc_id",
       "get_session_messages_after",
       "get_session_route",
+      "get_session_stats",
+      "get_session_stats_route",
       "get_session_stream_state",
       "is_session_stream_done",
       "label_session_route",

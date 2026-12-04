@@ -1,5 +1,5 @@
 {
-  "count": 162,
+  "count": 163,
   "routes": [
     {
       "ordinal": 0,
@@ -3578,6 +3578,45 @@
     },
     {
       "ordinal": 94,
+      "path": "/api/sessions/{session_id}/stats",
+      "methods": [
+        "GET"
+      ],
+      "name": "get_session_stats",
+      "response_model": "builtins.dict",
+      "dependencies": [],
+      "response_class": {
+        "default_placeholder": "starlette.responses.JSONResponse"
+      },
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Response Get Session Stats Api Sessions  Session Id  Stats Get"
+              }
+            }
+          }
+        },
+        "422": "@fixture/validation-error-response"
+      },
+      "status_code": null,
+      "tags": [
+        "sessions"
+      ],
+      "summary": null,
+      "description": null,
+      "include_in_schema": true,
+      "handler_identity": {
+        "module": "lionhub.serve.daemon.services.sessions",
+        "qualname": "get_session_stats_route"
+      }
+    },
+    {
+      "ordinal": 95,
       "path": "/api/sessions/",
       "methods": [
         "GET"
@@ -3616,7 +3655,7 @@
       }
     },
     {
-      "ordinal": 95,
+      "ordinal": 96,
       "path": "/api/sessions/{session_id}",
       "methods": [
         "GET"
@@ -3655,7 +3694,7 @@
       }
     },
     {
-      "ordinal": 96,
+      "ordinal": 97,
       "path": "/api/sessions/{session_id}",
       "methods": [
         "PUT"
@@ -3694,7 +3733,7 @@
       }
     },
     {
-      "ordinal": 97,
+      "ordinal": 98,
       "path": "/api/sessions/{session_id}/stream",
       "methods": [
         "GET"
@@ -3719,7 +3758,7 @@
       }
     },
     {
-      "ordinal": 98,
+      "ordinal": 99,
       "path": "/api/sessions/{session_id}/signals",
       "methods": [
         "GET"
@@ -3756,7 +3795,7 @@
       }
     },
     {
-      "ordinal": 99,
+      "ordinal": 100,
       "path": "/api/sessions/{session_id}/signals/page",
       "methods": [
         "GET"
@@ -3795,7 +3834,7 @@
       }
     },
     {
-      "ordinal": 100,
+      "ordinal": 101,
       "path": "/api/sessions/{session_id}/tags",
       "methods": [
         "POST"
@@ -3834,7 +3873,7 @@
       }
     },
     {
-      "ordinal": 101,
+      "ordinal": 102,
       "path": "/api/sessions/{session_id}/tags/{tag:path}",
       "methods": [
         "DELETE"
@@ -3873,7 +3912,7 @@
       }
     },
     {
-      "ordinal": 102,
+      "ordinal": 103,
       "path": "/api/operator/conversations",
       "methods": [
         "GET"
@@ -3912,7 +3951,7 @@
       }
     },
     {
-      "ordinal": 103,
+      "ordinal": 104,
       "path": "/api/operator/conversations",
       "methods": [
         "POST"
@@ -3951,7 +3990,7 @@
       }
     },
     {
-      "ordinal": 104,
+      "ordinal": 105,
       "path": "/api/operator/conversations/{conversation_id}",
       "methods": [
         "PATCH"
@@ -3990,7 +4029,7 @@
       }
     },
     {
-      "ordinal": 105,
+      "ordinal": 106,
       "path": "/api/operator/conversations/{conversation_id}/fork",
       "methods": [
         "POST"
@@ -4029,7 +4068,7 @@
       }
     },
     {
-      "ordinal": 106,
+      "ordinal": 107,
       "path": "/api/operator/conversations/{conversation_id}",
       "methods": [
         "GET"
@@ -4068,7 +4107,7 @@
       }
     },
     {
-      "ordinal": 107,
+      "ordinal": 108,
       "path": "/api/operator/conversations/{conversation_id}",
       "methods": [
         "DELETE"
@@ -4107,7 +4146,7 @@
       }
     },
     {
-      "ordinal": 108,
+      "ordinal": 109,
       "path": "/api/operator/conversations/{conversation_id}/turns",
       "methods": [
         "POST"
@@ -4146,7 +4185,7 @@
       }
     },
     {
-      "ordinal": 109,
+      "ordinal": 110,
       "path": "/api/operator/models",
       "methods": [
         "GET"
@@ -4184,7 +4223,7 @@
       }
     },
     {
-      "ordinal": 110,
+      "ordinal": 111,
       "path": "/api/operator/conversations/{conversation_id}/view",
       "methods": [
         "POST"
@@ -4223,7 +4262,7 @@
       }
     },
     {
-      "ordinal": 111,
+      "ordinal": 112,
       "path": "/api/operator/conversations/{conversation_id}/requests/{request_id}/cancel",
       "methods": [
         "POST"
@@ -4262,7 +4301,7 @@
       }
     },
     {
-      "ordinal": 112,
+      "ordinal": 113,
       "path": "/api/operator/conversations/{conversation_id}/stream",
       "methods": [
         "GET"
@@ -4287,7 +4326,7 @@
       }
     },
     {
-      "ordinal": 113,
+      "ordinal": 114,
       "path": "/api/operator/conversations/{conversation_id}/proposals/{proposal_id}/confirm",
       "methods": [
         "POST"
@@ -4326,7 +4365,7 @@
       }
     },
     {
-      "ordinal": 114,
+      "ordinal": 115,
       "path": "/api/operator/conversations/{conversation_id}/proposals/{proposal_id}/decision",
       "methods": [
         "POST"
@@ -4365,7 +4404,7 @@
       }
     },
     {
-      "ordinal": 115,
+      "ordinal": 116,
       "path": "/api/operator/conversations/{conversation_id}/effects/{effect_id}/ack",
       "methods": [
         "POST"
@@ -4404,7 +4443,7 @@
       }
     },
     {
-      "ordinal": 116,
+      "ordinal": 117,
       "path": "/api/operator/conversations/{conversation_id}/attachments",
       "methods": [
         "POST"
@@ -4441,7 +4480,7 @@
       }
     },
     {
-      "ordinal": 117,
+      "ordinal": 118,
       "path": "/api/operator/conversations/{conversation_id}/attachments/{attachment_id}",
       "methods": [
         "GET"
@@ -4495,7 +4534,7 @@
       }
     },
     {
-      "ordinal": 118,
+      "ordinal": 119,
       "path": "/api/operator/conversations/{conversation_id}/attachments/{attachment_id}",
       "methods": [
         "DELETE"
@@ -4523,7 +4562,7 @@
       }
     },
     {
-      "ordinal": 119,
+      "ordinal": 120,
       "path": "/api/hooks/library",
       "methods": [
         "GET"
@@ -4561,7 +4600,7 @@
       }
     },
     {
-      "ordinal": 120,
+      "ordinal": 121,
       "path": "/api/hooks/library/{name}",
       "methods": [
         "PUT"
@@ -4600,7 +4639,7 @@
       }
     },
     {
-      "ordinal": 121,
+      "ordinal": 122,
       "path": "/api/hooks/library/{name}",
       "methods": [
         "DELETE"
@@ -4639,7 +4678,7 @@
       }
     },
     {
-      "ordinal": 122,
+      "ordinal": 123,
       "path": "/api/operator/hooks",
       "methods": [
         "GET"
@@ -4677,7 +4716,7 @@
       }
     },
     {
-      "ordinal": 123,
+      "ordinal": 124,
       "path": "/api/operator/hooks",
       "methods": [
         "PUT"
@@ -4716,7 +4755,7 @@
       }
     },
     {
-      "ordinal": 124,
+      "ordinal": 125,
       "path": "/api/approvals/",
       "methods": [
         "POST"
@@ -4755,7 +4794,7 @@
       }
     },
     {
-      "ordinal": 125,
+      "ordinal": 126,
       "path": "/api/approvals/evidence/verify",
       "methods": [
         "GET"
@@ -4793,7 +4832,7 @@
       }
     },
     {
-      "ordinal": 126,
+      "ordinal": 127,
       "path": "/api/approvals/{approval_id}",
       "methods": [
         "GET"
@@ -4832,7 +4871,7 @@
       }
     },
     {
-      "ordinal": 127,
+      "ordinal": 128,
       "path": "/api/approvals/{approval_id}/grant",
       "methods": [
         "POST"
@@ -4871,7 +4910,7 @@
       }
     },
     {
-      "ordinal": 128,
+      "ordinal": 129,
       "path": "/api/approvals/{approval_id}/consume",
       "methods": [
         "POST"
@@ -4910,7 +4949,7 @@
       }
     },
     {
-      "ordinal": 129,
+      "ordinal": 130,
       "path": "/api/approvals/{approval_id}/deny",
       "methods": [
         "POST"
@@ -4949,7 +4988,7 @@
       }
     },
     {
-      "ordinal": 130,
+      "ordinal": 131,
       "path": "/api/admin/doctor",
       "methods": [
         "GET"
@@ -4988,7 +5027,7 @@
       }
     },
     {
-      "ordinal": 131,
+      "ordinal": 132,
       "path": "/api/admin/health",
       "methods": [
         "GET"
@@ -5026,7 +5065,7 @@
       }
     },
     {
-      "ordinal": 132,
+      "ordinal": 133,
       "path": "/api/admin/readiness",
       "methods": [
         "GET"
@@ -5065,7 +5104,7 @@
       }
     },
     {
-      "ordinal": 133,
+      "ordinal": 134,
       "path": "/api/admin/transition",
       "methods": [
         "POST"
@@ -5104,7 +5143,7 @@
       }
     },
     {
-      "ordinal": 134,
+      "ordinal": 135,
       "path": "/api/admin/events",
       "methods": [
         "GET"
@@ -5143,7 +5182,7 @@
       }
     },
     {
-      "ordinal": 135,
+      "ordinal": 136,
       "path": "/api/admin/prune-old-data",
       "methods": [
         "POST"
@@ -5184,7 +5223,7 @@
       }
     },
     {
-      "ordinal": 136,
+      "ordinal": 137,
       "path": "/api/admin/maintenance",
       "methods": [
         "POST"
@@ -5223,7 +5262,7 @@
       }
     },
     {
-      "ordinal": 137,
+      "ordinal": 138,
       "path": "/api/admin/prune",
       "methods": [
         "POST"
@@ -5264,7 +5303,7 @@
       }
     },
     {
-      "ordinal": 138,
+      "ordinal": 139,
       "path": "/api/schedules/",
       "methods": [
         "GET"
@@ -5303,7 +5342,7 @@
       }
     },
     {
-      "ordinal": 139,
+      "ordinal": 140,
       "path": "/api/schedules/limits",
       "methods": [
         "GET"
@@ -5341,7 +5380,7 @@
       }
     },
     {
-      "ordinal": 140,
+      "ordinal": 141,
       "path": "/api/schedules/{schedule_id}",
       "methods": [
         "GET"
@@ -5380,7 +5419,7 @@
       }
     },
     {
-      "ordinal": 141,
+      "ordinal": 142,
       "path": "/api/schedules/",
       "methods": [
         "POST"
@@ -5419,7 +5458,7 @@
       }
     },
     {
-      "ordinal": 142,
+      "ordinal": 143,
       "path": "/api/schedules/{schedule_id}",
       "methods": [
         "PATCH"
@@ -5458,7 +5497,7 @@
       }
     },
     {
-      "ordinal": 143,
+      "ordinal": 144,
       "path": "/api/schedules/{schedule_id}",
       "methods": [
         "DELETE"
@@ -5497,7 +5536,7 @@
       }
     },
     {
-      "ordinal": 144,
+      "ordinal": 145,
       "path": "/api/schedules/{schedule_id}/enable",
       "methods": [
         "POST"
@@ -5536,7 +5575,7 @@
       }
     },
     {
-      "ordinal": 145,
+      "ordinal": 146,
       "path": "/api/schedules/{schedule_id}/disable",
       "methods": [
         "POST"
@@ -5575,7 +5614,7 @@
       }
     },
     {
-      "ordinal": 146,
+      "ordinal": 147,
       "path": "/api/schedules/{schedule_id}/trigger",
       "methods": [
         "POST"
@@ -5614,7 +5653,7 @@
       }
     },
     {
-      "ordinal": 147,
+      "ordinal": 148,
       "path": "/api/schedules/{schedule_id}/runs",
       "methods": [
         "GET"
@@ -5653,7 +5692,7 @@
       }
     },
     {
-      "ordinal": 148,
+      "ordinal": 149,
       "path": "/api/schedules/runs/{run_id}",
       "methods": [
         "GET"
@@ -5693,7 +5732,7 @@
       }
     },
     {
-      "ordinal": 149,
+      "ordinal": 150,
       "path": "/api/schedules/{schedule_id}/status",
       "methods": [
         "GET"
@@ -5732,7 +5771,7 @@
       }
     },
     {
-      "ordinal": 150,
+      "ordinal": 151,
       "path": "/api/stats/activity",
       "methods": [
         "GET"
@@ -5769,7 +5808,7 @@
       }
     },
     {
-      "ordinal": 151,
+      "ordinal": 152,
       "path": "/api/stats/spend",
       "methods": [
         "GET"
@@ -5806,7 +5845,7 @@
       }
     },
     {
-      "ordinal": 152,
+      "ordinal": 153,
       "path": "/api/stats/spend/rollup",
       "methods": [
         "GET"
@@ -5843,7 +5882,7 @@
       }
     },
     {
-      "ordinal": 153,
+      "ordinal": 154,
       "path": "/api/stats",
       "methods": [
         "GET"
@@ -5879,7 +5918,7 @@
       }
     },
     {
-      "ordinal": 154,
+      "ordinal": 155,
       "path": "/api/attention/dispositions/",
       "methods": [
         "GET"
@@ -5917,7 +5956,7 @@
       }
     },
     {
-      "ordinal": 155,
+      "ordinal": 156,
       "path": "/api/attention/dispositions/{item_id}",
       "methods": [
         "PUT"
@@ -5956,7 +5995,7 @@
       }
     },
     {
-      "ordinal": 156,
+      "ordinal": 157,
       "path": "/api/attention/dispositions/{item_id}",
       "methods": [
         "DELETE"
@@ -5995,7 +6034,7 @@
       }
     },
     {
-      "ordinal": 157,
+      "ordinal": 158,
       "path": "/api/attention/dispositions/{item_id}/history",
       "methods": [
         "GET"
@@ -6034,7 +6073,7 @@
       }
     },
     {
-      "ordinal": 158,
+      "ordinal": 159,
       "path": "/api/dispatch/",
       "methods": [
         "GET"
@@ -6059,7 +6098,7 @@
       }
     },
     {
-      "ordinal": 159,
+      "ordinal": 160,
       "path": "/api/dispatch/{id}",
       "methods": [
         "GET"
@@ -6084,7 +6123,7 @@
       }
     },
     {
-      "ordinal": 160,
+      "ordinal": 161,
       "path": "/api/attention/",
       "methods": [
         "GET"
@@ -6121,7 +6160,7 @@
       }
     },
     {
-      "ordinal": 161,
+      "ordinal": 162,
       "path": "/health",
       "methods": [
         "GET"
@@ -10730,7 +10769,21 @@
                 "title": "Message Offset"
               }
             },
-            "@fixture/session-id-path-parameter"
+            "@fixture/session-id-path-parameter",
+            {
+              "name": "stats",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "enum": [
+                  "inline",
+                  "deferred"
+                ],
+                "type": "string",
+                "default": "inline",
+                "title": "Stats"
+              }
+            }
           ],
           "responses": {
             "200": {
@@ -10902,6 +10955,32 @@
                     "type": "object",
                     "additionalProperties": true,
                     "title": "Response Session Signals Page Api Sessions  Session Id  Signals Page Get"
+                  }
+                }
+              }
+            },
+            "422": "@fixture/validation-error-response"
+          }
+        }
+      },
+      "/api/sessions/{session_id}/stats": {
+        "get": {
+          "tags": [
+            "sessions"
+          ],
+          "summary": "Get Session Stats",
+          "parameters": [
+            "@fixture/session-id-path-parameter"
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "title": "Response Get Session Stats Api Sessions  Session Id  Stats Get"
                   }
                 }
               }
@@ -11820,7 +11899,7 @@
         }
       }
     },
-    "path_count": 126,
+    "path_count": 127,
     "schemas": {
       "AcknowledgeEffectRequest": {
         "properties": {

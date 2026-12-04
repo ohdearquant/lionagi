@@ -1451,7 +1451,14 @@ export interface SessionMessage {
   branch_id?: string;
 }
 
+export interface SessionFrontier {
+  progression_id: string | null;
+  length: number;
+  anchor: string | null;
+}
+
 export interface SessionBranch {
+  frontier?: SessionFrontier;
   id: string;
   name: string;
   created_at: number;
@@ -1479,7 +1486,19 @@ export interface SessionStreamSnapshot {
   signal_seq: number;
 }
 
+export interface SessionStatistics extends NonNullable<SessionDetail["message_stats"]> {
+  message_total: number;
+  first_message_at: number | null;
+  last_message_at: number | null;
+  branches: Record<string, { frontier: SessionFrontier; message_count: number }>;
+}
+
+export function getSessionStatistics(id: string, signal?: AbortSignal) {
+  return fetchJson<SessionStatistics>(`/api/sessions/${encodeURIComponent(id)}/stats`, { signal });
+}
+
 export interface SessionDetail {
+  stats?: { state: "deferred"; href: string };
   workflow_def_id?: string;
   workflow_def_name?: string | null;
   workflow_provenance?: "pinned" | "unpinned";
@@ -1583,7 +1602,7 @@ export async function getSession(
   id: string,
   params?: { messageLimit?: number; messageCursor?: string; liveSnapshot?: boolean },
 ): Promise<SessionDetail> {
-  const query = new URLSearchParams();
+  const query = new URLSearchParams({ stats: "deferred" });
   if (params?.messageLimit != null) query.set("message_limit", String(params.messageLimit));
   if (params?.messageCursor != null) query.set("message_cursor", params.messageCursor);
   if (params?.liveSnapshot) query.set("live_snapshot", "true");

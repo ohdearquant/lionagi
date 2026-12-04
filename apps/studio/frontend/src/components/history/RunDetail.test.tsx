@@ -703,7 +703,7 @@ describe("history/RunDetail.tsx — runFiles seeds from session.message_stats.fi
     const start = src.indexOf("const runFiles = useMemo(");
     const end = src.indexOf(";", src.indexOf("}, [", start));
     const block = src.slice(start, end);
-    expect(block).toMatch(/\[steps, session\]/);
+    expect(block).toMatch(/\[steps, session, statistics\.stats\]/);
   });
 
   // A file union the server cut cannot answer "not a file of this run". The
@@ -720,7 +720,8 @@ describe("history/RunDetail.tsx — runFiles seeds from session.message_stats.fi
   });
 
   it("sources that boundedness from the server flag, not from a local guess", () => {
-    expect(src).toMatch(/runFilesBounded=\{session\.message_stats\?\.files_bounded\}/);
+    expect(src).toMatch(/session\?\.message_stats\?\.files_bounded/);
+    expect(src).toContain("runFilesBounded={filesBounded}");
   });
 });
 

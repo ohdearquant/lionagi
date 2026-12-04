@@ -9,8 +9,10 @@ import json
 import math
 import re
 import time
+from dataclasses import asdict
 from functools import partial as _partial
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import quote
 
 import aiosqlite
 from fastapi import HTTPException, Query, Request
@@ -34,7 +36,12 @@ from lionhub.state.claude_mirror import _observed_mirror_identifier, session_db_
 from lionhub.state.db import SESSION_TERMINAL_STATUSES, StateDB
 from lionhub.state.session_naming import normalize_session_user_label, resolve_display_name
 
-from ._session_tail import SessionTailRegistry, StreamResyncError, capture_frontiers
+from ._session_tail import (
+    SessionTailRegistry,
+    StreamResyncError,
+    _Frontier,
+    capture_frontiers,
+)
 
 SESSION_DONE_STABLE_SECS = 60.0
 
@@ -856,19 +863,30 @@ class MessageCursorError(ValueError):
     """A message_cursor is malformed, session-mismatched, or references a stale anchor."""
 
 
-def _encode_message_cursor(session_id: str, limit: int, branch_anchors: dict[str, str]) -> str:
-    payload = {"v": 1, "session_id": session_id, "limit": limit, "branch_anchors": branch_anchors}
+_MessageAnchor = str | tuple[int, str]
+
+
+def _encode_message_cursor(
+    session_id: str, limit: int, branch_anchors: dict[str, _MessageAnchor]
+) -> str:
+    version = 2 if any(isinstance(anchor, tuple) for anchor in branch_anchors.values()) else 1
+    payload = {
+        "v": version,
+        "session_id": session_id,
+        "limit": limit,
+        "branch_anchors": branch_anchors,
+    }
     raw = json.dumps(payload, separators=(",", ":")).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
-def _decode_message_cursor(token: str, *, session_id: str, limit: int) -> dict[str, str]:
+def _decode_message_cursor(token: str, *, session_id: str, limit: int) -> dict[str, _MessageAnchor]:
     try:
         padded = token + "=" * (-len(token) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded.encode()))
     except Exception as exc:
         raise MessageCursorError(f"Malformed message_cursor: {token!r}") from exc
-    if not isinstance(payload, dict) or payload.get("v") != 1:
+    if not isinstance(payload, dict) or payload.get("v") not in (1, 2):
         raise MessageCursorError(f"Unsupported message_cursor: {token!r}")
     if payload.get("session_id") != session_id:
         raise MessageCursorError("message_cursor belongs to a different session")
@@ -877,7 +895,22 @@ def _decode_message_cursor(token: str, *, session_id: str, limit: int) -> dict[s
     anchors = payload.get("branch_anchors")
     if not isinstance(anchors, dict):
         raise MessageCursorError("message_cursor is missing branch_anchors")
-    return anchors
+    parsed = {}
+    for branch, anchor in anchors.items():
+        if isinstance(anchor, str):
+            parsed[branch] = anchor
+        elif (
+            payload["v"] == 2
+            and isinstance(anchor, list)
+            and len(anchor) == 2
+            and type(anchor[0]) is int
+            and 0 <= anchor[0] < 2**63
+            and isinstance(anchor[1], str)
+        ):
+            parsed[branch] = (anchor[0], anchor[1])
+        else:
+            raise MessageCursorError("Invalid branch anchor in message_cursor")
+    return parsed
 
 
 class SessionStreamCursorError(ValueError):
@@ -944,7 +977,7 @@ def _window_message_ids(
     *,
     branch_id: str,
     limit: int,
-    cursor_anchors: dict[str, str] | None,
+    cursor_anchors: dict[str, _MessageAnchor] | None,
     legacy_offset: int,
 ) -> tuple[list[str], bool, str | None]:
     """Return (window_ids, has_older, next_anchor); cursor_anchors=None means no
@@ -955,6 +988,10 @@ def _window_message_ids(
             return [], False, None
         if anchor == _NEWEST_ANCHOR:
             end = len(msg_ids)
+        elif isinstance(anchor, tuple):
+            end, expected = anchor
+            if end >= len(msg_ids) or msg_ids[end] != expected:
+                raise MessageCursorError("message_cursor position no longer matches the branch")
         elif anchor not in msg_ids:
             raise MessageCursorError(
                 f"message_cursor anchor not found in branch {branch_id!r} progression"
@@ -974,15 +1011,97 @@ def _window_message_ids(
     return window_ids, has_older, next_anchor
 
 
+async def _progression_window(
+    db: aiosqlite.Connection,
+    progression_id: str | None,
+    *,
+    limit: int,
+    offset: int,
+    anchor: _MessageAnchor | None,
+    validate_frontier: bool,
+) -> tuple[_Frontier, int, list[str]]:
+    """Read a positional slice without transferring or decoding the full collection in Python."""
+    tail_page = anchor == _NEWEST_ANCHOR and offset == 0 and limit > 0
+    try:
+        async with db.execute(
+            """SELECT json_array_length(collection),
+                      CASE WHEN NOT ? THEN json_extract(collection, '$[#-1]') END,
+                      CASE WHEN ? THEN EXISTS (
+                        SELECT 1 FROM json_each(collection) WHERE type <> 'text' OR value = ''
+                      ) ELSE 0 END
+               FROM progressions WHERE id = ?""",
+            (tail_page, validate_frontier, progression_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+    except aiosqlite.OperationalError as exc:
+        # The inline reader treats malformed collection JSON as empty. Other storage
+        # errors must still be visible to the caller.
+        if str(exc) != "malformed JSON":
+            raise
+        row = None
+    length, last, invalid = row if row else (0, None, False)
+    if invalid:
+        raise StreamResyncError("frontier_unavailable")
+    frontier = _Frontier(progression_id, length, last)
+    if anchor is None:
+        return frontier, 0, []
+    if anchor == _NEWEST_ANCHOR:
+        end = max(0, length - offset)
+    elif isinstance(anchor, tuple):
+        end, expected = anchor
+        async with db.execute(
+            "SELECT json_extract(collection, ?) FROM progressions WHERE id = ? AND json_valid(collection)",
+            (f"$[{end}]", progression_id),
+        ) as cursor:
+            at = await cursor.fetchone()
+        if at is None or at[0] != expected:
+            raise MessageCursorError("message_cursor position no longer matches the branch")
+    else:
+        # Cursors emitted by inline and older releases identify the first occurrence.
+        async with db.execute(
+            """SELECT j.key FROM progressions p, json_each(p.collection) j
+                WHERE p.id = ? AND json_valid(p.collection) AND j.value = ? ORDER BY j.key LIMIT 1""",
+            (progression_id, anchor),
+        ) as cursor:
+            at = await cursor.fetchone()
+        if at is None:
+            raise MessageCursorError("message_cursor anchor not found in branch progression")
+        end = at[0]
+    start = max(0, end - limit)
+    if start == end:
+        return frontier, start, []
+    # SQLite's array iterator normally emits increasing keys. OFFSET discards
+    # earlier rows without reading their keys or sorting them. Check every returned
+    # ordinal before using it, so a different iterator plan has the same semantics.
+    async with db.execute(
+        """SELECT j.key, j.value FROM progressions p, json_each(p.collection) j
+           WHERE p.id = ? LIMIT ? OFFSET ?""",
+        (progression_id, end - start, start),
+    ) as cursor:
+        rows = await cursor.fetchall()
+    if len(rows) == end - start and all(row[0] == index for index, row in enumerate(rows, start)):
+        ids = [row[1] for row in rows]
+    else:
+        async with db.execute(
+            """SELECT j.value FROM progressions p, json_each(p.collection) j
+               WHERE p.id = ? AND j.key >= ? AND j.key < ? ORDER BY j.key""",
+            (progression_id, start, end),
+        ) as cursor:
+            ids = [row[0] for row in await cursor.fetchall()]
+    if tail_page and ids:
+        frontier = _Frontier(progression_id, length, ids[-1])
+    return frontier, start, ids
+
+
 def _resume_anchor(
     window_ids: list[str],
     present_ids: list[str],
     *,
     has_older: bool,
     next_anchor: str | None,
-    current_anchor: str | None,
+    current_anchor: _MessageAnchor | None,
     budget_refused: bool,
-) -> tuple[bool, str | None]:
+) -> tuple[bool, _MessageAnchor | None]:
     """Where the next page resumes: the oldest row actually delivered, or the same window again if the budget refused it."""
     if len(present_ids) == len(window_ids):
         return has_older, next_anchor
@@ -1329,14 +1448,30 @@ async def _fetch_action_file_paths(
     return sorted(paths), union_was_cut()
 
 
+def _action_details(content, response, *, sender, timestamp):
+    """Classify a request and its same-branch response for either statistics mode."""
+    from .runs import _detect_status
+
+    content = content if isinstance(content, dict) else {}
+    response = response if isinstance(response, dict) else {}
+    function = content.get("function") or ""
+    path = _action_file_path(function, content.get("arguments"))
+    output = str(response.get("output", ""))
+    status, _ = _detect_status(output, function)
+    error = (
+        {"function": function, "sender": sender, "timestamp": timestamp, "output": output}
+        if status == "error"
+        else None
+    )
+    return path, error
+
+
 def _branch_message_stats(
     message_count: int,
     roles: dict[str, int],
     action_messages: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Full-branch stats over the full progression, never a display window."""
-    from .runs import _detect_status
-
     response_by_id: dict[str, dict[str, Any]] = {
         m["id"]: m
         for m in action_messages
@@ -1353,29 +1488,19 @@ def _branch_message_stats(
 
         content = m.get("content") if isinstance(m.get("content"), dict) else {}
         tool_call_count += 1
-        function = content.get("function") or ""
-        arguments = content.get("arguments")
-        arguments = arguments if isinstance(arguments, dict) else {}
-        file_path = _action_file_path(function, arguments)
-        if file_path:
-            files.add(file_path)
-
         response_id = content.get("action_response_id")
-        response_msg = response_by_id.get(response_id) if response_id else None
-        output_text = ""
-        if response_msg and isinstance(response_msg.get("content"), dict):
-            output_text = str(response_msg["content"].get("output", ""))
-        status, _exit_code = _detect_status(output_text, function)
-        if status == "error":
+        response = response_by_id.get(response_id) if isinstance(response_id, str) else None
+        path, error = _action_details(
+            content,
+            response.get("content") if response else None,
+            sender=m.get("sender", ""),
+            timestamp=m.get("timestamp"),
+        )
+        if path:
+            files.add(path)
+        if error:
             error_count += 1
-            errors.append(
-                {
-                    "function": function,
-                    "sender": m.get("sender", ""),
-                    "timestamp": m.get("timestamp"),
-                    "output": output_text,
-                }
-            )
+            errors.append(error)
 
     return {
         "message_count": message_count,
@@ -1421,6 +1546,7 @@ async def get_session(
     message_offset: int = 0,
     message_cursor: str | None = None,
     live_snapshot: bool = False,
+    stats: Literal["inline", "deferred"] = "inline",
     tail_registry: SessionTailRegistry | None = None,
 ) -> dict[str, Any] | None:
     require_file_store()
@@ -1441,7 +1567,7 @@ async def get_session(
     if live_snapshot and tail_registry.path != store_path():
         raise StreamResyncError("frontier_unavailable")
     async with _open_db(store_path()) as db:
-        if live_snapshot:
+        if live_snapshot or stats == "deferred":
             async with db.execute("BEGIN"):
                 pass
         approximate_end = await _approximate_end_selection(db)
@@ -1497,11 +1623,12 @@ async def get_session(
 
         branches = []
         full_stats = _init_message_stats()
-        next_branch_anchors: dict[str, str] = {}
+        next_branch_anchors: dict[str, _MessageAnchor] = {}
 
         progression_ids: dict[str, list[str]] = {}
         stats_collection_json: str | None = None
-        for br in branch_rows:
+        frontiers = {}
+        for br in branch_rows if stats == "inline" else ():
             ids: list[str] = []
             prog_id = br["progression_id"]
             if prog_id:
@@ -1530,13 +1657,29 @@ async def get_session(
             branch_id = br["id"]
             # Window from the tail: offset/cursor 0 = the newest page,
             # each page further back prepends older history.
-            window_ids, has_older, next_anchor = _window_message_ids(
-                progression_ids[branch_id],
-                branch_id=branch_id,
-                limit=message_limit,
-                cursor_anchors=cursor_anchors,
-                legacy_offset=message_offset if cursor_anchors is None else 0,
+            current_anchor = (
+                cursor_anchors.get(branch_id) if cursor_anchors is not None else _NEWEST_ANCHOR
             )
+            if stats == "deferred":
+                frontier, start, window_ids = await _progression_window(
+                    db,
+                    br["progression_id"],
+                    limit=message_limit,
+                    offset=message_offset if cursor_anchors is None else 0,
+                    anchor=current_anchor,
+                    validate_frontier=live_snapshot,
+                )
+                frontiers[branch_id] = frontier
+                has_older = start > 0 and bool(window_ids)
+                next_anchor = window_ids[0] if has_older else None
+            else:
+                window_ids, has_older, next_anchor = _window_message_ids(
+                    progression_ids[branch_id],
+                    branch_id=branch_id,
+                    limit=message_limit,
+                    cursor_anchors=cursor_anchors,
+                    legacy_offset=message_offset if cursor_anchors is None else 0,
+                )
             window_messages = await _fetch_messages_by_ids(db, window_ids, budget=content_budget)
             by_id = {m["id"]: m for m in window_messages}
             present = [by_id[mid] for mid in window_ids if mid in by_id]
@@ -1551,46 +1694,57 @@ async def get_session(
                 budget_refused=content_budget.exhausted,
             )
             if next_anchor:
+                if stats == "deferred" and next_anchor in window_ids:
+                    next_anchor = (start + window_ids.index(next_anchor), next_anchor)
                 next_branch_anchors[branch_id] = next_anchor
             window_by_branch[branch_id] = (present, has_older)
 
         # Row count gets its own ceiling too, spent over the session rather than per branch, so
         # which rows survive depends only on when they happened.
-        action_by_branch, action_messages_bounded = await _fetch_action_messages(
-            db,
-            progression_ids,
-            limit=MAX_HYDRATED_ACTION_MESSAGES,
-            budget=content_budget,
-        )
+        if stats == "inline":
+            action_by_branch, action_messages_bounded = await _fetch_action_messages(
+                db,
+                progression_ids,
+                limit=MAX_HYDRATED_ACTION_MESSAGES,
+                budget=content_budget,
+            )
 
         for br in branch_rows:
             branch_id = br["id"]
-            full_msg_ids = progression_ids[branch_id]
-            message_total = len(full_msg_ids)
             messages, has_older = window_by_branch[branch_id]
+            if stats == "deferred":
+                message_total = frontiers[branch_id].length
+                branch_fields = {"frontier": asdict(frontiers[branch_id])}
+            else:
+                full_msg_ids = progression_ids[branch_id]
+                message_total = len(full_msg_ids)
+                role_counts = await _fetch_role_counts(
+                    db, full_msg_ids, collection_json=stats_collection_json
+                )
+                first_message_at, last_message_at = await _fetch_message_bounds(
+                    db, full_msg_ids, collection_json=stats_collection_json
+                )
+                action_messages = action_by_branch[branch_id]
+                # message_count is the DB role-aggregate, not message_total: a
+                # progression can reference ids whose row was pruned, so the two can diverge.
+                message_count = sum(role_counts.values())
+                branch_stats = _branch_message_stats(message_count, role_counts, action_messages)
 
-            role_counts = await _fetch_role_counts(
-                db, full_msg_ids, collection_json=stats_collection_json
-            )
-            first_message_at, last_message_at = await _fetch_message_bounds(
-                db, full_msg_ids, collection_json=stats_collection_json
-            )
-            action_messages = action_by_branch[branch_id]
-            # message_count is the DB role-aggregate, not message_total: a
-            # progression can reference ids whose row was pruned, so the two can diverge.
-            message_count = sum(role_counts.values())
-            branch_stats = _branch_message_stats(message_count, role_counts, action_messages)
-
-            full_stats["message_count"] += branch_stats["message_count"]
-            for role, count in branch_stats["roles"].items():
-                full_stats["roles"][role] = full_stats["roles"].get(role, 0) + count
-            full_stats["branches"][branch_id] = {
-                "message_count": branch_stats["message_count"],
-                "roles": branch_stats["roles"],
-            }
-            full_stats["tool_call_count"] += branch_stats["tool_call_count"]
-            full_stats["error_count"] += branch_stats["error_count"]
-            full_stats["errors"].extend(branch_stats["errors"])
+                full_stats["message_count"] += branch_stats["message_count"]
+                for role, count in branch_stats["roles"].items():
+                    full_stats["roles"][role] = full_stats["roles"].get(role, 0) + count
+                full_stats["branches"][branch_id] = {
+                    "message_count": branch_stats["message_count"],
+                    "roles": branch_stats["roles"],
+                }
+                full_stats["tool_call_count"] += branch_stats["tool_call_count"]
+                full_stats["error_count"] += branch_stats["error_count"]
+                full_stats["errors"].extend(branch_stats["errors"])
+                branch_fields = {
+                    "message_stats": full_stats["branches"][branch_id],
+                    "first_message_at": first_message_at,
+                    "last_message_at": last_message_at,
+                }
 
             br_keys = br.keys()
             branches.append(
@@ -1605,9 +1759,7 @@ async def get_session(
                     "message_window_count": len(messages),
                     "messages_truncated": message_total > len(messages),
                     "message_has_older": has_older,
-                    "message_stats": full_stats["branches"][branch_id],
-                    "first_message_at": first_message_at,
-                    "last_message_at": last_message_at,
+                    **branch_fields,
                     "model": display_model(br["model"]),
                     "provider": br["provider"],
                     "agent_name": br["agent_name"],
@@ -1621,13 +1773,14 @@ async def get_session(
                 }
             )
 
-        full_stats["bounded"] = action_messages_bounded
-        # Read over every action row, not the hydrated slice: a file union can't be an honest
-        # floor the way the counts beside it are, since it decides whether a name is a file at all.
-        full_stats["files"], files_bounded = await _fetch_action_file_paths(db, progression_ids)
-        # Its own flag rather than folding into `bounded`, so a caller resolving a file
-        # reference knows this union specifically was cut.
-        full_stats["files_bounded"] = files_bounded
+        if stats == "inline":
+            full_stats["bounded"] = action_messages_bounded
+            # Read over every action row, not the hydrated slice: a file union can't be an honest
+            # floor the way the counts beside it are, since it decides whether a name is a file at all.
+            full_stats["files"], files_bounded = await _fetch_action_file_paths(db, progression_ids)
+            # Its own flag rather than folding into `bounded`, so a caller resolving a file
+            # reference knows this union specifically was cut.
+            full_stats["files_bounded"] = files_bounded
         message_next_cursor = (
             _encode_message_cursor(session_id, message_limit, next_branch_anchors)
             if next_branch_anchors
@@ -1647,7 +1800,11 @@ async def get_session(
                 ) as cursor:
                     signal_seq = (await cursor.fetchone())[0]
             stream_snapshot = tail_registry.snapshot(
-                session_id, capture_frontiers(branch_rows, progression_ids), signal_seq
+                session_id,
+                frontiers
+                if stats == "deferred"
+                else capture_frontiers(branch_rows, progression_ids),
+                signal_seq,
             )
             await db.rollback()
 
@@ -1720,13 +1877,21 @@ async def get_session(
         "ended_at_is_approximate": ended_at_is_approximate,
         "duration_ms": duration_ms,
         # Full-session aggregate, not derived from the windowed page.
-        "last_message_at": session_row["last_message_at"],
+        **(
+            {"last_message_at": session_row["last_message_at"], "message_stats": full_stats}
+            if stats == "inline"
+            else {
+                "stats": {
+                    "state": "deferred",
+                    "href": f"/api/sessions/{quote(session_id, safe='')}/stats",
+                }
+            }
+        ),
         "source_show": source_show,
         "branches": branches,
         "message_limit": message_limit,
         "message_cursor": message_cursor,
         "message_next_cursor": message_next_cursor,
-        "message_stats": full_stats,
         # Provenance disclosure — same fields exposed on list_sessions().
         "model": display_model(session_row["model"]),
         "provider": session_row["provider"],
@@ -1757,6 +1922,154 @@ async def get_session(
         # get_run()'s liveness check can find the recorded pid.
         "node_metadata": session_row["node_metadata"],
     }
+
+
+async def get_session_stats(session_id: str) -> dict[str, Any] | None:
+    """Exact lifetime scalars and bounded samples, all from one independent read transaction."""
+    require_file_store()
+    if not store_exists():
+        return None
+    async with _open_db(store_path()) as db:
+        await db.execute("BEGIN")
+        async with db.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)) as cur:
+            if await cur.fetchone() is None:
+                return None
+        result = _init_message_stats()
+        result.update(
+            message_total=0, first_message_at=None, last_message_at=None, files_bounded=False
+        )
+        async with db.execute(
+            "SELECT id, progression_id FROM branches WHERE session_id = ? ORDER BY created_at",
+            (session_id,),
+        ) as cur:
+            branches = await cur.fetchall()
+        # Budgets apply across all branches. A per-branch allowance could multiply by the
+        # number of branches and reintroduce an unbounded response.
+        error_bytes = MAX_HYDRATED_CONTENT_CHARS
+        file_bytes = 0
+        files = set()
+        members_seen = 0
+        for br in branches:
+            frontier, _, _ = await _progression_window(
+                db,
+                br["progression_id"],
+                limit=0,
+                offset=0,
+                anchor=None,
+                validate_frontier=False,
+            )
+            branch = {
+                "message_total": frontier.length,
+                "frontier": asdict(frontier),
+                "message_count": 0,
+                "roles": {},
+                "first_message_at": None,
+                "last_message_at": None,
+                "tool_call_count": 0,
+                "error_count": 0,
+                "errors": [],
+                "files": [],
+                "bounded": False,
+                "files_bounded": False,
+            }
+            result["branches"][br["id"]] = branch
+            previous_members = members_seen
+            members_seen += frontier.length
+            result["message_total"] += frontier.length
+            if not frontier.length:
+                continue
+            async with db.execute(
+                """SELECT m.role, COUNT(*) AS n, MIN(m.created_at) AS first, MAX(m.created_at) AS last
+                   FROM progressions p, json_each(p.collection) j
+                   JOIN messages m ON m.id = j.value WHERE p.id = ? GROUP BY m.role""",
+                (br["progression_id"],),
+            ) as cur:
+                async for row in cur:
+                    for obj in (branch, result):
+                        if row["role"]:
+                            obj["roles"][row["role"]] = obj["roles"].get(row["role"], 0) + row["n"]
+                            obj["message_count"] += row["n"]
+                        for dest, source, select in (
+                            ("first_message_at", "first", min),
+                            ("last_message_at", "last", max),
+                        ):
+                            value = row[source]
+                            if value is not None:
+                                obj[dest] = value if obj[dest] is None else select(obj[dest], value)
+            branch_files = set()
+            # A linked response must itself belong to this progression. The membership lookup
+            # is a set for the response join; the driving request scan preserves occurrences.
+            async with db.execute(
+                """WITH members AS MATERIALIZED (
+                       SELECT j.key AS position, j.value AS member FROM progressions p, json_each(p.collection) j
+                       WHERE p.id = ?
+                   )
+                   SELECT i.position, q.content, q.sender, q.created_at, r.content AS response
+                   FROM members i JOIN messages q ON q.id = i.member
+                   JOIN message_types qt ON qt.type_id=q.lion_class AND qt.lion_class IN (?,?)
+                   LEFT JOIN messages r ON r.id = CASE WHEN json_valid(q.content)
+                       THEN json_extract(q.content, '$.action_response_id') END
+                       AND r.id IN (SELECT member FROM members)
+                       AND r.lion_class IN (SELECT type_id FROM message_types WHERE lion_class IN (?,?))""",
+                (
+                    br["progression_id"],
+                    _ACTION_LION_CLASSES[0],
+                    _ACTION_LION_CLASSES[2],
+                    _ACTION_LION_CLASSES[1],
+                    _ACTION_LION_CLASSES[3],
+                ),
+            ) as cur:
+                # Release each payload before fetching another, including oversized messages
+                # whose status still contributes to the exact total.
+                while (row := await cur.fetchone()) is not None:
+                    path, error = _action_details(
+                        _parse_json_col(row["content"]),
+                        _parse_json_col(row["response"]),
+                        sender=row["sender"],
+                        timestamp=row["created_at"],
+                    )
+                    result["tool_call_count"] += 1
+                    branch["tool_call_count"] += 1
+                    if path and path not in branch_files:
+                        size = len(path.encode("utf-8"))
+                        if (
+                            previous_members + row["position"] < MAX_ACTION_FILE_ROWS_SCANNED
+                            and len(row["content"] or "") <= MAX_ACTION_CONTENT_CHARS
+                            and (len(files) < MAX_ACTION_FILE_PATHS or path in files)
+                            and file_bytes + size <= MAX_ACTION_FILE_PATH_BYTES
+                        ):
+                            branch_files.add(path)
+                            files.add(path)
+                            file_bytes += size
+                        else:
+                            branch["files_bounded"] = True
+                            if path not in files:
+                                result["files_bounded"] = True
+                    if error is not None:
+                        branch["error_count"] += 1
+                        result["error_count"] += 1
+                        size = len(json.dumps(error, ensure_ascii=False).encode("utf-8"))
+                        if len(result["errors"]) < MAX_HYDRATED_ACTION_MESSAGES and size <= min(
+                            error_bytes, MAX_ACTION_CONTENT_CHARS
+                        ):
+                            error_bytes -= size
+                            result["errors"].append(error)
+                            branch["errors"].append(error)
+                        else:
+                            branch["bounded"] = result["bounded"] = True
+            branch["files"] = sorted(branch_files)
+        result["files"] = sorted(files)
+        return result
+
+
+@studio_route(
+    "/sessions/{session_id}/stats", method="GET", area="sessions", name="get_session_stats"
+)
+async def get_session_stats_route(session_id: str) -> dict[str, Any]:
+    result = await get_session_stats(session_id)
+    if result is None:
+        raise NotFoundError(f"Session '{session_id}' not found")
+    return result
 
 
 async def get_session_by_cc_id(cc_uid: str) -> dict[str, Any] | None:
@@ -1945,6 +2258,7 @@ async def get_session_route(
     message_offset: int = 0,
     message_cursor: str | None = None,
     live_snapshot: bool = False,
+    stats: Literal["inline", "deferred"] = "inline",
     request: Request = None,
 ) -> dict[str, Any]:
     try:
@@ -1953,6 +2267,7 @@ async def get_session_route(
             message_limit=message_limit,
             message_offset=message_offset,
             message_cursor=message_cursor,
+            **({"stats": stats} if stats == "deferred" else {}),
             **(
                 {"live_snapshot": True, "tail_registry": _session_tail_registry(request)}
                 if live_snapshot
