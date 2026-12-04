@@ -93,12 +93,18 @@ added later; it changes no field's exactness.
 ### D3 — Compatibility
 
 `stats` takes `inline` or `deferred`. For one minor release the default is `inline`, and the
-response is exactly today's, including its lower-bound counts when `bounded` is true. An inline
-response sets `bounded` whenever the action cap dropped older action rows, the hydration budget
-stopped short or a payload was withheld (`_fetch_action_messages`). Studio sends `deferred` from
-the release that ships D1 and D2. The next minor release makes `deferred` the default, with a
-changelog entry naming the change. `inline` stays accepted after that, at today's cost. No field
-silently becomes approximate in either mode.
+response is exactly today's, including its lower-bound counts when `bounded` is true. As today,
+an inline response sets `bounded` whenever the action cap dropped older action rows, the
+hydration budget stopped short or a payload was withheld (`_fetch_action_messages`). Studio sends
+`deferred` from the release that ships D1 and D2.
+
+The next minor release makes `deferred` the default. That is a breaking change of the default
+response: a client that sends no `stats` stops receiving `message_stats`, `first_message_at`,
+`last_message_at`, `tool_call_count`, `error_count`, `errors` and `files` in the detail response.
+The changelog of that release names it, and every first-party caller (Studio, the CLI) sends an
+explicit `stats` value before that release. `inline` stays accepted after that, at today's cost.
+No field silently becomes approximate in either mode, and the session view still shows full counts
+(ADR-0081), because it reads them from the statistics endpoint.
 
 ### D4 — The storage step is ADR-0117
 
@@ -118,17 +124,20 @@ change. Until then D1 runs on the JSON collection, and D5 says whether that meet
 
 A scale test on one-branch fixtures of 1k, 10k and 100k messages, with `stats=deferred` and
 `message_limit=200`, reports table rows read, Python objects retained, JSON entries visited,
-collection bytes parsed, statement count, elapsed time and peak RSS. It accepts D1 when:
+collection bytes parsed, statement count, elapsed time and peak RSS.
+
+It accepts D1 when the following hold, and each of them can fail the change:
 
 - table rows read and Python objects retained do not grow from 1k to 100k. JSON entries visited and
   bytes parsed are reported beside them, and they grow until ADR-0117 is the reader authority;
-- at 100k, warm p95 is under 250 ms and the request's RSS delta under 50 MB on the benchmark host;
-- a tenfold increase in history at most doubles p95.
+- a deferred request is not slower than an inline one at each fixture size;
+- the contract tests under "Beside it" pass.
 
-If a target fails on the JSON collection, D1 and D2 still ship: the measurement is recorded beside
-ADR-0117's population figures, and the target is met when ADR-0117's membership is the reader
-authority. No target is relaxed to pass. D3's default switch needs only that a deferred request is
-not slower than an inline one at each fixture size.
+Tracked, not gating while D1 runs on the JSON collection: at 100k, warm p95 under 250 ms and the
+request's RSS delta under 50 MB on the benchmark host, and a tenfold increase in history at most
+doubling p95. They are reported with each measurement and recorded beside ADR-0117's population
+figures, and they become gating when ADR-0117's membership is the reader authority. No target is
+relaxed to pass.
 
 Beside it:
 
@@ -144,7 +153,11 @@ Beside it:
 - past the action cap, the endpoint's `tool_call_count` and `error_count` equal a count over every
   action row, while the inline values stay the lower bounds they are today;
 - an append between the detail request and the statistics request gives a statistics length
-  greater than the page ticket's length, and the client does not present the two as one state.
+  greater than the page ticket's length, and the client does not present the two as one state;
+- a contract test pins the field set of each mode: an `inline` detail carries `message_stats`,
+  `first_message_at`, `last_message_at`, `tool_call_count`, `error_count`, `errors` and `files`,
+  and a `deferred` detail carries none of them and carries `stats` in their place;
+- a caller refused on the detail route for a session is refused on `/stats` for the same session.
 
 ## Consequences
 
