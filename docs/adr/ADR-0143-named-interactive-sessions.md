@@ -1,9 +1,10 @@
 # ADR-0143: Named interactive sessions
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-04, #5331)
 - **Kind**: Aspirational
-- **Implementation-status**: implemented (D1-D8) in the change that proposes this record; the
-  provider programs themselves were not started by its tests (see Notes)
+- **Implementation-status**: implemented: D1-D8 (#5331), and D6's SIGKILL to group members that
+  outlived the program (#5342); the provider programs themselves were not started by its tests
+  (see Notes)
 - **Area**: cli-orchestration
 - **Date**: 2026-12-03
 - **Origin**: #5292
@@ -91,7 +92,9 @@ the row the same way and marks the end as not recorded.
 `li session resume NAME [--account ACCOUNT]` relaunches an ended session's conversation in the
 caller's terminal, in the session's working directory, on the account it last ran on unless
 `--account` names another. A move to another account is appended to the row's account history
-with its time. A resume refuses while the session is live, when its first launch never recorded
+with its time. Every resume sends the conversation's earlier turns to the provider under the
+credential of the account it runs on, so a move to another account hands those turns to that
+account. A resume refuses while the session is live, when its first launch never recorded
 the program as started (it failed to start, or its launcher was gone before the program's pid
 was recorded; a Claude Code row holds the conversation id chosen before that launch, and nothing
 shows a conversation behind it), when no conversation id was recorded, and when the working directory no longer
