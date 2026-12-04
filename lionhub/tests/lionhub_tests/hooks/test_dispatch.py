@@ -1060,6 +1060,67 @@ def test_no_line_prints_an_argument_after_the_program(env: Env) -> None:
         assert secret not in result.stdout + result.stderr
 
 
+# Each text carries a token in an entry's argv and fails to parse at a different stage.
+_UNREADABLE = {
+    # A flow sequence left open: PyYAML's error text repeats the line it was reading.
+    "yaml": (
+        "hooks_external:\n  PreToolUse:\n    - hooks:\n"
+        '        - command: ["guard", "--token=MARKER-7f3a"\n',
+        "ParserError at line 5, column 1",
+    ),
+    # An entry that is not a mapping: the error repeats the value.
+    "entry": (
+        'hooks_external:\n  PreToolUse:\n    - ["guard", "--token=MARKER-7f3a"]\n',
+        "ExternalHookConfigError in hooks_external.PreToolUse",
+    ),
+    # An argv holding a number: the error repeats the argv.
+    "argv": (
+        "hooks_external:\n  PreToolUse:\n    - hooks:\n"
+        '        - command: ["guard", 7, "--token=MARKER-7f3a"]\n',
+        "ExternalHookConfigError in hooks_external",
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(_UNREADABLE))
+@pytest.mark.parametrize("layer", ["global", "project"])
+def test_a_settings_file_that_cannot_be_parsed_is_named_without_its_text(
+    env: Env, kind: str, layer: str
+) -> None:
+    text, where = _UNREADABLE[kind]
+    if layer == "global":
+        (env.home / "settings.yaml").write_text(text)
+    else:
+        path = env.project / ".lionagi" / "settings.yaml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+        env.settings({}, trusted_hook_settings=[project_settings_record(path)])
+
+    result = env.run("PreToolUse", TOOL)
+
+    reason = answer(result)["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "could not be read" in reason
+    assert where in reason
+    assert "MARKER-7f3a" not in result.stdout + result.stderr
+
+
+def test_trust_project_names_a_settings_file_that_cannot_be_parsed_without_its_text(
+    env: Env, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from lionhub.serve.cli.hooks import _trust_project
+
+    text, where = _UNREADABLE["yaml"]
+    path = env.project / ".lionagi" / "settings.yaml"
+    path.parent.mkdir()
+    path.write_text(text)
+
+    assert _trust_project(str(env.project), assume_yes=True) == 0
+
+    out = capsys.readouterr().out
+    assert f"its hooks_external entries could not be read: {where}" in out
+    assert "MARKER-7f3a" not in out
+
+
 def test_trust_project_lists_the_programs_the_record_does_not_pin(
     env: Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -35,6 +35,7 @@ from lionhub.hooks.dispatch import (
     is_dispatcher_command,
     project_settings_record,
     run_hooks_dispatch,
+    settings_fault,
 )
 from lionhub.orchestration.console import log_error
 from lionhub.serve.cli.registration import CliDeclaration, auto_register
@@ -597,8 +598,10 @@ def _hand_written_programs(settings_path: Path, project_dir: Path) -> list[str]:
         layer = yaml.safe_load(settings_path.read_bytes()) or {}
         block = layer.get("hooks_external") if isinstance(layer, dict) else None
         entries = parse_external_hooks(block, direction="harness") if block else []
-    except (OSError, ValueError, yaml.YAMLError, ExternalHookConfigError) as exc:
+    except OSError as exc:
         return [f"its hooks_external entries could not be read: {exc}"]
+    except (ValueError, yaml.YAMLError, ExternalHookConfigError) as exc:
+        return [f"its hooks_external entries could not be read: {settings_fault(exc)}"]
 
     def names_a_file(arg: str) -> bool:
         path = Path(arg) if os.path.isabs(arg) else project_dir / arg

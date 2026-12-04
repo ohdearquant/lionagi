@@ -475,7 +475,9 @@ group.
   this direction the dispatcher relays it (P6).
 - The dispatcher persists nothing from an envelope except the SHA-256 of the session id and the
   window record of P7. It writes no envelope content to stderr or to any log. A failure line names
-  the entry (its event, its matcher and the file name of its program) and the reason only.
+  the entry (its event, its matcher and the file name of its program) and the reason only. A
+  settings file whose `hooks_external` entries cannot be parsed is named by the error's kind and
+  its line and column or `hooks_external` key, never by the error's text, which quotes the value.
 
 ### P2. Direction
 

@@ -58,6 +58,7 @@ __all__ = (
     "is_dispatcher_command",
     "project_settings_record",
     "run_hooks_dispatch",
+    "settings_fault",
 )
 
 # The whole dispatch's bound when the command line names none. A harness's own timeout for a
@@ -547,8 +548,10 @@ def _load_entries(project_dir: str, *, name_path: bool) -> tuple[list[_Entry], l
         if not isinstance(global_layer, dict):
             raise _DispatchError("the user settings file does not hold a mapping")
         entries = _entries_in(global_layer)
-    except (ConfigurationError, ExternalHookConfigError, OSError, yaml.YAMLError) as exc:
+    except (ConfigurationError, OSError) as exc:
         raise _DispatchError(f"the hook settings could not be read: {exc}") from exc
+    except (ExternalHookConfigError, yaml.YAMLError) as exc:
+        raise _DispatchError(f"the hook settings could not be read: {settings_fault(exc)}") from exc
     try:
         candidate = find_project_settings_file(project_dir)
     except (ConfigurationError, OSError) as exc:
@@ -572,7 +575,7 @@ def _load_entries(project_dir: str, *, name_path: bool) -> tuple[list[_Entry], l
                 entries.extend(_entries_in(layer))
             except ExternalHookConfigError as exc:
                 raise _DispatchError(
-                    f"the trusted project settings {shown} could not be read: {exc}"
+                    f"the trusted project settings {shown} could not be read: {settings_fault(exc)}"
                 ) from exc
     return entries, notes
 
@@ -582,6 +585,23 @@ def _detail(exc: BaseException, name_path: bool) -> str:
     if name_path:
         return str(exc)
     return f"{type(exc).__name__}; name the directory with --cwd to see the reason"
+
+
+def settings_fault(exc: BaseException) -> str:
+    """*exc*, raised reading the ``hooks_external`` entries of a settings file, as a line may
+    print it.
+
+    The text of a YAML error or an ``ExternalHookConfigError`` quotes the value it stopped on,
+    and an entry's argv can carry a token, so only the error's kind and where it is are
+    printed: the line and column of a YAML error, the ``hooks_external`` key of an entry error.
+    """
+    mark = getattr(exc, "problem_mark", None)
+    if mark is not None:
+        return f"{type(exc).__name__} at line {mark.line + 1}, column {mark.column + 1}"
+    where = str(exc).split(":", 1)[0]
+    if where.startswith("hooks_external"):
+        return f"{type(exc).__name__} in {where}"
+    return type(exc).__name__
 
 
 def _entries_in(layer: Mapping[str, Any]) -> list[_Entry]:
@@ -693,7 +713,7 @@ def _trusted_project_layer(
         layer = yaml.safe_load(data) or {}
     except yaml.YAMLError as exc:
         raise _DispatchError(
-            f"the trusted project settings {shown} could not be read: {exc}"
+            f"the trusted project settings {shown} could not be read: {settings_fault(exc)}"
         ) from exc
     if not isinstance(layer, dict):
         raise _DispatchError(f"the trusted project settings {shown} do not hold a mapping")
