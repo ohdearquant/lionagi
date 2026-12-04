@@ -862,6 +862,10 @@ def resolve_run_reason(
     if status == "completed":
         return RunReasons.COMPLETED_OK, "Run completed successfully.", None
     if status == "completed_empty":
+        from lionhub.orchestration.completion_marker import CompletionMarkerPresentError
+
+        if isinstance(exception, CompletionMarkerPresentError):
+            return RunReasons.COMPLETED_EMPTY_MARKER_PRESENT, str(exception), None
         return (
             RunReasons.COMPLETED_EMPTY_NO_EVIDENCE,
             "Run exited clean but produced no commits ahead of base and no artifacts.",

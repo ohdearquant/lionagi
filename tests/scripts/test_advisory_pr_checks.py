@@ -1374,6 +1374,7 @@ CI_CHANGES_FILTERS = {
         "lionhub/src/lionhub/orchestration/_plugin_files.py",
         "lionhub/src/lionhub/orchestration/_profile_mcp.py",
         "lionhub/src/lionhub/orchestration/arguments.py",
+        "lionhub/src/lionhub/orchestration/completion_marker.py",
         "lionhub/src/lionhub/orchestration/console.py",
         "lionhub/src/lionhub/orchestration/flow/__init__.py",
         "lionhub/src/lionhub/orchestration/flow/checkpoint.py",

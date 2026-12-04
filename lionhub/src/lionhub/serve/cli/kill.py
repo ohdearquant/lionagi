@@ -23,6 +23,7 @@ from lionagi.ln._proc import (
     group_member_pids,
     process_create_time,
 )
+from lionhub.orchestration._remote_names import REMOTE_SKILL
 from lionhub.orchestration.console import log_error, warn
 from lionhub.orchestration.job import _TABLE_TO_ENTITY_TYPE, BOOT_TIME_TOLERANCE, AmbiguousIdError
 from lionhub.orchestration.job import pid_alive as _pid_alive
@@ -52,7 +53,6 @@ from lionhub.orchestration.kill import (
     read_pid_from_entity,
     unaddressable_pid_reason,
 )
-from lionhub.serve.cli._remote_record import REMOTE_SKILL
 from lionhub.serve.cli.registration import CliDeclaration, auto_register
 from lionhub.state._quarantine_identity import (
     QuarantineProbeError,

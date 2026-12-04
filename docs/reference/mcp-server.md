@@ -249,7 +249,7 @@ against rather than a copy of it.
 
 ## Operations the surface does not offer
 
-Twenty-eight further names are catalogued as **unavailable**, each with its
+Twenty-nine further names are catalogued as **unavailable**, each with its
 reason. They are not omissions: a caller that asks what exists gets the name and
 why it cannot be called, which is a different answer from the name never having
 been considered. The right-hand column below abbreviates the reason; `help=true`
@@ -270,6 +270,7 @@ returns each one in full.
 | `state.vacuum` | Writes against the lifecycle store. | invalidating write |
 | `state.null-content` | Reclaiming the space held by old message bodies. | irreversible loss |
 | `hooks.import` | Importing hook commands from another tool's config. | grants privilege |
+| `hooks.run` | Answering a Claude Code or Codex hook event from hooks_external. | stdin is this protocol |
 | `plugin.disable` | Plugin bundle enablement. | grants privilege |
 | `plugin.enable` | Plugin bundle enablement. | grants privilege |
 | `plugin.list` | Installed plugin bundles and their trust state. | grants privilege |
@@ -297,8 +298,9 @@ contract, so the fix belongs in the CLI, where the command gains a machine-resul
 seam. The others are refusals on their own terms rather than gaps waiting to be
 filled — a write whose effect no machine result can describe, a path that would
 grant the calling agent a right it did not have, a control-plane signal whose
-effect lands on a running flow rather than in a reply, or a long-lived process
-that never returns at all.
+effect lands on a running flow rather than in a reply, a long-lived process
+that never returns at all, or a harness's hook command that reads its event
+from stdin, which under this server carries the protocol itself.
 
 Asking for one of these inside `ops` returns a catalogued answer rather than a
 bare unknown-verb error: the op comes back `ok=false` with an `unavailable`

@@ -32,6 +32,8 @@ from typing import Any
 
 import yaml
 
+from lionhub.orchestration._remote_names import KILL_ACTOR
+from lionhub.orchestration._remote_names import REMOTE_ACTOR as _ACTOR
 from lionhub.orchestration.console import _refused_inside_an_agent, log_error, warn
 from lionhub.serve.cli import _remote_record as record
 from lionhub.serve.cli.registration import CliDeclaration, auto_register
@@ -49,6 +51,9 @@ __all__ = (
 
 _REMOTE_NAME = re.compile(r"[a-z0-9_-]+")
 _TOKEN_ENV_NAME = re.compile(r"LIONAGI_REMOTE_[A-Z0-9_]+")
+# The characters a token may hold: visible ASCII, which a request header carries as it is. A
+# control character would reach the header, and an error naming the header would print it.
+_TOKEN_CHARS = re.compile(r"[\x21-\x7e]+")
 _HEAD = re.compile(r"[0-9a-f]{40}")
 _INVOCATION_ID = re.compile(r"[0-9a-f]{8,32}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -63,7 +68,6 @@ _TIMEOUT_SECONDS = 30.0
 _CANCEL_WAIT_SECONDS = 60.0
 # The shortest wait `li remote run --poll` takes between two status reads of the remote.
 _MIN_POLL_SECONDS = 1.0
-_ACTOR = "li_remote"
 
 
 class RemoteError(Exception):
@@ -131,6 +135,11 @@ def load_remote(name: str, path: Path | None = None) -> Remote:
     token = os.environ.get(token_env) or ""
     if not token:
         raise RemoteError(f"{token_env} is not set: the token for remote {name!r} is read from it")
+    if not _TOKEN_CHARS.fullmatch(token):
+        raise RemoteError(
+            f"{token_env} holds a character outside visible ASCII: the token for remote "
+            f"{name!r} may hold no space, control or non-ASCII character"
+        )
     if token == os.environ.get(STUDIO_TOKEN_ENV):
         raise RemoteError(
             f"{token_env} holds the same token as {STUDIO_TOKEN_ENV}: a remote gets its own "
@@ -509,14 +518,27 @@ def _open_row(rec: record.RemoteRecord, prompt: str) -> record.RemoteRecord:
 
 
 async def _close_row(
-    rec: record.RemoteRecord, status: str, *, reason_code: str | None, summary: str
+    rec: record.RemoteRecord,
+    status: str,
+    *,
+    reason_code: str | None,
+    summary: str,
+    outputs: Any,
+    error: str | None,
 ) -> None:
     from lionhub.state.db import StateDB
 
     row = {"id": rec.invocation_id, "node_metadata": {"run_id": rec.run_id, **rec.fields}}
     async with StateDB() as db:
         await record.close_row(
-            db, row, status, actor=_ACTOR, reason_code=reason_code, summary=summary
+            db,
+            row,
+            status,
+            actor=_ACTOR,
+            reason_code=reason_code,
+            summary=summary,
+            outputs=outputs,
+            error=error,
         )
 
 
@@ -529,22 +551,36 @@ def _close(
     outputs: Any = None,
     error: str | None = None,
 ) -> None:
-    """Record that the run of *rec* ended *status*, in its run.json and in its row."""
+    """Record that the run of *rec* ended *status*, in its row and in its run.json.
+
+    A run with a row is closed through the row, which writes its run.json whether or not the
+    row moved. The run.json is written here only for a run that has no row, or whose row close
+    raised before it reached the run.json, so that it still carries *outputs* and *error*.
+    """
     from lionagi.ln.concurrency import run_async
 
+    if rec.invocation_id is not None:
+        try:
+            run_async(
+                _close_row(
+                    rec,
+                    status,
+                    reason_code=reason_code,
+                    summary=summary,
+                    outputs=outputs,
+                    error=error,
+                )
+            )
+            return
+        except Exception as exc:
+            warn(
+                f"row {rec.invocation_id[:12]} was not closed ({exc}); the next li remote "
+                f"command for {rec.fields['remote']} closes it"
+            )
     try:
         record.close_manifest(rec.run_id, status, outputs=outputs, error=error)
     except (OSError, ValueError) as exc:
         warn(f"run {rec.run_id}: run.json was not closed ({exc})")
-    if rec.invocation_id is None:
-        return
-    try:
-        run_async(_close_row(rec, status, reason_code=reason_code, summary=summary))
-    except Exception as exc:
-        warn(
-            f"row {rec.invocation_id[:12]} was not closed ({exc}); the next li remote command "
-            f"for {rec.fields['remote']} closes it"
-        )
 
 
 def _interrupted(remote: Remote, rec: record.RemoteRecord, poll: float) -> int:
@@ -747,7 +783,7 @@ async def kill_remote_row(
         db,
         row,
         status,
-        actor="li_kill",
+        actor=KILL_ACTOR,
         reason_code=RunReasons.CANCELLED_MANUAL_KILL if status == "cancelled" else None,
         summary=f"li kill: the remote run ended {status}. {user_reason}".strip(),
     )

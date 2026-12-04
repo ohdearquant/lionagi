@@ -161,6 +161,9 @@ li agent [model] prompt [flags]
 | `--context-budget N` | `8000` | Total token budget (~4 chars/token) for `--context-from` content, shared across all refs. |
 | `--idle-timeout SECONDS` | `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`) | Stop the run as stalled (`WorkerLivenessError`) when the worker emits nothing for this long after it has started answering. `1` to `2**53 - 1`; `0` is refused. A profile's `idle_timeout` sets it for a role, and the flag wins over the profile. Raise it for a model that thinks long between outputs. It watches a CLI worker's streamed output; an API-model leg's turn is bounded by `--timeout` instead. |
 | `--resume-on-timeout` | false | Resume a timed-out agent session once, within the last part of the run's deadline (see below) |
+| `--completion-file PATH` | profile's `completion_marker.file` | A file under the working directory that holds the `--completion-marker` text until the task is done (see below) |
+| `--completion-marker TEXT` | profile's `completion_marker.text` | One line of at most 200 characters |
+| `--max-continuations N` | profile's `completion_marker.max_continuations`, else `1` | `0` to `5`; `0` checks the marker without continuing. Refused without a completion file. |
 | `--workload light\|heavy` | profile's `workload`, else `heavy` | How the leg counts against the machine-wide agent caps and how a CLI worker is confined; see [Agent caps and workload](#agent-caps-and-workload). |
 
 `-r` and `-c` are mutually exclusive. `--context-from` is rejected together with `-r` / `-c` (resume already carries the source context). Common flags apply.
@@ -181,6 +184,20 @@ it: a 3600 s deadline splits 3240 s + 360 s, a 300 s deadline 240 s + 60 s, a
 The run's `deadline` record in `run.json` lists the two shares as `legs`. A
 timed-out run returns within 1 second of its deadline; stopping the provider's
 process after the cancel is not counted in that second.
+
+A completion marker keeps a run going until its task is done. Each time a turn
+ends normally, `li agent` reads the first 1 MiB of `--completion-file`, a relative
+path under the working directory with no `..`. While the file still holds the
+`--completion-marker` text, is missing, or resolves outside the working directory,
+the run takes another turn on the same branch with a prompt that names the file and
+the text, up to `--max-continuations` times. A run whose marker is still there after
+the last one ends `completed_empty` with the reason
+`run.completed_empty.marker_present` and exits 1. The continuations share the run's
+deadline. `run.json` records the settings, each continuation with the state before
+it, and the `final_state`; a `--notify` notice carries that state as
+`completion_marker_state`. A profile sets the same three values as
+`completion_marker: {file, text, max_continuations}`, and each flag wins over its
+field. `li o flow` and `li o fanout` do not take these flags.
 
 `--context-from` resolves the ref in order — session id, branch id, run id, then file path — erroring loudly on an unresolvable or ambiguous (2+ match) ref rather than spawning with silently-missing context. Distillation is mechanical (no LLM): a saved artifact/summary verbatim if it fits, else the initial instruction plus final assistant message, else a loudly-marked head/tail truncation.
 
@@ -914,12 +931,68 @@ li hooks import claude                   # reads .claude/settings.json
 li hooks import codex .codex/hooks.json  # explicit config path
 li hooks trust                           # review and approve pending commands
 li hooks trust --yes                     # record trust without the prompt
+li hooks trust --project                 # let `li hooks run` read this project's settings
+li hooks run PreToolUse --harness claude # answer a hook event read from stdin
 ```
 
 | Subcommand | Flags | Notes |
 |------------|-------|-------|
 | `import SOURCE [PATH]` | `--cwd` | `SOURCE` is `claude` or `codex`; `PATH` defaults to `.claude/settings.json` or `.codex/hooks.json` |
-| `trust` | `--cwd`, `--yes` | Lists pending imported hook commands and records approval (content-hashed argv) |
+| `trust` | `--cwd`, `--yes`, `--from`, `--format`, `--project` | Lists pending imported hook commands and records approval (content-hashed argv). `--project` instead records the project's `.lionagi/settings.yaml` (resolved path and SHA-256) for `li hooks run` |
+| `run EVENT` | `--harness`, `--cwd`, `--deadline` | Runs the `hooks_external` entries for `EVENT` and answers the harness once; see below |
+
+### `li hooks run`
+
+`li hooks run` is the other direction of the same registry: a Claude Code or Codex session runs
+lionagi's `hooks_external` entries as its own hooks (ADR-0048 Amendment 3). Register it once in
+the harness's user settings, one command per event, for example in Claude Code:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "*", "hooks": [{"type": "command",
+        "command": "li hooks run PreToolUse --harness claude || exit 2"}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "li hooks run Stop --harness claude"}]}
+    ]
+  }
+}
+```
+
+- The envelope is read on stdin. Entries for the event run one at a time, global settings first,
+  then the project's. Every event the harness sends is accepted.
+- The project's `.lionagi/settings.yaml` takes part only after `li hooks trust --project`, and only
+  while its content is the content trusted. Otherwise it is left out and named on stderr.
+- An entry declares `direction: agent`, `harness` or `both` (default `both`); `li hooks run` skips
+  `agent` entries and lionagi's own runtime skips `harness` entries. An entry for an event lionagi
+  has no hook point for, such as `Stop`, declares `direction: harness`.
+- An entry that exits non-zero other than 2, times out or prints more than 1 MiB of stdout fails.
+  It declares `on_failure: allow` (skipped and named, the default) or `block` (a refusal).
+- An imported entry not approved with `li hooks trust`, or whose program changed since, does not
+  run, whatever its `on_failure`: on `PreToolUse` and `UserPromptSubmit` it is a refusal naming
+  the command, on other events it is skipped and named.
+- The first refusal ends the chain: exit 2 with its stderr, `decision: block`,
+  `permissionDecision: deny`, or `continue: false`. Otherwise on `PreToolUse` an ask outranks an
+  allow, and an allow carries the last `updatedInput`. Context is joined up to 256 KiB.
+- `--deadline` (default 50 seconds) bounds the whole dispatch and stays below the harness's own
+  timeout for the command. An entry the deadline stops is a failure under its own `on_failure`.
+- On `PreToolUse` the command exits only 0 or 2; the `|| exit 2` above covers a `li` that cannot
+  start. Its own failure answers deny there; with `LIONAGI_HOOKS_DISPATCH_FAIL_OPEN=1` it answers
+  no decision instead, never an allow, so the harness's own permission flow decides. On other
+  events its own failure exits 1.
+- Each entry's environment carries `LIONAGI_HOOK_HARNESS`, `LIONAGI_HOOK_WINDOW` and
+  `LIONAGI_HOOK_FIRST_IN_WINDOW`, so an entry can act once per context window. A window ends at a
+  `SessionStart` from compaction or `/clear`. Only the SHA-256 of the session id is kept, under
+  `hook_sessions/` in the lionagi home. When that record cannot be kept, entries still run, as the
+  first in their window, and the fault is named once on stderr.
+- Entries also see `LIONAGI_HOOKS_DISPATCHING`, the SHA-256 of the session id. A `li hooks run`
+  started with it for that same session answers nothing, so an entry that starts the dispatcher
+  again ends there; another session started from an entry dispatches normally. With no session
+  id in the envelope the mark is `no-session`, and a nested `li hooks run` whose envelope has none
+  either fails as its own failure and runs no entry. `li hooks import` rejects a hook whose command
+  is `li hooks run`.
 
 ---
 

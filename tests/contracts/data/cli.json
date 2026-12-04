@@ -1371,6 +1371,39 @@
         },
         {
           "option_strings": [
+            "--completion-file"
+          ],
+          "dest": "completion_file",
+          "required": false,
+          "nargs": null,
+          "default": null,
+          "choices": null,
+          "help": "A file under the working directory that holds the --completion-marker text until the task is done. When a turn ends with the text still there, or the file missing, the run takes another turn on the same branch, up to --max-continuations; after the last it ends completed_empty (run.completed_empty.marker_present). Defaults to the profile's completion_marker.file."
+        },
+        {
+          "option_strings": [
+            "--completion-marker"
+          ],
+          "dest": "completion_marker",
+          "required": false,
+          "nargs": null,
+          "default": null,
+          "choices": null,
+          "help": "The one line of text, at most 200 characters, that --completion-file holds until the task is done. Defaults to the profile's completion_marker.text."
+        },
+        {
+          "option_strings": [
+            "--max-continuations"
+          ],
+          "dest": "max_continuations",
+          "required": false,
+          "nargs": null,
+          "default": null,
+          "choices": null,
+          "help": "How many more turns the run may take while the completion marker is present, 0 to 5; 0 checks the marker without continuing. Defaults to the profile's completion_marker.max_continuations, else 1. Refused without a completion file."
+        },
+        {
+          "option_strings": [
             "--yolo"
           ],
           "dest": "yolo",
@@ -5373,6 +5406,7 @@
               "default": null,
               "choices": [
                 "import",
+                "run",
                 "trust"
               ],
               "help": null
@@ -5468,6 +5502,69 @@
                     "codex"
                   ],
                   "help": "The shape of the --from file: claude for settings.json, codex for hooks.json."
+                },
+                {
+                  "option_strings": [
+                    "--project"
+                  ],
+                  "dest": "project",
+                  "required": false,
+                  "nargs": 0,
+                  "default": false,
+                  "choices": null,
+                  "help": "Trust the project's .lionagi/settings.yaml, as it is now, for `li hooks run`: its hooks_external entries run in harness sessions until the file changes."
+                }
+              ],
+              "subparsers": {}
+            },
+            "run": {
+              "prog": "li hooks run",
+              "actions": [
+                "@fixture/help-option",
+                {
+                  "option_strings": [],
+                  "dest": "event",
+                  "required": true,
+                  "nargs": null,
+                  "default": null,
+                  "choices": null,
+                  "help": "The hook event the harness is running, such as PreToolUse, Stop or SessionStart. Every event the harness sends is accepted."
+                },
+                {
+                  "option_strings": [
+                    "--harness"
+                  ],
+                  "dest": "harness",
+                  "required": true,
+                  "nargs": null,
+                  "default": null,
+                  "choices": [
+                    "claude",
+                    "codex"
+                  ],
+                  "help": "The harness running this command: claude for Claude Code, codex for Codex. Each entry sees it as LIONAGI_HOOK_HARNESS."
+                },
+                {
+                  "option_strings": [
+                    "--cwd"
+                  ],
+                  "dest": "cwd",
+                  "required": false,
+                  "nargs": null,
+                  "default": null,
+                  "choices": null,
+                  "help": "Project directory whose settings are read. Defaults to the cwd field of the envelope on stdin."
+                },
+                {
+                  "option_strings": [
+                    "--deadline"
+                  ],
+                  "dest": "deadline",
+                  "required": false,
+                  "nargs": null,
+                  "default": 50.0,
+                  "choices": null,
+                  "help": "Seconds the whole dispatch may take (default 50). Set it below the harness's own timeout for the command. An entry that has not started when it passes fails under its own on_failure."
                 }
               ],
               "subparsers": {}

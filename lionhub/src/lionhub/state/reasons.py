@@ -71,6 +71,9 @@ class RunReasons:
     FAILED_ESCALATED = "run.failed.escalated"  # undeclared-artifact backstop
     # loop exited clean but no commits/artifacts were produced (completion-trust gate)
     COMPLETED_EMPTY_NO_EVIDENCE = "run.completed_empty.no_evidence"
+    # the run's completion marker was still present after its last continuation
+    # (ADR-0108 Amendment 3)
+    COMPLETED_EMPTY_MARKER_PRESENT = "run.completed_empty.marker_present"
     # DAG's own result stands even when a post-completion finalize step raised
     COMPLETED_FINALIZE_ERROR = "run.completed.finalize_error"
     # a gate node rejected mid-DAG and its dependent subtree was

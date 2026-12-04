@@ -899,6 +899,12 @@ _LONG_RUNNING = (
     "it is a process to start, not a call to make"
 )
 
+_HARNESS_HOOK = (
+    "it is a harness's hook command: it reads one hook event from stdin and answers with "
+    "the exit code and output that harness acts on, and under this server stdin carries "
+    "the protocol itself"
+)
+
 # Separate from _STORE_MUTATION, whose objection is that a write invalidates
 # answers the caller already holds. That one is about consistency and would be
 # answerable by a better result shape. This one is not: the content is gone, and
@@ -944,6 +950,12 @@ ABSENT: tuple[AbsentVerb, ...] = (
         ("import",),
         "Importing hook commands from another tool's config.",
         _PRIVILEGE,
+    ),
+    *_absent(
+        "hooks",
+        ("run",),
+        "Answering a Claude Code or Codex hook event from hooks_external.",
+        _HARNESS_HOOK,
     ),
     *_absent(
         "state",

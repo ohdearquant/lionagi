@@ -11,6 +11,8 @@ import asyncio
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +21,7 @@ from typing import Any
 import pytest
 
 from lionagi.ln._proc import current_pid_markers
+from lionhub.orchestration._remote_names import REMOTE_SKILL
 from lionhub.orchestration.scheduler import lifecycle
 from lionhub.serve.cli import _remote_record as record
 from lionhub.serve.cli import kill as kill_cli
@@ -195,7 +198,7 @@ def test_a_run_is_recorded_while_it_runs_and_closed_from_the_remotes_status(
 
     (row,) = during[0]
     metadata = _metadata(row)
-    assert row["skill"] == record.REMOTE_SKILL
+    assert row["skill"] == REMOTE_SKILL
     assert metadata["remote"] == "legbox" and metadata["remote_invocation_id"] == INV
     assert metadata["head"] == HEAD and metadata["repo"] == "lionagi"
     assert metadata["caller"]["pid"] == os.getpid()
@@ -207,7 +210,7 @@ def test_a_run_is_recorded_while_it_runs_and_closed_from_the_remotes_status(
     assert closed["status_reason_code"] == RunReasons.COMPLETED_OK
     assert closed["ended_at"] is not None
     manifest = _manifest(home, metadata["run_id"])
-    assert manifest["kind"] == record.REMOTE_SKILL
+    assert manifest["kind"] == REMOTE_SKILL
     assert manifest["status"] == "completed" and manifest["remote_invocation_id"] == INV
 
 
@@ -243,6 +246,134 @@ def test_a_launch_that_fails_leaves_a_failed_run_and_no_row(
     manifest = _manifest(home, run_dir.name)
     assert manifest["status"] == "failed" and "is not a leg host" in manifest["error"]
     assert _all_rows(home) == []
+
+
+def _kept_report(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    data = b"findings"
+    digest = hashlib.sha256(data).hexdigest()
+    kept = [{"path": "out/report.md", "sha256": digest, "size": len(data)}]
+    _fake_host(monkeypatch, outputs=kept, kept={digest: data})
+    return kept
+
+
+def test_a_run_with_a_row_has_its_run_json_closed_once_by_the_row_close(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = _kept_report(monkeypatch)
+    closes: list[tuple[str, dict[str, Any]]] = []
+    close_manifest = record.close_manifest
+
+    def _counted(run_id: str, status: str, **kwargs: Any) -> bool:
+        closes.append((status, kwargs))
+        return close_manifest(run_id, status, **kwargs)
+
+    monkeypatch.setattr(record, "close_manifest", _counted)
+
+    assert remote_cli.run_remote(_run_args(outputs=["out/report.md"], output_dir=None)) == 0
+
+    (row,) = _all_rows(home)
+    assert row["status"] == "completed"
+    # One write, made by the row close, and it carries what only the normal path knows.
+    assert closes == [("completed", {"outputs": kept, "error": None})]
+    assert _manifest(home, _metadata(row)["run_id"])["outputs"] == kept
+
+
+def test_a_run_whose_row_cannot_be_closed_still_records_its_outputs(
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    kept = _kept_report(monkeypatch)
+
+    async def _refused(*args: Any, **kwargs: Any) -> bool:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(record, "close_row", _refused)
+
+    assert remote_cli.run_remote(_run_args(outputs=["out/report.md"], output_dir=None)) == 0
+
+    (row,) = _all_rows(home)
+    # The row is left for the next li remote command; the run.json is closed here.
+    assert row["status"] == "running"
+    manifest = _manifest(home, _metadata(row)["run_id"])
+    assert manifest["status"] == "completed" and manifest["outputs"] == kept
+    assert "was not closed (database is locked)" in capsys.readouterr().err + caplog.text
+
+
+def test_closing_a_row_writes_the_outputs_and_error_it_is_given_to_the_run_json(
+    home: Path,
+) -> None:
+    rec = record.start_run({"remote": "legbox", "remote_invocation_id": INV})
+    _remote_row("aaaa0001aaaa0001", INV, caller=current_pid_markers())
+    row = _row("aaaa0001aaaa0001")
+    row["node_metadata"] = {**_metadata(row), "run_id": rec.run_id}
+    outputs = [{"path": "gone.md", "error": "absent"}]
+
+    async def _close() -> bool:
+        async with StateDB() as db:
+            return await record.close_row(
+                db, row, "failed", actor="test", outputs=outputs, error="exit 3"
+            )
+
+    assert asyncio.run(_close()) is True
+    assert _row("aaaa0001aaaa0001")["status"] == "failed"
+    manifest = _manifest(home, rec.run_id)
+    assert manifest["status"] == "failed"
+    assert manifest["outputs"] == outputs and manifest["error"] == "exit 3"
+
+
+def test_a_row_another_path_closed_still_has_its_run_json_closed_with_the_outputs(
+    home: Path,
+) -> None:
+    rec = record.start_run({"remote": "otherbox", "remote_invocation_id": INV})
+    _remote_row("aaaa0001aaaa0001", INV, caller=current_pid_markers())
+    # Another path closes the row first, through a row that names no run directory.
+    earlier = _row("aaaa0001aaaa0001")
+    row = {**earlier, "node_metadata": {**_metadata(earlier), "run_id": rec.run_id}}
+    outputs = [{"path": "a.md"}]
+
+    async def _close(target: dict[str, Any], status: str, **given: Any) -> bool:
+        async with StateDB() as db:
+            return await record.close_row(db, target, status, actor="test", **given)
+
+    assert asyncio.run(_close(earlier, "cancelled")) is True
+    assert _manifest(home, rec.run_id)["status"] == "running"
+
+    assert asyncio.run(_close(row, "completed", outputs=outputs, error="exit 3")) is False
+    assert _row("aaaa0001aaaa0001")["status"] == "cancelled"
+    manifest = _manifest(home, rec.run_id)
+    assert manifest["status"] == "completed"
+    assert manifest["outputs"] == outputs and manifest["error"] == "exit 3"
+
+
+@pytest.mark.parametrize(
+    ("given", "warned"),
+    [({"outputs": [{"path": "a.md"}]}, True), ({"error": "exit 3"}, True), ({}, False)],
+)
+def test_a_run_json_that_cannot_be_closed_is_named_when_it_was_to_carry_outputs_or_error(
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    given: dict[str, Any],
+    warned: bool,
+) -> None:
+    _remote_row("aaaa0001aaaa0001", INV, caller=current_pid_markers())
+    row = _row("aaaa0001aaaa0001")
+    row["node_metadata"] = {**_metadata(row), "run_id": "no-such-run"}
+
+    def _unwritable(run_id: str, status: str, **kwargs: Any) -> bool:
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(record, "close_manifest", _unwritable)
+
+    async def _close() -> bool:
+        async with StateDB() as db:
+            return await record.close_row(db, row, "failed", actor="test", **given)
+
+    assert asyncio.run(_close()) is True
+    assert _row("aaaa0001aaaa0001")["status"] == "failed"
+    assert ("run no-such-run: run.json was not closed" in caplog.text) is warned
 
 
 class _AnsweringConnection:
@@ -356,8 +487,24 @@ def test_a_callers_end_is_judged_by_its_pid_and_its_start_time(
 # -- the local sweeps leave a remote row alone ------------------------------------------------
 
 
+def test_li_kill_loads_the_remote_record_only_on_the_remote_path() -> None:
+    """Importing `li kill` leaves the remote-run record, and what it imports, unloaded."""
+    probe = (
+        "import sys\n"
+        "import lionhub.serve.cli.kill\n"
+        "import lionhub.orchestration.scheduler.lifecycle\n"
+        "loaded = 'lionhub.serve.cli._remote_record' in sys.modules\n"
+        "names = 'lionhub.orchestration._remote_names' in sys.modules\n"
+        "print(loaded, names)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ["False", "True"]
+
+
 def test_the_lifecycle_reaper_leaves_a_remote_row_alone(home: Path) -> None:
-    assert lifecycle._REMOTE_SKILL == record.REMOTE_SKILL
     long_ago = time.time() - 10_000
     _remote_row("aaaa0001aaaa0001", "bbbb0001", caller=_dead_caller(), started_at=long_ago)
     # The control: the same row under another skill is reaped.

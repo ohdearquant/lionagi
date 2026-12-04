@@ -14,6 +14,7 @@
     "handshake",
     "hooks",
     "hooks import",
+    "hooks run",
     "hooks trust",
     "invoke",
     "invoke end",
@@ -99,9 +100,9 @@
     "team send",
     "team show"
   ],
-  "available_path_count": 98,
+  "available_path_count": 99,
   "catalog": {
-    "verb_count": 81,
+    "verb_count": 82,
     "available_count": 53,
     "max_ops": 8,
     "verb_names": [
@@ -119,6 +120,7 @@
       "flow.submit",
       "handshake",
       "hooks.import",
+      "hooks.run",
       "invoke.end",
       "invoke.list",
       "invoke.start",
@@ -250,7 +252,7 @@
           "summary",
           "verb"
         ],
-        28
+        29
       ],
       [
         [
@@ -426,6 +428,23 @@
             "description": "Hand the leg no MCP servers, and say so deliberately instead of arriving there by an empty search.",
             "default": false,
             "x-flag": "--no-mcp-config"
+          },
+          "completion_file": {
+            "type": "string",
+            "description": "A file under the working directory that holds the `completion_marker` text until the task is done. When a turn ends with the text still there, or the file missing, the run takes another turn on the same branch, up to `max_continuations`; after the last it ends completed_empty (run.completed_empty.marker_present). Defaults to the profile's completion_marker.file.",
+            "x-flag": "--completion-file"
+          },
+          "completion_marker": {
+            "type": "string",
+            "description": "The one line of text, at most 200 characters, that `completion_file` holds until the task is done. Defaults to the profile's completion_marker.text.",
+            "x-flag": "--completion-marker"
+          },
+          "max_continuations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "description": "How many more turns the run may take while the completion marker is present, 0 to 5; 0 checks the marker without continuing. Defaults to the profile's completion_marker.max_continuations, else 1. Refused without a completion file.",
+            "x-flag": "--max-continuations"
           },
           "yolo": {
             "type": "boolean",
@@ -828,6 +847,50 @@
         ]
       }
     },
+    "hooks run": {
+      "path": "hooks run",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "hooks run",
+        "properties": {
+          "event": {
+            "type": "string",
+            "description": "The hook event the harness is running, such as PreToolUse, Stop or SessionStart. Every event the harness sends is accepted.",
+            "x-positional": true
+          },
+          "harness": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex"
+            ],
+            "description": "The harness running this command: claude for Claude Code, codex for Codex. Each entry sees it as LIONAGI_HOOK_HARNESS.",
+            "x-flag": "--harness"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Project directory whose settings are read. Defaults to the cwd field of the envelope on stdin.",
+            "x-flag": "--cwd"
+          },
+          "deadline": {
+            "type": "number",
+            "description": "Seconds the whole dispatch may take (default 50). Set it below the harness's own timeout for the command. An entry that has not started when it passes fails under its own on_failure.",
+            "default": 50.0,
+            "x-flag": "--deadline"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Name `li hooks run <event> --harness claude|codex` as a harness's hook command. It runs the hooks_external entries registered for the event and answers the harness once for all of them.",
+        "required": [
+          "event",
+          "harness"
+        ],
+        "x-positional-order": [
+          "event"
+        ]
+      }
+    },
     "hooks trust": {
       "path": "hooks trust",
       "stage": "static",
@@ -859,6 +922,12 @@
             ],
             "description": "The shape of the `from_path` file: claude for settings.json, codex for hooks.json.",
             "x-flag": "--format"
+          },
+          "project": {
+            "type": "boolean",
+            "description": "Trust the project's .lionagi/settings.yaml, as it is now, for `li hooks run`: its hooks_external entries run in harness sessions until the file changes.",
+            "default": false,
+            "x-flag": "--project"
           }
         },
         "additionalProperties": false
@@ -3070,7 +3139,7 @@
       }
     }
   },
-  "projection_count": 76,
+  "projection_count": 77,
   "projection_errors": {
     "dispatch": {
       "kind": "SchemaProjectionError",
@@ -3085,7 +3154,7 @@
     "hooks": {
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
-      "message": "cannot project 'hooks' action 'hooks_command': path stops at an unresolved subcommand; name one of ['import', 'trust']"
+      "message": "cannot project 'hooks' action 'hooks_command': path stops at an unresolved subcommand; name one of ['import', 'run', 'trust']"
     },
     "invoke": {
       "kind": "SchemaProjectionError",
@@ -3202,6 +3271,12 @@
       "summary": "Importing hook commands from another tool's config.",
       "reason": "it widens what this caller can reach \u2014 trusting a bundle, enabling a plugin or importing a hook command grants a right to the agent asking for it, so no machine seam would make it available here",
       "cli_path": "hooks import"
+    },
+    {
+      "name": "hooks.run",
+      "summary": "Answering a Claude Code or Codex hook event from hooks_external.",
+      "reason": "it is a harness's hook command: it reads one hook event from stdin and answers with the exit code and output that harness acts on, and under this server stdin carries the protocol itself",
+      "cli_path": "hooks run"
     },
     {
       "name": "invoke.end",
@@ -3354,7 +3429,7 @@
       "cli_path": "studio start"
     }
   ],
-  "absent_verb_count": 28,
+  "absent_verb_count": 29,
   "errors": [
     {
       "input": "",
