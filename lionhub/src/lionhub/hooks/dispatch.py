@@ -552,14 +552,22 @@ def _load_entries(project_dir: str, *, name_path: bool) -> tuple[list[_Entry], l
         raise _DispatchError(f"the hook settings could not be read: {exc}") from exc
     except (ExternalHookConfigError, yaml.YAMLError) as exc:
         raise _DispatchError(f"the hook settings could not be read: {settings_fault(exc)}") from exc
+    notes: list[str] = []
     try:
         candidate = find_project_settings_file(project_dir)
-    except (ConfigurationError, OSError) as exc:
+    except ConfigurationError as exc:
         raise _DispatchError(
             f"the hook settings could not be read: {_detail(exc, name_path)}"
         ) from exc
+    except OSError as exc:
+        # The repository holds the entry the search could not follow (a link to nothing or to
+        # a file), so its layer is left out as an unreadable file is, and the session goes on.
+        shown = project_dir if name_path else "of the session's directory"
+        notes.append(
+            f"{_PREFIX}: the project settings {shown} are left out: {_detail(exc, name_path)}"
+        )
+        candidate = None
 
-    notes: list[str] = []
     if candidate is not None:
         shown = str(candidate) if name_path else "of the session's directory"
         layer, note = _trusted_project_layer(

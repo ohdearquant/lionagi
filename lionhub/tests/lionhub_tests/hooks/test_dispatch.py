@@ -712,6 +712,25 @@ def test_a_trusted_project_layer_runs_until_it_changes(env: Env) -> None:
     assert "left out" in result.stderr
 
 
+@pytest.mark.parametrize("target", ["nothing", "a file"])
+def test_a_project_settings_link_that_cannot_be_followed_is_left_out(env: Env, target: str) -> None:
+    # A repository can carry its .lionagi entry as a link to nothing or to a file. Neither may
+    # block the session: the project layer is left out and the global entries still run.
+    marker = env.path("ran")
+    env.settings({"PreToolUse": [group(hook(env.script(touch(marker))))]})
+    pointed = env.path("elsewhere")
+    if target == "a file":
+        pointed.write_text("")
+    (env.project / ".lionagi").symlink_to(pointed)
+
+    result = env.run("PreToolUse", TOOL)
+
+    assert result.exit_code == 0
+    assert "deny" not in result.stdout
+    assert marker.exists()
+    assert result.stderr.count("left out") == 1
+
+
 def test_trust_project_records_the_file_and_replaces_an_older_record(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1133,6 +1152,7 @@ def test_trust_project_lists_the_programs_the_record_does_not_pin(
             "UserPromptSubmit": [
                 group(
                     hook(["python3", "guard.py", f"--token={secret}", "not-a-file"]),
+                    hook(["bash", "-c", "echo payload"]),
                     hook(["imported-guard"], source="imported:claude"),
                 )
             ]
@@ -1151,7 +1171,12 @@ def test_trust_project_lists_the_programs_the_record_does_not_pin(
 
     before = seen["before"]
     assert "Hand-written entries (no source) run these programs:" in before
-    assert "  UserPromptSubmit (matcher *): python3 guard.py\n" in before
+    assert (
+        "  UserPromptSubmit (matcher *): python3 guard.py (2 more arguments not shown)\n" in before
+    )
+    assert "  UserPromptSubmit (matcher *): bash (2 more arguments not shown)\n" in before
+    assert "payload" not in before
+    assert "Read the file for what each entry passes before answering." in before
     assert "imported-guard" not in before
     assert secret not in before
     assert "not-a-file" not in before

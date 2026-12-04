@@ -587,7 +587,8 @@ def _hand_written_programs(settings_path: Path, project_dir: Path) -> list[str]:
 
     The trust record pins the settings file and not these (ADR-0048 Amendment 3, P3). An
     imported entry (one with ``source``) is left out: D7 pins its executable on its own. Other
-    arguments are not printed, since one can carry a value such as a token.
+    arguments are not printed, since one can carry a value such as a token: each line counts the
+    ones it leaves out, and the list ends by sending the reader to the file for them.
     """
     import yaml
 
@@ -615,10 +616,19 @@ def _hand_written_programs(settings_path: Path, project_dir: Path) -> list[str]:
         if entry.get("source"):
             continue
         program, *rest = entry["command"]
-        files = [program, *(arg for arg in rest if not arg.startswith("-") and names_a_file(arg))]
-        lines.append(f"  {entry['event']} (matcher {entry['matcher'] or '*'}): {' '.join(files)}")
+        files = [arg for arg in rest if not arg.startswith("-") and names_a_file(arg)]
+        shown = " ".join([program, *files])
+        line = f"  {entry['event']} (matcher {entry['matcher'] or '*'}): {shown}"
+        hidden = len(rest) - len(files)
+        if hidden:
+            line += f" ({hidden} more argument{'s' if hidden > 1 else ''} not shown)"
+        lines.append(line)
     if lines:
         lines.insert(0, "Hand-written entries (no source) run these programs:")
+        lines.append(
+            "Arguments that name no file are not shown, since one can carry a value such as a "
+            "token. Read the file for what each entry passes before answering."
+        )
     return lines
 
 
