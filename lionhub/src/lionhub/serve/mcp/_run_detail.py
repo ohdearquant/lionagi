@@ -74,7 +74,8 @@ async def build_run_detail(run_id: str) -> dict[str, Any]:
         return {"detail_unavailable": "studio_extra_not_installed"}
 
     try:
-        session = await sessions_svc.get_session(session_id)
+        # Node idle times read each branch's last_message_at, a lifetime statistic.
+        session = await sessions_svc.get_session(session_id, stats="inline")
     except ImportError as exc:
         if _own_module(exc) is not None:
             raise
