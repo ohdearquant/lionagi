@@ -35,13 +35,21 @@ drained, the marker counts as present when the file is missing, when it resolves
 run's working directory, or when its first 1 MiB, read as UTF-8 with errors replaced, contains
 `text`. Otherwise it counts as cleared. The record names which of these held (see Record).
 The path is resolved, symbolic links included, and compared with the working directory before
-the file is opened, and the open does not follow a link at the last component. A parent
-directory replaced between that comparison and the open is not caught, so a process that can
-write under the working directory can make the check read a file outside it. That read decides
-only whether the run continues: no byte of the file reaches the model, the record or the notice.
-The record names its state, `present` or `cleared`, as it would for a file under the working
-directory, so that state and the number of continuations tell whether the file's first 1 MiB
-contains `text`.
+the file is opened.
+Where the platform opens a file relative to a directory descriptor (Linux and macOS), the open
+walks the resolved path from a descriptor of the working directory one component at a time and
+follows no link. The resolved path holds no link, so a link met on the walk, or a file where a
+directory was, was put there after the comparison, and the file counts as `missing`. A parent
+directory replaced by a link to somewhere outside the working directory is caught that way. The
+walk does not catch a directory on the path that is moved out of the working directory while
+the walk holds its descriptor: the file is read from where that directory now is. Where the
+platform has no such open (Windows), the resolved path is opened as one path, so a parent
+directory replaced between the comparison and the open is not caught, and a process that can
+write under the working directory can make the check read a file outside it. Either read
+decides only whether the run continues: no byte of the file reaches the model, the record or
+the notice. The record names its state, `present` or `cleared`, as it would for a file under
+the working directory, so that state and the number of continuations tell whether the file's
+first 1 MiB contains `text`.
 
 **Continuation.** While the marker is present, continuations remain and the run's deadline has
 time left, the run takes one more turn: `branch.operate()` on the same branch with the same
