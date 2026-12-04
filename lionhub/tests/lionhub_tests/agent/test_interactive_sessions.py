@@ -676,6 +676,128 @@ def test_sigkill_reaches_the_group_after_sigterm_ended_the_launcher_that_led_it(
                 process.stdout.close()
 
 
+@pytest.mark.parametrize("leader", ["program", "launcher"])
+def test_sigkill_reaches_a_member_that_outlived_sigterm_after_the_program_exited(env, leader):
+    """SIGTERM ends the program, and the launcher when it leads the group, while another
+    member of the session's group ignores it. That member is still killed once the grace is
+    over, though the program it could be judged by has gone."""
+    from lionagi.ln._proc import process_create_time
+
+    started: list[subprocess.Popen] = []
+    try:
+        if leader == "program":
+            holder, holder_started = _live_holder()
+            child = _sleeper_in()
+            started.append(child)
+            group = child.pid
+            ends_on_sigterm = [child]
+        else:
+            launcher = _sleeper_in()
+            started.append(launcher)
+            holder, holder_started = launcher.pid, process_create_time(launcher.pid)[1]
+            child = _sleeper_in(launcher.pid)
+            started.append(child)
+            group = launcher.pid
+            ends_on_sigterm = [launcher, child]
+        member = subprocess.Popen(
+            [sys.executable, "-c", _IGNORES_SIGTERM],
+            process_group=group,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        started.append(member)
+        assert member.stdout.readline().strip() == "ready"
+        _run(sessions_ensure_table(env))
+        _run(
+            _insert(
+                env,
+                holder_pid=holder,
+                holder_started=holder_started,
+                pid=child.pid,
+                pid_started=process_create_time(child.pid)[1],
+            )
+        )
+
+        result = _run(sessions.end_session("work", store=env.store, grace=1.0))
+
+        assert (result["ended"], result["outcome"], result["signalled"]) == (True, "ended", True)
+        for process in ends_on_sigterm:
+            assert process.wait(timeout=10) == -signal.SIGTERM
+        assert member.wait(timeout=10) == -signal.SIGKILL
+    finally:
+        for process in started:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            if process.stdout is not None:
+                process.stdout.close()
+
+
+def test_sigkill_to_the_program_alone_is_waited_for_before_the_record_is_closed(env, monkeypatch):
+    """The launcher runs inside a group led by another process, so only the program is
+    signalled, and it ignores SIGTERM. A process sent SIGKILL can still be seen for a moment,
+    so the first reads after it are made to see the program. The end waits for SIGKILL to
+    take it before reading it a last time: the record closes as ended, and the group's leader
+    and its other member run on."""
+    from lionagi.ln._proc import process_create_time
+
+    real_signal, real_alive = sessions._signal, sessions._process_alive
+    lingering = {"reads": 0, "killed": False}
+
+    def signal_and_note(pid, signum, group):
+        real_signal(pid, signum, group)
+        lingering["killed"] = lingering["killed"] or signum == signal.SIGKILL
+
+    def alive_a_moment_after_sigkill(pid, started):
+        if lingering["killed"] and pid == child.pid and lingering["reads"] < 3:
+            lingering["reads"] += 1
+            return True
+        return real_alive(pid, started)
+
+    monkeypatch.setattr(sessions, "_signal", signal_and_note)
+    monkeypatch.setattr(sessions, "_process_alive", alive_a_moment_after_sigkill)
+    started: list[subprocess.Popen] = []
+    try:
+        head = _sleeper_in()
+        started.append(head)
+        launcher, sibling = _sleeper_in(head.pid), _sleeper_in(head.pid)
+        started += [launcher, sibling]
+        child = subprocess.Popen(
+            [sys.executable, "-c", _IGNORES_SIGTERM],
+            process_group=head.pid,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        started.append(child)
+        assert child.stdout.readline().strip() == "ready"
+        _run(sessions_ensure_table(env))
+        _run(
+            _insert(
+                env,
+                holder_pid=launcher.pid,
+                holder_started=process_create_time(launcher.pid)[1],
+                pid=child.pid,
+                pid_started=process_create_time(child.pid)[1],
+            )
+        )
+
+        result = _run(sessions.end_session("work", store=env.store, grace=1.0))
+
+        assert (result["ended"], result["outcome"], result["signalled"]) == (True, "ended", True)
+        assert result["session"]["state"] == "ended"
+        assert lingering == {"reads": 3, "killed": True}
+        assert child.wait(timeout=10) == -signal.SIGKILL
+        for process in (head, launcher, sibling):
+            assert process.poll() is None, f"pid {process.pid} was signalled"
+    finally:
+        for process in started:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            if process.stdout is not None:
+                process.stdout.close()
+
+
 def test_end_closes_a_session_whose_process_cannot_be_checked_and_signals_nothing(env, monkeypatch):
     """A pid whose start time cannot be read (another user's process) reads as live and keeps
     the name, so `end` must be able to close it by name, and it must signal nothing."""

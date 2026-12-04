@@ -106,8 +106,10 @@ running. Each signal goes to the program's whole process group only when that gr
 the session's own, led by the program itself or by the recorded launcher whose start time
 matches the record, and is not the caller's group; otherwise, as when a script or a supervisor
 started the launcher inside its own group, the program alone is signalled. The group is judged
-once, before SIGTERM, and SIGKILL goes to that same group while the program is still in it, so a
-member that outlived SIGTERM is killed even when SIGTERM ended the launcher that led the group. It signals only a process whose
+once, before SIGTERM, and its members are read then, each with its start time. The five seconds
+run while the program or any of those members is still in the group, and SIGKILL then goes to
+the group while one of them is still in it, so a member that outlived SIGTERM is killed even when
+SIGTERM ended the program or the launcher that led the group. It signals only a process whose
 start time matches the record. The end is recorded with the reason `ended`. Ending a session that
 has already ended reports how it ended and signals nothing. Ending a session whose program has
 exited while its launcher is still recording that closes the record with the reason `exited`,

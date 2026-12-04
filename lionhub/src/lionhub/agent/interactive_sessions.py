@@ -881,6 +881,48 @@ def _own_group(pid: int, holder_pid: object, holder_started: object) -> int | No
     return None
 
 
+def _group_witnesses(pid: int, started: object, group: int | None) -> tuple[tuple[int, float], ...]:
+    """The members of *group*, each pinned to its start time, read before SIGTERM.
+
+    The read counts only while the program, with its recorded start time, is in the group
+    both before and after it, so every member read belongs to the group judged the
+    session's own. A group number is not reused while any process is in it, so a member
+    found later in the group with the same start time shows it is still that group, after
+    the program has gone too. A process table that cannot be read gives no members.
+    """
+    if group is None or not isinstance(started, (int, float)) or isinstance(started, bool):
+        return ()
+    from lionagi.ln._proc import (
+        _group_member_identities,
+        _pinned_group_identity,
+        start_time_matches,
+    )
+
+    def program_in_group() -> bool:
+        state, member = _pinned_group_identity(pid, group)
+        return (
+            state == "found"
+            and member is not None
+            and start_time_matches(member[1], float(started))
+        )
+
+    if not program_in_group():
+        return ()
+    members, _complete = _group_member_identities(group)
+    if not program_in_group():
+        return ()
+    return tuple(members)
+
+
+def _group_outlived(group: int | None, witnesses: tuple[tuple[int, float], ...]) -> bool:
+    """Whether a member read before SIGTERM is still in *group* as the same process."""
+    if group is None or not witnesses:
+        return False
+    from lionagi.ln._proc import _group_has_witness
+
+    return _group_has_witness(group, witnesses)
+
+
 def _signal(pid: int, signum: int, group: int | None) -> None:
     """Signal *group*, the session's own process group, while the program *pid* is still one
     of its members; otherwise, or without a group, the program alone.
@@ -908,7 +950,9 @@ async def end_session(
     """Stop live session *name*: SIGTERM, then SIGKILL after *grace* seconds.
 
     The signals go to the session's process group when that group is provably its own (see
-    ``_own_group``), and to the program alone otherwise.
+    ``_own_group``), and to the program alone otherwise. The group's members are read before
+    SIGTERM, and SIGKILL reaches any of them still in the group once the grace is over, even
+    after the program has exited.
 
     The process is signalled only while its pid still carries the recorded start time. A
     session that had already ended is reported as it is, and one found dead is closed as such.
@@ -972,6 +1016,9 @@ async def end_session(
         # ends the launcher that leads it, and SIGKILL must still reach whatever in the group
         # outlived SIGTERM.
         group = _own_group(pid, holder_pid, holder_started)
+        # Read before SIGTERM, so a member that ignores it can still be found and killed
+        # once the program itself has exited.
+        witnesses = _group_witnesses(pid, started, group)
         try:
             # Checked again just before the signal: the program may have exited, and its pid
             # been taken, while the record was written.
@@ -990,14 +1037,29 @@ async def end_session(
             ) from None
         except ProcessLookupError:
             pass
+        # The grace covers the group: the wait goes on while the program runs, or while a
+        # member read before SIGTERM is still in the group after the program has exited.
         deadline = time.monotonic() + grace
-        while _process_alive(pid, started) and time.monotonic() < deadline:
+        while time.monotonic() < deadline:
+            running = _process_alive(pid, started)
+            if running is None or not (running or _group_outlived(group, witnesses)):
+                break
             await sleep(0.1)
-        if _process_alive(pid, started):
+        running = _process_alive(pid, started)
+        killed = False
+        if running:
             try:
                 _signal(pid, signal.SIGKILL, group)
+                killed = True
             except (ProcessLookupError, PermissionError):
                 pass
+        if running is not None and witnesses and group is not None:
+            # Whatever in the group outlived SIGTERM, the program gone or not: sent only
+            # while a member read before SIGTERM shows the group number is still its own.
+            from lionagi.ln._proc import signal_group_if_witnessed
+
+            killed = signal_group_if_witnessed(group, witnesses, signal.SIGKILL) or killed
+        if killed:
             while _process_alive(pid, started) and time.monotonic() < deadline + grace:
                 await sleep(0.1)
     async with store() as db:
