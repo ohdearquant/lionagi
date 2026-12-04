@@ -78,6 +78,8 @@ def test_a_flag_wins_over_the_profile_field_by_field():
         (_flags(), {"file": "report.md", "text": _MARK, "max_continuations": True}, "whole"),
         (_flags(), {"file": "report.md", "text": _MARK, "tries": 2}, "unknown keys: tries"),
         (_flags(), "report.md", "mapping"),
+        (_flags(), {}, "no file is named"),
+        (_flags(), {"file": None}, "no file is named"),
     ],
 )
 def test_settings_that_cannot_run_are_refused(flags, profile_value, fragment):
@@ -135,6 +137,30 @@ def test_a_link_that_stays_inside_is_read_and_a_directory_or_loop_is_missing(tmp
     (tmp_path / "a.md").symlink_to(tmp_path / "b.md")
     (tmp_path / "b.md").symlink_to(tmp_path / "a.md")
     assert check_marker(_marker("a.md"), tmp_path) == MISSING
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a named pipe")
+def test_a_pipe_at_the_path_is_missing_and_never_waited_on(tmp_path):
+    import threading
+
+    fifo = tmp_path / "report.md"
+    os.mkfifo(fifo)
+    found: list[str] = []
+
+    def run_check() -> None:
+        found.append(check_marker(_marker(), tmp_path))
+
+    check = threading.Thread(target=run_check)
+    check.start()
+    check.join(5)
+    try:
+        assert not check.is_alive(), "the check waited for a writer on the pipe"
+        assert found == [MISSING]
+    finally:
+        if check.is_alive():
+            # Free the waiting open so the thread can end.
+            os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+            check.join(5)
 
 
 def test_only_the_first_mebibyte_is_read(tmp_path):

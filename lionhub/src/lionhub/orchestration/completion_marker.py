@@ -11,6 +11,8 @@ marker is still present after the last one ends ``completed_empty`` with the rea
 
 from __future__ import annotations
 
+import os
+import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -44,7 +46,7 @@ MARKER_READ_BYTES = 1024 * 1024
 CLEARED = "cleared"
 #: The file holds the text.
 PRESENT = "present"
-#: No readable file is at the path.
+#: No readable regular file is at the path.
 MISSING = "missing"
 #: The path resolves outside the working directory, so the file is not read.
 OUTSIDE = "outside"
@@ -129,7 +131,7 @@ def resolve_completion_marker(
     merged.update(given)
     if given and profile_value is not None:
         where = f"{where} and flags"
-    if not merged:
+    if not merged and profile_value is None:
         return None
 
     file = merged.get("file")
@@ -173,8 +175,10 @@ def check_marker(marker: CompletionMarker, cwd: str | Path) -> str:
 
     The path is resolved, symbolic links included, before anything is read, and a path that
     resolves outside *cwd* is not read at all. The first 1 MiB of the file is read as UTF-8
-    with errors replaced. A path that cannot be resolved or read counts as MISSING: no
-    readable file was there to show the marker cleared.
+    with errors replaced. A path that cannot be resolved or read, or that is not a regular
+    file, counts as MISSING: no readable file was there to show the marker cleared. The file is
+    opened without waiting, so a pipe or device at the path cannot hold the check, and the run's
+    deadline with it.
     """
     root = Path(cwd).resolve()
     try:
@@ -184,11 +188,20 @@ def check_marker(marker: CompletionMarker, cwd: str | Path) -> str:
         return MISSING
     if not target.is_relative_to(root):
         return OUTSIDE
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        with target.open("rb") as stream:
+        fd = os.open(target, flags)
+    except OSError:
+        return MISSING
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return MISSING
+        with os.fdopen(fd, "rb", closefd=False) as stream:
             data = stream.read(MARKER_READ_BYTES)
     except OSError:
         return MISSING
+    finally:
+        os.close(fd)
     return PRESENT if marker.text in data.decode("utf-8", errors="replace") else CLEARED
 
 
