@@ -8,17 +8,24 @@ missing owner, and neither the turn nor the request frame retains its collector.
 
 from __future__ import annotations
 
-import math
+import logging
 import weakref
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator, Literal, Protocol
 
-# Prices one response for the turn's collector: (served model, usage, request payload) to
-# (estimated cost in nanodollars, price table version). The caller that starts the turn supplies
-# it; without one, a response's tokens are recorded with no cost.
-CostEstimator = Callable[[str, dict, dict], tuple[int | None, str | None]]
+from .accounts._usage_shape import _usage_token_counts
+
+_log = logging.getLogger(__name__)
+CostEstimator = Callable[[str, str, str, dict, dict, str | None], tuple[int | None, str | None]]
+
+
+@dataclass(slots=True)
+class _RequestPricing:
+    estimate: CostEstimator
+    # A selected transport can confirm the tier it put on its copy of the wire payload.
+    sent_service_tier: Literal["standard_only"] | None = None
 
 
 @dataclass(frozen=True)
@@ -72,7 +79,7 @@ class APIUsageSink(Protocol):
 class RequestFrame:
     owner: weakref.ReferenceType[APIUsageSink]
     request_index: int
-    estimate_cost: CostEstimator | None = None
+    pricing: _RequestPricing | None = None
 
 
 _turn: ContextVar[tuple[weakref.ReferenceType[APIUsageSink], int, CostEstimator | None] | None] = (
@@ -147,7 +154,9 @@ def capture_request(decision: InputDecision, *, api_call_id: str | None) -> Requ
             turn_index=scope[1], decision=decision, api_call_id=api_call_id
         )
         if isinstance(index, int) and not isinstance(index, bool) and index > 0:
-            return RequestFrame(scope[0], index, scope[2])
+            return RequestFrame(
+                scope[0], index, _RequestPricing(scope[2]) if scope[2] is not None else None
+            )
     except Exception:
         # Observation must not replace an SDK result, refusal or cancellation.
         return None
@@ -166,6 +175,8 @@ def activate_request(frame: RequestFrame | None) -> Iterator[None]:
 
 def mark_dispatch(frame: RequestFrame | None) -> None:
     if frame is not None:
+        if frame.pricing is not None:
+            frame.pricing.sent_service_tier = None
         try:
             if collector := _live(frame.owner):
                 collector.mark_dispatch(frame.request_index)
@@ -191,23 +202,6 @@ def record_served_model(frame: RequestFrame | None, model: str | None) -> None:
             return
 
 
-def _usage_token_counts(usage: Any) -> tuple[int | float | None, int | float | None]:
-    """Read the two provider count aliases while preserving missing values."""
-    if not isinstance(usage, dict):
-        return None, None
-
-    def number(*keys: str) -> int | float | None:
-        for key in keys:
-            value = usage.get(key)
-            if isinstance(value, int | float) and not isinstance(value, bool):
-                if isinstance(value, float) and not math.isfinite(value):
-                    continue
-                return value
-        return None
-
-    return number("input_tokens", "prompt_tokens"), number("output_tokens", "completion_tokens")
-
-
 def _record_response_usage(
     frame: RequestFrame | None,
     usage: Any,
@@ -224,31 +218,18 @@ def _record_response_usage(
         collector = _live(frame.owner)
         if collector is None:
             return
-        provider_input, provider_output = _usage_token_counts(usage)
-        input_tokens = (
-            provider_input if type(provider_input) is int and 0 <= provider_input < 2**63 else None
-        )
-        output_tokens = (
-            provider_output
-            if type(provider_output) is int and 0 <= provider_output < 2**63
-            else None
-        )
+        input_tokens, output_tokens = _usage_token_counts(usage)
         if input_tokens is None and output_tokens is None:
             return
         cost = version = None
-        if (
-            frame.estimate_cost is not None
-            and provider == "anthropic"
-            and endpoint == "messages"
-            and served_model is not None
-            and input_tokens is not None
-            and output_tokens is not None
-        ):
+        pricing = frame.pricing
+        if pricing and served_model is not None and None not in (input_tokens, output_tokens):
             try:
-                cost, version = frame.estimate_cost(served_model, usage, payload)
-            except Exception:
-                # A price estimate is optional even when counts are available.
-                cost, version = None, None
+                cost, version = pricing.estimate(
+                    provider, endpoint, served_model, usage, payload, pricing.sent_service_tier
+                )
+            except Exception as exc:
+                _log.debug("API usage estimate failed (%s)", type(exc).__name__)
         collector.record_token_usage(
             frame.request_index,
             input_tokens=input_tokens,
@@ -256,15 +237,23 @@ def _record_response_usage(
             estimated_cost_nusd=cost,
             price_table_version=version,
         )
-    except Exception:
-        # Observation must not replace a result or a cancellation.
-        return
+    except Exception as exc:
+        # Provider and sink exception text can include request or response contents.
+        _log.debug("API usage observation failed (%s)", type(exc).__name__)
 
 
-def record_selected_attempt(*, attempt_id: str, provider: str, account_label: str | None) -> None:
+def record_selected_attempt(
+    *,
+    attempt_id: str,
+    provider: str,
+    account_label: str | None,
+    sent_service_tier: Literal["standard_only"] | None = None,
+) -> None:
     frame = _request.get()
     if frame is not None:
         try:
+            if frame.pricing is not None:
+                frame.pricing.sent_service_tier = sent_service_tier
             if collector := _live(frame.owner):
                 collector.record_selected_attempt(
                     frame.request_index,

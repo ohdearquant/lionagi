@@ -11,7 +11,11 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from ..protocols.generic.element import Element
-from ..service.accounts._usage_shape import _is_count, cache_write_split
+from ..service.accounts._usage_shape import (
+    _read_usage_count,
+    _usage_token_counts,
+    cache_write_split,
+)
 
 __all__ = (
     "Signal",
@@ -313,22 +317,23 @@ def _extract_usage_dims(usage: dict[str, Any]) -> tuple[int, int, int, int, bool
     (session/signal.py) for the per-provider field layout and the meaning of
     ``is_valid``.
     """
-    output_tokens = int(usage.get("output_tokens", usage.get("completion_tokens", 0)) or 0)
+    prompt, output = _usage_token_counts(usage, missing=0)
+    valid = prompt is not None and output is not None
     if _anthropic_usage_shape(usage):
-        cached = int(usage.get("cache_read_input_tokens", 0) or 0)
-        raw_write = usage.get("cache_creation_input_tokens", 0)
-        # The same count test pricing applies: an integral float such as 200.0 is not a count.
-        cache_write = raw_write if _is_count(raw_write) else None
-        input_tokens = int(usage.get("input_tokens", 0) or 0)
-        return input_tokens, output_tokens, cached, cache_write or 0, cache_write is not None
+        cached = _read_usage_count(usage, "cache_read_input_tokens", missing=0)
+        write = _read_usage_count(usage, "cache_creation_input_tokens", missing=0)
+        return (
+            prompt or 0,
+            output or 0,
+            cached or 0,
+            write or 0,
+            valid and None not in (cached, write),
+        )
 
-    prompt_tokens = int(usage.get("input_tokens", usage.get("prompt_tokens", 0)) or 0)
-    details = usage.get("prompt_tokens_details")
-    cached = int(details.get("cached_tokens", 0) or 0) if isinstance(details, dict) else 0
-    is_valid = prompt_tokens >= 0 and 0 <= cached <= prompt_tokens
-    prompt_tokens = max(0, prompt_tokens)
-    cached = max(0, min(cached, prompt_tokens))
-    return prompt_tokens - cached, output_tokens, cached, 0, is_valid
+    cached = _read_usage_count(usage.get("prompt_tokens_details"), "cached_tokens", missing=0)
+    valid = valid and cached is not None and cached <= (prompt or 0)
+    cached = min(cached or 0, prompt or 0)
+    return (prompt or 0) - cached, output or 0, cached, 0, valid
 
 
 _MODEL_USAGE_ENTRY_KEYS = frozenset(
