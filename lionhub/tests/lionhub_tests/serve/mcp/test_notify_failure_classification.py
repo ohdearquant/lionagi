@@ -158,18 +158,25 @@ def test_the_child_output_never_appears_anywhere_in_the_recorded_outcome():
         assert token not in blob
 
 
-def test_a_timeout_is_classified_without_touching_the_exceptions_captured_output():
+def test_a_timeout_is_classified_without_touching_the_exceptions_captured_output(tmp_path):
     """subprocess.TimeoutExpired carries the child's output on the exception itself.
 
     Storing str(exc), or logging it, would put back exactly the free text this
     function exists to keep out.
     """
+    ready = tmp_path / "stderr-flushed"
     out = _deliver(
-        _py(
-            "import sys,time; sys.stderr.write('password=hunter2'); sys.stderr.flush(); time.sleep(60)"
-        ),
+        [
+            *_py(
+                "import pathlib, sys, time; sys.stderr.write('password=hunter2'); sys.stderr.flush(); "
+                "pathlib.Path(sys.argv[1]).touch(); time.sleep(60)"
+            ),
+            str(ready),
+        ],
         {},
+        timeout=2.0,
     )
+    assert ready.exists(), "the child must have written its diagnostic before timing out"
     assert out["ok"] is False
     assert out["error"] == "TimeoutExpired"
     assert out["failure_class"] == "timeout"
