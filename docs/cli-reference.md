@@ -48,7 +48,7 @@ worker.
 | `li stats accounts` | Each subscription account's usage windows, as its provider last reported them ([details](internals/subscription-accounts.md#usage-windows)) |
 | `li mirror` | Mirror Claude Code transcripts into StateDB/Studio |
 | `li mcp` | Serve an MCP server that submits `li` runs as background jobs ([details](#li-mcp)) |
-| `li profile show NAME [--check-availability]` | Inspect the configured agent model and its resolved Antigravity CLI name. Add `--machine` for the profile record. |
+| `li profile show NAME [--check-availability]` | Inspect the configured agent model and its resolved Antigravity CLI name; with the flag, check a codex or Antigravity model against the account the profile runs on. Add `--machine` for the profile record. |
 | `li session {start,resume,end,list,show}` | Run a profile's Claude Code or Codex model interactively in this terminal under a name, on a named account; `list`, `show` and `end` also answer with `--machine` ([ADR-0143](adr/ADR-0143-named-interactive-sessions.md)) |
 | `li doctor` | Check installation, dependencies, Studio reachability, writable state, and the codex sandbox probe record ([details](#codex-sandbox-probe-record)) |
 | `li doctor --probe-anthropic-account NAME` | Send one billed request on a named account blocked for low credit or its spend limit and clear its block only on a 2xx response; runs only from an interactive terminal |
@@ -60,6 +60,32 @@ the model is listed, `unavailable` when the CLI returns a complete recognized li
 omits it, and `unknown` when the CLI is missing, refuses the probe, times out, or produces
 an inconclusive response. Inspection sends no prompt. The model list and account credentials
 are absent from the result.
+
+For a codex profile, `--check-availability` makes the check `li agent` makes before a new codex
+run that is handed no MCP servers: `codex debug models` in the codex home the profile's
+`account` or `codex_home` names, else this process's own, and a model that names a codex config
+profile is checked as the model that profile resolves to. A run's MCP servers come from how it
+is launched, not from the profile, and a server that carries `env` or `http_headers` makes the
+run select a codex profile of its own in place of the home config's root `profile` key, which
+can change the answer. `cli_model` then holds that model's `name`, its `availability`
+(`available`, `unavailable` or `unknown`) and the check's `reason`. The answer is `unknown` when
+the home holds no sign-in, when the CLI does not fetch the account's list during the check, when
+the listing fails or prints something of another shape, when the config sends the model to a
+model provider other than the sign-in's own, and when a codex config profile cannot be read,
+while a run of that model fails before it starts. The listing runs outside any sandbox, as it
+does before a run: it fetches the account's model list over the network with that home's sign-in
+and rewrites `models_cache.json` in the home. It sends no prompt. Without the flag a codex
+profile reports no `cli_model`.
+
+Checks of one codex home, by `li agent` runs and by this command alike, share one listing: one
+`codex debug models` runs per home at a time, and its answer, a list or the reason there is none,
+serves every check of that home that starts within 60 seconds after it ends. An answer taken from
+an earlier check says so in its `reason`, with how many seconds earlier the list was fetched. The
+shared answers are kept under `LIONAGI_HOME/model-lists`, one file per codex home, readable by
+its owner only; a check whose `model-lists` is a link or open to other users does not share and
+lists on its own. Each file holds the home's path and its model names, or the reason there
+were none, and nothing of the sign-in. A sign-in changed in a codex home is seen by the
+checks that start once the shared answer is 60 seconds old.
 
 ### Codex sandbox probe record
 
@@ -161,8 +187,8 @@ li agent [model] prompt [flags]
 | `--context-budget N` | `8000` | Total token budget (~4 chars/token) for `--context-from` content, shared across all refs. |
 | `--idle-timeout SECONDS` | `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`) | Stop the run as stalled (`WorkerLivenessError`) when the worker emits nothing for this long after it has started answering. `1` to `2**53 - 1`; `0` is refused. A profile's `idle_timeout` sets it for a role, and the flag wins over the profile. Raise it for a model that thinks long between outputs. It watches a CLI worker's streamed output; an API-model leg's turn is bounded by `--timeout` instead. |
 | `--resume-on-timeout` | false | Resume a timed-out agent session once, within the last part of the run's deadline (see below) |
-| `--completion-file PATH` | profile's `completion_marker.file` | A file under the working directory that holds the `--completion-marker` text until the task is done (see below) |
-| `--completion-marker TEXT` | profile's `completion_marker.text` | One line of at most 200 characters |
+| `--completion-file PATH` | profile's `completion_marker.file` | A file under the working directory that holds the `--completion-marker` text until the task is done (see below). The path holds no control, format or surrogate character and no line or paragraph separator. |
+| `--completion-marker TEXT` | profile's `completion_marker.text` | One line of at most 200 characters, holding no control, format or surrogate character and no line or paragraph separator. |
 | `--max-continuations N` | profile's `completion_marker.max_continuations`, else `1` | `0` to `5`; `0` checks the marker without continuing. Refused without a completion file. |
 | `--workload light\|heavy` | profile's `workload`, else `heavy` | How the leg counts against the machine-wide agent caps and how a CLI worker is confined; see [Agent caps and workload](#agent-caps-and-workload). |
 
@@ -1541,8 +1567,8 @@ A value other than `true` or `false` warns and contains: an empty one, `null`, `
 1.1 words `off`, `no`, `yes` and `on` included.
 
 An unreadable leading frontmatter block that names `model` or `effort` anywhere causes refusal,
-as does one that names `tools` or `deny_read`. This keeps the worker from running on default
-model and effort after losing those declarations.
+as does one that names `tools`, `deny_read` or `read_roots`. This keeps the worker from running
+on default model and effort, or with reads its profile limits, after losing those declarations.
 
 An unreadable profile that can continue warns that every setting in its frontmatter is ignored.
 It contains when the block names `contain_user_settings` anywhere. A block with no closing
@@ -1552,7 +1578,7 @@ neither warns nor contains, even when a comment names the flag.
 A byte-order mark or another invisible format character ahead of the frontmatter does not hide
 it. Any other character on the delimiter's line hides the block and every setting in it. A line
 in the hidden block setting `model` or `effort` as a key causes refusal, as does a line setting
-`tools` or `deny_read`. A profile that can continue warns when its hidden block reads as
+`tools`, `deny_read` or `read_roots`. A profile that can continue warns when its hidden block reads as
 settings, names the flag, or does not read and ends at a closing `---`. Such a block contains
 when it sets the flag, whatever value it gives, or names it
 anywhere while reading as a list or a line of text or not reading at all, as a frontmatter that
@@ -1604,15 +1630,23 @@ to its owner without following a link and removed. What could not be removed is 
 a file a process the child left running is still writing, what is inside a directory its owner
 cannot open for reading, or, before Python 3.13, a tree deeper than the open-file limit.
 
-Only a direct `li agent` run on a Claude Code model gets a scratch directory, and that covers
-`agent.submit`, agent schedules and a leg host's launches, which start `li agent`. Each other
-run refuses the profile before its run directory is made, naming the reason: a codex model, a
-Gemini CLI model, an API model, and the orchestrator's role in `li o flow`, `li o fanout` and `li play`. A worker's role
-in a flow, fan-out or play is refused when the worker is resolved, after the orchestrator's run
-directory exists. Remove `scratch` from a profile to use it there.
+A direct `li agent` run on a Claude Code or codex model gets a scratch directory, and that covers
+`agent.submit`, agent schedules and a leg host's launches, which start `li agent`. For a codex
+model the directory is one more write entry in the child's permission profile, a read-only one
+included, and the commands the child runs get `TMPDIR`, `TMP` and `TEMP` naming it. A codex run
+is refused before its run directory is made under `bypass_approvals`, which turns codex's sandbox
+off, and with the child sandbox switched off. It is refused when its command line is built for a
+scratch path that is, holds or lies inside a denied location or the sandbox probe record
+directory, for one inside a `/tmp` or `$TMPDIR` its permission profile makes read-only, and on a
+probe record whose `scratch_env` arm did not pass. Each other run refuses the profile before its
+run directory is made, naming the reason: a Gemini CLI model, an API model, and the orchestrator's
+role in `li o flow`, `li o fanout` and `li play`. A worker's role in a flow, fan-out or play is
+refused when the worker is resolved, after the orchestrator's run directory exists. Remove
+`scratch` from a profile to use it there.
 
-Claude Code's own sandbox handling of a hard link from the scratch directory to a file outside
-the writable roots has not been measured, as it has not been for the working directory.
+The handling of a hard link from the scratch directory to a file outside the writable roots has
+not been measured, by Claude Code's sandbox or by codex's, as it has not been for the working
+directory.
 
 macOS limits a unix socket path to 104 bytes. A tool that makes a socket under `TMPDIR` can pass
 that limit when the run directory is deep; a shorter `LIONAGI_HOME` shortens every run's path.

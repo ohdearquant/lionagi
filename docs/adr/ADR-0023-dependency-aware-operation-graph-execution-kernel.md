@@ -1,6 +1,7 @@
 # ADR-0023: Dependency-aware operation-graph execution kernel
 
-- **Status**: Accepted; Amendment 1 (2026-12-02) is Accepted (2026-12-02)
+- **Status**: Accepted; Amendment 1 (2026-12-02) is Accepted (2026-12-02); Amendment 2
+  (2026-12-05) is Accepted (2026-12-05); Amendment 3 (2026-12-05) is Accepted (2026-12-05)
 - **Kind**: Retrospective
 - **Area**: operations
 - **Date**: 2026-07-09
@@ -514,7 +515,8 @@ Reactive execution returns the D4 envelope plus:
     "dropped_spawns": [
         {
             "reason": "builder_error" | "null_child" | "cycle"
-                      | "max_spawn_exceeded" | "duplicate",
+                      | "max_spawn_exceeded" | "duplicate"
+                      | "inherit_context",  # Amendment 3
             "assignee": str | None,
             "emitter_id": UUID | None,
             # optional: "op_id", "error"
@@ -630,6 +632,46 @@ failure cannot strand a dependent (P2); a restored failure still contributes not
 withdrawn is the compatibility path: an operation that consumed an in-run predecessor's error
 mapping no longer receives it, and it runs only when another path is open. A failure produced
 during the current execution still appears in `completed_operations`; that alias is unchanged.
+
+## Amendment 2 (2026-12-05): an explicit branch never silently drops inherited conversation
+
+**Status**: Accepted (2026-12-05).
+
+An operation that sets `inherit_context` and names its own `branch_id` must name the same
+`branch_id` as its primary dependency. Otherwise branch preallocation raises `OperationError`
+before any operation is invoked, naming the operation, its branch and the primary dependency. A
+primary dependency with no `branch_id` counts as a different branch. An operation with no
+primary dependency has nothing to inherit and is not refused. On the same branch the
+conversation is already shared, and nothing is copied. Explicit-branch precedence under D3 is
+unchanged; only this combination, which previously ran without the history it asked for, is
+refused. The refusal applies whether or not the explicit branch resolves, so D3's lookup-miss
+fallback does not apply to such an operation.
+
+## Amendment 3 (2026-12-05): an operation added to a running graph cannot ask to inherit conversation
+
+**Status**: Accepted (2026-12-05).
+
+An operation added while the graph runs, by a spawn request, an escalation retry or `inject()`,
+never takes part in branch preallocation. When it is accepted it gets a clone of a base branch:
+its own `branch_id`, else the caller's base branch, else its emitter's branch unless it is
+independent, else the session default. A newly added operation whose metadata sets
+`inherit_context` is refused before the graph changes: it is not added, the spawn or `inject()`
+returns false, and the refusal is logged and recorded in `dropped_spawns` with reason
+`inherit_context`. Before this amendment it ran without the conversation it asked for, and
+nothing reported it. An operation already in the graph when it is injected again keeps the
+branch preallocation gave it, inheritance included, and is not refused. An escalation retry is
+built without its emitter's metadata, so an emitter's flag never reaches the retry.
+
+A spawned operation that wants its emitter's conversation leaves the flag unset and is not
+independent; its clone then starts from the emitter's branch as that branch stands when the
+spawn is accepted. Honouring the flag was rejected. The inheritance copy replaces the clone's
+messages when the operation starts, which would discard what `spawn_branch_setup` wrote into the
+clone. Nothing orders an added operation after a primary dependency other than its emitter, and
+the copy, which runs only when the primary already has a result, would be skipped.
+
+A spawn emitted while its emitter is still running starts from the emitter's conversation so
+far, not its final state. Following the emitter's whole conversation would need the clone taken
+when the emitter completes, which is a separate decision.
 
 ## Consequences
 

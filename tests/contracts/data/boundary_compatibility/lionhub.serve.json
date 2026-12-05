@@ -215,7 +215,7 @@
       "__all__ = (\n    \"DECISION_CAPABILITY_TTL_S\",\n    \"DECISION_SCOPE\",\n    \"DECISION_TOKEN_HEADER\",\n    \"DecisionPrincipal\",\n    \"PAIRING_CODE_TTL_S\",\n    \"PAIRING_REDEEM_PATH\",\n    \"begin_serving\",\n    \"daemon_epoch\",\n    \"is_launch_origin\",\n    \"launch_bearer\",\n    \"mint_decision_capability\",\n    \"mint_pairing_code\",\n    \"redeem_pairing_code\",\n    \"redeem_pairing_grant\",\n    \"reset_launch_access\",\n    \"resolve_decision_capability\",\n    \"revoke_decision_capability\",\n)"
     ],
     "lionhub/src/lionhub/serve/daemon/leg_files.py": [
-      "__all__ = (\n    \"BLOB_RETENTION_SECONDS\",\n    \"MAX_INPUTS\",\n    \"MAX_OUTPUTS\",\n    \"MAX_TOTAL_INPUT_BYTES\",\n    \"MAX_TOTAL_OUTPUT_BYTES\",\n    \"BlobPins\",\n    \"BlobTooLargeError\",\n    \"LegFileError\",\n    \"LegInput\",\n    \"StoreFullError\",\n    \"blob_path\",\n    \"blob_size\",\n    \"collect_outputs\",\n    \"max_blob_bytes\",\n    \"max_store_bytes\",\n    \"open_blob\",\n    \"parse_inputs\",\n    \"parse_outputs\",\n    \"pin_blobs\",\n    \"place_inputs\",\n    \"refresh_blob\",\n    \"store_blob\",\n    \"sweep_blobs\",\n    \"validate_leg_path\",\n)"
+      "__all__ = (\n    \"BLOB_RETENTION_SECONDS\",\n    \"MAX_INPUTS\",\n    \"MAX_OUTPUTS\",\n    \"MAX_TOTAL_INPUT_BYTES\",\n    \"MAX_TOTAL_OUTPUT_BYTES\",\n    \"SWEEP_INTERVAL_SECONDS\",\n    \"BlobPins\",\n    \"BlobTooLargeError\",\n    \"LegFileError\",\n    \"LegInput\",\n    \"StoreFullError\",\n    \"blob_path\",\n    \"blob_size\",\n    \"collect_outputs\",\n    \"max_blob_bytes\",\n    \"max_store_bytes\",\n    \"open_blob\",\n    \"parse_inputs\",\n    \"parse_outputs\",\n    \"pin_blobs\",\n    \"place_inputs\",\n    \"refresh_blob\",\n    \"store_blob\",\n    \"sweep_blobs\",\n    \"sweep_blobs_if_due\",\n    \"validate_leg_path\",\n)"
     ],
     "lionhub/src/lionhub/serve/daemon/leg_host.py": [
       "__all__ = (\n    \"LEG_HOST_ENV\",\n    \"LegLaunch\",\n    \"LegSetupError\",\n    \"LegRepo\",\n    \"capabilities\",\n    \"enabled\",\n    \"leg_env\",\n    \"load_repos\",\n    \"make_worktree\",\n    \"max_launches\",\n    \"read_result\",\n    \"remove_worktree\",\n    \"result_path\",\n    \"startup_refusals\",\n    \"sweep_worktrees\",\n    \"validate_launch\",\n    \"worktree_refusal\",\n    \"write_outputs\",\n    \"write_result\",\n)"
@@ -689,6 +689,7 @@
       "refresh_blob",
       "store_blob",
       "sweep_blobs",
+      "sweep_blobs_if_due",
       "validate_leg_path"
     ],
     "lionhub/src/lionhub/serve/daemon/leg_host.py": [

@@ -1378,7 +1378,7 @@
           "nargs": null,
           "default": null,
           "choices": null,
-          "help": "A file under the working directory that holds the --completion-marker text until the task is done. When a turn ends with the text still there, or the file missing, the run takes another turn on the same branch, up to --max-continuations; after the last it ends completed_empty (run.completed_empty.marker_present). Defaults to the profile's completion_marker.file."
+          "help": "A file under the working directory that holds the --completion-marker text until the task is done. When a turn ends with the text still there, or the file missing, the run takes another turn on the same branch, up to --max-continuations; after the last it ends completed_empty (run.completed_empty.marker_present). The path holds no control, format or surrogate character and no line or paragraph separator. Defaults to the profile's completion_marker.file."
         },
         {
           "option_strings": [
@@ -1389,7 +1389,7 @@
           "nargs": null,
           "default": null,
           "choices": null,
-          "help": "The one line of text, at most 200 characters, that --completion-file holds until the task is done. Defaults to the profile's completion_marker.text."
+          "help": "The one line of text, at most 200 characters, that --completion-file holds until the task is done. The text holds no control, format or surrogate character and no line or paragraph separator. Defaults to the profile's completion_marker.text."
         },
         {
           "option_strings": [
@@ -1784,6 +1784,17 @@
                   "default": null,
                   "choices": null,
                   "help": "Directory to save engine outputs to (optional; supported by 'coding' and 'hypothesis' kinds)."
+                },
+                {
+                  "option_strings": [
+                    "--checkpoint"
+                  ],
+                  "dest": "checkpoint",
+                  "required": false,
+                  "nargs": null,
+                  "default": null,
+                  "choices": null,
+                  "help": "Stage checkpoint file ('review' and 'coding' kinds). Completed stages are saved there, and a run that finds the file resumes from them."
                 },
                 {
                   "option_strings": [
@@ -4664,7 +4675,7 @@
               "nargs": 0,
               "default": false,
               "choices": null,
-              "help": "Ask the signed-in Antigravity CLI whether its account lists the resolved model."
+              "help": "Ask the signed-in CLI (codex or Antigravity) whether the account the profile runs on lists the resolved model. A codex model is checked as for a run with no forwarded MCP servers."
             }
           ],
           "subparsers": {}

@@ -3717,6 +3717,7 @@ async def _ndjson_from_cli(
     request: CodexCodeRequest,
     *,
     on_clean_exit: Callable[[str, str | None], None] | None = None,
+    on_input_incomplete: Callable[[str], None] | None = None,
 ):
     if CODEX_CLI is None:
         raise RuntimeError("Codex CLI not found. Install with: npm i -g @openai/codex")
@@ -3768,6 +3769,7 @@ async def _ndjson_from_cli(
             workload=plain.workload,
             auth_env=functools.partial(_codex_auth_env, plain),
             on_clean_exit=on_clean_exit,
+            on_input_incomplete=on_input_incomplete,
             **({"_prepare_argv": prepare_argv} if prepare_argv is not None else {}),
         )
     ) as stream:
@@ -3783,23 +3785,27 @@ async def stream_codex_cli_events(request: CodexCodeRequest):
 
     The closing ``done`` event is this module's own, never the CLI's. After a clean exit it
     carries the CLI's ``stderr`` (credentials removed) and ``stderr_unread``, why that stderr may
-    be incomplete, so the parser can quote it when the turn turns out empty.
+    be incomplete, so the parser can quote it when the turn turns out empty. When the CLI closed
+    its input before the whole prompt was written to it, ``input_incomplete`` says so.
     """
     if not CODEX_CLI:
         raise RuntimeError("Codex CLI not found (npm i -g @openai/codex)")
     exits: list[tuple[str, str | None]] = []
+    unwritten: list[str] = []
 
     def on_clean_exit(stderr: str, unread: str | None) -> None:
         exits.append((stderr, unread))
 
     async with contextlib.aclosing(
-        _ndjson_from_cli(request, on_clean_exit=on_clean_exit)
+        _ndjson_from_cli(request, on_clean_exit=on_clean_exit, on_input_incomplete=unwritten.append)
     ) as stream:
         async for obj in stream:
             yield obj
     done: dict[str, Any] = {"type": "done"}
     if exits:
         done["stderr"], done["stderr_unread"] = exits[-1]
+    if unwritten:
+        done["input_incomplete"] = unwritten[-1]
     yield done
 
 
@@ -4199,6 +4205,9 @@ async def stream_codex_cli(
     # the stream ended without one.
     _stderr: str | None = None
     _stderr_unread: str | None = None
+    # Why the CLI did not receive the whole prompt, as the closing ``done`` event says; None when
+    # it received it, or the stream ended without one.
+    _input_incomplete: str | None = None
 
     stream = stream_codex_cli_events(request)
     try:
@@ -4689,6 +4698,11 @@ async def stream_codex_cli(
                 _stderr_unread = (
                     obj.get("stderr_unread") if isinstance(obj.get("stderr_unread"), str) else None
                 )
+                _input_incomplete = (
+                    obj.get("input_incomplete")
+                    if isinstance(obj.get("input_incomplete"), str)
+                    else None
+                )
                 break
     finally:
         await stream.aclose()
@@ -4701,12 +4715,24 @@ async def stream_codex_cli(
         yield _call_markup_error_chunk(session, {})
         _last_agent_text = None
 
+    # A turn that answered although the CLI closed its input before the whole prompt was written
+    # to it keeps its outcome: the model answered a shorter question than the one asked. The
+    # sentence rides a result chunk of its own, which the run folds into the reply's
+    # ``model_response``, where `li agent` reads it into run.json (ADR-0041 Amendment 13 D3).
+    empty = is_empty_turn(session, made_call=_made_call)
+    if _input_incomplete is not None and not empty:
+        incomplete = StreamChunk(type="result", metadata={"input_incomplete": _input_incomplete})
+        session.chunks.append(incomplete)
+        yield incomplete
+
     # A turn that ended with no text, no tool call and no failure fails here, quoting the CLI's
     # stderr. Nothing retries it. When its usage was all zero and the stream had no item, the
     # failure first says that the prompt did not reach the model, because the stderr tail then
-    # need not bear on why.
-    if is_empty_turn(session, made_call=_made_call):
-        cause = _PROMPT_NOT_SENT if _zero_usage and not _saw_item else None
+    # need not bear on why. When the CLI closed its input before the whole prompt was written,
+    # that comes first of all.
+    if empty:
+        not_sent = _PROMPT_NOT_SENT if _zero_usage and not _saw_item else None
+        cause = " ".join(part for part in (_input_incomplete, not_sent) if part) or None
         yield empty_turn_chunk(session, _stderr, _stderr_unread, cause=cause)
 
     if not session.result:

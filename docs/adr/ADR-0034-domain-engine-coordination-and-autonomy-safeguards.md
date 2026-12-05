@@ -1,6 +1,7 @@
 # ADR-0034: Domain-engine coordination and autonomy safeguards
 
-- **Status**: Accepted, amended 2026-10-24 and 2026-10-28 (see Amendments 1-3)
+- **Status**: Accepted, amended 2026-10-24, 2026-10-28 and 2026-12-05 (see Amendments 1-3
+  and 5)
 - **Kind**: Retrospective
 - **Area**: orchestration
 - **Date**: 2026-07-09
@@ -154,6 +155,93 @@ This rule applies to types that reach the judge. The CLI argv preparation bounda
 can replace an `_AgentSettingError`, `InputTokenCapError`, or
 `NestedAgentRefusedError` with a sanitized `RuntimeError` without its original
 cause; that path does not preserve the type and is not changed by this amendment.
+
+## Amendment 5 (2026-12-05) — stage checkpoints for the review and coding engines
+
+- **Status**: Accepted (2026-12-05).
+- **Scope**: `ReviewEngine` and `CodingEngine`. D1's fresh run is unchanged when no
+  checkpoint is given. Other engines are unchanged.
+
+`ReviewEngine.run` and `CodingEngine.run` accept `checkpoint: str | Path | None`, and
+`li engine run review|coding` accepts `--checkpoint PATH`. The flag has no default
+path, and other kinds ignore it with a warning. With a checkpoint, a run that finds no
+file writes one, and a run that finds one resumes from it.
+
+The file is versioned JSON. It records the engine kind; an input digest over the
+artifact or task text and the settings that shape stage output; and the completed
+stage units in order, each holding its events as type name plus JSON dump. The review
+digest covers the dimensions, the verification severities, the clean verification
+switch, and the role, model and effort of each stage. The coding digest covers the
+experiment reference, the resolved workspace path, the role, model and effort of the
+plan and implement stages, and the implementer's tools, permissions, MCP servers and
+extra prompt. The file is rewritten atomically after each unit. A unit counts as
+completed only once its events are written. A write that fails is reported as a
+`checkpoint_write_failed` notice naming the unit, and the run goes on; the file keeps
+its last complete state, so a resume repeats that unit.
+
+Units. Review: a dimension that reported issues or an all-clear (a dimension that
+failed in isolation is not completed); a verification, keyed by its issue's
+verification key; the clean verification. The verdict is never a unit. A review run
+that shares its session with another review run records no unit, because which run
+emitted an event is not recorded. Coding: plan, and implement. After each test run the
+implement unit is recorded again, with every change so far, the workspace as the test
+left it, and the fix rounds spent; a resumed run spends only the rounds that remain.
+When such a record is not saved, because a change names a path outside the repository,
+the workspace cannot be read or the file cannot be written, the implement unit an
+earlier record saved is dropped, so a resume never reuses an older change that counts
+fewer rounds than were spent. When the file cannot be rewritten to drop that unit, the
+file is removed, so a resume starts again from the plan; when it cannot be removed
+either, the run stops with an error naming the file. A plan the planner did not emit
+(the run fell back to the raw task) is not recorded, and an implement unit is recorded
+only on top of a recorded plan. Test, fix and verify always run, because the test
+command is the ground truth and reads the live workspace. When the change is reused and
+its tests fail, a fix
+round starts a fresh implementer, which receives the fix instruction but not the
+earlier implement turns.
+
+Workspace guard (coding). The coding workspace must be a git working tree; otherwise a
+checkpoint is refused before the first stage, because reuse could not be guarded. Each
+coding unit records the workspace as it stood when the unit was last recorded: HEAD,
+and a digest for every path in `git status --porcelain` plus every path implement
+reported touching inside the repository. A path that did not exist is recorded as
+absent. The checkpoint, its lock, untracked temporary files its rewrite leaves beside it
+and the run's export directory are the run's own files and are not part of the
+workspace state. A resumed run requires the current workspace to equal the state
+recorded by the last unit it reuses. A path that `git status --porcelain` lists now
+and the recorded state does not name counts as moved. An absent path must still be
+absent, and a deleted path counts as changed. On a mismatch the run refuses, naming
+both HEAD values when they differ and every path whose state moved. A workspace whose
+state cannot be read is refused the same way.
+
+Reuse. Before any agent is made, the run reads the file and refuses unless it is
+readable, of a known version and the same engine kind, matches the input digest, names
+only event types and units the engine writes, and, for coding, records only paths
+inside the repository, in the form the guard writes them, and passes the workspace
+guard. A recorded path whose text leaves the repository is refused before any path is
+read. The refusal names the path and the reason. Reused events are emitted into the
+new run's session, so typed queries and existing reactions see them. Each reused unit
+emits one `stage_reused` notice, and its stage is skipped. A verification is reused
+only beside an issue that a reused dimension found, and such an issue spawns no
+verifier; an issue reused without its verification is verified again. The clean
+verification audited the evidence of every dimension, so it is reused only when every
+dimension is. A unit the run does not reuse is dropped from the file.
+
+One writer. A run holds an exclusive non-blocking lock on a sibling `<checkpoint>.lock`
+for its whole duration. A run that cannot take the lock refuses and names the lock
+path. The operating system releases the lock when the holder exits, so a crashed run
+never strands it. Once a run has released the lock it writes nothing more to the file.
+
+Limits. The review digest covers the artifact text and settings only. A reviewer that
+reads files beyond the artifact is not guarded against those files changing between
+runs. An implement unit whose change names a path outside the workspace's repository
+is not recorded, because the guard reads only the repository; a
+`checkpoint_unit_skipped` notice names those paths. Such a change is never reused: a
+resume reuses the plan and runs implement again, once the workspace is as the plan unit
+recorded it. A run stopped after a fix round or a test run began changing the workspace
+and before the next record cannot resume, because the workspace no longer equals the
+last recorded state; the refusal names what moved. A checkpoint is input that a caller
+may hand over, so it carries no secret beyond what the stage events already hold, and
+it is only as private as the path it is written to.
 
 ## Context
 

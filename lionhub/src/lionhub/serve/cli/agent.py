@@ -701,12 +701,17 @@ def _make_api_agent_spec(
     network: bool = False,
     _command_env_names: frozenset[str] | None = None,
     profile_deny_read: tuple[str, ...] = (),
+    profile_read_roots: tuple[str, ...] | None = None,
 ):
     """The AgentSpec for an API-model leg: the named tool set, path-guarded to cwd, and for
     the write set the Seatbelt policy its editor and bash run under.
 
     ``profile_deny_read`` holds the agent profile's ``deny_read`` entries. The write set's
     policy makes them unreadable too; the read set has no sandbox to hold them, so it refuses.
+    ``profile_read_roots`` holds the profile's ``read_roots``, None when it names none: the
+    write set's policy then denies reads outside them, the run's writable roots and the system
+    set, and needs a passing read probe record; the read set refuses them for the same reason
+    (ADR-0041 Amendment 14).
     """
     from lionhub.agent.spec import AgentSpec, _wire_secure_guards
 
@@ -718,6 +723,11 @@ def _make_api_agent_spec(
             f"{_PROFILE_DENY_READ_REFUSAL_API_READ}. Run it with 'api_tools: write' or on a CLI "
             "model, or remove deny_read from the profile."
         )
+    if profile_read_roots is not None:
+        from lionhub.agent.child_sandbox import refuse_unheld_read_roots
+
+        # Only the write set holds the roots; the read set has no sandbox policy to hold them.
+        refuse_unheld_read_roots(None, "", is_cli=False, api_tools=tools)
     spec = AgentSpec.compose(
         role, effort=effort, tools=["coding"], system_prompt=system_prompt, cwd=cwd
     )
@@ -735,16 +745,26 @@ def _make_api_agent_spec(
             network=network,
             deny_read=(*deny_read, *(p for p in profile_deny_read if p not in deny_read)),
             per_leg_uv_cache=True,
+            read_roots=profile_read_roots,
             _command_env_names=_command_env_names,
         )
         # Read by create_agent, which refuses an API model whose spec does not hold them.
         spec._profile_deny_read = tuple(profile_deny_read)
+        spec._profile_read_roots = profile_read_roots
         from lionhub.tools import seatbelt_link_probe
 
         # On a volume where Seatbelt does not judge a hard link's source, a link out of the roots
         # lets the editor and bash write a file outside them; the launch needs a passing link
         # probe record for every writable root's volume.
         seatbelt_link_probe.require_passing_link_record(spec.seatbelt)
+        if profile_read_roots is not None:
+            from lionhub.tools import seatbelt_read_probe
+
+            # Reads outside the roots are denied only where the read rules were measured
+            # holding: the working directory's volume and each read root's.
+            seatbelt_read_probe.require_passing_read_record(
+                spec.seatbelt, workspace=cwd or Path.cwd(), read_roots=profile_read_roots
+            )
     _wire_secure_guards(spec, cwd)
     return spec
 
@@ -1219,6 +1239,25 @@ def _newest_rate_limit(branch: Branch, started_at: float) -> dict[str, Any] | No
         if observed >= started_at and (newest is None or observed >= newest[0]):
             newest = (observed, report)
     return newest[1] if newest is not None else None
+
+
+def _newest_input_incomplete(branch: Branch, started_at: float) -> str | None:
+    """Why the CLI did not receive a whole prompt, as this run's newest reply that says so
+    reports it, or None.
+
+    A codex turn that answered after the CLI closed its input early carries the prompt writer's
+    sentence in the reply's terminal metadata (``model_response["input_incomplete"]``). A reply
+    created before ``started_at`` belongs to an earlier run of the branch.
+    """
+    newest: str | None = None
+    for message in branch.msgs.messages:
+        if not isinstance(message, AssistantResponse) or message.created_at < started_at:
+            continue
+        response = message.metadata.get("model_response")
+        reason = response.get("input_incomplete") if isinstance(response, dict) else None
+        if isinstance(reason, str) and reason:
+            newest = reason
+    return newest
 
 
 def _pass_responses(branch, before: set) -> list:
@@ -1983,8 +2022,9 @@ def _attributed_resolution(
     )
 
 
-#: Why a run whose profile declares ``scratch`` is refused on a provider other than a Claude Code
-#: CLI child (ADR-0041 Amendment 6). Each names what is missing, not a preference.
+#: Why a run whose profile declares ``scratch`` is refused: on a provider other than a Claude Code
+#: or codex CLI child, or on a codex child with no permission profile to hold the directory
+#: (ADR-0041 Amendment 6). Each names what is missing, not a preference.
 _SCRATCH_REFUSAL_API = (
     "an API-model run's tools run under lionagi's own seatbelt policy, which has no scratch "
     "root yet"
@@ -2171,6 +2211,70 @@ def _bind_run_scratch(chat_model: Any, scratch: Any) -> None:
             "this run's endpoint cannot take a scratch directory, so the run is not started"
         )
     state["scratch_dir"] = str(scratch.path)
+
+
+async def _refuse_unavailable_model(
+    provider: str,
+    model: str,
+    *,
+    leg_account: Any,
+    requested_account: Mapping[str, str] | None,
+    profile: Any,
+    workload: str,
+    yolo: bool,
+    bypass: bool,
+    request_settings: Mapping[str, Any] | None = None,
+) -> dict[str, str] | None:
+    """Refuse a new run whose account's model list, read now, does not name its model.
+
+    Asked of the provider's CLI before the run is allocated (``check_model_availability``),
+    so a refused run starts no child. A list that cannot be trusted lets the run go ahead and
+    says so on the progress channel. Returns the answer as the run's ``run.json`` records it
+    (``model``, ``availability`` and ``reason``; ADR-0041 Amendment 13 D2), or None for a
+    provider with no account to ask.
+    """
+    from lionhub.orchestration.console import progress
+    from lionhub.providers.model_availability import (
+        _codex_check_request,
+        check_model_availability,
+    )
+
+    answer = await check_model_availability(
+        provider,
+        model,
+        env=leg_account.env if leg_account is not None else None,
+        profile={
+            **(requested_account or {}),
+            "deny_read": tuple(getattr(profile, "deny_read", ()) or ()),
+            "workload": workload,
+            "yolo": yolo,
+            "bypass": bypass,
+        },
+        codex_request=_codex_check_request(request_settings),
+    )
+    if answer is None:
+        return None
+    availability = {
+        "model": answer.model,
+        "availability": answer.availability,
+        "reason": answer.reason,
+    }
+    if answer.availability == "available":
+        return availability
+    record = leg_account.record if leg_account is not None else {}
+    if record.get("account"):
+        account = f"account {record['account']!r}"
+    elif record.get("codex_home"):
+        account = f"the codex home {record['codex_home']}"
+    else:
+        account = "this machine's own sign-in"
+    if answer.availability == "unavailable":
+        raise ConfigurationError(
+            f"model {answer.model!r} is not available on {account}: {answer.reason}. "
+            "Choose a model the account lists, or run on an account that lists it."
+        )
+    progress(f"model {answer.model!r} on {account}: availability not verified ({answer.reason}).")
+    return availability
 
 
 def _timed_out_after(timeout: float | None) -> str:
@@ -2653,6 +2757,9 @@ async def _run_agent(
         # job ends failed with the refusal's text and no provider child is started
         # (ADR-0048 Amendment 2 R3).
         _require_hooks_refusal: RequireHooksRefusedError | None = None
+        # The pre-launch check's answer for a new CLI run, kept in its run.json (ADR-0041
+        # Amendment 13 D2); None for a resumed branch, which is not checked, and an API model.
+        _model_availability: dict[str, str] | None = None
         _requires_hooks = bool(getattr(profile, "require_hooks", False))
         if branch is None:
             # Codex blocks tool calls until file access is enabled. Surface this
@@ -2721,6 +2828,20 @@ async def _run_agent(
                 from lionagi.service.imodel import iModel
 
                 chat_model = iModel(model=chat_model)
+            if chat_model.is_cli:
+                # Refused before any run is allocated, like an account whose credential
+                # cannot be read: the account's own model list, read now, decides.
+                _model_availability = await _refuse_unavailable_model(
+                    provider,
+                    chat_model.model_name,
+                    leg_account=leg_account,
+                    requested_account=requested_account,
+                    profile=profile,
+                    workload=workload,
+                    yolo=yolo,
+                    bypass=bypass,
+                    request_settings=chat_model.endpoint.config.kwargs,
+                )
             # A codex request carries the key and refuses at its own launch; the rest is
             # decided here, once the model's kind is known (ADR-0048 Amendment 2).
             from lionhub.orchestration.spawn import refuse_require_hooks
@@ -2803,6 +2924,7 @@ async def _run_agent(
                         network=api_launch["network"],
                         _command_env_names=command_names,
                         profile_deny_read=tuple(getattr(profile, "deny_read", ()) or ()),
+                        profile_read_roots=getattr(profile, "read_roots", None),
                     )
                 else:
                     spec = _make_coding_preset(
@@ -3235,6 +3357,7 @@ async def _run_agent(
                         network=api_launch["network"],
                         _command_env_names=command_names,
                         profile_deny_read=tuple(getattr(profile, "deny_read", ()) or ()),
+                        profile_read_roots=getattr(profile, "read_roots", None),
                     ),
                 )
 
@@ -3319,6 +3442,19 @@ async def _run_agent(
             for _model in (branch.chat_model, branch.parse_model):
                 if _model is not None and _model.is_cli:
                     _model.endpoint.config.kwargs["profile_deny_read"] = list(profile_reads)
+        # The profile's read_roots: held only by an API model's write tool set, whose spec was
+        # built with them above, and refused before the run exists on every other route
+        # (ADR-0041 Amendment 14).
+        profile_roots = getattr(profile, "read_roots", None)
+        if profile_roots is not None:
+            from lionhub.agent.child_sandbox import refuse_unheld_read_roots
+
+            refuse_unheld_read_roots(
+                agent_name,
+                _canonical_provider(branch.chat_model.endpoint.config.provider),
+                is_cli=branch.chat_model.is_cli,
+                api_tools=api_launch["tools"] if api_launch is not None else None,
+            )
 
         # A hooks file named at submit: checked against its recorded digest and applied before
         # the run exists. A resumed branch checks the copy it started with again.
@@ -3459,6 +3595,8 @@ async def _run_agent(
             # Amendment 3).
             _marker_record = {**_marker.as_dict(), "continuations": [], "final_state": None}
             run_manifest["completion_marker"] = _marker_record
+        if _model_availability is not None:
+            run_manifest["model_availability"] = dict(_model_availability)
         _write_run_manifest = getattr(run, "write_manifest", None)
         if _write_run_manifest is not None:
             _write_run_manifest(run_manifest)
@@ -4303,6 +4441,11 @@ async def _run_agent(
                 _rate_limit = _newest_rate_limit(branch, run_manifest["started_at"])
                 if _rate_limit is not None:
                     run_manifest["rate_limit"] = _rate_limit
+                # A turn that answered a prompt its CLI did not receive whole, with the writer's
+                # sentence; absent when every turn received its prompt (ADR-0041 Amendment 13 D3).
+                _input_incomplete = _newest_input_incomplete(branch, run_manifest["started_at"])
+                if _input_incomplete is not None:
+                    run_manifest["input_incomplete"] = _input_incomplete
                 if live and "signal_persist_dropped" in live:
                     # Signals this run's persistence could not confirm it wrote, 0 included; the field is
                     # absent when teardown had no session of this run to unbind.
@@ -4752,8 +4895,9 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argu
             "A file under the working directory that holds the --completion-marker text until "
             "the task is done. When a turn ends with the text still there, or the file missing, "
             "the run takes another turn on the same branch, up to --max-continuations; after "
-            "the last it ends completed_empty (run.completed_empty.marker_present). Defaults to "
-            "the profile's completion_marker.file."
+            "the last it ends completed_empty (run.completed_empty.marker_present). The path "
+            "holds no control, format or surrogate character and no line or paragraph "
+            "separator. Defaults to the profile's completion_marker.file."
         ),
     )
     agent.add_argument(
@@ -4763,7 +4907,8 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argu
         default=None,
         help=(
             "The one line of text, at most 200 characters, that --completion-file holds until "
-            "the task is done. Defaults to the profile's completion_marker.text."
+            "the task is done. The text holds no control, format or surrogate character and no "
+            "line or paragraph separator. Defaults to the profile's completion_marker.text."
         ),
     )
     agent.add_argument(

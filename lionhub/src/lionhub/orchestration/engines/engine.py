@@ -317,8 +317,8 @@ def role_profile_injection(role: str) -> Any:
 
 def _refuse_unloaded_stage_profile(role: str, failure: Exception | None) -> None:
     """Refuse a stage whose role's profile did not load when the profile's file names
-    ``deny_read`` or cannot be read; return otherwise, leaving the stage on its other settings.
-    ``failure`` is the load error, or None when no profile was found."""
+    ``deny_read`` or ``read_roots``, or cannot be read; return otherwise, leaving the stage on
+    its other settings. ``failure`` is the load error, or None when no profile was found."""
     from lionhub.orchestration.spawn import _profile_files_naming_deny_read  # noqa: PLC0415
 
     named = _profile_files_naming_deny_read(role)
@@ -329,17 +329,19 @@ def _refuse_unloaded_stage_profile(role: str, failure: Exception | None) -> None
     raise ConfigurationError(
         f"agent profile {role!r} did not load{why}, and " + "; ".join(named) + ": an engine "
         "stage whose profile does not load runs on its other settings, so the profile's "
-        "deny_read entries could not be shown to hold. Fix the profile so it loads, or remove "
-        "deny_read from it."
+        "deny_read or read_roots entries could not be shown to hold. Fix the profile so it "
+        "loads, or remove deny_read and read_roots from it."
     )
 
 
 def _refuse_stage_deny_read(role: str) -> None:
-    """Refuse an engine stage whose role's agent profile declares ``deny_read``.
+    """Refuse an engine stage whose role's agent profile declares ``deny_read`` or
+    ``read_roots``.
 
     A stage takes only the model and effort from its role's profile (:func:`role_profile_route`),
     so nothing carries the profile's ``deny_read`` entries to the stage's child, and building it
-    would drop them (ADR-0041 Amendment 7). A profile whose ``deny_read`` does not read is refused
+    would drop them (ADR-0041 Amendment 7); its ``read_roots`` would drop the same way, leaving
+    reads unrestricted (Amendment 14), so the same rule covers them. A profile whose ``deny_read`` does not read is refused
     too, since the loader's refusal names the key. A profile that fails to load for any other
     reason leaves the stage on its other settings, so it is refused when the file the loader
     would read names ``deny_read`` at all, or cannot be read; otherwise, and when there is no
@@ -361,8 +363,8 @@ def _refuse_stage_deny_read(role: str) -> None:
         _refuse_unloaded_stage_profile(role, None)
         return
     except ConfigurationError as exc:
-        # Every loader refusal about the key names it; read as absent, the entries would drop.
-        if "deny_read" in str(exc):
+        # Every loader refusal about either key names it; read as absent, the entries would drop.
+        if "deny_read" in str(exc) or "read_roots" in str(exc):
             raise
         _refuse_unloaded_stage_profile(role, exc)
         return
@@ -375,6 +377,14 @@ def _refuse_stage_deny_read(role: str) -> None:
             "stage takes only the model and effort from its role's profile, so nothing carries "
             "the entries to the stage's child. Run the profile where its entries hold, or remove "
             "deny_read from it."
+        )
+    if getattr(profile, "read_roots", None) is not None:
+        from lionhub.agent.child_sandbox import read_roots_refusal  # noqa: PLC0415
+
+        raise read_roots_refusal(
+            role,
+            "an engine stage takes only the model and effort from its role's profile, so "
+            "nothing carries the roots to the stage's child, as `li agent` does",
         )
 
 

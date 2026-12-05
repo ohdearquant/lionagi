@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import stat
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -57,6 +58,21 @@ _FLAGS = {
     "text": "--completion-marker",
     "max_continuations": "--max-continuations",
 }
+
+# Unicode categories neither the file nor the text may hold: control (Cc), format (Cf) and
+# surrogate (Cs) characters, and the line (Zl) and paragraph (Zp) separators. Both values are
+# printed to the operator's terminal and log, and the file name is written into the
+# continuation prompt, where such a character can rewrite or split a line. A lone surrogate
+# has no UTF-8 form, so a text holding one could never match a file read as UTF-8.
+_REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
+def _refused_char(value: str) -> str | None:
+    """The first character of *value* in a refused category, or None."""
+    for ch in value:
+        if unicodedata.category(ch) in _REFUSED_CATEGORIES:
+            return ch
+    return None
 
 
 @dataclass(frozen=True)
@@ -113,8 +129,9 @@ def resolve_completion_marker(
     None for a flag not given. *profile_value* is the profile's ``completion_marker`` mapping.
     A flag wins over the profile's value for the same field. The merged settings are refused
     with ``ConfigurationError`` when they name no file, a file that is absolute or climbs with
-    ``..``, a text that is empty, longer than 200 characters or more than one line, or a count
-    outside 0 to 5.
+    ``..``, a text that is empty, longer than 200 characters or more than one line, a file or
+    text holding a control, format or surrogate character or a line or paragraph separator, or a
+    count outside 0 to 5.
     """
     where = f"agent profile {profile_name!r}" if profile_name else "flags"
     merged: dict[str, Any] = {}
@@ -139,8 +156,12 @@ def resolve_completion_marker(
         raise _refuse(where, f"no file is named; give {_FLAGS['file']} or completion_marker.file")
     if not isinstance(file, str) or not file.strip():
         raise _refuse(where, "the file must be a non-empty relative path")
-    if "\x00" in file:
-        raise _refuse(where, "the file path holds a NUL character")
+    if (refused := _refused_char(file)) is not None:
+        raise _refuse(
+            where,
+            f"the file path holds {refused!r}; it takes no control, format or surrogate "
+            "character and no line or paragraph separator",
+        )
     posix, windows = PurePosixPath(file), PureWindowsPath(file)
     if posix.is_absolute() or windows.is_absolute() or windows.drive:
         raise _refuse(where, f"the file must be relative to the working directory, not {file!r}")
@@ -156,6 +177,12 @@ def resolve_completion_marker(
         raise _refuse(where, "the text must be a non-empty line")
     if "\n" in text or "\r" in text:
         raise _refuse(where, "the text must be one line")
+    if (refused := _refused_char(text)) is not None:
+        raise _refuse(
+            where,
+            f"the text holds {refused!r}; it takes no control, format or surrogate character "
+            "and no line or paragraph separator",
+        )
     if len(text) > MAX_MARKER_TEXT_CHARS:
         raise _refuse(
             where,
@@ -177,32 +204,35 @@ _OPENS_BY_COMPONENT = (
 )
 
 
-def _open_resolved(root: Path, target: Path) -> int:
+def _open_resolved(root_fd: int | None, root: Path, target: Path) -> int:
     """A descriptor of *target*, a resolved path under the resolved *root*, opened to read.
 
     The file is opened without waiting and, where the platform has ``O_NOFOLLOW``, without
     following a link at its last component.
-    Where :data:`_OPENS_BY_COMPONENT` holds, each directory after *root* is opened from the one
-    before it without following a link, so a link or a non-directory met on the way, which the
-    resolved path did not hold, raises ``OSError``. Elsewhere *target* is opened as one path.
+    With *root_fd*, a descriptor of *root* held since before *target* was resolved, the walk
+    starts there and opens each directory after it from the one before it without following a
+    link, so a link or a non-directory met on the way, which the resolved path did not hold,
+    raises ``OSError``. *root_fd* stays open. Without it *target* is opened as one path.
     Raises ``OSError`` when nothing opens.
     """
     file_flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
-    if not _OPENS_BY_COMPONENT:
+    if root_fd is None:
         return os.open(target, file_flags)
     parts = target.relative_to(root).parts
     if not parts:
         # A link to the working directory itself: a directory, not a marker file.
         raise IsADirectoryError(str(target))
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    fd = root_fd
     try:
         for part in parts[:-1]:
             parent = fd
             fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-            os.close(parent)
+            if parent != root_fd:
+                os.close(parent)
         return os.open(parts[-1], file_flags, dir_fd=fd)
     finally:
-        os.close(fd)
+        if fd != root_fd:
+            os.close(fd)
 
 
 def check_marker(marker: CompletionMarker, cwd: str | Path) -> str:
@@ -213,12 +243,30 @@ def check_marker(marker: CompletionMarker, cwd: str | Path) -> str:
     with errors replaced. A path that cannot be resolved or read, or that is not a regular
     file, counts as MISSING: no readable file was there to show the marker cleared. The file is
     opened without waiting, so a pipe or device at the path cannot hold the check, and the run's
-    deadline with it. Where the platform allows, the open walks the resolved path from *cwd*
-    without following a link, so a link put in place of a directory after the resolve counts
-    as MISSING; elsewhere it is not caught, and the read then decides only whether the run
+    deadline with it. Where the platform allows, *cwd* is opened before the path is resolved
+    and the open walks the resolved path from that descriptor without following a link, so a
+    link put in place of a directory after the resolve counts as MISSING, and a directory put
+    at *cwd* or above it after the open is never read. That open is by path and follows links,
+    so a directory or a link put at *cwd* or above it between its resolve and the open is the
+    one read. Elsewhere neither is caught, and the read then decides only whether the run
     continues (ADR-0108 Amendment 3, Check).
     """
     root = Path(cwd).resolve()
+    root_fd = None
+    if _OPENS_BY_COMPONENT:
+        try:
+            root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        except OSError:
+            return MISSING
+    try:
+        return _read_state(marker, root_fd, root)
+    finally:
+        if root_fd is not None:
+            os.close(root_fd)
+
+
+def _read_state(marker: CompletionMarker, root_fd: int | None, root: Path) -> str:
+    """The state :func:`check_marker` reports, the working directory held as *root_fd*."""
     try:
         target = (root / marker.file).resolve()
     except (OSError, RuntimeError):
@@ -227,7 +275,7 @@ def check_marker(marker: CompletionMarker, cwd: str | Path) -> str:
     if not target.is_relative_to(root):
         return OUTSIDE
     try:
-        fd = _open_resolved(root, target)
+        fd = _open_resolved(root_fd, root, target)
     except OSError:
         return MISSING
     try:

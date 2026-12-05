@@ -35,6 +35,7 @@ from lionagi.service.types.cli_session import CLISession
 from lionagi.service.types.stream_chunk import StreamChunk
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
+from lionhub.providers._cli_runtime_fields import ChildEnvironment
 from lionhub.providers._cli_subprocess import (
     GEMINI_AUTH_ENV,
     _resolve_cli_path,
@@ -42,6 +43,7 @@ from lionhub.providers._cli_subprocess import (
     message_entries,
     ndjson_from_cli,
     print_readable,
+    redact_runtime_fields_in_place,
     resolve_cli_workspace,
     validate_message_prompt,
 )
@@ -410,9 +412,15 @@ class GeminiCodeRequest(BaseModel):
         ),
     )
 
+    # -- process (runtime-only, never rendered as CLI args) ------------------
+    env: ChildEnvironment = None
+
     @model_validator(mode="before")
     @classmethod
     def _validate_message_prompt(cls, data):
+        # First, before anything here can raise: this validator holds the whole
+        # raw input, and pydantic quotes a failing validator's input verbatim.
+        redact_runtime_fields_in_place(data)
         if not isinstance(data, Mapping):
             # Pydantic reports input that is not a mapping as a model_type error.
             return data
@@ -610,6 +618,7 @@ async def _ndjson_from_cli(request: GeminiCodeRequest):
             cwd=workspace,
             engine="gemini",
             workload=request.workload,
+            env=request.env,
             auth_env=GEMINI_AUTH_ENV,
         )
     ) as stream:
@@ -829,6 +838,7 @@ class GeminiCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     _handler_kwarg = "gemini_handlers"
     _request_model = GeminiCodeRequest
     _filter_model_fields = False
+    _runtime_state_fields = ("env",)
     # --conversation <id> continues the conversation agy reported.
     continues_natively = True
     continuation_fields = ("resume", "continue_recent")

@@ -1,7 +1,12 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { it, expect, vi } from "vitest";
-import { STATS_REFETCH_INTERVAL_MS, useSessionStatistics } from "./useSessionStatistics";
+import {
+  STATS_REFETCH_COST_MULTIPLE,
+  STATS_REFETCH_INTERVAL_MS,
+  STATS_REFETCH_MAX_WAIT_MS,
+  useSessionStatistics,
+} from "./useSessionStatistics";
 import { getSessionStatistics } from "./api";
 import type { SessionDetail, SessionStatistics } from "./api";
 vi.mock("./api", () => ({ getSessionStatistics: vi.fn() }));
@@ -125,7 +130,7 @@ it("asks at once on open, then at most once per interval while the page moves", 
   }
 });
 
-it("lets a reply slower than the appends land, then asks for the rest", async () => {
+it("lets a reply slower than the appends land, then asks for the rest after a wait it scales", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const element = document.createElement("div");
@@ -154,6 +159,14 @@ it("lets a reply slower than the appends land, then asks for the rest", async ()
     expect(element.textContent).toBe("loading");
     await act(async () => accept(totals(1)));
     await act(async () => {});
+    // The reply took two intervals, so the rest is asked that many times longer after it was sent.
+    expect(getSessionStatistics).toHaveBeenCalledTimes(1);
+    expect(element.textContent).toBe("1 changed");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(
+        2 * STATS_REFETCH_INTERVAL_MS * (STATS_REFETCH_COST_MULTIPLE - 1),
+      );
+    });
     expect(getSessionStatistics).toHaveBeenCalledTimes(2);
     expect(element.textContent).toBe("3");
   } finally {
@@ -162,6 +175,105 @@ it("lets a reply slower than the appends land, then asks for the rest", async ()
     vi.unstubAllGlobals();
     vi.mocked(getSessionStatistics).mockReset();
   }
+});
+
+it("waits longer after a slow reply, so a long session is asked less often", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  const took = STATS_REFETCH_INTERVAL_MS / 2;
+  let served = 1;
+  vi.mocked(getSessionStatistics).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        const reply = totals(served);
+        setTimeout(() => resolve(reply), took);
+      }),
+  );
+  try {
+    await act(async () => root.render(<View page={detail("long", 1)} />));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(took);
+    });
+    expect(element.textContent).toBe("1");
+    served = 2;
+    await act(async () => root.render(<View page={detail("long", 2)} />));
+    // Half an interval per reply: the next request waits ten times that from when the last was
+    // sent, well past the one-interval floor.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(took * STATS_REFETCH_COST_MULTIPLE - took - 1);
+    });
+    expect(getSessionStatistics).toHaveBeenCalledTimes(1);
+    expect(element.textContent).toBe("1 changed");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(getSessionStatistics).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(took);
+    });
+    expect(element.textContent).toBe("2");
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.mocked(getSessionStatistics).mockReset();
+  }
+});
+
+// Serves each request after `took` ms; `during` runs while the first reply is still out. After the
+// page moves, the next request goes out exactly `spacing` ms after the first was sent.
+async function expectNextAskAt(spacing: number, took: number, during: () => void = () => {}) {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  let served = 1;
+  vi.mocked(getSessionStatistics).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        const reply = totals(served);
+        setTimeout(() => resolve(reply), took);
+      }),
+  );
+  try {
+    await act(async () => root.render(<View page={detail("long", 1)} />));
+    during();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(took);
+    });
+    expect(element.textContent).toBe("1");
+    served = 2;
+    await act(async () => root.render(<View page={detail("long", 2)} />));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(spacing - took - 1);
+    });
+    expect(getSessionStatistics).toHaveBeenCalledTimes(1);
+    expect(element.textContent).toBe("1 changed");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(getSessionStatistics).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.mocked(getSessionStatistics).mockReset();
+  }
+}
+
+it("does not count a wall clock step while the reply is out as its cost", async () => {
+  const took = STATS_REFETCH_INTERVAL_MS / 2;
+  await expectNextAskAt(took * STATS_REFETCH_COST_MULTIPLE, took, () => {
+    vi.setSystemTime(Date.now() + 2 * STATS_REFETCH_INTERVAL_MS);
+  });
+});
+
+it("never waits longer than the longest wait after a slow reply", async () => {
+  const took = 10 * STATS_REFETCH_INTERVAL_MS;
+  expect(took * STATS_REFETCH_COST_MULTIPLE).toBeGreaterThan(STATS_REFETCH_MAX_WAIT_MS);
+  await expectNextAskAt(STATS_REFETCH_MAX_WAIT_MS, took);
 });
 
 it("stops the reply still out when the page unmounts", async () => {

@@ -713,3 +713,144 @@ async def test_spawn_observer_failure_does_not_change_flow_result(caplog, monkey
     assert len(result["completed_operations"]) == 2
     assert executor_ref["executor"]._signal_tasks == set()
     assert any("emission failed" in r.message for r in caplog.records)
+
+
+# An operation added to a running graph cannot ask to inherit conversation (ADR-0023
+# Amendment 3): nothing preallocates its branch, so the flag would be dropped in silence.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("independent", [False, True])
+@pytest.mark.parametrize("inherit", [True, False])
+async def test_a_spawn_that_asks_to_inherit_context_is_refused(inherit, independent):
+    """Refused with reason inherit_context and never run; the same spawn without the flag runs."""
+    ran: list[str] = []
+
+    async def spawner(**kw):
+        return SpawnRequest(instruction="follow-up", independent=independent)
+
+    async def follow_up(**kw):
+        ran.append("follow_up")
+        return "done"
+
+    session = _session_with_ops(spawner=spawner, follow_up=follow_up)
+
+    def node_builder(req: SpawnRequest, emitter: Operation) -> Operation:
+        child = create_operation("follow_up", parameters={})
+        if inherit:
+            child.metadata["inherit_context"] = True
+        return child
+
+    builder = OperationGraphBuilder()
+    builder.add_operation("spawner")
+    result = await asyncio.wait_for(
+        flow(session, builder.get_graph(), reactive=True, node_builder=node_builder), timeout=5
+    )
+
+    if not inherit:
+        assert ran == ["follow_up"]
+        assert result["spawned_operations"] == 1
+        assert result["dropped_spawns"] == []
+        return
+    assert ran == []
+    assert result["spawned_operations"] == 0
+    assert len(result["completed_operations"]) == 1
+    (dropped,) = result["dropped_spawns"]
+    assert dropped["reason"] == "inherit_context"
+    assert set(dropped) == {"reason", "assignee", "emitter_id", "op_id"}
+
+
+@pytest.mark.parametrize("own_branch", [False, True])
+def test_inject_refuses_an_operation_that_asks_to_inherit_context(own_branch):
+    """inject() returns False before the graph changes, records why and schedules nothing,
+    whether or not the operation names a branch of its own."""
+    from lionagi.operations.flow import ReactiveExecutor
+    from lionagi.protocols.graph.graph import Graph
+    from lionagi.session.branch import Branch
+
+    class _DummyTG:
+        def start_soon(self, *a, **k):
+            raise AssertionError("a refused operation must not be scheduled")
+
+    session = _session_with_ops()
+    graph = Graph()
+    executor = ReactiveExecutor(session, graph)
+    executor._running = True
+    executor._tg = _DummyTG()
+    node = create_operation("op", parameters={})
+    node.metadata["inherit_context"] = True
+    if own_branch:
+        named = Branch(name="named")
+        session.include_branches(named)
+        node.branch_id = named.id
+
+    assert executor.inject(node, independent=True) is False
+    assert graph.internal_nodes.get(node.id, None) is None
+    assert node.id not in executor.completion_events
+    assert node.id not in executor.operation_branches
+    assert executor._spawn_count == 0
+    assert executor._dropped_spawns == [
+        {
+            "reason": "inherit_context",
+            "assignee": None,
+            "emitter_id": None,
+            "op_id": str(node.id),
+        }
+    ]
+
+
+def test_reinjecting_a_graph_node_that_inherits_context_is_not_refused():
+    """A node already in the graph is not an operation added to the running graph, so
+    injecting it again with inherit_context set is not refused."""
+    from lionagi.operations.flow import ReactiveExecutor
+    from lionagi.protocols.graph.graph import Graph
+
+    scheduled: list[Any] = []
+
+    class _DummyTG:
+        def start_soon(self, fn, *a, **k):
+            scheduled.append(a)
+
+    session = _session_with_ops()
+    graph = Graph()
+    initial = create_operation("op", parameters={})
+    initial.metadata["inherit_context"] = True
+    graph.add_node(initial)
+    executor = ReactiveExecutor(session, graph)
+    executor._running = True
+    executor._tg = _DummyTG()
+
+    assert executor.inject(initial, independent=True) is True
+    assert scheduled == [(initial,)]
+    assert executor._dropped_spawns == []
+
+
+@pytest.mark.asyncio
+async def test_an_escalation_retry_of_an_emitter_that_inherits_context_runs():
+    """An escalation retry is built without its emitter's metadata, so the emitter's
+    inherit_context never reaches the retry and the retry is not refused."""
+    from lionhub.agent.casts.emission import EscalationRequest
+
+    executed: list[str] = []
+
+    async def cheap(instruction: str = "", **kw):
+        executed.append(instruction)
+        if instruction.startswith("[escalation]"):
+            return "done by higher tier"
+        return EscalationRequest(reason="too hard", context={"route": "higher_tier"})
+
+    session = _session_with_ops(cheap=cheap)
+    builder = OperationGraphBuilder()
+    builder.add_operation("cheap", instruction="original request")
+    graph = builder.get_graph()
+    (emitter,) = graph.internal_nodes.values()
+    emitter.metadata["inherit_context"] = True
+
+    result = await asyncio.wait_for(flow(session, graph, reactive=True), timeout=5)
+
+    assert executed == ["original request", "[escalation] too hard\nOriginal: original request"]
+    assert result["dropped_spawns"] == []
+    assert "done by higher tier" in result["operation_results"].values()
+    retries = [node for node in graph.internal_nodes.values() if node is not emitter]
+    assert len(retries) == 1
+    assert "inherit_context" not in retries[0].metadata

@@ -321,8 +321,54 @@ class DependencyAwareExecutor:
             ],
         }
 
+    def _refuse_inherit_context_off_primary_branch(self) -> None:
+        """Refuse an operation whose explicit branch would drop its inherited conversation.
+
+        Pre-allocation reuses an explicit ``branch_id`` as is and never marks it for
+        inheritance, so ``inherit_context`` on any branch other than the primary
+        dependency's would run without the history it asked for (ADR-0023 Amendment 2).
+        On the primary dependency's own branch the conversation is already shared. A
+        primary dependency with no ``branch_id`` counts as another branch. An operation
+        with no primary dependency has nothing to inherit and is not refused.
+        """
+
+        def label(operation: Operation) -> str:
+            name, is_fallback = self._display_name(operation)
+            return str(operation.id) if is_fallback else f"{name} ({operation.id})"
+
+        nodes = self.graph.internal_nodes
+        refused: list[str] = []
+        for node in nodes.values():
+            if not isinstance(node, Operation) or not node.branch_id:
+                continue
+            if not node.metadata.get("inherit_context"):
+                continue
+            primary_id = node.metadata.get("primary_dependency")
+            if primary_id is None:
+                continue
+            primary = nodes.get(primary_id, None)
+            if not isinstance(primary, Operation):
+                primary = None
+            primary_branch = primary.branch_id if primary is not None else None
+            if primary_branch is not None and str(primary_branch) == str(node.branch_id):
+                continue
+            primary_label = label(primary) if primary is not None else str(primary_id)
+            refused.append(
+                f"operation {label(node)} on branch {node.branch_id}, primary dependency "
+                f"{primary_label} on branch {primary_branch}"
+            )
+        if refused:
+            raise OperationError(
+                "inherit_context is not honoured on an explicit branch other than the "
+                "primary dependency's: "
+                + "; ".join(refused)
+                + ". Drop the operation's branch to run on a clone that inherits the "
+                "conversation, or give it the primary dependency's branch to share it."
+            )
+
     async def _preallocate_all_branches(self):
         """Pre-allocate branches to eliminate runtime locking."""
+        self._refuse_inherit_context_off_primary_branch()
         operations_needing_branches = []
         for node in self.graph.internal_nodes.values():
             if not isinstance(node, Operation):
@@ -1630,6 +1676,21 @@ class ReactiveExecutor(DependencyAwareExecutor):
                 return False
 
             newly_added = self.graph.internal_nodes.get(child.id, None) is None
+            if newly_added and child.metadata.get("inherit_context"):
+                # An added operation never takes part in branch preallocation, so nothing
+                # would give it the conversation it asks to inherit (ADR-0023 Amendment 3).
+                logger.warning(
+                    "rejected spawn %s: inherit_context is not honoured on an operation "
+                    "added to a running graph",
+                    str(child.id)[:8],
+                )
+                self._record_dropped_spawn(
+                    "inherit_context",
+                    assignee=child.metadata.get("assignee"),
+                    emitter_id=emitter_id,
+                    op_id=str(child.id),
+                )
+                return False
             if newly_added:
                 if splice_after_emitter:
                     # An escalation retry replaces the emitter on every existing

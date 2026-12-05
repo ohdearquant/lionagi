@@ -5,6 +5,14 @@ import type { SessionDetail, SessionFrontier, SessionStatistics } from "./api";
 // A live session moves its page frontier on every append. Statistics for an open session are
 // requested again at most once per interval; opening a session and a retry ask at once.
 export const STATS_REFETCH_INTERVAL_MS = 1000;
+// Each request recomputes the statistics from the whole session, so a long session's request
+// takes longer. The next request after a moved page also waits at least this many times as long
+// as the last reply took, so one open view keeps the server busy at most a tenth of the time
+// while replies take up to a tenth of the longest wait.
+export const STATS_REFETCH_COST_MULTIPLE = 10;
+// The wait never grows past this, so one slow, stalled or failed reply holds the statistics back
+// at most this long.
+export const STATS_REFETCH_MAX_WAIT_MS = 30_000;
 
 function snapshotKey(rows: Array<[string, SessionFrontier | undefined]>) {
   return JSON.stringify(
@@ -27,7 +35,7 @@ export function useSessionStatistics(session: SessionDetail | null) {
     stats: SessionStatistics | null;
     snapshot: string | null;
   }>();
-  const sent = useRef<{ request: typeof request; at: number } | null>(null);
+  const sent = useRef<{ request: typeof request; at: number; took: number | null } | null>(null);
   const inFlight = useRef<{ request: typeof request; controller: AbortController } | null>(null);
   useEffect(() => {
     const flying = inFlight.current;
@@ -50,10 +58,15 @@ export function useSessionStatistics(session: SessionDetail | null) {
     const send = () => {
       const controller = new AbortController();
       inFlight.current = { request, controller };
-      sent.current = { request, at: Date.now() };
+      // A monotonic clock, so a wall clock step while the reply is out is not read as its cost.
+      const at = performance.now();
+      const asked = { request, at, took: null as number | null };
+      sent.current = asked;
       const settle = (stats: SessionStatistics | null) => {
         if (controller.signal.aborted) return;
         inFlight.current = null;
+        // A failed reply counts too: it spent the server's time all the same.
+        asked.took = performance.now() - at;
         const snapshot = stats
           ? snapshotKey(
               Object.entries(stats.branches).map(([branch, info]) => [branch, info.frontier]),
@@ -70,7 +83,12 @@ export function useSessionStatistics(session: SessionDetail | null) {
       last.request !== request &&
       last.request.opened === request.opened &&
       last.request.attempt === request.attempt
-        ? last.at + STATS_REFETCH_INTERVAL_MS - Date.now()
+        ? last.at +
+          Math.min(
+            STATS_REFETCH_MAX_WAIT_MS,
+            Math.max(STATS_REFETCH_INTERVAL_MS, (last.took ?? 0) * STATS_REFETCH_COST_MULTIPLE),
+          ) -
+          performance.now()
         : 0;
     if (wait <= 0) {
       send();
