@@ -73,10 +73,13 @@ Decision:
   the record is 60 seconds old, which is the accepted limit of the interval. The directory is
   created for its owner alone and a record is written `0600` without following a link. A record
   that cannot be read, is a link, is not a regular file of the current user's that no one else
-  may write, has another shape, names another home, is older than 60 seconds, is stamped in the
-  future or carries a reason longer than 2,000 characters is ignored, and a check that cannot
-  create the directory or the lock, or runs where there is no `fcntl`, lists on its own. The fetched-during-the-check test compares the cache's
-  `fetched_at` with the check's exact start: codex-cli 0.173.0 writes it with six fraction digits
+  may read or write, has another shape, names another home, is older than 60 seconds, is stamped
+  in the future or carries a reason longer than 2,000 characters is ignored, and a record is
+  written with its reason cut to that length; a record is opened without waiting, so one that is
+  not a regular file cannot stall the check. A check lists on its own when it cannot create the
+  directory or the lock, when the directory is a link or is not a directory of the current
+  user's that no one else may read, write or enter, or when it runs where there is no `fcntl`.
+  The fetched-during-the-check test compares the cache's `fetched_at` with the check's exact start: codex-cli 0.173.0 writes it with six fraction digits
   and `Z` (27 characters, measured 2026-12-05), and a stamp with no fraction is read as the start
   of its second, so one written in the second the check began is not taken as fetched during it.
   The Antigravity probe stays per run.
