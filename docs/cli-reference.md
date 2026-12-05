@@ -68,8 +68,10 @@ profile resolves to. `cli_model` then holds that model's `name`, its `availabili
 `unavailable` or `unknown`) and the check's `reason`. The answer is `unknown` when the home holds
 no sign-in, when the CLI does not fetch the account's list during the check, when the listing
 fails or prints something of another shape, when the config sends the model to a model provider
-other than the sign-in's own, and when a codex config profile cannot be read. Without the flag a
-codex profile reports no `cli_model`.
+other than the sign-in's own, and when a codex config profile cannot be read. The listing runs
+outside any sandbox, as it does before a run: it fetches the account's model list over the
+network with that home's sign-in and rewrites `models_cache.json` in the home. It sends no
+prompt. Without the flag a codex profile reports no `cli_model`.
 
 ### Codex sandbox probe record
 
