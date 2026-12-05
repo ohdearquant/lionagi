@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from lionagi.protocols.action.tool_hooks import ToolPreDecision
 from lionagi.service._api_telemetry import record_guard_refusal
 from lionagi.service.connections.endpoint import Endpoint
+from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS
 from lionhub.providers.anthropic.accounts._pricing import CURRENT_REVISION
 from lionhub.providers.anthropic.messages import AnthropicMessagesEndpoint
 from lionhub.serve.cli._api_usage import APIUsageCollector
@@ -327,19 +328,10 @@ async def test_real_manifest_retains_all_usage_fields_and_actual_selected_accoun
             "loop",
             "max_input_tokens",
             "spend",
-            "tool_result_max_chars",
-            "context_fold_at",
-            "context_fold_target",
-            "context_fold_tail_margin",
-            "prompt_caching",
-            "max_output_tokens",
+            *API_LAUNCH_SETTINGS,
         }
         assert launch["max_input_tokens"] == 50000
-        assert launch["tool_result_max_chars"] is None
-        assert launch["context_fold_at"] is None
-        assert launch["context_fold_target"] is None
-        assert launch["context_fold_tail_margin"] is None
-        assert launch["prompt_caching"] is None
+        assert all(launch[key] is None for key in API_LAUNCH_SETTINGS)
         assert set(launch["spend"]) == {"requests", "tool_calls", "wall_seconds"}
         assert launch["spend"]["requests"] == 3
         assert launch["spend"]["tool_calls"] == 1
