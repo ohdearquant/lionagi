@@ -205,8 +205,10 @@ whose state cannot be read is refused the same way.
 
 Reuse. Before any agent is made, the run reads the file and refuses unless it is
 readable, of a known version and the same engine kind, matches the input digest, names
-only event types and units the engine writes, and, for coding, passes the workspace
-guard. The refusal names the path and the reason. Reused events are emitted into the
+only event types and units the engine writes, and, for coding, records only paths
+inside the repository, in the form the guard writes them, and passes the workspace
+guard. A recorded path whose text leaves the repository is refused before any path is
+read. The refusal names the path and the reason. Reused events are emitted into the
 new run's session, so typed queries and existing reactions see them. Each reused unit
 emits one `stage_reused` notice, and its stage is skipped. A verification is reused
 only beside an issue that a reused dimension found, and such an issue spawns no

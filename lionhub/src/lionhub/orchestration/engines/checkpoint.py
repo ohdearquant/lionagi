@@ -225,7 +225,9 @@ class StageCheckpoint:
 
     def _take_lock(self) -> None:
         try:
-            fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+            # A link planted at the lock path is refused, never followed.
+            flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(self.lock_path, flags, 0o600)
         except OSError as exc:
             raise self._refuse(
                 f"cannot be locked: {self.lock_path}: {exc.strerror or type(exc).__name__}"

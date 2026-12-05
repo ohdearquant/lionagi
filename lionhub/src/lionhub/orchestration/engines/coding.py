@@ -15,7 +15,7 @@ import shlex
 import subprocess
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from time import monotonic
 from typing import Any
 
@@ -726,9 +726,26 @@ class CodingEngine(Engine):
         return store
 
     async def _check_workspace(self, run: CodingRun, store: StageCheckpoint, unit: str) -> None:
-        """Refuse unless the workspace is as *unit* recorded it, naming what moved."""
+        """Refuse unless the workspace is as *unit* recorded it, naming what moved.
+
+        A recorded path that is not inside the repository, in the form the guard writes,
+        is refused before anything is read: the file is input, and its paths are stat'ed
+        and hashed.
+        """
         recorded = store.state(unit) or {}
-        current = await self._workspace_state(run, store, extra=recorded.get("paths") or {})
+        top = run._checkpoint_top
+        assert top is not None  # set by _open_checkpoint before any state is read
+        paths = recorded.get("paths") or {}
+        stray = sorted(name for name in paths if not _is_repo_key(top, name))
+        if stray:
+            named = ", ".join(repr(name) for name in stray[:_MOVED_NAMED])
+            if len(stray) > _MOVED_NAMED:
+                named += f" and {len(stray) - _MOVED_NAMED} more"
+            raise CheckpointError(
+                f"checkpoint {store.path} holds a {unit} unit that records paths outside "
+                f"the repository: {named}"
+            )
+        current = await self._workspace_state(run, store, extra=paths)
         moved = workspace_moves(recorded, current)
         if current["head"] == recorded.get("head") and not moved:
             return
@@ -1566,6 +1583,17 @@ def _repo_path(top: Path, path: str | os.PathLike[str], base: str) -> str | None
     if rel == os.curdir or rel == os.pardir or rel.startswith(os.pardir + os.sep):
         return None
     return Path(rel).as_posix()
+
+
+def _is_repo_key(top: Path, name: str) -> bool:
+    """Whether *name* is a path as the guard records it: relative, normalised, inside *top*.
+
+    Checked by its text first, so a path that leaves the repository is never resolved.
+    """
+    pure = PurePosixPath(name)
+    if not name or pure.is_absolute() or pure.as_posix() != name or ".." in pure.parts:
+        return False
+    return _repo_path(top, name, os.fspath(top)) == name
 
 
 def _own_files(top: Path, store: StageCheckpoint, export_dir: Path | None) -> Any:

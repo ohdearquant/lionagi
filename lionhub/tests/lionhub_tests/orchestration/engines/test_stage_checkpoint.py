@@ -13,6 +13,7 @@ import sys
 import pytest
 from pydantic import BaseModel
 
+from lionhub.orchestration.engines import coding as coding_module
 from lionhub.orchestration.engines.checkpoint import (
     CHECKPOINT_VERSION,
     CheckpointError,
@@ -636,12 +637,42 @@ async def test_coding_does_not_record_a_change_naming_a_path_outside_the_reposit
     assert [n["stage"] for n in _reused(resumed)] == ["plan"]
 
 
+@pytest.mark.parametrize(
+    "key", ["/etc/hosts", "../outside.py", "a/../README", "./README", "", "out/x"]
+)
+@pytest.mark.asyncio
+async def test_coding_refuses_a_recorded_path_outside_the_repository(tmp_path, monkeypatch, key):
+    ws, git, ckpt = _workspace(tmp_path)
+    await _first_coding_run(ws, git, ckpt, monkeypatch)
+    (ws / "out").symlink_to(tmp_path, target_is_directory=True)
+    doc = json.loads(ckpt.read_text())
+    doc["units"][1]["state"]["paths"][key] = "absent"
+    ckpt.write_text(json.dumps(doc))
+
+    def unread(top, names):
+        raise AssertionError(f"read {sorted(names)}")
+
+    monkeypatch.setattr(coding_module, "_path_states", unread)
+    with pytest.raises(CheckpointError, match="records paths outside the repository") as refused:
+        await _resume(ws, git, ckpt, monkeypatch, agents=lambda run: {})
+    assert repr(key) in str(refused.value)
+
+
+def test_a_link_at_the_lock_path_is_refused(tmp_path):
+    path = tmp_path / "ckpt.json"
+    target = tmp_path / "elsewhere"
+    (tmp_path / "ckpt.json.lock").symlink_to(target)
+    with pytest.raises(CheckpointError, match="cannot be locked"):
+        _store(path).open()
+    assert not target.exists()
+
+
 @pytest.mark.asyncio
 async def test_coding_refuses_a_checkpoint_outside_a_git_working_tree(tmp_path, monkeypatch):
     ws, git, ckpt = _workspace(tmp_path)
     git.top = None
     with pytest.raises(CheckpointError, match="is not a git working tree"):
-        _result, _run, made = await _resume(ws, git, ckpt, monkeypatch, agents=lambda run: {})
+        await _resume(ws, git, ckpt, monkeypatch, agents=lambda run: {})
     assert not ckpt.exists()
 
 
