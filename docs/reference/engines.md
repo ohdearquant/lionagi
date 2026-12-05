@@ -78,6 +78,8 @@ Per-stage model routing keys: `"plan"`, `"implement"`, `"verify"`.
 
 Pipeline shape: plan → implement → test → [fix loop, up to `max_fix_rounds`] → verify → `CodeResultRecorded`.
 
+`run(..., checkpoint=PATH)` (CLI: `li engine run coding ... --checkpoint PATH`) saves the plan and the implemented change to a JSON file, each with the workspace as it stood when the stage completed: HEAD and the state of every path `git status --porcelain` listed or the change named. A later run given the same file, task and stage settings reuses those stages and emits `stage_reused` for each; test, fix and verify always run. The workspace must be a git working tree. A resume is refused, naming what moved, when HEAD differs, a recorded path changed, appeared or was deleted, or `git status --porcelain` lists a path the record does not name. When the reused change fails its tests, the fix round starts a fresh implementer. One run holds a checkpoint at a time, through a lock on `<checkpoint>.lock`. See ADR-0034 Amendment 5.
+
 ---
 
 ## HypothesisEngine
@@ -189,6 +191,8 @@ Extends `Engine` with:
 | `stage_max_tokens` | `None` | Per-stage output-token limit over `max_tokens`: `{"review": 16384, "review_fallback": 16384}`. The stages are `review`, `review_fallback`, `verify` and `verdict`; any other name is refused. An unset stage uses `max_tokens`, then the provider's default. |
 
 Pipeline shape: fan-out (one reviewer per dimension, parallel) → adversarial verify high-severity issues → quiesce → clean-verdict audit if no verification ran → `ReviewVerdict`.
+
+`run(artifact, checkpoint=PATH)` (CLI: `li engine run review ... --checkpoint PATH`) saves each dimension that reported, each verification and the clean audit to a JSON file as they complete. A later run given the same file, artifact and settings reuses them, emits `stage_reused` for each, and spawns no reviewer for a reused dimension and no verifier for a reused verification. An issue whose verification was not saved is verified again, and the clean audit is reused only when every dimension is. The verdict always runs. One run holds a checkpoint at a time, through a lock on `<checkpoint>.lock`. See ADR-0034 Amendment 5.
 
 Every dimension emits affirmatively: issues arrive as `IssueFound`, a clean dimension arrives as `DimensionClean` (dimension + one-sentence rationale). A dimension that emits nothing is therefore a transport failure, never an implicit all-clear — the verdict instruction lists affirmed-clean dimensions separately so downstream consumers can distinguish "reviewed, clean" from "reviewer never reported". Verifier arrival keys on a short engine-assigned `ref` token echoed back in the `VerifyResult`, so a paraphrased issue description does not burn repair rounds.
 

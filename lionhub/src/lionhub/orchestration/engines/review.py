@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import weakref
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 
 import anyio
@@ -30,6 +31,7 @@ from lionagi.ln.concurrency._compat import (
 )
 from lionhub.agent.casts.emission import Finding, Verdict
 
+from .checkpoint import StageCheckpoint, input_digest, record_unit
 from .engine import Engine, EngineEvent, EngineRun, check_max_tokens
 
 __all__ = (
@@ -540,6 +542,14 @@ def _clean_ref(dimensions: tuple[str, ...]) -> str:
     return f"V-{compute_hash(key)[:8]}"
 
 
+# Checkpoint units (ADR-0034 Amendment 5). A verification's unit is its _verify_key.
+_CLEAN_UNIT = "verify_clean"
+
+
+def _dimension_unit(dimension: str) -> str:
+    return f"review:{dimension}"
+
+
 _ARTIFACT_TURN_REPLY = "ready"
 
 
@@ -743,12 +753,45 @@ class ReviewEngine(Engine):
 
     # -- lifecycle --------------------------------------------------------------
 
+    async def run(  # type: ignore[override]
+        self,
+        artifact: str,
+        *,
+        dimensions: tuple[str, ...] | None = None,
+        checkpoint: str | Path | None = None,
+        session: Any = None,
+        on_event: Any = None,
+        on_branch_created: Any = None,
+    ) -> Any:
+        """Review *artifact* along *dimensions* (the engine's own when None).
+
+        With *checkpoint*, each dimension that reported, each verification and the clean
+        audit are saved to that file as they complete, and a run that finds the file reuses
+        them instead of running them again (ADR-0034 Amendment 5). The verdict always runs.
+        """
+        # Passed only when set, so an override of _run without the parameter still runs.
+        extra: dict[str, Any] = {} if checkpoint is None else {"checkpoint": checkpoint}
+        return await super().run(
+            artifact,
+            dimensions=dimensions,
+            **extra,
+            session=session,
+            on_event=on_event,
+            on_branch_created=on_branch_created,
+        )
+
     async def _partial_export(  # type: ignore[override]
-        self, run: EngineRun, artifact: str, *, dimensions: tuple[str, ...] | None = None
+        self,
+        run: EngineRun,
+        artifact: str,
+        *,
+        dimensions: tuple[str, ...] | None = None,
+        checkpoint: str | Path | None = None,
     ) -> str:
         """Return an already-computed verdict after budget/deadline exhaustion instead of discarding it.
 
-        See docs/internals/providers.md#review-engine-partial-export-on-deadline.
+        See docs/internals/providers.md#review-engine-partial-export-on-deadline. The
+        checkpoint is not touched here: its units were saved as they completed.
         """
         # The window this reads is the one _verdict refuses to read, and the newest
         # verdict in it may be a peer's, so exhaustion must not export it as this
@@ -770,12 +813,36 @@ class ReviewEngine(Engine):
         return f"{status_header}{verdict.verdict}: {verdict.rationale}{blocking}"
 
     async def _run(
-        self, run: EngineRun, artifact: str, *, dimensions: tuple[str, ...] | None = None
+        self,
+        run: EngineRun,
+        artifact: str,
+        *,
+        dimensions: tuple[str, ...] | None = None,
+        checkpoint: str | Path | None = None,
     ) -> str:
         dims = tuple(dimensions) if dimensions else self.dimensions
         run.root = artifact
-        run.observe(IssueFound, lambda i, _c: self._on_issue(run, i))
-        if isinstance(run, ReviewRun) and self.prompt_caching and len(dims) > 1:
+        # Read and locked before any agent is made, so a checkpoint this run cannot
+        # resume from costs nothing.
+        store = None if checkpoint is None else self._open_checkpoint(checkpoint, artifact, dims)
+        try:
+            run.observe(IssueFound, lambda i, _c: self._on_issue(run, i))
+            reused: frozenset[str] = frozenset()
+            if store is not None:
+                run._checkpoint = store
+                reused = await self._reuse_checkpoint(run, store, dims)
+            return await self._review(
+                run, artifact, dims, tuple(d for d in dims if d not in reused)
+            )
+        finally:
+            if store is not None:
+                store.close()
+
+    async def _review(
+        self, run: EngineRun, artifact: str, dims: tuple[str, ...], pending: tuple[str, ...]
+    ) -> str:
+        """Review the *pending* dimensions, verify, audit and conclude over all of *dims*."""
+        if isinstance(run, ReviewRun) and self.prompt_caching and len(pending) > 1:
             run._artifact_turn = _ArtifactTurn()
 
         # Fan out one reviewer per dimension. Ordinary provider/transport
@@ -784,7 +851,10 @@ class ReviewEngine(Engine):
         # existing structured-concurrency semantics.
         try:
             await ln_gather(
-                *(self._review_dimension_isolated(run, artifact, dimension) for dimension in dims)
+                *(
+                    self._review_dimension_isolated(run, artifact, dimension)
+                    for dimension in pending
+                )
             )
         except BaseException:
             # Cancel any verifier tasks spawned before the failure so no
@@ -811,6 +881,78 @@ class ReviewEngine(Engine):
         if self.verify_clean and not run.by_type(VerifyResult):
             await self._verify_clean_isolated(run, artifact, dims)
         return await self._verdict(run, artifact, dims)
+
+    # -- checkpoint -------------------------------------------------------------
+
+    def _open_checkpoint(
+        self, checkpoint: str | Path, artifact: str, dims: tuple[str, ...]
+    ) -> StageCheckpoint:
+        """Lock and read *checkpoint* for this artifact and these settings, or raise."""
+        stages = ("review", "review_fallback", "verify", "verdict")
+        digest = input_digest(
+            {
+                "artifact": artifact,
+                "dimensions": list(dims),
+                "verify_severities": sorted(self.verify_severities),
+                "verify_clean": bool(self.verify_clean),
+                "roles": {
+                    "review": self.reviewer_role,
+                    "verify": self.verifier_role,
+                    "verdict": self.synthesis_role,
+                },
+                "models": {
+                    **{stage: self.model_for(stage) for stage in ("review", "verify", "verdict")},
+                    "review_fallback": self.optional_model_for("review_fallback"),
+                },
+                "efforts": {stage: self.effort_for(stage) for stage in stages},
+            }
+        )
+        return StageCheckpoint(
+            checkpoint,
+            engine="review",
+            digest=digest,
+            event_types=(IssueFound, DimensionClean, VerifyResult),
+        ).open()
+
+    async def _reuse_checkpoint(
+        self, run: EngineRun, store: StageCheckpoint, dims: tuple[str, ...]
+    ) -> frozenset[str]:
+        """Emit the units *store* saved into this run; return the dimensions needing no reviewer.
+
+        A dimension is reused with its events. A verification is reused only beside an
+        issue a reused dimension found, and its key is marked seen before that issue is
+        emitted, so the issue spawns no verifier; a reused issue whose verification was not
+        saved is verified again. The clean audit audited the evidence of every dimension, so
+        it is reused only when every dimension is. A unit not reused is dropped from the file.
+        """
+        reused_dims = [d for d in dims if store.has(_dimension_unit(d))]
+        keys = {
+            _verify_key(event)
+            for d in reused_dims
+            for event in store.events(_dimension_unit(d))
+            if isinstance(event, IssueFound) and event.severity in self.verify_severities
+        }
+        verifications = [unit for unit in store.units() if unit in keys]
+        clean = store.has(_CLEAN_UNIT) and len(reused_dims) == len(dims)
+        kept = {_dimension_unit(d) for d in reused_dims} | set(verifications)
+        if clean:
+            kept.add(_CLEAN_UNIT)
+        store.discard([unit for unit in store.units() if unit not in kept])
+
+        for unit in verifications:
+            run.seen(unit)
+            for event in store.events(unit):
+                await run.emit(event)
+            run.notify("stage_reused", stage="verify", unit=unit)
+        for dimension in reused_dims:
+            for event in store.events(_dimension_unit(dimension)):
+                await run.emit(event)
+            run.notify("stage_reused", stage="review", dimension=dimension)
+        if clean:
+            for event in store.events(_CLEAN_UNIT):
+                await run.emit(event)
+            run.notify("stage_reused", stage="verify_clean")
+        return frozenset(reused_dims)
 
     # -- reactions ------------------------------------------------------------
 
@@ -848,6 +990,15 @@ class ReviewEngine(Engine):
                 error_type=error_type,
             )
             run.record_emission_failure(f"review-{dimension} ({error_type})")
+        else:
+            # A dimension counts as completed once it has reported; one that failed in
+            # isolation is reviewed again on a resume.
+            if dimension in self._reported_dimensions(run) and not _cannot_attribute(run):
+                events = [
+                    *(i for i in run.by_type(IssueFound) if i.dimension == dimension),
+                    *(c for c in run.by_type(DimensionClean) if c.dimension == dimension),
+                ]
+                record_unit(run, _dimension_unit(dimension), events)
 
     async def _isolate_verification_failure(
         self, run: EngineRun, exc: BaseException, *, stage: str
@@ -871,6 +1022,15 @@ class ReviewEngine(Engine):
                 run, exc, stage=f"verify-{issue.dimension}"
             ):
                 raise
+        else:
+            if self._verification_arrived(run, issue) and not _cannot_attribute(run):
+                ref = _verify_ref(issue)
+                events = [
+                    v
+                    for v in run.by_type(VerifyResult)
+                    if v.ref == ref or v.issue == issue.description
+                ]
+                record_unit(run, _verify_key(issue), events)
 
     async def _verify_clean_isolated(
         self, run: EngineRun, artifact: str, dimensions: tuple[str, ...]
@@ -880,6 +1040,11 @@ class ReviewEngine(Engine):
         except Exception as exc:
             if not await self._isolate_verification_failure(run, exc, stage="verify-clean"):
                 raise
+        else:
+            ref = _clean_ref(dimensions)
+            audits = [v for v in run.by_type(VerifyResult) if v.ref == ref]
+            if audits and not _cannot_attribute(run):
+                record_unit(run, _CLEAN_UNIT, audits)
 
     async def _review_dimension(self, run: EngineRun, artifact: str, dimension: str) -> None:
         emits = (IssueFound, DimensionClean)
