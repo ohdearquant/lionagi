@@ -1,6 +1,7 @@
 # ADR-0023: Dependency-aware operation-graph execution kernel
 
-- **Status**: Accepted; Amendment 1 (2026-12-02) is Accepted (2026-12-02)
+- **Status**: Accepted; Amendment 1 (2026-12-02) is Accepted (2026-12-02); Amendment 2
+  (2026-12-05) is Accepted (2026-12-05)
 - **Kind**: Retrospective
 - **Area**: operations
 - **Date**: 2026-07-09
@@ -630,6 +631,20 @@ failure cannot strand a dependent (P2); a restored failure still contributes not
 withdrawn is the compatibility path: an operation that consumed an in-run predecessor's error
 mapping no longer receives it, and it runs only when another path is open. A failure produced
 during the current execution still appears in `completed_operations`; that alias is unchanged.
+
+## Amendment 2 (2026-12-05): an explicit branch never silently drops inherited conversation
+
+**Status**: Accepted (2026-12-05).
+
+An operation that sets `inherit_context` and names its own `branch_id` must name the same
+`branch_id` as its primary dependency. Otherwise branch preallocation raises `OperationError`
+before any operation is invoked, naming the operation, its branch and the primary dependency. A
+primary dependency with no `branch_id` counts as a different branch. An operation with no
+primary dependency has nothing to inherit and is not refused. On the same branch the
+conversation is already shared, and nothing is copied. Explicit-branch precedence under D3 is
+unchanged; only this combination, which previously ran without the history it asked for, is
+refused. The refusal applies whether or not the explicit branch resolves, so D3's lookup-miss
+fallback does not apply to such an operation.
 
 ## Consequences
 
