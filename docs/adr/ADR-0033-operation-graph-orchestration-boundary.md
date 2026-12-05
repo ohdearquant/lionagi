@@ -475,6 +475,7 @@ async def flow_progress_signals(
             "cycle",
             "max_spawn_exceeded",
             "duplicate",
+            "inherit_context",  # ADR-0023 Amendment 3
         ],
         "assignee": Any,
         "emitter_id": UUID | None,

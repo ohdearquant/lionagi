@@ -1676,6 +1676,21 @@ class ReactiveExecutor(DependencyAwareExecutor):
                 return False
 
             newly_added = self.graph.internal_nodes.get(child.id, None) is None
+            if newly_added and child.metadata.get("inherit_context"):
+                # An added operation never takes part in branch preallocation, so nothing
+                # would give it the conversation it asks to inherit (ADR-0023 Amendment 3).
+                logger.warning(
+                    "rejected spawn %s: inherit_context is not honoured on an operation "
+                    "added to a running graph",
+                    str(child.id)[:8],
+                )
+                self._record_dropped_spawn(
+                    "inherit_context",
+                    assignee=child.metadata.get("assignee"),
+                    emitter_id=emitter_id,
+                    op_id=str(child.id),
+                )
+                return False
             if newly_added:
                 if splice_after_emitter:
                     # An escalation retry replaces the emitter on every existing

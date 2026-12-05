@@ -11,8 +11,9 @@ final_context, skipped_operations}` always; with `reactive=True` also
 `spawned_operations` (successful-spawn count), `escalated_operations` (emitter
 ids), and `dropped_spawns` (rejected spawn/inject attempts as `{reason,
 assignee, emitter_id, ...}`; reasons: builder_error, null_child, cycle,
-max_spawn_exceeded, duplicate). `spawn_branch_setup`, when given, runs after
-each reactively-spawned node's branch is cloned (reactive mode only) — the
+max_spawn_exceeded, duplicate, inherit_context). `spawn_branch_setup`, when
+given, runs after each reactively-spawned node's branch is cloned (reactive
+mode only) — the
 seam `cli/orchestrate/flow.py` uses to retarget a CLI-backed chat_model's
 writable workspace to the spawn's own artifact dir (the clone otherwise
 inherits the emitter's `repo` kwarg). `on_op_complete` (reactive mode only)
