@@ -6,29 +6,29 @@
 
 - ``available``: the account's own model list, read now, names the model.
 - ``unavailable``: that list, read now for the account, does not name it. The run is refused.
-- ``unverified``: there is no list to trust. The run goes ahead and the launch says so.
+- ``unknown``: there is no list to trust. The run goes ahead and the launch says so.
 
 Codex: ``codex debug models`` under the run's ``CODEX_HOME``. Signed in, the CLI fetches the list
 for the home's identity and rewrites ``models_cache.json`` there; with no sign-in it answers from
 a list bundled with the binary, with exit 0 all the same (measured on codex-cli 0.173.0: the
 bundled list held models the account's did not, and lacked one it had). So the list counts only
 when the home holds ``auth.json`` and the cache's ``fetched_at`` falls within the call;
-anything else is unverified. A model the list marks hidden is still listed, so it is available.
+anything else is unknown. A model the list marks hidden is still listed, so it is available.
 That list is the sign-in's own, so it decides only for a run whose model goes to the sign-in's
 provider (``openai``). The provider is resolved the way codex resolves it: ``--oss``; else the
 active profile's ``model_provider`` (the profile ``-p`` names, else the root ``profile`` key),
 then the root ``model_provider``, with the run's ``-c`` overrides (where a config profile named
 as the model also lands) laid over the home config at any depth. A run sent to another provider
-is unverified and the CLI is not asked: the account's list says nothing about a model served on
+is unknown and the CLI is not asked: the account's list says nothing about a model served on
 another provider's key.
 The listing runs as a plain child of this process with the run's environment, outside the run's
 sandbox: it writes the cache into the account's home and fetches over the network, which a
 confined child may not do, and it carries no prompt.
 
 Antigravity: ``agy models`` as the run's account under its child policy (``_probe_agy_model``),
-whose ``unknown`` is unverified here.
+whose ``unknown`` is passed on as it is.
 
-Claude Code: the CLI has no command that lists an account's models, so always unverified.
+Claude Code: the CLI has no command that lists an account's models, so always unknown.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ from typing import Any, Literal
 
 __all__ = ("ModelAvailability", "check_model_availability")
 
-Availability = Literal["available", "unavailable", "unverified"]
+Availability = Literal["available", "unavailable", "unknown"]
 
 _LISTING_TIMEOUT = 20.0
 _LISTING_MAX_BYTES = 4 * 1024 * 1024
@@ -89,7 +89,7 @@ async def check_model_availability(
     codex request settings that choose a model provider (``config_overrides``, ``profile``,
     ``oss``), as the run's endpoint carries them. None for a provider
     that is not a CLI with a signed-in account. A configuration refusal from the Antigravity
-    probe is raised; every other failure to read a list is an unverified answer.
+    probe is raised; every other failure to read a list is an unknown answer.
     """
     from lionagi.service.connections.registry import EndpointRegistry
     from lionhub.providers.model_spec import (
@@ -111,11 +111,11 @@ async def check_model_availability(
                 model, "unavailable", "the account's model list, read now, does not name it"
             )
         return ModelAvailability(
-            model, "unverified", "the Antigravity CLI's model list could not be read"
+            model, "unknown", "the Antigravity CLI's model list could not be read"
         )
     if canonical in _CLAUDE_PROVIDER_NAMES:
         return ModelAvailability(
-            model, "unverified", "the Claude Code CLI has no command that lists an account's models"
+            model, "unknown", "the Claude Code CLI has no command that lists an account's models"
         )
     return None
 
@@ -126,28 +126,28 @@ async def _codex_availability(
     from lionhub.providers.openai import codex as codex_module
     from lionhub.providers.openai._codex_profile import codex_home_for_env
 
-    def unverified(reason: str) -> ModelAvailability:
-        return ModelAvailability(model, "unverified", reason)
+    def unknown(reason: str) -> ModelAvailability:
+        return ModelAvailability(model, "unknown", reason)
 
     cli = codex_module.CODEX_CLI
     if not cli:
-        return unverified("the codex CLI was not found")
+        return unknown("the codex CLI was not found")
     child_env = dict(os.environ if env is None else env)
     try:
         home = codex_home_for_env(child_env)
     except Exception as exc:  # noqa: BLE001 - the run's own launch reports a bad home
-        return unverified(f"the codex home could not be resolved ({exc})")
+        return unknown(f"the codex home could not be resolved ({exc})")
     try:
         routed = _codex_model_provider(home, request or {})
     except ValueError as exc:
-        return unverified(f"the run's model provider could not be read ({exc})")
+        return unknown(f"the run's model provider could not be read ({exc})")
     if routed != _CODEX_ACCOUNT_PROVIDER:
-        return unverified(
+        return unknown(
             f"the run's codex config sends the model to the model provider {routed!r}, not to "
             "the account's own sign-in, so the account's model list does not cover it"
         )
     if not (home / _CODEX_AUTH_FILE).is_file():
-        return unverified(
+        return unknown(
             "the codex home holds no sign-in, so the CLI would answer from the model list "
             "bundled with it"
         )
@@ -155,26 +155,26 @@ async def _codex_availability(
     try:
         code, output = await _run_listing([cli, "debug", "models"], child_env)
     except TimeoutError:
-        return unverified(f"codex debug models did not answer within {_LISTING_TIMEOUT:.0f}s")
+        return unknown(f"codex debug models did not answer within {_LISTING_TIMEOUT:.0f}s")
     except (OSError, ValueError) as exc:
-        return unverified(f"codex debug models could not be run or read ({exc})")
+        return unknown(f"codex debug models could not be run or read ({exc})")
     finished = datetime.now(UTC)
     if code != 0:
-        return unverified(f"codex debug models exited {code}")
+        return unknown(f"codex debug models exited {code}")
     fetched = _cache_fetched_at(home / _CODEX_CACHE_FILE)
     if fetched is None or fetched < started:
-        return unverified(
+        return unknown(
             "the CLI did not fetch the account's model list during the check (its model "
             "cache was not rewritten), so its answer may be the list bundled with it"
         )
     if fetched > finished:
-        return unverified(
+        return unknown(
             "the account's model cache is stamped after the check ended, so it does not show "
             "a fetch made during the check, and the CLI's answer may be the list bundled with it"
         )
     slugs = _listed_slugs(output)
     if slugs is None:
-        return unverified("codex debug models printed no model list of the expected shape")
+        return unknown("codex debug models printed no model list of the expected shape")
     if model in slugs:
         return ModelAvailability(model, "available", "the account's model list names it")
     return ModelAvailability(
@@ -193,7 +193,7 @@ def _codex_model_provider(home: Path, request: Mapping[str, Any]) -> str:
     ``model_provider`` replaces the root one; with neither set it is codex's default. The
     answer is taken both with and without the home config, because a run may ignore that file,
     and a provider other than the sign-in's in either one is returned, so reading the file can
-    only turn an answer into unverified. ValueError when the overrides are not a table of plain
+    only turn an answer into unknown. ValueError when the overrides are not a table of plain
     values, when a root ``profile`` key is not text, or when the home config cannot be read.
     """
     from lionhub.providers._cli_subprocess import reveal_redacted

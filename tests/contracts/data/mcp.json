@@ -1999,7 +1999,7 @@
           },
           "check_availability": {
             "type": "boolean",
-            "description": "Ask the signed-in Antigravity CLI whether its account lists the resolved model.",
+            "description": "Ask the signed-in CLI (codex or Antigravity) whether the account the profile runs on lists the resolved model.",
             "default": false,
             "x-flag": "--check-availability"
           }

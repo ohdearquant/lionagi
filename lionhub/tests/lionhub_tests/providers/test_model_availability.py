@@ -3,7 +3,7 @@
 
 """A CLI account's own model list, read now, decides whether a model is available to it. A list
 that cannot be trusted (no sign-in, a model cache the call did not rewrite, any failure to run
-or read the listing) is unverified, never unavailable."""
+or read the listing) is unknown, never unavailable."""
 
 from __future__ import annotations
 
@@ -91,23 +91,23 @@ def test_a_model_the_fetched_list_does_not_name_is_unavailable(home):
     assert "names 2 models" in answer.reason
 
 
-def test_a_home_with_no_sign_in_is_unverified_and_the_cli_is_not_asked(home):
+def test_a_home_with_no_sign_in_is_unknown_and_the_cli_is_not_asked(home):
     """Not signed in, the CLI answers from the list bundled with it, exit 0."""
     (home / "auth.json").unlink()
     answer = _check("gpt-other", _env(home))
-    assert answer.availability == "unverified"
+    assert answer.availability == "unknown"
     assert "no sign-in" in answer.reason
     assert not (home / "calls").exists()
 
 
 @pytest.mark.parametrize("cache", [None, "2020-01-01T00:00:00Z", "not a time"])
-def test_a_list_the_call_did_not_fetch_is_unverified(home, cache):
+def test_a_list_the_call_did_not_fetch_is_unknown(home, cache):
     """A printed list with no fresh fetch behind it may be the bundled one, so a model missing
     from it is not refused."""
     if cache is not None:
         (home / "models_cache.json").write_text(json.dumps({"fetched_at": cache}))
     answer = _check("gpt-other", _env(home, FAKE_MODE="bundled"))
-    assert answer.availability == "unverified"
+    assert answer.availability == "unknown"
     assert "cache was not rewritten" in answer.reason
 
 
@@ -121,24 +121,24 @@ def test_a_list_the_call_did_not_fetch_is_unverified(home, cache):
     ],
     ids=["exit", "not-json", "empty-list", "nested-past-the-recursion-limit"],
 )
-def test_a_listing_that_fails_or_cannot_be_read_is_unverified(home, extra, said):
+def test_a_listing_that_fails_or_cannot_be_read_is_unknown(home, extra, said):
     answer = _check("gpt-listed", _env(home, **extra))
-    assert answer.availability == "unverified"
+    assert answer.availability == "unknown"
     assert said in answer.reason
 
 
-def test_a_model_cache_nested_past_the_recursion_limit_is_unverified(home):
+def test_a_model_cache_nested_past_the_recursion_limit_is_unknown(home):
     (home / "models_cache.json").write_text("[" * 100000 + "]" * 100000)
     answer = _check("gpt-other", _env(home, FAKE_MODE="bundled"))
-    assert answer.availability == "unverified"
+    assert answer.availability == "unknown"
     assert "cache was not rewritten" in answer.reason
 
 
-def test_a_model_cache_stamped_after_the_check_is_unverified(home):
+def test_a_model_cache_stamped_after_the_check_is_unknown(home):
     """A cache written ahead of time with a later stamp does not show a fetch made now."""
     (home / "models_cache.json").write_text(json.dumps({"fetched_at": "2999-01-01T00:00:00Z"}))
     answer = _check("gpt-other", _env(home, FAKE_MODE="bundled"))
-    assert answer.availability == "unverified"
+    assert answer.availability == "unknown"
     assert "stamped after the check ended" in answer.reason
 
 
@@ -184,7 +184,7 @@ _ROUTED_PROFILE = '[profiles.routed]\nmodel_provider = "openrouter"\n'
         "not-text",
     ],
 )
-def test_a_model_sent_to_another_provider_is_unverified_and_the_cli_is_not_asked(
+def test_a_model_sent_to_another_provider_is_unknown_and_the_cli_is_not_asked(
     home, request_settings, config, routed
 ):
     """The sign-in's list says nothing about a model served on another provider's key, so a
@@ -195,7 +195,7 @@ def test_a_model_sent_to_another_provider_is_unverified_and_the_cli_is_not_asked
             "codex", "deepseek-flash", env=_env(home), codex_request=request_settings
         )
     )
-    assert answer.availability == "unverified"
+    assert answer.availability == "unknown"
     assert f"model provider {routed!r}" in answer.reason
     assert not (home / "calls").exists()
 
@@ -217,38 +217,38 @@ def test_the_sign_ins_provider_named_outright_still_refuses_an_unlisted_model(ho
 @pytest.mark.parametrize(
     "overrides", ["model_provider=openrouter", ["model_provider=openrouter"]], ids=["str", "list"]
 )
-def test_config_overrides_that_are_not_a_table_are_unverified(home, overrides):
+def test_config_overrides_that_are_not_a_table_are_unknown(home, overrides):
     answer = asyncio.run(
         check_model_availability(
             "codex", "gpt-other", env=_env(home), codex_request={"config_overrides": overrides}
         )
     )
-    assert answer.availability == "unverified"
+    assert answer.availability == "unknown"
     assert "not a table" in answer.reason
     assert not (home / "calls").exists()
 
 
-def test_a_root_profile_key_that_is_not_a_name_is_unverified(home):
+def test_a_root_profile_key_that_is_not_a_name_is_unknown(home):
     (home / "config.toml").write_text("profile = 3\n")
     answer = _check("gpt-other", _env(home))
-    assert answer.availability == "unverified"
+    assert answer.availability == "unknown"
     assert "profile key is of type int" in answer.reason
     assert not (home / "calls").exists()
 
 
-def test_a_home_config_that_cannot_be_read_is_unverified(home):
+def test_a_home_config_that_cannot_be_read_is_unknown(home):
     (home / "config.toml").write_text("model_provider = [")
     answer = _check("gpt-other", _env(home))
-    assert answer.availability == "unverified"
+    assert answer.availability == "unknown"
     assert "could not be read" in answer.reason
     assert not (home / "calls").exists()
 
 
-def test_a_listing_that_does_not_answer_is_unverified_and_stopped(home, monkeypatch):
+def test_a_listing_that_does_not_answer_is_unknown_and_stopped(home, monkeypatch):
     monkeypatch.setattr(availability, "_LISTING_TIMEOUT", 0.5)
     started = time.monotonic()
     answer = _check("gpt-listed", _env(home, FAKE_MODE="sleep"))
-    assert answer.availability == "unverified"
+    assert answer.availability == "unknown"
     assert "did not answer" in answer.reason
     assert time.monotonic() - started < 10
     pid = int((home / "pid").read_text())
@@ -256,10 +256,10 @@ def test_a_listing_that_does_not_answer_is_unverified_and_stopped(home, monkeypa
         os.kill(pid, 0)
 
 
-def test_no_codex_cli_is_unverified(monkeypatch, tmp_path):
+def test_no_codex_cli_is_unknown(monkeypatch, tmp_path):
     monkeypatch.setattr(codex_mod, "CODEX_CLI", None)
     answer = _check("gpt-listed", _env(tmp_path))
-    assert answer.availability == "unverified"
+    assert answer.availability == "unknown"
 
 
 def test_the_fetch_time_is_read_to_the_second_in_any_offset(tmp_path):
@@ -276,9 +276,9 @@ def test_the_fetch_time_is_read_to_the_second_in_any_offset(tmp_path):
     assert availability._cache_fetched_at(cache) is None
 
 
-def test_claude_code_is_always_unverified():
+def test_claude_code_is_always_unknown():
     answer = asyncio.run(check_model_availability("claude_code", "sonnet"))
-    assert answer.availability == "unverified"
+    assert answer.availability == "unknown"
     assert "no command that lists" in answer.reason
 
 
@@ -288,7 +288,7 @@ def test_an_api_model_has_no_account_list_to_ask():
 
 @pytest.mark.parametrize(
     ("probe", "expected"),
-    [("available", "available"), ("unavailable", "unavailable"), ("unknown", "unverified")],
+    [("available", "available"), ("unavailable", "unavailable"), ("unknown", "unknown")],
 )
 def test_the_antigravity_probe_answers_through_the_same_three(monkeypatch, probe, expected):
     import lionhub.providers.google.gemini_code as gemini_code
