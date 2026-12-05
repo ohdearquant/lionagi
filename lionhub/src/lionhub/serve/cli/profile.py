@@ -16,7 +16,8 @@ def _show_arguments(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help=(
             "Ask the signed-in CLI (codex or Antigravity) whether the account the profile runs "
-            "on lists the resolved model."
+            "on lists the resolved model. A codex model is checked as for a run with no "
+            "forwarded MCP servers."
         ),
     )
 
@@ -55,7 +56,13 @@ def _codex_cli_model(resolved: dict[str, Any]) -> dict[str, Any] | None:
     checked as the model that profile resolves to, with its settings laid over the home config,
     as the run would send it (ADR-0041 Amendment 13 D5). None for a profile whose model is not
     codex. An account the run would refuse is refused here too; a config profile that cannot be
-    read is ``unknown`` with the reason.
+    read is ``unknown`` with the reason, while a run of that model fails before it starts.
+
+    The check is the one for a run with no forwarded MCP servers. A run's server set comes from
+    how it is launched (``--mcp-config``, ``--no-mcp-config``, the profile's ``mcp`` and a
+    ``.mcp.json`` found from where it starts), none of which a profile shows, and a server that
+    carries ``env`` or ``http_headers`` makes the run select a codex profile of its own in place
+    of the home config's root ``profile`` key.
     """
     model = resolved.get("model")
     if not isinstance(model, str) or not model:
@@ -70,7 +77,10 @@ def _codex_cli_model(resolved: dict[str, Any]) -> dict[str, Any] | None:
 
     from lionagi.ln.concurrency import run_async
     from lionhub.agent.subscription_accounts import resolve_leg_account
-    from lionhub.providers.model_availability import check_model_availability
+    from lionhub.providers.model_availability import (
+        _codex_check_request,
+        check_model_availability,
+    )
     from lionhub.providers.openai._codex_profile import resolve_codex_config_profile
 
     leg_account = resolve_leg_account(
@@ -90,7 +100,10 @@ def _codex_cli_model(resolved: dict[str, Any]) -> dict[str, Any] | None:
         name, overrides = config_profile
     answer = run_async(
         check_model_availability(
-            provider, name, env=env, codex_request={"config_overrides": overrides}
+            provider,
+            name,
+            env=env,
+            codex_request=_codex_check_request({"config_overrides": overrides}),
         )
     )
     return {"name": answer.model, "availability": answer.availability, "reason": answer.reason}

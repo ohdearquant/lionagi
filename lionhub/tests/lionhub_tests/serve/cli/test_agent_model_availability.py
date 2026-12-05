@@ -244,6 +244,45 @@ async def test_the_notice_carries_the_recorded_availability_only_when_recorded(
     assert list(payload)[: len(payload) - len(expected)][-1] == "correlation"
 
 
+def test_li_agent_and_profile_show_hand_the_check_one_request(monkeypatch, tmp_path, home):
+    """For a model that names a codex config profile and a run handed no MCP servers,
+    `li profile show --check-availability` asks the check what `li agent` asks before the run:
+    the model the profile resolves to and the profile's settings, and no other request key."""
+    import asyncio
+
+    import lionhub.providers.model_availability as availability
+    from lionhub.providers._cli_subprocess import reveal_redacted
+    from lionhub.serve.cli.agent import _run_agent
+    from lionhub.serve.cli.profile import _codex_cli_model
+
+    (home / "auth.json").write_text("{}")
+    (home / "tuned.config.toml").write_text(
+        'model = "gpt-5.5"\nmodel_reasoning_summary = "concise"\n'
+    )
+    asked: list[tuple] = []
+
+    async def check(provider, model, *, env=None, profile=None, codex_request=None):
+        request = {key: reveal_redacted(value) for key, value in codex_request.items()}
+        asked.append((provider, model, env["CODEX_HOME"], request))
+        return availability.ModelAvailability(model, "available", "the account's list names it")
+
+    monkeypatch.setattr(availability, "check_model_availability", check)
+    _use_role(monkeypatch, _role(codex_home=str(home)))
+    _capture(monkeypatch, tmp_path)
+
+    asyncio.run(_run_agent("codex/tuned", "do it", agent_name="role"))
+    shown = _codex_cli_model({"model": "codex/tuned", "codex_home": str(home)})
+
+    expected = (
+        "codex",
+        "gpt-5.5",
+        str(home),
+        {"config_overrides": {"model_reasoning_summary": "concise"}, "profile": None, "oss": None},
+    )
+    assert asked == [expected, expected]
+    assert (shown["name"], shown["availability"]) == ("gpt-5.5", "available")
+
+
 def test_an_unreadable_run_json_leaves_every_record_key_out():
     from types import SimpleNamespace
 
