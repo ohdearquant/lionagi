@@ -2214,7 +2214,10 @@ async def _refuse_unavailable_model(
     provider with no account to ask.
     """
     from lionhub.orchestration.console import progress
-    from lionhub.providers.model_availability import check_model_availability
+    from lionhub.providers.model_availability import (
+        _codex_check_request,
+        check_model_availability,
+    )
 
     answer = await check_model_availability(
         provider,
@@ -2227,9 +2230,7 @@ async def _refuse_unavailable_model(
             "yolo": yolo,
             "bypass": bypass,
         },
-        codex_request={
-            key: (request_settings or {}).get(key) for key in ("config_overrides", "profile", "oss")
-        },
+        codex_request=_codex_check_request(request_settings),
     )
     if answer is None:
         return None

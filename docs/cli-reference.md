@@ -62,16 +62,20 @@ an inconclusive response. Inspection sends no prompt. The model list and account
 are absent from the result.
 
 For a codex profile, `--check-availability` makes the check `li agent` makes before a new codex
-run: `codex debug models` in the codex home the profile's `account` or `codex_home` names, else
-this process's own, and a model that names a codex config profile is checked as the model that
-profile resolves to. `cli_model` then holds that model's `name`, its `availability` (`available`,
-`unavailable` or `unknown`) and the check's `reason`. The answer is `unknown` when the home holds
-no sign-in, when the CLI does not fetch the account's list during the check, when the listing
-fails or prints something of another shape, when the config sends the model to a model provider
-other than the sign-in's own, and when a codex config profile cannot be read. The listing runs
-outside any sandbox, as it does before a run: it fetches the account's model list over the
-network with that home's sign-in and rewrites `models_cache.json` in the home. It sends no
-prompt. Without the flag a codex profile reports no `cli_model`.
+run that is handed no MCP servers: `codex debug models` in the codex home the profile's
+`account` or `codex_home` names, else this process's own, and a model that names a codex config
+profile is checked as the model that profile resolves to. A run's MCP servers come from how it
+is launched, not from the profile, and a server that carries `env` or `http_headers` makes the
+run select a codex profile of its own in place of the home config's root `profile` key, which
+can change the answer. `cli_model` then holds that model's `name`, its `availability`
+(`available`, `unavailable` or `unknown`) and the check's `reason`. The answer is `unknown` when
+the home holds no sign-in, when the CLI does not fetch the account's list during the check, when
+the listing fails or prints something of another shape, when the config sends the model to a
+model provider other than the sign-in's own, and when a codex config profile cannot be read,
+where a run fails to start. The listing runs outside any sandbox, as it does before a run: it
+fetches the account's model list over the network with that home's sign-in and rewrites
+`models_cache.json` in the home. It sends no prompt. Without the flag a codex profile reports no
+`cli_model`.
 
 Checks of one codex home, by `li agent` runs and by this command alike, share one listing: one
 `codex debug models` runs per home at a time, and its answer, a list or the reason there is none,

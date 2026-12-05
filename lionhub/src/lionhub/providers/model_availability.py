@@ -93,6 +93,8 @@ _RECORD_REASON_MAX_CHARS = 2000
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 # Opening a record never waits, so a FIFO planted in its place cannot stall the check.
 _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+# The settings of a codex request that choose its model provider: the ones the check reads.
+_CODEX_REQUEST_KEYS = ("config_overrides", "profile", "oss")
 
 
 @dataclass(frozen=True)
@@ -118,9 +120,10 @@ async def check_model_availability(
     or None for this process's own. *profile* is what the Antigravity probe reads (``account``,
     ``codex_home``, ``deny_read``, ``workload``, ``yolo``, ``bypass``). *codex_request* holds the
     codex request settings that choose a model provider (``config_overrides``, ``profile``,
-    ``oss``), as the run's endpoint carries them. None for a provider
-    that is not a CLI with a signed-in account. A configuration refusal from the Antigravity
-    probe is raised; every other failure to read a list is an unknown answer.
+    ``oss``), as the run's endpoint carries them; ``_codex_check_request`` takes them from a
+    request's settings. None for a provider that is not a CLI with a signed-in account. A
+    configuration refusal from the Antigravity probe is raised; every other failure to read a
+    list is an unknown answer.
     """
     from lionagi.service.connections.registry import EndpointRegistry
     from lionhub.providers.model_spec import (
@@ -149,6 +152,12 @@ async def check_model_availability(
             model, "unknown", "the Claude Code CLI has no command that lists an account's models"
         )
     return None
+
+
+def _codex_check_request(settings: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The settings of a codex request that the check reads, taken from *settings* (the
+    request's own, as its endpoint carries them), each None where *settings* leaves it out."""
+    return {key: (settings or {}).get(key) for key in _CODEX_REQUEST_KEYS}
 
 
 async def _codex_availability(
