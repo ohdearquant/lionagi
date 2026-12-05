@@ -366,7 +366,11 @@ def _temporary_directory_problem(temp: str) -> str | None:
             "a directory other users can write to; it is a writable root of the run, so every "
             "file other processes leave there would be readable inside the read roots"
         )
-    if _within(Path.home().expanduser().resolve(), Path(temp)):
+    from lionhub.agent.child_sandbox import _reaches_home
+
+    # By identity, against every home of the account: a spelling in another case is the same
+    # directory on a case-insensitive volume.
+    if _reaches_home(temp):
         return (
             "the home directory or a directory holding it; it is a writable root of the run, so "
             "every file under the home directory would be readable inside the read roots"

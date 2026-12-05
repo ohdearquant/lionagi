@@ -108,6 +108,17 @@ def test_a_pattern_is_refused(character):
         child_sandbox.profile_read_roots("p", [f"~/docs{character}"])
 
 
+@pytest.mark.parametrize("where", ["is", "holds"])
+def test_a_root_spelling_the_home_in_another_case_is_refused(home, where):
+    # The home is <base>/home; the entry names it, or the base above it, in another case.
+    target = home if where == "is" else home.parent
+    entry = target.parent / target.name.swapcase()
+    if not entry.exists():
+        pytest.skip("the volume is case-sensitive")
+    with pytest.raises(ConfigurationError, match="is the home directory or holds it"):
+        child_sandbox.profile_read_roots("p", [str(entry)])
+
+
 def test_an_entry_through_a_link_is_refused_with_the_spelling_to_write(tmp_path):
     real = tmp_path.resolve() / "real"
     real.mkdir()

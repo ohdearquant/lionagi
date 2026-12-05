@@ -720,10 +720,9 @@ def profile_read_roots(profile: str, raw: Any) -> tuple[str, ...]:
                 if re.sub(r"/{2,}", "/", raw_entry.strip()).rstrip("/") in {"", "~"}:
                     raise ConfigurationError(f"{label} entry {raw_entry!r} {home_refusal}")
     entries = _profile_paths(label, raw, "name each directory the agent reads")
-    home = os.path.realpath(os.path.expanduser("~"))
     for entry in entries:
-        resolved = os.path.realpath(os.path.expanduser(entry))
-        if home == resolved or home.startswith(resolved.rstrip("/") + "/"):
+        # By identity, not spelling: on a case-insensitive volume ``/users`` holds ``/Users/u``.
+        if _reaches_home(entry):
             raise ConfigurationError(f"{label} entry {entry!r} {home_refusal}")
     return entries
 

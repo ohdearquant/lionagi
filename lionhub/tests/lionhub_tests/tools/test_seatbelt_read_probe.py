@@ -713,6 +713,28 @@ def test_a_temporary_directory_that_is_or_holds_the_home_directory_is_refused(
     assert repr(str(temp)) in str(no.value)
 
 
+@pytest.mark.parametrize("where", ["is", "holds"])
+def test_a_temporary_directory_spelling_the_home_in_another_case_is_refused(
+    home, one_volume, monkeypatch, where
+):
+    _record(home)
+    policy, work = _launch(home)
+    real = home / "Case-Tmp"
+    user = real if where == "is" else real / "user"
+    user.mkdir(parents=True)
+    temp = home / "case-tmp"
+    if not temp.exists():
+        pytest.skip("the volume is case-sensitive")
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    # Control: the same spelling with the home directory elsewhere.
+    monkeypatch.setenv("HOME", str(home / "home"))
+    seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
+    monkeypatch.setenv("HOME", str(user))
+    with pytest.raises(ConfigurationError, match="the home directory or a directory holding") as no:
+        seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
+    assert repr(str(temp)) in str(no.value)
+
+
 def test_a_temporary_directory_that_cannot_be_inspected_is_refused(home, one_volume, monkeypatch):
     _record(home)
     policy, work = _launch(home)
