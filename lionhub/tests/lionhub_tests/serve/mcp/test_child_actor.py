@@ -381,6 +381,27 @@ def test_a_write_capable_submit_mints_before_the_spawn_and_records_it(submit_san
     ) == expected
 
 
+def test_separate_run_directories_mint_the_same_actor_for_the_same_submitter_and_suffix(
+    submit_sandbox, tmp_path, monkeypatch
+):
+    _submitter, first_dir, _spawned = submit_sandbox
+    second_dir = tmp_path / "second-child"
+    second_dir.mkdir()
+    monkeypatch.setenv(config.CHILD_ACTOR_SUFFIX_ENV_VAR, ":worker")
+
+    run_ids = set()
+    for run_dir in (first_dir, second_dir):
+        handle = jobs.submit(
+            "agent", [], prompt="work", cwd=str(run_dir), no_mcp_config=True, write_capable=True
+        )
+        run_ids.add(handle["run_id"])
+        config_path = run_dir / ".khive" / "config.toml"
+        assert handle["child_actor_config"] == str(config_path)
+        assert handle["submitting_actor"] == "agent:x"
+        assert handle["child_actor"] == _parsed(config_path)["actor"]["id"] == "agent:x:worker"
+    assert len(run_ids) == 2
+
+
 def test_a_write_capable_submit_without_a_cwd_is_refused_before_any_record(
     submit_sandbox, tmp_path
 ):
