@@ -1481,6 +1481,7 @@ async def ndjson_from_cli(
     auth_env: Iterable[str] | Callable[[Mapping[str, str]], Iterable[str]] | None = frozenset(),
     secret_values: Iterable[str] = (),
     on_clean_exit: Callable[[str, str | None], None] | None = None,
+    on_input_incomplete: Callable[[str], None] | None = None,
     _prepare_argv: Callable[[dict[str, str]], list[str]] | None = None,
     _stdout_chunk: Callable[[bytes], None] | None = None,
 ) -> AsyncIterator[dict]:
@@ -1505,7 +1506,11 @@ async def ndjson_from_cli(
     this function logs or raises. ``on_clean_exit``, when given, is called once the child has
     exited with status 0 and its output is read, with the child's stderr, credentials removed as
     for any message here, and a note saying why that stderr may be incomplete (``None`` when it was
-    read to its end); waiting for the stderr reader takes at most two seconds. See
+    read to its end); waiting for the stderr reader takes at most two seconds.
+    ``on_input_incomplete``, when given, is called after such an exit and before
+    ``on_clean_exit``, with a sentence saying the child closed its input before ``stdin_data``
+    was all written. The write waits until every byte is in the child's pipe, so a child that
+    stops reading is seen whenever what it left unread does not fit in the pipe. See
     docs/internals/providers.md#cli-subprocess-lifecycle. An internal plain-text consumer can
     accept stdout chunks directly and requires EOF, including after the child exits.
     """
@@ -1859,17 +1864,31 @@ async def ndjson_from_cli(
             bounded_env,
         )
 
+    # Why the write of ``stdin_data`` ended before all of it was written, or None.
+    stdin_unwritten: str | None = None
+
     async def _write_stdin(payload: bytes) -> None:
+        nonlocal stdin_unwritten
         if proc.stdin is None:
             return
         try:
+            # With no high-water mark, drain() returns only once every byte is in the child's
+            # pipe. Under the default mark a remainder below it stays in this process's buffer,
+            # drain() returns, and the bytes a child that closed its input never gets are lost
+            # without an error: a 72,000-byte prompt to a child that read 1,000 bytes drained
+            # cleanly that way.
+            with contextlib.suppress(AttributeError):
+                proc.stdin.transport.set_write_buffer_limits(high=0)
             proc.stdin.write(payload)
             await proc.stdin.drain()
         except (BrokenPipeError, ConnectionResetError) as exc:
             # The child exited or closed its end before consuming everything;
-            # its exit status is the real signal, so don't mask it here.
+            # its exit status is the real signal, so don't mask it here. A clean exit
+            # says nothing of it, so it is kept for on_input_incomplete.
+            stdin_unwritten = type(exc).__name__
             log.debug("stdin write ended early: %s", exc)
         except Exception as exc:  # noqa: BLE001
+            stdin_unwritten = type(exc).__name__
             log.debug("stdin write failed: %s", exc)
         finally:
             # Without this close the child waits for an EOF that never comes.
@@ -2006,6 +2025,20 @@ async def ndjson_from_cli(
                 err += " [stderr drain timed out]"
             stderr_already_surfaced = True
             raise RuntimeError(err)
+        if on_input_incomplete is not None and stdin_task is not None:
+            # The child has exited, so its end of the pipe is closed and the write ends at once.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(shield_quietly(stdin_task), timeout=2.0)
+            if stdin_unwritten is None and not stdin_task.done():
+                # Another process holds the pipe's read end (a child the CLI started) and
+                # reads nothing, so the rest of the prompt is still waiting to go in.
+                stdin_unwritten = "the write was still waiting 2 s after the CLI exited"
+            if stdin_unwritten is not None:
+                on_input_incomplete(
+                    f"The CLI closed its input before the whole {len(stdin_payload):,}-byte "
+                    f"prompt was written to it ({stdin_unwritten}), so it did not receive the "
+                    "whole prompt."
+                )
         if on_clean_exit is not None:
             unread: str | None = None
             try:
