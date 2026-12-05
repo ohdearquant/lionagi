@@ -379,6 +379,8 @@ class CodingRun(ChainRun):
         self._plan_degraded: bool = False
         # The change came from the checkpoint, so no implementer leg ran in this run.
         self._implement_reused: bool = False
+        # Fix rounds that earlier runs of the checkpoint spent on the reused change.
+        self._fix_rounds_spent: int = 0
 
     # -- typed overrides (narrower signatures than the Any base) ---------------
 
@@ -546,7 +548,9 @@ class CodingEngine(Engine):
 
         With *checkpoint*, the plan and the implemented change are saved to that file with
         the workspace as it stood, and a run that finds the file reuses them when the
-        workspace has not moved (ADR-0034 Amendment 5). Test, fix and verify always run.
+        workspace has not moved (ADR-0034 Amendment 5). The change is saved again after
+        each test run, with the fix rounds spent, so a resume continues from the last tested
+        change with the rounds that remain. Test, fix and verify always run.
         """
         task_text, experiment_ref = _normalize_spec(spec)  # raises on bad input
         # Passed only when set, so an override of _run without the parameter still runs.
@@ -657,18 +661,10 @@ class CodingEngine(Engine):
                             plan_ref=plan.eid,
                         )
                     )
-            # A change is reused only on top of the plan it implemented.
-            if store is not None and store.has(_PLAN_UNIT):
-                changes = run.events_of(ChangeProposed)
-                await self._record_workspace_unit(
-                    run,
-                    _IMPLEMENT_UNIT,
-                    changes,
-                    extra=[path for c in changes for path in c.files_touched],
-                    more={"baseline": run._ws_baseline, "delta": list(run._ws_delta)},
-                )
+            await self._record_change(run, fix_rounds=0)
 
         tests = await self._test(run, change, round_no=0)
+        await self._record_change(run, fix_rounds=run._fix_rounds_spent, again=True)
         change, tests = await self._fix_loop(run, plan, change, tests)
         if run._aborted:
             return await self._conclude(run, passed=False, caveat="stage aborted by watchdog")
@@ -734,7 +730,8 @@ class CodingEngine(Engine):
         """
         recorded = store.state(unit) or {}
         top = run._checkpoint_top
-        assert top is not None  # set by _open_checkpoint before any state is read
+        if top is None:  # set by _open_checkpoint before any state is read
+            raise RuntimeError("the workspace guard ran before the checkpoint was opened")
         paths = recorded.get("paths") or {}
         stray = sorted(name for name in paths if not _is_repo_key(top, name))
         if stray:
@@ -798,7 +795,8 @@ class CodingEngine(Engine):
         lock and the run's export directory are the run's own files and never counted.
         """
         top = run._checkpoint_top
-        assert top is not None  # set by _open_checkpoint before any state is read
+        if top is None:  # set by _open_checkpoint before any state is read
+            raise RuntimeError("the workspace guard ran before the checkpoint was opened")
         listing = await self._git_bytes(
             run, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]
         )
@@ -855,6 +853,31 @@ class CodingEngine(Engine):
         state = {"head": current["head"], "paths": current["paths"], **(more or {})}
         record_unit(run, unit, events, state=state)
 
+    async def _record_change(self, run: CodingRun, *, fix_rounds: int, again: bool = False) -> None:
+        """Save the implement unit: every change so far, the workspace now, the rounds spent.
+
+        A change is saved only on top of the plan it implemented. After a test run
+        (*again*) the unit is saved only when one was saved before, so a change that was
+        never recorded, such as one naming a path outside the repository, stays unrecorded.
+        """
+        store = run._checkpoint
+        if store is None or not store.has(_PLAN_UNIT):
+            return
+        if again and not store.has(_IMPLEMENT_UNIT):
+            return
+        changes = run.events_of(ChangeProposed)
+        await self._record_workspace_unit(
+            run,
+            _IMPLEMENT_UNIT,
+            changes,
+            extra=[path for c in changes for path in c.files_touched],
+            more={
+                "baseline": run._ws_baseline,
+                "delta": list(run._ws_delta),
+                "fix_rounds": fix_rounds,
+            },
+        )
+
     async def _reuse_plan(self, run: CodingRun) -> WorkPlanned:
         store = run._checkpoint
         assert store is not None
@@ -878,6 +901,7 @@ class CodingEngine(Engine):
         baseline = state.get("baseline")
         run._ws_baseline = dict(baseline) if isinstance(baseline, dict) else None
         run._ws_delta = list(state.get("delta") or [])
+        run._fix_rounds_spent = state.get("fix_rounds", 0)
         run._implement_reused = True
         run.notify("stage_reused", stage="implement")
         return change
@@ -1078,11 +1102,13 @@ class CodingEngine(Engine):
         """Re-prompt the implementer on failure and re-test, bounded by max_fix_rounds.
         Mechanical rounds (auto-repair alone) skip the judge gate; substantive ones go through."""
         agent = getattr(run, "_implementer", None)
+        # A reused change continues the round count of the runs before this one.
+        spent = getattr(run, "_fix_rounds_spent", 0)
         if (
             agent is None
             and getattr(run, "_implement_reused", False)
             and not tests.passed
-            and self.max_fix_rounds > 0
+            and spent < self.max_fix_rounds
         ):
             # The change came from the checkpoint, so no implementer ran in this run. A fix
             # round starts a fresh one, which sees the fix instruction and not the earlier
@@ -1091,7 +1117,7 @@ class CodingEngine(Engine):
                 agent = await self._make_implementer(run)
             run._implementer = agent
             run.notify("implementer_started", reason="implement_reused")
-        round_no = 0
+        round_no = spent
         while not tests.passed and round_no < self.max_fix_rounds and agent is not None:
             round_no += 1
             # Mechanical iff auto-repair is configured and the failure looks pure fmt/lint.
@@ -1137,8 +1163,10 @@ class CodingEngine(Engine):
                 if fast is not None and not fast.passed:
                     # Not yet the authoritative result — only feeds the fix instruction.
                     tests = fast
+                    await self._record_change(run, fix_rounds=round_no, again=True)
                     continue
             tests = await self._test(run, change, round_no=round_no)
+            await self._record_change(run, fix_rounds=round_no, again=True)
         if not tests.passed:
             run.notify("fix_exhausted", rounds=round_no, passed=False)
         return change, tests
@@ -1530,6 +1558,7 @@ def _check_units(store: StageCheckpoint) -> None:
         state = store.state(_IMPLEMENT_UNIT) or {}
         baseline = state.get("baseline")
         delta = state.get("delta")
+        fix_rounds = state.get("fix_rounds", 0)
         if (
             not events
             or not all(isinstance(event, ChangeProposed) for event in events)
@@ -1541,6 +1570,7 @@ def _check_units(store: StageCheckpoint) -> None:
                 )
             )
             or not (isinstance(delta, list) and all(isinstance(p, str) for p in delta))
+            or not (type(fix_rounds) is int and fix_rounds >= 0)
         ):
             raise refuse("holds an implement unit that is not a change this engine recorded")
 
@@ -1601,16 +1631,33 @@ def _is_repo_key(top: Path, name: str) -> bool:
 
 
 def _own_files(top: Path, store: StageCheckpoint, export_dir: Path | None) -> Any:
-    """A test for the run's own files: the checkpoint, its lock and the export directory."""
+    """A test for the run's own files: the checkpoint, its lock, its temporary files and the
+    export directory.
+
+    A rewrite of the checkpoint goes through ``.<name>.<random>.tmp`` beside it, which a
+    hard kill can leave behind; only that pattern in the checkpoint's own directory counts.
+    """
     cwd = os.getcwd()
-    names = {_repo_path(top, store.path, cwd), _repo_path(top, store.lock_path, cwd)}
+    checkpoint = _repo_path(top, store.path, cwd)
+    names = {checkpoint, _repo_path(top, store.lock_path, cwd)}
     names.discard(None)
     prefix = _repo_path(top, export_dir, cwd) if export_dir is not None else None
+    temp = None
+    if checkpoint is not None:
+        folder, _, name = checkpoint.rpartition("/")
+        temp = f"{folder}/.{name}." if folder else f".{name}."
 
     def own(path: str) -> bool:
-        return path in names or (
-            prefix is not None and (path == prefix or path.startswith(prefix + "/"))
-        )
+        if path in names:
+            return True
+        if (
+            temp is not None
+            and path.startswith(temp)
+            and path.endswith(".tmp")
+            and "/" not in path[len(temp) :]
+        ):
+            return True
+        return prefix is not None and (path == prefix or path.startswith(prefix + "/"))
 
     return own
 

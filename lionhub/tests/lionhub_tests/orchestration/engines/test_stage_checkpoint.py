@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -483,6 +484,7 @@ async def test_coding_resume_reuses_the_plan_and_the_change(tmp_path, monkeypatc
     assert state["paths"]["gone.py"] == "absent"
     assert state["paths"]["foo.py"].startswith("sha256:")
     assert "ckpt.json" not in state["paths"] and "ckpt.json.lock" not in state["paths"]
+    assert state["fix_rounds"] == 0
 
     notes: list = []
     result, run, made = await _resume(ws, git, ckpt, monkeypatch, notes=notes)
@@ -652,6 +654,203 @@ async def test_coding_resume_accepts_an_untracked_nested_repository(tmp_path, mo
     assert made == ["verify"]
     assert result.passed is True
     assert [n["stage"] for n in _reused(notes)] == ["plan", "implement"]
+
+
+def _flip(tmp_path):
+    """A test command that fails on its first run and passes on every later one."""
+    flag = tmp_path / "flag"
+    return [
+        sys.executable,
+        "-c",
+        f"import os,sys; p=r'{flag}'; e=os.path.exists(p); "
+        "open(p,'a').close(); sys.exit(0 if e else 1)",
+    ]
+
+
+async def _stop(*_args, **_kw):
+    raise RuntimeError("stopped")
+
+
+def _implementer_with_a_fix(run, ws, git):
+    texts = iter(["x = 1\n", "x = 2\n"])
+
+    def write_foo():
+        (ws / "foo.py").write_text(next(texts))
+        git.listed["foo.py"] = "??"
+
+    return _Agent(
+        run,
+        [
+            ChangeProposed(summary="add foo", files_touched=["foo.py"], plan_ref="W-1"),
+            ChangeProposed(summary="fix foo", files_touched=["foo.py"], plan_ref="W-1"),
+        ],
+        before=write_foo,
+    )
+
+
+@pytest.mark.parametrize(
+    ("rounds", "made_after", "passed"),
+    [(2, ["implement", "verify"], True), (1, ["verify"], False)],
+)
+@pytest.mark.asyncio
+async def test_coding_resume_after_a_fix_round_continues_from_the_fixed_change(
+    tmp_path, monkeypatch, rounds, made_after, passed
+):
+    ws, git, ckpt = _workspace(tmp_path)
+    eng, run = _coding(git, monkeypatch, max_fix_rounds=2)
+    agents = {
+        "plan": _Agent(run, [WorkPlanned(approach="add foo")]),
+        "implement": _implementer_with_a_fix(run, ws, git),
+    }
+
+    async def make(role, *, name=None, **kw):
+        return agents[name]
+
+    async def judge(run, eid, subject):
+        if eid == "fix-2":
+            raise RuntimeError("stopped before fix round 2")
+        return True
+
+    monkeypatch.setattr(run, "make_agent", make)
+    monkeypatch.setattr(eng, "judge", judge)
+    with pytest.raises(RuntimeError, match="stopped before fix round 2"):
+        await eng._run(run, "add foo", test_cmd=_FAIL, workspace=str(ws), checkpoint=str(ckpt))
+    state = json.loads(ckpt.read_text())["units"][1]["state"]
+    assert state["fix_rounds"] == 1
+    assert state["paths"]["foo.py"] == path_digest(ws / "foo.py")
+
+    implementer: list = []
+
+    def again(run):
+        implementer.append(_Agent(run, [ChangeProposed(summary="fixed", plan_ref="W-1")]))
+        return {"implement": implementer[0], "verify": _verdict(run)}
+
+    notes: list = []
+    result, resumed, made = await _resume(
+        ws,
+        git,
+        ckpt,
+        monkeypatch,
+        test_cmd=_flip(tmp_path),
+        agents=again,
+        notes=notes,
+        max_fix_rounds=rounds,
+    )
+    summaries = [c.summary for c in resumed.events_of(ChangeProposed)]
+    assert summaries[:2] == ["add foo", "fix foo"]
+    assert made == made_after
+    assert result.passed is passed
+    if rounds == 2:
+        # The one round left is round 2, on a fresh implementer.
+        assert len(implementer[0].calls) == 1
+        assert "fix round 2" in implementer[0].calls[0]
+    else:
+        exhausted = [n for n in notes if n.get("type") == "fix_exhausted"]
+        assert [n["rounds"] for n in exhausted] == [1]
+
+
+@pytest.mark.asyncio
+async def test_coding_resume_after_a_test_left_a_file_and_the_run_stopped(tmp_path, monkeypatch):
+    ws, git, ckpt = _workspace(tmp_path)
+    eng, run = _coding(git, monkeypatch, max_fix_rounds=0)
+    real_test = eng._test
+
+    async def test_leaving_a_log(run, change, *, round_no):
+        tests = await real_test(run, change, round_no=round_no)
+        (ws / "test.log").write_text("ran\n")
+        git.listed["test.log"] = "??"
+        return tests
+
+    agents = {
+        "plan": _Agent(run, [WorkPlanned(approach="add foo")]),
+        "implement": _implementer_with_a_fix(run, ws, git),
+    }
+
+    async def make(role, *, name=None, **kw):
+        return agents[name]
+
+    monkeypatch.setattr(run, "make_agent", make)
+    monkeypatch.setattr(eng, "_test", test_leaving_a_log)
+    monkeypatch.setattr(eng, "_verify", _stop)
+    with pytest.raises(RuntimeError, match="stopped"):
+        await eng._run(run, "add foo", test_cmd=_PASS, workspace=str(ws), checkpoint=str(ckpt))
+
+    notes: list = []
+    result, _run, made = await _resume(ws, git, ckpt, monkeypatch, notes=notes)
+    assert made == ["verify"]
+    assert result.passed is True
+    assert [n["stage"] for n in _reused(notes)] == ["plan", "implement"]
+
+
+@pytest.mark.asyncio
+async def test_coding_resume_refuses_a_fix_whose_test_had_not_run(tmp_path, monkeypatch):
+    ws, git, ckpt = _workspace(tmp_path)
+    eng, run = _coding(git, monkeypatch, max_fix_rounds=1)
+    real_test = eng._test
+
+    async def stop_before_round_one(run, change, *, round_no):
+        if round_no == 1:
+            raise RuntimeError("stopped before the test of fix round 1")
+        return await real_test(run, change, round_no=round_no)
+
+    agents = {
+        "plan": _Agent(run, [WorkPlanned(approach="add foo")]),
+        "implement": _implementer_with_a_fix(run, ws, git),
+    }
+
+    async def make(role, *, name=None, **kw):
+        return agents[name]
+
+    monkeypatch.setattr(run, "make_agent", make)
+    monkeypatch.setattr(eng, "_test", stop_before_round_one)
+    with pytest.raises(RuntimeError, match="stopped before the test"):
+        await eng._run(run, "add foo", test_cmd=_FAIL, workspace=str(ws), checkpoint=str(ckpt))
+    assert json.loads(ckpt.read_text())["units"][1]["state"]["fix_rounds"] == 0
+
+    with pytest.raises(CheckpointError, match="implement unit completed; moved: foo.py"):
+        await _resume(ws, git, ckpt, monkeypatch, agents=lambda run: {})
+
+
+@pytest.mark.parametrize(
+    ("name", "refused"),
+    [
+        (".ckpt.json.k3j9x_q.tmp", False),
+        ("sub/.ckpt.json.k3j9x_q.tmp", True),
+        (".ckpt.json.k3j9x_q.tmp.bak", True),
+        (".other.json.k3j9x_q.tmp", True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_coding_resume_ignores_only_the_checkpoints_own_temp_file(
+    tmp_path, monkeypatch, name, refused
+):
+    ws, git, ckpt = _workspace(tmp_path)
+    await _first_coding_run(ws, git, ckpt, monkeypatch)
+    # A hard kill between the temp file's creation and its rename leaves it behind.
+    (ws / name).parent.mkdir(parents=True, exist_ok=True)
+    (ws / name).write_text("{")
+    git.listed[name] = "??"
+    if refused:
+        with pytest.raises(CheckpointError, match=f"moved: {re.escape(name)}"):
+            await _resume(ws, git, ckpt, monkeypatch, agents=lambda run: {})
+    else:
+        result, _run, made = await _resume(ws, git, ckpt, monkeypatch)
+        assert made == ["verify"]
+        assert result.passed is True
+
+
+@pytest.mark.parametrize("value", [-1, "1", True, 1.5, None])
+@pytest.mark.asyncio
+async def test_coding_refuses_an_implement_unit_with_a_bad_fix_round_count(
+    tmp_path, monkeypatch, value
+):
+    ws, git, ckpt = _workspace(tmp_path)
+    await _first_coding_run(ws, git, ckpt, monkeypatch)
+    doc = json.loads(ckpt.read_text())
+    doc["units"][1]["state"]["fix_rounds"] = value
+    ckpt.write_text(json.dumps(doc))
+    with pytest.raises(CheckpointError, match="not a change this engine recorded"):
+        await _resume(ws, git, ckpt, monkeypatch, agents=lambda run: {})
 
 
 @pytest.mark.parametrize(

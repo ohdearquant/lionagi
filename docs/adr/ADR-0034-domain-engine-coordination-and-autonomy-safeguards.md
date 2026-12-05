@@ -183,25 +183,28 @@ Units. Review: a dimension that reported issues or an all-clear (a dimension tha
 failed in isolation is not completed); a verification, keyed by its issue's
 verification key; the clean verification. The verdict is never a unit. A review run
 that shares its session with another review run records no unit, because which run
-emitted an event is not recorded. Coding: plan, and implement. A plan the planner did
-not emit (the run fell back to the raw task) is not recorded, and an implement unit is
-recorded only on top of a recorded plan. Test, fix and verify always run, because the
-test command is the ground truth and reads the live workspace. When the change is
-reused and its tests fail, a fix round starts a fresh implementer, which receives the
-fix instruction but not the earlier implement turns.
+emitted an event is not recorded. Coding: plan, and implement. After each test run the
+implement unit is recorded again, with every change so far, the workspace as the test
+left it, and the fix rounds spent; a resumed run spends only the rounds that remain. A
+plan the planner did not emit (the run fell back to the raw task) is not recorded, and
+an implement unit is recorded only on top of a recorded plan. Test, fix and verify
+always run, because the test command is the ground truth and reads the live workspace.
+When the change is reused and its tests fail, a fix round starts a fresh implementer,
+which receives the fix instruction but not the earlier implement turns.
 
 Workspace guard (coding). The coding workspace must be a git working tree; otherwise a
 checkpoint is refused before the first stage, because reuse could not be guarded. Each
-coding unit records the workspace as it stood when the unit completed: HEAD, and a
-digest for every path in `git status --porcelain` plus every path implement reported
-touching inside the repository. A path that did not exist is recorded as absent. The
-checkpoint, its lock and the run's export directory are the run's own files and are
-not part of the workspace state. A resumed run requires the current workspace to equal
-the state recorded by the last unit it reuses. A path that `git status --porcelain`
-lists now and the recorded state does not name counts as moved. An absent path must
-still be absent, and a deleted path counts as changed. On a mismatch the run refuses,
-naming both HEAD values when they differ and every path whose state moved. A workspace
-whose state cannot be read is refused the same way.
+coding unit records the workspace as it stood when the unit was last recorded: HEAD,
+and a digest for every path in `git status --porcelain` plus every path implement
+reported touching inside the repository. A path that did not exist is recorded as
+absent. The checkpoint, its lock, the temporary files its rewrite creates beside it
+and the run's export directory are the run's own files and are not part of the
+workspace state. A resumed run requires the current workspace to equal the state
+recorded by the last unit it reuses. A path that `git status --porcelain` lists now
+and the recorded state does not name counts as moved. An absent path must still be
+absent, and a deleted path counts as changed. On a mismatch the run refuses, naming
+both HEAD values when they differ and every path whose state moved. A workspace whose
+state cannot be read is refused the same way.
 
 Reuse. Before any agent is made, the run reads the file and refuses unless it is
 readable, of a known version and the same engine kind, matches the input digest, names
@@ -227,9 +230,11 @@ runs. An implement unit whose change names a path outside the workspace's reposi
 is not recorded, because the guard reads only the repository; a
 `checkpoint_unit_skipped` notice names those paths. Such a change is never reused: a
 resume reuses the plan and runs implement again, once the workspace is as the plan unit
-recorded it. A checkpoint is input that a caller may hand over, so it carries no secret
-beyond what the stage events already hold, and it is only as private as the path it is
-written to.
+recorded it. A run stopped after a fix round or a test run began changing the workspace
+and before the next record cannot resume, because the workspace no longer equals the
+last recorded state; the refusal names what moved. A checkpoint is input that a caller
+may hand over, so it carries no secret beyond what the stage events already hold, and
+it is only as private as the path it is written to.
 
 ## Context
 
