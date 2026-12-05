@@ -237,6 +237,10 @@ def test_the_route_check_refuses_with_the_sandbox_off_first(monkeypatch):
     # Even the write set, which holds the roots, is refused: nothing would apply them.
     with pytest.raises(ConfigurationError, match="declares read_roots, which only the child"):
         refuse("p", "anthropic", is_cli=False, api_tools="write")
+    # A run refused for its own reason as well names the switched-off sandbox, checked first.
+    for provider, is_cli, tools in (("anthropic", False, "read"), ("claude_code", True, None)):
+        with pytest.raises(ConfigurationError, match="declares read_roots, which only the child"):
+            refuse("p", provider, is_cli=is_cli, api_tools=tools)
 
 
 @pytest.mark.parametrize("provider", ["claude_code", "codex", "gemini_code", "pi"])
