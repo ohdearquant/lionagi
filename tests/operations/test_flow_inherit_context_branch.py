@@ -14,22 +14,36 @@ from lionagi._errors import OperationError
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.operations.flow import DependencyAwareExecutor, flow
 from lionagi.protocols.types import EventStatus
+from lionagi.service.connections.endpoint import Endpoint
+from lionagi.service.connections.endpoint_config import EndpointConfig
+from lionagi.service.imodel import iModel
 from lionagi.session.branch import Branch
 from lionagi.session.session import Session
-from lionagi.testing import LionAGIMockFactory
 
 
-def _mock_branch(name: str) -> Branch:
-    return LionAGIMockFactory.create_mocked_branch(
-        name=name, user="test_user", response="mocked_response", model="gpt-4.1-mini"
+def _branch(name: str) -> Branch:
+    """A branch on a generic endpoint, so building it resolves no provider."""
+    endpoint = Endpoint(
+        EndpointConfig(
+            name="generic",
+            provider="generic",
+            endpoint="chat",
+            auth_type="none",
+            kwargs={"model": "sample-model"},
+        )
     )
+    return Branch(name=name, user="test_user", chat_model=iModel(endpoint=endpoint))
+
+
+async def _answer(**_kw) -> str:
+    return "answer"
 
 
 def _session_with(*branches: Branch) -> Session:
-    session = Session()
-    for branch in branches:
+    session = Session(default_branch=branches[0])
+    for branch in branches[1:]:
         session.branches.include(branch)
-    session.default_branch = branches[0]
+    session.register_operation("answer", _answer)
     return session
 
 
@@ -46,13 +60,13 @@ def _mark_completed(graph, op_id) -> None:
 
 @pytest.mark.asyncio
 async def test_operation_without_a_branch_inherits_the_primary_dependency_conversation():
-    a = _mock_branch("a")
+    a = _branch("a")
     _seed(a)
     session = _session_with(a)
     builder = OperationGraphBuilder()
-    first = builder.add_operation("chat", branch=a, instruction="q1")
+    first = builder.add_operation("answer", branch=a, instruction="q1")
     second = builder.add_operation(
-        "chat", depends_on=[first], inherit_context=True, instruction="q2"
+        "answer", depends_on=[first], inherit_context=True, instruction="q2"
     )
     graph = builder.get_graph()
     _mark_completed(graph, first)
@@ -67,13 +81,13 @@ async def test_operation_without_a_branch_inherits_the_primary_dependency_conver
 
 @pytest.mark.asyncio
 async def test_operation_on_another_explicit_branch_is_refused_before_anything_runs():
-    a = _mock_branch("a")
-    b = _mock_branch("b")
+    a = _branch("a")
+    b = _branch("b")
     session = _session_with(a, b)
     builder = OperationGraphBuilder()
-    first = builder.add_operation("chat", node_id="draft", branch=a, instruction="q1")
+    first = builder.add_operation("answer", node_id="draft", branch=a, instruction="q1")
     second = builder.add_operation(
-        "chat",
+        "answer",
         node_id="critique",
         depends_on=[first],
         inherit_context=True,
@@ -98,13 +112,13 @@ async def test_operation_on_another_explicit_branch_is_refused_before_anything_r
 
 @pytest.mark.asyncio
 async def test_primary_dependency_without_a_branch_counts_as_another_branch():
-    a = _mock_branch("a")
-    b = _mock_branch("b")
+    a = _branch("a")
+    b = _branch("b")
     session = _session_with(a, b)
     builder = OperationGraphBuilder()
-    first = builder.add_operation("chat", instruction="q1")
+    first = builder.add_operation("answer", instruction="q1")
     builder.add_operation(
-        "chat", depends_on=[first], inherit_context=True, branch=b, instruction="q2"
+        "answer", depends_on=[first], inherit_context=True, branch=b, instruction="q2"
     )
     graph = builder.get_graph()
 
@@ -116,10 +130,10 @@ async def test_primary_dependency_without_a_branch_counts_as_another_branch():
 
 @pytest.mark.asyncio
 async def test_operation_without_a_primary_dependency_is_not_refused():
-    b = _mock_branch("b")
+    b = _branch("b")
     session = _session_with(b)
     builder = OperationGraphBuilder()
-    solo = builder.add_operation("chat", node_id="solo", branch=b, instruction="q1")
+    solo = builder.add_operation("answer", node_id="solo", branch=b, instruction="q1")
     graph = builder.get_graph()
     graph.internal_nodes[solo].metadata["inherit_context"] = True
 
@@ -130,12 +144,12 @@ async def test_operation_without_a_primary_dependency_is_not_refused():
 
 @pytest.mark.asyncio
 async def test_operation_on_the_primary_dependency_branch_runs_and_shares_it():
-    a = _mock_branch("a")
+    a = _branch("a")
     session = _session_with(a)
     builder = OperationGraphBuilder()
-    first = builder.add_operation("chat", branch=a, instruction="q1")
+    first = builder.add_operation("answer", branch=a, instruction="q1")
     second = builder.add_operation(
-        "chat", depends_on=[first], inherit_context=True, branch=a, instruction="q2"
+        "answer", depends_on=[first], inherit_context=True, branch=a, instruction="q2"
     )
     graph = builder.get_graph()
 
@@ -147,14 +161,14 @@ async def test_operation_on_the_primary_dependency_branch_runs_and_shares_it():
 
 @pytest.mark.asyncio
 async def test_aggregation_on_another_explicit_branch_is_refused():
-    a = _mock_branch("a")
-    b = _mock_branch("b")
+    a = _branch("a")
+    b = _branch("b")
     session = _session_with(a, b)
     builder = OperationGraphBuilder()
-    first = builder.add_operation("chat", branch=a, instruction="q1")
-    other = builder.add_operation("chat", depends_on=[], branch=a, instruction="q2")
+    first = builder.add_operation("answer", branch=a, instruction="q1")
+    other = builder.add_operation("answer", depends_on=[], branch=a, instruction="q2")
     builder.add_aggregation(
-        "chat",
+        "answer",
         source_node_ids=[first, other],
         inherit_context=True,
         branch=b,
