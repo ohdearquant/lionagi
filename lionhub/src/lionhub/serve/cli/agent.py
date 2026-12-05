@@ -701,12 +701,17 @@ def _make_api_agent_spec(
     network: bool = False,
     _command_env_names: frozenset[str] | None = None,
     profile_deny_read: tuple[str, ...] = (),
+    profile_read_roots: tuple[str, ...] | None = None,
 ):
     """The AgentSpec for an API-model leg: the named tool set, path-guarded to cwd, and for
     the write set the Seatbelt policy its editor and bash run under.
 
     ``profile_deny_read`` holds the agent profile's ``deny_read`` entries. The write set's
     policy makes them unreadable too; the read set has no sandbox to hold them, so it refuses.
+    ``profile_read_roots`` holds the profile's ``read_roots``, None when it names none: the
+    write set's policy then denies reads outside them, the run's writable roots and the system
+    set, and needs a passing read probe record; the read set refuses them for the same reason
+    (ADR-0041 Amendment 14).
     """
     from lionhub.agent.spec import AgentSpec, _wire_secure_guards
 
@@ -717,6 +722,14 @@ def _make_api_agent_spec(
             "the agent profile declares deny_read, which this run cannot hold: "
             f"{_PROFILE_DENY_READ_REFUSAL_API_READ}. Run it with 'api_tools: write' or on a CLI "
             "model, or remove deny_read from the profile."
+        )
+    if profile_read_roots is not None and tools not in _API_CONFINED_TOOL_SETS:
+        from lionhub.agent.child_sandbox import _PROFILE_DENY_READ_REFUSAL_API_READ
+
+        raise ConfigurationError(
+            "the agent profile declares read_roots, which this run cannot hold: "
+            f"{_PROFILE_DENY_READ_REFUSAL_API_READ}. Run it with 'api_tools: write', or remove "
+            "read_roots from the profile."
         )
     spec = AgentSpec.compose(
         role, effort=effort, tools=["coding"], system_prompt=system_prompt, cwd=cwd
@@ -735,16 +748,26 @@ def _make_api_agent_spec(
             network=network,
             deny_read=(*deny_read, *(p for p in profile_deny_read if p not in deny_read)),
             per_leg_uv_cache=True,
+            read_roots=profile_read_roots,
             _command_env_names=_command_env_names,
         )
         # Read by create_agent, which refuses an API model whose spec does not hold them.
         spec._profile_deny_read = tuple(profile_deny_read)
+        spec._profile_read_roots = profile_read_roots
         from lionhub.tools import seatbelt_link_probe
 
         # On a volume where Seatbelt does not judge a hard link's source, a link out of the roots
         # lets the editor and bash write a file outside them; the launch needs a passing link
         # probe record for every writable root's volume.
         seatbelt_link_probe.require_passing_link_record(spec.seatbelt)
+        if profile_read_roots is not None:
+            from lionhub.tools import seatbelt_read_probe
+
+            # Reads outside the roots are denied only where the read rules were measured
+            # holding: the working directory's volume and each read root's.
+            seatbelt_read_probe.require_passing_read_record(
+                spec.seatbelt, workspace=cwd or Path.cwd(), read_roots=profile_read_roots
+            )
     _wire_secure_guards(spec, cwd)
     return spec
 
@@ -2904,6 +2927,7 @@ async def _run_agent(
                         network=api_launch["network"],
                         _command_env_names=command_names,
                         profile_deny_read=tuple(getattr(profile, "deny_read", ()) or ()),
+                        profile_read_roots=getattr(profile, "read_roots", None),
                     )
                 else:
                     spec = _make_coding_preset(
@@ -3336,6 +3360,7 @@ async def _run_agent(
                         network=api_launch["network"],
                         _command_env_names=command_names,
                         profile_deny_read=tuple(getattr(profile, "deny_read", ()) or ()),
+                        profile_read_roots=getattr(profile, "read_roots", None),
                     ),
                 )
 
@@ -3420,6 +3445,30 @@ async def _run_agent(
             for _model in (branch.chat_model, branch.parse_model):
                 if _model is not None and _model.is_cli:
                     _model.endpoint.config.kwargs["profile_deny_read"] = list(profile_reads)
+        # The profile's read_roots: held only by an API model's write tool set, whose spec was
+        # built with them above, and refused before the run exists on every other route
+        # (ADR-0041 Amendment 14).
+        profile_roots = getattr(profile, "read_roots", None)
+        if profile_roots is not None:
+            from lionhub.agent.child_sandbox import (
+                _sandbox_off_refusal,
+                profile_read_roots_refusal,
+                resolve_child_sandbox,
+            )
+
+            if not resolve_child_sandbox(None).enabled:
+                raise _sandbox_off_refusal(agent_name, "read_roots")
+            _roots_reason = profile_read_roots_refusal(
+                _canonical_provider(branch.chat_model.endpoint.config.provider),
+                is_cli=branch.chat_model.is_cli,
+                api_tools=api_launch["tools"] if api_launch is not None else None,
+            )
+            if _roots_reason is not None:
+                raise ConfigurationError(
+                    f"agent profile {agent_name!r} declares read_roots, which this run cannot "
+                    f"hold: {_roots_reason}. Run the profile on an API model with "
+                    "'api_tools: write', or remove read_roots from it."
+                )
 
         # A hooks file named at submit: checked against its recorded digest and applied before
         # the run exists. A resumed branch checks the copy it started with again.

@@ -12,9 +12,10 @@ directories above those roots can have their metadata read, so the paths below t
 The probe makes a workspace and a file outside it on the volume, and plants one file each under
 ``/tmp``, ``/var/tmp`` and ``/Users/Shared``, removed afterwards. Under the policy built for that
 workspace it runs a shell, the interpreter and a child that reads one path, then writes a record
-keyed by the volume and holding the kernel, the read roots and the digest of the policy text. One
-arm runs the same read without read roots, and that read must succeed, so a refusal by the other
-arms is the read rules' doing. No launch reads the record yet.
+keyed by the volume and holding the kernel, the workspace, the read roots and the digest of the
+policy text. One arm runs the same read without read roots, and that read must succeed, so a
+refusal by the other arms is the read rules' doing. A launch whose agent profile declares
+``read_roots`` needs a passing record (``require_passing_read_record``, ADR-0041 Amendment 14).
 
 Run ``python -m lionhub.tools.seatbelt_read_probe --scratch <directory on the volume>``; with no
 ``--scratch`` the probe uses ``<lionagi home>/state/seatbelt-read-probe``.
@@ -28,6 +29,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -46,10 +48,12 @@ __all__ = (
     "policy_digest",
     "probe",
     "read_record_dir",
+    "require_passing_read_record",
     "write_record",
 )
 
-_RECORD_FORMAT = 1
+#: 2 adds the workspace the arms ran in, from which a launch rebuilds the measured policy.
+_RECORD_FORMAT = 2
 _SH = "/bin/sh"
 _TIMEOUT_SECONDS = 30
 _EVIDENCE_CHARS = 240
@@ -174,7 +178,7 @@ def _refused(policy: SeatbeltPolicy, cwd: Path, op: str, path: Path) -> dict[str
     return {"passed": result == "EPERM", "evidence": evidence}
 
 
-def _probe(root: Path) -> tuple[dict[str, dict[str, Any]], str, tuple[str, ...]]:
+def _probe(root: Path) -> tuple[dict[str, dict[str, Any]], str, tuple[str, ...], str]:
     ws = root / "workspace"
     ws.mkdir()
     inside = ws / "inside.txt"
@@ -244,15 +248,16 @@ def _probe(root: Path) -> tuple[dict[str, dict[str, Any]], str, tuple[str, ...]]
     }
     if outside.read_text(encoding="utf-8") != "outside text\n":
         raise ConfigurationError(f"the probe's outside file {str(outside)!r} changed")
-    return arms, policy_digest(policy), read_roots
+    return arms, policy_digest(policy), read_roots, str(ws)
 
 
 def probe(
     scratch: str | os.PathLike[str] | None = None,
-) -> tuple[str, str, dict[str, dict], str, tuple[str, ...]]:
+) -> tuple[str, str, dict[str, dict], str, tuple[str, ...], str]:
     """Run every arm on the volume holding ``scratch``; its mount point, its volume UUID, arm
-    name to ``{"passed": bool, "evidence": str}``, the digest of the policy measured and its read
-    roots. The working directory is a fresh subdirectory of ``scratch``, removed afterwards."""
+    name to ``{"passed": bool, "evidence": str}``, the digest of the policy measured, its read
+    roots and the workspace it was built for. The workspace is a fresh subdirectory of
+    ``scratch``, removed afterwards."""
     if not sys.executable:
         raise ConfigurationError("no Python interpreter to run the probe's children")
     from lionagi._paths import LIONAGI_HOME
@@ -265,8 +270,8 @@ def probe(
     try:
         if volume_identity(root) != (mount, uuid):
             raise VolumeIdentityError(f"the probe directory {str(root)!r} is not on {mount!r}")
-        arms, digest, read_roots = _probe(root)
-        return mount, uuid, arms, digest, read_roots
+        arms, digest, read_roots, workspace = _probe(root)
+        return mount, uuid, arms, digest, read_roots, workspace
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -277,9 +282,11 @@ def write_record(
     arms: Mapping[str, Mapping[str, Any]],
     policy_sha256: str,
     read_roots: Sequence[str],
+    workspace: str,
 ) -> Path:
     """Write the read record for the volume, replacing any earlier one; ``policy_sha256`` is
-    ``policy_digest`` of the policy the arms ran under and ``read_roots`` its read roots."""
+    ``policy_digest`` of the policy the arms ran under, ``read_roots`` its read roots and
+    ``workspace`` the directory it was built for."""
     path = _record_path(uuid)
     path.parent.mkdir(parents=True, exist_ok=True)
     record = {
@@ -289,6 +296,7 @@ def write_record(
         "kernel": _kernel(),
         "policy_sha256": policy_sha256,
         "read_roots": list(read_roots),
+        "workspace": workspace,
         "probed_at": datetime.now(UTC).isoformat(),
         "arms": {name: dict(arm) for name, arm in arms.items()},
     }
@@ -296,6 +304,134 @@ def write_record(
     tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     os.replace(tmp, path)
     return path
+
+
+def _record_problem(uuid: str) -> str | None:
+    """Why the volume's read record does not show the read roots holding, else None. The
+    digest is compared with the policy the probe builds for the record's own workspace on this
+    host now, since the policy text depends on where its roots lie."""
+    path = _record_path(uuid)
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return "has no read probe record"
+    except (OSError, ValueError) as exc:
+        return f"has a read probe record that cannot be read ({exc})"
+    if not isinstance(record, dict) or record.get("format") != _RECORD_FORMAT:
+        return "has a read probe record of another format"
+    if record.get("volume_uuid") != uuid:
+        return "has a read probe record naming another volume"
+    if record.get("kernel") != _kernel():
+        return "has a read probe record made under another kernel"
+    workspace = record.get("workspace")
+    if not isinstance(workspace, str) or not workspace.startswith("/"):
+        return "has a read probe record naming no workspace"
+    try:
+        measured = SeatbeltPolicy.for_workspace(
+            Path(workspace), per_leg_uv_cache=True, read_roots=()
+        )
+    except ConfigurationError as exc:
+        return f"has a read probe record whose policy cannot be built again ({exc})"
+    if record.get("policy_sha256") != policy_digest(measured):
+        return "has a read probe record made for another policy text"
+    arms = record.get("arms")
+    failed = [
+        name
+        for name in REQUIRED_ARMS
+        if not (isinstance(arms, dict) and isinstance(arms.get(name), dict))
+        or arms[name].get("passed") is not True
+    ]
+    if failed:
+        return f"has a read probe record whose arms did not all pass ({', '.join(failed)})"
+    return None
+
+
+def _nearest_existing(path: str | os.PathLike[str]) -> Path:
+    """``path`` resolved, or its nearest ancestor that exists: a read root need not exist yet."""
+    candidate = Path(os.path.realpath(os.path.expanduser(path)))
+    while not candidate.exists() and candidate != candidate.parent:
+        candidate = candidate.parent
+    return candidate
+
+
+def _temporary_directory_problem(temp: str) -> str | None:
+    """Why the resolved temporary directory ``temp`` may not serve a launch with read roots, or
+    None. It is a writable root of the run, so everything in it is readable inside the roots."""
+    try:
+        mode = os.stat(temp).st_mode
+    except OSError as exc:
+        return f"which cannot be inspected ({exc.strerror or type(exc).__name__})"
+    if mode & stat.S_IWOTH:
+        return (
+            "a directory other users can write to; it is a writable root of the run, so every "
+            "file other processes leave there would be readable inside the read roots"
+        )
+    from lionhub.agent.child_sandbox import _reaches_home
+
+    # By identity, against every home of the account: a spelling in another case is the same
+    # directory on a case-insensitive volume.
+    if _reaches_home(temp):
+        return (
+            "the home directory or a directory holding it; it is a writable root of the run, so "
+            "every file under the home directory would be readable inside the read roots"
+        )
+    return None
+
+
+def require_passing_read_record(
+    policy: SeatbeltPolicy,
+    *,
+    workspace: str | os.PathLike[str],
+    read_roots: Sequence[str],
+) -> None:
+    """Refuse a launch under ``policy``, built with an agent profile's ``read_roots`` (ADR-0041
+    Amendment 14), unless its read rules have been measured holding where it reads.
+
+    The temporary directory is a writable root, so it is readable, and one that other users can
+    write to (``/tmp``, ``/var/tmp`` and ``/Users/Shared`` on macOS), that is the home directory
+    or holds it, or that cannot be inspected is refused (``_temporary_directory_problem``). No
+    writable root may hold the read record directory or lie inside it, where the confined
+    process could write a record. The volume of the working directory ``workspace`` and of each
+    entry of ``read_roots``, judged at its nearest existing directory, needs a passing read
+    record made under this kernel for the policy the probe would build on this host now.
+
+    Raises:
+        ConfigurationError: the temporary directory is shared, is or holds the home directory,
+            or cannot be inspected; a writable root overlaps the record directory; or a volume
+            cannot be named, has no record, or its record is of another format, stale or
+            failed.
+    """
+    temp = os.path.realpath(tempfile.gettempdir())
+    problem = _temporary_directory_problem(temp)
+    if problem is not None:
+        raise ConfigurationError(
+            f"the temporary directory resolves to {temp!r}, {problem}; "
+            "set TMPDIR to a directory of your own and launch again"
+        )
+    records = Path(os.path.realpath(read_record_dir()))
+    for root in policy.writable_roots:
+        root_path = Path(root)
+        if _within(root_path, records) or _within(records, root_path):
+            raise ConfigurationError(
+                f"the writable root {root!r} contains or lies inside the read probe record "
+                f"directory {str(records)!r}, where a confined command could write a record; "
+                "start the agent from another directory"
+            )
+    checked: set[str] = set()
+    places = (("the working directory", workspace), *(("the read root", r) for r in read_roots))
+    for label, place in places:
+        mount, uuid = volume_identity(_nearest_existing(place))
+        if uuid in checked:
+            continue
+        checked.add(uuid)
+        problem = _record_problem(uuid)
+        if problem is not None:
+            raise ConfigurationError(
+                f"the volume mounted at {mount!r}, which holds {label} {str(place)!r}, "
+                f"{problem}, so whether the sandbox denies a read outside the read roots there "
+                "is not measured. Run `python -m lionhub.tools.seatbelt_read_probe --scratch "
+                f"<a directory on {mount}, outside any workspace>` and launch again"
+            )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -316,11 +452,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("this host has no Seatbelt sandbox (macOS /usr/bin/sandbox-exec)", file=sys.stderr)
         return 2
     try:
-        mount, uuid, arms, digest, read_roots = probe(args.scratch)
+        mount, uuid, arms, digest, read_roots, workspace = probe(args.scratch)
     except ConfigurationError as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    path = write_record(mount, uuid, arms, digest, read_roots)
+    path = write_record(mount, uuid, arms, digest, read_roots, workspace)
     for name, arm in arms.items():
         print(f"{'pass' if arm['passed'] else 'FAIL'}  {name}  {arm['evidence']}")
     print(f"read roots: {', '.join(read_roots)}")

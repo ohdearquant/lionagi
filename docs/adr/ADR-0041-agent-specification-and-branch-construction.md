@@ -4,11 +4,144 @@
   Amendments 1 to 5); Amendment 6 (2026-11-22) accepted 2026-11-23; Amendment 7 (2026-11-23)
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
-  Proposed; Amendment 13 (2026-12-04) Accepted
+  Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 14 (2026-12-05): an agent profile limits what its child may read
+
+**Status: Accepted (2026-12-05).**
+
+Amendment 7 covered `deny_read` and left `read_roots` until some route had been measured denying
+reads by default. On 2026-12-05 three probes ran on one macOS 27.0.1 host, in an account without
+admin rights, with claude 2.1.337 and codex 0.173.0:
+
+- **lionagi's own macOS sandbox policy with read roots** (`lionhub.tools.seatbelt_read_probe`).
+  Every arm passed. Without read roots, a read of a file outside the workspace succeeded. With
+  them, the sandbox refused each of these with EPERM: that read, a read through a link, a stat, a
+  listing of the directory above the workspace, and files planted under `/tmp`, `/var/tmp` and
+  `/Users/Shared`. A shell and the interpreter both started.
+- **codex with the read-roots permission table.** The table loaded and the control passed. Every
+  command run under the table then exited with code 134 and printed nothing, including the read
+  inside a root.
+- **Claude Code with `sandbox.filesystem` denying reads of `/`.** The rules refused Bash reads
+  outside the roots. The Read tool still read the outside file. Bash gave commands the temporary
+  directory `/tmp/claude-<uid>` rather than the granted one, and the sandbox refused the
+  working-directory file Claude Code writes there at every step. The run's scratch path was 48
+  characters long, so the documented fallback for a long temporary path does not explain it.
+
+Decision:
+
+- **The profile key.** `read_roots: [path, ...]` goes in an agent profile's frontmatter
+  (`child_sandbox.profile_read_roots`). Its entries follow the `deny_read` rules of Amendment 7:
+  - each entry is an absolute path or starts with `~/`;
+  - the profile is refused for an entry with a `.` or `..` part, an entry holding a pattern
+    character, a value that is not a list of non-empty strings, or an entry that passes through a
+    link, and the message prints where the link resolves;
+  - an entry that does not exist is accepted, and an entry given twice is kept once;
+  - a frontmatter that names the key but cannot be parsed, or the key in a later `---` block,
+    refuses the profile.
+
+  An entry that is the home directory or holds it is refused too, `/` included, since every read
+  would pass (`SeatbeltPolicy.for_workspace` already refuses such a root). The key written with
+  no value is refused; an empty list is a valid value.
+- **What it allows.** Reads are denied by default. The child may read under:
+  - the working directory and the run's other writable roots;
+  - each entry;
+  - the system directories and the prefixes of the interpreter lionagi runs on.
+
+  It may also read the metadata of every directory above those, and of each path on the way to
+  that interpreter, but not their contents. An empty list leaves the writable roots and the
+  system set.
+- **Denied paths stay denied.** The credential list from settings and the profile's own
+  `deny_read` entries stay unreadable inside a read root.
+- **Tightening only.** Without the key reads are unrestricted, so any list narrows a run, and a
+  profile in a project's agents folder may carry it. What an `allow_read` exemption lifts is
+  unchanged.
+- **The sandbox switch.** With the child sandbox switched off in settings, a run whose profile
+  declares the key is refused.
+- **The temporary directory.** The temporary directory is a writable root of the write set
+  (Amendment 2), so it is readable. A launch with read roots is refused when its temporary
+  directory, resolved:
+  - can be written by other users (its mode has the others-write bit), since everything other
+    processes leave there would become readable; this covers `/private/tmp`, `/private/var/tmp`
+    and `/Users/Shared` without a list;
+  - is the home directory or holds it, since everything under the home directory would become
+    readable;
+  - cannot be inspected.
+
+  The per-user directory under `/var/folders` passes.
+- **The read record.** A launch with read roots needs a passing `seatbelt_read_probe` record for
+  the volume of the working directory and of each read root, an entry that does not exist yet
+  judged at its nearest existing directory
+  (`seatbelt_read_probe.require_passing_read_record`). The record must:
+  - have every required arm passed;
+  - have been made under the running kernel;
+  - carry the same policy digest the probe would compute on this host now.
+
+  The record names the workspace its arms ran in, and the launch rebuilds the probe's policy for
+  that workspace to compute the digest, since the policy text depends on where its roots lie. A
+  record written before this amendment names none and is refused, so the probe is run again. No
+  writable root may hold the record directory or lie inside it, since a confined command could
+  otherwise write a passing record. This mirrors the link record of Amendment 5
+  (`seatbelt_link_probe.require_passing_link_record`).
+- **Where it applies.** One row per launch surface and provider. A refusal "at launch" comes
+  before the run directory exists.
+
+| Launch surface | Provider | What holds the roots | Reason given when refused |
+| --- | --- | --- | --- |
+| `li agent`, and `agent.submit`, an agent schedule and a leg host's launch, which start `li agent` | Claude Code CLI, `heavy` or `light` | refused at launch | measured on Claude Code 2.1.337: the sandbox's read rules hold Bash but not the Read tool, and Bash's temporary directory lies outside the granted one |
+| the same | codex, `heavy` or `light` | refused at launch | measured on codex 0.173.0: every command under a read-roots permission table exits with code 134 before it runs |
+| the same | Gemini CLI, on a host with `/usr/bin/sandbox-exec` | refused at launch | the CLI runs under lionagi's macOS sandbox policy, but whether it starts and signs in with reads denied by default has not been measured |
+| the same | Gemini CLI, on a host without it | refused at launch | the CLI is held only by the macOS sandbox, and this host has none |
+| the same | an API model, `api_tools: write` | the read rules of the macOS sandbox policy its bash commands and editor writes run under; the reader and the editor's own reads stay held to the working directory by the path guard | |
+| the same | an API model, `api_tools: read` | refused at launch | its tools run in lionagi's process with no sandbox, so nothing denies a read |
+| the same | any other CLI | refused at launch | the named provider has no child sandbox to hold them |
+| `li o flow`, `li o fanout` and `li play`, the orchestrator's role | as the rows above for a CLI; an API model, whatever its tool set | refused at launch | as above; an API model's tools are not built under a policy holding the roots |
+| a worker's role in a flow, fan-out or play | as the rows above for a CLI; an API model, whatever its tool set | refused when the worker is built | as above |
+| an orchestration engine stage | any | refused when the stage's agent is built, under the Amendment 7 rule with `read_roots` beside `deny_read` | a stage takes only the model and effort from its role's profile |
+
+Required checks:
+
+- The key's accepted forms; each refused form names its entry; a link is refused with the resolved
+  path printed; the home directory and `/` are refused.
+- API write set: the rendered policy carries a `READ_ROOT_<n>` parameter for each entry and no
+  unrestricted read line. A control without the key renders today's policy unchanged.
+- The record: refused with no record, with a failed arm, under another kernel, with another
+  digest, of the earlier format, and with the record directory inside a writable root; refused
+  for a read root whose volume has no record; accepted with a passing record.
+- A launch is refused whose temporary directory resolves to `/private/tmp` (`TMPDIR=/tmp`), to
+  another directory with the others-write bit, to the home directory or a directory holding it,
+  or to a path that cannot be inspected; a control with the per-user directory passes, and one
+  with the group-write bit alone passes.
+- Each refusing route refuses with its reason. `li agent` refuses before the run directory exists.
+  A worker refuses when built, with a control that builds the same worker when its role declares
+  no roots. An engine stage refuses when built. The sandbox switched off refuses.
+- The path guard refuses the reader and the editor a file inside a read root outside the working
+  directory, with a control inside it.
+- A `deny_read` entry inside a read root stays unreadable.
+- On a macOS host where the sandbox applies, one run reads a file inside a read root and fails to
+  read a file outside it.
+
+Limits:
+
+- Measured on one host and one volume, with `/bin/sh` and the interpreter lionagi runs on. Other
+  programs a command starts read files outside the roots and fail unless the profile names their
+  directories: a workspace virtual environment whose interpreter lives under the home directory,
+  node, cargo, uv's managed interpreters. That failure stops the command; it never widens reads.
+- The temporary directory is a writable root of the write set (Amendment 2), so it is readable. On
+  macOS that is the per-user directory under `/var/folders`; a launch whose temporary directory
+  other users can write to, or that is the home directory or holds it, is refused. A group-writable
+  temporary directory is accepted, so its group's members can leave files there that the run
+  reads.
+- With `api_network: true`, what a command reads inside the roots can leave the machine, as
+  Amendment 2 says.
+- A Claude Code or codex binary that later passes its probe gets its row in a later amendment.
+  No launch reads those probes' records before then.
+- On a volume with no read record, a file outside the roots is denied by the same rule, but the
+  denial has not been measured there.
 
 ## Amendment 13 (2026-12-04): what a CLI run records about its model and its prompt
 

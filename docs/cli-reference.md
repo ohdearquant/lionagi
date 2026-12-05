@@ -1567,8 +1567,8 @@ A value other than `true` or `false` warns and contains: an empty one, `null`, `
 1.1 words `off`, `no`, `yes` and `on` included.
 
 An unreadable leading frontmatter block that names `model` or `effort` anywhere causes refusal,
-as does one that names `tools` or `deny_read`. This keeps the worker from running on default
-model and effort after losing those declarations.
+as does one that names `tools`, `deny_read` or `read_roots`. This keeps the worker from running
+on default model and effort, or with reads its profile limits, after losing those declarations.
 
 An unreadable profile that can continue warns that every setting in its frontmatter is ignored.
 It contains when the block names `contain_user_settings` anywhere. A block with no closing
@@ -1578,7 +1578,7 @@ neither warns nor contains, even when a comment names the flag.
 A byte-order mark or another invisible format character ahead of the frontmatter does not hide
 it. Any other character on the delimiter's line hides the block and every setting in it. A line
 in the hidden block setting `model` or `effort` as a key causes refusal, as does a line setting
-`tools` or `deny_read`. A profile that can continue warns when its hidden block reads as
+`tools`, `deny_read` or `read_roots`. A profile that can continue warns when its hidden block reads as
 settings, names the flag, or does not read and ends at a closing `---`. Such a block contains
 when it sets the flag, whatever value it gives, or names it
 anywhere while reading as a list or a line of text or not reading at all, as a frontmatter that

@@ -1008,6 +1008,10 @@ class AgentProfile:
     deny_read: tuple[str, ...] = ()
     """Paths a child of this role may not read, added to the child sandbox's list after every
     exemption (``lionhub.agent.child_sandbox.profile_deny_read``)."""
+    read_roots: tuple[str, ...] | None = None
+    """Directories a child of this role may read beside the run's writable roots and the system
+    set, all other reads denied; None when the profile does not name the key
+    (``lionhub.agent.child_sandbox.profile_read_roots``, ADR-0041 Amendment 14)."""
     require_hooks: bool = False
     """Refuse a leg of this role when a hook declared for it will not run: checked against the
     codex home's hook trust on codex, refused when any lionagi hook is declared on an API model
@@ -1182,6 +1186,8 @@ def profile_config(profile: AgentProfile) -> dict[str, Any]:
         config["scratch"] = profile.scratch
     if profile.deny_read:
         config["deny_read"] = list(profile.deny_read)
+    if profile.read_roots is not None:
+        config["read_roots"] = list(profile.read_roots)
     if profile.require_hooks:
         config["require_hooks"] = True
     if profile.completion_marker is not None:
@@ -1317,11 +1323,11 @@ def _load_agent_profile(
 
 
 def _profile_files_naming_deny_read(name: str, *, cwd: Path | None = None) -> tuple[str, ...]:
-    """The files ``load_agent_profile(name)`` would read that name ``deny_read``, or whose
-    entries cannot be ruled out, one line each; empty when there are none.
+    """The files ``load_agent_profile(name)`` would read that name ``deny_read`` or
+    ``read_roots``, or whose entries cannot be ruled out, one line each; empty when there are none.
 
     For a caller that runs a role on its other settings when the role's profile fails to load:
-    that caller must not drop the profile's ``deny_read`` with the rest. The files are found the
+    that caller must not drop the profile's ``deny_read`` or ``read_roots`` with the rest. The files are found the
     way the loader finds them and searched for the key as text, whatever else in them is
     malformed. Where the loader refuses to choose (two spellings of the name in one agents
     directory), each file it refuses between is searched. A file that cannot be read is listed,
@@ -1372,8 +1378,9 @@ def _profile_files_naming_deny_read(name: str, *, cwd: Path | None = None) -> tu
         except OSError as exc:
             found.append(f"{path} cannot be read ({exc})")
             continue
-        if b"deny_read" in data:
-            found.append(f"{path} names deny_read")
+        for key in _READ_LIMIT_KEYS:
+            if key.encode() in data:
+                found.append(f"{path} names {key}")
     return tuple(found)
 
 
@@ -2070,8 +2077,13 @@ _CONTAINMENT_KEYS = (_CONTAIN_KEY, _CONTAIN_ACCOUNT_KEY)
 _FLAG_KEY_LINE = re.compile(
     rf"^[ \t]*(?:-[ \t]+)*[\"']?({'|'.join(_CONTAINMENT_KEYS)})[\"']?[ \t]*:", re.M
 )
-# A line that sets deny_read as a key, in a mapping or a list item, quoted or not.
-_DENY_READ_KEY_LINE = re.compile(r"^[ \t]*(?:-[ \t]+)*[\"']?(deny_read)[\"']?[ \t]*:", re.M)
+# The profile keys that limit what a child reads; a profile that names one and cannot be read
+# is refused, since running it without them would widen the child's reads.
+_READ_LIMIT_KEYS = ("deny_read", "read_roots")
+# A line that sets deny_read or read_roots as a key, in a mapping or a list item, quoted or not.
+_READ_LIMIT_KEY_LINE = re.compile(
+    rf"^[ \t]*(?:-[ \t]+)*[\"']?({'|'.join(_READ_LIMIT_KEYS)})[\"']?[ \t]*:", re.M
+)
 _LIGHT_WORKLOAD_LINE = re.compile(
     r"""^(?:workload|"workload"|'workload')[ \t]*:[ \t]+(?:light|"light"|'light')"""
     r"(?:[ \t]+(?:#[^\r\n]*)?)?\r?$",
@@ -2364,12 +2376,13 @@ def _check_readable_profile_settings(
     for opening_line, block in _profile_body_blocks(
         name, text[closing.end() :].splitlines(), line_offset=body_line_offset
     ):
-        if _DENY_READ_KEY_LINE.search(_with_unescaped_scalars(block)):
-            # Read as prompt text, a deny_read here would deny nothing.
+        if found := _READ_LIMIT_KEY_LINE.search(_with_unescaped_scalars(block)):
+            # Read as prompt text, a deny_read here would deny nothing, and read_roots would
+            # leave reads unrestricted.
             raise ConfigurationError(
                 f"agent profile {name!r}: the --- block on line "
-                f"{body_line_offset + opening_line + 1} sets deny_read outside the leading "
-                "frontmatter, where it would be ignored; move it to the top of the file"
+                f"{body_line_offset + opening_line + 1} sets {found.group(1)} outside the "
+                "leading frontmatter, where it would be ignored; move it to the top of the file"
             )
         reads, document = _read_profile_settings(name, block)
         if reads:
@@ -2446,10 +2459,20 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         as a key.
         """
         block = _with_unescaped_scalars(block)
-        if _DENY_READ_KEY_LINE.search(block) if key_lines_only else "deny_read" in block:
+        if key_lines_only:
+            found = _READ_LIMIT_KEY_LINE.search(block)
+            key = found.group(1) if found else None
+        else:
+            key = next((k for k in _READ_LIMIT_KEYS if k in block), None)
+        if key == "deny_read":
             raise ConfigurationError(
                 f"agent profile {name!r}: deny_read could not be read, and the child would "
                 "read what it denies; fix the frontmatter to proceed"
+            )
+        if key is not None:
+            raise ConfigurationError(
+                f"agent profile {name!r}: read_roots could not be read, and the child would "
+                "read outside its roots; fix the frontmatter to proceed"
             )
 
     def refuse_unread_model_settings(block: str, *, key_lines_only: bool = False) -> None:
@@ -2493,7 +2516,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         unescaped = _with_unescaped_scalars(block)
         declared = (
             set(_FLAG_KEY_LINE.findall(unescaped))
-            | set(_DENY_READ_KEY_LINE.findall(unescaped))
+            | set(_READ_LIMIT_KEY_LINE.findall(unescaped))
             | _model_keys(unescaped)
         )
         refuse_misplaced_tools(block, reads, document, opening)
@@ -2592,7 +2615,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
 
 
 def _parse_profile(name: str, text: str) -> AgentProfile:
-    from lionhub.agent.child_sandbox import profile_deny_read
+    from lionhub.agent.child_sandbox import profile_deny_read, profile_read_roots
 
     original = text
     text = _strip_frontmatter_prefix(original)
@@ -2672,6 +2695,11 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
         codex_home=codex_home,
         scratch=_parse_profile_scratch(name, frontmatter),
         deny_read=profile_deny_read(name, frontmatter.get("deny_read")),
+        read_roots=(
+            profile_read_roots(name, frontmatter["read_roots"])
+            if "read_roots" in frontmatter
+            else None
+        ),
         require_hooks=_parse_profile_require_hooks(name, frontmatter),
         completion_marker=frontmatter.get("completion_marker"),
         extra={
@@ -2699,6 +2727,7 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
                 "codex_home",
                 "scratch",
                 "deny_read",
+                "read_roots",
                 "require_hooks",
                 "completion_marker",
             )
