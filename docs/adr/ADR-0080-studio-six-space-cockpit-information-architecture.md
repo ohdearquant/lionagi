@@ -347,6 +347,98 @@ This ADR intentionally records both the accepted decision and present code. It d
 blur the gap into an aspirational redesign: the accepted IA is retrospective corpus truth,
 and the table is the current-vs-ideal delta requiring implementation restoration.
 
+### Proposed D2 amendment for the Attention, Mission and Fleet snapshot
+
+**Proposed, unsigned.** This amendment addresses #2979 and #3065. D2 continues to describe the
+accepted separation of live work and History. The following read contract awaits approval and
+implementation.
+
+Today `useLiveBoard` polls five endpoints independently. It requests the first 200 runs and 100
+invocations and may retain older auxiliary inputs after a failed poll. Fleet requests the first 200
+of each. Historical rows can fill those pages ahead of active work. `buildAttentionItems` derives
+reasons in the browser and joins dispositions written by the server. These are source limits
+observed at v1.1.0. The number of affected live deployments has not been measured.
+
+**Ownership and capture.** The server produces one Attention queue and the active run and invocation
+projections for Mission and Fleet. An HTTP read exposes the queue, reasons, counts and completeness
+to non-browser clients. All surfaces can request the projections by `snapshot_version`. For one
+capture, select qualifying states before pagination and read all five logical sources’ database
+facts, relevant joins and counts using the same connection and `StateDB.read_snapshot()`
+transaction. Use snapshot-aware readers directly. Existing independently opened HTTP/list helpers
+and read-time schema initialization cannot provide this guarantee. Read the server clock once as
+`now_sec` and pass it into every failure-window, expiry, activity and age calculation. A client may
+animate elapsed time locally until refresh. Queue membership, reasons and counts change only with a
+new capture.
+
+| Logical source | Membership and compatibility |
+|---|---|
+| Runs | Read session-backed run rows for the active status projection and Attention candidates, including recent failures. Preserve the display-status oracle, housekeeping exclusions and health precedence. A running row alone does not prove a healthy process. |
+| Invocations | Read active statuses for the live views and recent failures or legacy gate statuses for Attention. Preserve invocation-to-run links and directly owned runs. Compute scoped Fleet groups from all qualifying children before selecting a result page. |
+| Schedules | Evaluate enabled definitions with their persisted run evidence. Admit streaks of at least three consecutive failures. |
+| Dispositions | Read live disposition rows in the capture transaction, including revision and recorded source status. Apply expiry at `now_sec` and join them to the independently derived item. A disposition cannot create a queue item. |
+| Gated plays | Read stored plays and shows in the transaction. Combine them with the separately identified live show-file observation below. Preserve failed gates, explicit attention opt-in for passed gates, and the distinction between an unavailable live state and an observed gate. |
+
+Preserve the stable `run:<id>`, `inv:<id>`, `sched:<id>` and shipped `play:<topic>:<name>` keys.
+Each item carries its reason and status. For recent failures use the existing inclusive 24-hour
+window against the end time, falling back to the start time. Gate acknowledgement discharges the
+gate. Legacy resolved, expected or snoozed values cannot hide a genuine gate. For other reasons,
+acknowledge keeps the item visible and marks it seen, while a current resolved, expected or snoozed
+disposition discharges it. Omit expired dispositions. A missing source item or mismatched recorded
+status makes a disposition stale for this projection; ignore it when deriving visibility or counts
+and preserve its write history. Preserve the present reason order (streak, gated, stuck, failed,
+stale) and recency order; use the stable item ID as the final tie-breaker.
+
+**Named observation exceptions.** Live show metadata and verdict files can add a disk-only play or
+supersede an imported play. The host process/artifact observation used by the run-health oracle can
+change independently of SQL. Treat these as `show_files` and `run_health_observations`, with their
+own completeness rows in addition to the five logical rows. Freeze the observations used, including
+unavailable states, with the same version as the database facts. Never probe again for a subsequent
+page of that version. Attribute an incomplete exception to its dependent logical source and the
+response. A database-only capture must not certify filesystem coverage, and unavailable liveness
+must not be reported as known healthy. Any further source outside the transaction requires a named
+exception and its own completeness row before use.
+
+**Paging and completeness.** Return an opaque `snapshot_version`, `now_sec`, the requested
+projection's page and next cursor, exact versioned aggregate counts where established, and a source
+inventory. Every source row contains `{source, complete, returned, total}`. Here `returned` counts
+distinct qualifying source records available to the projection before output pagination; `total`
+counts all qualifying records of that source in the same scope. An ordinary output page is a slice
+of the assembled projection and has its own returned/total and next cursor. A result page of 50 from
+250 can have complete inputs. If a source cap provided only 200 of 250, that source and the whole
+response have `complete=false`, with the 50 omitted identified separately from remaining output
+pages. An unreadable external population may report `total=null` with a named unavailability reason.
+Display that exception’s coverage as unknown. If an exception prevents establishing the exact active
+total and the omitted items cannot be reached, refuse the affected live projection as
+`snapshot_source_unavailable` and name the source. Keep the prior identifiable version visibly stale
+if available.
+
+Fleet and Mission use active-run and active-invocation totals from the same version and filter
+scope, independent of which page is visible. A linked run and invocation retain their own kind
+counts. Grouped work uses the actual parent-child relationship; show the unit of any combined count.
+Active Attention, discharged Attention and unseen counts come from the derived result after
+disposition evaluation. A source failure may preserve the previous whole capture visibly marked
+stale. Mixing a new run page with an old disposition or play page cannot produce a current capture.
+
+A cursor binds its version, ordered position, projection and filter scope. Serve continuation from
+the same immutable result, retaining its server clock and all source classifications. Refuse a
+different or unavailable version with the named error `snapshot_version_mismatch`; the client must
+request a fresh capture. The next capture may reflect a new commit, an expired disposition or a
+changed live observation. Retention and storage for captures are implementation choices. History
+retains its existing next-page contract.
+
+**Acceptance.** Seed 250 active runs linked one-to-one to 250 active invocations, plus newer
+irrelevant rows. With a 1440×900 viewport, observe Mission, Fleet and Attention for 60 seconds each.
+Record source truth, versions, cursors, requests, response sizes, IDs and visible counts. Both live
+views must make every active entity reachable across result pages, or identify the exact known
+omission at that version. Exercise an input cap separately from an output page. Interleave a writer
+between source reads, change a gate file between pages and cross the 24-hour and disposition-expiry
+boundaries. The old version must remain coherent or return its named refusal. Include missing
+inputs, a stale disposition, equal sort keys and a scoped invocation with a child beyond the first
+page. Check that an unmodified History user can still follow its existing next page.
+
+The baseline is in [the live-board fetch](https://github.com/ohdearquant/lionagi/blob/e81f5490e714a449704b165e49adfb0ec4fe4e3b/apps/studio/frontend/src/components/mission/useLiveBoard.ts#L97), [the current queue rules](https://github.com/ohdearquant/lionagi/blob/e81f5490e714a449704b165e49adfb0ec4fe4e3b/apps/studio/frontend/src/components/mission/boardReducer.ts#L160), [Fleet grouping](https://github.com/ohdearquant/lionagi/blob/e81f5490e714a449704b165e49adfb0ec4fe4e3b/apps/studio/frontend/src/components/fleet/fleetReducer.ts#L166), [gated plays](https://github.com/ohdearquant/lionagi/blob/e81f5490e714a449704b165e49adfb0ec4fe4e3b/apps/studio/backend/src/lionagi_studio/services/shows.py#L403), [dispositions](https://github.com/ohdearquant/lionagi/blob/e81f5490e714a449704b165e49adfb0ec4fe4e3b/apps/studio/backend/src/lionagi_studio/services/attention.py#L297) and [the transaction primitive](https://github.com/ohdearquant/lionagi/blob/e81f5490e714a449704b165e49adfb0ec4fe4e3b/lionhub/src/lionhub/state/db.py#L1702). ADR-0079 D4 continues to own frontend data presentation and transport.
+
+
 ## Consequences
 
 - The rail communicates one stable model: attend, design, browse, inspect history, operate
