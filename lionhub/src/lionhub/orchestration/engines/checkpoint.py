@@ -218,6 +218,24 @@ class StageCheckpoint:
         if dropped and self._lock_fd is not None:
             self._write()
 
+    def remove(self) -> None:
+        """Delete the file and forget its units, so no later run resumes from them.
+
+        For a unit that must be dropped when the file cannot be rewritten: removing the
+        file needs no new space. Raises :class:`CheckpointError` naming the file when it
+        cannot be removed either. Once the lock is released nothing is removed.
+        """
+        self._units = {}
+        if self._lock_fd is None:
+            return
+        try:
+            self.path.unlink(missing_ok=True)
+        except OSError as exc:
+            raise self._refuse(
+                "holds a unit this run could not drop and cannot be removed: "
+                f"{exc.strerror or type(exc).__name__}; remove it before a resume"
+            ) from exc
+
     # -- internals --------------------------------------------------------------
 
     def _refuse(self, reason: str) -> CheckpointError:

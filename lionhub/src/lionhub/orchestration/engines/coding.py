@@ -861,6 +861,9 @@ class CodingEngine(Engine):
         never recorded, such as one naming a path outside the repository, stays unrecorded.
         When the unit cannot be saved, the one an earlier record saved is dropped: it holds
         an older change and fewer rounds than were spent, so a resume must not reuse it.
+        When the file cannot be rewritten to drop it, the file is removed, so a resume
+        starts again from the plan; when it cannot be removed either, this raises
+        :class:`CheckpointError` and the run stops.
         """
         store = run._checkpoint
         if store is None or not store.has(_PLAN_UNIT):
@@ -884,6 +887,10 @@ class CodingEngine(Engine):
                 store.discard([_IMPLEMENT_UNIT])
             except CheckpointError as exc:
                 run.notify("checkpoint_write_failed", unit=_IMPLEMENT_UNIT, error=str(exc))
+                # The file still holds the older unit. Removing it needs no new space, so
+                # it can succeed where the rewrite failed; it raises when it cannot.
+                store.remove()
+                run.notify("checkpoint_removed", path=str(store.path))
 
     async def _reuse_plan(self, run: CodingRun) -> WorkPlanned:
         store = run._checkpoint

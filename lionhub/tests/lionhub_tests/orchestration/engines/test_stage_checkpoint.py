@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
@@ -100,6 +101,23 @@ def test_a_closed_checkpoint_writes_nothing(tmp_path):
     store.close()
     store.record("late", [_Ev(text="x")])
     assert json.loads(path.read_text())["units"] == []
+
+
+def test_remove_deletes_the_file_and_forgets_its_units(tmp_path):
+    path = tmp_path / "ckpt.json"
+    store = _store(path).open()
+    try:
+        store.record("a", [_Ev(text="one")])
+        store.remove()
+        assert not path.exists()
+        assert store.units() == []
+    finally:
+        store.close()
+
+    # A store that no longer holds the lock removes nothing.
+    path.write_text("kept")
+    store.remove()
+    assert path.read_text() == "kept"
 
 
 @pytest.mark.parametrize(
@@ -880,6 +898,85 @@ async def test_coding_drops_the_saved_change_when_a_fix_round_is_not_recorded(
 
     with pytest.raises(CheckpointError, match="plan unit completed; moved: foo.py"):
         await _resume(ws, git, ckpt, monkeypatch, agents=lambda run: {})
+
+
+@pytest.mark.parametrize("removable", [True, False])
+@pytest.mark.asyncio
+async def test_coding_removes_the_checkpoint_when_the_older_change_cannot_be_dropped(
+    tmp_path, monkeypatch, removable
+):
+    # The disk fills during fix round 1: its record fails, and so does the rewrite that
+    # would drop the change saved after the first test run. A file left holding that
+    # change would let a resume spend round 1 again.
+    ws, git, ckpt = _workspace(tmp_path)
+    notes: list = []
+    eng, run = _coding(git, monkeypatch, notes=notes, max_fix_rounds=2)
+    agents = {
+        "plan": _Agent(run, [WorkPlanned(approach="add foo")]),
+        "implement": _implementer_with_a_fix(run, ws, git),
+    }
+
+    async def make(role, *, name=None, **kw):
+        return agents[name]
+
+    async def judge(run, eid, subject):
+        if eid == "fix-2":
+            raise RuntimeError("stopped before fix round 2")
+        return True
+
+    full = {"on": False}
+    real_record = StageCheckpoint.record
+    real_write = StageCheckpoint._write
+    real_unlink = Path.unlink
+
+    def record(self, unit, events, *, state=None):
+        if unit == "implement" and (state or {}).get("fix_rounds") == 1:
+            full["on"] = True
+        real_record(self, unit, events, state=state)
+
+    def write(self):
+        if full["on"]:
+            raise CheckpointError(f"checkpoint {self.path} cannot be written: disk full")
+        real_write(self)
+
+    def unlink(self, missing_ok=False):
+        if not removable and self == ckpt:
+            raise PermissionError(1, "Operation not permitted")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(StageCheckpoint, "record", record)
+    monkeypatch.setattr(StageCheckpoint, "_write", write)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(run, "make_agent", make)
+    monkeypatch.setattr(eng, "judge", judge)
+    failed = [("checkpoint_write_failed", "implement")] * 2
+
+    if not removable:
+        with pytest.raises(CheckpointError, match="cannot be removed: Operation not permitted"):
+            await eng._run(run, "add foo", test_cmd=_FAIL, workspace=str(ws), checkpoint=str(ckpt))
+        assert [(n["type"], n["unit"]) for n in notes if "unit" in n and "error" in n] == failed
+        return
+
+    with pytest.raises(RuntimeError, match="stopped before fix round 2"):
+        await eng._run(run, "add foo", test_cmd=_FAIL, workspace=str(ws), checkpoint=str(ckpt))
+    assert not ckpt.exists()
+    assert [(n["type"], n["unit"]) for n in notes if "unit" in n and "error" in n] == failed
+    assert [n["path"] for n in notes if n.get("type") == "checkpoint_removed"] == [str(ckpt)]
+
+    full["on"] = False
+
+    def again(run):
+        return {
+            "plan": _Agent(run, [WorkPlanned(approach="add foo")]),
+            "implement": _Agent(run, [ChangeProposed(summary="add foo", plan_ref="W-1")]),
+            "verify": _verdict(run),
+        }
+
+    resumed: list = []
+    result, _run, made = await _resume(ws, git, ckpt, monkeypatch, agents=again, notes=resumed)
+    assert made == ["plan", "implement", "verify"]
+    assert _reused(resumed) == []
+    assert result.passed is True
 
 
 @pytest.mark.parametrize(
