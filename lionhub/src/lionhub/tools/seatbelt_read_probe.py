@@ -45,6 +45,7 @@ from .seatbelt_link_probe import VolumeIdentityError, _kernel, _scratch_parent, 
 
 __all__ = (
     "REQUIRED_ARMS",
+    "measured_policy",
     "policy_digest",
     "probe",
     "read_record_dir",
@@ -128,6 +129,14 @@ def policy_digest(policy: SeatbeltPolicy) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def measured_policy(workspace: str | os.PathLike[str]) -> SeatbeltPolicy:
+    """The policy the probe measures for ``workspace``: the write set's policy, with a uv cache
+    of its own as a write-capable API leg gets, and read roots with nothing beyond the system
+    set. The probe runs its arms under it, and the launch check builds it again for a record's
+    own workspace to compare digests, so the two cannot drift apart."""
+    return SeatbeltPolicy.for_workspace(Path(workspace), per_leg_uv_cache=True, read_roots=())
+
+
 def _record_path(uuid: str) -> Path:
     return read_record_dir() / f"volume-{uuid}.json"
 
@@ -187,9 +196,7 @@ def _probe(root: Path) -> tuple[dict[str, dict[str, Any]], str, tuple[str, ...],
     outside.parent.mkdir()
     outside.write_text("outside text\n", encoding="utf-8")
     (ws / "outside-alias").symlink_to(outside)
-    # The write set's policy for this workspace, with a uv cache of its own as a write-capable
-    # API leg gets, and read roots with nothing beyond the system set.
-    policy = SeatbeltPolicy.for_workspace(ws, per_leg_uv_cache=True, read_roots=())
+    policy = measured_policy(ws)
     read_roots = policy.read_roots or ()
     for path in (outside, root):
         for readable in (*policy.writable_roots, *read_roots):
@@ -327,9 +334,7 @@ def _record_problem(uuid: str) -> str | None:
     if not isinstance(workspace, str) or not workspace.startswith("/"):
         return "has a read probe record naming no workspace"
     try:
-        measured = SeatbeltPolicy.for_workspace(
-            Path(workspace), per_leg_uv_cache=True, read_roots=()
-        )
+        measured = measured_policy(workspace)
     except ConfigurationError as exc:
         return f"has a read probe record whose policy cannot be built again ({exc})"
     if record.get("policy_sha256") != policy_digest(measured):

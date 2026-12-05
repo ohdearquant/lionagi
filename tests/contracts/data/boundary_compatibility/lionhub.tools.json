@@ -58,7 +58,7 @@
       "__all__ = (\n    \"REQUIRED_ARMS\",\n    \"VolumeIdentityError\",\n    \"link_record_dir\",\n    \"probe\",\n    \"require_passing_link_record\",\n    \"volume_identity\",\n    \"write_record\",\n)"
     ],
     "lionhub/src/lionhub/tools/seatbelt_read_probe.py": [
-      "__all__ = (\n    \"REQUIRED_ARMS\",\n    \"policy_digest\",\n    \"probe\",\n    \"read_record_dir\",\n    \"require_passing_read_record\",\n    \"write_record\",\n)"
+      "__all__ = (\n    \"REQUIRED_ARMS\",\n    \"measured_policy\",\n    \"policy_digest\",\n    \"probe\",\n    \"read_record_dir\",\n    \"require_passing_read_record\",\n    \"write_record\",\n)"
     ],
     "lionhub/src/lionhub/tools/types.py": [
       "__all__ = (\n    \"CodingToolkit\",\n    \"ReaderTool\",\n    \"EditorTool\",\n    \"BashTool\",\n    \"SearchTool\",\n    \"ContextTool\",\n    \"chunk\",\n)"
@@ -189,6 +189,7 @@
     ],
     "lionhub/src/lionhub/tools/seatbelt_read_probe.py": [
       "main",
+      "measured_policy",
       "policy_digest",
       "probe",
       "read_record_dir",
