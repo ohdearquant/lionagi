@@ -2029,6 +2029,10 @@ async def ndjson_from_cli(
             # The child has exited, so its end of the pipe is closed and the write ends at once.
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(shield_quietly(stdin_task), timeout=2.0)
+            if stdin_unwritten is None and not stdin_task.done():
+                # Another process holds the pipe's read end (a child the CLI started) and
+                # reads nothing, so the rest of the prompt is still waiting to go in.
+                stdin_unwritten = "the write was still waiting 2 s after the CLI exited"
             if stdin_unwritten is not None:
                 on_input_incomplete(
                     f"The CLI closed its input before the whole {len(stdin_payload):,}-byte "
