@@ -4752,8 +4752,9 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argu
             "A file under the working directory that holds the --completion-marker text until "
             "the task is done. When a turn ends with the text still there, or the file missing, "
             "the run takes another turn on the same branch, up to --max-continuations; after "
-            "the last it ends completed_empty (run.completed_empty.marker_present). Defaults to "
-            "the profile's completion_marker.file."
+            "the last it ends completed_empty (run.completed_empty.marker_present). The path "
+            "holds no control, format or surrogate character and no line or paragraph "
+            "separator. Defaults to the profile's completion_marker.file."
         ),
     )
     agent.add_argument(
@@ -4763,7 +4764,8 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argu
         default=None,
         help=(
             "The one line of text, at most 200 characters, that --completion-file holds until "
-            "the task is done. Defaults to the profile's completion_marker.text."
+            "the task is done. The text holds no control, format or surrogate character and no "
+            "line or paragraph separator. Defaults to the profile's completion_marker.text."
         ),
     )
     agent.add_argument(
