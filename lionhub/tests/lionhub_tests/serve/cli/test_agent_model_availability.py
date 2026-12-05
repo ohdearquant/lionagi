@@ -133,7 +133,7 @@ async def test_an_unknown_model_runs_and_the_launch_says_so(monkeypatch, tmp_pat
     assert not (home / "calls").exists()
     (note,) = [note for note in notes if "availability" in note]
     assert note.startswith(f"model 'gpt-5.5' on the codex home {home}: ")
-    assert "not verified" in note and "no sign-in" in note
+    assert "availability unknown" in note and "no sign-in" in note
     (recorded,) = set(map(json.dumps, _recorded(seen)))
     recorded = json.loads(recorded)
     assert (recorded["model"], recorded["availability"]) == ("gpt-5.5", "unknown")
