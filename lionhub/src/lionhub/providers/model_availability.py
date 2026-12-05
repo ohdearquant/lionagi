@@ -93,7 +93,7 @@ _RECORD_MAX_BYTES = 4 * 1024 * 1024
 # The longest reason a shared record may carry into a run's answer.
 _RECORD_REASON_MAX_CHARS = 2000
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-# The shared directory is opened once, without following a link, and the files in it are
+# The shared directory is opened once, refusing a link at its own name, and the files in it are
 # reached through that descriptor. Where a file cannot be opened relative to a directory,
 # each check lists on its own. os.replace takes dir_fd wherever os.rename does (both call
 # renameat), but os.supports_dir_fd names only os.rename.
@@ -291,13 +291,13 @@ async def _shared_codex_listing(
     home>.lock`` while it reads the record beside it and, when there is no record of the
     interval, lists and writes one, so one listing per home runs at a time. A check that waits
     longer than the listing timeout and ``_LOCK_GRACE`` for the lock answers without a list.
-    The directory is opened once, without following a link, and checked as opened; the lock,
-    the record and the record's temporary file are reached through that descriptor, so renaming
-    the directory's entry afterwards does not move them. Where the platform has no ``fcntl`` or
-    cannot open a file relative to a directory, the directory is not a directory of the current
-    user's that no one else may use, the lock is not a regular file of theirs that no one else
-    may read or write, or the directory, the lock or the record cannot be had, it lists on its
-    own.
+    The directory is opened once, refusing a link at its own name, and checked as opened; the
+    lock, the record and the record's temporary file are reached through that descriptor, so
+    renaming the directory's entry afterwards does not move them. Where the platform has no
+    ``fcntl`` or cannot open a file relative to a directory, the directory is not a directory
+    of the current user's that no one else may use, the lock is not a regular file of theirs
+    that no one else may read or write, or the directory, the lock or the record cannot be had,
+    it lists on its own.
     """
     try:
         import fcntl
@@ -346,14 +346,17 @@ async def _shared_codex_listing(
         return listing, None
     finally:
         # Closing the lock's descriptor releases the lock.
-        os.close(fd)
-        os.close(directory_fd)
+        try:
+            os.close(fd)
+        finally:
+            os.close(directory_fd)
 
 
 def _open_shared(directory: Path, name: str) -> tuple[int, int] | None:
     """*directory* and the lock *name* names in it, as open descriptors, or None when either is
-    not the current user's alone. The directory is created if it is missing, opened without
-    following a link and checked as opened; the lock is opened through it. An OSError is raised."""
+    not the current user's alone. The directory is created if it is missing, opened with a link
+    at its own name refused, and checked as opened; the lock is opened through it. An OSError
+    is raised."""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     with contextlib.ExitStack() as opened:
         directory_fd = os.open(directory, _SHARED_DIR_FLAGS)
