@@ -221,9 +221,13 @@ never strands it. Once a run has released the lock it writes nothing more to the
 
 Limits. The review digest covers the artifact text and settings only. A reviewer that
 reads files beyond the artifact is not guarded against those files changing between
-runs. A file implement names outside the workspace's repository is not guarded. A
-checkpoint is input that a caller may hand over, so it carries no secret beyond what
-the stage events already hold, and it is only as private as the path it is written to.
+runs. An implement unit whose change names a path outside the workspace's repository
+is not recorded, because the guard reads only the repository; a
+`checkpoint_unit_skipped` notice names those paths. Such a change is never reused: a
+resume reuses the plan and runs implement again, once the workspace is as the plan unit
+recorded it. A checkpoint is input that a caller may hand over, so it carries no secret
+beyond what the stage events already hold, and it is only as private as the path it is
+written to.
 
 ## Context
 

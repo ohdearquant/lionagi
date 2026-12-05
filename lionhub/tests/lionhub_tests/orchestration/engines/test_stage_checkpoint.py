@@ -585,6 +585,58 @@ async def test_coding_resume_refuses_a_tracked_file_edited_after_the_plan(tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_coding_does_not_record_a_change_naming_a_path_outside_the_repository(
+    tmp_path, monkeypatch
+):
+    ws, git, ckpt = _workspace(tmp_path)
+    notes: list = []
+    eng, run = _coding(git, monkeypatch, notes=notes, max_fix_rounds=0)
+
+    def write_foo():
+        (ws / "foo.py").write_text("x = 1\n")
+        git.listed["foo.py"] = "??"
+
+    change = ChangeProposed(
+        summary="add foo", files_touched=["foo.py", "../outside.py"], plan_ref="W-1"
+    )
+    agents = {
+        "plan": _Agent(run, [WorkPlanned(approach="add foo")]),
+        "implement": _Agent(run, [change], before=write_foo),
+        "verify": _verdict(run),
+    }
+
+    async def make(role, *, name=None, **kw):
+        return agents[name]
+
+    monkeypatch.setattr(run, "make_agent", make)
+    await eng._run(run, "add foo", test_cmd=_FAIL, workspace=str(ws), checkpoint=str(ckpt))
+    assert [u["unit"] for u in json.loads(ckpt.read_text())["units"]] == ["plan"]
+    skipped = [n for n in notes if n.get("type") == "checkpoint_unit_skipped"]
+    assert [(n["unit"], n["outside_repository"]) for n in skipped] == [
+        ("implement", ["../outside.py"])
+    ]
+
+    # The change's own edit is still in the workspace, so the plan cannot be reused yet.
+    with pytest.raises(CheckpointError, match="plan unit completed; moved: foo.py"):
+        await _resume(ws, git, ckpt, monkeypatch, agents=lambda run: {})
+
+    (ws / "foo.py").unlink()
+    del git.listed["foo.py"]
+
+    def again(run):
+        return {
+            "implement": _Agent(run, [ChangeProposed(summary="add foo")], before=write_foo),
+            "verify": _verdict(run),
+        }
+
+    resumed: list = []
+    result, run, made = await _resume(ws, git, ckpt, monkeypatch, agents=again, notes=resumed)
+    assert made == ["implement", "verify"]
+    assert result.passed is True
+    assert [n["stage"] for n in _reused(resumed)] == ["plan"]
+
+
+@pytest.mark.asyncio
 async def test_coding_refuses_a_checkpoint_outside_a_git_working_tree(tmp_path, monkeypatch):
     ws, git, ckpt = _workspace(tmp_path)
     git.top = None

@@ -812,14 +812,22 @@ class CodingEngine(Engine):
         """Save *unit* with the workspace as it stands now; nothing without a checkpoint.
 
         *extra* names files the stage said it touched, relative to the workspace or
-        absolute, so a file that ended clean or ignored is still guarded. A workspace that
-        cannot be read is reported as ``checkpoint_write_failed`` and the unit is not saved.
+        absolute, so a file that ended clean or ignored is still guarded. A unit that names
+        a path outside the repository is not saved, because the guard cannot read that path;
+        it is reported as ``checkpoint_unit_skipped``, so a resume runs the stage again. A
+        workspace that cannot be read is reported as ``checkpoint_write_failed`` and the
+        unit is not saved.
         """
         store = run._checkpoint
         top = run._checkpoint_top
         if store is None or top is None:
             return
+        extra = list(extra)
         names = [_repo_path(top, path, run.workspace) for path in extra]
+        outside = [os.fspath(path) for path, name in zip(extra, names, strict=True) if name is None]
+        if outside:
+            run.notify("checkpoint_unit_skipped", unit=unit, outside_repository=outside)
+            return
         try:
             current = await self._workspace_state(
                 run, store, extra=[name for name in names if name is not None]
