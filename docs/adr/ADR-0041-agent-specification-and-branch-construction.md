@@ -79,9 +79,10 @@ Decision:
   not a regular file cannot stall the check. A check lists on its own when it cannot create the
   directory or the lock, when the directory is a link or is not a directory of the current
   user's that no one else may read, write or enter, or when it runs where there is no `fcntl`.
-  The fetched-during-the-check test compares the cache's `fetched_at` with the check's exact start: codex-cli 0.173.0 writes it with six fraction digits
-  and `Z` (27 characters, measured 2026-12-05), and a stamp with no fraction is read as the start
-  of its second, so one written in the second the check began is not taken as fetched during it.
+  The fetched-during-the-check test compares the cache's `fetched_at` with the check's exact
+  start: codex-cli 0.173.0 writes it with six fraction digits and `Z` (27 characters, measured
+  2026-12-05), and a stamp with no fraction is read as the start of its second, so one written
+  in the second the check began is not taken as fetched during it.
   The Antigravity probe stays per run.
 
 Consequences: a reader of `run.json` or of the `--notify` notice can tell a run that answered the
