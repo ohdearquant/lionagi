@@ -58,6 +58,8 @@ __all__ = (
     "profile_deny_read_refusal",
     "profile_read_roots",
     "profile_read_roots_refusal",
+    "read_roots_refusal",
+    "refuse_unheld_read_roots",
     "resolve_child_sandbox",
     "run_state_paths",
     "warn_project_child_sandbox",
@@ -921,6 +923,34 @@ def profile_read_roots_refusal(
             return _READ_ROOTS_REFUSAL_GEMINI
         return _READ_ROOTS_REFUSAL_GEMINI_NO_SEATBELT
     return f"the {provider or 'unknown'} provider has no child sandbox to hold them"
+
+
+def read_roots_refusal(profile: str | None, reason: str) -> ConfigurationError:
+    """The refusal of a run that cannot hold the ``read_roots`` of the agent profile named
+    ``profile`` (None when the caller has no name for it), ``reason`` saying why. Every route
+    that refuses the roots words it this way (ADR-0041 Amendment 14)."""
+    named = f"agent profile {profile!r}" if profile else "the agent profile"
+    return ConfigurationError(
+        f"{named} declares read_roots, which this run cannot hold: {reason}. Run the profile "
+        "on an API model with 'api_tools: write', or remove read_roots from it."
+    )
+
+
+def refuse_unheld_read_roots(
+    profile: str | None, provider: str, *, is_cli: bool, api_tools: str | None = None
+) -> None:
+    """Refuse a run on ``provider`` that cannot hold the ``read_roots`` of the agent profile
+    named ``profile``: the child sandbox is switched off, so nothing holds them, or
+    :func:`profile_read_roots_refusal` names a reason, which ``is_cli`` and ``api_tools`` feed.
+
+    Raises:
+        ConfigurationError: the run cannot hold the roots.
+    """
+    if not resolve_child_sandbox(None).enabled:
+        raise _sandbox_off_refusal(profile, "read_roots")
+    reason = profile_read_roots_refusal(provider, is_cli=is_cli, api_tools=api_tools)
+    if reason is not None:
+        raise read_roots_refusal(profile, reason)
 
 
 def _global_settings() -> dict:

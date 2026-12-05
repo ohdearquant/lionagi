@@ -117,33 +117,21 @@ def _hold_profile_read_roots(
         ConfigurationError: the profile declares roots that a model here cannot hold, or the
             child sandbox is switched off.
     """
-    from .child_sandbox import (
-        _declared_read_roots,
-        _sandbox_off_refusal,
-        profile_read_roots_refusal,
-        resolve_child_sandbox,
-    )
+    from .child_sandbox import _declared_read_roots, refuse_unheld_read_roots
 
     if entries is _LOAD_PROFILE:
         entries = _declared_read_roots(sandbox_profile)
     if entries is None:
         return
-    if not resolve_child_sandbox(None).enabled:
-        raise _sandbox_off_refusal(sandbox_profile, "read_roots")
     for model in models:
         # Only an API model's tools run under the spec's seatbelt policy.
         held = not model.is_cli and getattr(spec, "_profile_read_roots", None) == tuple(entries)
-        reason = profile_read_roots_refusal(
+        refuse_unheld_read_roots(
+            sandbox_profile,
             _canonical_provider(model.endpoint.config.provider),
             is_cli=bool(model.is_cli),
             api_tools="write" if held else None,
         )
-        if reason is not None:
-            raise ConfigurationError(
-                f"agent profile {sandbox_profile!r} declares read_roots, which this run cannot "
-                f"hold: {reason}. Run the profile on an API model with 'api_tools: write', or "
-                "remove read_roots from it."
-            )
 
 
 def _api_effort_kwargs(provider: str, model: str, effort: str, *, origin: str = "explicit") -> dict:
