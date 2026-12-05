@@ -983,24 +983,51 @@ def _sqlite_filename(url: str) -> tuple[str, bool] | None:
     None when the URL cannot be read that way."""
     from sqlalchemy.dialects.sqlite.aiosqlite import SQLiteDialect_aiosqlite
     from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError
 
     try:
         (filename,), options = SQLiteDialect_aiosqlite().create_connect_args(make_url(url))
-    except Exception:  # noqa: BLE001 -- the connect itself reports a URL it cannot open
+    except (ArgumentError, ValueError):
+        # A URL SQLAlchemy cannot parse, one with a host or credentials, or a driver option
+        # that does not convert to its type. The connect itself reports it.
         return None
     return filename, bool(options.get("uri"))
 
 
 #: The lock of a store whose file name could not be read from its URL: all such stores share it.
 _UNNAMED_STORE_LOCK = StoreLock()
+#: The masked URLs whose fallback to :data:`_UNNAMED_STORE_LOCK` has been logged, once each.
+_UNNAMED_STORES_LOGGED: set[str] = set()
 
 
 def _wal_index_lock_for_url(url: str) -> StoreLock:
     named = _sqlite_filename(url)
     if named is None:
+        masked = mask_db_url(url)
+        with _WAL_INDEX_LOCKS_GUARD:
+            first = masked not in _UNNAMED_STORES_LOGGED
+            _UNNAMED_STORES_LOGGED.add(masked)
+        if first:
+            _log.warning(
+                "The store file of %s could not be read from its URL, so its connections share "
+                "one log-index lock with every other such store and can wait on each other.",
+                masked,
+            )
         return _UNNAMED_STORE_LOCK
     filename, uri = named
     return wal_index_lock(filename, uri=uri)
+
+
+@contextlib.contextmanager
+def _holding_wal_index_lock(url: str) -> Generator[None, None, None]:
+    """Hold the :func:`wal_index_lock` of the store *url* names, taken the way a connect
+    listener takes it (:func:`_take_wal_index_lock`), and release it however the block ends."""
+    lock = _wal_index_lock_for_url(url)
+    _take_wal_index_lock(lock)
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 def _take_wal_index_lock(lock: StoreLock) -> None:
@@ -1075,9 +1102,7 @@ def make_engine(url: str, *, before_settings=None, **overrides):
             cursor = dbapi_conn.cursor()
             cursor.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
             # The connection's first reads of the store, and of its log's index, are below.
-            wal_lock = _wal_index_lock_for_url(url)
-            _take_wal_index_lock(wal_lock)
-            try:
+            with _holding_wal_index_lock(url):
                 if before_settings is not None:
                     try:
                         before_settings(dbapi_conn)
@@ -1092,8 +1117,6 @@ def make_engine(url: str, *, before_settings=None, **overrides):
                         raise
                 if _switch_to_wal(cursor) == "wal":
                     _warn_if_wal_reset_unfixed()
-            finally:
-                wal_lock.release()
             cursor.execute("PRAGMA synchronous = NORMAL")
             cursor.execute("PRAGMA foreign_keys = ON")
             cursor.execute("PRAGMA cache_size = -64000")
@@ -1164,12 +1187,8 @@ def make_compatibility_engine(url: str, guard, **overrides):
             cursor.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
             cursor.close()
             # The guard's setup holds the connection's first reads of the store.
-            wal_lock = _wal_index_lock_for_url(url)
-            _take_wal_index_lock(wal_lock)
-            try:
+            with _holding_wal_index_lock(url):
                 guard.configure(dbapi_conn, connection_record)
-            finally:
-                wal_lock.release()
         except BaseException:
             # SQLAlchemy does not close a connection whose connect listener raised, and its
             # driver thread would outlive the refusal.
