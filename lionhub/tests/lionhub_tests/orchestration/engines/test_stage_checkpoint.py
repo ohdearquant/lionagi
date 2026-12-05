@@ -227,6 +227,7 @@ def test_porcelain_paths_reads_both_sides_of_a_rename():
     listing = b"?? a b.py\0R  new.py\0old.py\0 M c.py\0"
     assert _porcelain_paths(listing) == ["a b.py", "new.py", "old.py", "c.py"]
     assert _porcelain_paths(b"") == []
+    assert _porcelain_paths(b"?? nested/\0") == ["nested"]
 
 
 def test_repo_path_keeps_paths_inside_the_repository(tmp_path):
@@ -637,6 +638,22 @@ async def test_coding_does_not_record_a_change_naming_a_path_outside_the_reposit
     assert [n["stage"] for n in _reused(resumed)] == ["plan"]
 
 
+@pytest.mark.asyncio
+async def test_coding_resume_accepts_an_untracked_nested_repository(tmp_path, monkeypatch):
+    ws, git, ckpt = _workspace(tmp_path)
+    # Git lists a nested repository it does not enter with a trailing slash.
+    (ws / "nested" / ".git").mkdir(parents=True)
+    git.listed["nested/"] = "??"
+    await _first_coding_run(ws, git, ckpt, monkeypatch)
+    assert json.loads(ckpt.read_text())["units"][1]["state"]["paths"]["nested"] == "dir"
+
+    notes: list = []
+    result, _run, made = await _resume(ws, git, ckpt, monkeypatch, notes=notes)
+    assert made == ["verify"]
+    assert result.passed is True
+    assert [n["stage"] for n in _reused(notes)] == ["plan", "implement"]
+
+
 @pytest.mark.parametrize(
     "key", ["/etc/hosts", "../outside.py", "a/../README", "./README", "", "out/x"]
 )
@@ -700,6 +717,9 @@ async def test_coding_guard_reads_a_real_repository(tmp_path, monkeypatch):
     _git(ws, "add", "README", "old name.txt")
     _git(ws, "commit", "-m", "init", "--no-gpg-sign")
     _git(ws, "mv", "old name.txt", "new name.txt")
+    # An untracked nested repository, which git lists as a directory it does not enter.
+    (ws / "nested").mkdir()
+    _git(ws / "nested", "init")
     ckpt = tmp_path / "ckpt.json"
 
     eng = CodingEngine(repair_retries=0)
@@ -716,8 +736,9 @@ async def test_coding_guard_reads_a_real_repository(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="implementer down"):
         await eng._run(run, "add foo", test_cmd=_PASS, workspace=str(ws), checkpoint=str(ckpt))
     paths = json.loads(ckpt.read_text())["units"][0]["state"]["paths"]
-    assert set(paths) == {"new name.txt", "old name.txt"}
+    assert set(paths) == {"new name.txt", "old name.txt", "nested"}
     assert paths["old name.txt"] == "absent"
+    assert paths["nested"] == "dir"
 
     def reopen():
         again = CodingEngine(repair_retries=0)

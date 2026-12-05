@@ -1546,7 +1546,11 @@ def _check_units(store: StageCheckpoint) -> None:
 
 
 def _porcelain_paths(listing: bytes) -> list[str]:
-    """Every path in ``git status --porcelain=v1 -z`` output, both sides of a rename or copy."""
+    """Every path in ``git status --porcelain=v1 -z`` output, both sides of a rename or copy.
+
+    Git lists an untracked directory it does not enter, such as a nested repository, with
+    a trailing slash; the slash is dropped so the path has the form the guard records.
+    """
     entries = listing.split(b"\0")
     paths: list[str] = []
     i = 0
@@ -1556,7 +1560,7 @@ def _porcelain_paths(listing: bytes) -> list[str]:
         if len(entry) < 4:
             continue
         status = entry[:2]
-        paths.append(os.fsdecode(entry[3:]))
+        paths.append(os.fsdecode(entry[3:]).rstrip("/"))
         if b"R" in status or b"C" in status:
             # -z writes the original path as the next entry, with no status of its own.
             if i < len(entries) and entries[i]:
