@@ -185,6 +185,10 @@ breaking field removal/rename; adding a field (with a default) is non-breaking.
   caller that ignores validity still gets a sane aggregate, but a billing
   consumer that checks `is_valid` can distinguish a genuine full-cache hit
   from a provider sending garbage.
+- **Provider token counts.** Hook summaries and API-run records read non-negative integer
+  counts below 2⁶³ from the input and output fields or their prompt and completion aliases.
+  A malformed primary count leaves a valid alias eligible. Missing counts remain absent in
+  the run record and contribute zero to a hook summary with a valid companion count.
 - **Cache-write lifetimes.** A provider may report its cache writes split by
   lifetime, under `usage.cache_creation` (`ephemeral_5m_input_tokens` /
   `ephemeral_1h_input_tokens`), beside the `cache_creation_input_tokens` total
