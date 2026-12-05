@@ -328,7 +328,8 @@ class DependencyAwareExecutor:
         inheritance, so ``inherit_context`` on any branch other than the primary
         dependency's would run without the history it asked for (ADR-0023 Amendment 2).
         On the primary dependency's own branch the conversation is already shared. A
-        primary dependency with no ``branch_id`` counts as another branch.
+        primary dependency with no ``branch_id`` counts as another branch. An operation
+        with no primary dependency has nothing to inherit and is not refused.
         """
 
         def label(operation: Operation) -> str:
@@ -343,7 +344,9 @@ class DependencyAwareExecutor:
             if not node.metadata.get("inherit_context"):
                 continue
             primary_id = node.metadata.get("primary_dependency")
-            primary = nodes.get(primary_id, None) if primary_id is not None else None
+            if primary_id is None:
+                continue
+            primary = nodes.get(primary_id, None)
             if not isinstance(primary, Operation):
                 primary = None
             primary_branch = primary.branch_id if primary is not None else None

@@ -639,7 +639,8 @@ during the current execution still appears in `completed_operations`; that alias
 An operation that sets `inherit_context` and names its own `branch_id` must name the same
 `branch_id` as its primary dependency. Otherwise branch preallocation raises `OperationError`
 before any operation is invoked, naming the operation, its branch and the primary dependency. A
-primary dependency with no `branch_id` counts as a different branch. On the same branch the
+primary dependency with no `branch_id` counts as a different branch. An operation with no
+primary dependency has nothing to inherit and is not refused. On the same branch the
 conversation is already shared, and nothing is copied. Explicit-branch precedence under D3 is
 unchanged; only this combination, which previously ran without the history it asked for, is
 refused. The refusal applies whether or not the explicit branch resolves, so D3's lookup-miss

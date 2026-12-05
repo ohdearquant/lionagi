@@ -115,6 +115,20 @@ async def test_primary_dependency_without_a_branch_counts_as_another_branch():
 
 
 @pytest.mark.asyncio
+async def test_operation_without_a_primary_dependency_is_not_refused():
+    b = _mock_branch("b")
+    session = _session_with(b)
+    builder = OperationGraphBuilder()
+    solo = builder.add_operation("chat", node_id="solo", branch=b, instruction="q1")
+    graph = builder.get_graph()
+    graph.internal_nodes[solo].metadata["inherit_context"] = True
+
+    result = await flow(session, graph, parallel=False)
+
+    assert solo in result["completed_operations"]
+
+
+@pytest.mark.asyncio
 async def test_operation_on_the_primary_dependency_branch_runs_and_shares_it():
     a = _mock_branch("a")
     session = _session_with(a)
