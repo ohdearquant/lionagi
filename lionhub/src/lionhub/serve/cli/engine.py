@@ -95,6 +95,15 @@ def add_engine_subparser(subparsers: argparse._SubParsersAction) -> None:
             "and 'hypothesis' kinds)."
         ),
     )
+    run_parser.add_argument(
+        "--checkpoint",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Stage checkpoint file ('review' and 'coding' kinds). Completed stages are "
+            "saved there, and a run that finds the file resumes from them."
+        ),
+    )
 
     # ── Hypothesis-specific flags ──────────────────────────────────────
     run_parser.add_argument(
@@ -246,6 +255,11 @@ async def _do_engine_run_bound(args: argparse.Namespace) -> int:
     elif kind == "hypothesis":
         if args.export_dir:
             run_kwargs["export_dir"] = args.export_dir
+    if getattr(args, "checkpoint", None):
+        if kind in ("review", "coding"):
+            run_kwargs["checkpoint"] = args.checkpoint
+        else:
+            warn("--checkpoint only applies to the 'review' and 'coding' kinds; ignored")
 
     # Spec JSON stored in DB represents the user-visible call parameters.
     spec_for_db: dict[str, Any] = {meta["pos_arg"]: spec, **run_kwargs}

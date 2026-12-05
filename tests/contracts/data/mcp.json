@@ -728,6 +728,11 @@
             "description": "Directory to save engine outputs to (optional; supported by 'coding' and 'hypothesis' kinds).",
             "x-flag": "--export-dir"
           },
+          "checkpoint": {
+            "type": "string",
+            "description": "Stage checkpoint file ('review' and 'coding' kinds). Completed stages are saved there, and a run that finds the file resumes from them.",
+            "x-flag": "--checkpoint"
+          },
           "dedup_repo": {
             "type": "string",
             "description": "GitHub repo to check findings against before extraction ('hypothesis' kind only). Findings whose mechanism an existing open or closed issue already covers are recorded and not expanded; certified-new findings land in the export's filing queue. The engine never files issues itself.",

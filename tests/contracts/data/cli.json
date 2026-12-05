@@ -1787,6 +1787,17 @@
                 },
                 {
                   "option_strings": [
+                    "--checkpoint"
+                  ],
+                  "dest": "checkpoint",
+                  "required": false,
+                  "nargs": null,
+                  "default": null,
+                  "choices": null,
+                  "help": "Stage checkpoint file ('review' and 'coding' kinds). Completed stages are saved there, and a run that finds the file resumes from them."
+                },
+                {
+                  "option_strings": [
                     "--dedup-repo"
                   ],
                   "dest": "dedup_repo",

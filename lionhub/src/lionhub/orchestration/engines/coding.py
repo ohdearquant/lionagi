@@ -12,8 +12,10 @@ import logging
 import os
 import re
 import shlex
+import subprocess
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from time import monotonic
 from typing import Any
 
@@ -26,6 +28,14 @@ from lionhub.tools._subprocess import _SHELL_CONTROL, _subprocess_sync
 from lionhub.tools.command_env import normalize_command_env_allowlist
 from lionhub.tools.command_env_metadata import command_environment
 
+from .checkpoint import (
+    CheckpointError,
+    StageCheckpoint,
+    input_digest,
+    path_digest,
+    record_unit,
+    workspace_moves,
+)
 from .engine import ChainEvent, ChainRun, Engine, EngineEvent, EngineRun
 
 logger = logging.getLogger("lionagi.engines")
@@ -361,6 +371,14 @@ class CodingRun(ChainRun):
         self._aborted: bool = False
         # One entry per stage that ran past its wall-clock limit, for the run's result.
         self._stage_overruns: list[dict[str, Any]] = []
+        # Stage checkpoint (ADR-0034 Amendment 5), and the top of the workspace's repository
+        # that its recorded paths are relative to.
+        self._checkpoint: StageCheckpoint | None = None
+        self._checkpoint_top: Path | None = None
+        # The planner emitted nothing and the plan is the raw task.
+        self._plan_degraded: bool = False
+        # The change came from the checkpoint, so no implementer leg ran in this run.
+        self._implement_reused: bool = False
 
     # -- typed overrides (narrower signatures than the Any base) ---------------
 
@@ -453,6 +471,13 @@ def _render_report(run: CodingRun, report: str) -> str:
 # --- Engine ---
 
 
+# Stage checkpoint units (ADR-0034 Amendment 5).
+_PLAN_UNIT = "plan"
+_IMPLEMENT_UNIT = "implement"
+# A workspace refusal names this many moved paths and counts the rest.
+_MOVED_NAMED = 20
+
+
 class CodingEngine(Engine):
     """Gated plan/implement/test/fix/verify engine (stateless config). See docs/reference/engines.md for parameter details."""
 
@@ -512,17 +537,26 @@ class CodingEngine(Engine):
         test_cmd: str | list[str],
         workspace: str | None = None,
         export_dir: str | Path | None = None,
+        checkpoint: str | Path | None = None,
         session: Any = None,
         on_event: Any = None,
         on_branch_created: Any = None,
     ) -> CodeResultRecorded:
-        """Normalize *spec* exactly once before creating run state; raises ValueError/TypeError for malformed specs before session initialization."""
+        """Normalize *spec* exactly once before creating run state; raises ValueError/TypeError for malformed specs before session initialization.
+
+        With *checkpoint*, the plan and the implemented change are saved to that file with
+        the workspace as it stood, and a run that finds the file reuses them when the
+        workspace has not moved (ADR-0034 Amendment 5). Test, fix and verify always run.
+        """
         task_text, experiment_ref = _normalize_spec(spec)  # raises on bad input
+        # Passed only when set, so an override of _run without the parameter still runs.
+        extra: dict[str, Any] = {} if checkpoint is None else {"checkpoint": checkpoint}
         return await super().run(
             spec,
             test_cmd=test_cmd,
             workspace=workspace,
             export_dir=export_dir,
+            **extra,
             _normalized=(task_text, experiment_ref),
             session=session,
             on_event=on_event,
@@ -537,6 +571,7 @@ class CodingEngine(Engine):
         test_cmd: str | list[str],
         workspace: str | None = None,
         export_dir: str | Path | None = None,
+        checkpoint: str | Path | None = None,
         _normalized: tuple[str, str] | None = None,
     ) -> CodeResultRecorded:
         """Drive *spec* through plan -> implement -> test -> [fix loop] -> verify -> conclude; returns the terminal CodeResultRecorded."""
@@ -566,42 +601,71 @@ class CodingEngine(Engine):
         if lint_warnings:
             run._spec_lint_warnings = lint_warnings
 
-        plan = await self._plan(run)
-        # Snapshot before the implementer runs so the post-implement check
-        # computes a delta, not an absolute status read.
-        run._ws_baseline = await self._capture_ws_baseline(run)
-        change = await self._implement(run, plan)
-        if run._aborted:
-            return await self._conclude(run, passed=False, caveat="stage aborted by watchdog")
-        if change is None:
-            # Emission is metadata; the workspace delta is ground truth. Delta
-            # non-empty -> proceed to test gate; empty -> no-change verdict.
-            delta, check_failed = await self._workspace_changed(run)
-            run._ws_delta = delta
-            if check_failed:
-                # Cannot prove workspace unchanged — treat as unknown, not no-work.
-                run.notify("workspace_check_failed")
-                change = run.collect(
-                    ChangeProposed(
-                        summary="(synthesized — workspace check failed; test gate is authoritative)",
-                        files_touched=[],
-                        plan_ref=plan.eid,
+        if checkpoint is not None:
+            # Read, locked and checked against the workspace before any agent is made.
+            run._checkpoint = await self._open_checkpoint(run, checkpoint)
+        try:
+            return await self._run_stages(run)
+        finally:
+            if run._checkpoint is not None:
+                run._checkpoint.close()
+
+    async def _run_stages(self, run: CodingRun) -> CodeResultRecorded:
+        store = run._checkpoint
+        if store is not None and store.has(_PLAN_UNIT):
+            plan = await self._reuse_plan(run)
+        else:
+            plan = await self._plan(run)
+            if not run._plan_degraded:
+                await self._record_workspace_unit(run, _PLAN_UNIT, [plan])
+        if store is not None and store.has(_IMPLEMENT_UNIT):
+            change = await self._reuse_implement(run)
+        else:
+            # Snapshot before the implementer runs so the post-implement check
+            # computes a delta, not an absolute status read.
+            run._ws_baseline = await self._capture_ws_baseline(run)
+            change = await self._implement(run, plan)
+            if run._aborted:
+                return await self._conclude(run, passed=False, caveat="stage aborted by watchdog")
+            if change is None:
+                # Emission is metadata; the workspace delta is ground truth. Delta
+                # non-empty -> proceed to test gate; empty -> no-change verdict.
+                delta, check_failed = await self._workspace_changed(run)
+                run._ws_delta = delta
+                if check_failed:
+                    # Cannot prove workspace unchanged — treat as unknown, not no-work.
+                    run.notify("workspace_check_failed")
+                    change = run.collect(
+                        ChangeProposed(
+                            summary="(synthesized — workspace check failed; test gate is authoritative)",
+                            files_touched=[],
+                            plan_ref=plan.eid,
+                        )
                     )
-                )
-            elif not delta:
-                return await self._conclude(
-                    run, passed=False, caveat="implementer emitted no change"
-                )
-            else:
-                # Work detected despite emission failure — synthesize a minimal
-                # ChangeProposed and proceed; treat the emission gap as a warning.
-                run.notify("metadata_missing", work_detected=True, files=delta)
-                change = run.collect(
-                    ChangeProposed(
-                        summary="(synthesized from workspace — implementer emitted no structured change)",
-                        files_touched=delta,
-                        plan_ref=plan.eid,
+                elif not delta:
+                    return await self._conclude(
+                        run, passed=False, caveat="implementer emitted no change"
                     )
+                else:
+                    # Work detected despite emission failure — synthesize a minimal
+                    # ChangeProposed and proceed; treat the emission gap as a warning.
+                    run.notify("metadata_missing", work_detected=True, files=delta)
+                    change = run.collect(
+                        ChangeProposed(
+                            summary="(synthesized from workspace — implementer emitted no structured change)",
+                            files_touched=delta,
+                            plan_ref=plan.eid,
+                        )
+                    )
+            # A change is reused only on top of the plan it implemented.
+            if store is not None and store.has(_PLAN_UNIT):
+                changes = run.events_of(ChangeProposed)
+                await self._record_workspace_unit(
+                    run,
+                    _IMPLEMENT_UNIT,
+                    changes,
+                    extra=[path for c in changes for path in c.files_touched],
+                    more={"baseline": run._ws_baseline, "delta": list(run._ws_delta)},
                 )
 
         tests = await self._test(run, change, round_no=0)
@@ -610,6 +674,213 @@ class CodingEngine(Engine):
             return await self._conclude(run, passed=False, caveat="stage aborted by watchdog")
         await self._verify(run, plan, change, tests)
         return await self._conclude(run, passed=tests.passed)
+
+    # -- checkpoint -------------------------------------------------------------
+
+    async def _open_checkpoint(self, run: CodingRun, checkpoint: str | Path) -> StageCheckpoint:
+        """Lock and read *checkpoint* for this task, workspace and settings, or raise.
+
+        The last unit the file holds must find the workspace as that unit recorded it: the
+        same HEAD, every recorded path in the same state, and no path that ``git status``
+        lists now and the record does not name.
+        """
+        top = await self._git_bytes(run, ["rev-parse", "--show-toplevel"])
+        if not top or not top.strip():
+            raise CheckpointError(
+                f"checkpoint {checkpoint}: the workspace {run.workspace} is not a git working "
+                "tree, so a reused plan or change could not be checked against it"
+            )
+        run._checkpoint_top = Path(os.fsdecode(top.rstrip(b"\n")))
+        stages = ("plan", "implement")
+        digest = input_digest(
+            {
+                "task": run.task_text,
+                "experiment_ref": run.experiment_ref,
+                "workspace": os.path.realpath(run.workspace),
+                "roles": {"plan": self.plan_role, "implement": self.implement_role},
+                "models": {stage: self.model_for(stage) for stage in stages},
+                "efforts": {stage: self.effort_for(stage) for stage in stages},
+                "implement": {
+                    "tools": list(self.coding_tools + self.worker_extra_tools),
+                    "permissions": self.implement_permissions,
+                    "mcp_servers": self.worker_mcp_servers,
+                    "extra_prompt": self.worker_extra_prompt,
+                },
+            }
+        )
+        store = StageCheckpoint(
+            checkpoint,
+            engine="coding",
+            digest=digest,
+            event_types=(WorkPlanned, ChangeProposed),
+        ).open()
+        try:
+            _check_units(store)
+            if store.has(_IMPLEMENT_UNIT):
+                await self._check_workspace(run, store, _IMPLEMENT_UNIT)
+            elif store.has(_PLAN_UNIT):
+                await self._check_workspace(run, store, _PLAN_UNIT)
+        except BaseException:
+            store.close()
+            raise
+        return store
+
+    async def _check_workspace(self, run: CodingRun, store: StageCheckpoint, unit: str) -> None:
+        """Refuse unless the workspace is as *unit* recorded it, naming what moved.
+
+        A recorded path that is not inside the repository, in the form the guard writes,
+        is refused before anything is read: the file is input, and its paths are stat'ed
+        and hashed.
+        """
+        recorded = store.state(unit) or {}
+        top = run._checkpoint_top
+        assert top is not None  # set by _open_checkpoint before any state is read
+        paths = recorded.get("paths") or {}
+        stray = sorted(name for name in paths if not _is_repo_key(top, name))
+        if stray:
+            named = ", ".join(repr(name) for name in stray[:_MOVED_NAMED])
+            if len(stray) > _MOVED_NAMED:
+                named += f" and {len(stray) - _MOVED_NAMED} more"
+            raise CheckpointError(
+                f"checkpoint {store.path} holds a {unit} unit that records paths outside "
+                f"the repository: {named}"
+            )
+        current = await self._workspace_state(run, store, extra=paths)
+        moved = workspace_moves(recorded, current)
+        if current["head"] == recorded.get("head") and not moved:
+            return
+        parts = [f"checkpoint {store.path}: the workspace changed since the {unit} unit completed"]
+        if current["head"] != recorded.get("head"):
+            parts.append(
+                f"HEAD is {current['head'] or 'unborn'} where the unit recorded "
+                f"{recorded.get('head') or 'unborn'}"
+            )
+        if moved:
+            named = ", ".join(moved[:_MOVED_NAMED])
+            if len(moved) > _MOVED_NAMED:
+                named += f" and {len(moved) - _MOVED_NAMED} more"
+            parts.append(f"moved: {named}")
+        raise CheckpointError("; ".join(parts))
+
+    async def _git_bytes(self, run: CodingRun, args: list[str]) -> bytes | None:
+        """Whole, undecoded stdout of one git command in the workspace, or None when it fails.
+
+        The workspace guard reads every path git lists, so its reads are never truncated.
+        """
+        env = command_environment(
+            declared_names=run._worker_command_env_names,
+            command_env_allowlist=self.command_env_allowlist,
+        )
+
+        def call() -> bytes | None:
+            try:
+                done = subprocess.run(  # noqa: S603 — fixed "git" argv, no shell
+                    ["git", *args],  # noqa: S607 — git resolves from PATH, as the other reads do
+                    cwd=run.workspace,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return None
+            return done.stdout if done.returncode == 0 else None
+
+        return await run_sync(call)
+
+    async def _workspace_state(
+        self, run: CodingRun, store: StageCheckpoint, *, extra: Iterable[str] = ()
+    ) -> dict[str, Any]:
+        """HEAD, the paths ``git status`` lists, and the state of those and of *extra*.
+
+        Paths are relative to the top of the workspace's repository. The checkpoint, its
+        lock and the run's export directory are the run's own files and never counted.
+        """
+        top = run._checkpoint_top
+        assert top is not None  # set by _open_checkpoint before any state is read
+        listing = await self._git_bytes(
+            run, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]
+        )
+        if listing is None:
+            raise CheckpointError(
+                f"checkpoint {store.path}: git status failed in the workspace {run.workspace}, "
+                "so its state could not be read"
+            )
+        head = await self._git_bytes(run, ["rev-parse", "--verify", "--quiet", "HEAD"])
+        own = _own_files(top, store, run.export_dir)
+        listed = sorted(path for path in _porcelain_paths(listing) if not own(path))
+        names = sorted(set(listed) | {path for path in extra if not own(path)})
+        return {
+            "head": os.fsdecode(head).strip() or None if head else None,
+            "listed": listed,
+            "paths": await run_sync(_path_states, top, names),
+        }
+
+    async def _record_workspace_unit(
+        self,
+        run: CodingRun,
+        unit: str,
+        events: list[Any],
+        *,
+        extra: Iterable[str] = (),
+        more: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Save *unit* with the workspace as it stands now; nothing without a checkpoint.
+
+        *extra* names files the stage said it touched, relative to the workspace or
+        absolute, so a file that ended clean or ignored is still guarded. A unit that names
+        a path outside the repository is not saved, because the guard cannot read that path;
+        it is reported as ``checkpoint_unit_skipped``, so a resume runs the stage again. A
+        workspace that cannot be read is reported as ``checkpoint_write_failed`` and the
+        unit is not saved.
+        """
+        store = run._checkpoint
+        top = run._checkpoint_top
+        if store is None or top is None:
+            return
+        extra = list(extra)
+        names = [_repo_path(top, path, run.workspace) for path in extra]
+        outside = [os.fspath(path) for path, name in zip(extra, names, strict=True) if name is None]
+        if outside:
+            run.notify("checkpoint_unit_skipped", unit=unit, outside_repository=outside)
+            return
+        try:
+            current = await self._workspace_state(
+                run, store, extra=[name for name in names if name is not None]
+            )
+        except CheckpointError as exc:
+            run.notify("checkpoint_write_failed", unit=unit, error=str(exc))
+            return
+        state = {"head": current["head"], "paths": current["paths"], **(more or {})}
+        record_unit(run, unit, events, state=state)
+
+    async def _reuse_plan(self, run: CodingRun) -> WorkPlanned:
+        store = run._checkpoint
+        assert store is not None
+        for event in store.events(_PLAN_UNIT):
+            await run.emit(event)
+        plan = run.last(WorkPlanned)
+        if plan is None:
+            raise RuntimeError("the reused plan was not collected by the run")
+        run.notify("stage_reused", stage="plan")
+        return plan
+
+    async def _reuse_implement(self, run: CodingRun) -> ChangeProposed:
+        store = run._checkpoint
+        assert store is not None
+        for event in store.events(_IMPLEMENT_UNIT):
+            await run.emit(event)
+        change = run.last(ChangeProposed)
+        if change is None:
+            raise RuntimeError("the reused change was not collected by the run")
+        state = store.state(_IMPLEMENT_UNIT) or {}
+        baseline = state.get("baseline")
+        run._ws_baseline = dict(baseline) if isinstance(baseline, dict) else None
+        run._ws_delta = list(state.get("delta") or [])
+        run._implement_reused = True
+        run.notify("stage_reused", stage="implement")
+        return change
 
     # -- stages ---------------------------------------------------------------
 
@@ -636,13 +907,13 @@ class CodingEngine(Engine):
         plan = run.last(WorkPlanned)
         if plan is None:
             # Degrade rather than crash: implement against the raw task.
+            run._plan_degraded = True
             plan = run.collect(WorkPlanned(approach=run.task_text))
             run.notify("plan_missing", eid=plan.eid)
         return plan
 
-    async def _implement(self, run: CodingRun, plan: WorkPlanned) -> ChangeProposed | None:
-        emits = (ChangeProposed,)
-        before = len(run.events_of(ChangeProposed))
+    async def _make_implementer(self, run: CodingRun) -> Any:
+        """Build the implementer leg wrapped in the turn timeout; the caller holds ``run._sem``."""
         all_worker_tools = self.coding_tools + self.worker_extra_tools
         worker_names: frozenset[str] | None = None
 
@@ -650,23 +921,28 @@ class CodingEngine(Engine):
             nonlocal worker_names
             worker_names = names
 
+        agent = await run.make_agent(
+            self.implement_role,
+            name="implement",
+            model=self.model_for("implement"),
+            tools=all_worker_tools,
+            permissions=self.implement_permissions if all_worker_tools else None,
+            cwd=run.workspace,
+            emits=(ChangeProposed,),
+            mcp_servers=self.worker_mcp_servers,
+            extra_prompt=self.worker_extra_prompt,
+            command_env_allowlist=self.command_env_allowlist,
+            _command_env_names_out=receive_worker_names,
+        )
+        if worker_names is not None:
+            run._worker_command_env_names = worker_names
+        return self._wrap_turn_timeout(agent, run)
+
+    async def _implement(self, run: CodingRun, plan: WorkPlanned) -> ChangeProposed | None:
+        emits = (ChangeProposed,)
+        before = len(run.events_of(ChangeProposed))
         async with run._sem:
-            agent = await run.make_agent(
-                self.implement_role,
-                name="implement",
-                model=self.model_for("implement"),
-                tools=all_worker_tools,
-                permissions=self.implement_permissions if all_worker_tools else None,
-                cwd=run.workspace,
-                emits=emits,
-                mcp_servers=self.worker_mcp_servers,
-                extra_prompt=self.worker_extra_prompt,
-                command_env_allowlist=self.command_env_allowlist,
-                _command_env_names_out=receive_worker_names,
-            )
-            if worker_names is not None:
-                run._worker_command_env_names = worker_names
-            wrapped = self._wrap_turn_timeout(agent, run)
+            wrapped = await self._make_implementer(run)
             heartbeat_task = self._start_heartbeat(run, stage="implement")
             try:
                 stage_coro = run.operate_with_repair(
@@ -802,6 +1078,19 @@ class CodingEngine(Engine):
         """Re-prompt the implementer on failure and re-test, bounded by max_fix_rounds.
         Mechanical rounds (auto-repair alone) skip the judge gate; substantive ones go through."""
         agent = getattr(run, "_implementer", None)
+        if (
+            agent is None
+            and getattr(run, "_implement_reused", False)
+            and not tests.passed
+            and self.max_fix_rounds > 0
+        ):
+            # The change came from the checkpoint, so no implementer ran in this run. A fix
+            # round starts a fresh one, which sees the fix instruction and not the earlier
+            # implement turns.
+            async with run._sem:
+                agent = await self._make_implementer(run)
+            run._implementer = agent
+            run.notify("implementer_started", reason="implement_reused")
         round_no = 0
         while not tests.passed and round_no < self.max_fix_rounds and agent is not None:
             round_no += 1
@@ -1209,6 +1498,121 @@ def _parse_porcelain(output: str) -> dict[str, str]:
         if path:
             mapping[path] = xy
     return mapping
+
+
+def _check_units(store: StageCheckpoint) -> None:
+    """Refuse a coding checkpoint whose units this engine did not write in this shape."""
+
+    def refuse(reason: str) -> CheckpointError:
+        return CheckpointError(f"checkpoint {store.path} {reason}")
+
+    for unit in store.units():
+        if unit not in (_PLAN_UNIT, _IMPLEMENT_UNIT):
+            raise refuse(f"names a unit {unit!r}, which the coding engine does not write")
+        state = store.state(unit)
+        paths = state.get("paths") if state is not None else None
+        if (
+            state is None
+            or not isinstance(paths, dict)
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in paths.items())
+            or not (state.get("head") is None or isinstance(state.get("head"), str))
+            or "head" not in state
+        ):
+            raise refuse(f"holds a {unit} unit without the workspace it found")
+    if store.has(_PLAN_UNIT):
+        events = store.events(_PLAN_UNIT)
+        if len(events) != 1 or not isinstance(events[0], WorkPlanned):
+            raise refuse("holds a plan unit that is not one WorkPlanned event")
+    if store.has(_IMPLEMENT_UNIT):
+        if not store.has(_PLAN_UNIT):
+            raise refuse("holds an implement unit without the plan it implemented")
+        events = store.events(_IMPLEMENT_UNIT)
+        state = store.state(_IMPLEMENT_UNIT) or {}
+        baseline = state.get("baseline")
+        delta = state.get("delta")
+        if (
+            not events
+            or not all(isinstance(event, ChangeProposed) for event in events)
+            or not (
+                baseline is None
+                or (
+                    isinstance(baseline, dict)
+                    and all(isinstance(k, str) and isinstance(v, str) for k, v in baseline.items())
+                )
+            )
+            or not (isinstance(delta, list) and all(isinstance(p, str) for p in delta))
+        ):
+            raise refuse("holds an implement unit that is not a change this engine recorded")
+
+
+def _porcelain_paths(listing: bytes) -> list[str]:
+    """Every path in ``git status --porcelain=v1 -z`` output, both sides of a rename or copy.
+
+    Git lists an untracked directory it does not enter, such as a nested repository, with
+    a trailing slash; the slash is dropped so the path has the form the guard records.
+    """
+    entries = listing.split(b"\0")
+    paths: list[str] = []
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        status = entry[:2]
+        paths.append(os.fsdecode(entry[3:]).rstrip("/"))
+        if b"R" in status or b"C" in status:
+            # -z writes the original path as the next entry, with no status of its own.
+            if i < len(entries) and entries[i]:
+                paths.append(os.fsdecode(entries[i]))
+            i += 1
+    return paths
+
+
+def _path_states(top: Path, names: Iterable[str]) -> dict[str, str]:
+    return {name: path_digest(top / name) for name in names}
+
+
+def _repo_path(top: Path, path: str | os.PathLike[str], base: str) -> str | None:
+    """*path*, relative to *base* unless absolute, as a path under the repository *top*.
+
+    None when it lies outside the repository. The parent is resolved and the last part kept,
+    so a link names itself rather than its target.
+    """
+    full = os.path.normpath(os.path.join(base, os.fspath(path)))
+    parent, name = os.path.split(full)
+    if not name:
+        return None
+    rel = os.path.relpath(os.path.join(os.path.realpath(parent), name), os.path.realpath(top))
+    if rel == os.curdir or rel == os.pardir or rel.startswith(os.pardir + os.sep):
+        return None
+    return Path(rel).as_posix()
+
+
+def _is_repo_key(top: Path, name: str) -> bool:
+    """Whether *name* is a path as the guard records it: relative, normalised, inside *top*.
+
+    Checked by its text first, so a path that leaves the repository is never resolved.
+    """
+    pure = PurePosixPath(name)
+    if not name or pure.is_absolute() or pure.as_posix() != name or ".." in pure.parts:
+        return False
+    return _repo_path(top, name, os.fspath(top)) == name
+
+
+def _own_files(top: Path, store: StageCheckpoint, export_dir: Path | None) -> Any:
+    """A test for the run's own files: the checkpoint, its lock and the export directory."""
+    cwd = os.getcwd()
+    names = {_repo_path(top, store.path, cwd), _repo_path(top, store.lock_path, cwd)}
+    names.discard(None)
+    prefix = _repo_path(top, export_dir, cwd) if export_dir is not None else None
+
+    def own(path: str) -> bool:
+        return path in names or (
+            prefix is not None and (path == prefix or path.startswith(prefix + "/"))
+        )
+
+    return own
 
 
 def _resolve_cmd(test_cmd: str | list[str]) -> tuple[str | list[str], bool]:
