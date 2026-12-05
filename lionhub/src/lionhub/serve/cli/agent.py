@@ -2183,6 +2183,7 @@ async def _refuse_unavailable_model(
     workload: str,
     yolo: bool,
     bypass: bool,
+    request_settings: Mapping[str, Any] | None = None,
 ) -> None:
     """Refuse a new run whose account's model list, read now, does not name its model.
 
@@ -2203,6 +2204,9 @@ async def _refuse_unavailable_model(
             "workload": workload,
             "yolo": yolo,
             "bypass": bypass,
+        },
+        codex_request={
+            key: (request_settings or {}).get(key) for key in ("config_overrides", "profile", "oss")
         },
     )
     if answer is None or answer.availability == "available":
@@ -2782,6 +2786,7 @@ async def _run_agent(
                     workload=workload,
                     yolo=yolo,
                     bypass=bypass,
+                    request_settings=chat_model.endpoint.config.kwargs,
                 )
             # A codex request carries the key and refuses at its own launch; the rest is
             # decided here, once the model's kind is known (ADR-0048 Amendment 2).

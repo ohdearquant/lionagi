@@ -123,6 +123,54 @@ def test_a_listing_that_fails_or_cannot_be_read_is_unverified(home, extra, said)
     assert said in answer.reason
 
 
+@pytest.mark.parametrize(
+    ("request_settings", "config", "routed"),
+    [
+        ({"config_overrides": {"model_provider": "openrouter"}}, "", "openrouter"),
+        ({"profile": "routed"}, '[profiles.routed]\nmodel_provider = "openrouter"\n', "openrouter"),
+        ({}, 'model_provider = "openrouter"\n', "openrouter"),
+        ({"oss": True}, "", "oss"),
+    ],
+    ids=["override", "p-profile", "home-root", "oss"],
+)
+def test_a_model_sent_to_another_provider_is_unverified_and_the_cli_is_not_asked(
+    home, request_settings, config, routed
+):
+    """The sign-in's list says nothing about a model served on another provider's key, so a
+    model missing from it is not refused."""
+    (home / "config.toml").write_text(config)
+    answer = asyncio.run(
+        check_model_availability(
+            "codex", "deepseek-flash", env=_env(home), codex_request=request_settings
+        )
+    )
+    assert answer.availability == "unverified"
+    assert f"model provider {routed!r}" in answer.reason
+    assert not (home / "calls").exists()
+
+
+def test_the_sign_ins_provider_named_outright_still_refuses_an_unlisted_model(home):
+    """An override naming the default provider wins over a home config that names another."""
+    (home / "config.toml").write_text('model_provider = "openrouter"\n')
+    answer = asyncio.run(
+        check_model_availability(
+            "codex",
+            "gpt-other",
+            env=_env(home),
+            codex_request={"config_overrides": {"model_provider": "openai"}},
+        )
+    )
+    assert answer.availability == "unavailable"
+
+
+def test_a_home_config_that_cannot_be_read_is_unverified(home):
+    (home / "config.toml").write_text("model_provider = [")
+    answer = _check("gpt-other", _env(home))
+    assert answer.availability == "unverified"
+    assert "could not be read" in answer.reason
+    assert not (home / "calls").exists()
+
+
 def test_a_listing_that_does_not_answer_is_unverified_and_stopped(home, monkeypatch):
     monkeypatch.setattr(availability, "_LISTING_TIMEOUT", 0.5)
     started = time.monotonic()

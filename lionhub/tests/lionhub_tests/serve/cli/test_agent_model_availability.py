@@ -70,6 +70,30 @@ async def test_a_model_the_account_lists_runs(monkeypatch, tmp_path, home, notes
 
 
 @pytest.mark.asyncio
+async def test_a_config_profile_on_another_provider_runs_without_asking_the_account(
+    monkeypatch, tmp_path, home, notes
+):
+    """A codex config profile named as the model routes it to its own provider; the signed-in
+    account's list does not cover that model, so the run is not refused on it."""
+    from lionhub.serve.cli.agent import _run_agent
+
+    (home / "auth.json").write_text("{}")
+    (home / "routed.config.toml").write_text(
+        'model = "vendor/routed-model"\nmodel_provider = "openrouter"\n'
+    )
+    _use_role(monkeypatch, _role(codex_home=str(home)))
+    seen = _capture(monkeypatch, tmp_path)
+
+    await _run_agent("codex/routed", "do it", agent_name="role")
+
+    assert seen["env"]
+    assert not (home / "calls").exists()
+    (note,) = [note for note in notes if "availability" in note]
+    assert note.startswith("model 'vendor/routed-model' on the codex home ")
+    assert "model provider 'openrouter'" in note
+
+
+@pytest.mark.asyncio
 async def test_an_unverified_model_runs_and_the_launch_says_so(monkeypatch, tmp_path, home, notes):
     """The home holds no sign-in, so the CLI is not asked and its list is not trusted."""
     from lionhub.serve.cli.agent import _run_agent
