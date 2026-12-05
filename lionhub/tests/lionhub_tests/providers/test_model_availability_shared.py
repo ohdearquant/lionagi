@@ -250,6 +250,8 @@ def test_a_check_that_cannot_get_the_lock_in_time_answers_unknown(codex, lionagi
     lock = _record(lionagi_home, home).with_suffix(".lock")
     lock.parent.mkdir(mode=0o700, parents=True)
     with open(lock, "w") as held:
+        # Made as a check makes its lock: the current user's alone.
+        os.chmod(lock, 0o600)
         fcntl.flock(held.fileno(), fcntl.LOCK_EX)
         answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
 
@@ -373,15 +375,37 @@ def test_a_lock_reached_through_a_link_is_not_followed(codex, lionagi_home, tmp_
     assert not record.exists()
 
 
-def test_a_record_another_user_owns_is_not_private(tmp_path, monkeypatch):
-    record = tmp_path / "record.json"
-    record.write_text("{}")
-    os.chmod(record, 0o600)
-    assert availability._private_file(os.lstat(record))
+@pytest.mark.parametrize("kind", ["file", "directory"])
+def test_an_entry_another_user_owns_is_not_private(tmp_path, monkeypatch, kind):
+    entry = tmp_path / "entry"
+    if kind == "file":
+        entry.write_text("{}")
+        os.chmod(entry, 0o600)
+        private = availability._private_file
+    else:
+        entry.mkdir(mode=0o700)
+        private = availability._private_directory
+    assert private(os.lstat(entry))
 
     real = os.getuid
     monkeypatch.setattr(os, "getuid", lambda: real() + 1)
-    assert not availability._private_file(os.lstat(record))
+    assert not private(os.lstat(entry))
+
+
+def test_a_lock_others_may_use_is_not_taken(codex, lionagi_home):
+    _cli, home = codex
+    record = _record(lionagi_home, home)
+    record.parent.mkdir(mode=0o700, parents=True)
+    lock = record.with_suffix(".lock")
+    lock.write_text("")
+    os.chmod(lock, 0o644)
+
+    first = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+    second = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    assert [first.availability, second.availability] == ["available", "available"]
+    assert _calls(home) == 2
+    assert not record.exists()
 
 
 def test_a_record_that_is_not_a_regular_file_does_not_stall_the_check(codex, lionagi_home):
@@ -436,14 +460,35 @@ def test_a_directory_reached_through_a_link_is_not_shared(codex, lionagi_home, t
     assert list(elsewhere.iterdir()) == []
 
 
-def test_a_directory_another_user_owns_is_not_private(tmp_path, monkeypatch):
-    directory = tmp_path / "model-lists"
-    directory.mkdir(mode=0o700)
-    assert availability._private_directory(os.lstat(directory))
+def test_a_directory_renamed_after_its_check_is_still_the_one_used(
+    codex, lionagi_home, tmp_path, monkeypatch
+):
+    """The directory is checked as opened and used through that descriptor, so replacing its
+    entry with a link right after the check moves neither the lock nor the record."""
+    _cli, home = codex
+    shared = lionagi_home / "model-lists"
+    checked = lionagi_home / "model-lists.checked"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    real = availability._private_directory
 
-    real = os.getuid
-    monkeypatch.setattr(os, "getuid", lambda: real() + 1)
-    assert not availability._private_directory(os.lstat(directory))
+    def check_then_replace(info):
+        private = real(info)
+        if not checked.exists():
+            shared.rename(checked)
+            shared.symlink_to(elsewhere)
+        return private
+
+    monkeypatch.setattr(availability, "_private_directory", check_then_replace)
+    answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    assert answer.availability == "available"
+    assert _calls(home) == 1
+    assert list(elsewhere.iterdir()) == []
+    record = _record(lionagi_home, home)
+    assert sorted(p.name for p in checked.iterdir()) == sorted(
+        [record.name, record.with_suffix(".lock").name]
+    )
 
 
 def test_a_reason_longer_than_the_bound_is_shared_cut_to_it(tmp_path):
@@ -477,6 +522,20 @@ def test_a_shared_reason_is_bounded(codex, lionagi_home):
 def test_without_fcntl_the_check_lists_on_its_own(codex, lionagi_home, monkeypatch):
     _cli, home = codex
     monkeypatch.setitem(sys.modules, "fcntl", None)
+
+    first = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+    second = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    assert [first.availability, second.availability] == ["available", "available"]
+    assert _calls(home) == 2
+    assert not (lionagi_home / "model-lists").exists()
+
+
+def test_where_a_file_cannot_be_opened_relative_to_a_directory_the_check_lists_on_its_own(
+    codex, lionagi_home, monkeypatch
+):
+    _cli, home = codex
+    monkeypatch.setattr(availability, "_SHARE_THROUGH_DESCRIPTOR", False)
 
     first = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
     second = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))

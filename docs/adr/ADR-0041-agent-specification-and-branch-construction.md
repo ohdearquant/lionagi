@@ -76,9 +76,13 @@ Decision:
   may read or write, has another shape, names another home, is older than 60 seconds, is stamped
   in the future or carries a reason longer than 2,000 characters is ignored, and a record is
   written with its reason cut to that length; a record is opened without waiting, so one that is
-  not a regular file cannot stall the check. A check lists on its own when it cannot create the
-  directory or the lock, when the directory is a link or is not a directory of the current
-  user's that no one else may read, write or enter, or when it runs where there is no `fcntl`.
+  not a regular file cannot stall the check. A check lists on its own when it cannot create or
+  open the directory or the lock, when the directory is a link or is not a directory of the
+  current user's that no one else may read, write or enter, when the lock is not a regular file
+  of the current user's that no one else may read or write, or when it runs where there is no
+  `fcntl` or where files cannot be opened relative to an open directory. The directory is
+  checked and then used through the one descriptor it was opened as, so renaming its entry
+  afterwards does not move where the check reads or writes.
   The fetched-during-the-check test compares the cache's `fetched_at` with the check's exact
   start: codex-cli 0.173.0 writes it with six fraction digits and `Z` (27 characters, measured
   2026-12-05), and a stamp with no fraction is read as the start of its second, so one written

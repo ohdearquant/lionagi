@@ -32,9 +32,11 @@ interval. The record holds the list that check fetched, which passed the test ab
 taken, or the reason it had none; an unknown answer is shared too, so a listing that stalls
 costs one timeout per home and interval. A shared answer says how old it is. Where the lock or
 the record cannot be had, the check lists on its own, and so it does when the directory is a link
-or is not the current user's alone. The directory is created for its owner alone, a record is
-written ``0600`` without following a link, and a record that is not a regular file of the
-current user's that no one else may read or write is ignored.
+or is not the current user's alone, or the lock is not a regular file of theirs alone. The
+directory is checked as it is opened and used through that one descriptor, so a later rename of
+its entry does not move where the check reads or writes. The directory is created for its owner
+alone, a record is written ``0600`` without following a link, and a record that is not a
+regular file of the current user's that no one else may read or write is ignored.
 
 Antigravity: ``agy models`` as the run's account under its child policy (``_probe_agy_model``),
 whose ``unknown`` is passed on as it is.
@@ -91,6 +93,18 @@ _RECORD_MAX_BYTES = 4 * 1024 * 1024
 # The longest reason a shared record may carry into a run's answer.
 _RECORD_REASON_MAX_CHARS = 2000
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+# The shared directory is opened once, refusing a link at its own name, and the files in it are
+# reached through that descriptor. Where a file cannot be opened relative to a directory,
+# each check lists on its own. os.replace takes dir_fd wherever os.rename does (both call
+# renameat), but os.supports_dir_fd names only os.rename.
+_SHARED_DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _NOFOLLOW
+_SHARE_THROUGH_DESCRIPTOR = (
+    hasattr(os, "O_DIRECTORY")
+    and hasattr(os, "O_NOFOLLOW")
+    and {os.open, os.rename, os.unlink} <= os.supports_dir_fd
+)
+# The permission bits of the group and of others: a shared directory, lock or record has none.
+_GROUP_AND_OTHER_BITS = 0o077
 # Opening a record never waits, so a FIFO planted in its place cannot stall the check.
 _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 # The settings of a codex request that choose its model provider: the ones the check reads.
@@ -277,31 +291,32 @@ async def _shared_codex_listing(
     home>.lock`` while it reads the record beside it and, when there is no record of the
     interval, lists and writes one, so one listing per home runs at a time. A check that waits
     longer than the listing timeout and ``_LOCK_GRACE`` for the lock answers without a list.
-    Where the platform has no ``fcntl``, the directory is not a directory of the current user's
-    that no one else may use, or the directory, the lock or the record cannot be had, it lists on
-    its own.
+    The directory is opened once, refusing a link at its own name, and checked as opened; the
+    lock, the record and the record's temporary file are reached through that descriptor, so
+    renaming the directory's entry afterwards does not move them. Where the platform has no
+    ``fcntl`` or cannot open a file relative to a directory, the directory is not a directory
+    of the current user's that no one else may use, the lock is not a regular file of theirs
+    that no one else may read or write, or the directory, the lock or the record cannot be had,
+    it lists on its own.
     """
     try:
         import fcntl
     except ImportError:
+        return await _list_codex_home(cli, home, env), None
+    if not _SHARE_THROUGH_DESCRIPTOR:
         return await _list_codex_home(cli, home, env), None
 
     from lionagi import _paths
 
     try:
         resolved = str(home.resolve())
-        directory = Path(_paths.LIONAGI_HOME) / _SHARED_DIR
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         name = hashlib.sha256(resolved.encode("utf-8", "surrogateescape")).hexdigest()
-        fd = (
-            os.open(directory / f"{name}.lock", os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o600)
-            if _private_directory(os.lstat(directory))
-            else None
-        )
+        opened = _open_shared(Path(_paths.LIONAGI_HOME) / _SHARED_DIR, name)
     except (OSError, RuntimeError):
+        opened = None
+    if opened is None:
         return await _list_codex_home(cli, home, env), None
-    if fd is None:
-        return await _list_codex_home(cli, home, env), None
+    directory_fd, fd = opened
     try:
         waited = _LISTING_TIMEOUT + _LOCK_GRACE
         deadline = time.monotonic() + waited
@@ -321,26 +336,52 @@ async def _shared_codex_listing(
                 await asyncio.sleep(_LOCK_POLL)
             except OSError:
                 return await _list_codex_home(cli, home, env), None
-        record = directory / f"{name}.json"
+        record = Path(f"{name}.json")
         now = time.time()
-        shared = _read_shared_listing(record, resolved, now)
+        shared = _read_shared_listing(record, resolved, now, dir_fd=directory_fd)
         if shared is not None:
             return shared, now - shared.finished
         listing = await _list_codex_home(cli, home, env)
-        _write_shared_listing(record, resolved, listing)
+        _write_shared_listing(record, resolved, listing, dir_fd=directory_fd)
         return listing, None
     finally:
-        # Closing the descriptor releases the lock.
-        os.close(fd)
+        # Closing the lock's descriptor releases the lock.
+        try:
+            os.close(fd)
+        finally:
+            os.close(directory_fd)
 
 
-def _read_shared_listing(path: Path, home: str, now: float) -> _Listing | None:
-    """The listing recorded at *path* for *home*, or None when there is none to use: unreadable,
-    a link, not a regular file of the current user's that no one else may read or write, of another
-    shape, for another home, stamped after *now*, older than the interval, or with a reason
-    longer than ``_RECORD_REASON_MAX_CHARS``."""
+def _open_shared(directory: Path, name: str) -> tuple[int, int] | None:
+    """*directory* and the lock *name* names in it, as open descriptors, or None when either is
+    not the current user's alone. The directory is created if it is missing, opened with a link
+    at its own name refused, and checked as opened; the lock is opened through it. An OSError
+    is raised."""
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with contextlib.ExitStack() as opened:
+        directory_fd = os.open(directory, _SHARED_DIR_FLAGS)
+        opened.callback(os.close, directory_fd)
+        if not _private_directory(os.fstat(directory_fd)):
+            return None
+        lock_fd = os.open(
+            f"{name}.lock", os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o600, dir_fd=directory_fd
+        )
+        opened.callback(os.close, lock_fd)
+        if not _private_file(os.fstat(lock_fd)):
+            return None
+        opened.pop_all()
+        return directory_fd, lock_fd
+
+
+def _read_shared_listing(
+    path: Path, home: str, now: float, *, dir_fd: int | None = None
+) -> _Listing | None:
+    """The listing recorded at *path* (relative to *dir_fd* when one is given) for *home*, or
+    None when there is none to use: unreadable, a link, not a regular file of the current user's
+    that no one else may read or write, of another shape, for another home, stamped after *now*,
+    older than the interval, or with a reason longer than ``_RECORD_REASON_MAX_CHARS``."""
     try:
-        fd = os.open(path, os.O_RDONLY | _NOFOLLOW | _NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | _NOFOLLOW | _NONBLOCK, dir_fd=dir_fd)
     except OSError:
         return None
     with os.fdopen(fd, "rb") as handle:
@@ -382,7 +423,7 @@ def _read_shared_listing(path: Path, home: str, now: float) -> _Listing | None:
 def _private_directory(info: os.stat_result) -> bool:
     """Whether *info* is a directory, not a link, that the current user owns and no one else
     may read, write or enter."""
-    if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077:
+    if not stat.S_ISDIR(info.st_mode) or info.st_mode & _GROUP_AND_OTHER_BITS:
         return False
     getuid = getattr(os, "getuid", None)
     return getuid is None or info.st_uid == getuid()
@@ -390,15 +431,17 @@ def _private_directory(info: os.stat_result) -> bool:
 
 def _private_file(info: os.stat_result) -> bool:
     """Whether *info* is a regular file the current user owns and no one else may read or write."""
-    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & _GROUP_AND_OTHER_BITS:
         return False
     getuid = getattr(os, "getuid", None)
     return getuid is None or info.st_uid == getuid()
 
 
-def _write_shared_listing(path: Path, home: str, listing: _Listing) -> None:
-    """Record *listing* for *home* at *path*, whole or not at all; a write that fails is left
-    out, and the next check lists again."""
+def _write_shared_listing(
+    path: Path, home: str, listing: _Listing, *, dir_fd: int | None = None
+) -> None:
+    """Record *listing* for *home* at *path* (relative to *dir_fd* when one is given), whole or
+    not at all; a write that fails is left out, and the next check lists again."""
     record = {
         "version": 1,
         "home": home,
@@ -411,16 +454,18 @@ def _write_shared_listing(path: Path, home: str, listing: _Listing) -> None:
     }
     partial = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp")
     try:
-        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
+        fd = os.open(
+            partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600, dir_fd=dir_fd
+        )
     except OSError:
         return
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(json.dumps(record))
-        os.replace(partial, path)
+        os.replace(partial, path, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
     except OSError:
         with contextlib.suppress(OSError):
-            partial.unlink()
+            os.unlink(partial, dir_fd=dir_fd)
 
 
 def _codex_model_provider(home: Path, request: Mapping[str, Any]) -> str:
