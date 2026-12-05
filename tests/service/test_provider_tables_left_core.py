@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from unittest.mock import patch
 
-from tests._core_imports import ROOT, package_imports
+from tests._core_imports import ROOT, package_imports, package_imports_many
 
 PROVIDERS = ROOT / "lionagi" / "service" / "providers.py"
 MODEL_SPEC = ROOT / "lionhub" / "src" / "lionhub" / "providers" / "model_spec.py"
@@ -46,13 +47,13 @@ def _literal(path: Path, name: str):
     raise AssertionError(f"{path.name} assigns no {name}")
 
 
-def _moved_imports(path: Path, source: str | None = None) -> list[str]:
-    hits = []
-    for name in sorted(_literal(PROVIDERS, "_MODEL_SPEC_NAMES")):
-        hits += package_imports(path, f"service.providers.{name}", source)
-    hits += package_imports(path, "service._model_spec", source)
-    hits += package_imports(path, "providers.model_spec", source, top="lionhub")
-    return hits
+def _moved_prefixes() -> tuple[str, ...]:
+    names = sorted(_literal(PROVIDERS, "_MODEL_SPEC_NAMES"))
+    return (
+        *(f"lionagi.service.providers.{name}" for name in names),
+        "lionagi.service._model_spec",
+        "lionhub.providers.model_spec",
+    )
 
 
 def test_the_core_module_defines_only_the_vocabulary_and_the_forward():
@@ -75,7 +76,8 @@ def test_no_core_module_imports_a_moved_name():
     # The scan reaches the core's one importer of the kept grammar, so an empty result counts.
     assert imodel in files
     assert package_imports(imodel, "service.providers.split_effort_suffix")
-    hits = [hit for path in files for hit in _moved_imports(path)]
+    prefixes = _moved_prefixes()
+    hits = [hit for path in files for hit in package_imports_many(path, prefixes)]
     assert hits == [], hits
 
 
@@ -94,5 +96,29 @@ def test_the_scan_sees_each_form_of_a_moved_import_and_passes_the_kept_names():
         "from lionhub.providers import model_specs\n"
         "from ..providers import EFFORT_LEVELS\n"
     )
-    hits = _moved_imports(probe, source)
+    hits = package_imports_many(probe, _moved_prefixes(), source)
     assert sorted(int(hit.split(":")[1]) for hit in hits) == [1, 2, 3, 4, 5, 6, 8], hits
+
+
+def test_batched_imports_parse_once_and_keep_the_first_match_per_statement(tmp_path):
+    path = tmp_path / "probe.py"
+    source = (
+        "from lionhub.providers.model_spec import BACKENDS, OTHER\n"
+        "from importlib import import_module as load\n"
+        "load(name='lionhub.providers.model_spec')\n"
+        "import lionhub.providers.model_specs\n"
+    )
+    with patch.object(ast, "parse", wraps=ast.parse) as parse:
+        hits = package_imports_many(
+            path,
+            ("lionhub.providers.model_spec.BACKENDS", "lionhub.providers.model_spec"),
+            source,
+            root=tmp_path,
+        )
+
+    parse.assert_called_once_with(source, filename=str(path))
+    assert hits == [
+        "probe.py:1: lionhub.providers.model_spec.BACKENDS",
+        "probe.py:1: lionhub.providers.model_spec",
+        "probe.py:3: lionhub.providers.model_spec",
+    ]
