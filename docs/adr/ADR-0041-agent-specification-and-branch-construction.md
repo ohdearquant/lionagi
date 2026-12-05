@@ -54,12 +54,38 @@ Decision:
   same check against the codex home the run would use, and reports it in `cli_model` with
   `availability` in the D1 vocabulary and the check's `reason`. The Antigravity result is
   unchanged.
+- **D6, one codex listing per home, shared for 60 seconds (added 2026-12-05).** Checks of the
+  same codex home share one answer, keyed by the home resolved to an absolute path. A check holds
+  an exclusive lock on `LIONAGI_HOME/model-lists/<sha256 of that path>.lock` while it reads the
+  record beside it, so one `codex debug models` runs per home at a time; a check that waits
+  longer than the listing timeout and five seconds for the lock is `unknown`. A record serves the
+  checks that start within 60 seconds of the end of the check that wrote it. It holds either the
+  list that check fetched or the reason it had none, and `unknown` is shared too, so a listing
+  that stalls costs one timeout per home and interval. Only a record that holds a list, which
+  passed the fetched-during-the-check test when it was taken, can make a run `unavailable`: the
+  rule "a list fetched during the check" becomes "a list fetched during a check of this home
+  within the last 60 seconds". An answer taken from a record says so in its `reason`, with the
+  record's age, and a refusal from one names the model. That `reason` is carried by the refusal,
+  by `run.json` (D2) and by the notice (D4), each where it exists: a refused run writes no
+  `run.json`, so a shared refusal's sentence reaches the refusal only. The routing and sign-in
+  tests stay per run, ahead of the record, but the record is keyed by the home alone: a sign-in
+  changed inside one home within the interval is answered from the earlier account's list until
+  the record is 60 seconds old, which is the accepted limit of the interval. The directory is
+  created for its owner alone and a record is written `0600` without following a link. A record
+  that cannot be read, is a link, is not a regular file of the current user's that no one else
+  may write, has another shape, names another home, is older than 60 seconds, is stamped in the
+  future or carries a reason longer than 2,000 characters is ignored, and a check that cannot
+  create the directory or the lock, or runs where there is no `fcntl`, lists on its own. The fetched-during-the-check test compares the cache's
+  `fetched_at` with the check's exact start: codex-cli 0.173.0 writes it with six fraction digits
+  and `Z` (27 characters, measured 2026-12-05), and a stamp with no fraction is read as the start
+  of its second, so one written in the second the check began is not taken as fetched during it.
+  The Antigravity probe stays per run.
 
 Consequences: a reader of `run.json` or of the `--notify` notice can tell a run that answered the
 whole prompt on a model its account lists from one where either went unverified, without parsing
 the launch's progress lines. Both keys are absent unless set, so no existing reader sees a changed
-record. The availability check costs one CLI call before each new codex run, bounded at 20
-seconds; on a timeout the run proceeds as `unknown`.
+record. The availability check costs one CLI call per codex home at most every 60 seconds (D6),
+bounded at 20 seconds; on a timeout the runs of that interval proceed as `unknown`.
 
 ## Amendment 12 (2026-12-03): a worktree leg's input files, its output files, and the caller's record of it
 

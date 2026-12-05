@@ -24,6 +24,16 @@ another provider's key.
 The listing runs as a plain child of this process with the run's environment, outside the run's
 sandbox: it writes the cache into the account's home and fetches over the network, which a
 confined child may not do, and it carries no prompt.
+One codex listing runs per home at a time, and its answer is shared for ``_SHARED_INTERVAL``
+seconds from the end of the check that made it (ADR-0041 Amendment 13 D6). A check holds an
+exclusive lock on a file under ``LIONAGI_HOME/model-lists`` named for the resolved home, reads
+the record a check of that home left beside it, and lists only when there is no record of the
+interval. The record holds the list that check fetched, which passed the test above when it was
+taken, or the reason it had none; an unknown answer is shared too, so a listing that stalls
+costs one timeout per home and interval. A shared answer says how old it is. Where the lock or
+the record cannot be had, the check lists on its own. The directory is created for its owner
+alone, a record is written ``0600`` without following a link, and a record that is not a
+regular file of the current user's, writable by no one else, is ignored.
 
 Antigravity: ``agy models`` as the run's account under its child policy (``_probe_agy_model``),
 whose ``unknown`` is passed on as it is.
@@ -35,10 +45,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
+import math
 import os
 import re
+import secrets
 import signal
+import stat
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -57,11 +72,24 @@ _CODEX_CACHE_FILE = "models_cache.json"
 _CODEX_AUTH_FILE = "auth.json"
 # The model provider a codex sign-in serves, and codex's own default.
 _CODEX_ACCOUNT_PROVIDER = "openai"
-# RFC 3339 with any number of fraction digits; the fraction is dropped, so the comparison is to
-# the whole second.
-_TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})")
+# RFC 3339 with any number of fraction digits (codex-cli 0.173.0 writes six, then Z). The fraction
+# is kept to the microsecond; a stamp with none stands for the start of its second, the earliest
+# instant it can mean, so a cache written in the second the check began is not taken as fetched
+# during it.
+_TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})")
 # A config key no table sets.
 _UNSET = object()
+# How long one check's answer for a codex home serves the checks after it, from its end.
+_SHARED_INTERVAL = 60.0
+# Where the shared answers and their locks live, under LIONAGI_HOME.
+_SHARED_DIR = "model-lists"
+# A check waits for another check of the same home at most the listing timeout and this.
+_LOCK_GRACE = 5.0
+_LOCK_POLL = 0.1
+_RECORD_MAX_BYTES = 4 * 1024 * 1024
+# The longest reason a shared record may carry into a run's answer.
+_RECORD_REASON_MAX_CHARS = 2000
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 
 @dataclass(frozen=True)
@@ -141,6 +169,11 @@ async def _codex_availability(
         routed = _codex_model_provider(home, request or {})
     except ValueError as exc:
         return unknown(f"the run's model provider could not be read ({exc})")
+    except Exception as exc:  # noqa: BLE001 - a config read that fails another way leaves the run unverified
+        return unknown(
+            f"the run's model provider could not be read ({type(exc).__name__} while its "
+            "config was read)"
+        )
     if routed != _CODEX_ACCOUNT_PROVIDER:
         return unknown(
             f"the run's codex config sends the model to the model provider {routed!r}, not to "
@@ -151,37 +184,212 @@ async def _codex_availability(
             "the codex home holds no sign-in, so the CLI would answer from the model list "
             "bundled with it"
         )
-    started = datetime.now(UTC).replace(microsecond=0)
+    listing, age = await _shared_codex_listing(cli, home, child_env)
+    if age is None:
+        if listing.slugs is None:
+            return unknown(listing.reason)
+        if model in listing.slugs:
+            return ModelAvailability(model, "available", "the account's model list names it")
+        return ModelAvailability(
+            model,
+            "unavailable",
+            f"the account's model list, fetched now, names {len(listing.slugs)} models and not "
+            "this one",
+        )
+    earlier = f"{age:.0f}s earlier by another run's check of this account"
+    if listing.slugs is None:
+        return unknown(f"{listing.reason} (the answer of a check made {earlier})")
+    if model in listing.slugs:
+        return ModelAvailability(
+            model, "available", f"the account's model list, fetched {earlier}, names it"
+        )
+    return ModelAvailability(
+        model,
+        "unavailable",
+        f"the account's model list, fetched {earlier}, names {len(listing.slugs)} models and "
+        f"not {model!r}",
+    )
+
+
+@dataclass(frozen=True)
+class _Listing:
+    """One check's reading of a codex home's model list: the slugs fetched during the check, or
+    the reason there are none, and when the check ended, in seconds since the epoch."""
+
+    finished: float
+    slugs: frozenset[str] | None = None
+    reason: str = ""
+
+
+async def _list_codex_home(cli: str, home: Path, env: Mapping[str, str]) -> _Listing:
+    """Run ``codex debug models`` for *home* and keep its list only if the CLI fetched it during
+    this call."""
+
+    def none(reason: str) -> _Listing:
+        return _Listing(time.time(), reason=reason)
+
+    started = datetime.now(UTC)
     try:
-        code, output = await _run_listing([cli, "debug", "models"], child_env)
+        code, output = await _run_listing([cli, "debug", "models"], env)
     except TimeoutError:
-        return unknown(f"codex debug models did not answer within {_LISTING_TIMEOUT:.0f}s")
+        return none(f"codex debug models did not answer within {_LISTING_TIMEOUT:.0f}s")
     except (OSError, ValueError) as exc:
-        return unknown(f"codex debug models could not be run or read ({exc})")
+        return none(f"codex debug models could not be run or read ({exc})")
     finished = datetime.now(UTC)
     if code != 0:
-        return unknown(f"codex debug models exited {code}")
+        return none(f"codex debug models exited {code}")
     fetched = _cache_fetched_at(home / _CODEX_CACHE_FILE)
     if fetched is None or fetched < started:
-        return unknown(
+        return none(
             "the CLI did not fetch the account's model list during the check (its model "
             "cache was not rewritten), so its answer may be the list bundled with it"
         )
     if fetched > finished:
-        return unknown(
+        return none(
             "the account's model cache is stamped after the check ended, so it does not show "
             "a fetch made during the check, and the CLI's answer may be the list bundled with it"
         )
     slugs = _listed_slugs(output)
     if slugs is None:
-        return unknown("codex debug models printed no model list of the expected shape")
-    if model in slugs:
-        return ModelAvailability(model, "available", "the account's model list names it")
-    return ModelAvailability(
-        model,
-        "unavailable",
-        f"the account's model list, fetched now, names {len(slugs)} models and not this one",
-    )
+        return none("codex debug models printed no model list of the expected shape")
+    return _Listing(finished.timestamp(), slugs=slugs)
+
+
+async def _shared_codex_listing(
+    cli: str, home: Path, env: Mapping[str, str]
+) -> tuple[_Listing, float | None]:
+    """*home*'s model list as this check reads it, or as a check of the same home read it within
+    ``_SHARED_INTERVAL`` seconds, with that record's age in seconds (None when this check listed).
+
+    The check holds an exclusive lock on ``LIONAGI_HOME/model-lists/<sha256 of the resolved
+    home>.lock`` while it reads the record beside it and, when there is no record of the
+    interval, lists and writes one, so one listing per home runs at a time. A check that waits
+    longer than the listing timeout and ``_LOCK_GRACE`` for the lock answers without a list.
+    Where the platform has no ``fcntl``, or the directory, the lock or the record cannot be had,
+    it lists on its own.
+    """
+    try:
+        import fcntl
+    except ImportError:
+        return await _list_codex_home(cli, home, env), None
+
+    from lionagi import _paths
+
+    try:
+        resolved = str(home.resolve())
+        directory = Path(_paths.LIONAGI_HOME) / _SHARED_DIR
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        name = hashlib.sha256(resolved.encode("utf-8", "surrogateescape")).hexdigest()
+        fd = os.open(directory / f"{name}.lock", os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o600)
+    except (OSError, RuntimeError):
+        return await _list_codex_home(cli, home, env), None
+    try:
+        waited = _LISTING_TIMEOUT + _LOCK_GRACE
+        deadline = time.monotonic() + waited
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    return _Listing(
+                        time.time(),
+                        reason=(
+                            "another run's check of this account's model list did not finish "
+                            f"within {waited:.0f}s"
+                        ),
+                    ), None
+                await asyncio.sleep(_LOCK_POLL)
+            except OSError:
+                return await _list_codex_home(cli, home, env), None
+        record = directory / f"{name}.json"
+        now = time.time()
+        shared = _read_shared_listing(record, resolved, now)
+        if shared is not None:
+            return shared, now - shared.finished
+        listing = await _list_codex_home(cli, home, env)
+        _write_shared_listing(record, resolved, listing)
+        return listing, None
+    finally:
+        # Closing the descriptor releases the lock.
+        os.close(fd)
+
+
+def _read_shared_listing(path: Path, home: str, now: float) -> _Listing | None:
+    """The listing recorded at *path* for *home*, or None when there is none to use: unreadable,
+    a link, not a regular file of the current user's that no one else may write, of another
+    shape, for another home, stamped after *now*, older than the interval, or with a reason
+    longer than ``_RECORD_REASON_MAX_CHARS``."""
+    try:
+        fd = os.open(path, os.O_RDONLY | _NOFOLLOW)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        try:
+            if not _private_file(os.fstat(handle.fileno())):
+                return None
+            data = handle.read(_RECORD_MAX_BYTES + 1)
+        except OSError:
+            return None
+    if len(data) > _RECORD_MAX_BYTES:
+        return None
+    try:
+        record = json.loads(data)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(record, dict) or record.get("version") != 1 or record.get("home") != home:
+        return None
+    finished = record.get("finished")
+    if isinstance(finished, bool) or not isinstance(finished, (int, float)):
+        return None
+    try:
+        finished = float(finished)
+    except OverflowError:
+        return None
+    if not math.isfinite(finished) or not 0 <= now - finished <= _SHARED_INTERVAL:
+        return None
+    slugs, reason = record.get("slugs"), record.get("reason")
+    if slugs is not None:
+        if reason is not None or not isinstance(slugs, list) or not slugs:
+            return None
+        if not all(isinstance(slug, str) and slug.strip() for slug in slugs):
+            return None
+        return _Listing(float(finished), slugs=frozenset(slugs))
+    if isinstance(reason, str) and reason and len(reason) <= _RECORD_REASON_MAX_CHARS:
+        return _Listing(float(finished), reason=reason)
+    return None
+
+
+def _private_file(info: os.stat_result) -> bool:
+    """Whether *info* is a regular file the current user owns and no one else may write."""
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return False
+    getuid = getattr(os, "getuid", None)
+    return getuid is None or info.st_uid == getuid()
+
+
+def _write_shared_listing(path: Path, home: str, listing: _Listing) -> None:
+    """Record *listing* for *home* at *path*, whole or not at all; a write that fails is left
+    out, and the next check lists again."""
+    record = {
+        "version": 1,
+        "home": home,
+        "finished": listing.finished,
+        "slugs": sorted(listing.slugs) if listing.slugs is not None else None,
+        "reason": None if listing.slugs is not None else listing.reason,
+    }
+    partial = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp")
+    try:
+        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
+    except OSError:
+        return
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(record))
+        os.replace(partial, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            partial.unlink()
 
 
 def _codex_model_provider(home: Path, request: Mapping[str, Any]) -> str:
@@ -303,7 +511,8 @@ def _listed_slugs(output: bytes) -> frozenset[str] | None:
 
 
 def _cache_fetched_at(path: Path) -> datetime | None:
-    """The ``fetched_at`` of a codex model cache, to the second, or None if it cannot be read."""
+    """The ``fetched_at`` of a codex model cache, to the microsecond, or None if it cannot be
+    read."""
     try:
         with path.open("rb") as handle:
             data = handle.read(_CACHE_MAX_BYTES + 1)
@@ -321,8 +530,9 @@ def _cache_fetched_at(path: Path) -> datetime | None:
     match = _TIMESTAMP.fullmatch(stamp.strip())
     if match is None:
         return None
-    whole, offset = match.groups()
+    whole, fraction, offset = match.groups()
+    micro = (fraction or "")[:6].ljust(6, "0")
     try:
-        return datetime.fromisoformat(whole + ("+00:00" if offset == "Z" else offset))
+        return datetime.fromisoformat(f"{whole}.{micro}" + ("+00:00" if offset == "Z" else offset))
     except ValueError:
         return None

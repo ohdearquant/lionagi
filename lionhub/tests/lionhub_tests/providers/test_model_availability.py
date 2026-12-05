@@ -12,7 +12,7 @@ import json
 import os
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -30,6 +30,7 @@ from datetime import datetime, timezone
 home = os.environ["CODEX_HOME"]
 with open(os.path.join(home, "calls"), "a") as calls:
     calls.write(" ".join(sys.argv[1:]) + "\\n")
+time.sleep(float(os.environ.get("FAKE_DELAY", "0")))
 mode = os.environ.get("FAKE_MODE", "fetch")
 if mode == "sleep":
     with open(os.path.join(home, "pid"), "w") as pid:
@@ -38,7 +39,10 @@ if mode == "sleep":
 if mode == "fail":
     sys.exit(3)
 if mode in ("fetch", "garbage", "deep"):
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
+    # The shape codex-cli 0.173.0 writes: six fraction digits, then Z.
+    stamp = os.environ.get("FAKE_STAMP") or datetime.now(timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%S.%fZ"
+    )
     with open(os.path.join(home, "models_cache.json"), "w") as cache:
         json.dump({{"fetched_at": stamp, "models": []}}, cache)
 if mode == "garbage":
@@ -262,18 +266,47 @@ def test_no_codex_cli_is_unknown(monkeypatch, tmp_path):
     assert answer.availability == "unknown"
 
 
-def test_the_fetch_time_is_read_to_the_second_in_any_offset(tmp_path):
+def test_the_fetch_time_is_read_to_the_microsecond_in_any_offset(tmp_path):
     cache = tmp_path / "models_cache.json"
-    expected = datetime(2026, 12, 5, 1, 44, 56, tzinfo=UTC)
-    for stamp in (
-        "2026-12-05T01:44:56Z",
-        "2026-12-05T01:44:56.123456789Z",
-        "2026-12-05T03:44:56.5+02:00",
+    for stamp, micro in (
+        ("2026-12-05T01:44:56Z", 0),
+        ("2026-12-05T01:44:56.348341Z", 348341),
+        ("2026-12-05T01:44:56.123456789Z", 123456),
+        ("2026-12-05T03:44:56.5+02:00", 500000),
     ):
         cache.write_text(json.dumps({"fetched_at": stamp}))
+        expected = datetime(2026, 12, 5, 1, 44, 56, micro, tzinfo=UTC)
         assert availability._cache_fetched_at(cache) == expected, stamp
     cache.write_text(json.dumps({"fetched_at": 1764899096}))
     assert availability._cache_fetched_at(cache) is None
+
+
+_STARTED = datetime(2026, 12, 5, 1, 44, 56, 400000, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("stamp", "expected"),
+    [
+        ("2026-12-05T01:44:56Z", "unknown"),
+        ("2026-12-05T01:44:56.300000Z", "unknown"),
+        ("2026-12-05T01:44:56.500000Z", "available"),
+        ("2026-12-05T01:44:57Z", "available"),
+    ],
+    ids=["same-second-no-fraction", "before-the-start", "after-the-start", "next-second"],
+)
+def test_a_cache_written_before_the_check_began_is_not_taken_as_fetched(
+    home, monkeypatch, stamp, expected
+):
+    readings = [_STARTED, _STARTED + timedelta(seconds=2)]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return readings.pop(0)
+
+    monkeypatch.setattr(availability, "datetime", Clock)
+    answer = _check("gpt-listed", _env(home, FAKE_STAMP=stamp))
+    assert answer.availability == expected, answer.reason
 
 
 def test_claude_code_is_always_unknown():
