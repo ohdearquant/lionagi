@@ -161,8 +161,8 @@ li agent [model] prompt [flags]
 | `--context-budget N` | `8000` | Total token budget (~4 chars/token) for `--context-from` content, shared across all refs. |
 | `--idle-timeout SECONDS` | `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`) | Stop the run as stalled (`WorkerLivenessError`) when the worker emits nothing for this long after it has started answering. `1` to `2**53 - 1`; `0` is refused. A profile's `idle_timeout` sets it for a role, and the flag wins over the profile. Raise it for a model that thinks long between outputs. It watches a CLI worker's streamed output; an API-model leg's turn is bounded by `--timeout` instead. |
 | `--resume-on-timeout` | false | Resume a timed-out agent session once, within the last part of the run's deadline (see below) |
-| `--completion-file PATH` | profile's `completion_marker.file` | A file under the working directory that holds the `--completion-marker` text until the task is done (see below) |
-| `--completion-marker TEXT` | profile's `completion_marker.text` | One line of at most 200 characters. The text and the file path hold no control, format or surrogate character and no line or paragraph separator. |
+| `--completion-file PATH` | profile's `completion_marker.file` | A file under the working directory that holds the `--completion-marker` text until the task is done (see below). The path holds no control, format or surrogate character and no line or paragraph separator. |
+| `--completion-marker TEXT` | profile's `completion_marker.text` | One line of at most 200 characters, holding no control, format or surrogate character and no line or paragraph separator. |
 | `--max-continuations N` | profile's `completion_marker.max_continuations`, else `1` | `0` to `5`; `0` checks the marker without continuing. Refused without a completion file. |
 | `--workload light\|heavy` | profile's `workload`, else `heavy` | How the leg counts against the machine-wide agent caps and how a CLI worker is confined; see [Agent caps and workload](#agent-caps-and-workload). |
 
