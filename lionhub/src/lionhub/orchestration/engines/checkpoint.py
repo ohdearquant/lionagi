@@ -342,16 +342,18 @@ def record_unit(
     events: Sequence[BaseModel],
     *,
     state: Mapping[str, Any] | None = None,
-) -> None:
-    """Save *unit* to the run's checkpoint, if it has one.
+) -> bool:
+    """Save *unit* to the run's checkpoint, if it has one, and say whether it was saved.
 
     A write that fails is reported on the run as ``checkpoint_write_failed`` and the run
     goes on: the file keeps its last complete state, so a resume repeats that unit.
     """
     store = getattr(run, "_checkpoint", None)
     if store is None:
-        return
+        return False
     try:
         store.record(unit, events, state=state)
     except CheckpointError as exc:
         run.notify("checkpoint_write_failed", unit=unit, error=str(exc))
+        return False
+    return True

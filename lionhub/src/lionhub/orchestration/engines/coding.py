@@ -823,35 +823,35 @@ class CodingEngine(Engine):
         *,
         extra: Iterable[str] = (),
         more: Mapping[str, Any] | None = None,
-    ) -> None:
-        """Save *unit* with the workspace as it stands now; nothing without a checkpoint.
+    ) -> bool:
+        """Save *unit* with the workspace as it stands now, and say whether it was saved.
 
-        *extra* names files the stage said it touched, relative to the workspace or
-        absolute, so a file that ended clean or ignored is still guarded. A unit that names
-        a path outside the repository is not saved, because the guard cannot read that path;
-        it is reported as ``checkpoint_unit_skipped``, so a resume runs the stage again. A
-        workspace that cannot be read is reported as ``checkpoint_write_failed`` and the
-        unit is not saved.
+        Nothing is saved without a checkpoint. *extra* names files the stage said it
+        touched, relative to the workspace or absolute, so a file that ended clean or
+        ignored is still guarded. A unit that names a path outside the repository is not
+        saved, because the guard cannot read that path; it is reported as
+        ``checkpoint_unit_skipped``, so a resume runs the stage again. A workspace that
+        cannot be read is reported as ``checkpoint_write_failed`` and the unit is not saved.
         """
         store = run._checkpoint
         top = run._checkpoint_top
         if store is None or top is None:
-            return
+            return False
         extra = list(extra)
         names = [_repo_path(top, path, run.workspace) for path in extra]
         outside = [os.fspath(path) for path, name in zip(extra, names, strict=True) if name is None]
         if outside:
             run.notify("checkpoint_unit_skipped", unit=unit, outside_repository=outside)
-            return
+            return False
         try:
             current = await self._workspace_state(
                 run, store, extra=[name for name in names if name is not None]
             )
         except CheckpointError as exc:
             run.notify("checkpoint_write_failed", unit=unit, error=str(exc))
-            return
+            return False
         state = {"head": current["head"], "paths": current["paths"], **(more or {})}
-        record_unit(run, unit, events, state=state)
+        return record_unit(run, unit, events, state=state)
 
     async def _record_change(self, run: CodingRun, *, fix_rounds: int, again: bool = False) -> None:
         """Save the implement unit: every change so far, the workspace now, the rounds spent.
@@ -859,6 +859,8 @@ class CodingEngine(Engine):
         A change is saved only on top of the plan it implemented. After a test run
         (*again*) the unit is saved only when one was saved before, so a change that was
         never recorded, such as one naming a path outside the repository, stays unrecorded.
+        When the unit cannot be saved, the one an earlier record saved is dropped: it holds
+        an older change and fewer rounds than were spent, so a resume must not reuse it.
         """
         store = run._checkpoint
         if store is None or not store.has(_PLAN_UNIT):
@@ -866,7 +868,7 @@ class CodingEngine(Engine):
         if again and not store.has(_IMPLEMENT_UNIT):
             return
         changes = run.events_of(ChangeProposed)
-        await self._record_workspace_unit(
+        saved = await self._record_workspace_unit(
             run,
             _IMPLEMENT_UNIT,
             changes,
@@ -877,6 +879,11 @@ class CodingEngine(Engine):
                 "fix_rounds": fix_rounds,
             },
         )
+        if not saved and store.has(_IMPLEMENT_UNIT):
+            try:
+                store.discard([_IMPLEMENT_UNIT])
+            except CheckpointError as exc:
+                run.notify("checkpoint_write_failed", unit=_IMPLEMENT_UNIT, error=str(exc))
 
     async def _reuse_plan(self, run: CodingRun) -> WorkPlanned:
         store = run._checkpoint

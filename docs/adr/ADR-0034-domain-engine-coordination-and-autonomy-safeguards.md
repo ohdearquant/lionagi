@@ -185,12 +185,16 @@ verification key; the clean verification. The verdict is never a unit. A review 
 that shares its session with another review run records no unit, because which run
 emitted an event is not recorded. Coding: plan, and implement. After each test run the
 implement unit is recorded again, with every change so far, the workspace as the test
-left it, and the fix rounds spent; a resumed run spends only the rounds that remain. A
-plan the planner did not emit (the run fell back to the raw task) is not recorded, and
-an implement unit is recorded only on top of a recorded plan. Test, fix and verify
-always run, because the test command is the ground truth and reads the live workspace.
-When the change is reused and its tests fail, a fix round starts a fresh implementer,
-which receives the fix instruction but not the earlier implement turns.
+left it, and the fix rounds spent; a resumed run spends only the rounds that remain.
+When such a record is not saved, because a change names a path outside the repository,
+the workspace cannot be read or the file cannot be written, the implement unit an
+earlier record saved is dropped, so a resume never reuses an older change that counts
+fewer rounds than were spent. A plan the planner did not emit (the run fell back to
+the raw task) is not recorded, and an implement unit is recorded only on top of a
+recorded plan. Test, fix and verify always run, because the test command is the ground
+truth and reads the live workspace. When the change is reused and its tests fail, a fix
+round starts a fresh implementer, which receives the fix instruction but not the
+earlier implement turns.
 
 Workspace guard (coding). The coding workspace must be a git working tree; otherwise a
 checkpoint is refused before the first stage, because reuse could not be guarded. Each
