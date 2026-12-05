@@ -376,7 +376,7 @@ def test_a_read_root_that_is_or_holds_the_home_directory_is_refused(home, monkey
 # ---------------------------------------------------------------------------- the probe's arms
 def test_the_probe_passes_under_a_policy_that_holds(home, one_volume, planted, monkeypatch):
     monkeypatch.setattr(seatbelt_read_probe, "_run", _seatbelt_model())
-    mount, uuid, arms, digest, read_roots = seatbelt_read_probe.probe(home / "scratch")
+    mount, uuid, arms, digest, read_roots, workspace = seatbelt_read_probe.probe(home / "scratch")
 
     assert (mount, uuid) == ("/Volumes/Test", _UUID)
     assert set(arms) == set(REQUIRED_ARMS)
@@ -390,7 +390,7 @@ def test_the_refusal_arms_fail_when_reads_outside_are_not_refused(
     home, one_volume, planted, monkeypatch
 ):
     monkeypatch.setattr(seatbelt_read_probe, "_run", _seatbelt_model(refuses_outside=False))
-    _, _, arms, _, _ = seatbelt_read_probe.probe(home / "scratch")
+    _, _, arms, _, _, _ = seatbelt_read_probe.probe(home / "scratch")
 
     for name in (
         "read_outside_refused",
@@ -415,7 +415,7 @@ def test_a_child_that_does_not_start_passes_no_refusal_arm(home, one_volume, pla
         return healthy(policy, cwd, argv)
 
     monkeypatch.setattr(seatbelt_read_probe, "_run", run)
-    _, _, arms, _, _ = seatbelt_read_probe.probe(home / "scratch")
+    _, _, arms, _, _, _ = seatbelt_read_probe.probe(home / "scratch")
 
     assert [name for name, arm in arms.items() if arm["passed"]] == [
         "control_reads_outside_without_read_roots",
@@ -432,7 +432,7 @@ def test_a_refusal_with_another_errno_fails_its_arm(home, one_volume, planted, m
         return rc, out.replace("=EPERM", "=ENOENT"), err
 
     monkeypatch.setattr(seatbelt_read_probe, "_run", run)
-    _, _, arms, _, _ = seatbelt_read_probe.probe(home / "scratch")
+    _, _, arms, _, _, _ = seatbelt_read_probe.probe(home / "scratch")
 
     assert arms["read_outside_refused"]["passed"] is False
     assert arms["stat_outside_refused"]["passed"] is False
@@ -442,7 +442,7 @@ def test_the_control_arm_fails_when_reads_are_refused_without_read_roots(
     home, one_volume, planted, monkeypatch
 ):
     monkeypatch.setattr(seatbelt_read_probe, "_run", _seatbelt_model(refuses_unrestricted=True))
-    _, _, arms, _, _ = seatbelt_read_probe.probe(home / "scratch")
+    _, _, arms, _, _, _ = seatbelt_read_probe.probe(home / "scratch")
 
     assert arms["control_reads_outside_without_read_roots"]["passed"] is False
     assert arms["read_outside_refused"]["passed"] is True
@@ -457,7 +457,7 @@ def test_a_shell_that_cannot_list_the_root_fails_its_arm(home, one_volume, plant
         return healthy(policy, cwd, argv)
 
     monkeypatch.setattr(seatbelt_read_probe, "_run", run)
-    _, _, arms, _, _ = seatbelt_read_probe.probe(home / "scratch")
+    _, _, arms, _, _, _ = seatbelt_read_probe.probe(home / "scratch")
 
     assert arms["shell_runs_in_root"]["passed"] is False
 
@@ -474,7 +474,7 @@ def test_a_planted_file_is_read_as_spelled_and_removed_afterwards(
         return healthy(policy, cwd, argv)
 
     monkeypatch.setattr(seatbelt_read_probe, "_run", run)
-    _, _, arms, _, _ = seatbelt_read_probe.probe(home / "scratch")
+    _, _, arms, _, _, _ = seatbelt_read_probe.probe(home / "scratch")
 
     assert arms["read_via_tmp_link_refused"]["passed"] is True
     # The child is handed the path through the link, as a command would spell it.
@@ -490,7 +490,7 @@ def test_a_directory_where_no_file_can_be_planted_fails_its_arm(
         seatbelt_read_probe, "_PLANTED", (("read_users_shared_refused", str(home / "absent")),)
     )
     monkeypatch.setattr(seatbelt_read_probe, "_run", _seatbelt_model())
-    _, _, arms, _, _ = seatbelt_read_probe.probe(home / "scratch")
+    _, _, arms, _, _, _ = seatbelt_read_probe.probe(home / "scratch")
 
     assert arms["read_users_shared_refused"]["passed"] is False
     assert "no file could be planted" in arms["read_users_shared_refused"]["evidence"]
@@ -516,13 +516,16 @@ def test_the_probe_refuses_a_scratch_directory_inside_the_temp_directory(home):
 
 
 # ---------------------------------------------------------------------------- the record and the command
-def test_the_record_holds_the_kernel_digest_read_roots_and_arms(home):
+def test_the_record_holds_the_kernel_digest_read_roots_workspace_and_arms(home):
     arms = {name: {"passed": True, "evidence": "test"} for name in REQUIRED_ARMS}
-    path = write_record("/Volumes/Test", _UUID, arms, "ab" * 32, ("/usr", "/bin"))
+    path = write_record(
+        "/Volumes/Test", _UUID, arms, "ab" * 32, ("/usr", "/bin"), "/w/p-1/workspace"
+    )
     record = json.loads(path.read_text(encoding="utf-8"))
 
     assert path == home / "home" / "seatbelt-read-probes" / f"volume-{_UUID}.json"
-    assert record["format"] == 1
+    assert record["format"] == 2
+    assert record["workspace"] == "/w/p-1/workspace"
     assert record["volume_uuid"] == _UUID
     assert record["policy_sha256"] == "ab" * 32
     assert record["read_roots"] == ["/usr", "/bin"]
@@ -550,10 +553,151 @@ def test_the_command_prints_each_arm_and_exits_1_when_one_fails(
     assert (home / "home" / "seatbelt-read-probes" / f"volume-{_UUID}.json").is_file()
 
 
+# ---------------------------------------------------------------------------- the launch check
+_OTHER_UUID = "00000000-0000-4000-8000-000000000003"
+_RERUN = "python -m lionhub.tools.seatbelt_read_probe --scratch"
+
+
+def _launch(home: Path, *read_roots: Path) -> tuple[SeatbeltPolicy, Path]:
+    """A launch's working directory and the write set's policy built with ``read_roots``."""
+    work = home / "work"
+    work.mkdir(exist_ok=True)
+    roots = [str(root) for root in read_roots]
+    return SeatbeltPolicy.for_workspace(work, per_leg_uv_cache=True, read_roots=roots), work
+
+
+def _record(home: Path, *, failed: str | None = None, digest: str | None = None) -> Path:
+    """The record the probe writes on the test volume, every arm passed but ``failed``."""
+    workspace = home / "probe" / "p-test" / "workspace"
+    measured = SeatbeltPolicy.for_workspace(workspace, per_leg_uv_cache=True, read_roots=())
+    arms = {name: {"passed": name != failed, "evidence": "test"} for name in REQUIRED_ARMS}
+    return write_record(
+        "/Volumes/Test",
+        _UUID,
+        arms,
+        digest or policy_digest(measured),
+        measured.read_roots or (),
+        str(workspace),
+    )
+
+
+def _check(home: Path, *read_roots: Path) -> None:
+    policy, work = _launch(home, *read_roots)
+    seatbelt_read_probe.require_passing_read_record(
+        policy, workspace=work, read_roots=tuple(str(root) for root in read_roots)
+    )
+
+
+def _refusal(home: Path, *read_roots: Path) -> str:
+    with pytest.raises(ConfigurationError) as refused:
+        _check(home, *read_roots)
+    return str(refused.value)
+
+
+def test_a_launch_with_a_passing_record_for_its_volume_is_accepted(home, one_volume):
+    _record(home)
+    _check(home, home / "docs")
+
+
+def test_a_launch_with_no_record_is_refused_naming_the_command(home, one_volume):
+    message = _refusal(home, home / "docs")
+    assert "has no read probe record" in message
+    assert "the working directory" in message
+    assert _RERUN in message
+
+
+def test_a_record_with_a_failed_arm_is_refused(home, one_volume):
+    _record(home, failed="read_outside_refused")
+    assert "did not all pass (read_outside_refused)" in _refusal(home)
+
+
+def test_a_record_made_under_another_kernel_is_refused(home, one_volume, monkeypatch):
+    _record(home)
+    monkeypatch.setattr(seatbelt_read_probe, "_kernel", lambda: "Darwin 0.0 another")
+    assert "made under another kernel" in _refusal(home)
+
+
+def test_a_record_with_another_digest_is_refused(home, one_volume):
+    _record(home, digest="ab" * 32)
+    assert "made for another policy text" in _refusal(home)
+
+
+def test_a_record_of_the_earlier_format_is_refused(home, one_volume):
+    path = _record(home)
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["format"] = 1
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert "of another format" in _refusal(home)
+
+
+def test_a_record_naming_no_workspace_is_refused(home, one_volume):
+    path = _record(home)
+    record = json.loads(path.read_text(encoding="utf-8"))
+    del record["workspace"]
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert "naming no workspace" in _refusal(home)
+
+
+def test_the_digest_is_matched_against_the_records_own_workspace(home, one_volume):
+    # The launch's working directory sits at another depth than the probe's workspace, so its
+    # own policy text differs; the record still counts, since the check rebuilds the probe's.
+    _record(home)
+    policy, work = _launch(home)
+    measured = SeatbeltPolicy.for_workspace(
+        home / "probe" / "p-test" / "workspace", per_leg_uv_cache=True, read_roots=()
+    )
+    assert policy_digest(policy) != policy_digest(measured)
+    seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
+
+
+@pytest.mark.parametrize("where", ["holds", "inside"])
+def test_a_writable_root_overlapping_the_record_directory_is_refused(home, one_volume, where):
+    _record(home)
+    records = seatbelt_read_probe.read_record_dir()
+    work = home / "home" if where == "holds" else records / "ws"
+    work.mkdir(exist_ok=True)
+    policy = SeatbeltPolicy.for_workspace(work, per_leg_uv_cache=True, read_roots=())
+    with pytest.raises(ConfigurationError, match="read probe record directory"):
+        seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
+
+
+def test_a_temporary_directory_in_tmp_is_refused_and_a_per_user_one_passes(
+    home, one_volume, monkeypatch
+):
+    _record(home)
+    policy, work = _launch(home)
+    # Control: the test's own temporary directory stands in for the per-user one.
+    seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
+    monkeypatch.setattr(tempfile, "tempdir", "/tmp")  # noqa: S108
+    with pytest.raises(ConfigurationError, match="set TMPDIR to a directory of your own") as no:
+        seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
+    assert repr(os.path.realpath("/tmp")) in str(no.value)  # noqa: S108
+
+
+def test_a_read_root_on_a_volume_without_a_record_is_refused(home, monkeypatch):
+    other = home / "other"
+    other.mkdir()
+
+    def identity(path):
+        if Path(path) == other or other in Path(path).parents:
+            return ("/Volumes/Other", _OTHER_UUID)
+        return ("/Volumes/Test", _UUID)
+
+    monkeypatch.setattr(seatbelt_read_probe, "volume_identity", identity)
+    _record(home)
+    # Control: a read root on the recorded volume passes.
+    _check(home, home / "docs")
+    # The root does not exist yet; it is judged at the nearest directory that does.
+    message = _refusal(home, other / "docs")
+    assert "'/Volumes/Other'" in message
+    assert f"the read root {str(other / 'docs')!r}" in message
+    assert "has no read probe record" in message
+
+
 # ---------------------------------------------------------------------------- on a real host
 @needs_seatbelt
 def test_the_probe_on_this_volume_writes_a_record_for_every_arm(home):
-    mount, uuid, arms, digest, read_roots = seatbelt_read_probe.probe(home / "scratch")
+    mount, uuid, arms, digest, read_roots, workspace = seatbelt_read_probe.probe(home / "scratch")
 
     assert set(arms) == set(REQUIRED_ARMS)
     # The control must hold on any host: without read roots the outside file reads.
@@ -561,7 +705,7 @@ def test_the_probe_on_this_volume_writes_a_record_for_every_arm(home):
     # And the policy with read roots must hold on this host: every arm passes.
     failed = sorted(name for name, arm in arms.items() if not arm["passed"])
     assert not failed, arms
-    path = write_record(mount, uuid, arms, digest, read_roots)
+    path = write_record(mount, uuid, arms, digest, read_roots, workspace)
     assert path.parent == home / "home" / "seatbelt-read-probes"
 
 
@@ -569,7 +713,7 @@ def test_the_probe_on_this_volume_writes_a_record_for_every_arm(home):
 def test_the_refusal_arms_fail_under_a_policy_that_allows_every_read(home, monkeypatch):
     # A policy that allows everything cannot refuse a read; the arms must say so, not pass.
     monkeypatch.setattr(SeatbeltPolicy, "profile", lambda self: "(version 1)\n(allow default)\n")
-    _, _, arms, _, _ = seatbelt_read_probe.probe(home / "scratch")
+    _, _, arms, _, _, _ = seatbelt_read_probe.probe(home / "scratch")
 
     assert arms["read_outside_refused"]["passed"] is False
     assert arms["read_through_symlink_refused"]["passed"] is False

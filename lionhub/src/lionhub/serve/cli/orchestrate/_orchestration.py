@@ -1275,6 +1275,14 @@ async def setup_orchestration(
         _hold_profile_deny_read(
             [orc_imodel], None, orc_profile.name, entries=tuple(orc_profile.deny_read)
         )
+    if orc_profile and getattr(orc_profile, "read_roots", None) is not None:
+        from lionhub.agent.factory import _hold_profile_read_roots
+
+        # No orchestrator model holds read_roots (ADR-0041 Amendment 14): refused here, before
+        # the run exists.
+        _hold_profile_read_roots(
+            [orc_imodel], None, orc_profile.name, entries=tuple(orc_profile.read_roots)
+        )
     run = allocate_run(save_dir=save_dir)
     if isinstance(run, RunDir):
         provenance = mcp_resolution
@@ -1742,6 +1750,14 @@ async def build_worker_branch(
         # same way; a model that cannot hold it refuses the worker.
         _hold_profile_deny_read(
             [w_imodel], None, w_profile.name, entries=tuple(w_profile.deny_read)
+        )
+    if not env.bare and getattr(w_profile, "read_roots", None) is not None:
+        from lionhub.agent.factory import _hold_profile_read_roots
+
+        # No worker model holds read_roots: an API worker's tools are not built under a policy
+        # holding them (ADR-0041 Amendment 14), so the worker is refused when built.
+        _hold_profile_read_roots(
+            [w_imodel], None, w_profile.name, entries=tuple(w_profile.read_roots)
         )
     env.worker_artifact_dirs[agent_id] = artifact_dir
     if is_cli:

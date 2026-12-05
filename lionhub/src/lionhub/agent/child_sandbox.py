@@ -56,6 +56,8 @@ __all__ = (
     "profile_deny_read",
     "profile_deny_read_for",
     "profile_deny_read_refusal",
+    "profile_read_roots",
+    "profile_read_roots_refusal",
     "resolve_child_sandbox",
     "run_state_paths",
     "warn_project_child_sandbox",
@@ -686,15 +688,55 @@ def profile_deny_read(profile: str, raw: Any) -> tuple[str, ...]:
     """
     if raw is None:
         return ()
-    label = f"agent profile {profile!r}: deny_read"
+    return _profile_paths(
+        f"agent profile {profile!r}: deny_read", raw, "name each path it should deny"
+    )
+
+
+def profile_read_roots(profile: str, raw: Any) -> tuple[str, ...]:
+    """Validate the ``read_roots`` list of the agent profile named ``profile``.
+
+    The entries are the directories, beside the run's writable roots and the system set, that a
+    child of that profile may read; reads anywhere else are denied (ADR-0041 Amendment 14). They
+    follow the ``deny_read`` rules of :func:`profile_deny_read`, and an entry that is the home
+    directory or holds it, ``/`` included, is refused, since every read would then pass. An
+    empty list is valid and leaves the writable roots and the system set. The caller passes the
+    value only when the key is present, so ``None`` (the key written with no value) is refused.
+
+    Raises:
+        ConfigurationError: the value is not a list of non-empty strings, or an entry breaks one
+            of the rules above; the message names the entry.
+    """
+    label = f"agent profile {profile!r}: read_roots"
+    home_refusal = (
+        "is the home directory or holds it, so every read would pass; name the directories "
+        "the agent reads"
+    )
+    if isinstance(raw, list):
+        for raw_entry in raw:
+            # ``/`` and ``~/`` normalize to nothing a path rule would recognize, so they are
+            # refused here, before the shape rules would call them relative.
+            if isinstance(raw_entry, str) and raw_entry.strip():
+                if re.sub(r"/{2,}", "/", raw_entry.strip()).rstrip("/") in {"", "~"}:
+                    raise ConfigurationError(f"{label} entry {raw_entry!r} {home_refusal}")
+    entries = _profile_paths(label, raw, "name each directory the agent reads")
+    home = os.path.realpath(os.path.expanduser("~"))
+    for entry in entries:
+        resolved = os.path.realpath(os.path.expanduser(entry))
+        if home == resolved or home.startswith(resolved.rstrip("/") + "/"):
+            raise ConfigurationError(f"{label} entry {entry!r} {home_refusal}")
+    return entries
+
+
+def _profile_paths(label: str, raw: Any, purpose: str) -> tuple[str, ...]:
+    """An agent profile's list of paths under ``label``, checked by the rules
+    :func:`profile_deny_read` states; ``purpose`` ends the refusal of a pattern entry."""
     if not isinstance(raw, list) or not all(isinstance(p, str) and p.strip() for p in raw):
         raise ConfigurationError(f"{label} must be a list of non-empty paths")
     entries: list[str] = []
     for raw_entry in raw:
         if _PATTERN_CHARACTERS.intersection(raw_entry):
-            raise ConfigurationError(
-                f"{label} entry {raw_entry!r} is a pattern; name each path it should deny"
-            )
+            raise ConfigurationError(f"{label} entry {raw_entry!r} is a pattern; {purpose}")
         path = re.sub(r"/{2,}", "/", raw_entry.strip()).rstrip("/")
         if not path.startswith(("~/", "/")):
             raise ConfigurationError(
@@ -726,11 +768,25 @@ def _declared_deny_read(profile: str | None) -> tuple[str, ...]:
         return ()
 
 
-def _sandbox_off_refusal(profile: str | None) -> ConfigurationError:
+def _declared_read_roots(profile: str | None) -> tuple[str, ...] | None:
+    """The ``read_roots`` the agent profile named ``profile`` declares, loaded the way a launch
+    loads it; None for ``None``, for a name no profile file declares, and for a profile that
+    does not name the key."""
+    if not profile:
+        return None
+    from lionhub.orchestration.spawn import AgentProfileNotFoundError, load_agent_profile
+
+    try:
+        return load_agent_profile(profile).read_roots
+    except AgentProfileNotFoundError:
+        return None
+
+
+def _sandbox_off_refusal(profile: str | None, key: str = "deny_read") -> ConfigurationError:
     named = f"agent profile {profile!r}" if profile else "the agent profile"
     return ConfigurationError(
-        f"{named} declares deny_read, which only the child sandbox holds, and the sandbox is "
-        f"switched off in {_settings_file()}; turn it on or remove deny_read from the profile"
+        f"{named} declares {key}, which only the child sandbox holds, and the sandbox is "
+        f"switched off in {_settings_file()}; turn it on or remove {key} from the profile"
     )
 
 
@@ -813,6 +869,59 @@ def profile_deny_read_refusal(
     if provider in ("claude_code", "codex"):
         return None
     return f"the {provider or 'unknown'} provider has no child sandbox to hold it"
+
+
+#: Why a run whose agent profile declares ``read_roots`` is refused (ADR-0041 Amendment 14).
+#: Only an API model's write tool set holds them; each other route names what is missing.
+_READ_ROOTS_REFUSAL_CLAUDE = (
+    "measured on Claude Code 2.1.337: the sandbox's read rules hold Bash but not the Read "
+    "tool, and Bash's temporary directory lies outside the granted one"
+)
+_READ_ROOTS_REFUSAL_CODEX = (
+    "measured on codex 0.173.0: every command under a read-roots permission table exits with "
+    "code 134 before it runs"
+)
+_READ_ROOTS_REFUSAL_GEMINI = (
+    "the Antigravity CLI runs under lionagi's macOS sandbox policy, but whether it starts and "
+    "signs in with reads denied by default has not been measured"
+)
+_READ_ROOTS_REFUSAL_GEMINI_NO_SEATBELT = (
+    "the Antigravity CLI is held only by the macOS sandbox (/usr/bin/sandbox-exec), and this "
+    "host has none"
+)
+_READ_ROOTS_REFUSAL_API = (
+    "an API model holds the roots only in the macOS sandbox policy its write tool set runs "
+    "under, built with them, and this model's tools were not given one"
+)
+
+
+def profile_read_roots_refusal(
+    provider: str, *, is_cli: bool, api_tools: str | None = None
+) -> str | None:
+    """Why a run on ``provider`` cannot hold an agent profile's ``read_roots``, else None.
+
+    ``provider`` is the canonical provider name and ``api_tools`` the tool set of an API-model
+    run whose tools were built with the roots, as for :func:`profile_deny_read_refusal`. Only
+    that run with the write tool set holds them, in the read rules of the macOS sandbox policy
+    its bash commands and editor writes run under.
+    """
+    if api_tools is not None or not is_cli:
+        if api_tools == "write":
+            return None
+        if api_tools == "read":
+            return _PROFILE_DENY_READ_REFUSAL_API_READ
+        return _READ_ROOTS_REFUSAL_API
+    if provider == "claude_code":
+        return _READ_ROOTS_REFUSAL_CLAUDE
+    if provider == "codex":
+        return _READ_ROOTS_REFUSAL_CODEX
+    if provider == "gemini_code":
+        from lionhub.tools._seatbelt import seatbelt_available
+
+        if seatbelt_available():
+            return _READ_ROOTS_REFUSAL_GEMINI
+        return _READ_ROOTS_REFUSAL_GEMINI_NO_SEATBELT
+    return f"the {provider or 'unknown'} provider has no child sandbox to hold them"
 
 
 def _global_settings() -> dict:
