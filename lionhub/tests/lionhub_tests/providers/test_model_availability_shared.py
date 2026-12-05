@@ -15,6 +15,7 @@ import fcntl
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import sys
 import time
@@ -54,8 +55,25 @@ def _calls(home) -> int:
 
 
 def _record(lionagi_home, home):
-    name = hashlib.sha256(str(home.resolve()).encode()).hexdigest()
+    name = hashlib.sha256(str(home.resolve()).encode("utf-8", "surrogateescape")).hexdigest()
     return lionagi_home / "model-lists" / f"{name}.json"
+
+
+def _plant(lionagi_home, home, **change):
+    """A record of the interval, 30 seconds old, whose list refuses ``gpt-listed``."""
+    record = _record(lionagi_home, home)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    body = {
+        "version": 1,
+        "home": str(home.resolve()),
+        "finished": time.time() - 30,
+        "slugs": ["gpt-other"],
+        "reason": None,
+    }
+    body.update(change)
+    record.write_text(json.dumps(body))
+    os.chmod(record, 0o600)
+    return record
 
 
 async def _together(models, env):
@@ -189,19 +207,7 @@ def test_a_record_it_cannot_use_is_ignored_and_the_check_lists(codex, lionagi_ho
 
 def test_a_record_of_the_interval_is_used_without_listing(codex, lionagi_home):
     _cli, home = codex
-    record = _record(lionagi_home, home)
-    record.parent.mkdir(parents=True)
-    record.write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "home": str(home.resolve()),
-                "finished": time.time() - 30,
-                "slugs": ["gpt-other"],
-                "reason": None,
-            }
-        )
-    )
+    _plant(lionagi_home, home)
 
     answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
 
@@ -246,6 +252,121 @@ def test_the_record_holds_the_list_and_no_account_detail(codex, lionagi_home):
     assert set(record) == {"version", "home", "finished", "slugs", "reason"}
     assert record["slugs"] == ["gpt-hidden", "gpt-listed"]
     assert record["reason"] is None
+
+
+# The record is evidence a later run acts on, so only one its own user wrote is taken.
+
+
+def test_the_record_and_its_directory_are_the_owners_alone(codex, lionagi_home):
+    _cli, home = codex
+    asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    record = _record(lionagi_home, home)
+    assert stat.S_IMODE(record.stat().st_mode) == 0o600
+    assert stat.S_IMODE(record.parent.stat().st_mode) == 0o700
+    assert sorted(p.name for p in record.parent.iterdir()) == sorted(
+        [record.name, record.with_suffix(".lock").name]
+    )
+
+
+@pytest.mark.parametrize("mode", [0o620, 0o602], ids=["group-writable", "other-writable"])
+def test_a_record_others_may_write_is_ignored(codex, lionagi_home, mode):
+    _cli, home = codex
+    os.chmod(_plant(lionagi_home, home), mode)
+
+    answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    assert _calls(home) == 1
+    assert answer.availability == "available"
+    assert answer.reason == "the account's model list names it"
+
+
+def test_a_record_another_user_owns_is_ignored(codex, lionagi_home, monkeypatch):
+    _cli, home = codex
+    _plant(lionagi_home, home)
+    real = os.getuid
+    monkeypatch.setattr(os, "getuid", lambda: real() + 1)
+
+    answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    assert _calls(home) == 1
+    assert answer.availability == "available"
+
+
+def test_a_record_reached_through_a_link_is_ignored_and_the_link_is_not_written_through(
+    codex, lionagi_home, tmp_path
+):
+    _cli, home = codex
+    planted = _plant(lionagi_home, home)
+    elsewhere = tmp_path / "elsewhere.json"
+    planted.rename(elsewhere)
+    before = elsewhere.read_text()
+    planted.symlink_to(elsewhere)
+
+    answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    assert _calls(home) == 1
+    assert answer.availability == "available"
+    assert elsewhere.read_text() == before
+    assert not planted.is_symlink()
+    assert json.loads(planted.read_text())["slugs"] == ["gpt-hidden", "gpt-listed"]
+
+
+def test_a_temporary_name_already_taken_is_not_written_through(codex, lionagi_home, monkeypatch):
+    _cli, home = codex
+    record = _record(lionagi_home, home)
+    record.parent.mkdir(mode=0o700, parents=True)
+    monkeypatch.setattr(availability.secrets, "token_hex", lambda _n: "0" * 16)
+    taken = record.with_name(f"{record.name}.{os.getpid()}.{'0' * 16}.tmp")
+    taken.write_text("planted")
+
+    answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    assert answer.availability == "available"
+    assert taken.read_text() == "planted"
+    assert not record.exists()
+
+
+def test_a_lock_reached_through_a_link_is_not_followed(codex, lionagi_home, tmp_path):
+    _cli, home = codex
+    record = _record(lionagi_home, home)
+    record.parent.mkdir(mode=0o700, parents=True)
+    elsewhere = tmp_path / "elsewhere.lock"
+    record.with_suffix(".lock").symlink_to(elsewhere)
+
+    answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    assert answer.availability == "available"
+    assert _calls(home) == 1
+    assert not elsewhere.exists()
+    assert not record.exists()
+
+
+def test_a_shared_reason_is_bounded(codex, lionagi_home):
+    _cli, home = codex
+    longest = "r" * availability._RECORD_REASON_MAX_CHARS
+    _plant(lionagi_home, home, slugs=None, reason=longest)
+    kept = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+    assert kept.availability == "unknown"
+    assert kept.reason.startswith(longest + " (the answer of a check made")
+    assert _calls(home) == 0
+
+    _plant(lionagi_home, home, slugs=None, reason=longest + "r")
+    listed = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+    assert listed.availability == "available"
+    assert _calls(home) == 1
+
+
+def test_without_fcntl_the_check_lists_on_its_own(codex, lionagi_home, monkeypatch):
+    _cli, home = codex
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+
+    first = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+    second = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    assert [first.availability, second.availability] == ["available", "available"]
+    assert _calls(home) == 2
+    assert not (lionagi_home / "model-lists").exists()
 
 
 # A config read that fails in a way the module does not name leaves the run unverified.

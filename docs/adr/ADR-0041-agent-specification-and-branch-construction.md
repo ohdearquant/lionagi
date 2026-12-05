@@ -70,9 +70,12 @@ Decision:
   `run.json`, so a shared refusal's sentence reaches the refusal only. The routing and sign-in
   tests stay per run, ahead of the record, but the record is keyed by the home alone: a sign-in
   changed inside one home within the interval is answered from the earlier account's list until
-  the record is 60 seconds old, which is the accepted limit of the interval. A record that cannot be read, has another shape, names another home, is older than
-  60 seconds or is stamped in the future is ignored, and a check that cannot create the directory
-  or the lock lists on its own. The fetched-during-the-check test compares the cache's
+  the record is 60 seconds old, which is the accepted limit of the interval. The directory is
+  created for its owner alone and a record is written `0600` without following a link. A record
+  that cannot be read, is a link, is not a regular file of the current user's that no one else
+  may write, has another shape, names another home, is older than 60 seconds, is stamped in the
+  future or carries a reason longer than 2,000 characters is ignored, and a check that cannot
+  create the directory or the lock, or runs where there is no `fcntl`, lists on its own. The fetched-during-the-check test compares the cache's
   `fetched_at` with the check's exact start: codex-cli 0.173.0 writes it with six fraction digits
   and `Z` (27 characters, measured 2026-12-05), and a stamp with no fraction is read as the start
   of its second, so one written in the second the check began is not taken as fetched during it.

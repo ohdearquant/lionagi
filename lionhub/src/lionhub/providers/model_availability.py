@@ -31,7 +31,9 @@ the record a check of that home left beside it, and lists only when there is no 
 interval. The record holds the list that check fetched, which passed the test above when it was
 taken, or the reason it had none; an unknown answer is shared too, so a listing that stalls
 costs one timeout per home and interval. A shared answer says how old it is. Where the lock or
-the record cannot be had, the check lists on its own.
+the record cannot be had, the check lists on its own. The directory is created for its owner
+alone, a record is written ``0600`` without following a link, and a record that is not a
+regular file of the current user's, writable by no one else, is ignored.
 
 Antigravity: ``agy models`` as the run's account under its child policy (``_probe_agy_model``),
 whose ``unknown`` is passed on as it is.
@@ -48,7 +50,9 @@ import json
 import math
 import os
 import re
+import secrets
 import signal
+import stat
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -83,6 +87,9 @@ _SHARED_DIR = "model-lists"
 _LOCK_GRACE = 5.0
 _LOCK_POLL = 0.1
 _RECORD_MAX_BYTES = 4 * 1024 * 1024
+# The longest reason a shared record may carry into a run's answer.
+_RECORD_REASON_MAX_CHARS = 2000
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 
 @dataclass(frozen=True)
@@ -258,18 +265,22 @@ async def _shared_codex_listing(
     home>.lock`` while it reads the record beside it and, when there is no record of the
     interval, lists and writes one, so one listing per home runs at a time. A check that waits
     longer than the listing timeout and ``_LOCK_GRACE`` for the lock answers without a list.
-    Where the directory, the lock or the record cannot be had, it lists on its own.
+    Where the platform has no ``fcntl``, or the directory, the lock or the record cannot be had,
+    it lists on its own.
     """
-    import fcntl
+    try:
+        import fcntl
+    except ImportError:
+        return await _list_codex_home(cli, home, env), None
 
     from lionagi import _paths
 
     try:
         resolved = str(home.resolve())
         directory = Path(_paths.LIONAGI_HOME) / _SHARED_DIR
-        directory.mkdir(parents=True, exist_ok=True)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         name = hashlib.sha256(resolved.encode("utf-8", "surrogateescape")).hexdigest()
-        fd = os.open(directory / f"{name}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        fd = os.open(directory / f"{name}.lock", os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o600)
     except (OSError, RuntimeError):
         return await _list_codex_home(cli, home, env), None
     try:
@@ -306,12 +317,20 @@ async def _shared_codex_listing(
 
 def _read_shared_listing(path: Path, home: str, now: float) -> _Listing | None:
     """The listing recorded at *path* for *home*, or None when there is none to use: unreadable,
-    of another shape, for another home, stamped after *now*, or older than the interval."""
+    a link, not a regular file of the current user's that no one else may write, of another
+    shape, for another home, stamped after *now*, older than the interval, or with a reason
+    longer than ``_RECORD_REASON_MAX_CHARS``."""
     try:
-        with path.open("rb") as handle:
-            data = handle.read(_RECORD_MAX_BYTES + 1)
+        fd = os.open(path, os.O_RDONLY | _NOFOLLOW)
     except OSError:
         return None
+    with os.fdopen(fd, "rb") as handle:
+        try:
+            if not _private_file(os.fstat(handle.fileno())):
+                return None
+            data = handle.read(_RECORD_MAX_BYTES + 1)
+        except OSError:
+            return None
     if len(data) > _RECORD_MAX_BYTES:
         return None
     try:
@@ -332,9 +351,17 @@ def _read_shared_listing(path: Path, home: str, now: float) -> _Listing | None:
         if not all(isinstance(slug, str) and slug.strip() for slug in slugs):
             return None
         return _Listing(float(finished), slugs=frozenset(slugs))
-    if isinstance(reason, str) and reason:
+    if isinstance(reason, str) and reason and len(reason) <= _RECORD_REASON_MAX_CHARS:
         return _Listing(float(finished), reason=reason)
     return None
+
+
+def _private_file(info: os.stat_result) -> bool:
+    """Whether *info* is a regular file the current user owns and no one else may write."""
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return False
+    getuid = getattr(os, "getuid", None)
+    return getuid is None or info.st_uid == getuid()
 
 
 def _write_shared_listing(path: Path, home: str, listing: _Listing) -> None:
@@ -347,9 +374,14 @@ def _write_shared_listing(path: Path, home: str, listing: _Listing) -> None:
         "slugs": sorted(listing.slugs) if listing.slugs is not None else None,
         "reason": None if listing.slugs is not None else listing.reason,
     }
-    partial = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    partial = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp")
     try:
-        partial.write_text(json.dumps(record), encoding="utf-8")
+        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
+    except OSError:
+        return
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(record))
         os.replace(partial, path)
     except OSError:
         with contextlib.suppress(OSError):
