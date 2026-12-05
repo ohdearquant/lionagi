@@ -38,6 +38,8 @@ spawn = importlib.import_module("lionhub.orchestration.spawn")
 factory = importlib.import_module("lionhub.agent.factory")
 
 DOCS = "/opt/docs"
+#: The sentence every route's refusal of the roots ends with.
+REMEDY = "Run the profile on an API model with 'api_tools: write', or remove read_roots from it."
 _ROOTS = f"read_roots:\n  - {DOCS}\n"
 
 
@@ -217,12 +219,37 @@ def test_only_the_api_write_set_holds_the_roots(monkeypatch):
     assert "sandbox-exec" in refusal("gemini_code", is_cli=True)
 
 
+def test_every_route_words_the_refusal_one_way():
+    refusal = child_sandbox.read_roots_refusal
+    assert str(refusal("p", "why")) == (
+        f"agent profile 'p' declares read_roots, which this run cannot hold: why. {REMEDY}"
+    )
+    assert str(refusal(None, "why")).startswith("the agent profile declares read_roots")
+
+
+def test_the_route_check_refuses_with_the_sandbox_off_first(monkeypatch):
+    refuse = child_sandbox.refuse_unheld_read_roots
+    refuse("p", "anthropic", is_cli=False, api_tools="write")
+    with pytest.raises(ConfigurationError, match="read tool set") as refused:
+        refuse("p", "anthropic", is_cli=False, api_tools="read")
+    assert str(refused.value).endswith(REMEDY)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: OFF)
+    # Even the write set, which holds the roots, is refused: nothing would apply them.
+    with pytest.raises(ConfigurationError, match="declares read_roots, which only the child"):
+        refuse("p", "anthropic", is_cli=False, api_tools="write")
+    # A run refused for its own reason as well names the switched-off sandbox, checked first.
+    for provider, is_cli, tools in (("anthropic", False, "read"), ("claude_code", True, None)):
+        with pytest.raises(ConfigurationError, match="declares read_roots, which only the child"):
+            refuse("p", provider, is_cli=is_cli, api_tools=tools)
+
+
 @pytest.mark.parametrize("provider", ["claude_code", "codex", "gemini_code", "pi"])
 def test_a_cli_model_refuses_the_build(monkeypatch, provider):
     monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
     model = _model(provider)
-    with pytest.raises(ConfigurationError, match="'roots' declares read_roots"):
+    with pytest.raises(ConfigurationError, match="'roots' declares read_roots") as refused:
         factory._hold_profile_read_roots([model], None, "roots")
+    assert str(refused.value).endswith(REMEDY)
     assert model.endpoint.config.kwargs == {}
 
 
@@ -322,8 +349,9 @@ def test_the_write_tool_set_is_refused_when_the_read_record_check_refuses(tmp_pa
 
 
 def test_the_read_tool_set_is_refused(tmp_path, probes_pass):
-    with pytest.raises(ConfigurationError, match="declares read_roots.*read tool set"):
+    with pytest.raises(ConfigurationError, match="declares read_roots.*read tool set") as refused:
         _spec(tmp_path, tools="read", profile_read_roots=(DOCS,))
+    assert str(refused.value).endswith(REMEDY)
 
 
 def test_a_denied_path_inside_a_read_root_stays_denied(tmp_path, probes_pass):
@@ -409,6 +437,7 @@ async def test_li_agent_refuses_the_roots_on_a_cli_model_before_the_run(monkeypa
     with pytest.raises(ConfigurationError, match="'role' declares read_roots") as refused:
         await agent_mod._run_agent(None, "review", agent_name="role")
     assert "Claude Code 2.1.337" in str(refused.value)
+    assert str(refused.value).endswith(REMEDY)
     assert state["allocated"] == 0
 
 
@@ -463,6 +492,7 @@ async def test_an_orchestrator_with_roots_is_refused_before_its_run(monkeypatch,
             no_mcp_config=True,
         )
     assert "has not been measured" in str(refused.value)
+    assert str(refused.value).endswith(REMEDY)
     assert allocated == []
 
 
@@ -485,6 +515,7 @@ def test_a_worker_whose_role_declares_roots_is_refused_when_built(tmp_path, root
     with pytest.raises(ConfigurationError, match="'reader' declares read_roots") as refused:
         _build_worker(tmp_path, profile=_roots_worker(roots), provider="anthropic", **worker)
     assert "tools were not given one" in str(refused.value)
+    assert str(refused.value).endswith(REMEDY)
 
 
 # --------------------------------------------------------------------------- engine stages
@@ -499,6 +530,7 @@ async def test_an_engine_stage_whose_role_declares_roots_is_refused_when_built(h
     with pytest.raises(ConfigurationError, match="'critic' declares read_roots") as refused:
         await run.make_agent("critic", name="c1")
     assert "engine stage takes only the model and effort" in str(refused.value)
+    assert str(refused.value).endswith(REMEDY)
     assert run.agents_made == 0
 
 

@@ -379,11 +379,12 @@ def _refuse_stage_deny_read(role: str) -> None:
             "deny_read from it."
         )
     if getattr(profile, "read_roots", None) is not None:
-        raise ConfigurationError(
-            f"agent profile {role!r} declares read_roots, which this run cannot hold: an engine "
-            "stage takes only the model and effort from its role's profile, so nothing carries "
-            "the roots to the stage's child. Run the profile through `li agent` on an API model "
-            "with 'api_tools: write', or remove read_roots from it."
+        from lionhub.agent.child_sandbox import read_roots_refusal  # noqa: PLC0415
+
+        raise read_roots_refusal(
+            role,
+            "an engine stage takes only the model and effort from its role's profile, so "
+            "nothing carries the roots to the stage's child, as `li agent` does",
         )
 
 

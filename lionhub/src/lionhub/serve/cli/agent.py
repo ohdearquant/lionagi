@@ -723,14 +723,11 @@ def _make_api_agent_spec(
             f"{_PROFILE_DENY_READ_REFUSAL_API_READ}. Run it with 'api_tools: write' or on a CLI "
             "model, or remove deny_read from the profile."
         )
-    if profile_read_roots is not None and tools not in _API_CONFINED_TOOL_SETS:
-        from lionhub.agent.child_sandbox import _PROFILE_DENY_READ_REFUSAL_API_READ
+    if profile_read_roots is not None:
+        from lionhub.agent.child_sandbox import refuse_unheld_read_roots
 
-        raise ConfigurationError(
-            "the agent profile declares read_roots, which this run cannot hold: "
-            f"{_PROFILE_DENY_READ_REFUSAL_API_READ}. Run it with 'api_tools: write', or remove "
-            "read_roots from the profile."
-        )
+        # Only the write set holds the roots; the read set has no sandbox policy to hold them.
+        refuse_unheld_read_roots(None, "", is_cli=False, api_tools=tools)
     spec = AgentSpec.compose(
         role, effort=effort, tools=["coding"], system_prompt=system_prompt, cwd=cwd
     )
@@ -3450,25 +3447,14 @@ async def _run_agent(
         # (ADR-0041 Amendment 14).
         profile_roots = getattr(profile, "read_roots", None)
         if profile_roots is not None:
-            from lionhub.agent.child_sandbox import (
-                _sandbox_off_refusal,
-                profile_read_roots_refusal,
-                resolve_child_sandbox,
-            )
+            from lionhub.agent.child_sandbox import refuse_unheld_read_roots
 
-            if not resolve_child_sandbox(None).enabled:
-                raise _sandbox_off_refusal(agent_name, "read_roots")
-            _roots_reason = profile_read_roots_refusal(
+            refuse_unheld_read_roots(
+                agent_name,
                 _canonical_provider(branch.chat_model.endpoint.config.provider),
                 is_cli=branch.chat_model.is_cli,
                 api_tools=api_launch["tools"] if api_launch is not None else None,
             )
-            if _roots_reason is not None:
-                raise ConfigurationError(
-                    f"agent profile {agent_name!r} declares read_roots, which this run cannot "
-                    f"hold: {_roots_reason}. Run the profile on an API model with "
-                    "'api_tools: write', or remove read_roots from it."
-                )
 
         # A hooks file named at submit: checked against its recorded digest and applied before
         # the run exists. A resumed branch checks the copy it started with again.
