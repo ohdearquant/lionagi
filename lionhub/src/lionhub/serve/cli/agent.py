@@ -1221,6 +1221,25 @@ def _newest_rate_limit(branch: Branch, started_at: float) -> dict[str, Any] | No
     return newest[1] if newest is not None else None
 
 
+def _newest_input_incomplete(branch: Branch, started_at: float) -> str | None:
+    """Why the CLI did not receive a whole prompt, as this run's newest reply that says so
+    reports it, or None.
+
+    A codex turn that answered after the CLI closed its input early carries the prompt writer's
+    sentence in the reply's terminal metadata (``model_response["input_incomplete"]``). A reply
+    created before ``started_at`` belongs to an earlier run of the branch.
+    """
+    newest: str | None = None
+    for message in branch.msgs.messages:
+        if not isinstance(message, AssistantResponse) or message.created_at < started_at:
+            continue
+        response = message.metadata.get("model_response")
+        reason = response.get("input_incomplete") if isinstance(response, dict) else None
+        if isinstance(reason, str) and reason:
+            newest = reason
+    return newest
+
+
 def _pass_responses(branch, before: set) -> list:
     """The raw provider responses a pass ended on: the last two it added, the round that ended
     the loop and the answer turn after it. ``before`` holds the ids of the branch's messages
@@ -4386,6 +4405,11 @@ async def _run_agent(
                 _rate_limit = _newest_rate_limit(branch, run_manifest["started_at"])
                 if _rate_limit is not None:
                     run_manifest["rate_limit"] = _rate_limit
+                # A turn that answered a prompt its CLI did not receive whole, with the writer's
+                # sentence; absent when every turn received its prompt (ADR-0041 Amendment 13 D3).
+                _input_incomplete = _newest_input_incomplete(branch, run_manifest["started_at"])
+                if _input_incomplete is not None:
+                    run_manifest["input_incomplete"] = _input_incomplete
                 if live and "signal_persist_dropped" in live:
                     # Signals this run's persistence could not confirm it wrote, 0 included; the field is
                     # absent when teardown had no session of this run to unbind.

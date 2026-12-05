@@ -598,6 +598,19 @@ drain itself failed" from "stderr was never opened," since a caller acts on
 those differently and collapsing them makes a broken capture read exactly
 like a quiet subprocess.
 
+A child can also close its stdin before the whole prompt is written to it
+and still exit cleanly. `ndjson_from_cli` then calls `on_input_incomplete`
+with one sentence naming the prompt's size and why the write stopped. Codex
+is the provider that passes this callback today. A Codex turn that produced
+nothing fails with that sentence in its failure; a turn that
+answered keeps its outcome and ends its stream with a `result` chunk carrying
+`{"input_incomplete": <sentence>}`, which `run()` stores on the reply's
+`model_response`. `li agent` copies the newest such sentence of the run into
+`run.json` as `input_incomplete`, and its `--notify` notice carries the same
+key. When the turn's last output is a tool call with no text after it, the
+reply carrying the metadata is never flushed, so the sentence is not recorded,
+as the turn's usage is not.
+
 Every CLI provider's request model wraps its `env` and `on_spawn` fields in
 `Redacted` at the top of every model-level `mode="before"` validator
 (`redact_runtime_fields_in_place`), so a rejected request never carries a

@@ -65,9 +65,12 @@ Decision:
   passed the fetched-during-the-check test when it was taken, can make a run `unavailable`: the
   rule "a list fetched during the check" becomes "a list fetched during a check of this home
   within the last 60 seconds". An answer taken from a record says so in its `reason`, with the
-  record's age, and a refusal from one names the model; that `reason` is what the refusal,
-  `run.json` (D2) and the notice (D4) carry. The routing and sign-in tests stay per run, ahead of
-  the record. A record that cannot be read, has another shape, names another home, is older than
+  record's age, and a refusal from one names the model. That `reason` is carried by the refusal,
+  by `run.json` (D2) and by the notice (D4), each where it exists: a refused run writes no
+  `run.json`, so a shared refusal's sentence reaches the refusal only. The routing and sign-in
+  tests stay per run, ahead of the record, but the record is keyed by the home alone: a sign-in
+  changed inside one home within the interval is answered from the earlier account's list until
+  the record is 60 seconds old, which is the accepted limit of the interval. A record that cannot be read, has another shape, names another home, is older than
   60 seconds or is stamped in the future is ignored, and a check that cannot create the directory
   or the lock lists on its own. The fetched-during-the-check test compares the cache's
   `fetched_at` with the check's exact start: codex-cli 0.173.0 writes it with six fraction digits

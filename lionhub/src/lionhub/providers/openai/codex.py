@@ -4715,12 +4715,22 @@ async def stream_codex_cli(
         yield _call_markup_error_chunk(session, {})
         _last_agent_text = None
 
+    # A turn that answered although the CLI closed its input before the whole prompt was written
+    # to it keeps its outcome: the model answered a shorter question than the one asked. The
+    # sentence rides a result chunk of its own, which the run folds into the reply's
+    # ``model_response``, where `li agent` reads it into run.json (ADR-0041 Amendment 13 D3).
+    empty = is_empty_turn(session, made_call=_made_call)
+    if _input_incomplete is not None and not empty:
+        incomplete = StreamChunk(type="result", metadata={"input_incomplete": _input_incomplete})
+        session.chunks.append(incomplete)
+        yield incomplete
+
     # A turn that ended with no text, no tool call and no failure fails here, quoting the CLI's
     # stderr. Nothing retries it. When its usage was all zero and the stream had no item, the
     # failure first says that the prompt did not reach the model, because the stderr tail then
     # need not bear on why. When the CLI closed its input before the whole prompt was written,
     # that comes first of all.
-    if is_empty_turn(session, made_call=_made_call):
+    if empty:
         not_sent = _PROMPT_NOT_SENT if _zero_usage and not _saw_item else None
         cause = " ".join(part for part in (_input_incomplete, not_sent) if part) or None
         yield empty_turn_chunk(session, _stderr, _stderr_unread, cause=cause)
