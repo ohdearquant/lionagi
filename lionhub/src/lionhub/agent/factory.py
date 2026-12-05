@@ -619,8 +619,18 @@ async def create_agent(
             raise _AgentSettingError(
                 f"agent_env was not taken by the {type(chat_model.endpoint).__name__} "
                 f"built for model {model_name!r}: this endpoint takes no environment for "
-                "a child process (the codex and claude_code CLI endpoints do)."
+                "a child process (the codex, claude_code and gemini-cli CLI endpoints do)."
             )
+        if agent_env and "HOME" in agent_env:
+            from lionhub.providers.google.gemini_code import GeminiCLIEndpoint
+
+            # Decided by the endpoint that was built, as for codex below.
+            if isinstance(chat_model.endpoint, GeminiCLIEndpoint):
+                raise _AgentSettingError(
+                    "agent_env cannot set HOME for a gemini-cli agent: the sandbox opens the "
+                    "CLI's state directories under this process's home, so under another home "
+                    "the CLI could not write its own state."
+                )
         # Ask the endpoint, as for agent_env: a limit it did not keep would be sent as
         # the provider's default while the spec read as set.
         if (
