@@ -94,6 +94,24 @@ class TestTheParser:
 
         assert len(_empty_turn(chunks)) == 1
 
+    async def test_a_prompt_the_cli_did_not_receive_whole_comes_first_in_the_failure(self):
+        sentence = (
+            "The CLI closed its input before the whole 72,000-byte prompt was written to it "
+            "(BrokenPipeError), so it did not receive the whole prompt."
+        )
+        done = {**_done("the stderr tail"), "input_incomplete": sentence}
+        chunks, session = await _parse([TURN_COMPLETED, done])
+
+        (failure,) = _empty_turn(chunks)
+        assert failure.content.index(sentence) < failure.content.index("the stderr tail")
+        assert sentence in session.result
+
+    async def test_a_turn_without_the_note_has_no_delivery_sentence(self):
+        chunks, _ = await _parse([TURN_COMPLETED, _done("")])
+
+        (failure,) = _empty_turn(chunks)
+        assert "did not receive the whole prompt" not in failure.content
+
     async def test_a_real_failure_is_not_relabelled_as_empty(self):
         chunks, _ = await _parse([{"type": "turn.failed", "error": {"message": "boom"}}])
 

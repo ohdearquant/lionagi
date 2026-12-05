@@ -1983,8 +1983,9 @@ def _attributed_resolution(
     )
 
 
-#: Why a run whose profile declares ``scratch`` is refused on a provider other than a Claude Code
-#: CLI child (ADR-0041 Amendment 6). Each names what is missing, not a preference.
+#: Why a run whose profile declares ``scratch`` is refused: on a provider other than a Claude Code
+#: or codex CLI child, or on a codex child with no permission profile to hold the directory
+#: (ADR-0041 Amendment 6). Each names what is missing, not a preference.
 _SCRATCH_REFUSAL_API = (
     "an API-model run's tools run under lionagi's own seatbelt policy, which has no scratch "
     "root yet"
