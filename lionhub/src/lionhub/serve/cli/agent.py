@@ -2174,6 +2174,59 @@ def _bind_run_scratch(chat_model: Any, scratch: Any) -> None:
     state["scratch_dir"] = str(scratch.path)
 
 
+async def _refuse_unavailable_model(
+    provider: str,
+    model: str,
+    *,
+    leg_account: Any,
+    requested_account: Mapping[str, str] | None,
+    profile: Any,
+    workload: str,
+    yolo: bool,
+    bypass: bool,
+    request_settings: Mapping[str, Any] | None = None,
+) -> None:
+    """Refuse a new run whose account's model list, read now, does not name its model.
+
+    Asked of the provider's CLI before the run is allocated (``check_model_availability``),
+    so a refused run starts no child. A list that cannot be trusted lets the run go ahead and
+    says so on the progress channel.
+    """
+    from lionhub.orchestration.console import progress
+    from lionhub.providers.model_availability import check_model_availability
+
+    answer = await check_model_availability(
+        provider,
+        model,
+        env=leg_account.env if leg_account is not None else None,
+        profile={
+            **(requested_account or {}),
+            "deny_read": tuple(getattr(profile, "deny_read", ()) or ()),
+            "workload": workload,
+            "yolo": yolo,
+            "bypass": bypass,
+        },
+        codex_request={
+            key: (request_settings or {}).get(key) for key in ("config_overrides", "profile", "oss")
+        },
+    )
+    if answer is None or answer.availability == "available":
+        return
+    record = leg_account.record if leg_account is not None else {}
+    if record.get("account"):
+        account = f"account {record['account']!r}"
+    elif record.get("codex_home"):
+        account = f"the codex home {record['codex_home']}"
+    else:
+        account = "this machine's own sign-in"
+    if answer.availability == "unavailable":
+        raise ConfigurationError(
+            f"model {answer.model!r} is not available on {account}: {answer.reason}. "
+            "Choose a model the account lists, or run on an account that lists it."
+        )
+    progress(f"model {answer.model!r} on {account}: availability not verified ({answer.reason}).")
+
+
 def _timed_out_after(timeout: float | None) -> str:
     """Name the deadline a run hit, in whole seconds where it is whole.
 
@@ -2722,6 +2775,20 @@ async def _run_agent(
                 from lionagi.service.imodel import iModel
 
                 chat_model = iModel(model=chat_model)
+            if chat_model.is_cli:
+                # Refused before any run is allocated, like an account whose credential
+                # cannot be read: the account's own model list, read now, decides.
+                await _refuse_unavailable_model(
+                    provider,
+                    chat_model.model_name,
+                    leg_account=leg_account,
+                    requested_account=requested_account,
+                    profile=profile,
+                    workload=workload,
+                    yolo=yolo,
+                    bypass=bypass,
+                    request_settings=chat_model.endpoint.config.kwargs,
+                )
             # A codex request carries the key and refuses at its own launch; the rest is
             # decided here, once the model's kind is known (ADR-0048 Amendment 2).
             from lionhub.orchestration.spawn import refuse_require_hooks
