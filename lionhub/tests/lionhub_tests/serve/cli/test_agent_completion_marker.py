@@ -854,9 +854,10 @@ async def test_every_turn_of_a_codex_run_has_the_first_turns_containment(
 
     assert status == "completed"
     assert len(spawned) == 3
-    projections = [_containment(argv) for argv in spawned]
-    assert "--ignore-user-config" in projections[0], spawned[0]
-    assert projections[1:] == [projections[0]] * 2, spawned
+    assert "--ignore-user-config" in _containment(spawned[0]), spawned[0]
+    # The whole command line, not the containment projection: a flag the projection does not
+    # list could change on a continuation and leave the projections equal.
+    assert spawned[1:] == [spawned[0]] * 2, spawned
 
 
 @pytest.mark.asyncio
