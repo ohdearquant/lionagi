@@ -73,6 +73,13 @@ outside any sandbox, as it does before a run: it fetches the account's model lis
 network with that home's sign-in and rewrites `models_cache.json` in the home. It sends no
 prompt. Without the flag a codex profile reports no `cli_model`.
 
+Checks of one codex home, by `li agent` runs and by this command alike, share one listing: one
+`codex debug models` runs per home at a time, and its answer, a list or the reason there is none,
+serves every check of that home that starts within 60 seconds after it ends. An answer taken from
+an earlier check says so in its `reason`, with how many seconds earlier the list was fetched. The
+shared answers are kept under `LIONAGI_HOME/model-lists`, one file per codex home, holding the
+model names and no account detail.
+
 ### Codex sandbox probe record
 
 While the child sandbox is on, a codex launch runs only on a codex binary whose probe
