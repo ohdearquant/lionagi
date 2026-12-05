@@ -21,6 +21,7 @@ import anyio
 import pytest
 
 from lionagi._errors import ConfigurationError
+from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS
 from lionhub.orchestration.spawn import AgentProfile
 from lionhub.providers.anthropic.messages import AnthropicMessagesEndpoint
 
@@ -241,23 +242,9 @@ async def test_the_leg_is_offered_the_read_set_and_nothing_that_writes(leg):
         "loop",
         "max_input_tokens",
         "spend",
-        "tool_result_max_chars",
-        "context_fold_at",
-        "context_fold_target",
-        "context_fold_tail_margin",
-        "prompt_caching",
-        "max_output_tokens",
+        *API_LAUNCH_SETTINGS,
     }
-    assert all(
-        record[key] is None
-        for key in (
-            "tool_result_max_chars",
-            "context_fold_at",
-            "context_fold_target",
-            "context_fold_tail_margin",
-            "prompt_caching",
-        )
-    )
+    assert all(record[key] is None for key in API_LAUNCH_SETTINGS)
     assert (record["tools"], record["max_extensions"], record["loop"]) == ("read", 10, "react")
     assert record["max_input_tokens"] == "auto"
     assert record["network"] is False
