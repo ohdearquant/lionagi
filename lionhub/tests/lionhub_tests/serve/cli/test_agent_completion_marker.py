@@ -90,6 +90,43 @@ def test_settings_that_cannot_run_are_refused(flags, profile_value, fragment):
     assert fragment in str(raised.value)
 
 
+@pytest.mark.parametrize(
+    ("file", "text", "fragment"),
+    [
+        ("report\x00.md", _MARK, "the file path holds '\\x00'"),
+        ("report\n.md", _MARK, "the file path holds '\\n'"),
+        ("report\x1b[2J.md", _MARK, "the file path holds '\\x1b'"),
+        ("report\u202e.md", _MARK, "the file path holds '\\u202e'"),
+        ("report\u2029.md", _MARK, "the file path holds '\\u2029'"),
+        ("report.md", "STATUS:\tPENDING", "the text holds '\\t'"),
+        ("report.md", "STATUS: \x1b[31mPENDING", "the text holds '\\x1b'"),
+        ("report.md", "STATUS: \x7fPENDING", "the text holds '\\x7f'"),
+        ("report.md", "STATUS: \u200bPENDING", "the text holds '\\u200b'"),
+        ("report.md", "STATUS:\u2028PENDING", "the text holds '\\u2028'"),
+        ("report.md", "STATUS: \ud800PENDING", "the text holds '\\ud800'"),
+    ],
+)
+def test_a_control_format_surrogate_or_separator_character_is_refused(file, text, fragment):
+    """Both values reach the terminal, the log and (the file) the continuation prompt."""
+    for flags, profile_value in (
+        (_flags(file, text), None),
+        (_flags(), {"file": file, "text": text}),
+    ):
+        with pytest.raises(ConfigurationError) as raised:
+            resolve_completion_marker(flags, profile_value, profile_name="role")
+        assert fragment in str(raised.value)
+        assert "no control, format or surrogate character" in str(raised.value)
+
+
+def test_letters_marks_and_symbols_of_any_script_are_kept():
+    file, text = (
+        "rapports/r\u00e9sum\u00e9-\u62a5\u544a.md",
+        "\u72b6\u6001\uff1a\u5f85\u5b9a \u00e9t\u00e9 \u2705",
+    )
+    marker = resolve_completion_marker(_flags(file, text))
+    assert marker == CompletionMarker(file, text, 1)
+
+
 def test_two_hundred_characters_and_five_continuations_are_allowed():
     marker = resolve_completion_marker(_flags("report.md", "x" * 200, 5))
     assert marker is not None and marker.max_continuations == 5

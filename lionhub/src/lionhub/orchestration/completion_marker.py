@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import stat
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -57,6 +58,21 @@ _FLAGS = {
     "text": "--completion-marker",
     "max_continuations": "--max-continuations",
 }
+
+# Unicode categories neither the file nor the text may hold: control (Cc), format (Cf) and
+# surrogate (Cs) characters, and the line (Zl) and paragraph (Zp) separators. Both values are
+# printed to the operator's terminal and log, and the file name is written into the
+# continuation prompt, where such a character can rewrite or split a line. A lone surrogate
+# has no UTF-8 form, so a text holding one could never match a file read as UTF-8.
+_REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
+def _refused_char(value: str) -> str | None:
+    """The first character of *value* in a refused category, or None."""
+    for ch in value:
+        if unicodedata.category(ch) in _REFUSED_CATEGORIES:
+            return ch
+    return None
 
 
 @dataclass(frozen=True)
@@ -113,8 +129,9 @@ def resolve_completion_marker(
     None for a flag not given. *profile_value* is the profile's ``completion_marker`` mapping.
     A flag wins over the profile's value for the same field. The merged settings are refused
     with ``ConfigurationError`` when they name no file, a file that is absolute or climbs with
-    ``..``, a text that is empty, longer than 200 characters or more than one line, or a count
-    outside 0 to 5.
+    ``..``, a text that is empty, longer than 200 characters or more than one line, a file or
+    text holding a control, format or surrogate character or a line or paragraph separator, or a
+    count outside 0 to 5.
     """
     where = f"agent profile {profile_name!r}" if profile_name else "flags"
     merged: dict[str, Any] = {}
@@ -139,8 +156,12 @@ def resolve_completion_marker(
         raise _refuse(where, f"no file is named; give {_FLAGS['file']} or completion_marker.file")
     if not isinstance(file, str) or not file.strip():
         raise _refuse(where, "the file must be a non-empty relative path")
-    if "\x00" in file:
-        raise _refuse(where, "the file path holds a NUL character")
+    if (refused := _refused_char(file)) is not None:
+        raise _refuse(
+            where,
+            f"the file path holds {refused!r}; it takes no control, format or surrogate "
+            "character and no line or paragraph separator",
+        )
     posix, windows = PurePosixPath(file), PureWindowsPath(file)
     if posix.is_absolute() or windows.is_absolute() or windows.drive:
         raise _refuse(where, f"the file must be relative to the working directory, not {file!r}")
@@ -156,6 +177,12 @@ def resolve_completion_marker(
         raise _refuse(where, "the text must be a non-empty line")
     if "\n" in text or "\r" in text:
         raise _refuse(where, "the text must be one line")
+    if (refused := _refused_char(text)) is not None:
+        raise _refuse(
+            where,
+            f"the text holds {refused!r}; it takes no control, format or surrogate character "
+            "and no line or paragraph separator",
+        )
     if len(text) > MAX_MARKER_TEXT_CHARS:
         raise _refuse(
             where,

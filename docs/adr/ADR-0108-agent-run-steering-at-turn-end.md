@@ -24,7 +24,8 @@ steers.
 **Configuration.** `li agent` takes the profile key
 `completion_marker: {file, text, max_continuations}`, or the flags `--completion-file`,
 `--completion-marker` and `--max-continuations`. `file` is a relative path with no `..`
-component. `text` is one non-empty line of at most 200 characters. `max_continuations` is 0 to 5;
+component. `text` is one non-empty line of at most 200 characters. Neither holds a control,
+format or surrogate character or a line or paragraph separator. `max_continuations` is 0 to 5;
 a larger value is refused, and so is a value given without `file`. Naming `file` without
 `max_continuations` means 1, and 0 means check only: the terminal state below applies and no
 continuation runs. The flow and fanout parsers do not take these settings, as they do not take
