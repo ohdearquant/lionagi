@@ -515,8 +515,9 @@ fan-out; no measured tuning record exists. Plans above 200 assignments are trunc
 runaway-planner defense; the numeric threshold likewise has no recorded empirical rationale.
 
 Spawn attempts reject and record `builder_error`, `null_child`, `cycle`,
-`max_spawn_exceeded`, or `duplicate`. Accepted nodes receive a branch clone, an optional dependency
-edge from the emitter, and a `NodeSpawned` signal. These live semantics are recoverable only to the
+`max_spawn_exceeded`, `duplicate`, or `inherit_context` (ADR-0023 Amendment 3). Accepted nodes
+receive a branch clone, an optional dependency edge from the emitter, and a `NodeSpawned` signal.
+These live semantics are recoverable only to the
 extent the version-2 checkpoint records them: `record_spawned` stamps the reconstruction fields
 above (`lionhub/src/lionhub/orchestration/flow/checkpoint.py::CheckpointWriter.record_spawned`), and a spawned entry that lacks them refuses the
 resume (see Amendment 1).
