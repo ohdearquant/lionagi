@@ -56,7 +56,7 @@ def _codex_cli_model(resolved: dict[str, Any]) -> dict[str, Any] | None:
     checked as the model that profile resolves to, with its settings laid over the home config,
     as the run would send it (ADR-0041 Amendment 13 D5). None for a profile whose model is not
     codex. An account the run would refuse is refused here too; a config profile that cannot be
-    read is ``unknown`` with the reason, where a run fails to start.
+    read is ``unknown`` with the reason, while a run of that model fails before it starts.
 
     The check is the one for a run with no forwarded MCP servers. A run's server set comes from
     how it is launched (``--mcp-config``, ``--no-mcp-config``, the profile's ``mcp`` and a

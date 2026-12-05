@@ -72,10 +72,10 @@ can change the answer. `cli_model` then holds that model's `name`, its `availabi
 the home holds no sign-in, when the CLI does not fetch the account's list during the check, when
 the listing fails or prints something of another shape, when the config sends the model to a
 model provider other than the sign-in's own, and when a codex config profile cannot be read,
-where a run fails to start. The listing runs outside any sandbox, as it does before a run: it
-fetches the account's model list over the network with that home's sign-in and rewrites
-`models_cache.json` in the home. It sends no prompt. Without the flag a codex profile reports no
-`cli_model`.
+while a run of that model fails before it starts. The listing runs outside any sandbox, as it
+does before a run: it fetches the account's model list over the network with that home's sign-in
+and rewrites `models_cache.json` in the home. It sends no prompt. Without the flag a codex
+profile reports no `cli_model`.
 
 Checks of one codex home, by `li agent` runs and by this command alike, share one listing: one
 `codex debug models` runs per home at a time, and its answer, a list or the reason there is none,
