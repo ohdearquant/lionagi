@@ -569,7 +569,7 @@ def _launch(home: Path, *read_roots: Path) -> tuple[SeatbeltPolicy, Path]:
 def _record(home: Path, *, failed: str | None = None, digest: str | None = None) -> Path:
     """The record the probe writes on the test volume, every arm passed but ``failed``."""
     workspace = home / "probe" / "p-test" / "workspace"
-    measured = SeatbeltPolicy.for_workspace(workspace, per_leg_uv_cache=True, read_roots=())
+    measured = seatbelt_read_probe._measured_policy(workspace)
     arms = {name: {"passed": name != failed, "evidence": "test"} for name in REQUIRED_ARMS}
     return write_record(
         "/Volumes/Test",
@@ -643,10 +643,26 @@ def test_the_digest_is_matched_against_the_records_own_workspace(home, one_volum
     # own policy text differs; the record still counts, since the check rebuilds the probe's.
     _record(home)
     policy, work = _launch(home)
-    measured = SeatbeltPolicy.for_workspace(
-        home / "probe" / "p-test" / "workspace", per_leg_uv_cache=True, read_roots=()
-    )
+    measured = seatbelt_read_probe._measured_policy(home / "probe" / "p-test" / "workspace")
     assert policy_digest(policy) != policy_digest(measured)
+    seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
+
+
+def test_a_record_of_the_policy_the_probe_measured_passes_the_launch_check(
+    home, one_volume, planted, monkeypatch
+):
+    # Another policy than the default, given through the one constructor: the probe measures
+    # it, and the launch check must build the same one again for the record to count.
+    def without_own_uv_cache(workspace):
+        return SeatbeltPolicy.for_workspace(Path(workspace), per_leg_uv_cache=False, read_roots=())
+
+    monkeypatch.setattr(seatbelt_read_probe, "_measured_policy", without_own_uv_cache)
+    monkeypatch.setattr(seatbelt_read_probe, "_run", _seatbelt_model())
+    mount, uuid, arms, digest, read_roots, workspace = seatbelt_read_probe.probe(home / "scratch")
+    default = SeatbeltPolicy.for_workspace(Path(workspace), per_leg_uv_cache=True, read_roots=())
+    assert digest != policy_digest(default)
+    write_record(mount, uuid, arms, digest, read_roots, workspace)
+    policy, work = _launch(home)
     seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
 
 
