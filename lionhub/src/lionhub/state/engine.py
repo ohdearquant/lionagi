@@ -950,6 +950,12 @@ def wal_index_lock(filename: str, *, uri: bool = False) -> StoreLock:
     so the openers of a new store share one lock before and after it is created, and a later
     path to the same file finds it there. An in-memory or temporary database has no index to
     share and gets a lock of its own.
+
+    Two different resolved paths to one file that does not exist yet (a hard link made while
+    it is created, or two spellings a case-insensitive file system reads as one name) get two
+    locks, and a lock taken through one of them before the file existed stays apart from the
+    lock the file then has. The connect listeners never ask before the file exists: SQLite has
+    opened, and so created, the file by the time they run.
     """
     path = _store_path(filename, uri)
     if path is None:
