@@ -179,6 +179,20 @@ sys.stdout.write(
 sys.stdout.flush()
 """
 
+# Reads the first 1,000 bytes of its input and ends the turn cleanly, leaving a process it started
+# holding its input open and reading nothing, so the write neither finishes nor breaks.
+HELD_INPUT_CHILD = """
+import json, os, subprocess, sys
+
+os.read(0, 1000)
+subprocess.Popen(["/bin/sleep", "8"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+sys.stdout.write(
+    json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 0}})
+    + "\\n"
+)
+sys.stdout.flush()
+"""
+
 # Larger than a pipe buffer by less than asyncio's default write-buffer high-water mark, so
 # under the default mark the remainder stays buffered and drain() returns as if all was sent.
 SHORT_OVER_ONE_PIPE = 72_000
@@ -210,6 +224,29 @@ class TestAPromptTheCliStoppedReading:
         assert [o["type"] for o in objs] == ["turn.completed"]
         assert len(incomplete) == 1, incomplete
         assert f"the whole {size:,}-byte prompt" in incomplete[0]
+        assert "did not receive the whole prompt" in incomplete[0]
+
+    @pytest.mark.asyncio
+    async def test_a_write_still_waiting_after_the_cli_exits_is_reported(self, tmp_path):
+        script = tmp_path / "held_input_child.py"
+        script.write_text(HELD_INPUT_CHILD)
+        incomplete: list[str] = []
+
+        async def run() -> list[dict]:
+            return [
+                obj
+                async for obj in ndjson_from_cli(
+                    [sys.executable, str(script)],
+                    stdin_data="x" * PROMPT_SIZE,
+                    on_input_incomplete=incomplete.append,
+                )
+            ]
+
+        objs = await asyncio.wait_for(run(), timeout=60)
+
+        assert [o["type"] for o in objs] == ["turn.completed"]
+        assert len(incomplete) == 1, incomplete
+        assert "still waiting 2 s after the CLI exited" in incomplete[0]
         assert "did not receive the whole prompt" in incomplete[0]
 
     @pytest.mark.asyncio
