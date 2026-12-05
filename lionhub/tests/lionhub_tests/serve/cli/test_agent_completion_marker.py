@@ -854,9 +854,10 @@ async def test_every_turn_of_a_codex_run_has_the_first_turns_containment(
 
     assert status == "completed"
     assert len(spawned) == 3
-    projections = [_containment(argv) for argv in spawned]
-    assert "--ignore-user-config" in projections[0], spawned[0]
-    assert projections[1:] == [projections[0]] * 2, spawned
+    assert "--ignore-user-config" in _containment(spawned[0]), spawned[0]
+    # The whole command line, not the containment projection: a flag the projection does not
+    # list could change on a continuation and leave the projections equal.
+    assert spawned[1:] == [spawned[0]] * 2, spawned
 
 
 @pytest.mark.asyncio
@@ -936,6 +937,32 @@ async def test_the_notice_names_the_marker_state_only_once_a_check_decided_it(
     [payload] = payloads
     assert ("completion_marker_state" in payload) is (expected is not None)
     assert payload.get("completion_marker_state") == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("report", "expected"),
+    [(None, MISSING), ("STATUS: DONE\n", CLEARED)],
+    ids=["never-written", "cleared"],
+)
+async def test_the_notice_reads_the_state_the_run_wrote(monkeypatch, tmp_path, report, expected):
+    # The run writes its marker record into run.json and the notice reads it back from
+    # there: a key spelt differently on either side drops the state from every notice.
+    from lionhub.serve.cli.agent import _run_agent
+    from lionhub.serve.cli.orchestrate._notify import _completion_marker_state
+
+    calls, _i, _t, _d, _e, work = _wire(monkeypatch, tmp_path, lambda i: f"turn {i}")
+    if report is not None:
+        (work / "report.md").write_text(report)
+
+    await _run_agent(
+        "claude_code/sonnet",
+        "write the report",
+        cwd=str(work),
+        completion_marker=_flags("report.md", _MARK),
+    )
+
+    assert _completion_marker_state(calls["runs"][0]) == expected
 
 
 # Flows and fan-outs do not check a marker, and say so
