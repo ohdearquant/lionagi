@@ -191,8 +191,9 @@ def _run_record_fields(run: RunDir | None) -> dict[str, object]:
     """The keys a ``--notify`` notice copies from *run*'s run.json, read at notice time.
 
     ``completion_marker_state`` when a check has decided the run's completion marker (ADR-0108
-    Amendment 3), and ``model_availability`` when the run recorded the pre-launch check of its
-    model (ADR-0041 Amendment 13 D2, D4). A key the manifest does not record, or records in
+    Amendment 3); ``model_availability`` when the run recorded the pre-launch check of its
+    model, and ``input_incomplete`` when a turn answered a prompt its CLI did not receive whole
+    (ADR-0041 Amendment 13 D2, D3, D4). A key the manifest does not record, or records in
     another shape, is left out, and so is every key when run.json cannot be read: the notice
     goes out regardless.
     """
@@ -208,6 +209,9 @@ def _run_record_fields(run: RunDir | None) -> dict[str, object]:
         isinstance(availability.get(key), str) for key in _MODEL_AVAILABILITY_KEYS
     ):
         fields["model_availability"] = {key: availability[key] for key in _MODEL_AVAILABILITY_KEYS}
+    incomplete = manifest.get("input_incomplete")
+    if isinstance(incomplete, str) and incomplete:
+        fields["input_incomplete"] = incomplete
     return fields
 
 
