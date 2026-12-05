@@ -6,6 +6,171 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-05
+
+### Added
+
+- When the codex CLI reports that a turn of a `li agent` run was not given its whole prompt, the
+  run records the CLI's sentence in `run.json` as `input_incomplete`, and the `--notify` notice
+  carries the same key when the run recorded it. A run whose prompt reached the CLI whole
+  carries no key.
+
+- `ReviewEngine.run`, `CodingEngine.run` and `li engine run review|coding` take a stage
+  checkpoint (`--checkpoint PATH`). Completed stages are saved to it, and a run that stops
+  partway resumes from them instead of starting again. A coding resume is refused when the
+  workspace moved since the stage it reuses. See ADR-0034 Amendment 5.
+
+- An agent profile may declare `read_roots: [path, ...]`. A run on an API model with
+  `api_tools: write` then reads only under its working directory, its other writable roots,
+  those paths and the system set; denied paths stay denied inside a root. Every other route,
+  and a run with the child sandbox switched off, is refused before it starts, with the reason.
+  A launch with read roots needs a passing read probe record for each volume it reads, and
+  refuses a temporary directory that other users can write to (`/tmp` among them) or that is or
+  holds the home directory. See ADR-0041 Amendment 14.
+
+### Changed
+
+- `li agent` asks a CLI provider's signed-in account for its model list before a new run
+  starts, and refuses a model that list, fetched during the check, does not name, naming the
+  model and the account. Where no list can be trusted (no sign-in, a list answered from the
+  CLI's bundled copy, a model sent to another model provider, a listing that fails, or a CLI
+  with no listing command), the run goes ahead and the launch says the model was not verified.
+
+- A state store whose file cannot be read from its URL now logs a warning, once per store
+  and with credentials masked, that its connections share one log-index lock with every
+  other such store. Only the errors SQLAlchemy raises for such a URL fall back to that
+  shared lock; any other error while reading the URL now propagates.
+
+- The model availability check before a new `li agent` run reports `available`, `unavailable`
+  or `unknown`, and the run records the answer in `run.json` as `model_availability`
+  (`model`, `availability`, `reason`). The `--notify` notice of a `li agent` run carries the
+  same key when the run recorded it. A resumed run and an API model run carry no key.
+
+- `li profile show --check-availability` checks a codex profile's model against the account
+  or codex home the profile runs in, resolves a model named by a codex config profile, and
+  prints the reason with the answer.
+
+- Model availability checks of one codex home, by `li agent` and by
+  `li profile show --check-availability`, run one `codex debug models` at a time and share its
+  answer for 60 seconds from the end of the check that made it. A listing that stalls costs one
+  timeout per home and interval instead of one per run, and a shared answer without a list stays
+  `unknown`: only a list can refuse a model. An answer taken from an earlier check says in its
+  `reason` how many seconds earlier the list was fetched. The shared answers are kept under
+  `LIONAGI_HOME/model-lists`, readable by their owner only, and an answer that someone else could
+  have written, or that is reached through a link, is not used.
+
+- The check reads the model cache's `fetched_at` to the microsecond and compares it with the
+  exact time the check began, so a cache written earlier in the same second no longer counts as
+  fetched by the check.
+
+- `li agent` and `li profile show --check-availability` take the settings the codex model check
+  reads from one list, so for a model that names a codex config profile and a run handed no MCP
+  servers both ask about the same model with the same settings.
+
+- The help for `li profile show --check-availability` and the CLI reference now say a codex
+  model is checked as for a run handed no MCP servers. A run's MCP servers come from how it is
+  launched, and a server that carries `env` or `http_headers` makes the run select a codex
+  profile of its own, which can change the answer. A codex config profile that cannot be read is
+  still `unknown` with its reason.
+
+- An operation graph in which an operation sets `inherit_context` and names a branch other than
+  its primary dependency's now raises `OperationError` before any operation runs, naming each
+  such operation, its branch and the primary dependency's. Before, the operation ran on its own
+  branch without the conversation it asked to inherit. A primary dependency that names no branch
+  counts as another branch. Leave the operation's branch unset to run on a clone that inherits
+  the conversation, or give it the primary dependency's branch to share it. An operation with no
+  primary dependency has nothing to inherit and is not affected.
+
+- A reactive flow now refuses an operation added to a running graph, by a spawn request or by
+  `inject()`, that asks to inherit conversation (`inherit_context`). Nothing could give such an
+  operation that conversation, so it ran on a fresh branch while it appeared to inherit. The
+  refusal is logged and recorded in `dropped_spawns` with the reason `inherit_context`. See
+  ADR-0023 Amendment 3.
+
+- The macOS read probe record (`python -m lionhub.tools.seatbelt_read_probe`) now names the
+  workspace its arms ran in. Records written by earlier versions are refused at a launch with
+  read roots; run the probe again on each volume.
+
+- The read probe and the launch check that compares a record's digest now build the measured
+  policy through one function, so a change to one can no longer leave every real record failing
+  its comparison.
+
+- Every route that cannot hold an agent profile's `read_roots` now refuses with the same wording
+  and the same remedy. `li agent` and the agent factory check that the child sandbox is on
+  before anything else, so building an API-model `li agent` run from such a profile now also
+  refuses while the child sandbox is switched off. An engine stage refuses such a profile
+  whatever the sandbox setting.
+
+### Fixed
+
+- A leg host no longer lists its whole blob store to check for room before each upload and
+  each kept output; it keeps a running total of the bytes the store holds. Unused blobs are
+  swept at most once a minute, instead of before every upload and every launch, and a sweep
+  never removes an upload that is still arriving.
+
+- On Linux and macOS the completion marker check now opens the working directory before it
+  resolves the marker path and walks from that descriptor, so a directory put at the working
+  directory's path, or above it, after that open is never read.
+
+- Studio waits longer between statistics requests for an open live session when the previous
+  request was slow, so one open view keeps the server busy at most a tenth of the time for
+  replies up to 3 seconds, and never waits more than 30 seconds. Fast replies still refresh at
+  most once a second.
+
+- `li agent` refuses a completion marker whose file or text holds a control, format or
+  surrogate character or a line or paragraph separator, as it already refuses such a
+  correlation id. Before, an escape sequence, a bidi override or a zero-width character in a
+  profile's or a flag's marker reached the terminal, the log and the continuation prompt.
+
+- A connection waiting on one SQLite store's busy timeout no longer holds up connections to
+  other stores in the same process: the lock taken while a connection may first read a
+  store's write-ahead log index is now one per store file.
+
+- A prompt sent on standard input to a CLI that stopped reading it early is no longer lost
+  without a trace. The write now waits until every byte is in the child's pipe and keeps a
+  broken pipe or reset instead of dropping it, and an empty turn's failure says first that the
+  CLI did not receive the whole prompt. A remainder small enough to fit in the pipe buffer
+  itself still cannot be detected.
+
+- A coding engine run resumed from its stage checkpoint (`--checkpoint PATH`) now continues
+  from the last tested change and spends only the fix rounds that remain. Before, a run
+  stopped after a test run or a fix round could not resume, because the workspace no longer
+  matched the saved change. A temporary file the checkpoint's rewrite leaves beside it after a
+  hard stop no longer blocks a resume. See ADR-0034 Amendment 5.
+
+- A coding run resumed from a checkpoint now compares a tracked workspace file named like the
+  checkpoint's temporary file (`.<checkpoint>.<random>.tmp` beside it) instead of skipping it.
+  Only an untracked file of that shape is skipped, as one a stopped rewrite left behind. See
+  ADR-0034.
+
+- `create_agent(agent_env=...)` now carries the overlay to a gemini-cli agent's child process,
+  as it does for codex and claude_code; before, a gemini-cli model refused it as an endpoint
+  that takes no environment. The overlay stays out of the saved endpoint configuration. An
+  overlay that sets `HOME` is refused for gemini-cli, since the sandbox opens the CLI's state
+  directories under this process's home.
+
+### Security
+
+- Model availability checks share a codex model list only through a `LIONAGI_HOME/model-lists`
+  directory of the current user's that is not a link and that no one else may read, write or
+  enter. Otherwise each check lists on its own, so a directory that already has group or other
+  permissions stops sharing until it is removed.
+
+- A shared answer that someone else may read or write is no longer used, and an answer is opened
+  without waiting, so a FIFO put in its place cannot stall the check. A failure reason longer
+  than the 2,000 characters a reader accepts is cut to that length when it is written, so it is
+  still shared.
+
+- A model availability check opens the shared `LIONAGI_HOME/model-lists` directory once,
+  refusing it when that name is itself a link, checks it as opened, and reaches the lock, the
+  shared answer and its temporary file through that open directory. Renaming or replacing the
+  directory after the check no longer moves where the check reads or writes.
+
+- The lock is used only when it is a regular file of the current user's that no one else may
+  read or write. Otherwise, and where files cannot be opened relative to an open directory, each
+  check lists on its own, so a lock that already has group or other permissions stops sharing
+  until it is removed.
+
 ## [1.3.0] - 2026-12-04
 
 ### Added
