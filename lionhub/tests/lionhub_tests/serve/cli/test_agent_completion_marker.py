@@ -938,6 +938,32 @@ async def test_the_notice_names_the_marker_state_only_once_a_check_decided_it(
     assert payload.get("completion_marker_state") == expected
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("report", "expected"),
+    [(None, MISSING), ("STATUS: DONE\n", CLEARED)],
+    ids=["never-written", "cleared"],
+)
+async def test_the_notice_reads_the_state_the_run_wrote(monkeypatch, tmp_path, report, expected):
+    # The run writes its marker record into run.json and the notice reads it back from
+    # there: a key spelt differently on either side drops the state from every notice.
+    from lionhub.serve.cli.agent import _run_agent
+    from lionhub.serve.cli.orchestrate._notify import _completion_marker_state
+
+    calls, _i, _t, _d, _e, work = _wire(monkeypatch, tmp_path, lambda i: f"turn {i}")
+    if report is not None:
+        (work / "report.md").write_text(report)
+
+    await _run_agent(
+        "claude_code/sonnet",
+        "write the report",
+        cwd=str(work),
+        completion_marker=_flags("report.md", _MARK),
+    )
+
+    assert _completion_marker_state(calls["runs"][0]) == expected
+
+
 # Flows and fan-outs do not check a marker, and say so
 
 _MARKER_PROFILE = {"file": "report.md", "text": _MARK}
