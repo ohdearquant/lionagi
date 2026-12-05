@@ -2233,7 +2233,7 @@ async def _refuse_unavailable_model(
             f"model {answer.model!r} is not available on {account}: {answer.reason}. "
             "Choose a model the account lists, or run on an account that lists it."
         )
-    progress(f"model {answer.model!r} on {account}: availability unknown ({answer.reason}).")
+    progress(f"model {answer.model!r} on {account}: availability not verified ({answer.reason}).")
     return availability
 
 
