@@ -800,8 +800,8 @@ def test_inject_refuses_an_operation_that_asks_to_inherit_context(own_branch):
 
 
 def test_reinjecting_a_graph_node_that_inherits_context_is_not_refused():
-    """A node already in the graph keeps the branch preallocation gave it, inheritance
-    included, so injecting it again is not refused."""
+    """A node already in the graph is not an operation added to the running graph, so
+    injecting it again with inherit_context set is not refused."""
     from lionagi.operations.flow import ReactiveExecutor
     from lionagi.protocols.graph.graph import Graph
 
@@ -851,3 +851,6 @@ async def test_an_escalation_retry_of_an_emitter_that_inherits_context_runs():
     assert executed == ["original request", "[escalation] too hard\nOriginal: original request"]
     assert result["dropped_spawns"] == []
     assert "done by higher tier" in result["operation_results"].values()
+    retries = [node for node in graph.internal_nodes.values() if node is not emitter]
+    assert len(retries) == 1
+    assert "inherit_context" not in retries[0].metadata
