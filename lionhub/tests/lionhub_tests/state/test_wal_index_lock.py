@@ -102,6 +102,141 @@ def test_the_map_forgets_a_store_once_nothing_holds_its_lock(tmp_path):
     assert len(engine_mod._WAL_INDEX_LOCKS) <= before
 
 
+# Every site that takes a store's lock reaches the same one
+
+
+class _Guard:
+    """The least a compatibility engine needs of its guard."""
+
+    def configure(self, dbapi_conn, connection_record) -> None:
+        pass
+
+    def install(self, sync_engine) -> None:
+        pass
+
+
+async def _connect_with(engine) -> None:
+    try:
+        async with engine.connect() as conn:
+            await conn.exec_driver_sql("SELECT 1")
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("form", ["plain", "relative", "uri-with-query"])
+def test_the_lineage_read_and_both_connect_listeners_take_one_lock(tmp_path, monkeypatch, form):
+    """The lineage read in db.py names the store's lock from the file name it reads off the URL,
+    and the connect listeners of make_engine and make_compatibility_engine name it from the URL
+    again, each on its own. Every form a store's URL can take brings all three to one lock."""
+    from lionhub.state import db as db_mod
+    from lionhub.state import engine as engine_mod
+
+    store = tmp_path / "store.db"
+    # Frames left in the write-ahead log, so the lineage read takes the lock to read through it.
+    keeper = sqlite3.connect(store, isolation_level=None)
+    keeper.execute("PRAGMA journal_mode = WAL")
+    keeper.execute("PRAGMA wal_autocheckpoint = 0")
+    keeper.execute("CREATE TABLE t (x INTEGER)")
+    keeper.execute("INSERT INTO t VALUES (1)")
+    monkeypatch.chdir(tmp_path)
+    url = {
+        "plain": f"sqlite+aiosqlite:///{store}",
+        "relative": "sqlite+aiosqlite:///store.db",
+        "uri-with-query": f"sqlite+aiosqlite:///file:{store}?mode=rwc&uri=true",
+    }[form]
+
+    taken: list[tuple[str, object]] = []
+    take = engine_mod._take_wal_index_lock
+
+    def take_and_record(lock):
+        taken.append(("listener", lock))
+        take(lock)
+
+    lineage_lock = db_mod.wal_index_lock
+
+    def lineage_lock_recorded(filename, *, uri=False):
+        lock = lineage_lock(filename, uri=uri)
+        taken.append(("lineage", lock))
+        return lock
+
+    monkeypatch.setattr(engine_mod, "_take_wal_index_lock", take_and_record)
+    monkeypatch.setattr(db_mod, "wal_index_lock", lineage_lock_recorded)
+    # What the read makes of the rows comes after the lock and is not the question here.
+    monkeypatch.setattr(db_mod.StateDB, "_refuse_unless_native", lambda self, current: None)
+    try:
+        db_mod.StateDB(url)._read_lineage_without_writing(())
+        asyncio.run(_connect_with(engine_mod.make_engine(url)))
+        asyncio.run(_connect_with(engine_mod.make_compatibility_engine(url, _Guard())))
+    finally:
+        keeper.close()
+
+    sites = [site for site, _ in taken]
+    assert sites.count("lineage") == 1 and sites.count("listener") >= 2, sites
+    assert all(lock is taken[0][1] for _, lock in taken), taken
+    assert taken[0][1] is engine_mod.wal_index_lock(str(store))
+
+
+# A store whose file cannot be named from its URL
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["sqlite+aiosqlite://user:hunter2@host/x.db", "sqlite+aiosqlite:///x.db?timeout=soon"],
+    ids=["host-and-credentials", "option-of-the-wrong-type"],
+)
+def test_an_unnamed_store_shares_the_fallback_lock_and_is_logged_once(monkeypatch, caplog, url):
+    from lionhub.state import engine as engine_mod
+
+    monkeypatch.setattr(engine_mod, "_UNNAMED_STORES_LOGGED", set())
+    with caplog.at_level("WARNING", logger="lionagi.state.engine"):
+        first = engine_mod._wal_index_lock_for_url(url)
+        again = engine_mod._wal_index_lock_for_url(url)
+    assert first is again is engine_mod._UNNAMED_STORE_LOCK
+    (record,) = [r for r in caplog.records if "could not be read from its URL" in r.getMessage()]
+    assert engine_mod.mask_db_url(url) in record.getMessage()
+    assert "hunter2" not in record.getMessage()
+
+
+def test_each_unnamed_store_is_logged_once_of_its_own(monkeypatch, caplog):
+    from lionhub.state import engine as engine_mod
+
+    monkeypatch.setattr(engine_mod, "_UNNAMED_STORES_LOGGED", set())
+    with caplog.at_level("WARNING", logger="lionagi.state.engine"):
+        for url in (
+            "sqlite+aiosqlite://a/x.db",
+            "sqlite+aiosqlite://b/x.db",
+            "sqlite+aiosqlite://a/x.db",
+        ):
+            engine_mod._wal_index_lock_for_url(url)
+    logged = [r for r in caplog.records if "could not be read from its URL" in r.getMessage()]
+    assert len(logged) == 2
+
+
+def test_an_unexpected_error_naming_the_store_is_not_taken_for_an_unnamed_store(monkeypatch):
+    from sqlalchemy.dialects.sqlite.aiosqlite import SQLiteDialect_aiosqlite
+
+    from lionhub.state import engine as engine_mod
+
+    def broken(self, url):
+        raise RuntimeError("broken on purpose")
+
+    monkeypatch.setattr(SQLiteDialect_aiosqlite, "create_connect_args", broken)
+    with pytest.raises(RuntimeError, match="broken on purpose"):
+        engine_mod._wal_index_lock_for_url("sqlite+aiosqlite:///x.db")
+
+
+def test_the_lock_is_held_for_the_block_and_released_when_it_raises(tmp_path):
+    from lionhub.state import engine as engine_mod
+
+    store = _store(tmp_path / "a.db")
+    lock = engine_mod.wal_index_lock(str(store))
+    with pytest.raises(KeyError):
+        with engine_mod._holding_wal_index_lock(f"sqlite+aiosqlite:///{store}"):
+            assert lock.locked()
+            raise KeyError("inside")
+    assert not lock.locked()
+
+
 # What the lock holds up
 
 
