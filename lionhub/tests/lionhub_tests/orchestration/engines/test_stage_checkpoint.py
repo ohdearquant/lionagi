@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
+from lionhub.orchestration.engines import checkpoint as checkpoint_module
 from lionhub.orchestration.engines import coding as coding_module
 from lionhub.orchestration.engines.checkpoint import (
     CHECKPOINT_VERSION,
@@ -29,6 +30,7 @@ from lionhub.orchestration.engines.coding import (
     ChangeProposed,
     CodingEngine,
     WorkPlanned,
+    _porcelain_entries,
     _porcelain_paths,
     _repo_path,
 )
@@ -247,6 +249,12 @@ def test_porcelain_paths_reads_both_sides_of_a_rename():
     assert _porcelain_paths(listing) == ["a b.py", "new.py", "old.py", "c.py"]
     assert _porcelain_paths(b"") == []
     assert _porcelain_paths(b"?? nested/\0") == ["nested"]
+
+
+def test_porcelain_entries_give_the_original_path_of_a_rename_no_status():
+    # The original path here is a file named "?? old.py": it must not read as untracked.
+    listing = b"R  new.py\0?? old.py\0?? c.py\0"
+    assert _porcelain_entries(listing) == [(b"R ", "new.py"), (b"", "?? old.py"), (b"??", "c.py")]
 
 
 def test_repo_path_keeps_paths_inside_the_repository(tmp_path):
@@ -980,24 +988,30 @@ async def test_coding_removes_the_checkpoint_when_the_older_change_cannot_be_dro
 
 
 @pytest.mark.parametrize(
-    ("name", "refused"),
+    ("name", "status", "refused"),
     [
-        (".ckpt.json.k3j9x_q.tmp", False),
-        ("sub/.ckpt.json.k3j9x_q.tmp", True),
-        (".ckpt.json.k3j9x_q.tmp.bak", True),
-        (".other.json.k3j9x_q.tmp", True),
+        (".ckpt.json.k3j9x_q.tmp", "??", False),
+        # A tracked file of the same shape is the workspace's, not the run's.
+        (".ckpt.json.k3j9x_q.tmp", " M", True),
+        (".ckpt.json.k3j9x_q.tmp", "A ", True),
+        # The random part is never empty, and the prefix and suffix do not overlap.
+        (".ckpt.json..tmp", "??", True),
+        (".ckpt.json.tmp", "??", True),
+        ("sub/.ckpt.json.k3j9x_q.tmp", "??", True),
+        (".ckpt.json.k3j9x_q.tmp.bak", "??", True),
+        (".other.json.k3j9x_q.tmp", "??", True),
     ],
 )
 @pytest.mark.asyncio
 async def test_coding_resume_ignores_only_the_checkpoints_own_temp_file(
-    tmp_path, monkeypatch, name, refused
+    tmp_path, monkeypatch, name, status, refused
 ):
     ws, git, ckpt = _workspace(tmp_path)
     await _first_coding_run(ws, git, ckpt, monkeypatch)
     # A hard kill between the temp file's creation and its rename leaves it behind.
     (ws / name).parent.mkdir(parents=True, exist_ok=True)
     (ws / name).write_text("{")
-    git.listed[name] = "??"
+    git.listed[name] = status
     if refused:
         with pytest.raises(CheckpointError, match=f"moved: {re.escape(name)}"):
             await _resume(ws, git, ckpt, monkeypatch, agents=lambda run: {})
@@ -1005,6 +1019,30 @@ async def test_coding_resume_ignores_only_the_checkpoints_own_temp_file(
         result, _run, made = await _resume(ws, git, ckpt, monkeypatch)
         assert made == ["verify"]
         assert result.passed is True
+
+
+@pytest.mark.asyncio
+async def test_coding_resume_ignores_a_temp_file_the_checkpoint_writer_left(tmp_path, monkeypatch):
+    ws, git, ckpt = _workspace(tmp_path)
+    written: list[str] = []
+    real_mkstemp = checkpoint_module.tempfile.mkstemp
+
+    def mkstemp(*args, **kwargs):
+        fd, name = real_mkstemp(*args, **kwargs)
+        if os.path.basename(name).startswith(f".{ckpt.name}."):
+            written.append(name)
+        return fd, name
+
+    monkeypatch.setattr(checkpoint_module.tempfile, "mkstemp", mkstemp)
+    await _first_coding_run(ws, git, ckpt, monkeypatch)
+    monkeypatch.setattr(checkpoint_module.tempfile, "mkstemp", real_mkstemp)
+    assert written
+    # The name the writer really made, left behind as a hard kill before its rename would.
+    Path(written[-1]).write_text("{")
+    git.listed[Path(os.path.relpath(written[-1], ws)).as_posix()] = "??"
+    result, _run, made = await _resume(ws, git, ckpt, monkeypatch)
+    assert made == ["verify"]
+    assert result.passed is True
 
 
 @pytest.mark.parametrize("value", [-1, "1", True, 1.5, None])
