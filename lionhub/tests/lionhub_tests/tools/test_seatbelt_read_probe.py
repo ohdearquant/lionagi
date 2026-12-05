@@ -672,6 +672,53 @@ def test_a_temporary_directory_in_tmp_is_refused_and_a_per_user_one_passes(
     with pytest.raises(ConfigurationError, match="set TMPDIR to a directory of your own") as no:
         seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
     assert repr(os.path.realpath("/tmp")) in str(no.value)  # noqa: S108
+    assert "other users can write to" in str(no.value)
+
+
+def test_a_temporary_directory_other_users_can_write_to_is_refused(home, one_volume, monkeypatch):
+    _record(home)
+    policy, work = _launch(home)
+    shared = home / "shared-tmp"
+    shared.mkdir()
+    # Control: the same directory with the bits /private/var/tmp lacks only the others-write one.
+    shared.chmod(0o1775)
+    monkeypatch.setattr(tempfile, "tempdir", str(shared))
+    seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
+    # The mode /private/tmp, /private/var/tmp and /Users/Shared carry on macOS.
+    shared.chmod(0o1777)
+    try:
+        with pytest.raises(ConfigurationError, match="other users can write to") as no:
+            seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
+    finally:
+        shared.chmod(0o700)
+    assert repr(str(shared)) in str(no.value)
+
+
+@pytest.mark.parametrize("where", ["is", "holds"])
+def test_a_temporary_directory_that_is_or_holds_the_home_directory_is_refused(
+    home, one_volume, monkeypatch, where
+):
+    _record(home)
+    policy, work = _launch(home)
+    temp = home / "user-tmp"
+    user = temp if where == "is" else temp / "user"
+    user.mkdir(parents=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    # Control: the same temporary directory with the home directory elsewhere.
+    monkeypatch.setenv("HOME", str(home / "home"))
+    seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
+    monkeypatch.setenv("HOME", str(user))
+    with pytest.raises(ConfigurationError, match="the home directory or a directory holding") as no:
+        seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
+    assert repr(str(temp)) in str(no.value)
+
+
+def test_a_temporary_directory_that_cannot_be_inspected_is_refused(home, one_volume, monkeypatch):
+    _record(home)
+    policy, work = _launch(home)
+    monkeypatch.setattr(tempfile, "tempdir", str(home / "gone"))
+    with pytest.raises(ConfigurationError, match="cannot be inspected"):
+        seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
 
 
 def test_a_read_root_on_a_volume_without_a_record_is_refused(home, monkeypatch):

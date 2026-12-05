@@ -62,9 +62,17 @@ Decision:
   unchanged.
 - **The sandbox switch.** With the child sandbox switched off in settings, a run whose profile
   declares the key is refused.
-- **The temporary directory.** A launch with read roots whose temporary directory resolves to
-  `/private/tmp` is refused. The temporary directory is a writable root of the write set
-  (Amendment 2), so everything other processes leave in `/tmp` would become readable.
+- **The temporary directory.** The temporary directory is a writable root of the write set
+  (Amendment 2), so it is readable. A launch with read roots is refused when its temporary
+  directory, resolved:
+  - can be written by other users (its mode has the others-write bit), since everything other
+    processes leave there would become readable; this covers `/private/tmp`, `/private/var/tmp`
+    and `/Users/Shared` without a list;
+  - is the home directory or holds it, since everything under the home directory would become
+    readable;
+  - cannot be inspected.
+
+  The per-user directory under `/var/folders` passes.
 - **The read record.** A launch with read roots needs a passing `seatbelt_read_probe` record for
   the volume of the working directory and of each read root, an entry that does not exist yet
   judged at its nearest existing directory
@@ -104,8 +112,10 @@ Required checks:
 - The record: refused with no record, with a failed arm, under another kernel, with another
   digest, of the earlier format, and with the record directory inside a writable root; refused
   for a read root whose volume has no record; accepted with a passing record.
-- A launch whose temporary directory resolves to `/private/tmp` (`TMPDIR=/tmp`) is refused; a
-  control with the per-user directory passes.
+- A launch is refused whose temporary directory resolves to `/private/tmp` (`TMPDIR=/tmp`), to
+  another directory with the others-write bit, to the home directory or a directory holding it,
+  or to a path that cannot be inspected; a control with the per-user directory passes, and one
+  with the group-write bit alone passes.
 - Each refusing route refuses with its reason. `li agent` refuses before the run directory exists.
   A worker refuses when built, with a control that builds the same worker when its role declares
   no roots. An engine stage refuses when built. The sandbox switched off refuses.
@@ -122,8 +132,10 @@ Limits:
   directories: a workspace virtual environment whose interpreter lives under the home directory,
   node, cargo, uv's managed interpreters. That failure stops the command; it never widens reads.
 - The temporary directory is a writable root of the write set (Amendment 2), so it is readable. On
-  macOS that is the per-user directory under `/var/folders`; a launch whose temporary directory is
-  `/tmp` is refused.
+  macOS that is the per-user directory under `/var/folders`; a launch whose temporary directory
+  other users can write to, or that is the home directory or holds it, is refused. A group-writable
+  temporary directory is accepted, so its group's members can leave files there that the run
+  reads.
 - With `api_network: true`, what a command reads inside the roots can leave the machine, as
   Amendment 2 says.
 - A Claude Code or codex binary that later passes its probe gets its row in a later amendment.
