@@ -37,12 +37,15 @@ if mode == "sleep":
     time.sleep(60)
 if mode == "fail":
     sys.exit(3)
-if mode in ("fetch", "garbage"):
+if mode in ("fetch", "garbage", "deep"):
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
     with open(os.path.join(home, "models_cache.json"), "w") as cache:
         json.dump({{"fetched_at": stamp, "models": []}}, cache)
 if mode == "garbage":
     print("no list here")
+    sys.exit(0)
+if mode == "deep":
+    print("[" * 100000 + "]" * 100000)
     sys.exit(0)
 slugs = [s for s in os.environ.get("FAKE_SLUGS", "{listed}").split(",") if s]
 rows = [{{"slug": s, "visibility": "hide" if "hidden" in s else "list"}} for s in slugs]
@@ -114,8 +117,9 @@ def test_a_list_the_call_did_not_fetch_is_unverified(home, cache):
         ({"FAKE_MODE": "fail"}, "exited 3"),
         ({"FAKE_MODE": "garbage"}, "expected shape"),
         ({"FAKE_SLUGS": ""}, "expected shape"),
+        ({"FAKE_MODE": "deep"}, "expected shape"),
     ],
-    ids=["exit", "not-json", "empty-list"],
+    ids=["exit", "not-json", "empty-list", "nested-past-the-recursion-limit"],
 )
 def test_a_listing_that_fails_or_cannot_be_read_is_unverified(home, extra, said):
     answer = _check("gpt-listed", _env(home, **extra))
@@ -123,15 +127,62 @@ def test_a_listing_that_fails_or_cannot_be_read_is_unverified(home, extra, said)
     assert said in answer.reason
 
 
+def test_a_model_cache_nested_past_the_recursion_limit_is_unverified(home):
+    (home / "models_cache.json").write_text("[" * 100000 + "]" * 100000)
+    answer = _check("gpt-other", _env(home, FAKE_MODE="bundled"))
+    assert answer.availability == "unverified"
+    assert "cache was not rewritten" in answer.reason
+
+
+def test_a_model_cache_stamped_after_the_check_is_unverified(home):
+    """A cache written ahead of time with a later stamp does not show a fetch made now."""
+    (home / "models_cache.json").write_text(json.dumps({"fetched_at": "2999-01-01T00:00:00Z"}))
+    answer = _check("gpt-other", _env(home, FAKE_MODE="bundled"))
+    assert answer.availability == "unverified"
+    assert "stamped after the check ended" in answer.reason
+
+
+_ROUTED_PROFILE = '[profiles.routed]\nmodel_provider = "openrouter"\n'
+
+
 @pytest.mark.parametrize(
     ("request_settings", "config", "routed"),
     [
         ({"config_overrides": {"model_provider": "openrouter"}}, "", "openrouter"),
-        ({"profile": "routed"}, '[profiles.routed]\nmodel_provider = "openrouter"\n', "openrouter"),
+        ({"profile": "routed"}, _ROUTED_PROFILE, "openrouter"),
         ({}, 'model_provider = "openrouter"\n', "openrouter"),
         ({"oss": True}, "", "oss"),
+        (
+            {"profile": "routed", "config_overrides": {"profiles.routed.model_provider": "x"}},
+            "",
+            "x",
+        ),
+        ({}, 'profile = "routed"\n' + _ROUTED_PROFILE, "openrouter"),
+        ({"config_overrides": {"profile": "routed"}}, _ROUTED_PROFILE, "openrouter"),
+        (
+            {"profile": "routed", "config_overrides": {"model_provider": "openai"}},
+            _ROUTED_PROFILE,
+            "openrouter",
+        ),
+        (
+            {"config_overrides": {"model_provider": "openrouter"}},
+            'profile = "plain"\n[profiles.plain]\nmodel_provider = "openai"\n',
+            "openrouter",
+        ),
+        ({"config_overrides": {"model_provider": 7}}, "", "<a value of type int>"),
     ],
-    ids=["override", "p-profile", "home-root", "oss"],
+    ids=[
+        "override",
+        "p-profile",
+        "home-root",
+        "oss",
+        "dotted-profile-override",
+        "home-profile-key",
+        "override-profile-key",
+        "profile-over-root-override",
+        "home-profile-cannot-overturn-an-override",
+        "not-text",
+    ],
 )
 def test_a_model_sent_to_another_provider_is_unverified_and_the_cli_is_not_asked(
     home, request_settings, config, routed
@@ -161,6 +212,28 @@ def test_the_sign_ins_provider_named_outright_still_refuses_an_unlisted_model(ho
         )
     )
     assert answer.availability == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "overrides", ["model_provider=openrouter", ["model_provider=openrouter"]], ids=["str", "list"]
+)
+def test_config_overrides_that_are_not_a_table_are_unverified(home, overrides):
+    answer = asyncio.run(
+        check_model_availability(
+            "codex", "gpt-other", env=_env(home), codex_request={"config_overrides": overrides}
+        )
+    )
+    assert answer.availability == "unverified"
+    assert "not a table" in answer.reason
+    assert not (home / "calls").exists()
+
+
+def test_a_root_profile_key_that_is_not_a_name_is_unverified(home):
+    (home / "config.toml").write_text("profile = 3\n")
+    answer = _check("gpt-other", _env(home))
+    assert answer.availability == "unverified"
+    assert "profile key is of type int" in answer.reason
+    assert not (home / "calls").exists()
 
 
 def test_a_home_config_that_cannot_be_read_is_unverified(home):

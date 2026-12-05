@@ -12,13 +12,15 @@ Codex: ``codex debug models`` under the run's ``CODEX_HOME``. Signed in, the CLI
 for the home's identity and rewrites ``models_cache.json`` there; with no sign-in it answers from
 a list bundled with the binary, with exit 0 all the same (measured on codex-cli 0.173.0: the
 bundled list held models the account's did not, and lacked one it had). So the list counts only
-when the home holds ``auth.json`` and the cache's ``fetched_at`` is not older than the call;
+when the home holds ``auth.json`` and the cache's ``fetched_at`` falls within the call;
 anything else is unverified. A model the list marks hidden is still listed, so it is available.
 That list is the sign-in's own, so it decides only for a run whose model goes to the sign-in's
-provider (``openai``). A run that selects another model provider (``--oss``, a ``model_provider``
-in its ``-c`` overrides, where a config profile named as the model also lands, in its ``-p``
-profile's table, or in the home config's root) is unverified and the CLI is not asked: the
-account's list says nothing about a model served on another provider's key.
+provider (``openai``). The provider is resolved the way codex resolves it: ``--oss``; else the
+active profile's ``model_provider`` (the profile ``-p`` names, else the root ``profile`` key),
+then the root ``model_provider``, with the run's ``-c`` overrides (where a config profile named
+as the model also lands) laid over the home config at any depth. A run sent to another provider
+is unverified and the CLI is not asked: the account's list says nothing about a model served on
+another provider's key.
 The listing runs as a plain child of this process with the run's environment, outside the run's
 sandbox: it writes the cache into the account's home and fetches over the network, which a
 confined child may not do, and it carries no prompt.
@@ -41,6 +43,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal
 
 __all__ = ("ModelAvailability", "check_model_availability")
@@ -57,6 +60,8 @@ _CODEX_ACCOUNT_PROVIDER = "openai"
 # RFC 3339 with any number of fraction digits; the fraction is dropped, so the comparison is to
 # the whole second.
 _TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})")
+# A config key no table sets.
+_UNSET = object()
 
 
 @dataclass(frozen=True)
@@ -153,6 +158,7 @@ async def _codex_availability(
         return unverified(f"codex debug models did not answer within {_LISTING_TIMEOUT:.0f}s")
     except (OSError, ValueError) as exc:
         return unverified(f"codex debug models could not be run or read ({exc})")
+    finished = datetime.now(UTC)
     if code != 0:
         return unverified(f"codex debug models exited {code}")
     fetched = _cache_fetched_at(home / _CODEX_CACHE_FILE)
@@ -160,6 +166,11 @@ async def _codex_availability(
         return unverified(
             "the CLI did not fetch the account's model list during the check (its model "
             "cache was not rewritten), so its answer may be the list bundled with it"
+        )
+    if fetched > finished:
+        return unverified(
+            "the account's model cache is stamped after the check ended, so it does not show "
+            "a fetch made during the check, and the CLI's answer may be the list bundled with it"
         )
     slugs = _listed_slugs(output)
     if slugs is None:
@@ -174,32 +185,74 @@ async def _codex_availability(
 
 
 def _codex_model_provider(home: Path, request: Mapping[str, Any]) -> str:
-    """The model provider a codex run sends its model to, in the order codex applies them:
-    ``--oss``, a ``model_provider`` among the ``-c`` overrides, the ``-p`` profile's table in the
-    home config, the home config's root key, then codex's default. ValueError when the home
-    config cannot be read. The home config is read even for a run that ignores it, which can
-    only turn an answer into unverified."""
+    """The model provider a codex run sends its model to, resolved the way codex resolves it.
+
+    ``--oss`` decides first. Otherwise the run's ``-c`` overrides, read as codex reads them
+    (split at every dot, then as TOML dotted keys), are laid over the home config; the active
+    profile is the one ``-p`` names, else the root ``profile`` key; that profile's
+    ``model_provider`` replaces the root one; with neither set it is codex's default. The
+    answer is taken both with and without the home config, because a run may ignore that file,
+    and a provider other than the sign-in's in either one is returned, so reading the file can
+    only turn an answer into unverified. ValueError when the overrides are not a table of plain
+    values, when a root ``profile`` key is not text, or when the home config cannot be read.
+    """
     from lionhub.providers._cli_subprocess import reveal_redacted
     from lionhub.providers.openai._codex_profile import _read_codex_config
+    from lionhub.providers.openai.codex import _command_line_layers, _override_pairs
 
     if request.get("oss"):
         return "oss"
-    overrides = reveal_redacted(request.get("config_overrides")) or {}
-    for key, value in overrides.items():
-        if isinstance(key, str) and key.strip().strip("\"'").strip() == "model_provider":
-            return value if isinstance(value, str) else repr(value)
-    config = _read_codex_config(home / "config.toml") or {}
+    overrides = reveal_redacted(request.get("config_overrides"))
+    if overrides is not None and not isinstance(overrides, Mapping):
+        raise ValueError(f"its config overrides are a {type(overrides).__name__}, not a table")
+    try:
+        pairs = _override_pairs(overrides)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"its config overrides cannot be read: {exc}") from None
+    layers = _command_line_layers(SimpleNamespace(overrides=pairs)) if pairs else []
+    home_config = _read_codex_config(home / "config.toml") or {}
     profile = request.get("profile")
-    profiles = config.get("profiles")
-    if isinstance(profile, str) and profile and isinstance(profiles, dict):
-        table = profiles.get(profile)
-        if isinstance(table, dict) and "model_provider" in table:
-            value = table["model_provider"]
-            return value if isinstance(value, str) else repr(value)
-    if "model_provider" in config:
-        value = config["model_provider"]
-        return value if isinstance(value, str) else repr(value)
-    return _CODEX_ACCOUNT_PROVIDER
+    selected = profile if isinstance(profile, str) and profile else None
+    answers = {
+        _resolved_provider(layers, selected),
+        _resolved_provider([*layers, home_config], selected),
+    }
+    others = sorted(answers - {_CODEX_ACCOUNT_PROVIDER})
+    return others[0] if others else _CODEX_ACCOUNT_PROVIDER
+
+
+def _resolved_provider(tables: list[Mapping[str, Any]], selected: str | None) -> str:
+    """The model provider *tables*, highest first, choose: the active profile's
+    ``model_provider`` (the profile *selected* by ``-p``, else the root ``profile`` key), then
+    the root ``model_provider``, then codex's default."""
+    profile = selected if selected is not None else _setting(tables, ("profile",))
+    if isinstance(profile, str):
+        value = _setting(tables, ("profiles", profile, "model_provider"))
+        if value is not _UNSET:
+            return _provider_name(value)
+    elif profile is not _UNSET:
+        raise ValueError(f"its root profile key is of type {type(profile).__name__}, not a name")
+    value = _setting(tables, ("model_provider",))
+    return _CODEX_ACCOUNT_PROVIDER if value is _UNSET else _provider_name(value)
+
+
+def _setting(tables: list[Mapping[str, Any]], path: tuple[str, ...]) -> Any:
+    """The value at *path* in the first of *tables* that sets it, or ``_UNSET``."""
+    for table in tables:
+        node: Any = table
+        for part in path:
+            if not isinstance(node, Mapping) or part not in node:
+                break
+            node = node[part]
+        else:
+            return node
+    return _UNSET
+
+
+def _provider_name(value: Any) -> str:
+    """A ``model_provider`` value as the reason names it: a value that is not text is named by
+    its type, so its content is not echoed."""
+    return value if isinstance(value, str) else f"<a value of type {type(value).__name__}>"
 
 
 async def _run_listing(argv: list[str], env: Mapping[str, str]) -> tuple[int, bytes]:
@@ -235,7 +288,7 @@ def _listed_slugs(output: bytes) -> frozenset[str] | None:
     output, an empty list included."""
     try:
         report = json.loads(output)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     rows = report.get("models") if isinstance(report, dict) else None
     if not isinstance(rows, list) or not rows:
@@ -260,7 +313,7 @@ def _cache_fetched_at(path: Path) -> datetime | None:
         return None
     try:
         cache = json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     stamp = cache.get("fetched_at") if isinstance(cache, dict) else None
     if not isinstance(stamp, str):
