@@ -165,6 +165,138 @@ class TestPromptArrivesOverStdin:
         assert not any(prompt in arg for arg in received["argv"])
 
 
+# Reads the first 1,000 bytes of its input, closes it, and ends the turn cleanly with nothing in
+# it, as a CLI that stopped reading its prompt would.
+SHORT_READ_CHILD = """
+import json, os, sys
+
+os.read(0, 1000)
+os.close(0)
+sys.stdout.write(
+    json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 0}})
+    + "\\n"
+)
+sys.stdout.flush()
+"""
+
+# Reads the first 1,000 bytes of its input and ends the turn cleanly, leaving a process it started
+# holding its input open and reading nothing, so the write neither finishes nor breaks.
+HELD_INPUT_CHILD = """
+import json, os, subprocess, sys
+
+os.read(0, 1000)
+subprocess.Popen(["/bin/sleep", "8"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+sys.stdout.write(
+    json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 0}})
+    + "\\n"
+)
+sys.stdout.flush()
+"""
+
+# Larger than a pipe buffer by less than asyncio's default write-buffer high-water mark, so
+# under the default mark the remainder stays buffered and drain() returns as if all was sent.
+SHORT_OVER_ONE_PIPE = 72_000
+
+
+class TestAPromptTheCliStoppedReading:
+    """A CLI that closes its input before the whole prompt is written to it is reported, so an
+    empty turn that follows names the delivery and not only the CLI's stderr."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("size", [SHORT_OVER_ONE_PIPE, PROMPT_SIZE])
+    async def test_the_unwritten_prompt_is_reported(self, tmp_path, size):
+        script = tmp_path / "short_read_child.py"
+        script.write_text(SHORT_READ_CHILD)
+        incomplete: list[str] = []
+
+        async def run() -> list[dict]:
+            return [
+                obj
+                async for obj in ndjson_from_cli(
+                    [sys.executable, str(script)],
+                    stdin_data="x" * size,
+                    on_input_incomplete=incomplete.append,
+                )
+            ]
+
+        objs = await asyncio.wait_for(run(), timeout=60)
+
+        assert [o["type"] for o in objs] == ["turn.completed"]
+        assert len(incomplete) == 1, incomplete
+        assert f"the whole {size:,}-byte prompt" in incomplete[0]
+        assert "did not receive the whole prompt" in incomplete[0]
+
+    @pytest.mark.asyncio
+    async def test_a_write_still_waiting_after_the_cli_exits_is_reported(self, tmp_path):
+        script = tmp_path / "held_input_child.py"
+        script.write_text(HELD_INPUT_CHILD)
+        incomplete: list[str] = []
+
+        async def run() -> list[dict]:
+            return [
+                obj
+                async for obj in ndjson_from_cli(
+                    [sys.executable, str(script)],
+                    stdin_data="x" * PROMPT_SIZE,
+                    on_input_incomplete=incomplete.append,
+                )
+            ]
+
+        objs = await asyncio.wait_for(run(), timeout=60)
+
+        assert [o["type"] for o in objs] == ["turn.completed"]
+        assert len(incomplete) == 1, incomplete
+        assert "still waiting 2 s after the CLI exited" in incomplete[0]
+        assert "did not receive the whole prompt" in incomplete[0]
+
+    @pytest.mark.asyncio
+    async def test_a_prompt_read_to_its_end_is_not_reported(self, tmp_path):
+        script = tmp_path / "echo_child.py"
+        script.write_text(ECHO_CHILD)
+        prompt = _big_prompt()
+        incomplete: list[str] = []
+
+        async def run() -> list[dict]:
+            return [
+                obj
+                async for obj in ndjson_from_cli(
+                    [sys.executable, str(script)],
+                    stdin_data=prompt,
+                    on_input_incomplete=incomplete.append,
+                )
+            ]
+
+        objs = await asyncio.wait_for(run(), timeout=90)
+
+        received = next(o for o in objs if o.get("type") == "received")
+        assert received["length"] == len(prompt)
+        assert incomplete == []
+
+    @pytest.mark.asyncio
+    async def test_codex_names_it_in_the_empty_turn_failure(self, tmp_path, monkeypatch):
+        from lionagi.service.types.stream_chunk import StreamChunk
+        from lionhub.providers.openai import codex as codex_mod
+
+        fake_cli = tmp_path / "fake-codex"
+        fake_cli.write_text(f"#!{sys.executable}\n{SHORT_READ_CHILD}")
+        fake_cli.chmod(0o755)
+        monkeypatch.setattr(codex_mod, "CODEX_CLI", str(fake_cli))
+        request = CodexCodeRequest(prompt="y" * SHORT_OVER_ONE_PIPE, repo=tmp_path)
+        chunks: list[StreamChunk] = []
+
+        async def run() -> None:
+            async for item in codex_mod.stream_codex_cli(request):
+                if isinstance(item, StreamChunk):
+                    chunks.append(item)
+
+        await asyncio.wait_for(run(), timeout=90)
+
+        failures = [c for c in chunks if c.metadata.get("empty_turn")]
+        assert len(failures) == 1, chunks
+        assert f"the whole {SHORT_OVER_ONE_PIPE:,}-byte prompt" in failures[0].content
+        assert "did not receive the whole prompt" in failures[0].content
+
+
 class TestOtherProvidersUnchanged:
     """The prompt is still assembled the same way for everyone. Claude Code
     also reads it from stdin; the Gemini CLI provider still takes it on the
