@@ -48,7 +48,7 @@ worker.
 | `li stats accounts` | Each subscription account's usage windows, as its provider last reported them ([details](internals/subscription-accounts.md#usage-windows)) |
 | `li mirror` | Mirror Claude Code transcripts into StateDB/Studio |
 | `li mcp` | Serve an MCP server that submits `li` runs as background jobs ([details](#li-mcp)) |
-| `li profile show NAME [--check-availability]` | Inspect the configured agent model and its resolved Antigravity CLI name. Add `--machine` for the profile record. |
+| `li profile show NAME [--check-availability]` | Inspect the configured agent model and its resolved Antigravity CLI name; with the flag, check a codex or Antigravity model against the account the profile runs on. Add `--machine` for the profile record. |
 | `li session {start,resume,end,list,show}` | Run a profile's Claude Code or Codex model interactively in this terminal under a name, on a named account; `list`, `show` and `end` also answer with `--machine` ([ADR-0143](adr/ADR-0143-named-interactive-sessions.md)) |
 | `li doctor` | Check installation, dependencies, Studio reachability, writable state, and the codex sandbox probe record ([details](#codex-sandbox-probe-record)) |
 | `li doctor --probe-anthropic-account NAME` | Send one billed request on a named account blocked for low credit or its spend limit and clear its block only on a 2xx response; runs only from an interactive terminal |
@@ -60,6 +60,16 @@ the model is listed, `unavailable` when the CLI returns a complete recognized li
 omits it, and `unknown` when the CLI is missing, refuses the probe, times out, or produces
 an inconclusive response. Inspection sends no prompt. The model list and account credentials
 are absent from the result.
+
+For a codex profile, `--check-availability` makes the check `li agent` makes before a new codex
+run: `codex debug models` in the codex home the profile's `account` or `codex_home` names, else
+this process's own, and a model that names a codex config profile is checked as the model that
+profile resolves to. `cli_model` then holds that model's `name`, its `availability` (`available`,
+`unavailable` or `unknown`) and the check's `reason`. The answer is `unknown` when the home holds
+no sign-in, when the CLI does not fetch the account's list during the check, when the listing
+fails or prints something of another shape, when the config sends the model to a model provider
+other than the sign-in's own, and when a codex config profile cannot be read. Without the flag a
+codex profile reports no `cli_model`.
 
 ### Codex sandbox probe record
 

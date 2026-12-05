@@ -14,7 +14,10 @@ def _show_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--check-availability",
         action="store_true",
-        help="Ask the signed-in Antigravity CLI whether its account lists the resolved model.",
+        help=(
+            "Ask the signed-in CLI (codex or Antigravity) whether the account the profile runs "
+            "on lists the resolved model."
+        ),
     )
 
 
@@ -31,7 +34,10 @@ def _show(args: argparse.Namespace) -> dict[str, Any]:
     result = profile_show(args.name)
     if args.check_availability:
         model = result.get("cli_model")
-        if model is None:
+        codex = _codex_cli_model(result["resolved"])
+        if codex is not None:
+            result["cli_model"] = codex
+        elif model is None:
             result["cli_model"] = {"name": None, "availability": "unknown"}
         else:
             from lionagi.ln.concurrency import run_async
@@ -39,6 +45,55 @@ def _show(args: argparse.Namespace) -> dict[str, Any]:
 
             model["availability"] = run_async(_probe_agy_model(model["name"], result["resolved"]))
     return result
+
+
+def _codex_cli_model(resolved: dict[str, Any]) -> dict[str, Any] | None:
+    """The availability check ``li agent`` makes before a new codex run, for a codex profile.
+
+    Asked of the codex home the run would use: the one the profile's ``account`` or
+    ``codex_home`` names, else this process's own. A model that names a codex config profile is
+    checked as the model that profile resolves to, with its settings laid over the home config,
+    as the run would send it (ADR-0041 Amendment 13 D5). None for a profile whose model is not
+    codex. An account the run would refuse is refused here too; a config profile that cannot be
+    read is ``unknown`` with the reason.
+    """
+    model = resolved.get("model")
+    if not isinstance(model, str) or not model:
+        return None
+    from lionagi.service.connections.registry import EndpointRegistry
+    from lionhub.providers.model_spec import BACKENDS, parse_model_spec
+
+    provider, separator, _ = BACKENDS.get(model, model).partition("/")
+    if not separator or EndpointRegistry.canonical_provider(provider) != "codex":
+        return None
+    _, _, name = parse_model_spec(model).model.partition("/")
+
+    from lionagi.ln.concurrency import run_async
+    from lionhub.agent.subscription_accounts import resolve_leg_account
+    from lionhub.providers.model_availability import check_model_availability
+    from lionhub.providers.openai._codex_profile import resolve_codex_config_profile
+
+    leg_account = resolve_leg_account(
+        provider, account=resolved.get("account"), codex_home=resolved.get("codex_home")
+    )
+    env = leg_account.env if leg_account is not None else None
+    try:
+        config_profile = resolve_codex_config_profile(name, env)
+    except ValueError as exc:
+        return {
+            "name": name,
+            "availability": "unknown",
+            "reason": f"the codex config profile could not be read ({exc})",
+        }
+    overrides: dict[str, Any] = {}
+    if config_profile is not None:
+        name, overrides = config_profile
+    answer = run_async(
+        check_model_availability(
+            provider, name, env=env, codex_request={"config_overrides": overrides}
+        )
+    )
+    return {"name": answer.model, "availability": answer.availability, "reason": answer.reason}
 
 
 @auto_register(area="profile", cli=CliDeclaration(seed="profile", parser_factory=_add_parser))
@@ -55,6 +110,8 @@ def _run(args: argparse.Namespace) -> int:
     if model := result.get("cli_model"):
         print(f"CLI model: {model['name'] or 'unknown'}")
         print(f"Account availability: {model['availability']}")
+        if model.get("reason"):
+            print(f"Reason: {model['reason']}")
     return 0
 
 

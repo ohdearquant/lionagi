@@ -2185,12 +2185,14 @@ async def _refuse_unavailable_model(
     yolo: bool,
     bypass: bool,
     request_settings: Mapping[str, Any] | None = None,
-) -> None:
+) -> dict[str, str] | None:
     """Refuse a new run whose account's model list, read now, does not name its model.
 
     Asked of the provider's CLI before the run is allocated (``check_model_availability``),
     so a refused run starts no child. A list that cannot be trusted lets the run go ahead and
-    says so on the progress channel.
+    says so on the progress channel. Returns the answer as the run's ``run.json`` records it
+    (``model``, ``availability`` and ``reason``; ADR-0041 Amendment 13 D2), or None for a
+    provider with no account to ask.
     """
     from lionhub.orchestration.console import progress
     from lionhub.providers.model_availability import check_model_availability
@@ -2210,8 +2212,15 @@ async def _refuse_unavailable_model(
             key: (request_settings or {}).get(key) for key in ("config_overrides", "profile", "oss")
         },
     )
-    if answer is None or answer.availability == "available":
-        return
+    if answer is None:
+        return None
+    availability = {
+        "model": answer.model,
+        "availability": answer.availability,
+        "reason": answer.reason,
+    }
+    if answer.availability == "available":
+        return availability
     record = leg_account.record if leg_account is not None else {}
     if record.get("account"):
         account = f"account {record['account']!r}"
@@ -2225,6 +2234,7 @@ async def _refuse_unavailable_model(
             "Choose a model the account lists, or run on an account that lists it."
         )
     progress(f"model {answer.model!r} on {account}: availability not verified ({answer.reason}).")
+    return availability
 
 
 def _timed_out_after(timeout: float | None) -> str:
@@ -2707,6 +2717,9 @@ async def _run_agent(
         # job ends failed with the refusal's text and no provider child is started
         # (ADR-0048 Amendment 2 R3).
         _require_hooks_refusal: RequireHooksRefusedError | None = None
+        # The pre-launch check's answer for a new CLI run, kept in its run.json (ADR-0041
+        # Amendment 13 D2); None for a resumed branch, which is not checked, and an API model.
+        _model_availability: dict[str, str] | None = None
         _requires_hooks = bool(getattr(profile, "require_hooks", False))
         if branch is None:
             # Codex blocks tool calls until file access is enabled. Surface this
@@ -2778,7 +2791,7 @@ async def _run_agent(
             if chat_model.is_cli:
                 # Refused before any run is allocated, like an account whose credential
                 # cannot be read: the account's own model list, read now, decides.
-                await _refuse_unavailable_model(
+                _model_availability = await _refuse_unavailable_model(
                     provider,
                     chat_model.model_name,
                     leg_account=leg_account,
@@ -3527,6 +3540,8 @@ async def _run_agent(
             # Amendment 3).
             _marker_record = {**_marker.as_dict(), "continuations": [], "final_state": None}
             run_manifest["completion_marker"] = _marker_record
+        if _model_availability is not None:
+            run_manifest["model_availability"] = dict(_model_availability)
         _write_run_manifest = getattr(run, "write_manifest", None)
         if _write_run_manifest is not None:
             _write_run_manifest(run_manifest)

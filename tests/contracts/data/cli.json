@@ -4664,7 +4664,7 @@
               "nargs": 0,
               "default": false,
               "choices": null,
-              "help": "Ask the signed-in Antigravity CLI whether its account lists the resolved model."
+              "help": "Ask the signed-in CLI (codex or Antigravity) whether the account the profile runs on lists the resolved model."
             }
           ],
           "subparsers": {}
