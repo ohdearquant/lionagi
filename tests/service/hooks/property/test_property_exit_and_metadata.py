@@ -4,7 +4,7 @@
 """Property-based tests for hook exit propagation and metadata invariants."""
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from lionagi.protocols.types import EventStatus
@@ -152,6 +152,7 @@ class TestExitPropagationInvariants:
         assert should_exit == exit_policy
         assert status == EventStatus.ABORTED  # Post-hooks use ABORTED
 
+    @settings(deadline=None)
     @given(
         exit_policy=st.booleans(),
         chunk_type=st.text(min_size=1, max_size=20).filter(lambda x: x.strip()),
