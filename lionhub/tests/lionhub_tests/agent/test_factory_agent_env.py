@@ -106,6 +106,43 @@ async def test_claude_code_is_also_a_carrier():
     assert env["PATH"] == os.environ["PATH"]
 
 
+async def test_gemini_cli_is_also_a_carrier():
+    config = AgentSpec.compose("reviewer", model="gemini-cli/gemini-4-hydrogen-medium")
+    branch = await create_agent(config, load_settings=False, agent_env={"LEG_ID": "leg-7"})
+    endpoint = branch.chat_model.endpoint
+    payload, _ = endpoint.create_payload({"prompt": "hi"})
+    env = reveal_redacted(payload["request"].env)
+    assert env["LEG_ID"] == "leg-7"
+    assert env["PATH"] == os.environ["PATH"]
+    assert "env" not in endpoint.config.kwargs
+    assert "leg-7" not in str(endpoint.to_dict())
+
+
+async def test_gemini_cli_hands_the_overlay_to_the_agy_spawn(monkeypatch):
+    """The request field is not the child: read what the spawn is called with."""
+    from lionhub.providers.google import gemini_code
+
+    spawns = []
+
+    async def fake_spawn(cmd, **kwargs):
+        spawns.append(kwargs)
+        return
+        yield
+
+    monkeypatch.setattr(gemini_code, "AGY_CLI", "agy")
+    monkeypatch.setattr(gemini_code, "_confined_agy_command", lambda binary, request: [binary])
+    monkeypatch.setattr(gemini_code, "ndjson_from_cli", fake_spawn)
+    config = AgentSpec.compose("reviewer", model="gemini-cli/gemini-4-hydrogen-medium")
+    for overlay in ({"LEG_ID": "leg-7"}, None):
+        branch = await create_agent(config, load_settings=False, agent_env=overlay)
+        payload, _ = branch.chat_model.endpoint.create_payload({"prompt": "hi"})
+        async for _ in gemini_code.stream_gemini_cli_events(payload["request"]):
+            pass
+    assert reveal_redacted(spawns[0]["env"])["LEG_ID"] == "leg-7"
+    # Control: without the overlay the child inherits this process's environment.
+    assert spawns[1]["env"] is None
+
+
 @pytest.mark.parametrize(
     "bad_env,named,hidden",
     [

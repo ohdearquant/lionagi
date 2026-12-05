@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Runtime-only request fields used by the Claude Code and Codex CLI adapters."""
+"""Runtime-only request fields used by the Claude Code, Codex and Antigravity CLI adapters."""
 
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Annotated
