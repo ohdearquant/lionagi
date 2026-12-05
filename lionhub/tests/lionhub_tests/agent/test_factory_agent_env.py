@@ -144,6 +144,19 @@ async def test_gemini_cli_hands_the_overlay_to_the_agy_spawn(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "model", ["gemini-cli/gemini-4-hydrogen-medium", "gemini-code/gemini-4-neon-high"]
+)
+async def test_a_gemini_cli_agent_env_may_not_move_home(model):
+    """The sandbox opens the CLI's state directories under this process's home."""
+    config = AgentSpec.compose("reviewer", model=model)
+    with pytest.raises(ConfigurationError, match="HOME for a gemini-cli agent"):
+        await create_agent(config, load_settings=False, agent_env={"HOME": "/elsewhere"})
+    # Control: the same agent takes an overlay that leaves HOME alone.
+    branch = await create_agent(config, load_settings=False, agent_env={"LEG_ID": "leg-7"})
+    assert reveal_redacted(branch.chat_model.endpoint._runtime_state["env"])["LEG_ID"] == "leg-7"
+
+
+@pytest.mark.parametrize(
     "bad_env,named,hidden",
     [
         ({"PORT": 8080}, "entry 0 (value is int)", "PORT"),
