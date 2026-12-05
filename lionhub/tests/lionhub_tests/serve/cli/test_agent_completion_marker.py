@@ -7,7 +7,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sys
+import stat
 import time
 from pathlib import Path
 
@@ -90,6 +90,43 @@ def test_settings_that_cannot_run_are_refused(flags, profile_value, fragment):
     assert fragment in str(raised.value)
 
 
+@pytest.mark.parametrize(
+    ("file", "text", "fragment"),
+    [
+        ("report\x00.md", _MARK, "the file path holds '\\x00'"),
+        ("report\n.md", _MARK, "the file path holds '\\n'"),
+        ("report\x1b[2J.md", _MARK, "the file path holds '\\x1b'"),
+        ("report\u202e.md", _MARK, "the file path holds '\\u202e'"),
+        ("report\u2029.md", _MARK, "the file path holds '\\u2029'"),
+        ("report.md", "STATUS:\tPENDING", "the text holds '\\t'"),
+        ("report.md", "STATUS: \x1b[31mPENDING", "the text holds '\\x1b'"),
+        ("report.md", "STATUS: \x7fPENDING", "the text holds '\\x7f'"),
+        ("report.md", "STATUS: \u200bPENDING", "the text holds '\\u200b'"),
+        ("report.md", "STATUS:\u2028PENDING", "the text holds '\\u2028'"),
+        ("report.md", "STATUS: \ud800PENDING", "the text holds '\\ud800'"),
+    ],
+)
+def test_a_control_format_surrogate_or_separator_character_is_refused(file, text, fragment):
+    """Both values reach the terminal, the log and (the file) the continuation prompt."""
+    for flags, profile_value in (
+        (_flags(file, text), None),
+        (_flags(), {"file": file, "text": text}),
+    ):
+        with pytest.raises(ConfigurationError) as raised:
+            resolve_completion_marker(flags, profile_value, profile_name="role")
+        assert fragment in str(raised.value)
+        assert "no control, format or surrogate character" in str(raised.value)
+
+
+def test_letters_marks_and_symbols_of_any_script_are_kept():
+    file, text = (
+        "rapports/r\u00e9sum\u00e9-\u62a5\u544a.md",
+        "\u72b6\u6001\uff1a\u5f85\u5b9a \u00e9t\u00e9 \u2705",
+    )
+    marker = resolve_completion_marker(_flags(file, text))
+    assert marker == CompletionMarker(file, text, 1)
+
+
 def test_two_hundred_characters_and_five_continuations_are_allowed():
     marker = resolve_completion_marker(_flags("report.md", "x" * 200, 5))
     assert marker is not None and marker.max_continuations == 5
@@ -153,30 +190,89 @@ def _a_cleared_marker_beside_a_present_one(tmp_path) -> tuple[Path, Path]:
     return work, outside
 
 
-def _link_sub_to_outside_at_the_first_open(monkeypatch, work: Path, outside: Path) -> None:
-    """Put a link to *outside* in place of ``work/sub`` once the check has resolved the path
-    and compared it with the working directory, just before its first open."""
-    real_open = os.open
-    swapped: list[bool] = []
+def _swap_once_before_an_open(monkeypatch, swap, before) -> list[str]:
+    """Run *swap* once, just before the first ``os.open`` that *before* picks.
 
-    def open_after_the_swap(*args, **kwargs):
-        if not swapped:
-            swapped.append(True)
-            (work / "sub").rename(work / "sub-before")
-            (work / "sub").symlink_to(outside, target_is_directory=True)
-        return real_open(*args, **kwargs)
+    *before* takes an open's path and its ``dir_fd``. Every other open passes untouched, so
+    another open added to the check does not move the swap. Returns the path of the open the
+    swap ran before, for the test to confirm the swap ran.
+    """
+    real_open = os.open
+    ran: list[str] = []
+
+    def open_after_the_swap(path, *args, **kwargs):
+        if not ran and before(path, kwargs.get("dir_fd")):
+            swap()
+            ran.append(os.fspath(path))
+        return real_open(path, *args, **kwargs)
 
     monkeypatch.setattr(os, "open", open_after_the_swap)
+    return ran
+
+
+def _link_sub_to(work: Path, outside: Path):
+    def swap() -> None:
+        (work / "sub").rename(work / "sub-before")
+        (work / "sub").symlink_to(outside, target_is_directory=True)
+
+    return swap
 
 
 @pytest.mark.skipif(
-    sys.platform == "win32", reason="Windows cannot open relative to a directory descriptor"
+    not completion_marker_module._OPENS_BY_COMPONENT,
+    reason="the platform cannot open relative to a directory descriptor",
 )
-def test_a_directory_replaced_by_a_link_after_the_comparison_is_missing(tmp_path, monkeypatch):
+def test_a_directory_replaced_by_a_link_after_the_resolve_is_missing(tmp_path, monkeypatch):
+    # The link goes in just before the walk's first open below the working directory, after
+    # the check resolved the marker path through the directory it replaces.
     work, outside = _a_cleared_marker_beside_a_present_one(tmp_path)
     assert check_marker(_marker("sub/report.md"), work) == CLEARED
-    _link_sub_to_outside_at_the_first_open(monkeypatch, work, outside)
+    ran = _swap_once_before_an_open(
+        monkeypatch, _link_sub_to(work, outside), lambda path, dir_fd: dir_fd is not None
+    )
     assert check_marker(_marker("sub/report.md"), work) == MISSING
+    assert ran == ["sub"]
+
+
+@pytest.mark.skipif(
+    not completion_marker_module._OPENS_BY_COMPONENT,
+    reason="the platform cannot open relative to a directory descriptor",
+)
+def test_a_working_directory_replaced_after_it_is_opened_is_never_read(tmp_path, monkeypatch):
+    # Another directory put at the working directory's path once the check has opened it, here
+    # one holding a present marker at the same relative path, just before the marker path is
+    # resolved, is not where the walk starts: the walk reads the directory the check opened. The
+    # new directory is given the device and inode of the one it replaces, as a filesystem that
+    # reuses an inode may, and is still not read.
+    work, _ = _a_cleared_marker_beside_a_present_one(tmp_path)
+    root = work.resolve()
+    first = os.stat(root)
+    real_resolve = Path.resolve
+    real_fstat = os.fstat
+    ran: list[str] = []
+
+    def resolve_after_the_swap(self, *args, **kwargs):
+        if not ran and self.name == "report.md":
+            root.rename(root.with_name("work-before"))
+            (root / "sub").mkdir(parents=True)
+            (root / "sub" / "report.md").write_text(f"{_MARK}\n")
+            ran.append(os.fspath(self))
+        return real_resolve(self, *args, **kwargs)
+
+    def fstat_with_the_first_identity(fd):
+        found = real_fstat(fd)
+        if not stat.S_ISDIR(found.st_mode):
+            return found
+        fields = list(found)
+        fields[stat.ST_INO], fields[stat.ST_DEV] = first.st_ino, first.st_dev
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(Path, "resolve", resolve_after_the_swap)
+    monkeypatch.setattr(os, "fstat", fstat_with_the_first_identity)
+    assert check_marker(_marker("sub/report.md"), work) == CLEARED
+    assert ran == [os.fspath(root / "sub" / "report.md")]
+    # The next check opens the directory now at the path, and reads its marker.
+    assert check_marker(_marker("sub/report.md"), work) == PRESENT
 
 
 def test_without_those_opens_the_check_reads_through_a_replaced_directory(tmp_path, monkeypatch):
@@ -184,8 +280,14 @@ def test_without_those_opens_the_check_reads_through_a_replaced_directory(tmp_pa
     # directory descriptor: the file outside is read, and only decides whether the run continues.
     work, outside = _a_cleared_marker_beside_a_present_one(tmp_path)
     monkeypatch.setattr(completion_marker_module, "_OPENS_BY_COMPONENT", False)
-    _link_sub_to_outside_at_the_first_open(monkeypatch, work, outside)
+    target = os.fspath(work.resolve() / "sub" / "report.md")
+    ran = _swap_once_before_an_open(
+        monkeypatch,
+        _link_sub_to(work, outside),
+        lambda path, dir_fd: dir_fd is None and os.fspath(path) == target,
+    )
     assert check_marker(_marker("sub/report.md"), work) == PRESENT
+    assert ran == [target]
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a named pipe")
@@ -752,9 +854,10 @@ async def test_every_turn_of_a_codex_run_has_the_first_turns_containment(
 
     assert status == "completed"
     assert len(spawned) == 3
-    projections = [_containment(argv) for argv in spawned]
-    assert "--ignore-user-config" in projections[0], spawned[0]
-    assert projections[1:] == [projections[0]] * 2, spawned
+    assert "--ignore-user-config" in _containment(spawned[0]), spawned[0]
+    # The whole command line, not the containment projection: a flag the projection does not
+    # list could change on a continuation and leave the projections equal.
+    assert spawned[1:] == [spawned[0]] * 2, spawned
 
 
 @pytest.mark.asyncio
@@ -834,6 +937,32 @@ async def test_the_notice_names_the_marker_state_only_once_a_check_decided_it(
     [payload] = payloads
     assert ("completion_marker_state" in payload) is (expected is not None)
     assert payload.get("completion_marker_state") == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("report", "expected"),
+    [(None, MISSING), ("STATUS: DONE\n", CLEARED)],
+    ids=["never-written", "cleared"],
+)
+async def test_the_notice_reads_the_state_the_run_wrote(monkeypatch, tmp_path, report, expected):
+    # The run writes its marker record into run.json and the notice reads it back from
+    # there: a key spelt differently on either side drops the state from every notice.
+    from lionhub.serve.cli.agent import _run_agent
+    from lionhub.serve.cli.orchestrate._notify import _completion_marker_state
+
+    calls, _i, _t, _d, _e, work = _wire(monkeypatch, tmp_path, lambda i: f"turn {i}")
+    if report is not None:
+        (work / "report.md").write_text(report)
+
+    await _run_agent(
+        "claude_code/sonnet",
+        "write the report",
+        cwd=str(work),
+        completion_marker=_flags("report.md", _MARK),
+    )
+
+    assert _completion_marker_state(calls["runs"][0]) == expected
 
 
 # Flows and fan-outs do not check a marker, and say so

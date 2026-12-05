@@ -249,3 +249,120 @@ def test_profile_rejects_caller_supplied_model_inventory(profile, agy, capfd):
     result = json.loads(capfd.readouterr().out)
     assert result["error"]["kind"] == "invalid_input"
     assert not (agy / "launched").exists()
+
+
+# A codex profile is checked as `li agent` checks a new codex run
+
+
+@pytest.fixture
+def codex(profile, tmp_path, monkeypatch):
+    """A signed-in codex home as this process's own, and the fake CLI as the codex binary."""
+    import lionhub.providers.openai.codex as codex_mod
+
+    from ...providers.test_model_availability import write_fake_codex
+
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    (home / "config.toml").write_text("")
+    (home / "auth.json").write_text("{}")
+    monkeypatch.setattr(codex_mod, "CODEX_CLI", str(write_fake_codex(tmp_path / "codex")))
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    return home.resolve()
+
+
+def _codex_profile(model: str, directory=None, **keys: str) -> None:
+    from pathlib import Path
+
+    directory = directory or Path.cwd() / ".lionagi" / "agents"
+    directory.mkdir(parents=True, exist_ok=True)
+    lines = [f"model: {model}", *(f"{key}: {value}" for key, value in keys.items())]
+    (directory / "coder.md").write_text("---\n" + "\n".join(lines) + "\n---\n")
+
+
+def _checked_codex(capfd) -> dict:
+    assert main(["--machine", "profile", "show", "coder", "--check-availability"]) == 0
+    packet = json.loads(capfd.readouterr().out)
+    assert packet["ok"], packet
+    return packet["data"]["cli_model"]
+
+
+@pytest.mark.parametrize(
+    ("model", "availability", "said"),
+    [
+        ("gpt-listed", "available", "model list names it"),
+        ("gpt-hidden", "available", "model list names it"),
+        ("gpt-other", "unavailable", "names 2 models and not this one"),
+    ],
+    ids=["listed", "hidden", "absent"],
+)
+def test_a_codex_profile_is_checked_against_the_accounts_list(
+    codex, capfd, model, availability, said
+):
+    _codex_profile(f"codex/{model}")
+    checked = _checked_codex(capfd)
+    assert (checked["name"], checked["availability"]) == (model, availability)
+    assert said in checked["reason"]
+    assert (codex / "calls").read_text() == "debug models\n"
+
+
+def test_a_codex_home_with_no_sign_in_is_unknown_and_not_asked(codex, capfd):
+    (codex / "auth.json").unlink()
+    _codex_profile("codex/gpt-listed")
+    checked = _checked_codex(capfd)
+    assert checked["availability"] == "unknown"
+    assert "no sign-in" in checked["reason"]
+    assert not (codex / "calls").exists()
+
+
+def test_a_config_profile_is_checked_as_the_model_and_provider_it_resolves_to(codex, capfd):
+    (codex / "routed.config.toml").write_text(
+        'model = "vendor/routed-model"\nmodel_provider = "openrouter"\n'
+    )
+    _codex_profile("codex/routed")
+    checked = _checked_codex(capfd)
+    assert (checked["name"], checked["availability"]) == ("vendor/routed-model", "unknown")
+    assert "model provider 'openrouter'" in checked["reason"]
+    assert not (codex / "calls").exists()
+
+
+def test_a_config_profile_that_cannot_be_read_is_unknown(codex, capfd):
+    (codex / "broken.config.toml").write_text("model = [unterminated\n")
+    _codex_profile("codex/broken")
+    checked = _checked_codex(capfd)
+    assert (checked["name"], checked["availability"]) == ("broken", "unknown")
+    assert "could not be read" in checked["reason"]
+    assert not (codex / "calls").exists()
+
+
+def test_the_codex_home_the_profile_names_is_the_one_asked(codex, profile, tmp_path, capfd):
+    """The profile's own codex home decides, not this process's."""
+    (codex / "auth.json").unlink()
+    other = tmp_path / "codex-two"
+    other.mkdir()
+    (other / "config.toml").write_text("")
+    (other / "auth.json").write_text("{}")
+    _codex_profile(
+        "codex/gpt-listed", profile / ".lionagi" / "agents", codex_home=str(other.resolve())
+    )
+    checked = _checked_codex(capfd)
+    assert checked["availability"] == "available"
+    assert (other / "calls").read_text() == "debug models\n"
+    assert not (codex / "calls").exists()
+
+
+def test_the_text_report_gives_the_reason(codex, capfd):
+    _codex_profile("codex/gpt-other")
+    assert main(["profile", "show", "coder", "--check-availability"]) == 0
+    shown = capfd.readouterr().out
+    assert "CLI model: gpt-other" in shown
+    assert "Account availability: unavailable" in shown
+    assert "Reason: the account's model list, fetched now, names 2 models" in shown
+
+
+def test_a_codex_profile_shown_without_the_flag_does_not_start_the_cli(codex, capfd):
+    _codex_profile("codex/gpt-listed")
+    assert main(["--machine", "profile", "show", "coder"]) == 0
+    packet = json.loads(capfd.readouterr().out)
+    assert packet["ok"], packet
+    assert "cli_model" not in packet["data"]
+    assert not (codex / "calls").exists()

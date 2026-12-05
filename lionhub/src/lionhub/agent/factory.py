@@ -96,6 +96,44 @@ def _hold_profile_deny_read(
             endpoint.config.kwargs["profile_deny_read"] = list(entries)
 
 
+#: Tells :func:`_hold_profile_read_roots` to load the profile for its ``read_roots``.
+_LOAD_PROFILE: Any = object()
+
+
+def _hold_profile_read_roots(
+    models: list,
+    spec: Any,
+    sandbox_profile: str | None,
+    entries: tuple[str, ...] | None = _LOAD_PROFILE,
+) -> None:
+    """Refuse a build where a model cannot hold the agent profile's ``read_roots``.
+
+    ``entries`` are the loaded profile's, None when it names none; left out, the profile named
+    ``sandbox_profile`` is loaded for them. Only an API model whose ``spec`` is the write tool
+    set built with these same roots holds them, in the read rules of its seatbelt policy
+    (ADR-0041 Amendment 14). Every other model refuses the build, naming what is missing.
+
+    Raises:
+        ConfigurationError: the profile declares roots that a model here cannot hold, or the
+            child sandbox is switched off.
+    """
+    from .child_sandbox import _declared_read_roots, refuse_unheld_read_roots
+
+    if entries is _LOAD_PROFILE:
+        entries = _declared_read_roots(sandbox_profile)
+    if entries is None:
+        return
+    for model in models:
+        # Only an API model's tools run under the spec's seatbelt policy.
+        held = not model.is_cli and getattr(spec, "_profile_read_roots", None) == tuple(entries)
+        refuse_unheld_read_roots(
+            sandbox_profile,
+            _canonical_provider(model.endpoint.config.provider),
+            is_cli=bool(model.is_cli),
+            api_tools="write" if held else None,
+        )
+
+
 def _api_effort_kwargs(provider: str, model: str, effort: str, *, origin: str = "explicit") -> dict:
     """Map an explicitly requested effort to the provider's request fields.
 
@@ -581,8 +619,18 @@ async def create_agent(
             raise _AgentSettingError(
                 f"agent_env was not taken by the {type(chat_model.endpoint).__name__} "
                 f"built for model {model_name!r}: this endpoint takes no environment for "
-                "a child process (the codex and claude_code CLI endpoints do)."
+                "a child process (the codex, claude_code and gemini-cli CLI endpoints do)."
             )
+        if agent_env and "HOME" in agent_env:
+            from lionhub.providers.google.gemini_code import GeminiCLIEndpoint
+
+            # Decided by the endpoint that was built, as for codex below.
+            if isinstance(chat_model.endpoint, GeminiCLIEndpoint):
+                raise _AgentSettingError(
+                    "agent_env cannot set HOME for a gemini-cli agent: the sandbox opens the "
+                    "CLI's state directories under this process's home, so under another home "
+                    "the CLI could not write its own state."
+                )
         # Ask the endpoint, as for agent_env: a limit it did not keep would be sent as
         # the provider's default while the spec read as set.
         if (
@@ -678,6 +726,7 @@ async def create_agent(
         for endpoint in claude_endpoints:
             endpoint.config.kwargs["child_sandbox"] = policy.to_dict()
     _hold_profile_deny_read(models, spec, sandbox_profile)
+    _hold_profile_read_roots(models, spec, sandbox_profile)
     branch.metadata[CREATE_AGENT_BRANCH_ORIGIN_KEY] = True
 
     system_message = spec.build_system_message()

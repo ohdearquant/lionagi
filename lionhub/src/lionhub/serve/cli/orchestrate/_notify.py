@@ -85,7 +85,7 @@ def _legacy_payload_builder(
     sender: str | None = None,
     output_dir: str | None = None,
     correlation_id: str | None = None,
-    marker_state: ContextVar[str | None] | None = None,
+    run_record: ContextVar[dict[str, object]] | None = None,
 ):
     def _build(envelope: RunTerminalEnvelope) -> dict:
         _, exit_class, _ = _classify("invocation", envelope.terminal_status)
@@ -114,11 +114,10 @@ def _legacy_payload_builder(
             "correlation_id": correlation_id,
             "correlation": envelope.correlation.to_dict(),
         }
-        # Only for a run that declared a completion marker, so every other notice keeps the
-        # keys it had (ADR-0108 Amendment 3).
-        state = marker_state.get(None) if marker_state is not None else None
-        if state is not None:
-            payload["completion_marker_state"] = state
+        # Each only for a run whose run.json records it, so every other notice keeps the keys
+        # it had (ADR-0108 Amendment 3, ADR-0041 Amendment 13 D4).
+        if run_record is not None:
+            payload.update(run_record.get({}))
         return payload
 
     return _build
@@ -158,12 +157,8 @@ def _response_bytes_and_preview(text: str) -> tuple[bytes, str, bool]:
     return data, data[:_FINAL_RESPONSE_MAX_BYTES].decode("utf-8", errors="ignore"), True
 
 
-def _completion_marker_state(run: RunDir | None) -> str | None:
-    """The ``final_state`` *run*'s run.json records for its completion marker, or None.
-
-    None when the run declared no marker, no check has decided it yet, or run.json cannot be
-    read: the notice goes out regardless, without the key.
-    """
+def _read_run_manifest(run: RunDir | None) -> dict | None:
+    """*run*'s run.json, or None when there is no run or it cannot be read."""
     read_manifest = getattr(run, "read_manifest", None)
     if read_manifest is None:
         return None
@@ -171,9 +166,53 @@ def _completion_marker_state(run: RunDir | None) -> str | None:
         manifest = read_manifest()
     except (OSError, ValueError):
         return None
-    record = manifest.get("completion_marker") if isinstance(manifest, dict) else None
+    return manifest if isinstance(manifest, dict) else None
+
+
+def _marker_final_state(manifest: dict | None) -> str | None:
+    record = manifest.get("completion_marker") if manifest is not None else None
     state = record.get("final_state") if isinstance(record, dict) else None
     return state if isinstance(state, str) else None
+
+
+def _completion_marker_state(run: RunDir | None) -> str | None:
+    """The ``final_state`` *run*'s run.json records for its completion marker, or None.
+
+    None when the run declared no marker, no check has decided it yet, or run.json cannot be
+    read: the notice goes out regardless, without the key.
+    """
+    return _marker_final_state(_read_run_manifest(run))
+
+
+_MODEL_AVAILABILITY_KEYS = ("model", "availability", "reason")
+
+
+def _run_record_fields(run: RunDir | None) -> dict[str, object]:
+    """The keys a ``--notify`` notice copies from *run*'s run.json, read at notice time.
+
+    ``completion_marker_state`` when a check has decided the run's completion marker (ADR-0108
+    Amendment 3); ``model_availability`` when the run recorded the pre-launch check of its
+    model, and ``input_incomplete`` when a turn answered a prompt its CLI did not receive whole
+    (ADR-0041 Amendment 13 D2, D3, D4). A key the manifest does not record, or records in
+    another shape, is left out, and so is every key when run.json cannot be read: the notice
+    goes out regardless.
+    """
+    manifest = _read_run_manifest(run)
+    if manifest is None:
+        return {}
+    fields: dict[str, object] = {}
+    state = _marker_final_state(manifest)
+    if state is not None:
+        fields["completion_marker_state"] = state
+    availability = manifest.get("model_availability")
+    if isinstance(availability, dict) and all(
+        isinstance(availability.get(key), str) for key in _MODEL_AVAILABILITY_KEYS
+    ):
+        fields["model_availability"] = {key: availability[key] for key in _MODEL_AVAILABILITY_KEYS}
+    incomplete = manifest.get("input_incomplete")
+    if isinstance(incomplete, str) and incomplete:
+        fields["input_incomplete"] = incomplete
+    return fields
 
 
 def _build_legacy_handler(
@@ -196,7 +235,7 @@ def _build_legacy_handler(
     response_fields: ContextVar[tuple[str | None, bool, str | None]] = ContextVar(
         "notify_response_fields"
     )
-    marker_state: ContextVar[str | None] = ContextVar("notify_completion_marker_state")
+    run_record: ContextVar[dict[str, object]] = ContextVar("notify_run_record_fields")
     context = notice_context or TerminalNoticeContext()
     payload_fn = _legacy_payload_builder(
         invocation_id=invocation_id,
@@ -211,7 +250,7 @@ def _build_legacy_handler(
         sender=context.sender,
         output_dir=context.output_dir or (str(run.artifact_root) if run is not None else None),
         correlation_id=context.correlation_id,
-        marker_state=marker_state,
+        run_record=run_record,
     )
     argv_fn, env_fn = _legacy_argv_env_builders(payload_fn, invocation_id=invocation_id)
     handler = build_handler(
@@ -244,14 +283,14 @@ def _build_legacy_handler(
                     logger.warning("Could not write the final response file for the run notifier")
                 fields = (preview, truncated, path)
         token = response_fields.set(fields)
-        state_token = marker_state.set(_completion_marker_state(run))
+        record_token = run_record.set(_run_record_fields(run))
         try:
             if is_coro_func(handler):
                 await maybe_await(handler(envelope))
             else:
                 await maybe_await(await _run_sync(handler, envelope, abandon_on_cancel=True))
         finally:
-            marker_state.reset(state_token)
+            run_record.reset(record_token)
             response_fields.reset(token)
 
     return _deliver

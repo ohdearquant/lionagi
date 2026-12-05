@@ -208,6 +208,9 @@
     "lionhub/src/lionhub/providers/manifest.py": [
       "__all__ = (\"get_provider_manifest\",)"
     ],
+    "lionhub/src/lionhub/providers/model_availability.py": [
+      "__all__ = (\"ModelAvailability\", \"check_model_availability\")"
+    ],
     "lionhub/src/lionhub/providers/model_spec.py": [
       "__all__ = (\n    \"BACKENDS\",\n    \"CLI_PROVIDERS\",\n    \"ModelSpec\",\n    \"PROVIDER_BYPASS_KWARGS\",\n    \"PROVIDER_EFFORT_KWARG\",\n    \"PROVIDER_FAST_KWARGS\",\n    \"PROVIDER_REPO_KWARG\",\n    \"PROVIDER_TO_ALIAS\",\n    \"PROVIDER_YOLO_KWARGS\",\n    \"PROVIDERS_EFFORT_VIA_MODEL_NAME\",\n    \"PROVIDERS_NO_EFFORT\",\n    \"codex_unset_effort_default\",\n    \"parse_model_spec\",\n    \"reclamp_effort_for_model\",\n)"
     ],
@@ -617,6 +620,10 @@
     ],
     "lionhub/src/lionhub/providers/manifest.py": [
       "get_provider_manifest"
+    ],
+    "lionhub/src/lionhub/providers/model_availability.py": [
+      "ModelAvailability",
+      "check_model_availability"
     ],
     "lionhub/src/lionhub/providers/model_spec.py": [
       "ModelSpec",

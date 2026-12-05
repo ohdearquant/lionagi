@@ -4,11 +4,229 @@
   Amendments 1 to 5); Amendment 6 (2026-11-22) accepted 2026-11-23; Amendment 7 (2026-11-23)
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
-  Proposed
+  Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 14 (2026-12-05): an agent profile limits what its child may read
+
+**Status: Accepted (2026-12-05).**
+
+Amendment 7 covered `deny_read` and left `read_roots` until some route had been measured denying
+reads by default. On 2026-12-05 three probes ran on one macOS 27.0.1 host, in an account without
+admin rights, with claude 2.1.337 and codex 0.173.0:
+
+- **lionagi's own macOS sandbox policy with read roots** (`lionhub.tools.seatbelt_read_probe`).
+  Every arm passed. Without read roots, a read of a file outside the workspace succeeded. With
+  them, the sandbox refused each of these with EPERM: that read, a read through a link, a stat, a
+  listing of the directory above the workspace, and files planted under `/tmp`, `/var/tmp` and
+  `/Users/Shared`. A shell and the interpreter both started.
+- **codex with the read-roots permission table.** The table loaded and the control passed. Every
+  command run under the table then exited with code 134 and printed nothing, including the read
+  inside a root.
+- **Claude Code with `sandbox.filesystem` denying reads of `/`.** The rules refused Bash reads
+  outside the roots. The Read tool still read the outside file. Bash gave commands the temporary
+  directory `/tmp/claude-<uid>` rather than the granted one, and the sandbox refused the
+  working-directory file Claude Code writes there at every step. The run's scratch path was 48
+  characters long, so the documented fallback for a long temporary path does not explain it.
+
+Decision:
+
+- **The profile key.** `read_roots: [path, ...]` goes in an agent profile's frontmatter
+  (`child_sandbox.profile_read_roots`). Its entries follow the `deny_read` rules of Amendment 7:
+  - each entry is an absolute path or starts with `~/`;
+  - the profile is refused for an entry with a `.` or `..` part, an entry holding a pattern
+    character, a value that is not a list of non-empty strings, or an entry that passes through a
+    link, and the message prints where the link resolves;
+  - an entry that does not exist is accepted, and an entry given twice is kept once;
+  - a frontmatter that names the key but cannot be parsed, or the key in a later `---` block,
+    refuses the profile.
+
+  An entry that is the home directory or holds it is refused too, `/` included, since every read
+  would pass (`SeatbeltPolicy.for_workspace` already refuses such a root). The key written with
+  no value is refused; an empty list is a valid value.
+- **What it allows.** Reads are denied by default. The child may read under:
+  - the working directory and the run's other writable roots;
+  - each entry;
+  - the system directories and the prefixes of the interpreter lionagi runs on.
+
+  It may also read the metadata of every directory above those, and of each path on the way to
+  that interpreter, but not their contents. An empty list leaves the writable roots and the
+  system set.
+- **Denied paths stay denied.** The credential list from settings and the profile's own
+  `deny_read` entries stay unreadable inside a read root.
+- **Tightening only.** Without the key reads are unrestricted, so any list narrows a run, and a
+  profile in a project's agents folder may carry it. What an `allow_read` exemption lifts is
+  unchanged.
+- **The sandbox switch.** With the child sandbox switched off in settings, a run whose profile
+  declares the key is refused.
+- **The temporary directory.** The temporary directory is a writable root of the write set
+  (Amendment 2), so it is readable. A launch with read roots is refused when its temporary
+  directory, resolved:
+  - can be written by other users (its mode has the others-write bit), since everything other
+    processes leave there would become readable; this covers `/private/tmp`, `/private/var/tmp`
+    and `/Users/Shared` without a list;
+  - is the home directory or holds it, since everything under the home directory would become
+    readable;
+  - cannot be inspected.
+
+  The per-user directory under `/var/folders` passes.
+- **The read record.** A launch with read roots needs a passing `seatbelt_read_probe` record for
+  the volume of the working directory and of each read root, an entry that does not exist yet
+  judged at its nearest existing directory
+  (`seatbelt_read_probe.require_passing_read_record`). The record must:
+  - have every required arm passed;
+  - have been made under the running kernel;
+  - carry the same policy digest the probe would compute on this host now.
+
+  The record names the workspace its arms ran in, and the launch rebuilds the probe's policy for
+  that workspace to compute the digest, since the policy text depends on where its roots lie. A
+  record written before this amendment names none and is refused, so the probe is run again. No
+  writable root may hold the record directory or lie inside it, since a confined command could
+  otherwise write a passing record. This mirrors the link record of Amendment 5
+  (`seatbelt_link_probe.require_passing_link_record`).
+- **Where it applies.** One row per launch surface and provider. A refusal "at launch" comes
+  before the run directory exists.
+
+| Launch surface | Provider | What holds the roots | Reason given when refused |
+| --- | --- | --- | --- |
+| `li agent`, and `agent.submit`, an agent schedule and a leg host's launch, which start `li agent` | Claude Code CLI, `heavy` or `light` | refused at launch | measured on Claude Code 2.1.337: the sandbox's read rules hold Bash but not the Read tool, and Bash's temporary directory lies outside the granted one |
+| the same | codex, `heavy` or `light` | refused at launch | measured on codex 0.173.0: every command under a read-roots permission table exits with code 134 before it runs |
+| the same | Gemini CLI, on a host with `/usr/bin/sandbox-exec` | refused at launch | the CLI runs under lionagi's macOS sandbox policy, but whether it starts and signs in with reads denied by default has not been measured |
+| the same | Gemini CLI, on a host without it | refused at launch | the CLI is held only by the macOS sandbox, and this host has none |
+| the same | an API model, `api_tools: write` | the read rules of the macOS sandbox policy its bash commands and editor writes run under; the reader and the editor's own reads stay held to the working directory by the path guard | |
+| the same | an API model, `api_tools: read` | refused at launch | its tools run in lionagi's process with no sandbox, so nothing denies a read |
+| the same | any other CLI | refused at launch | the named provider has no child sandbox to hold them |
+| `li o flow`, `li o fanout` and `li play`, the orchestrator's role | as the rows above for a CLI; an API model, whatever its tool set | refused at launch | as above; an API model's tools are not built under a policy holding the roots |
+| a worker's role in a flow, fan-out or play | as the rows above for a CLI; an API model, whatever its tool set | refused when the worker is built | as above |
+| an orchestration engine stage | any | refused when the stage's agent is built, under the Amendment 7 rule with `read_roots` beside `deny_read` | a stage takes only the model and effort from its role's profile |
+
+Required checks:
+
+- The key's accepted forms; each refused form names its entry; a link is refused with the resolved
+  path printed; the home directory and `/` are refused.
+- API write set: the rendered policy carries a `READ_ROOT_<n>` parameter for each entry and no
+  unrestricted read line. A control without the key renders today's policy unchanged.
+- The record: refused with no record, with a failed arm, under another kernel, with another
+  digest, of the earlier format, and with the record directory inside a writable root; refused
+  for a read root whose volume has no record; accepted with a passing record.
+- A launch is refused whose temporary directory resolves to `/private/tmp` (`TMPDIR=/tmp`), to
+  another directory with the others-write bit, to the home directory or a directory holding it,
+  or to a path that cannot be inspected; a control with the per-user directory passes, and one
+  with the group-write bit alone passes.
+- Each refusing route refuses with its reason. `li agent` refuses before the run directory exists.
+  A worker refuses when built, with a control that builds the same worker when its role declares
+  no roots. An engine stage refuses when built. The sandbox switched off refuses.
+- The path guard refuses the reader and the editor a file inside a read root outside the working
+  directory, with a control inside it.
+- A `deny_read` entry inside a read root stays unreadable.
+- On a macOS host where the sandbox applies, one run reads a file inside a read root and fails to
+  read a file outside it.
+
+Limits:
+
+- Measured on one host and one volume, with `/bin/sh` and the interpreter lionagi runs on. Other
+  programs a command starts read files outside the roots and fail unless the profile names their
+  directories: a workspace virtual environment whose interpreter lives under the home directory,
+  node, cargo, uv's managed interpreters. That failure stops the command; it never widens reads.
+- The temporary directory is a writable root of the write set (Amendment 2), so it is readable. On
+  macOS that is the per-user directory under `/var/folders`; a launch whose temporary directory
+  other users can write to, or that is the home directory or holds it, is refused. A group-writable
+  temporary directory is accepted, so its group's members can leave files there that the run
+  reads.
+- With `api_network: true`, what a command reads inside the roots can leave the machine, as
+  Amendment 2 says.
+- A Claude Code or codex binary that later passes its probe gets its row in a later amendment.
+  No launch reads those probes' records before then.
+- On a volume with no read record, a file outside the roots is denied by the same rule, but the
+  denial has not been measured there.
+
+## Amendment 13 (2026-12-04): what a CLI run records about its model and its prompt
+
+**Status: Accepted (2026-12-04).**
+
+Issue #5209 asks that a CLI run on a model its account does not offer fail before it starts.
+Pull request #5369 put that refusal in place: before a new CLI run is allocated, `li agent` asks
+the provider's CLI for the account's model list
+(`lionhub/src/lionhub/providers/model_availability.py`). A model the list, fetched during the
+check, does not name refuses the run with the model and the account named, and no child starts. Where no list can be trusted the run goes ahead and the launch prints
+one line saying the model was not verified. Neither adds a field to any record. This amendment
+decides the two published fields that remain, and one more fact a run can learn about itself: a
+prompt sent on standard input that the CLI did not receive whole.
+
+Decision:
+
+- **D1, one vocabulary.** A model's availability on an account is `available`, `unavailable` or
+  `unknown`, the words `li profile show --check-availability` already publishes for
+  `cli_model.availability`. `unknown` covers every case in which no trustworthy list exists: no
+  sign-in, a list the CLI answered from the copy bundled with its binary, a listing that fails,
+  times out or prints something of an unexpected shape, a codex run whose config sends the model
+  to a model provider other than the sign-in's own (the account's list does not cover it), a codex
+  run whose config cannot be read, and a CLI with no listing command (Claude Code). The progress line keeps its wording.
+- **D2, `model_availability` in `run.json`.** A new CLI run whose provider was checked records
+  `model_availability: {model, availability, reason}` in its run manifest when the run is
+  allocated: `model` is the name the CLI is handed, `availability` is `available` or `unknown`
+  (an `unavailable` run is refused before it has a manifest), and `reason` is the sentence the
+  check gave. A run on an API provider, and a resumed run, which is not checked, carry no key.
+- **D3, `input_incomplete` in `run.json`.** When a turn ends cleanly and the prompt written to the
+  CLI's standard input was not received whole, the run manifest records
+  `input_incomplete: <reason>`, the sentence the writer gave (a broken pipe, a reset, or a write
+  still waiting two seconds after the CLI exited). The run keeps its status: the model answered,
+  but it answered a shorter question than the one asked. An empty turn keeps failing as it does
+  now, with the same sentence in its failure. A run with nothing to report carries no key. A
+  remainder small enough to fit in the pipe buffer (about 64 KiB) is written and never read, and
+  cannot be detected this way; the field's absence does not prove the prompt was read.
+- **D4, the terminal notice.** The `--notify` override on `li agent` adds `model_availability`
+  and `input_incomplete` beside the common fields, each only when the run's manifest records it,
+  read from `run.json` at notice time the way `completion_marker_state` is (ADR-0108 Amendment
+  3). Every other notice keeps the keys it has. The `notify.on_terminal` executable and the MCP job
+  notice do not add them; their readers find both in `run.json` under `output_dir`.
+- **D5, `li profile show --check-availability` for codex.** For a codex profile the flag runs the
+  same check against the codex home the run would use, and reports it in `cli_model` with
+  `availability` in the D1 vocabulary and the check's `reason`. The Antigravity result is
+  unchanged.
+- **D6, one codex listing per home, shared for 60 seconds (added 2026-12-05).** Checks of the
+  same codex home share one answer, keyed by the home resolved to an absolute path. A check holds
+  an exclusive lock on `LIONAGI_HOME/model-lists/<sha256 of that path>.lock` while it reads the
+  record beside it, so one `codex debug models` runs per home at a time; a check that waits
+  longer than the listing timeout and five seconds for the lock is `unknown`. A record serves the
+  checks that start within 60 seconds of the end of the check that wrote it. It holds either the
+  list that check fetched or the reason it had none, and `unknown` is shared too, so a listing
+  that stalls costs one timeout per home and interval. Only a record that holds a list, which
+  passed the fetched-during-the-check test when it was taken, can make a run `unavailable`: the
+  rule "a list fetched during the check" becomes "a list fetched during a check of this home
+  within the last 60 seconds". An answer taken from a record says so in its `reason`, with the
+  record's age, and a refusal from one names the model. That `reason` is carried by the refusal,
+  by `run.json` (D2) and by the notice (D4), each where it exists: a refused run writes no
+  `run.json`, so a shared refusal's sentence reaches the refusal only. The routing and sign-in
+  tests stay per run, ahead of the record, but the record is keyed by the home alone: a sign-in
+  changed inside one home within the interval is answered from the earlier account's list until
+  the record is 60 seconds old, which is the accepted limit of the interval. The directory is
+  created for its owner alone and a record is written `0600` without following a link. A record
+  that cannot be read, is a link, is not a regular file of the current user's that no one else
+  may read or write, has another shape, names another home, is older than 60 seconds, is stamped
+  in the future or carries a reason longer than 2,000 characters is ignored, and a record is
+  written with its reason cut to that length; a record is opened without waiting, so one that is
+  not a regular file cannot stall the check. A check lists on its own when it cannot create or
+  open the directory or the lock, when the directory is a link or is not a directory of the
+  current user's that no one else may read, write or enter, when the lock is not a regular file
+  of the current user's that no one else may read or write, or when it runs where there is no
+  `fcntl` or where files cannot be opened relative to an open directory. The directory is
+  checked and then used through the one descriptor it was opened as, so renaming its entry
+  afterwards does not move where the check reads or writes.
+  The fetched-during-the-check test compares the cache's `fetched_at` with the check's exact
+  start: codex-cli 0.173.0 writes it with six fraction digits and `Z` (27 characters, measured
+  2026-12-05), and a stamp with no fraction is read as the start of its second, so one written
+  in the second the check began is not taken as fetched during it.
+  The Antigravity probe stays per run.
+
+Consequences: a reader of `run.json` or of the `--notify` notice can tell a run that answered the
+whole prompt on a model its account lists from one where either went unverified, without parsing
+the launch's progress lines. Both keys are absent unless set, so no existing reader sees a changed
+record. The availability check costs one CLI call per codex home at most every 60 seconds (D6),
+bounded at 20 seconds; on a timeout the runs of that interval proceed as `unknown`.
 
 ## Amendment 12 (2026-12-03): a worktree leg's input files, its output files, and the caller's record of it
 
@@ -53,7 +271,8 @@ Decision:
     do not parse as positive integers does not start.
   - A blob the store already holds is kept as it is, and the body sent for it is not read.
   - Retention goes by last use. An upload or a stat that finds the blob, and a launch that names it,
-    mark it used. Before each upload and each launch the host removes blobs unused for 7 days and
+    mark it used. Before an upload or a launch, at most once a minute, the host removes blobs
+    unused for 7 days and
     temporary files older than a day. It never removes a digest that a launch being set up or a leg
     still running names: a launch pins its digests before it first yields and releases them when
     the leg's task ends, however it ends, or when the launch fails before its task starts. The

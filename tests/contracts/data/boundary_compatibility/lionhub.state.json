@@ -182,6 +182,7 @@
       "unregister_shared_db"
     ],
     "lionhub/src/lionhub/state/engine.py": [
+      "StoreLock",
       "announce_busy_timeout",
       "dialect_of",
       "has_wal_reset_fix",
@@ -190,7 +191,8 @@
       "make_readonly_engine",
       "mask_credentials",
       "mask_db_url",
-      "normalize_state_db_url"
+      "normalize_state_db_url",
+      "wal_index_lock"
     ],
     "lionhub/src/lionhub/state/health.py": [
       "SessionHealth",

@@ -431,12 +431,12 @@
           },
           "completion_file": {
             "type": "string",
-            "description": "A file under the working directory that holds the `completion_marker` text until the task is done. When a turn ends with the text still there, or the file missing, the run takes another turn on the same branch, up to `max_continuations`; after the last it ends completed_empty (run.completed_empty.marker_present). Defaults to the profile's completion_marker.file.",
+            "description": "A file under the working directory that holds the `completion_marker` text until the task is done. When a turn ends with the text still there, or the file missing, the run takes another turn on the same branch, up to `max_continuations`; after the last it ends completed_empty (run.completed_empty.marker_present). The path holds no control, format or surrogate character and no line or paragraph separator. Defaults to the profile's completion_marker.file.",
             "x-flag": "--completion-file"
           },
           "completion_marker": {
             "type": "string",
-            "description": "The one line of text, at most 200 characters, that `completion_file` holds until the task is done. Defaults to the profile's completion_marker.text.",
+            "description": "The one line of text, at most 200 characters, that `completion_file` holds until the task is done. The text holds no control, format or surrogate character and no line or paragraph separator. Defaults to the profile's completion_marker.text.",
             "x-flag": "--completion-marker"
           },
           "max_continuations": {
@@ -727,6 +727,11 @@
             "type": "string",
             "description": "Directory to save engine outputs to (optional; supported by 'coding' and 'hypothesis' kinds).",
             "x-flag": "--export-dir"
+          },
+          "checkpoint": {
+            "type": "string",
+            "description": "Stage checkpoint file ('review' and 'coding' kinds). Completed stages are saved there, and a run that finds the file resumes from them.",
+            "x-flag": "--checkpoint"
           },
           "dedup_repo": {
             "type": "string",
@@ -1999,7 +2004,7 @@
           },
           "check_availability": {
             "type": "boolean",
-            "description": "Ask the signed-in Antigravity CLI whether its account lists the resolved model.",
+            "description": "Ask the signed-in CLI (codex or Antigravity) whether the account the profile runs on lists the resolved model. A codex model is checked as for a run with no forwarded MCP servers.",
             "default": false,
             "x-flag": "--check-availability"
           }
