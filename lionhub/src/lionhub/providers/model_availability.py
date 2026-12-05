@@ -342,6 +342,10 @@ def _read_shared_listing(path: Path, home: str, now: float) -> _Listing | None:
     finished = record.get("finished")
     if isinstance(finished, bool) or not isinstance(finished, (int, float)):
         return None
+    try:
+        finished = float(finished)
+    except OverflowError:
+        return None
     if not math.isfinite(finished) or not 0 <= now - finished <= _SHARED_INTERVAL:
         return None
     slugs, reason = record.get("slugs"), record.get("reason")

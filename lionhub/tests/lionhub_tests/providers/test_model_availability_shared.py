@@ -205,6 +205,29 @@ def test_a_record_it_cannot_use_is_ignored_and_the_check_lists(codex, lionagi_ho
     assert answer.reason == "the account's model list names it"
 
 
+def test_a_record_whose_time_is_too_large_for_a_float_is_ignored(codex, lionagi_home):
+    _cli, home = codex
+    record = _record(lionagi_home, home)
+    record.parent.mkdir(parents=True)
+    record.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "home": str(home.resolve()),
+                "finished": 10**400,
+                "slugs": ["gpt-other"],
+                "reason": None,
+            }
+        )
+    )
+
+    answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    assert _calls(home) == 1
+    assert answer.availability == "available"
+    assert answer.reason == "the account's model list names it"
+
+
 def test_a_record_of_the_interval_is_used_without_listing(codex, lionagi_home):
     _cli, home = codex
     _plant(lionagi_home, home)
