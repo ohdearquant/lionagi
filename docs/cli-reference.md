@@ -1604,15 +1604,23 @@ to its owner without following a link and removed. What could not be removed is 
 a file a process the child left running is still writing, what is inside a directory its owner
 cannot open for reading, or, before Python 3.13, a tree deeper than the open-file limit.
 
-Only a direct `li agent` run on a Claude Code model gets a scratch directory, and that covers
-`agent.submit`, agent schedules and a leg host's launches, which start `li agent`. Each other
-run refuses the profile before its run directory is made, naming the reason: a codex model, a
-Gemini CLI model, an API model, and the orchestrator's role in `li o flow`, `li o fanout` and `li play`. A worker's role
-in a flow, fan-out or play is refused when the worker is resolved, after the orchestrator's run
-directory exists. Remove `scratch` from a profile to use it there.
+A direct `li agent` run on a Claude Code or codex model gets a scratch directory, and that covers
+`agent.submit`, agent schedules and a leg host's launches, which start `li agent`. For a codex
+model the directory is one more write entry in the child's permission profile, a read-only one
+included, and the commands the child runs get `TMPDIR`, `TMP` and `TEMP` naming it. A codex run
+is refused before its run directory is made under `bypass_approvals`, which turns codex's sandbox
+off, and with the child sandbox switched off. It is refused when its command line is built for a
+scratch path that is, holds or lies inside a denied location or the sandbox probe record
+directory, for one inside a `/tmp` or `$TMPDIR` its permission profile makes read-only, and on a
+probe record whose `scratch_env` arm did not pass. Each other run refuses the profile before its
+run directory is made, naming the reason: a Gemini CLI model, an API model, and the orchestrator's
+role in `li o flow`, `li o fanout` and `li play`. A worker's role in a flow, fan-out or play is
+refused when the worker is resolved, after the orchestrator's run directory exists. Remove
+`scratch` from a profile to use it there.
 
-Claude Code's own sandbox handling of a hard link from the scratch directory to a file outside
-the writable roots has not been measured, as it has not been for the working directory.
+The handling of a hard link from the scratch directory to a file outside the writable roots has
+not been measured, by Claude Code's sandbox or by codex's, as it has not been for the working
+directory.
 
 macOS limits a unix socket path to 104 bytes. A tool that makes a socket under `TMPDIR` can pass
 that limit when the run directory is deep; a shorter `LIONAGI_HOME` shortens every run's path.
