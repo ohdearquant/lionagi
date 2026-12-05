@@ -4,11 +4,62 @@
   Amendments 1 to 5); Amendment 6 (2026-11-22) accepted 2026-11-23; Amendment 7 (2026-11-23)
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
-  Proposed
+  Proposed; Amendment 13 (2026-12-04) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 13 (2026-12-04): what a CLI run records about its model and its prompt
+
+**Status: Accepted (2026-12-04).**
+
+Issue #5209 asks that a CLI run on a model its account does not offer fail before it starts.
+Pull request #5369 put that refusal in place: before a new CLI run is allocated, `li agent` asks
+the provider's CLI for the account's model list
+(`lionhub/src/lionhub/providers/model_availability.py`). A model the list, fetched during the
+check, does not name refuses the run with the model and the account named, and no child starts. Where no list can be trusted the run goes ahead and the launch prints
+one line saying the model was not verified. Neither adds a field to any record. This amendment
+decides the two published fields that remain, and one more fact a run can learn about itself: a
+prompt sent on standard input that the CLI did not receive whole.
+
+Decision:
+
+- **D1, one vocabulary.** A model's availability on an account is `available`, `unavailable` or
+  `unknown`, the words `li profile show --check-availability` already publishes for
+  `cli_model.availability`. `unknown` covers every case in which no trustworthy list exists: no
+  sign-in, a list the CLI answered from the copy bundled with its binary, a listing that fails,
+  times out or prints something of an unexpected shape, a codex run whose config sends the model
+  to a model provider other than the sign-in's own (the account's list does not cover it), a codex
+  run whose config cannot be read, and a CLI with no listing command (Claude Code). The progress line keeps its wording.
+- **D2, `model_availability` in `run.json`.** A new CLI run whose provider was checked records
+  `model_availability: {model, availability, reason}` in its run manifest when the run is
+  allocated: `model` is the name the CLI is handed, `availability` is `available` or `unknown`
+  (an `unavailable` run is refused before it has a manifest), and `reason` is the sentence the
+  check gave. A run on an API provider, and a resumed run, which is not checked, carry no key.
+- **D3, `input_incomplete` in `run.json`.** When a turn ends cleanly and the prompt written to the
+  CLI's standard input was not received whole, the run manifest records
+  `input_incomplete: <reason>`, the sentence the writer gave (a broken pipe, a reset, or a write
+  still waiting two seconds after the CLI exited). The run keeps its status: the model answered,
+  but it answered a shorter question than the one asked. An empty turn keeps failing as it does
+  now, with the same sentence in its failure. A run with nothing to report carries no key. A
+  remainder small enough to fit in the pipe buffer (about 64 KiB) is written and never read, and
+  cannot be detected this way; the field's absence does not prove the prompt was read.
+- **D4, the terminal notice.** The `--notify` override on `li agent` adds `model_availability`
+  and `input_incomplete` beside the common fields, each only when the run's manifest records it,
+  read from `run.json` at notice time the way `completion_marker_state` is (ADR-0108 Amendment
+  3). Every other notice keeps the keys it has. The `notify.on_terminal` executable and the MCP job
+  notice do not add them; their readers find both in `run.json` under `output_dir`.
+- **D5, `li profile show --check-availability` for codex.** For a codex profile the flag runs the
+  same check against the codex home the run would use, and reports it in `cli_model` with
+  `availability` in the D1 vocabulary and the check's `reason`. The Antigravity result is
+  unchanged.
+
+Consequences: a reader of `run.json` or of the `--notify` notice can tell a run that answered the
+whole prompt on a model its account lists from one where either went unverified, without parsing
+the launch's progress lines. Both keys are absent unless set, so no existing reader sees a changed
+record. The availability check costs one CLI call before each new codex run, bounded at 20
+seconds; on a timeout the run proceeds as `unknown`.
 
 ## Amendment 12 (2026-12-03): a worktree leg's input files, its output files, and the caller's record of it
 
