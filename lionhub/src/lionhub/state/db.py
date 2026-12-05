@@ -7683,13 +7683,29 @@ class StateDB:
             conds.append("action = :action")
             params["action"] = action
         if target_id:
-            # Batch actions affect many rows but record a single event with target_id=NULL and the
-            # affected ids inside `details`, so an exact target_id match alone would return nothing
-            # for them. `details` is JSON stored as TEXT, so a substring match over its serialized
-            # form catches those ids.
-            conds.append("(target_id = :target_id OR details LIKE :target_like)")
+            # Older batch events record IDs in nested values and object keys.
             params["target_id"] = target_id
-            params["target_like"] = f'%"{target_id}"%'
+            if self.dialect == "postgresql":
+                # The JSON type preserves duplicate keys, unlike JSONB. Decode individual
+                # key/value tokens: a different field can contain a NUL or lone surrogate,
+                # valid in JSON but unrepresentable in a PostgreSQL text target.
+                params["json_string"] = r'"(?:[^"\\]|\\.)*"'
+                params["text_string"] = (
+                    r'^"(?:[^"\\]|\\[^u]|\\u(?!0000|d[89a-f])....'
+                    r'|\\ud[89ab]..\\ud[c-f]..)*"$'
+                )
+                matches = (
+                    "SELECT 1 FROM regexp_matches(CAST(details AS TEXT), :json_string, 'g') "
+                    "AS t(token) WHERE CASE WHEN token[1] ~* :text_string "
+                    "THEN CAST(token[1] AS JSON) #>> '{}' END = :target_id"
+                )
+            else:
+                matches = (
+                    "SELECT 1 FROM json_tree(CASE WHEN json_valid(details) THEN details END) "
+                    "WHERE (typeof(key) = 'text' AND CAST(key AS TEXT) = :target_id) "
+                    "OR (type = 'text' AND CAST(atom AS TEXT) = :target_id)"
+                )
+            conds.append(f"(target_id = :target_id OR EXISTS ({matches}))")
         if conds:
             query += " WHERE " + " AND ".join(conds)
         query += " ORDER BY created_at DESC LIMIT :limit"
