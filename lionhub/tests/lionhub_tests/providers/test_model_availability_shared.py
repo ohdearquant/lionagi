@@ -11,6 +11,7 @@ record holding a list fetched during its own check can refuse a model.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -18,6 +19,7 @@ import os
 import stat
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -62,7 +64,7 @@ def _record(lionagi_home, home):
 def _plant(lionagi_home, home, **change):
     """A record of the interval, 30 seconds old, whose list refuses ``gpt-listed``."""
     record = _record(lionagi_home, home)
-    record.parent.mkdir(parents=True, exist_ok=True)
+    record.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     body = {
         "version": 1,
         "home": str(home.resolve()),
@@ -185,7 +187,7 @@ def test_an_unknown_answer_is_shared_so_a_stall_costs_one_timeout(codex, monkeyp
 def test_a_record_it_cannot_use_is_ignored_and_the_check_lists(codex, lionagi_home, change):
     _cli, home = codex
     record = _record(lionagi_home, home)
-    record.parent.mkdir(parents=True)
+    record.parent.mkdir(mode=0o700, parents=True)
     body = {
         "version": 1,
         "home": str(home.resolve()),
@@ -197,6 +199,7 @@ def test_a_record_it_cannot_use_is_ignored_and_the_check_lists(codex, lionagi_ho
     if not isinstance(body["finished"], bool):
         body["finished"] = time.time() + body["finished"]
     record.write_text(json.dumps(body))
+    os.chmod(record, 0o600)
 
     answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
 
@@ -208,7 +211,7 @@ def test_a_record_it_cannot_use_is_ignored_and_the_check_lists(codex, lionagi_ho
 def test_a_record_whose_time_is_too_large_for_a_float_is_ignored(codex, lionagi_home):
     _cli, home = codex
     record = _record(lionagi_home, home)
-    record.parent.mkdir(parents=True)
+    record.parent.mkdir(mode=0o700, parents=True)
     record.write_text(
         json.dumps(
             {
@@ -220,6 +223,7 @@ def test_a_record_whose_time_is_too_large_for_a_float_is_ignored(codex, lionagi_
             }
         )
     )
+    os.chmod(record, 0o600)
 
     answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
 
@@ -244,7 +248,7 @@ def test_a_check_that_cannot_get_the_lock_in_time_answers_unknown(codex, lionagi
     monkeypatch.setattr(availability, "_LISTING_TIMEOUT", 0.2)
     monkeypatch.setattr(availability, "_LOCK_GRACE", 0.1)
     lock = _record(lionagi_home, home).with_suffix(".lock")
-    lock.parent.mkdir(parents=True)
+    lock.parent.mkdir(mode=0o700, parents=True)
     with open(lock, "w") as held:
         fcntl.flock(held.fileno(), fcntl.LOCK_EX)
         answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
@@ -292,8 +296,12 @@ def test_the_record_and_its_directory_are_the_owners_alone(codex, lionagi_home):
     )
 
 
-@pytest.mark.parametrize("mode", [0o620, 0o602], ids=["group-writable", "other-writable"])
-def test_a_record_others_may_write_is_ignored(codex, lionagi_home, mode):
+@pytest.mark.parametrize(
+    "mode",
+    [0o620, 0o602, 0o640, 0o604],
+    ids=["group-writable", "other-writable", "group-readable", "other-readable"],
+)
+def test_a_record_others_may_read_or_write_is_ignored(codex, lionagi_home, mode):
     _cli, home = codex
     os.chmod(_plant(lionagi_home, home), mode)
 
@@ -363,6 +371,92 @@ def test_a_lock_reached_through_a_link_is_not_followed(codex, lionagi_home, tmp_
     assert _calls(home) == 1
     assert not elsewhere.exists()
     assert not record.exists()
+
+
+def test_a_record_another_user_owns_is_not_private(tmp_path, monkeypatch):
+    record = tmp_path / "record.json"
+    record.write_text("{}")
+    os.chmod(record, 0o600)
+    assert availability._private_file(os.lstat(record))
+
+    real = os.getuid
+    monkeypatch.setattr(os, "getuid", lambda: real() + 1)
+    assert not availability._private_file(os.lstat(record))
+
+
+def test_a_record_that_is_not_a_regular_file_does_not_stall_the_check(codex, lionagi_home):
+    _cli, home = codex
+    record = _record(lionagi_home, home)
+    record.parent.mkdir(mode=0o700, parents=True)
+    os.mkfifo(record, 0o600)
+    answers = []
+    check = threading.Thread(
+        target=lambda: answers.append(
+            asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+        ),
+        daemon=True,
+    )
+
+    check.start()
+    check.join(timeout=20)
+    if check.is_alive():
+        # Give the open a writer so the thread can end, then fail.
+        with contextlib.suppress(OSError):
+            os.close(os.open(record, os.O_WRONLY | os.O_NONBLOCK))
+        check.join(timeout=20)
+        pytest.fail("the check waited on a FIFO at the record path")
+
+    assert [answer.availability for answer in answers] == ["available"]
+    assert _calls(home) == 1
+
+
+def test_a_directory_others_may_use_is_not_shared(codex, lionagi_home):
+    _cli, home = codex
+    record = _plant(lionagi_home, home)
+    os.chmod(record.parent, 0o755)
+
+    answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    assert _calls(home) == 1
+    assert answer.availability == "available"
+    assert json.loads(record.read_text())["slugs"] == ["gpt-other"]
+
+
+def test_a_directory_reached_through_a_link_is_not_shared(codex, lionagi_home, tmp_path):
+    _cli, home = codex
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    lionagi_home.mkdir()
+    (lionagi_home / "model-lists").symlink_to(elsewhere)
+
+    answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    assert _calls(home) == 1
+    assert answer.availability == "available"
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_directory_another_user_owns_is_not_private(tmp_path, monkeypatch):
+    directory = tmp_path / "model-lists"
+    directory.mkdir(mode=0o700)
+    assert availability._private_directory(os.lstat(directory))
+
+    real = os.getuid
+    monkeypatch.setattr(os, "getuid", lambda: real() + 1)
+    assert not availability._private_directory(os.lstat(directory))
+
+
+def test_a_reason_longer_than_the_bound_is_shared_cut_to_it(tmp_path):
+    record = tmp_path / "record.json"
+    now = time.time()
+    longest = availability._RECORD_REASON_MAX_CHARS
+    listing = availability._Listing(now, reason="r" * (longest + 500))
+
+    availability._write_shared_listing(record, "/home", listing)
+    shared = availability._read_shared_listing(record, "/home", now)
+
+    assert shared is not None
+    assert shared.reason == "r" * longest
 
 
 def test_a_shared_reason_is_bounded(codex, lionagi_home):

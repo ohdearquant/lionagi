@@ -78,9 +78,10 @@ Checks of one codex home, by `li agent` runs and by this command alike, share on
 serves every check of that home that starts within 60 seconds after it ends. An answer taken from
 an earlier check says so in its `reason`, with how many seconds earlier the list was fetched. The
 shared answers are kept under `LIONAGI_HOME/model-lists`, one file per codex home, readable by
-its owner only; each holds the home's path and its model names, or the reason there were none,
-and nothing of the sign-in. A sign-in changed in a codex home is seen by the checks that
-start once the shared answer is 60 seconds old.
+its owner only; a check whose `model-lists` is a link or open to other users does not share and
+lists on its own. Each file holds the home's path and its model names, or the reason there
+were none, and nothing of the sign-in. A sign-in changed in a codex home is seen by the
+checks that start once the shared answer is 60 seconds old.
 
 ### Codex sandbox probe record
 
