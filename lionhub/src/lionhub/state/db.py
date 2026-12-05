@@ -70,7 +70,6 @@ from lionhub.state.compat import _Guard as _CompatibilityGuard
 from lionhub.state.compat import _quote as _quote_identifier
 from lionhub.state.engine import (
     SQLITE_BUSY_TIMEOUT_MS,
-    WAL_INDEX_LOCK,
     dialect_of,
     make_compatibility_engine,
     make_engine,
@@ -78,6 +77,7 @@ from lionhub.state.engine import (
     mask_credentials,
     mask_db_url,
     normalize_state_db_url,
+    wal_index_lock,
 )
 from lionhub.state.lifecycle import LifecycleNotFoundError as _LifecycleNotFoundError
 from lionhub.state.lifecycle import adapters as _lifecycle_adapters
@@ -1517,9 +1517,10 @@ class StateDB:
             elif _log_has_frames(opened):
                 # The log is read whatever the file shows: a row it holds is the store's row.
                 sidecar = True
-                # Under WAL_INDEX_LOCK, so no writable connection in this process first reads
-                # the log's index while this read-only one may hold the only mapping of it.
-                with WAL_INDEX_LOCK:
+                # Under the store's wal_index_lock, so no writable connection in this process
+                # first reads the log's index while this read-only one may hold the only mapping
+                # of it.
+                with wal_index_lock(filename, uri=uri):
                     reread = _read_lineage(_read_only_uri(filename, uri, immutable=False))
                 current = _UNREAD if reread is None else reread[1]
                 if current is _UNREAD:

@@ -15,11 +15,12 @@ import re
 import sqlite3
 import threading
 import uuid
+import weakref
 from bisect import bisect_left
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse, urlunparse
+from urllib.parse import parse_qsl, unquote, urlparse, urlunparse
 
 from lionagi._paths import LIONAGI_HOME
 
@@ -882,18 +883,122 @@ def dialect_of(url: str) -> str:
 # How many times one connection asks for WAL before its refusal is raised.
 _WAL_SWITCH_ATTEMPTS = 3
 
-#: Held while a connection in this process may be the first here to read a store's write-ahead
-#: log index: by the lineage read's ``readonly_shm`` connection for its whole life, and by a new
-#: writable connection until its first statements have read the store. SQLite keeps one mapping
-#: of a store's ``-shm`` index per process, opened the way the connection that first needs it
-#: opens it. A writable connection that first reads the index while a ``readonly_shm``
-#: connection holds the only mapping shares a read-only one, and every write it begins fails
-#: with "attempt to write a readonly database" for as long as it lives.
-WAL_INDEX_LOCK = threading.Lock()
+
+class StoreLock:
+    """One store file's :func:`wal_index_lock`: a lock that can be weakly referenced, so the map
+    of them forgets a store once nothing holds its lock."""
+
+    __slots__ = ("__weakref__", "_lock")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        return self._lock.acquire(blocking, timeout)
+
+    def release(self) -> None:
+        self._lock.release()
+
+    def locked(self) -> bool:
+        return self._lock.locked()
+
+    def __enter__(self) -> bool:
+        return self._lock.__enter__()
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._lock.__exit__(*exc_info)
 
 
-def _take_wal_index_lock() -> None:
-    """Take :data:`WAL_INDEX_LOCK` in a connect listener.
+#: The lock of each store file (:func:`wal_index_lock`), under its resolved path and, once the
+#: file exists, under its device and inode as well. An entry lives as long as someone holds its
+#: lock, so a process that opens many short-lived stores does not keep a lock for each.
+_WAL_INDEX_LOCKS: weakref.WeakValueDictionary[tuple, StoreLock] = weakref.WeakValueDictionary()
+_WAL_INDEX_LOCKS_GUARD = threading.Lock()
+
+
+def _store_path(filename: str, uri: bool) -> str | None:
+    """The path of the file SQLite opens as *filename*; None for an in-memory database or a
+    temporary one, which has no file."""
+    if uri:
+        # SQLite ends the file name at a `#`, and reads nothing after it.
+        location, _, query = filename.partition("#")[0].partition("?")
+        if location in ("file:", "file::memory:") or ("mode", "memory") in parse_qsl(
+            query, keep_blank_values=True
+        ):
+            return None
+        path = unquote(urlparse(location).path)
+    else:
+        path = filename
+    return path if path not in ("", ":memory:") else None
+
+
+def wal_index_lock(filename: str, *, uri: bool = False) -> StoreLock:
+    """The lock held while a connection in this process may be the first here to read the
+    write-ahead log index of the store SQLite opens as *filename* (a ``file:`` URI when *uri*).
+
+    The lineage read's ``readonly_shm`` connection holds it for its whole life, and a new
+    writable connection until its first statements have read the store. SQLite keeps one
+    mapping of a store's ``-shm`` index per process, opened the way the connection that first
+    needs it opens it. A writable connection that first reads the index while a
+    ``readonly_shm`` connection holds the only mapping shares a read-only one, and every write
+    it begins fails with "attempt to write a readonly database" for as long as it lives.
+
+    Each store file has its own lock, the same for every path that reaches the file, so a
+    connection waiting on one store's busy timeout here does not hold up a connection to
+    another. A file that does not exist yet is known by its resolved path; the first call that
+    finds it existing enters the lock that path already has under the file's device and inode,
+    so the openers of a new store share one lock before and after it is created, and a later
+    path to the same file finds it there. An in-memory or temporary database has no index to
+    share and gets a lock of its own.
+    """
+    path = _store_path(filename, uri)
+    if path is None:
+        return StoreLock()
+    resolved = os.path.realpath(path)
+    try:
+        st = os.stat(resolved)
+    except OSError:
+        file_key = None
+    else:
+        file_key = ("file", st.st_dev, st.st_ino)
+    path_key = ("path", resolved)
+    with _WAL_INDEX_LOCKS_GUARD:
+        lock = _WAL_INDEX_LOCKS.get(path_key)
+        if file_key is not None:
+            lock = _WAL_INDEX_LOCKS.setdefault(file_key, lock or StoreLock())
+        elif lock is None:
+            lock = StoreLock()
+        _WAL_INDEX_LOCKS[path_key] = lock
+        return lock
+
+
+def _sqlite_filename(url: str) -> tuple[str, bool] | None:
+    """The file name SQLAlchemy's SQLite dialect opens for *url*, and whether it is a URI;
+    None when the URL cannot be read that way."""
+    from sqlalchemy.dialects.sqlite.aiosqlite import SQLiteDialect_aiosqlite
+    from sqlalchemy.engine import make_url
+
+    try:
+        (filename,), options = SQLiteDialect_aiosqlite().create_connect_args(make_url(url))
+    except Exception:  # noqa: BLE001 -- the connect itself reports a URL it cannot open
+        return None
+    return filename, bool(options.get("uri"))
+
+
+#: The lock of a store whose file name could not be read from its URL: all such stores share it.
+_UNNAMED_STORE_LOCK = StoreLock()
+
+
+def _wal_index_lock_for_url(url: str) -> StoreLock:
+    named = _sqlite_filename(url)
+    if named is None:
+        return _UNNAMED_STORE_LOCK
+    filename, uri = named
+    return wal_index_lock(filename, uri=uri)
+
+
+def _take_wal_index_lock(lock: StoreLock) -> None:
+    """Take a store's :func:`wal_index_lock` in a connect listener.
 
     Under SQLAlchemy's asyncio bridge a listener runs on the event loop, and a connection that
     holds the lock there waits on the loop for each of its statements, so this waits on the
@@ -906,11 +1011,11 @@ def _take_wal_index_lock() -> None:
     except ImportError:  # SQLAlchemy 2.1 names it await_
         from sqlalchemy.util import await_ as await_only
 
-    while not WAL_INDEX_LOCK.acquire(blocking=False):
+    while not lock.acquire(blocking=False):
         try:
             await_only(asyncio.sleep(0.001))
         except MissingGreenlet:
-            WAL_INDEX_LOCK.acquire()
+            lock.acquire()
             return
 
 
@@ -964,7 +1069,8 @@ def make_engine(url: str, *, before_settings=None, **overrides):
             cursor = dbapi_conn.cursor()
             cursor.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
             # The connection's first reads of the store, and of its log's index, are below.
-            _take_wal_index_lock()
+            wal_lock = _wal_index_lock_for_url(url)
+            _take_wal_index_lock(wal_lock)
             try:
                 if before_settings is not None:
                     try:
@@ -981,7 +1087,7 @@ def make_engine(url: str, *, before_settings=None, **overrides):
                 if _switch_to_wal(cursor) == "wal":
                     _warn_if_wal_reset_unfixed()
             finally:
-                WAL_INDEX_LOCK.release()
+                wal_lock.release()
             cursor.execute("PRAGMA synchronous = NORMAL")
             cursor.execute("PRAGMA foreign_keys = ON")
             cursor.execute("PRAGMA cache_size = -64000")
@@ -1052,11 +1158,12 @@ def make_compatibility_engine(url: str, guard, **overrides):
             cursor.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
             cursor.close()
             # The guard's setup holds the connection's first reads of the store.
-            _take_wal_index_lock()
+            wal_lock = _wal_index_lock_for_url(url)
+            _take_wal_index_lock(wal_lock)
             try:
                 guard.configure(dbapi_conn, connection_record)
             finally:
-                WAL_INDEX_LOCK.release()
+                wal_lock.release()
         except BaseException:
             # SQLAlchemy does not close a connection whose connect listener raised, and its
             # driver thread would outlive the refusal.
