@@ -13,7 +13,7 @@ import os
 import re
 import shlex
 import subprocess
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from time import monotonic
@@ -806,8 +806,10 @@ class CodingEngine(Engine):
                 "so its state could not be read"
             )
         head = await self._git_bytes(run, ["rev-parse", "--verify", "--quiet", "HEAD"])
-        own = _own_files(top, store, run.export_dir)
-        listed = sorted(path for path in _porcelain_paths(listing) if not own(path))
+        entries = _porcelain_entries(listing)
+        untracked = {path for status, path in entries if status == b"??"}
+        own = _own_files(top, store, run.export_dir, untracked)
+        listed = sorted(path for _, path in entries if not own(path))
         names = sorted(set(listed) | {path for path in extra if not own(path)})
         return {
             "head": os.fsdecode(head).strip() or None if head else None,
@@ -1595,8 +1597,17 @@ def _porcelain_paths(listing: bytes) -> list[str]:
     Git lists an untracked directory it does not enter, such as a nested repository, with
     a trailing slash; the slash is dropped so the path has the form the guard records.
     """
+    return [path for _, path in _porcelain_entries(listing)]
+
+
+def _porcelain_entries(listing: bytes) -> list[tuple[bytes, str]]:
+    """Each path of :func:`_porcelain_paths` with its two-letter status.
+
+    The original path of a rename or copy has no status of its own and comes with ``b""``,
+    so it is never read as untracked.
+    """
     entries = listing.split(b"\0")
-    paths: list[str] = []
+    paths: list[tuple[bytes, str]] = []
     i = 0
     while i < len(entries):
         entry = entries[i]
@@ -1604,11 +1615,11 @@ def _porcelain_paths(listing: bytes) -> list[str]:
         if len(entry) < 4:
             continue
         status = entry[:2]
-        paths.append(os.fsdecode(entry[3:]).rstrip("/"))
+        paths.append((status, os.fsdecode(entry[3:]).rstrip("/")))
         if b"R" in status or b"C" in status:
             # -z writes the original path as the next entry, with no status of its own.
             if i < len(entries) and entries[i]:
-                paths.append(os.fsdecode(entries[i]))
+                paths.append((b"", os.fsdecode(entries[i])))
             i += 1
     return paths
 
@@ -1644,33 +1655,41 @@ def _is_repo_key(top: Path, name: str) -> bool:
     return _repo_path(top, name, os.fspath(top)) == name
 
 
-def _own_files(top: Path, store: StageCheckpoint, export_dir: Path | None) -> Any:
+def _own_files(
+    top: Path, store: StageCheckpoint, export_dir: Path | None, untracked: Collection[str]
+) -> Any:
     """A test for the run's own files: the checkpoint, its lock, its temporary files and the
     export directory.
 
-    A rewrite of the checkpoint goes through ``.<name>.<random>.tmp`` beside it, which a
-    hard kill can leave behind; only that pattern in the checkpoint's own directory counts.
+    A rewrite of the checkpoint goes through a temporary file beside it
+    (:attr:`StageCheckpoint.temp_affixes`), which a hard kill can leave behind. Only an
+    *untracked* file of that shape in the checkpoint's own directory counts, so a tracked
+    workspace file with such a name is still guarded.
     """
     cwd = os.getcwd()
     checkpoint = _repo_path(top, store.path, cwd)
     names = {checkpoint, _repo_path(top, store.lock_path, cwd)}
     names.discard(None)
     prefix = _repo_path(top, export_dir, cwd) if export_dir is not None else None
-    temp = None
+    temp: tuple[str, str] | None = None
     if checkpoint is not None:
-        folder, _, name = checkpoint.rpartition("/")
-        temp = f"{folder}/.{name}." if folder else f".{name}."
+        folder = checkpoint.rpartition("/")[0]
+        lead, tail = store.temp_affixes
+        temp = (f"{folder}/{lead}" if folder else lead, tail)
 
     def own(path: str) -> bool:
         if path in names:
             return True
-        if (
-            temp is not None
-            and path.startswith(temp)
-            and path.endswith(".tmp")
-            and "/" not in path[len(temp) :]
-        ):
-            return True
+        if temp is not None and path in untracked:
+            lead, tail = temp
+            middle = path[len(lead) : len(path) - len(tail)]
+            if (
+                path.startswith(lead)
+                and path.endswith(tail)
+                and len(path) > len(lead) + len(tail)
+                and "/" not in middle
+            ):
+                return True
         return prefix is not None and (path == prefix or path.startswith(prefix + "/"))
 
     return own

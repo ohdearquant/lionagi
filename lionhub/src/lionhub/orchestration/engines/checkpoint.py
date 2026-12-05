@@ -136,6 +136,16 @@ class StageCheckpoint:
         self._units: dict[str, dict[str, Any]] = {}
         self._lock_fd: int | None = None
 
+    @property
+    def temp_affixes(self) -> tuple[str, str]:
+        """The prefix and suffix of the temporary file a rewrite goes through.
+
+        The file sits beside the checkpoint and is named ``.<name>.<random>.tmp``, where
+        ``<random>`` is not empty and holds no ``/``. A hard kill between its creation and its
+        rename can leave it behind.
+        """
+        return f".{self.path.name}.", ".tmp"
+
     # -- lifecycle ------------------------------------------------------------
 
     def open(self) -> StageCheckpoint:
@@ -332,10 +342,9 @@ class StageCheckpoint:
             "units": [{"unit": name, **entry} for name, entry in self._units.items()],
         }
         data = json.dumps(doc, indent=1).encode("utf-8")
+        prefix, suffix = self.temp_affixes
         try:
-            fd, tmp = tempfile.mkstemp(
-                dir=self.path.parent, prefix=f".{self.path.name}.", suffix=".tmp"
-            )
+            fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=prefix, suffix=suffix)
         except OSError as exc:
             raise self._refuse(f"cannot be written: {exc.strerror or type(exc).__name__}") from exc
         try:

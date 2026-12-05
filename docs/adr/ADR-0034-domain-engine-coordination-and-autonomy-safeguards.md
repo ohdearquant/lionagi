@@ -204,7 +204,7 @@ checkpoint is refused before the first stage, because reuse could not be guarded
 coding unit records the workspace as it stood when the unit was last recorded: HEAD,
 and a digest for every path in `git status --porcelain` plus every path implement
 reported touching inside the repository. A path that did not exist is recorded as
-absent. The checkpoint, its lock, the temporary files its rewrite creates beside it
+absent. The checkpoint, its lock, untracked temporary files its rewrite leaves beside it
 and the run's export directory are the run's own files and are not part of the
 workspace state. A resumed run requires the current workspace to equal the state
 recorded by the last unit it reuses. A path that `git status --porcelain` lists now
