@@ -39,6 +39,8 @@ from tests import _state_path_fixtures
 
 from . import _agent_run_stubs as run_stubs
 
+from . import _agent_run_stubs as run_stubs
+
 # Fixtures
 
 
