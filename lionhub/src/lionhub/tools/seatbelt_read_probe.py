@@ -29,6 +29,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -353,6 +354,26 @@ def _nearest_existing(path: str | os.PathLike[str]) -> Path:
     return candidate
 
 
+def _temporary_directory_problem(temp: str) -> str | None:
+    """Why the resolved temporary directory ``temp`` may not serve a launch with read roots, or
+    None. It is a writable root of the run, so everything in it is readable inside the roots."""
+    try:
+        mode = os.stat(temp).st_mode
+    except OSError as exc:
+        return f"which cannot be inspected ({exc.strerror or type(exc).__name__})"
+    if mode & stat.S_IWOTH:
+        return (
+            "a directory other users can write to; it is a writable root of the run, so every "
+            "file other processes leave there would be readable inside the read roots"
+        )
+    if _within(Path.home().expanduser().resolve(), Path(temp)):
+        return (
+            "the home directory or a directory holding it; it is a writable root of the run, so "
+            "every file under the home directory would be readable inside the read roots"
+        )
+    return None
+
+
 def require_passing_read_record(
     policy: SeatbeltPolicy,
     *,
@@ -362,23 +383,25 @@ def require_passing_read_record(
     """Refuse a launch under ``policy``, built with an agent profile's ``read_roots`` (ADR-0041
     Amendment 14), unless its read rules have been measured holding where it reads.
 
-    The temporary directory is a writable root, so one that resolves to ``/tmp`` is refused:
-    every file other processes leave there would be readable. No writable root may hold the read
-    record directory or lie inside it, where the confined process could write a record. The
-    volume of the working directory ``workspace`` and of each entry of ``read_roots``, judged
-    at its nearest existing directory, needs a passing read record made under this kernel for
-    the policy the probe would build on this host now.
+    The temporary directory is a writable root, so it is readable, and one that other users can
+    write to (``/tmp``, ``/var/tmp`` and ``/Users/Shared`` on macOS), that is the home directory
+    or holds it, or that cannot be inspected is refused (``_temporary_directory_problem``). No
+    writable root may hold the read record directory or lie inside it, where the confined
+    process could write a record. The volume of the working directory ``workspace`` and of each
+    entry of ``read_roots``, judged at its nearest existing directory, needs a passing read
+    record made under this kernel for the policy the probe would build on this host now.
 
     Raises:
-        ConfigurationError: the temporary directory is ``/tmp``; a writable root overlaps the
-            record directory; or a volume cannot be named, has no record, or its record is of
-            another format, stale or failed.
+        ConfigurationError: the temporary directory is shared, is or holds the home directory,
+            or cannot be inspected; a writable root overlaps the record directory; or a volume
+            cannot be named, has no record, or its record is of another format, stale or
+            failed.
     """
     temp = os.path.realpath(tempfile.gettempdir())
-    if temp == os.path.realpath("/tmp"):  # noqa: S108
+    problem = _temporary_directory_problem(temp)
+    if problem is not None:
         raise ConfigurationError(
-            f"the temporary directory resolves to {temp!r}, a writable root of the run, so "
-            "every file other processes leave there would be readable inside the read roots; "
+            f"the temporary directory resolves to {temp!r}, {problem}; "
             "set TMPDIR to a directory of your own and launch again"
         )
     records = Path(os.path.realpath(read_record_dir()))
