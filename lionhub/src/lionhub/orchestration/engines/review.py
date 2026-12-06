@@ -905,6 +905,7 @@ class ReviewEngine(Engine):
                     "review_fallback": self.optional_model_for("review_fallback"),
                 },
                 "efforts": {stage: self.effort_for(stage) for stage in stages},
+                **self._pack_digest((self.reviewer_role, self.verifier_role, self.synthesis_role)),
             }
         )
         return StageCheckpoint(

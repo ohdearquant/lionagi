@@ -702,6 +702,7 @@ class CodingEngine(Engine):
                     "mcp_servers": self.worker_mcp_servers,
                     "extra_prompt": self.worker_extra_prompt,
                 },
+                **self._pack_digest((self.plan_role, self.implement_role)),
             }
         )
         store = StageCheckpoint(
