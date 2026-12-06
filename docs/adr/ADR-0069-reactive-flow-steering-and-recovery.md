@@ -1360,14 +1360,20 @@ one. Releases that read only {1, 2, 4} refuse version 5 by their version check.
 The checkpoint is one file for the whole run. It holds the copied sources and their digests, the
 expanded plan with a stable identity for every node (parent scope, flow node id, item id, phase,
 local id), the settings each agent node resolved, every node's outcome, the loop decisions and
-counters, each item's workspace and artifacts, and the event outbox. A transition is written before
-any dependent of it starts. The writer replaces the file whole, as
-`lionhub/src/lionhub/orchestration/flow/checkpoint.py::CheckpointWriter` does now, and fsyncs the
-file and its directory before the dependent is released.
+counters, each item's workspace and artifacts, and the event outbox. A node's `started` transition
+is written before the node starts, whether it is an agent node, a command or a repair or check
+phase, and its end is written before any dependent of it starts. The writer replaces the file
+whole, as `lionhub/src/lionhub/orchestration/flow/checkpoint.py::CheckpointWriter` does now, and
+fsyncs the file and its directory before the node or the dependent is released. Writes are
+serialized: each transition changes the one in-memory record and the whole record is written
+under the writer's own lock, as `CheckpointWriter._write_locked` is called now, so two items that
+end together cannot lose either transition.
 
 A resume reads the plan and the copies, never the original files. It restores every completed
 node's result into its scope and starts the first unfinished nodes, which receive the same results
-they would have received uninterrupted. A command that was running when the run stopped is recorded
+they would have received uninterrupted. An agent node found `started` and not ended runs again
+from its start, with a new execution number; nothing of the interrupted attempt is reused. A
+command that was running when the run stopped is recorded
 as `uncertain` and is not run again unless `--retry-failed` is passed. `--retry-failed` reruns
 failed nodes and the nodes skipped because of them, with a new execution number for each item it
 reopens; it never reopens a `not_selected` phase, never resets the repair count, and never reruns a
@@ -1451,6 +1457,9 @@ cannot be refused before the record exists.
   receives the results it would have received uninterrupted.
 - The lease: a run whose process is killed while it holds the lease resumes at once, with nothing
   cleared by hand; a second resume while the first holds the lease is refused.
+- Checkpoint order: a run killed after an agent node's `started` write and before its end resumes
+  that node with a new execution number; two items whose ends are written at once both appear in
+  the checkpoint.
 - `command.changed`: an executable replaced between submit and launch fails its node and does not
   start. An entry's `env` reaches the command, and its `PATH` finds a program outside `/usr/bin`.
 - L17: two nodes with different `model` and `effort` send different values to the provider, and the
