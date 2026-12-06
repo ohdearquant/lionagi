@@ -1143,6 +1143,7 @@ def _register_providers(
 
     from lionhub.tools.khive_injection import (
         ComposePolicy,
+        GraphPolicy,
         KhiveInjectionPolicy,
         KhiveInjectionProvider,
         RecallPolicy,
@@ -1170,6 +1171,7 @@ def _register_providers(
                 "recall": RecallPolicy,
                 "compose": ComposePolicy,
                 "writeback": WritebackPolicy,
+                "graph": GraphPolicy,
             }
             for field_name, policy_type in nested_policy_types.items():
                 value = policy_kwargs.get(field_name)
