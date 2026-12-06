@@ -110,7 +110,9 @@ class GraphSource:
     """The accepted bytes of a graph file, where they came from, and the nodes read from them.
 
     ``version`` is 2 for a file that declares it and None for a file without one, and
-    ``output`` is the id a version 2 file names as its result, or None. ``availability``
+    ``output`` is the id a version 2 file names as its result, or None; it is checked here
+    and first read by a flow node, which takes that node's result from the file it invokes
+    (Amendment 6 H4), so a run of the file itself does not read it. ``availability``
     holds, by node id, what :func:`check_graph_models` was told about each node's model.
     """
 
@@ -445,12 +447,12 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
 
     A profile that declares ``read_roots`` or ``read_only`` is refused here, where building
     its worker would refuse it later (H6). The node's own ``model`` must parse, its ``effort``
-    must be a level lionagi knows and its ``workload`` a class lionagi knows, and each must be
-    one the model's provider takes. A node may lower its profile's workload and may not raise
-    a profile whose workload is light, since light also sets that worker's sandbox. A node
-    that sets no model is checked against its profile's model; a model the run's worker
-    routing or a pack names instead is not checked here, and the node's record shows what
-    its worker sent.
+    must be a level lionagi knows and its ``workload`` a class lionagi knows, and when the
+    node sets its own model each must be one that model's provider takes. A node that sets
+    no model is not checked against one, since the run's worker routing, a pack or the
+    profile then chooses it; the node's record shows what its worker sent. A node may lower
+    its profile's workload and may not raise a profile whose workload is light, since light
+    also sets that worker's sandbox.
     """
     from lionagi.service.connections.registry import EndpointRegistry
     from lionagi.service.providers import EFFORT_LEVELS, normalize_effort
@@ -493,6 +495,8 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
             f"{where}: {name} sets workload {node.workload!r}, which is not one of "
             f"{', '.join(WORKLOADS)}",
         )
+    # The codex and agy builders read light as a sandbox too, so a node that raised a light
+    # profile would widen that profile's sandbox. Separating the two is #5423.
     if node.workload not in (None, "light") and getattr(profile, "workload", None) == "light":
         raise FlowGraphError(
             "workload-widens",
@@ -500,8 +504,10 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
             "profile whose workload is light, which also sets that worker's sandbox; a node may "
             "lower a profile's workload, never raise it",
         )
-    model = node.model or getattr(profile, "model", None)
-    if not isinstance(model, str) or not model or (node.effort is None and node.workload is None):
+    # Without a model of the node's own, the run's worker routing, a pack (the packaged
+    # default included) or the profile chooses one, so no model here is known to serve it.
+    model = node.model
+    if model is None or (node.effort is None and node.workload is None):
         return
     # A flow's worker sends an effort only to a provider with an effort setting or one that
     # reads it from the model name, and a workload only to one that starts an agent process

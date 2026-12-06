@@ -136,6 +136,20 @@ def test_a_file_without_a_version_reads_as_before(tmp_path, project):
             "not-built",
             "node 'c' is a command node, which this release does not run",
         ),
+        # network and max_deadline_seconds belong to a host's flow_commands entry (H3).
+        (
+            _v2(
+                {
+                    "id": "c",
+                    "needs": [],
+                    "command": {"argv": ["/bin/true"]},
+                    "network": True,
+                    "max_deadline_seconds": 60,
+                }
+            ),
+            "schema",
+            "node 'c' has key(s) a node does not take: max_deadline_seconds, network",
+        ),
         (
             _v2({"id": "f", "needs": [], "flow": "/child.json", "items": []}),
             "not-built",
@@ -188,24 +202,14 @@ def test_a_version_1_file_still_refuses_settings_as_unknown_keys(tmp_path):
             "is served by 'gemini', which takes no effort",
         ),
         (
-            _v2(_node("a", agent="api", effort="high")),
-            "effort",
-            "model 'gemini/gemini-2.5-flash' is served by 'gemini'",
-        ),
-        (
             _v2(_node("a", workload="medium")),
             "workload",
             "sets workload 'medium', which is not one of light, heavy",
         ),
         (
-            _v2(_node("a", agent="api", workload="light")),
-            "workload",
-            "is served by 'gemini', which starts no agent process and takes no workload",
-        ),
-        (
             _v2(_node("a", model="gemini/gemini-2.5-flash", workload="heavy")),
             "workload",
-            "model 'gemini/gemini-2.5-flash' is served by 'gemini'",
+            "is served by 'gemini', which starts no agent process and takes no workload",
         ),
         (
             _v2(_node("a", agent="light", workload="heavy")),
@@ -248,6 +252,9 @@ def test_a_node_model_on_another_provider_lets_its_effort_through(tmp_path, proj
         _node("a", agent="heavy", workload="light"),
         _node("a", agent="light", workload="light"),
         _node("a", agent="light", effort="high"),
+        # Without a model of the node's own, routing or a pack may outrank the profile's.
+        _node("a", agent="api", effort="high"),
+        _node("a", agent="api", workload="light"),
     ],
     ids=[
         "effort-in-the-model-name",
@@ -256,6 +263,8 @@ def test_a_node_model_on_another_provider_lets_its_effort_through(tmp_path, proj
         "lowering-a-heavy-profile",
         "light-on-a-light-profile",
         "no-workload-on-a-light-profile",
+        "effort-beside-a-profile-api-model",
+        "workload-beside-a-profile-api-model",
     ],
 )
 def test_a_setting_its_provider_takes_is_let_through(tmp_path, project, node):

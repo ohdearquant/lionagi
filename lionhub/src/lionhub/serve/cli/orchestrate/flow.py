@@ -4380,10 +4380,18 @@ async def _run_flow_inner(
                 if agent_ids[i] in availability:
                     entry["availability"] = availability[agent_ids[i]]
     if plan_result.graph_version == 2:
-        # What each node asked for, resolved and sent, and the layer that gave each (H7).
+        # What each node asked for, resolved and sent, and the layer that gave each (H7). A
+        # node a resume restores as completed keeps what its own run recorded: the worker
+        # built for it now never runs.
         worker_settings = getattr(env, "worker_settings", {})
+        restored = {
+            agent_id
+            for agent_id, op in ((resume_checkpoint or {}).get("ops") or {}).items()
+            if (op or {}).get("status") == "completed"
+        }
         for i, agent_id in enumerate(agent_ids):
-            checkpoint_plan[i]["settings"] = worker_settings.get(agent_id)
+            if agent_id not in restored:
+                checkpoint_plan[i]["settings"] = worker_settings.get(agent_id)
 
     # Preserve each planned worker's profile-origin refusal and its source.
     # A current profile can tighten a resumed plan, never loosen one.

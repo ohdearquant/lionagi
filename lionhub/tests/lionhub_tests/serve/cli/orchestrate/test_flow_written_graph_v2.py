@@ -13,11 +13,12 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import stat
 import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -525,6 +526,54 @@ async def test_each_nodes_settings_reach_its_worker_and_the_checkpoint(tmp_path,
     assert checkpoint["ops"]["b"]["settings"] == {"model": {"requested": None}}
 
 
+@pytest.mark.asyncio
+async def test_what_the_real_worker_build_records_is_what_the_checkpoint_holds(
+    tmp_path, monkeypatch
+):
+    from lionhub.orchestration.spawn import AgentProfile
+
+    profile = AgentProfile(
+        name="worker",
+        model="claude_code/sonnet",
+        system_prompt="profile-authored prompt",
+        raw_body="profile-authored prompt",
+    )
+    monkeypatch.setattr(
+        "lionhub.serve.cli.orchestrate._orchestration.load_agent_profile", lambda _name: profile
+    )
+
+    async def no_planner(*args, **kwargs):
+        raise AssertionError("a written graph called the planner")
+
+    monkeypatch.setattr(flow_module, "plan", no_planner)
+    monkeypatch.setattr(flow_module, "finalize_orchestration", MagicMock())
+    env, seen, _ = _engine_env(tmp_path, monkeypatch)
+    env.worker_settings = {}
+    env.run.checkpoint_path = tmp_path / "checkpoint.json"
+    source = _v2_source(
+        tmp_path, [_node("a", model="claude_code/opus", effort="low", workload="light")]
+    )
+
+    await _run(env, source)
+
+    assert list(seen) == ["a"]
+    checkpoint = json.loads(env.run.checkpoint_path.read_text())
+    settings = checkpoint["plan"][0]["settings"]
+    assert checkpoint["ops"]["a"]["settings"] == settings
+    assert (settings["model"]["resolved"], settings["model"]["layer"]) == (
+        "claude_code/opus",
+        "node",
+    )
+    assert settings["model"]["sent"].endswith("/opus")
+    assert (settings["effort"]["resolved"], settings["effort"]["layer"]) == ("low", "node")
+    assert settings["workload"] == {
+        "requested": "light",
+        "resolved": "light",
+        "layer": "node",
+        "sent": "light",
+    }
+
+
 def _l17_env(tmp_path):
     from .test_role_config import _worker_env
 
@@ -642,6 +691,33 @@ async def test_a_node_that_lowers_a_heavy_profile_builds_a_light_request(tmp_pat
 
 
 @pytest.mark.asyncio
+async def test_a_profile_without_a_model_is_recorded_as_the_role_name_it_ran_on(
+    tmp_path, monkeypatch
+):
+    from lionhub.orchestration.spawn import AgentProfile
+    from lionhub.serve.cli.orchestrate._orchestration import build_worker_branch
+
+    profile = AgentProfile(
+        name="worker",
+        model=None,
+        system_prompt="profile-authored prompt",
+        raw_body="profile-authored prompt",
+    )
+    monkeypatch.setattr(
+        "lionhub.serve.cli.orchestrate._orchestration.load_agent_profile", lambda _name: profile
+    )
+    env = _l17_env(tmp_path)
+
+    await build_worker_branch(env, agent_id="a", role="worker", explicit_name="a")
+
+    model = env.worker_settings["a"]["model"]
+    assert (model["resolved"], model["layer"]) == (
+        "worker",
+        "profile (no effective model; role name used as spec)",
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_worker_with_no_node_settings_records_the_layer_that_gave_each(
     tmp_path, monkeypatch
 ):
@@ -709,6 +785,50 @@ async def test_each_nodes_availability_at_submit_is_kept_in_its_plan_entry(
     assert list(seen) == ["b"]
     resumed_plan = json.loads(resumed.run.checkpoint_path.read_text())["plan"]
     assert resumed_plan[0]["availability"] == unknown
+
+
+@pytest.mark.asyncio
+async def test_a_resume_keeps_the_settings_a_completed_node_ran_with(
+    tmp_path, monkeypatch, runtime
+):
+    """H7: a node the resume restores as completed keeps the settings its own run recorded,
+    and a node that runs again records the settings it runs with now."""
+    building = ["first run"]
+
+    async def build_worker(env, *, agent_id, **kwargs):
+        env.worker_settings[agent_id] = {"model": {"layer": building[0]}}
+        branch = Branch(name=agent_id)
+        env.session.include_branches(branch)
+        return branch, "fake/model", None, False
+
+    monkeypatch.setattr(flow_module, "build_worker_branch", build_worker)
+    source = _v2_source(tmp_path, [_node("a"), _node("b", ["a"])])
+    with monkeypatch.context() as first:
+        env, _, _ = _engine_env(tmp_path, first)
+        env.worker_settings = {}
+        env.run.checkpoint_path = tmp_path / "first.json"
+        await _run(env, source)
+    checkpoint = json.loads(env.run.checkpoint_path.read_text())
+    checkpoint["ops"]["b"] = {
+        "agent_id": "b",
+        "status": "started",
+        "response": None,
+        "execution": 1,
+    }
+
+    building[0] = "resume"
+    resumed, seen, _ = _engine_env(tmp_path, monkeypatch)
+    resumed.worker_settings = {}
+    resumed.run.checkpoint_path = tmp_path / "resumed.json"
+    await _run(resumed, source, resume_checkpoint=checkpoint)
+
+    assert list(seen) == ["b"]
+    resumed_plan = {
+        entry["agent_id"]: entry
+        for entry in json.loads(resumed.run.checkpoint_path.read_text())["plan"]
+    }
+    assert resumed_plan["a"]["settings"] == {"model": {"layer": "first run"}}
+    assert resumed_plan["b"]["settings"] == {"model": {"layer": "resume"}}
 
 
 def test_a_second_holder_of_a_run_lease_is_refused(tmp_path):
@@ -875,14 +995,20 @@ async def test_a_run_holds_its_own_lease_only_for_a_version_2_graph(
 @pytest.mark.asyncio
 async def test_a_version_5_write_syncs_the_file_and_its_directory(tmp_path, monkeypatch):
     source = _v2_source(tmp_path, [_node("a")])
-    synced: list[int] = []
-    real_fsync = os.fsync
+    events: list[tuple[str, int]] = []
+    real_fsync, real_replace = os.fsync, os.replace
 
     def fsync(fd):
-        synced.append(fd)
+        info = os.fstat(fd)
+        events.append(("sync dir" if stat.S_ISDIR(info.st_mode) else "sync file", info.st_ino))
         real_fsync(fd)
 
+    def fake_replace(src, dst):
+        real_replace(src, dst)
+        events.append(("replace", os.stat(dst).st_ino))
+
     monkeypatch.setattr(checkpoint_mod.os, "fsync", fsync)
+    monkeypatch.setattr(checkpoint_mod.os, "replace", fake_replace)
     v5 = CheckpointWriter(
         path=tmp_path / "v5" / "checkpoint.json",
         session_id="s",
@@ -895,11 +1021,17 @@ async def test_a_version_5_write_syncs_the_file_and_its_directory(tmp_path, monk
     )
 
     await v2.flush()
-    assert synced == []
+    assert [kind for kind, _ in events] == ["replace"], "a version 2 write syncs nothing"
+    events.clear()
     assert await v5.started("a") == 1
-    assert len(synced) == 2
+    directory = os.stat(v5.path.parent).st_ino
+    # The new file is synced before it replaces the old one, then the directory holding it.
+    written = os.stat(v5.path).st_ino
+    assert events == [("sync file", written), ("replace", written), ("sync dir", directory)]
     assert json.loads(v5.path.read_text())["ops"]["a"]["status"] == "started"
+    events.clear()
     await v5.record("a", status="completed", response="done")
-    assert len(synced) == 4
+    written = os.stat(v5.path).st_ino
+    assert events == [("sync file", written), ("replace", written), ("sync dir", directory)]
     assert json.loads(v5.path.read_text())["ops"]["a"]["execution"] == 1
     assert await v5.started("a") == 2

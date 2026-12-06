@@ -1726,8 +1726,11 @@ async def build_worker_branch(
         model_layer = "worker override"
     elif w_cfg is not None and w_cfg.model:
         model_layer = "pack"
-    elif w_profile is not None:
+    elif w_profile is not None and getattr(w_profile, "model", None):
         model_layer = "profile"
+    elif w_profile is not None:
+        # resolve_worker_spec hands back the role name for a profile without a model.
+        model_layer = "profile (no effective model; role name used as spec)"
     else:
         model_layer = "orchestration default"
     live_profile_disables_mcp = (

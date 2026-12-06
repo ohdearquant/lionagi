@@ -7,6 +7,8 @@ and ends."""
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from lionagi.operations import flow
@@ -131,10 +133,11 @@ async def test_a_result_context_merges_into_the_shared_context_only_when_asked(m
     assert result["operation_results"][produce] == {"context": {"k": 1}, "answer": 2}
 
 
+@pytest.mark.parametrize("max_concurrent", [1, 4], ids=["one-at-a-time", "concurrent"])
 @pytest.mark.parametrize("reactive", [False, True])
 @pytest.mark.asyncio
 async def test_each_operation_is_announced_before_it_runs_and_ended_before_its_dependents(
-    reactive,
+    reactive, max_concurrent
 ):
     log: list[str] = []
     session = _session_with_ops(
@@ -148,10 +151,14 @@ async def test_each_operation_is_announced_before_it_runs_and_ended_before_its_d
     graph = builder.get_graph()
     statuses: dict[str, EventStatus] = {}
 
+    # Each hook gives up the loop, so a dependent released before its hook finished would
+    # get there first.
     async def starting(operation):
         log.append(f"start:{operation.operation}")
+        await asyncio.sleep(0)
 
     async def ended(operation):
+        await asyncio.sleep(0.01)
         log.append(f"end:{operation.operation}")
         statuses[operation.operation] = operation.execution.status
 
@@ -160,15 +167,20 @@ async def test_each_operation_is_announced_before_it_runs_and_ended_before_its_d
         graph,
         reactive=reactive,
         needs_all_success=True,
-        max_concurrent=1,
+        max_concurrent=max_concurrent,
         on_operation_starting=starting,
         on_operation_ended=ended,
     )
 
-    assert log[:3] == ["start:a", "run:a", "end:a"]
-    for name in ("b", "d"):
-        start = log.index(f"start:{name}")
-        assert log[start + 1 : start + 3] == [f"run:{name}", f"end:{name}"]
+    for name in ("a", "b", "d"):
+        assert log.index(f"start:{name}") < log.index(f"run:{name}") < log.index(f"end:{name}")
+    assert log.index("end:a") < min(log.index("start:b"), log.index("start:d"))
+    if max_concurrent == 1:
+        # No other operation runs between one's start and its end; a skipped one takes no
+        # slot, so its end may land there.
+        for name in ("a", "b", "d"):
+            window = log[log.index(f"start:{name}") : log.index(f"end:{name}")]
+            assert [event for event in window if event.startswith("run:")] == [f"run:{name}"]
     # c is skipped: never started, never run, ended once, after b ended.
     assert "start:c" not in log and "run:c" not in log
     assert log.count("end:c") == 1
