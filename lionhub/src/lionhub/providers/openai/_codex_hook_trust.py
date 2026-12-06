@@ -63,10 +63,13 @@ HASH_CONFIRMED = True
 The Codex source's own tests assert only the ``sha256:`` prefix, so the computation was read
 from the source. On 2026-12-06 it was matched against a real Codex home written by codex-cli
 0.173.0: for each of its 12 hook entries, five trusted and seven disabled, the hash computed
-here equalled the ``trusted_hash`` Codex recorded. The entries covered seven events:
-``PreToolUse``, ``PostToolUse``, ``PreCompact``, ``SessionStart``, ``SessionEnd``,
-``UserPromptSubmit`` and ``Stop``. ``PermissionRequest``, ``PostCompact``, ``SubagentStart``,
-``SubagentStop`` and ``Interrupt`` were not in the sample.
+here equalled the ``trusted_hash`` Codex recorded. Those entries covered seven of the twelve
+events. The same CLI then listed 26 hooks declared under a scratch Codex home, at least two for
+every event, each with the hash it computes for the hook: the value it compares a
+``trusted_hash`` against. No hook was trusted in that home, so these are the hashes the CLI
+computes rather than ones it recorded. The hash computed here equals the CLI's for all 26, and
+the codex hook trust tests hold those hashes as a fixture, so a change to this computation
+fails a test. A later CLI that hashes differently shows only when the fixture is measured again.
 
 With it set, a recorded hash that differs from the computed one reads ``modified``. Set to
 False, such a hash reads ``unconfirmed`` instead, since the difference may then be this
