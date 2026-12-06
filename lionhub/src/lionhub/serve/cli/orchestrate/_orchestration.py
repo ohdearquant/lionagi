@@ -1208,6 +1208,11 @@ async def setup_orchestration(
             account=orc_account_name,
             codex_home=orc_codex_home,
         )
+        if getattr(orc_profile, "account_fallback", ()):
+            warn(
+                "orchestrator: account_fallback moves only an `li agent` run; the "
+                f"orchestrator runs on {orc_account_name} and does not move."
+            )
     orc_imodel = build_imodel_from_spec(
         model_spec,
         yolo=yolo,
@@ -1735,6 +1740,11 @@ async def build_worker_branch(
                 account=worker_account_name,
                 codex_home=worker_codex_home,
             )
+            if getattr(w_profile, "account_fallback", ()):
+                warn(
+                    f"worker {agent_id} ({role}): account_fallback moves only an `li agent` "
+                    f"run; this worker runs on {worker_account_name} and does not move."
+                )
     if _fixed_profile is not None:
         tool_settings = {
             name: list(values) for name, values in _fixed_profile.tool_settings.items()

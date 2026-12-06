@@ -53,6 +53,7 @@ A sandboxed Claude Code child, an API-model leg's write set (`api_tools: write`)
 | `li agent --account <name>` | a name | Wins over the profile. |
 | Agent profile frontmatter | `account: <name>` | Used when no flag is given. |
 | Agent profile frontmatter | `codex_home: /abs/path` | Used when no flag is given. A Codex home named directly, with no entry in the directory. |
+| Agent profile frontmatter | `account_fallback: [name, ...]` | With `account`: the accounts a new run moves to when `account` refuses its first turn for quota (below). Not read when the flag is given. |
 
 The profile keys also apply to a flow or fan-out orchestrator started with that profile, to the workers it clones from itself, and to each worker spawned with a profile that sets them. A bare worker has no profile, so it gets no account.
 
@@ -61,6 +62,18 @@ The profile keys also apply to a flow or fan-out orchestrator started with that 
 A profile that sets both `account` and `codex_home` is refused. So is a malformed name, or a `codex_home` that is relative or starts with `~`. **(design choice)** Each of these is refused when the profile is read, rather than read as unset: an unset account runs the leg on the machine's own login, which is the wrong account rather than a smaller setting.
 
 Account names are lowercase letters, digits, `_` and `-`, and start with a letter or a digit.
+
+## Moving off an account that ran out
+
+**(design choice)** A profile that sets `account` may also set `account_fallback: [name, ...]`, the accounts a new `li agent` run moves to, in order, when its account refuses the run's first turn for quota. Nothing moves unless a profile sets the key, and only a profile sets it: no flag or MCP argument does, so no caller can widen the accounts a run spends. `--account`, or the MCP `account` argument, pins the run to that account and the list is not read.
+
+- **Read.** The key is refused when the profile is read if it is not a list of account names, repeats a name, names the profile's own `account`, or the profile sets no `account`. In a project or plugin profile it is refused as `account` is.
+- **Checked at launch.** Before any run is allocated, each name must be an account of the run's own provider, and the run must be a Claude Code one: its transcript is kept on this machine, so the refused turn can be sent again under another login. A Codex session lives under its home, so a Codex run whose profile sets the key is refused. Either refusal names the profile file, the key and the reason.
+- **When it moves.** Only on a quota refusal (`ProviderQuotaError`, `ProviderQuotaExhaustedError` included) of the run's first turn, before anything came back: the turn added nothing to the branch but its prompt, and the error carries no reply text. Every other failure ends the run as before, and so does a quota refusal after a reply, on a resumed branch, or on the last listed account. A move that cannot be made, because the next name no longer resolves or the model does not take its environment, ends the run with the quota error and one line saying why.
+- **The move.** The next account's environment is put on the branch's model, the session id the refused account reported is cleared, the refused prompt is removed from the branch, the branch is saved, and the prompt is sent again. Each account is tried once at most, so a run makes at most one attempt more than the list is long.
+- **Records.** `run.json` lists each attempt in order as `account_attempts`: `account` and `account_provider`, and for an attempt that failed, the run reason it failed with (`reason`), the error class (`error_class`) and, when the provider gave one, `retry_after_seconds`. The top-level `account` names the account the run ended on. Each move is appended to the saved branch's account list, so `account_history` lists it and a later resume stays on that account. Each move prints one line, and a run that moved prints the accounts it tried, in order.
+- **The state store** lists one prompt per attempt for a run that moved, because it records what was sent and the refused prompt was sent. The saved branch, which a resume reads, holds the prompt once.
+- **Workers.** A flow or fan-out orchestrator or worker whose profile sets the key runs on `account` and does not move; it prints one line saying so.
 
 ## What the child gets
 
@@ -114,7 +127,7 @@ No token is recorded.
 
 An account with no report says so (`not_found`), as does one whose report could not be read (`unreadable`) or is in a shape the view does not know (`malformed`); none of these reads as zero use. A row names the account and its provider, never where its credential or home is.
 
-A background job submitted through the MCP server records, in its job record and in `job.status` and `job.list`, the `account` and `account_provider` its submission asked for: the `account` argument, else the profile's `account`, with the account table its model's provider uses. A profile `codex_home` with no name records `account_provider` `codex` and no `account`. A resumed submission that names no model records no provider, because the branch decides it. What the run then resolved is in its `run.json`, as above. The MCP verb `account.list` reads both: one row per declared account with its source kind, `max_concurrent`, the slots its admission pool holds, and the running jobs, the jobs ended in the last 24 hours and the last usage-limit refusal recorded on it, never where its credential is kept. Job records written before jobs carried an account count for none.
+A background job submitted through the MCP server records, in its job record and in `job.status` and `job.list`, the `account` and `account_provider` its submission asked for: the `account` argument, else the profile's `account`, with the account table its model's provider uses. A profile `codex_home` with no name records `account_provider` `codex` and no `account`. A resumed submission that names no model records no provider, because the branch decides it. What the run then resolved is in its `run.json`, as above. The MCP verb `account.list` reads both: one row per declared account with its source kind, `max_concurrent`, the slots its admission pool holds, and the running jobs, the jobs ended in the last 24 hours and the last usage-limit refusal recorded on it, never where its credential is kept. A refused attempt of a run that moved counts for the account that refused it. Job records written before jobs carried an account count for none.
 
 A resume runs on the account the branch last ran on.
 
@@ -125,7 +138,7 @@ A resume runs on the account the branch last ran on.
 
 ## Refusals
 
-There is no fallback, to another account or to the machine's own login. **(design choice)** Each of the following refuses the launch, naming the entry, file, variable or keychain item:
+There is no fallback to the machine's own login, and none to another account unless the profile sets `account_fallback` (above). **(design choice)** Each of the following refuses the launch, naming the entry, file, variable or keychain item:
 
 - an account name with no entry for the agent's provider;
 - an account on a provider that takes none (an API model, the Gemini CLI);
@@ -145,4 +158,5 @@ The tool's own output is never logged.
 
 ## Not in this cut
 
-- **(design choice)** An account is never chosen automatically by remaining quota. Recording which account each leg ran on comes first.
+- **(design choice)** An account is never chosen automatically by remaining quota. Recording which account each leg ran on comes first. A run that moves takes the profile's order.
+- A Codex run does not move to another account: its model would have to be rebuilt in the other account's home.
