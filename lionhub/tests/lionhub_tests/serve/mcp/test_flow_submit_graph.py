@@ -210,6 +210,59 @@ def test_one_file_gets_the_same_answer_from_the_command_line(world, monkeypatch,
     assert logged == [answer["error"]["message"]], (logged, answer)
 
 
+def _command_graph(world) -> str:
+    import sys
+
+    command = {
+        "id": "c",
+        "needs": ["a"],
+        "command": {"argv": [sys.executable], "deadline_seconds": 5},
+    }
+    return _graph(world["tmp"], {"version": 2, "nodes": [_node("a"), command]})
+
+
+def test_an_unapproved_command_node_is_refused_at_submit_and_on_the_command_line(
+    world, monkeypatch
+):
+    """Amendment 6 H10: both paths read the host's approvals, and give one answer."""
+    import lionhub.serve.cli.orchestrate as orchestrate_mod
+    from lionhub.tools import _seatbelt
+
+    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: True)
+    path = _command_graph(world)
+    answer = call(ops=[spawn_op("flow.submit", {"graph": path, "cwd": str(world["project"])})])[
+        "ops"
+    ][0]
+
+    assert answer["ok"] is False, answer
+    assert answer["error"]["kind"] == "invalid_input", answer
+    assert "equals no flow_commands entry" in answer["error"]["message"], answer
+    _no_job_left(world)
+
+    ns = _flow_namespace(["flow", "--graph", path, "--cwd", str(world["project"])])
+    logged: list[str] = []
+    monkeypatch.setattr(orchestrate_mod, "log_error", logged.append)
+    assert orchestrate_mod._load_checked_graph(ns) is None
+    assert logged == [answer["error"]["message"]], (logged, answer)
+
+
+def test_an_approved_command_node_is_accepted_at_submit(world, monkeypatch):
+    import sys
+
+    from lionhub.tools import _seatbelt
+
+    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: True)
+    settings = Path(os.environ["LIONAGI_HOME"]) / "settings.yaml"
+    settings.write_text(json.dumps({"flow_commands": [{"argv": [sys.executable]}]}))
+    path = _command_graph(world)
+    answer = call(ops=[spawn_op("flow.submit", {"graph": path, "cwd": str(world["project"])})])[
+        "ops"
+    ][0]
+
+    assert answer["ok"] is True, answer
+    assert world["popen"].argv is not None
+
+
 def _answer_models(monkeypatch, answers: dict[str, str]) -> None:
     from lionhub.providers import model_availability
 

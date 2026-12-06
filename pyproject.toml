@@ -266,6 +266,7 @@ markers = [
     "property: marks tests as property-based tests",
     "migration: marks tests as migration/compatibility tests",
     "network: requires network access",
+    "seatbelt: starts a command under macOS Seatbelt; skipped where sandbox-exec cannot apply a policy",
 ]
 filterwarnings = [
     # Ignore Pydantic deprecation warnings from external datamodel-code-generator

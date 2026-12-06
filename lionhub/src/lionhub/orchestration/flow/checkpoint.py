@@ -179,7 +179,7 @@ class CheckpointWriter:
         that holds the files. A call that passes no artifact_dir keeps the one
         the op's earlier entry recorded, so re-recording an op never drops the
         name of the run that holds its files. The execution number and settings a
-        :meth:`started` call wrote stay on the entry.
+        :meth:`started` call wrote, and the group :meth:`record_group` wrote, stay on the entry.
         """
         async with self._lock:
             entry: dict[str, Any] = {"agent_id": agent_id, "status": status, "response": response}
@@ -187,7 +187,7 @@ class CheckpointWriter:
             if isinstance(prior, dict):
                 if artifact_dir is None:
                     artifact_dir = prior.get("artifact_dir")
-                for key in ("execution", "settings"):
+                for key in ("execution", "settings", "group"):
                     if key in prior:
                         entry[key] = prior[key]
             if artifact_dir is not None:
@@ -280,6 +280,19 @@ class CheckpointWriter:
                 entry["settings"] = settings
             await self._write_locked(ops={**self.ops, agent_id: entry})
             return execution
+
+    async def record_group(self, agent_id: str, group: dict[str, Any]) -> None:
+        """Record the process group of a command op that has started, and persist it.
+
+        *group* is the group id, the leader's pid and the leader's start time (ADR-0069
+        Amendment 6 H3); a resume that finds the op started and not ended ends that group only
+        when a live process still has that pid and start time. The entry stays ``started``.
+        """
+        async with self._lock:
+            prior = self.ops.get(agent_id)
+            if not isinstance(prior, dict) or prior.get("status") != "started":
+                raise RuntimeError(f"op {agent_id!r} is not started, so it has no group to record")
+            await self._write_locked(ops={**self.ops, agent_id: {**prior, "group": dict(group)}})
 
     async def flush(self) -> None:
         """Persist the current state without changing any op entry."""

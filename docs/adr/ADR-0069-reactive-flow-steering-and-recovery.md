@@ -1244,8 +1244,11 @@ execution gets a fresh input file outside every write root of the command, and a
 `HOME` and `TMPDIR`. Its environment is built, never inherited:
 `PATH` set to `/usr/bin:/bin:/usr/sbin:/sbin`, a locale, a private `HOME` and `TMPDIR`,
 `FLOW_INPUT_FILE` and `FLOW_OUTPUT_DIR`, then the entry's `env`, which may replace `PATH` and the
-locale and add variables; an entry whose `env` names `HOME`, `TMPDIR`, `FLOW_INPUT_FILE` or
-`FLOW_OUTPUT_DIR` is refused. No variable of the flow's own environment reaches it, so no
+locale and add variables. lionagi then adds `LIONAGI_INTERNAL_PROCESS_GROUP_TOKEN`, its only
+variable of its own, a token for that execution by which it tells the command's processes from any
+other before it signals what is left of the group. An entry whose `env` names `HOME`, `TMPDIR`,
+`FLOW_INPUT_FILE`, `FLOW_OUTPUT_DIR` or `LIONAGI_INTERNAL_PROCESS_GROUP_TOKEN` is refused. No
+variable of the flow's own environment reaches it, so no
 credential, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR` or loader variable
 does unless the host wrote it into the entry.
 
@@ -1261,19 +1264,24 @@ Its working directory is its scope's workspace (H6). It starts in a new session 
 scheduler ends a command
 (`lionhub/src/lionhub/orchestration/scheduler/subprocess.py::spawn_and_wait` and `GroupEnd`): at the
 deadline or on cancellation the process group gets SIGTERM, then SIGKILL after one second. Both
-pipes are drained at once and each keeps at most 65,536 bytes. Once the leader has exited or the
+pipes are drained at once; each stream keeps its last 65,536 bytes, and `stdout_omitted` and
+`stderr_omitted` count the bytes read before them. Once the leader has exited or the
 group has been ended, the pipes are read for at most one more second and then closed; a stream
 still open then is reported cut. A process that left the group with a pipe open therefore holds
 the node at most one second past its end. The command's only open descriptors are standard input
 from `/dev/null` and the two pipes: the lease file and every other descriptor of the run are
 opened close-on-exec. The process group id, the leader's pid and the leader's start time as the
-operating system reports it are written with the node's `started` transition (H9).
+operating system reports it are known only once the command has started, so they are written to
+the node's entry in the write after its `started` transition, before the command's output is read.
+A run that ends between those two writes leaves the node `started` with no group recorded (H9).
 
 The result is a mapping: `status` (`completed`, `failed`, `timed_out` or `uncertain`), `exit_code`
 and `signal` (each an integer or null), `elapsed_seconds`, `deadline_seconds`, `stdout` and
 `stderr` (base64 of the kept bytes), `stdout_omitted` and `stderr_omitted` (bytes read and not
-kept), `stdout_cut` and `stderr_cut`, and `group_gone`, true only when the process group was
-confirmed empty and null when a resume could not show the group was the command's (H9). Exit 0
+kept), `stdout_cut` and `stderr_cut`, and `group_gone`: true only when no process holds the group
+id, false when the group was ended and still had members, and null when a resume could not look:
+no group was recorded, or a live process holds the recorded id and cannot be shown to be the
+command's (H9). Exit 0
 completes the node; any
 other exit, a signal, a timeout or a launch failure fails it, and the result is kept (H2).
 
@@ -1438,17 +1446,22 @@ command found `started` and not ended, the resume first ends the process group r
 transition (SIGTERM, then SIGKILL after one second), and only when a live process has the recorded
 leader pid and the recorded start time: by the time of a resume a group id can belong to an
 unrelated group (after a reboot, a long gap or reuse of the id). When that cannot be shown, nothing
-is signalled and the result's `group_gone` is null. Either way the command is then recorded
-`uncertain`. An `uncertain` command blocks its dependents as a failure does (H2), is a
+is signalled, and the result's `group_gone` is true when no live process holds the recorded group
+id and null when one does; with no group recorded it is null. Either way the command is then
+recorded `uncertain`. An `uncertain` command blocks its dependents as a failure does (H2), is a
 check error in a repair loop (H5), fails its item and writes the item's terminal event (H8).
 
-`--retry-failed` reruns, with a new execution number for each item it reopens, the nodes that
-ended `failed`, `timed_out` or `uncertain` outside a repair loop and the nodes skipped because of
-them. Inside a repair loop it reruns only a check that ended in error; the loop goes on from that
-check's verdict, with the repairs already started still counted. A loop that ended
-`loop.exhausted` or on a failed repair is final, and `--retry-failed` does not reopen it. A check
-that rejected gave a verdict and is never rerun. `--retry-failed` never reopens a `not_selected`
-phase, never resets the repair count and never reruns a repair that had started.
+`--retry-failed` reruns, with a new execution number for each item it reopens, the nodes that ended
+`failed` or `timed_out` outside a repair loop, an `uncertain` command whose `group_gone` is true,
+and the nodes skipped because of them. An `uncertain` command whose `group_gone` is null or false
+is not reopened, since a copy may still be running; it stays `uncertain` and its dependents stay
+skipped. Every resume looks at the recorded group again: when no live process holds the recorded
+group id, `group_gone` becomes true and the command can be reopened. The refusal names the node
+and the group id and says this. Inside a repair loop it reruns only a check that ended in error;
+the loop goes on from that check's verdict, with the repairs already started still counted. A loop
+that ended `loop.exhausted` or on a failed repair is final, and `--retry-failed` does not reopen
+it. A check that rejected gave a verdict and is never rerun. `--retry-failed` never reopens a
+`not_selected` phase, never resets the repair count and never reruns a repair that had started.
 
 The execution lease is an exclusive, non-blocking `flock` on a lock file in the run directory,
 taken before a run or a resume writes anything and held for the life of its process, as an engine
@@ -1505,8 +1518,12 @@ cannot be refused before the record exists.
 - A notice is written once per item execution; delivery to a receiver is at least once.
 - A command's own side effects are not undone or deduplicated by a resume.
 - Workspaces are kept; deleting them is not part of this amendment.
-- The executable is checked by path and digest before each launch, and can still be replaced in
-  the moment between that check and the exec.
+- The executable is checked by path and digest before each launch, and the resolved path that
+  check read is the path launched. A file put at that path in the moment between the check and
+  the exec still runs.
+- A command runs under its resolved path, so a program that reads its behaviour from the name it
+  was started under (a virtual environment's `python` link, a multi-call binary) does not see the
+  approved name; approve a wrapper script instead.
 - Items are kept apart by their working directories. An agent node whose profile runs without a
   filesystem sandbox can write outside its workspace, into another item's included.
 - A profile cannot refuse a node's `model`, `effort` or `workload` (H7), except that a node cannot
@@ -1555,7 +1572,10 @@ cannot be refused before the record exists.
 - Commands at the edges: a run killed while a command runs is resumed with that group ended and
   the command `uncertain`, its dependents skipped and its item's event written; a recorded group
   id that now belongs to another live process is not signalled, and the command is recorded
-  `uncertain` with `group_gone` null; a process that
+  `uncertain` with `group_gone` null; `--retry-failed` does not reopen an `uncertain` command whose
+  recorded group id a live process still holds, and its refusal names the node and the group id;
+  the same checkpoint resumed once that process has ended reopens it; looking at the recorded
+  group again never signals it; a process that
   leaves the group holding a pipe does not hold the node more than one second past its end, and
   the stream is reported cut; a command reading a sign-in file is denied; an entry removed from
   the settings file before launch fails its node `command.withdrawn`.

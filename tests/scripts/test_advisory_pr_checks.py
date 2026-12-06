@@ -1379,6 +1379,7 @@ CI_CHANGES_FILTERS = {
         "lionhub/src/lionhub/orchestration/flow/__init__.py",
         "lionhub/src/lionhub/orchestration/flow/checkpoint.py",
         "lionhub/src/lionhub/orchestration/flow/checkpoint_version.py",
+        "lionhub/src/lionhub/orchestration/flow/command.py",
         "lionhub/src/lionhub/orchestration/flow/graph.py",
         "lionhub/src/lionhub/orchestration/flow/parsing.py",
         "lionhub/src/lionhub/orchestration/flow/spec.py",
