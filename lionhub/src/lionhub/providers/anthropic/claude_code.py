@@ -351,6 +351,16 @@ class ClaudeCodeRequest(BaseModel):
             "child's TMPDIR, TMP and TEMP. None adds nothing."
         ),
     )
+    output_dir: SkipJsonSchema[str | None] = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description=(
+            "A written graph node's output directory, outside its working directory: added "
+            "to the child sandbox's write roots, so Bash and the file tools may both write "
+            "there. None adds nothing."
+        ),
+    )
     profile_deny_read: SkipJsonSchema[tuple[str, ...]] = Field(
         default=(),
         exclude=True,
@@ -682,6 +692,7 @@ class ClaudeCodeRequest(BaseModel):
         policy is enabled.
         """
         from lionhub.agent.child_sandbox import (
+            _output_dir_root,
             _refuse_a_home_workspace,
             check_claude_cli_floor,
             check_sandbox_backend,
@@ -714,6 +725,11 @@ class ClaudeCodeRequest(BaseModel):
             # Added here, after the stored policy is resolved again: ``effective_policy`` keeps
             # only the write roots the settings allow, and this one belongs to the run alone.
             policy = dataclasses.replace(policy, allow_write=(*policy.allow_write, scratch))
+        if self.output_dir:
+            # Added after the stored policy is resolved again, as the scratch directory is: the
+            # node's output directory belongs to this run alone.
+            output = _output_dir_root(self.output_dir)
+            policy = dataclasses.replace(policy, allow_write=(*policy.allow_write, output))
         _refuse_a_home_workspace(self.cwd(), self.env, enabled=True)
         check_sandbox_backend()
         binary = resolve_claude_cli()
@@ -1322,7 +1338,7 @@ class ClaudeCodeCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     _handler_params = _CLAUDE_HANDLER_PARAMS
     _handler_kwarg = "claude_handlers"
     _request_model = ClaudeCodeRequest
-    _runtime_state_fields = ("env", "on_spawn", "secret_fill_skip", "scratch_dir")
+    _runtime_state_fields = ("env", "on_spawn", "secret_fill_skip", "scratch_dir", "output_dir")
     # Claude Code streams a "system" event as soon as the CLI session starts,
     # well before the run completes — see stream_cc_cli() above.
     streams_first_output_early = True

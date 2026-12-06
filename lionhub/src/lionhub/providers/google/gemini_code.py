@@ -136,6 +136,7 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
         read_only=request.profile_read_only,
         include_directories=request.include_directories,
         repo=request.repo,
+        output_dir=request.output_dir,
     )
 
 
@@ -149,6 +150,7 @@ def _confined_agy_argv(
     read_only: bool = False,
     include_directories: Sequence[str | Path] = (),
     repo: Path | None = None,
+    output_dir: str | None = None,
 ) -> list[str]:
     """The agy argv run under the macOS sandbox where the host has one.
 
@@ -168,6 +170,8 @@ def _confined_agy_argv(
     ``read_only`` (the agent profile's key, ADR-0041 Amendment 15) takes the working directory out
     of the writable roots, so the run writes only under the temporary directory and
     ``_AGY_STATE_DIRS``; the include directories are not writable roots either.
+    ``output_dir``, a written graph node's output directory outside its working directory, is
+    one more writable root.
     The roots are those ``_agy_read_only_roots`` returns, which refuses a nesting of the two kinds,
     and the launch is refused when the policy's writable roots differ from them.
     On a host without the sandbox a ``yolo`` request is refused, and so is one carrying the
@@ -178,6 +182,7 @@ def _confined_agy_argv(
     """
     from lionhub.agent.child_sandbox import (
         _GEMINI_NO_SEATBELT,
+        _output_dir_root,
         _path_list,
         agy_keychain_allowed,
         configured_deny_read,
@@ -226,6 +231,8 @@ def _confined_agy_argv(
         path = Path(os.path.expanduser(directory))
         path.mkdir(parents=True, exist_ok=True)
         state.append(path)
+    if output_dir:
+        state.append(Path(_output_dir_root(output_dir)))
     keychain = agy_keychain_allowed()
     keychain_dir = Path(os.path.expanduser(_AGY_KEYCHAIN_DIR))
     deny_read = [
@@ -513,6 +520,14 @@ class GeminiCodeRequest(BaseModel):
             "The agent profile's read_only key: the macOS sandbox takes the working directory "
             "out of the writable roots, so the run writes only under the temporary directory "
             "and the CLI's state directory. On a host without that sandbox it is refused."
+        ),
+    )
+    output_dir: str | None = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "A written graph node's output directory, outside its working directory: one more "
+            "writable root of the macOS sandbox. None adds nothing."
         ),
     )
 
@@ -943,7 +958,7 @@ class GeminiCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     _handler_kwarg = "gemini_handlers"
     _request_model = GeminiCodeRequest
     _filter_model_fields = False
-    _runtime_state_fields = ("env",)
+    _runtime_state_fields = ("env", "output_dir")
     # --conversation <id> continues the conversation agy reported.
     continues_natively = True
     continuation_fields = ("resume", "continue_recent")

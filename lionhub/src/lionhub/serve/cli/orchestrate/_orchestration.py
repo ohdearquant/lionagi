@@ -1929,6 +1929,11 @@ async def build_worker_branch(
             )
         w_imodel.endpoint.config.kwargs["repo"] = workspace
         w_imodel.endpoint.config.kwargs.setdefault("add_dir", []).append(str(artifact_dir))
+        if "output_dir" in getattr(w_imodel.endpoint, "_runtime_state_fields", ()):
+            # add_dir does not widen every CLI's limits: Claude Code's file-tool hook and the
+            # Antigravity CLI's sandbox take the output directory as a write root of its own.
+            # Runtime state, as a run's scratch directory is: no saved branch carries it.
+            w_imodel.endpoint._runtime_state["output_dir"] = str(artifact_dir)
         _confine_claude_worker(w_imodel, None if env.bare else getattr(w_profile, "name", None))
     elif is_cli:
         w_imodel.endpoint.config.kwargs["repo"] = artifact_dir

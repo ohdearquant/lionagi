@@ -301,6 +301,39 @@ def _refuse_a_home_workspace(
         )
 
 
+def _output_dir_root(value: str | Path) -> str:
+    """A written graph node's output directory, resolved, as one more write root for its child.
+
+    The directory lies outside the child's working directory (ADR-0069 Amendment 6 H6), so a
+    launch adds it to the writable roots of the child's sandbox, and for Claude Code to the
+    roots its file-tool hook allows too. A path that does not exist, is a symbolic link or is
+    not a directory is refused: the sandbox would grant writes wherever it points. The root
+    widens the child past what the host settings allow, so it is taken only from below the
+    directory of the run this process records under, the owner of the run's scratch directory
+    too; anywhere else, or with no run, it is refused.
+    """
+    from lionhub.orchestration import runs
+
+    path = os.path.abspath(os.path.expanduser(os.fspath(value)))
+    if os.path.islink(path) or not os.path.isdir(path):
+        raise ConfigurationError(
+            f"the node's output directory {path} does not exist, is a symbolic link or is not a "
+            "directory; the child is not started"
+        )
+    resolved = os.path.realpath(path)
+    run_id = runs.active_run_id()
+    run_dir = os.path.realpath(runs.RUNS_ROOT / run_id) if run_id else None
+    if run_dir is None or not _lies_under(resolved, run_dir):
+        where = (
+            f"this run's directory {run_dir}" if run_dir else "a run's directory: no run is active"
+        )
+        raise ConfigurationError(
+            f"the node's output directory {resolved} is not inside {where}; the child is not "
+            "started"
+        )
+    return resolved
+
+
 @dataclass(frozen=True)
 class ChildSandboxPolicy:
     """Resolved sandbox policy: whether it applies, what stays unreadable, what stays writable,

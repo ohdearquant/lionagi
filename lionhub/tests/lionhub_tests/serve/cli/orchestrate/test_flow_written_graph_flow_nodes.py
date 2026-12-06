@@ -541,6 +541,52 @@ async def test_a_workers_khive_servers_are_attributed_from_the_directory_it_runs
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "takes_it"),
+    [
+        ("claude_code/sonnet", True),
+        ("gemini-cli/gemini-4-neon", True),
+        ("codex/gpt-5.4", False),
+    ],
+)
+async def test_a_worker_with_a_workspace_gets_its_output_directory_as_a_write_root(
+    tmp_path, monkeypatch, model, takes_it
+):
+    """Claude Code's file-tool hook and the Antigravity CLI's sandbox do not read add_dir, so
+    a node with a workspace hands them its output directory as a write root of its own; codex
+    writes its add_dir directories already. A node without a workspace works in its output
+    directory and is handed none."""
+    from lionhub.orchestration.spawn import AgentProfile
+    from lionhub.serve.cli.orchestrate import _orchestration
+
+    profile = AgentProfile(name="worker", model=model, system_prompt="W", raw_body="W")
+    monkeypatch.setattr(_orchestration, "load_agent_profile", lambda _name: profile)
+    env = _l17_env(tmp_path)
+    (tmp_path / "workspace").mkdir()
+
+    branch, *_ = await _orchestration.build_worker_branch(
+        env, agent_id="a", role="worker", explicit_name="a", workspace=tmp_path / "workspace"
+    )
+    plain, *_ = await _orchestration.build_worker_branch(
+        env, agent_id="b", role="worker", explicit_name="b"
+    )
+
+    endpoint = branch.chat_model.endpoint
+    assert str(tmp_path / "a") in endpoint.config.kwargs["add_dir"]
+    held = getattr(endpoint, "_runtime_state", {})
+    assert held.get("output_dir") == (str(tmp_path / "a") if takes_it else None)
+    # Held as runtime state, never in the config a saved branch carries.
+    assert "output_dir" not in endpoint.config.kwargs
+    assert "output_dir" not in json.dumps(branch.chat_model.to_dict(), default=str)
+    assert "output_dir" not in getattr(plain.chat_model.endpoint, "_runtime_state", {})
+    if takes_it:
+        payload, _ = branch.chat_model.endpoint.create_payload(
+            {"messages": [{"role": "user", "content": "hi"}]}
+        )
+        assert payload["request"].output_dir == str(tmp_path / "a")
+
+
+@pytest.mark.asyncio
 async def test_a_light_codex_worker_is_refused_a_workspace(tmp_path, monkeypatch):
     """It can write only its working directory, so the output directory beside its
     workspace would be out of its reach (H6)."""
