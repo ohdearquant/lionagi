@@ -259,10 +259,13 @@ or supplied by the discovery layer. The resolver never searches by name and neve
 because its name matches a Role.
 
 The model and effort orders differ. For the model, the selected pack outranks the external
-profile; for effort, the external profile outranks the selected pack. Both are the orders the CLI
-worker builder applies today (`_resolve_worker_model_spec()` and `build_worker_branch()` in
-`lionhub/src/lionhub/serve/cli/orchestrate/_orchestration.py`), and an engine given a pack resolves
-its agents' model and effort the same way.
+profile; for effort, the external profile outranks the selected pack. Both orders are recorded as
+they shipped, and this ADR makes no claim that the difference is intended. The CLI worker builder
+applies them at `lionhub/src/lionhub/serve/cli/orchestrate/_orchestration.py:1433-1440` (model)
+and `lionhub/src/lionhub/serve/cli/orchestrate/_orchestration.py:1625-1630` (effort), and an
+engine given a pack resolves its agents' model and effort the same way. The engine-wide override is
+the `model` or `effort` an `Engine` is built with, used for every agent it builds whose call names
+none.
 
 Mode resolution distinguishes absence from emptiness:
 
