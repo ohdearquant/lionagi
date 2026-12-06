@@ -5819,8 +5819,8 @@ class StateDB:
                 missed_fire_policy, overlap_policy, max_runs, budget_usd, budget_tokens,
                 rate_limit,
                 project, threshold_config, last_alert_at,
-                spec_version, managed_by, owner_key, authored_spec,
-                resolved_target, resolved_digest, resolved_timezone,
+                spec_version, managed_by, owner_key, declared_project, declared_name,
+                authored_spec, resolved_target, resolved_digest, resolved_timezone,
                 effective_timezone, effective_timezone_source,
                 notify_on, notify_command,
                 created_at, updated_at)
@@ -5834,8 +5834,8 @@ class StateDB:
                        :missed_fire_policy, :overlap_policy, :max_runs, :budget_usd, :budget_tokens,
                        :rate_limit,
                        :project, :threshold_config, :last_alert_at,
-                       :spec_version, :managed_by, :owner_key, :authored_spec,
-                       :resolved_target, :resolved_digest, :resolved_timezone,
+                       :spec_version, :managed_by, :owner_key, :declared_project,
+                       :declared_name, :authored_spec, :resolved_target, :resolved_digest, :resolved_timezone,
                        :effective_timezone, :effective_timezone_source,
                        :notify_on, :notify_command,
                        :created_at, :updated_at)"""
@@ -5890,6 +5890,8 @@ class StateDB:
             "spec_version": schedule.get("spec_version"),
             "managed_by": schedule.get("managed_by"),
             "owner_key": schedule.get("owner_key"),
+            "declared_project": schedule.get("declared_project"),
+            "declared_name": schedule.get("declared_name"),
             "authored_spec": schedule.get("authored_spec"),
             "resolved_target": schedule.get("resolved_target"),
             "resolved_digest": schedule.get("resolved_digest"),
@@ -6121,17 +6123,26 @@ class StateDB:
         if trigger_type:
             conds.append("trigger_type = :trigger_type")
             params["trigger_type"] = trigger_type
-        if project:
-            conds.append("project = :project")
-            params["project"] = project
-        if conds:
-            query += " WHERE " + " AND ".join(conds)
-        query += " ORDER BY updated_at DESC"
-        if limit is not None:
-            query += " LIMIT :limit OFFSET :offset"
-            params["limit"] = limit
-            params["offset"] = offset
-        return await self._read_rows(query, params)
+        async with self._read() as conn:
+            if project:
+                # Only HTTP requests write project; a declared or quick-created row records
+                # its project in declared_project. A store opened read-only before any
+                # writable open of this release added that column matches on project alone.
+                columns = (await conn.execute(text("SELECT * FROM schedules LIMIT 0"))).keys()
+                if "declared_project" in columns:
+                    conds.append("(project = :project OR declared_project = :project)")
+                else:
+                    conds.append("project = :project")
+                params["project"] = project
+            if conds:
+                query += " WHERE " + " AND ".join(conds)
+            query += " ORDER BY updated_at DESC"
+            if limit is not None:
+                query += " LIMIT :limit OFFSET :offset"
+                params["limit"] = limit
+                params["offset"] = offset
+            rows = (await conn.execute(text(query), params)).mappings().all()
+        return [self._row_to_dict(row) for row in rows]
 
     # Fields update_schedule(), and create_schedule_run_and_advance()'s folded-in schedule update,
     # may write. A single choke point so the two write paths cannot drift on what is allowed.
@@ -6179,6 +6190,8 @@ class StateDB:
             "spec_version",
             "managed_by",
             "owner_key",
+            "declared_project",
+            "declared_name",
             "authored_spec",
             "resolved_target",
             "resolved_digest",

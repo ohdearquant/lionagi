@@ -149,6 +149,9 @@ MIGRATION_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("spec_version", "TEXT"),
         ("managed_by", "TEXT"),
         ("owner_key", "TEXT"),
+        # The project and member name a declared row was resolved from.
+        ("declared_project", "TEXT"),
+        ("declared_name", "TEXT"),
         ("authored_spec", "JSON"),
         ("resolved_target", "JSON"),
         ("resolved_digest", "TEXT"),

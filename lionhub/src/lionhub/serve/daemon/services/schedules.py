@@ -1139,6 +1139,10 @@ _SCHEDULE_SUMMARY_FIELDS = (
     "missed_fire_policy",
     "overlap_policy",
     "project",
+    # The project and member name a declared or quick-created row was resolved from,
+    # which its joined name cannot always give back. NULL on legacy and HTTP rows.
+    "declared_project",
+    "declared_name",
     # Not read by any web view, so the allow-list is not derivable from the client's
     # declared shape alone: `li schedule list` renders the remaining-runs counter, and
     # `li schedule get` is the only surface an operator can read spend from. These are

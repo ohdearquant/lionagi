@@ -712,6 +712,10 @@ _SCHEDULE_DETAIL_KEYS = sorted(
         "consecutive_failures",
         "created_at",
         "cron_expr",
+        # The project and member name a declared row was resolved from; null on a
+        # row created over HTTP, as this one is.
+        "declared_name",
+        "declared_project",
         "description",
         "enabled",
         "github_filter",

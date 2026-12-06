@@ -722,6 +722,9 @@ schedules = Table(
         ),
     ),
     Column("owner_key", Text),
+    # The project and member name the row was declared under (schema.sql says why).
+    Column("declared_project", Text),
+    Column("declared_name", Text),
     Column("authored_spec", JSON),
     Column("resolved_target", JSON),
     Column("resolved_digest", Text),
