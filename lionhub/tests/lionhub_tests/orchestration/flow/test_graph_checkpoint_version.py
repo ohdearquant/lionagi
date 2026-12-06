@@ -63,6 +63,14 @@ async def test_a_version_2_graph_checkpoint_is_version_5(tmp_path):
         (2, {"graph": _V2_RECORD}),
         (None, {"graph": _V2_RECORD}),
         (6, {"graph": _V2_RECORD}),
+        # A record is version 2 only when it declares the integer 2.
+        (5, {"graph": {**_V2_RECORD, "version": "2"}}),
+        (5, {"graph": {**_V2_RECORD, "version": 2.0}}),
+        (5, {"graph": {**_V2_RECORD, "version": True}}),
+        (5, {"graph": {**_V2_RECORD, "version": 3}}),
+        (5, {"graph": {**_V2_RECORD, "version": 1}}),
+        (5, {"graph": {**_V2_RECORD, "version": None}}),
+        (4, {"graph": {**_RECORD, "version": 1}}),
     ],
 )
 def test_version_and_graph_record_must_agree(tmp_path, version, config):
@@ -80,6 +88,23 @@ def test_agreeing_checkpoints_load(tmp_path, version, config):
     path = tmp_path / "checkpoint.json"
     path.write_text(json.dumps(_checkpoint(version, config)))
     assert load_checkpoint(path)["config"] == config
+
+
+@pytest.mark.parametrize("record", [7, "version", ["version"]])
+def test_a_graph_record_that_is_not_a_mapping_is_the_version_1_record_here(tmp_path, record):
+    # It declares no version; the resume's own record check refuses its shape.
+    path = tmp_path / "checkpoint.json"
+    path.write_text(json.dumps(_checkpoint(4, {"graph": record})))
+    assert load_checkpoint(path)["config"] == {"graph": record}
+
+
+@pytest.mark.parametrize("declared", ["2", 2.0, True, 3])
+async def test_a_writer_refuses_a_graph_record_of_any_other_version(tmp_path, declared):
+    path = tmp_path / "checkpoint.json"
+    writer = CheckpointWriter(path, "s", "", [], {"graph": {**_V2_RECORD, "version": declared}})
+    with pytest.raises(checkpoint_version.UnsupportedCheckpointVersionError, match="version 2"):
+        await writer.flush()
+    assert not path.exists()
 
 
 def test_every_writer_version_is_readable_and_3_is_not():

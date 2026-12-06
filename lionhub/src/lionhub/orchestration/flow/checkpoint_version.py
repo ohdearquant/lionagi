@@ -39,12 +39,25 @@ _check_writer_versions(
 
 
 def _graph_record_version(config: Any) -> int | None:
-    """The version of graph a config's ``graph`` record is for: None when it has none, 2 for a
-    record that declares a version, and 1 for the Amendment 4 record, which declares none."""
+    """The version of graph a config's ``graph`` record is for: None when it has none, 1 for the
+    Amendment 4 record, which declares none, and 2 for a record that declares the integer 2.
+
+    A record that declares any other version, ``"2"`` and ``2.0`` included, is refused with
+    :class:`UnsupportedCheckpointVersionError`: no writer here writes one, and reading it as
+    either known record would check the run's copies against a shape it does not have.
+    """
     if not isinstance(config, dict) or "graph" not in config:
         return None
     record = config["graph"]
-    return 2 if isinstance(record, dict) and "version" in record else 1
+    if not isinstance(record, dict) or "version" not in record:
+        return 1
+    version = record["version"]
+    if type(version) is not int or version != 2:
+        raise UnsupportedCheckpointVersionError(
+            f"Checkpoint version is not supported: its graph record declares version {version!r}, "
+            "and only version 2 is read."
+        )
+    return 2
 
 
 def checkpoint_version_for(config: Any) -> int:
