@@ -316,6 +316,14 @@ def credential_paths(environ: Mapping[str, str] | None = None) -> tuple[str, ...
     if directory.is_dir():
         paths += sorted(str(path) for path in directory.glob("claude-*"))
     for name, row in sorted(data.get("claude_code", {}).items()):
+        # A table holding only max_concurrent beside the token file of its name is that file's
+        # cap (resolve_account) and names no file of its own; the token file is listed above.
+        if (
+            isinstance(row, dict)
+            and set(row) == {"max_concurrent"}
+            and os.path.lexists(directory / f"claude-{name}")
+        ):
+            continue
         account = _table_entry(accounts_file, "claude_code", name, row)
         if account.source == "dotenv":
             paths.append(account.location[0])
