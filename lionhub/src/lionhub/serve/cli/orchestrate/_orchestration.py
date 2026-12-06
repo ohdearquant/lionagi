@@ -1133,10 +1133,9 @@ def _refuse_roots_holding_run_state(cwd: str | None, save_dir: str | None) -> No
     Every CLI worker but a light codex one may write the project directory, and the ``--save``
     directory holds each worker's output directory. The runs directory holds what this process
     and later ones read back to decide what a run does next: each run's record, checkpoint,
-    item records and child flows. The sandboxes do not all keep a child out of a path inside a
-    directory it may write, so a project or ``--save`` directory that is the runs directory or
-    holds it is refused, before any model is built or run directory made. A directory inside
-    the runs directory is a run's own and is not refused here.
+    item records and child flows. A project or ``--save`` directory that is the runs directory
+    or holds it is therefore refused, before any model is built or run directory made. A
+    directory inside the runs directory is a run's own and is not refused here.
     """
     from lionhub.orchestration import runs
 
