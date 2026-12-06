@@ -529,9 +529,11 @@ def _load_checked_graph(args: argparse.Namespace):
     reads the copy the server accepted (``--graph-submit-snapshot``) and records the path
     the caller named and where it resolved, never the copy's own path.
     """
+    from lionhub.orchestration.console import progress
     from lionhub.orchestration.flow.graph import (
         FlowGraphError,
         check_graph,
+        check_graph_models,
         graph_flag_refusal,
         load_graph,
     )
@@ -558,9 +560,17 @@ def _load_checked_graph(args: argparse.Namespace):
         else:
             source = load_graph(args.graph)
         check_graph(source, cwd=getattr(args, "cwd", None), max_ops=args.max_ops or 0)
+        source = check_graph_models(source, cwd=getattr(args, "cwd", None))
     except FlowGraphError as exc:
         log_error(str(exc))
         return None
+    for node_id, answer in source.availability.items():
+        # A node that names no model has no model to name here; its plan entry says why.
+        if answer["availability"] not in ("available", "not_checked"):
+            progress(
+                f"node {node_id!r}: model {answer['model']!r} availability not verified "
+                f"({answer['reason']})."
+            )
     return source
 
 

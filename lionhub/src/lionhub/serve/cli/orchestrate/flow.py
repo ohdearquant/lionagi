@@ -38,8 +38,10 @@ from lionhub.orchestration.console import warn as _warn
 from lionhub.orchestration.flow.checkpoint import (
     CheckpointWriter,
     FlowResumeError,
+    hold_run_lease,
     resolve_checkpoint_target,
 )
+from lionhub.orchestration.flow.checkpoint_version import GRAPH_V2_CHECKPOINT_VERSION
 from lionhub.orchestration.flow.graph import (
     FlowGraphError,
     GraphSource,
@@ -1015,6 +1017,12 @@ class _PlanResult:
     dep_indices: list[list[int]]
     pool: list[str]
     budget_preambles: dict[int, str]
+    # Per assignment, the model, effort and workload its written graph node sets (H7).
+    node_settings: list[dict[str, str]] = field(default_factory=list)
+    # 2 for a version 2 written graph's run; its nodes then need every named node to have
+    # completed and share no context (ADR-0069 Amendment 6 H2), and each node's start and
+    # end are written to the checkpoint before it or a dependent runs (H9).
+    graph_version: int | None = None
 
 
 @dataclass
@@ -1161,6 +1169,8 @@ async def _build_dag(
 
     for i, ta in enumerate(assignments):
         w_model_override = pool[i % len(pool)] if pool else None
+        planned_settings = getattr(plan_result, "node_settings", None)
+        node_settings = planned_settings[i] if planned_settings else {}
         try:
             entry = checkpoint_plan[i] if checkpoint_plan is not None else {}
             recorded_profile_name = (
@@ -1180,6 +1190,7 @@ async def _build_dag(
                     if recorded_profile_name
                     else {}
                 ),
+                **({"node_settings": node_settings} if node_settings else {}),
             )
         except BaseException as exc:
             attribute_worker_build_failure(exc, agent_id=agent_ids[i], role=ta.assignee)
@@ -1248,6 +1259,7 @@ async def _build_dag(
             model=w_model,
             profile=w_profile,
             pack_config=None if env.bare else role_config(ta.assignee, env.pack),
+            node=node_settings,
         )
         if effort_sources:
             ctx.append({"effort_guidance": EFFORT_MAP.get(effort_sources[0][1], "")})
@@ -1756,6 +1768,15 @@ async def _execute_dag(
     node_ids = dag_state.node_ids
     known_nodes = dag_state.known_nodes
     known_node_strs = {str(n) for n in known_nodes}
+    # A version 2 graph's nodes need every named node completed, take no shared context
+    # from a result, and have their start and end written before they run and before
+    # their dependents run (ADR-0069 Amendment 6 H2, H9).
+    _graph_v2 = getattr(plan_result, "graph_version", None) == 2
+    _agent_by_node = (
+        {str(node_id): agent_id for node_id, agent_id in zip(node_ids, agent_ids, strict=True)}
+        if _graph_v2
+        else {}
+    )
     deps_by_node = dag_state.deps_by_node
     worker_models = dag_state.worker_models
     role_base = dag_state.role_base
@@ -2080,6 +2101,10 @@ async def _execute_dag(
         # from results the checkpoint already holds.
         if sig.op_id in checkpoint_skip_ids:
             return
+        if _graph_v2 and sig.op_id in known_node_strs:
+            # A version 2 node's end is written by _on_operation_ended, awaited before any
+            # dependent of it starts.
+            return
         executor = _executor_ref.get("executor")
         response = None
         flow_ctx = None
@@ -2192,6 +2217,52 @@ async def _execute_dag(
         _update_branch_status(sig.name, "failed")
         _record_segment(sig.op_id, sig.name, "failed")
         _checkpoint_record(sig, "failed")
+
+    def _planned_agent(operation) -> str | None:
+        """The agent id of a planned node this run checkpoints, or None."""
+        op_id = str(operation.id)
+        if _checkpoint_writer is None or op_id in checkpoint_skip_ids:
+            return None
+        return _agent_by_node.get(op_id)
+
+    async def _on_operation_starting(operation) -> None:
+        # A version 2 node's start, with a new execution number and the settings its
+        # worker resolved, is on disk before the node runs (ADR-0069 Amendment 6 H9).
+        agent_id = _planned_agent(operation)
+        if agent_id is not None:
+            settings = getattr(env, "worker_settings", {}).get(agent_id)
+            await _checkpoint_writer.started(agent_id, settings=settings)
+
+    async def _on_operation_ended(operation) -> None:
+        # Its end is on disk before any dependent of it starts: the executor awaits this
+        # before it releases them. A node skipped for a failed need is recorded skipped.
+        from lionagi.protocols.types import EventStatus
+
+        agent_id = _planned_agent(operation)
+        if agent_id is None:
+            return
+        executor = _executor_ref.get("executor")
+        status = operation.execution.status
+        if status == EventStatus.CANCELLED:
+            # A cancelled node keeps its start as the last word, so a resume runs it again
+            # under a new execution number. One whose cancellation is raised never reaches
+            # this hook; this is one whose call ended cancelled without raising.
+            return
+        if status == EventStatus.SKIPPED:
+            outcome = "skipped"
+        elif status == EventStatus.COMPLETED and operation.id not in executor.failed_operations:
+            outcome = "completed"
+        else:
+            outcome = "failed"
+        await _checkpoint_writer.record(
+            agent_id,
+            status=outcome,
+            response=executor.results.get(operation.id),
+            flow_context=dict(executor.context.content),
+            artifact_dir=str(
+                dag_state.prior_artifact_dirs.get(agent_id) or env.run.agent_artifact_dir(agent_id)
+            ),
+        )
 
     # ADR-0034 §4: run_dag drives the session bus; observers above consume the signals.
     async def _heartbeat_loop() -> None:
@@ -2716,6 +2787,16 @@ async def _execute_dag(
             ),
             spawn_branch_setup=_spawn_branch_setup if reactive else None,
             on_op_complete=_on_op_complete,
+            **(
+                {
+                    "needs_all_success": True,
+                    "merge_response_context": False,
+                    "on_operation_starting": _on_operation_starting,
+                    "on_operation_ended": _on_operation_ended,
+                }
+                if _graph_v2
+                else {}
+            ),
         )
     except BaseException as exc:
         _dag_exc = exc
@@ -3548,6 +3629,10 @@ async def _run_flow(
                 else {}
             ),
         )
+        if graph_source is not None and graph_source.version == 2 and not dry_run:
+            # The run's execution lease, held while it runs, before it writes its sources
+            # or its checkpoint (ADR-0069 Amendment 6 H9). A resume of this run takes it.
+            _worker_spawn_bindings.enter_context(hold_run_lease(env.run.state_root))
         if env.mcp_disabled_by_profile:
             _checkpoint_config.update(_profile_mcp.recorded_choice())
             _checkpoint_config.pop("mcp_submit_snapshot", None)
@@ -4020,11 +4105,30 @@ async def _run_flow_inner(
                     k: v
                     for k, v in entry.items()
                     if k
-                    not in ("agent_id", "dep_indices", "profile_mcp_disabled", "profile_mcp_source")
+                    not in (
+                        "agent_id",
+                        "dep_indices",
+                        "profile_mcp_disabled",
+                        "profile_mcp_source",
+                        "node",
+                        "settings",
+                        "availability",
+                    )
                 }
             )
             for entry in plan_entries
         ]
+        # A version 2 graph's plan entry carries what its node sets; a resume builds the
+        # worker from that record, never from the graph file.
+        node_settings = [entry.get("node", {}) for entry in plan_entries]
+        for settings in node_settings:
+            if not isinstance(settings, dict) or any(
+                key not in ("model", "effort", "workload")
+                or not isinstance(value, str)
+                or not value
+                for key, value in settings.items()
+            ):
+                raise FlowResumeError("Checkpoint has an invalid planned-node setting.")
         agent_ids: list[str] = [entry["agent_id"] for entry in plan_entries]
         dep_indices = [list(entry.get("dep_indices") or []) for entry in plan_entries]
         # Replay the naming bookkeeping so a reactive spawn post-resume
@@ -4038,6 +4142,7 @@ async def _run_flow_inner(
         # call, no truncation and no dependency normalization (ADR-0069 Amendment 4).
         graph_fields, agent_ids, dep_indices = graph_source.plan()
         assignments = [TaskAssignment(**fields) for fields in graph_fields]
+        node_settings = graph_source.node_settings()
         for ta in assignments:
             env._name_counts[ta.assignee] = env._name_counts.get(ta.assignee, 0) + 1
         t_plan = 0.0
@@ -4111,6 +4216,7 @@ async def _run_flow_inner(
             dep_indices = normalize_dep_indices(assignments)
         except ValueError as exc:
             raise FlowPlanError(str(exc)) from exc
+        node_settings = [{} for _ in assignments]
 
     # --workers overrides model only; --bare also drops profiles (distinct behaviors).
     pool = [s.strip() for s in workers_str.split(",")] if workers_str else []
@@ -4149,6 +4255,11 @@ async def _run_flow_inner(
         lines.append("")
         lines.append("Model + modes resolution:")
         for i, ta in enumerate(assignments):
+            node_model = node_settings[i].get("model")
+            if node_model:
+                # A node's own model comes before the run's worker routing (H7).
+                lines.append(f"  {agent_ids[i]}: {node_model} (node)")
+                continue
             override = pool[i % len(pool)] if pool else None
             if override:
                 modes = [] if env.bare else resolve_modes(ta.assignee, ta.modes or None, env.pack)
@@ -4225,6 +4336,8 @@ async def _run_flow_inner(
         dep_indices=dep_indices,
         pool=pool,
         budget_preambles=budget_preambles,
+        node_settings=node_settings,
+        graph_version=graph_source.version if graph_source is not None else None,
     )
 
     restored_spawn_count = len((resume_checkpoint or {}).get("spawned") or [])
@@ -4259,6 +4372,27 @@ async def _run_flow_inner(
             {**assignments[i].model_dump(), "agent_id": agent_ids[i], "dep_indices": dep_indices[i]}
             for i in range(len(assignments))
         ]
+        if plan_result.graph_version == 2:
+            availability = graph_source.availability if graph_source is not None else {}
+            for i, entry in enumerate(checkpoint_plan):
+                entry["node"] = node_settings[i]
+                # What the node's account said at submit of the model the node names, or that
+                # a node naming none was not checked (H7).
+                if agent_ids[i] in availability:
+                    entry["availability"] = availability[agent_ids[i]]
+    if plan_result.graph_version == 2:
+        # What each node asked for, resolved and sent, and the layer that gave each (H7). A
+        # node a resume restores as completed keeps what its own run recorded: the worker
+        # built for it now never runs.
+        worker_settings = getattr(env, "worker_settings", {})
+        restored = {
+            agent_id
+            for agent_id, op in ((resume_checkpoint or {}).get("ops") or {}).items()
+            if (op or {}).get("status") == "completed"
+        }
+        for i, agent_id in enumerate(agent_ids):
+            if agent_id not in restored:
+                checkpoint_plan[i]["settings"] = worker_settings.get(agent_id)
 
     # Preserve each planned worker's profile-origin refusal and its source.
     # A current profile can tighten a resumed plan, never loosen one.
@@ -4452,16 +4586,24 @@ async def _resume_flow(
             raise FlowResumeError(
                 f"The recorded correlation_id is unusable ({exc}); pass --correlation-id to replace it."
             ) from None
+    # A version 5 run is resumed under its execution lease: refused while the run, or
+    # another resume of it, still runs, and free the moment that process ends (H9).
+    lease = (
+        hold_run_lease(_run_dir.state_root)
+        if checkpoint.get("version") == GRAPH_V2_CHECKPOINT_VERSION and not dry_run
+        else contextlib.nullcontext()
+    )
     try:
-        return await _run_flow(
-            prompt=checkpoint.get("prompt", ""),
-            resume_checkpoint=checkpoint,
-            resume_source_run=_run_dir,
-            allow_degraded_context=allow_degraded_context,
-            retry_failed=retry_failed,
-            **({"graph_source": graph_source} if graph_source is not None else {}),
-            **config,
-        )
+        with lease:
+            return await _run_flow(
+                prompt=checkpoint.get("prompt", ""),
+                resume_checkpoint=checkpoint,
+                resume_source_run=_run_dir,
+                allow_degraded_context=allow_degraded_context,
+                retry_failed=retry_failed,
+                **({"graph_source": graph_source} if graph_source is not None else {}),
+                **config,
+            )
     except LegacyMcpReplayError as exc:
         raise FlowResumeError(str(exc)) from None
 

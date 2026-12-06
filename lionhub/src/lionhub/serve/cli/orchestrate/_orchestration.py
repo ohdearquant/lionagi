@@ -601,6 +601,10 @@ class OrchestrationEnv:
     # directories happen to be non-empty.
     worker_artifact_dirs: dict[str, Path] = field(default_factory=dict)
 
+    # agent_id -> the model, effort and workload that worker asked for, resolved and sent,
+    # and the layer that gave each (ADR-0069 Amendment 6 H7), recorded when it is built.
+    worker_settings: dict[str, dict[str, dict[str, str | None]]] = field(default_factory=dict)
+
     # Every agent_id the run intends to have a worker for, recorded where the
     # work is decided — from the plan before any branch is built, and from a
     # spawn request before its branch is set up. This is deliberately a second
@@ -1471,6 +1475,7 @@ def _worker_effort_sources(
     model: str,
     profile: AgentProfile | None,
     pack_config: Any,
+    node: dict[str, str] | None = None,
 ) -> list[tuple[str, str]]:
     """Each source that sets a worker's effort, with its value, highest rank first.
 
@@ -1479,8 +1484,15 @@ def _worker_effort_sources(
     suffix on ``model``, the spec `_resolve_worker_model_spec` chose, ranks with the
     source that supplied it, below that source's own ``effort``; a model a higher source
     displaced lends no effort. The first entry is the effort the worker runs at.
+
+    *node* is a written graph node's own ``model``, ``effort`` and ``workload``, which
+    come before every other source (ADR-0069 Amendment 6 H7); ``model`` is then the
+    node's model, and its suffix is the node's effort unless the node sets ``effort``.
     """
-    if model_override:
+    node = node or {}
+    if node.get("model"):
+        model_source = "node"
+    elif model_override:
         model_source = "worker override"
     elif pack_config is not None and pack_config.model:
         model_source = "pack"
@@ -1490,6 +1502,8 @@ def _worker_effort_sources(
         model_source = "profile"
     suffix = _spec_effort(model)
     ranked = (
+        ("node", node.get("effort")),
+        ("node model", suffix if model_source == "node" else None),
         ("orchestration override", env.effort),
         ("worker override model", suffix if model_source == "worker override" else None),
         ("pack", pack_config.effort if pack_config is not None else None),
@@ -1498,6 +1512,29 @@ def _worker_effort_sources(
         ("profile model", suffix if model_source == "profile" else None),
     )
     return [(source, value) for source, value in ranked if value]
+
+
+def _sent_worker_settings(model: Any) -> dict[str, str | None]:
+    """The model, effort and workload a built worker model's request carries.
+
+    Read off the request settings after the provider's own clamps. The effort is None when
+    the request carries no effort setting: a provider with none, or one that folds the
+    effort into the model name, which the model then shows. The workload is None for a
+    model that starts no agent process; a CLI request without one runs the default class.
+    """
+    from lionagi.service.connections.registry import EndpointRegistry
+    from lionhub.providers.model_spec import PROVIDER_EFFORT_KWARG
+
+    config = model.endpoint.config
+    is_cli = bool(getattr(model, "is_cli", False))
+    provider = EndpointRegistry.canonical_provider(config.provider)
+    effort_key = PROVIDER_EFFORT_KWARG.get(provider) if is_cli else None
+    effort = config.kwargs.get(effort_key) if effort_key else None
+    return {
+        "model": f"{provider}/{config.kwargs.get('model', '')}",
+        "effort": effort if isinstance(effort, str) else None,
+        "workload": config.kwargs.get("workload", DEFAULT_WORKLOAD) if is_cli else None,
+    }
 
 
 def _ranked_source(sources: list[tuple[str, Any]]) -> str:
@@ -1660,22 +1697,42 @@ async def build_worker_branch(
     spawn_assignees: list[str] | tuple[str, ...] | set[str] | None = None,
     modes: list[str] | None = None,
     recorded_profile_mcp_source: str | None = None,
+    node_settings: dict[str, str] | None = None,
     _fixed_profile: _PreparedFixedWorkflowProfile | None = None,
 ) -> tuple[Branch, str, AgentProfile | None, bool]:
     """Resolve model/profile/system and build a worker Branch. The fourth
     return value, ``messenger_bound``, is True when this worker got the
-    in-process messenger tool registered — see docs/internals/cli.md."""
+    in-process messenger tool registered — see docs/internals/cli.md.
+
+    *node_settings* is the ``model``, ``effort`` and ``workload`` a written graph's node
+    sets, each ahead of every other source (ADR-0069 Amendment 6 H7). What the worker
+    asked for, resolved and sent is put in ``env.worker_settings`` under *agent_id*."""
     from ._common import (
         bare_worker_system,
         retarget_artifact_section,
         worker_artifact_section,
     )
 
+    node_settings = node_settings or {}
     if _fixed_profile is None:
         w_model, w_profile, w_cfg = _resolve_worker_model_spec(env, role, model_override)
     else:
         # A saved workflow names the already resolved profile as the whole route.
         w_model, w_profile, w_cfg = _fixed_profile.raw_model, _fixed_profile.profile, None
+    if node_settings.get("model"):
+        model_layer = "node"
+        w_model = node_settings["model"]
+    elif model_override:
+        model_layer = "worker override"
+    elif w_cfg is not None and w_cfg.model:
+        model_layer = "pack"
+    elif w_profile is not None and getattr(w_profile, "model", None):
+        model_layer = "profile"
+    elif w_profile is not None:
+        # resolve_worker_spec hands back the role name for a profile without a model.
+        model_layer = "profile (no effective model; role name used as spec)"
+    else:
+        model_layer = "orchestration default"
     live_profile_disables_mcp = (
         not env.bare and getattr(w_profile, "mcp", None) == _profile_mcp.MCP_NONE
     )
@@ -1699,8 +1756,17 @@ async def build_worker_branch(
         model=w_model,
         profile=w_profile,
         pack_config=w_cfg,
+        node=node_settings,
     )
     w_effort = effort_sources[0][1] if effort_sources else None
+    if node_settings.get("workload"):
+        w_workload, workload_layer = node_settings["workload"], "node"
+    elif not env.bare and getattr(w_profile, "workload", None) not in (None, DEFAULT_WORKLOAD):
+        # A profile that sets no workload reads as the default class, so only another
+        # class is the profile's own.
+        w_workload, workload_layer = w_profile.workload, "profile"
+    else:
+        w_workload, workload_layer = DEFAULT_WORKLOAD, "default"
     w_yolo = env.yolo
     if not env.bare and w_profile and w_profile.yolo:
         w_yolo = True
@@ -1765,11 +1831,7 @@ async def build_worker_branch(
         account_connectors=account_connectors,
         contain_account_integrations=contain_account_integrations,
         containment_profile=None if env.bare else getattr(w_profile, "name", None),
-        workload=(
-            getattr(w_profile, "workload", None) or DEFAULT_WORKLOAD
-            if not env.bare
-            else DEFAULT_WORKLOAD
-        ),
+        workload=w_workload,
         # Isolated below, so no effort is derived from the user config either.
         ignore_user_config=True,
         tool_settings=tool_settings,
@@ -1782,6 +1844,23 @@ async def build_worker_branch(
     )
     if not env.bare:
         refuse_require_hooks(role, w_profile, w_imodel)
+    worker_settings = getattr(env, "worker_settings", None)
+    if worker_settings is not None:
+        sent = _sent_worker_settings(w_imodel)
+        effort_layer = effort_sources[0][0] if effort_sources else "provider default"
+        worker_settings[agent_id] = {
+            key: {
+                "requested": node_settings.get(key),
+                "resolved": value,
+                "layer": layer,
+                "sent": sent[key],
+            }
+            for key, value, layer in (
+                ("model", w_model, model_layer),
+                ("effort", w_effort, effort_layer),
+                ("workload", w_workload, workload_layer),
+            )
+        }
     if worker_account is not None:
         from lionhub.agent.subscription_accounts import leg_account_reached
 
