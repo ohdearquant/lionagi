@@ -143,6 +143,11 @@ def test_anchors_must_be_a_list_of_names(anchors):
         GraphPolicy(anchors=anchors)
 
 
+def test_an_anchor_named_twice_is_refused_by_name():
+    with pytest.raises(ValueError, match="graph.anchors names 'proj' more than once"):
+        GraphPolicy(anchors=("proj", "lib", "proj"))
+
+
 def test_enabled_graph_needs_an_anchor():
     with pytest.raises(ValueError, match="needs at least one anchor"):
         GraphPolicy(enabled=True)
@@ -267,6 +272,22 @@ async def test_header_names_the_anchors_whose_notes_are_shown_in_anchor_order(gr
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["archived", None])
+async def test_note_whose_record_is_not_active_is_skipped(graph, status):
+    graph.note("n1", ["proj"], "live fact", "2026-12-01T00:00:00Z")
+    graph.note("n2", ["proj"], "retired fact", "2026-12-02T00:00:00Z")
+    if status is None:
+        del graph.records["n2"]["status"]
+    else:
+        graph.records["n2"]["status"] = status
+
+    text = await _provide(_provider())
+
+    assert "observation: live fact" in text
+    assert "retired fact" not in text
+
+
+@pytest.mark.asyncio
 async def test_anchor_with_no_notes_adds_no_block(graph):
     provider = _provider()
 
@@ -300,12 +321,12 @@ async def test_disabled_graph_sends_no_graph_op(graph):
 async def test_namespace_reaches_every_graph_op(graph):
     graph.note("n1", ["proj"], "fact", "2026-12-01T00:00:00Z")
 
-    await _provide(_provider(namespace="lambda:test"))
+    await _provide(_provider(namespace="team:test"))
 
     anchors, check = _graph_ops(graph)
     ops = [m.group(0) for m in _OP_RE.finditer(anchors + check)]
     assert len(ops) == 3
-    assert all(op.endswith(', namespace="lambda:test")') for op in ops)
+    assert all(op.endswith(', namespace="team:test")') for op in ops)
 
 
 @pytest.mark.asyncio
@@ -485,6 +506,33 @@ async def test_batch_answer_that_does_not_match_the_ops_is_unavailable(graph, st
     assert f"# khive graph unavailable\n- khive returned no readable answer for the {which}" in text
     assert "- [2026-12-01T00:00:00Z]" not in text
     assert provider.degradation_reason == "unreadable_response:neighbors"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", [0, 1])
+async def test_graph_transport_failure_keeps_the_recall_block(graph, stage):
+    graph.note("n1", ["proj"], "fact", "2026-12-01T00:00:00Z")
+    graph.replace[("memory.recall", None)] = [{"content": "remembered fact"}]
+    real = graph.call
+    seen = []
+
+    async def call(ops, mcp_config):
+        if "memory.recall" in ops:
+            return await real(ops, mcp_config)
+        seen.append(ops)
+        if len(seen) - 1 == stage:
+            raise ConnectionError("khive went away")
+        return await real(ops, mcp_config)
+
+    provider = _provider()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(injection, "_call_khive", call)
+        text = await _provide(provider)
+
+    assert "remembered fact" in text
+    assert "# khive graph unavailable\n- khive could not be reached for the graph read" in text
+    assert "- [2026-12-01T00:00:00Z]" not in text
+    assert provider.degradation_reason == "transport_failure:ConnectionError"
 
 
 # ---- profile wiring ----

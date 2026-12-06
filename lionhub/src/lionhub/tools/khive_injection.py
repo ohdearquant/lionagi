@@ -77,7 +77,7 @@ class GraphPolicy:
 
     ``anchors`` names each entity by id (a full UUID or an 8+ hex prefix) or by name; a prefix
     or a name resolves in the provider's namespace. ``limit`` is the most notes rendered, newest
-    first. Off by default.
+    first among the notes read. Each anchor may be named once. Off by default.
     """
 
     enabled: bool = False
@@ -94,6 +94,11 @@ class GraphPolicy:
                 f"graph.anchors must be a list of entity ids or names, got {anchors!r}"
             )
         object.__setattr__(self, "anchors", tuple(anchors))
+        seen: set[str] = set()
+        for anchor in self.anchors:
+            if anchor in seen:
+                raise ValueError(f"graph.anchors names {anchor!r} more than once")
+            seen.add(anchor)
         if len(self.anchors) > _MAX_GRAPH_ANCHORS:
             raise ValueError(
                 f"graph.anchors names {len(self.anchors)} entities; at most {_MAX_GRAPH_ANCHORS}"
@@ -596,7 +601,7 @@ class KhiveInjectionProvider:
                 b
                 for b in (
                     await self._recall(query),
-                    await self._maybe_graph(),
+                    await self._graph_block(),
                     await self._maybe_compose(query),
                 )
                 if b
@@ -749,6 +754,21 @@ class KhiveInjectionProvider:
         self._degradation_reason.set(reason)
         return f"# khive graph unavailable\n- {detail}"
 
+    async def _graph_block(self) -> str | None:
+        """The graph block, with a transport failure of the graph read rendered as unavailable
+        so it costs only this block and never the recall or compose blocks beside it."""
+        try:
+            return await self._maybe_graph()
+        except Exception as exc:
+            logger.warning(
+                "KhiveInjectionProvider graph read failed; rendering the graph block as unavailable",
+                exc_info=True,
+            )
+            return self._graph_unavailable(
+                f"transport_failure:{type(exc).__name__}",
+                "khive could not be reached for the graph read",
+            )
+
     async def _maybe_graph(self) -> str | None:
         """Render the notes on the policy's anchors that no other note supersedes.
 
@@ -757,10 +777,12 @@ class KhiveInjectionProvider:
         checked for an incoming ``supersedes`` edge, and only a note with none is rendered. The
         candidates are up to twice ``limit`` annotating notes, taken from the anchors in turn
         (each anchor's first note in khive's neighbor order, then each one's second, and so on),
-        so one anchor with many notes cannot fill the cap and leave the others unread. The
-        newest ``limit`` current ones are rendered, and the header names the anchors they
-        annotate. A refused op or an answer that cannot
-        be read renders the block as unavailable, never the notes that could not be checked.
+        so one anchor with many notes cannot fill the cap and leave the others unread. Of the
+        current notes read, the newest ``limit`` are rendered, and the header names the anchors
+        they annotate. A note whose own record is not ``status: active`` is skipped as well;
+        ``get`` returns no soft-deleted record unless asked with ``include_deleted``, and this
+        read never asks. A refused op or an answer that cannot be read renders the block as
+        unavailable, never the notes that could not be checked.
         """
         graph = self.policy.graph
         if not graph.enabled:
@@ -844,7 +866,8 @@ class KhiveInjectionProvider:
                 return self._graph_unavailable(
                     "unreadable_response:get", f"note {note_id!r}: khive returned no readable note"
                 )
-            if not hits:
+            # Any superseding hit hides the note whatever it holds: a misread fails toward hiding.
+            if not hits and body.get("status") == "active":
                 notes.append((note_id, body))
         if not notes:
             return None
