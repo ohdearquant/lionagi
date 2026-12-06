@@ -1266,13 +1266,15 @@ group has been ended, the pipes are read for at most one more second and then cl
 still open then is reported cut. A process that left the group with a pipe open therefore holds
 the node at most one second past its end. The command's only open descriptors are standard input
 from `/dev/null` and the two pipes: the lease file and every other descriptor of the run are
-opened close-on-exec. The process group id is written with the node's `started` transition (H9).
+opened close-on-exec. The process group id, the leader's pid and the leader's start time as the
+operating system reports it are written with the node's `started` transition (H9).
 
 The result is a mapping: `status` (`completed`, `failed`, `timed_out` or `uncertain`), `exit_code`
 and `signal` (each an integer or null), `elapsed_seconds`, `deadline_seconds`, `stdout` and
 `stderr` (base64 of the kept bytes), `stdout_omitted` and `stderr_omitted` (bytes read and not
 kept), `stdout_cut` and `stderr_cut`, and `group_gone`, true only when the process group was
-confirmed empty. Exit 0 completes the node; any
+confirmed empty and null when a resume could not show the group was the command's (H9). Exit 0
+completes the node; any
 other exit, a signal, a timeout or a launch failure fails it, and the result is kept (H2).
 
 ### H4. Flow nodes: one child or one child per item
@@ -1342,7 +1344,10 @@ whose contents are copied into each of that node's item workspaces when the work
 before any node of it starts, so every check and repair of an item works on one tree. At submit
 the seed is walked without following links and refused unless every entry is a directory or a
 regular file with one link; its files are listed with size and sha256, at most 16,384 files and
-1 GiB. The copy reads each file through a descriptor opened without following links and checks it
+1 GiB. Its size times the number of item workspaces it seeds may not exceed
+`max_seed_total_bytes`, a host setting in `~/.lionagi/settings.yaml` (default 8 GiB), since a run
+removes no workspace; the refusal shows the multiplication. The copy reads each file through a
+descriptor opened without following links and checks it
 against that list; a difference fails the item with reason `seed.changed`. A seed is chosen over
 a first node that copies files in because the checked child runs again for every check, so such a
 node would overwrite each repair's change unless every setup were written to be idempotent.
@@ -1408,10 +1413,13 @@ A version 2 file writes checkpoint version 5, whatever kinds of node it holds. T
 refuses a version 5 checkpoint without the version 2 graph record and a version 4 checkpoint with
 one. Releases that read only {1, 2, 4} refuse version 5 by their version check.
 
-The checkpoint is one file for the whole run. It holds the copied sources and their digests, the
-expanded plan with a stable identity for every node (parent scope, flow node id, item id, phase,
-local id), the settings each agent node resolved, every node's outcome, the loop decisions and
-counters, each item's workspace and artifacts, and the event outbox. A node's `started` transition
+The checkpoint is one file for the whole run. It names the copied sources, each as its path as
+given, its resolved path and its sha256. Each source is copied once into the run directory under
+its sha256, created exclusively with owner-only mode; a resume reads only those copies, hashes
+each again and refuses on a mismatch or a missing copy. The checkpoint holds the expanded plan
+with a stable identity for every node (parent scope, flow node id, item id, phase, local id), the
+settings each agent node resolved, every node's outcome, the loop decisions and counters, each
+item's workspace and artifacts, and the event outbox. A node's `started` transition
 is written before the node starts, whether it is an agent node, a command or a repair or check
 phase, and its end is written before any dependent of it starts. The writer replaces the file
 whole, as `lionhub/src/lionhub/orchestration/flow/checkpoint.py::CheckpointWriter` does now, and
@@ -1425,8 +1433,11 @@ node's result into its scope and starts the first unfinished nodes, which receiv
 they would have received uninterrupted. An agent node found `started` and not ended runs again
 from its start, with a new execution number; nothing of the interrupted attempt is reused. For a
 command found `started` and not ended, the resume first ends the process group recorded with that
-transition (SIGTERM, then SIGKILL after one second) if any process of it is alive, then records the
-command `uncertain`. An `uncertain` command blocks its dependents as a failure does (H2), is a
+transition (SIGTERM, then SIGKILL after one second), and only when a live process has the recorded
+leader pid and the recorded start time: by the time of a resume a group id can belong to an
+unrelated group (after a reboot, a long gap or reuse of the id). When that cannot be shown, nothing
+is signalled and the result's `group_gone` is null. Either way the command is then recorded
+`uncertain`. An `uncertain` command blocks its dependents as a failure does (H2), is a
 check error in a repair loop (H5), fails its item and writes the item's terminal event (H8).
 
 `--retry-failed` reruns, with a new execution number for each item it reopens, the nodes that
@@ -1471,7 +1482,8 @@ and `dry_run` prints the same text.
 9. Flags: the G3 item 9 flags, unchanged.
 
 10. Seeds: a `seed` that is not an absolute path to a directory; an entry that is not a directory
-    or a regular file with one link; more than 16,384 files or 1 GiB.
+    or a regular file with one link; more than 16,384 files or 1 GiB; its bytes times the number of
+    item workspaces it seeds over `max_seed_total_bytes`, the refusal showing the multiplication.
 
 A timeout, a cancellation, a launch failure, an executable changed since submit
 (`command.changed`), an approval withdrawn since submit (`command.withdrawn`), a replaced workspace
@@ -1537,13 +1549,16 @@ cannot be refused before the record exists.
   resume makes no new event for a finished item and sends again, under the same id, only an event
   not recorded as delivered.
 - Commands at the edges: a run killed while a command runs is resumed with that group ended and
-  the command `uncertain`, its dependents skipped and its item's event written; a process that
+  the command `uncertain`, its dependents skipped and its item's event written; a recorded group
+  id that now belongs to another live process is not signalled, and the command is recorded
+  `uncertain` with `group_gone` null; a process that
   leaves the group holding a pipe does not hold the node more than one second past its end, and
   the stream is reported cut; a command reading a sign-in file is denied; an entry removed from
   the settings file before launch fails its node `command.withdrawn`.
 - Workspaces: an agent node runs in its scope's workspace; a subdirectory, a symlink or a
   hard-linked file in an output directory fails the collection; a seed file changed after submit
-  fails its item `seed.changed`.
+  fails its item `seed.changed`; a seed whose bytes times its items exceed `max_seed_total_bytes`
+  is refused with the multiplication shown.
 - A version 5 checkpoint is refused by a reader that supports only {1, 2, 4}.
 
 Seatbelt exists only on macOS. The arms that start a command node (L11, the L12 arms,
