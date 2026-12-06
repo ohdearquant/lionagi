@@ -94,7 +94,7 @@
       "__all__ = (\n    \"Engine\",\n    \"EngineRun\",\n    \"CancellationRecord\",\n    \"ChainRun\",\n    \"EngineEvent\",\n    \"EngineBudgetError\",\n    \"EngineResult\",\n    \"JudgeVerdict\",\n    # planning (Planned-DAG shape \u2014 li o flow as an engine)\n    \"PlanningEngine\",\n    \"PlanError\",\n    # research (Tree shape)\n    \"ResearchEngine\",\n    \"FindingEmitted\",\n    \"DepthRequested\",\n    \"ContradictionFound\",\n    # review (Dimensional shape)\n    \"ReviewEngine\",\n    \"IssueFound\",\n    \"DimensionClean\",\n    \"VerifyResult\",\n    \"ReviewVerdict\",\n    \"DEFAULT_DIMENSIONS\",\n    # hypothesis (Chain shape \u2014 evidence chains for decisions)\n    \"HypothesisEngine\",\n    \"HypothesisRun\",\n    \"ChainEvent\",\n    \"FindingPosted\",\n    \"QuestionRaised\",\n    \"EvidenceCollected\",\n    \"HypothesisFormed\",\n    \"ExperimentDesigned\",\n    \"ResultRecorded\",\n    \"ConclusionDrawn\",\n    \"ApplicationMapped\",\n    \"trace_chains\",\n    \"render_evidence\",\n    # coding (Gated-Loop shape); CodeVerifyResult disambiguates the review\n    # engine's VerifyResult at the package level\n    \"CodingEngine\",\n    \"CodingRun\",\n    \"CodingChainEvent\",\n    \"WorkPlanned\",\n    \"ChangeProposed\",\n    \"TestsRan\",\n    \"CodeVerifyResult\",\n    \"CodeResultRecorded\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/engines/checkpoint.py": [
-      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"CheckpointError\",\n    \"StageCheckpoint\",\n    \"input_digest\",\n    \"path_digest\",\n    \"record_unit\",\n    \"workspace_moves\",\n)"
+      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"CheckpointError\",\n    \"StageCheckpoint\",\n    \"check_inputs\",\n    \"input_digest\",\n    \"path_digest\",\n    \"record_unit\",\n    \"workspace_moves\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/engines/coding.py": [
       "__all__ = (\n    \"CodingChainEvent\",\n    \"WorkPlanned\",\n    \"ChangeProposed\",\n    \"TestsRan\",\n    \"VerifyResult\",\n    \"CodeResultRecorded\",\n    \"AutoRepairApplied\",\n    \"WorkAborted\",\n    \"WorkerHeartbeat\",\n    \"WorkerActivity\",\n    \"CodingRun\",\n    \"CodingEngine\",\n    \"_lint_spec\",\n)"
@@ -235,6 +235,7 @@
     "lionhub/src/lionhub/orchestration/engines/checkpoint.py": [
       "CheckpointError",
       "StageCheckpoint",
+      "check_inputs",
       "input_digest",
       "path_digest",
       "record_unit",
