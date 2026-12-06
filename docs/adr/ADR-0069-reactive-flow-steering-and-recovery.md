@@ -1213,10 +1213,15 @@ are.
 
 Approval is the host's, never the graph's. The global settings file (`~/.lionagi/settings.yaml`,
 never a project file) lists `flow_commands`, each entry an `argv` whose first element is an
-absolute path, an optional `network: true` and an optional `max_deadline_seconds`. A node's `argv`
-must equal one entry's `argv` exactly, and its deadline must not exceed that entry's maximum. At
-submit and again at launch the executable must resolve to a regular file, and neither that file nor
-its directory may be writable by the user running the flow. The scheduler's
+absolute path, an optional `network: true`, an optional `max_deadline_seconds` and an optional
+`env`, a map of variable names to literal strings that the host sets for that command. A node's
+`argv` must equal one entry's `argv` exactly, and its deadline must not exceed that entry's
+maximum; the graph itself still sets no variable. At submit the executable must resolve to a
+regular file, and the plan records its resolved path and the sha256 of its content. Before every
+launch, a resume's included, the path is resolved and the file hashed again; a different path or
+digest fails the node with reason `command.changed` and the command does not start. Where the
+executable lives and who can write it are the host's choice when it approves the entry, so a
+toolchain under the user's home is as usable as a program under `/usr/bin`. The scheduler's
 `LIONAGI_SCHEDULER_COMMAND_ALLOWLIST` is not this approval: it holds bare names resolved through
 `PATH`
 (`lionhub/src/lionhub/orchestration/schedule/action_validation.py::_validate_command_allowlisted`).
@@ -1225,16 +1230,20 @@ approves running that code.
 
 A command reads its data from one read-only JSON file whose path is in `FLOW_INPUT_FILE`: the
 scope's `inputs` and the results of the nodes it names. Its environment is built, never inherited:
-a fixed `PATH`, a locale, a private `HOME` and `TMPDIR`, `FLOW_INPUT_FILE` and
-`FLOW_OUTPUT_DIR`. No variable of the flow's own environment reaches it, so no credential,
-`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR` or loader variable does.
+`PATH` set to `/usr/bin:/bin:/usr/sbin:/sbin`, a locale, a private `HOME` and `TMPDIR`,
+`FLOW_INPUT_FILE` and `FLOW_OUTPUT_DIR`, then the entry's `env`, which may replace `PATH` and the
+locale and add variables; an entry whose `env` names `HOME`, `TMPDIR`, `FLOW_INPUT_FILE` or
+`FLOW_OUTPUT_DIR` is refused. No variable of the flow's own environment reaches it, so no
+credential, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR` or loader variable
+does unless the host wrote it into the entry.
 
 It runs under the macOS Seatbelt policy lionagi builds for API tools
 (`lionhub/src/lionhub/tools/_seatbelt.py::SeatbeltPolicy`): writes only under its item workspace
 (H6), its own output directory and its private temporary directory, network only for an entry with
 `network: true`. On a host where that policy cannot be built a command node is refused at submit.
 
-It starts in a new session and is ended as the scheduler ends a command
+Its working directory is its item workspace (H6). It starts in a new session and is ended as the
+scheduler ends a command
 (`lionhub/src/lionhub/orchestration/scheduler/subprocess.py::spawn_and_wait` and `GroupEnd`): at the
 deadline or on cancellation the process group gets SIGTERM, then SIGKILL after one second. Both
 pipes are drained at once and each keeps at most 65,536 bytes.
@@ -1293,9 +1302,12 @@ next check reads.
 Each run of a child (each item, or the single run) gets a fresh directory owned by the run with
 owner-only mode under the run directory, and each node of it its own output directory. Two items
 never share a workspace, so each reads back its own file at the same relative path. Workspaces are
-never deleted: every item reports `workspace: retained, cleanup: not_requested`, and an item that
-never started reports `workspace: not_created`. No git worktree, template copy or cleanup option is
-provided.
+never deleted by the run: every item reports `workspace: retained, cleanup: not_requested`, and an
+item that never started reports `workspace: not_created`. No git worktree, template copy or cleanup
+option is provided. A workspace lives in the run directory, `<LIONAGI_HOME>/runs/<run id>`
+(`lionagi/_paths.py::RUNS_ROOT`), and goes only when that directory is removed. No lionagi command
+removes a run directory today (`li state prune` deletes database rows only), so removing one is the
+user's own act.
 
 After a node ends, the supervisor copies each regular file of its output directory into the run's
 artifact store, outside every child's write roots, recording its path, size and sha256 and the node
@@ -1315,7 +1327,8 @@ order that #5412 set
 (`lionhub/src/lionhub/serve/cli/orchestrate/_orchestration.py::_resolve_worker_model_spec` and
 `_worker_effort_sources`): node, then the run's worker routing, the pack role, the profile and the
 orchestration default. An effort suffix on the node's model counts as the node's effort unless the
-node also sets `effort`. A node value never widens the profile's account, tool or sandbox limits.
+node also sets `effort`. A node value never widens the profile's account, tool or sandbox limits,
+and a profile cannot refuse one (H11).
 A model the account is known not to serve is refused at submit; one whose availability is unknown is
 recorded as unknown. The checkpoint and the node's status record the requested, resolved and sent
 model, effort and workload and which layer gave each.
@@ -1358,8 +1371,15 @@ they would have received uninterrupted. A command that was running when the run 
 as `uncertain` and is not run again unless `--retry-failed` is passed. `--retry-failed` reruns
 failed nodes and the nodes skipped because of them, with a new execution number for each item it
 reopens; it never reopens a `not_selected` phase, never resets the repair count, and never reruns a
-repair that had started. One process at a time holds a run's execution lease; a second resume is
-refused while it is held.
+repair that had started.
+
+The execution lease is an exclusive, non-blocking `flock` on a lock file in the run directory,
+taken before a run or a resume writes anything and held for the life of its process, as an engine
+checkpoint holds its lock
+(`lionhub/src/lionhub/orchestration/engines/checkpoint.py::StageCheckpoint._take_lock`). A second
+run or resume of the same run is refused while it is held. The operating system releases it when
+the holding process ends, however it ends, so a crashed run never blocks its own resume and there
+is no stale lease to clear.
 
 ### H10. Refusals
 
@@ -1378,16 +1398,17 @@ and `dry_run` prints the same text.
    more than `--max-ops`. The refusal shows the multiplication. Nothing is truncated.
 6. Agent nodes: a profile that resolves to nothing from the op's cwd; a model the account is known
    not to serve; an effort or workload the provider does not take; `read_roots` or `read_only`.
-7. Command nodes: an argv no `flow_commands` entry equals; an executable that is not absolute, not
-   a regular file or writable by the user; a missing or out-of-range deadline; a host that cannot
-   build the Seatbelt policy.
+7. Command nodes: an argv no `flow_commands` entry equals; an executable that is not absolute or
+   not a regular file; an entry whose `env` is not a map of strings or names a variable H3 reserves;
+   a missing or out-of-range deadline; a host that cannot build the Seatbelt policy.
 8. Repair: a checked child whose output is not a command node; `max_attempts` not a positive
    integer.
 9. Flags: the G3 item 9 flags, unchanged.
 
-A timeout, a cancellation, a launch failure, an executable or approval changed since submit, a
-replaced workspace, an artifact collection failure and an uncertain command are run outcomes. They
-are recorded on the node; they cannot be refused before the record exists.
+A timeout, a cancellation, a launch failure, an executable changed since submit
+(`command.changed`), an approval withdrawn since submit, a replaced workspace, an artifact
+collection failure and an uncertain command are run outcomes. They are recorded on the node; they
+cannot be refused before the record exists.
 
 ### H11. What this does not promise
 
@@ -1398,6 +1419,12 @@ are recorded on the node; they cannot be refused before the record exists.
 - A notice is written once per item execution; delivery to a receiver is at least once.
 - A command's own side effects are not undone or deduplicated by a resume.
 - Workspaces are kept; deleting them is not part of this amendment.
+- The executable is checked by path and digest before each launch, and can still be replaced in
+  the moment between that check and the exec.
+- Items are kept apart by their working directories. An agent node whose profile runs without a
+  filesystem sandbox can write outside its workspace, into another item's included.
+- A profile cannot refuse a node's `model`, `effort` or `workload` (H7). A profile that holds its
+  model against a node is a separate decision.
 
 ### H12. Tests the implementation carries
 
@@ -1415,15 +1442,41 @@ are recorded on the node; they cannot be refused before the record exists.
   set in the flow's environment, a credential and `GIT_DIR` included, is absent in the command.
 - L12: N = 2 with every check rejecting runs R1 and R2 and fails `loop.exhausted`; G1 passing runs
   no R2; G0 passing runs no repair; exit 2 on a check and a failed repair end the loop as failures.
+- L12 end to end, with no stubbed exit code: the host approves an interpreter running a test file
+  in the item workspace; G0 runs the test and it fails; R1 is a command that edits that file; G1
+  runs the same test and it passes, and the node completes with one repair.
 - L13: two concurrent items write different content to `out.txt` and each reads its own back; each
   item's manifest row lists its artifacts with sha256 and `cleanup: not_requested`.
 - L14: a run stopped after R1 and resumed twice runs G1 once and never R1 again; a resumed node
   receives the results it would have received uninterrupted.
+- The lease: a run whose process is killed while it holds the lease resumes at once, with nothing
+  cleared by hand; a second resume while the first holds the lease is refused.
+- `command.changed`: an executable replaced between submit and launch fails its node and does not
+  start. An entry's `env` reaches the command, and its `PATH` finds a program outside `/usr/bin`.
 - L17: two nodes with different `model` and `effort` send different values to the provider, and the
   status shows what each sent.
 - L19: every item, a failed and a skipped one included, has one event and one manifest row; a
   resume sends no second event for a finished item.
 - A version 5 checkpoint is refused by a reader that supports only {1, 2, 4}.
+
+Seatbelt exists only on macOS. The arms that start a command node (L11, both L12 arms, L13, L14
+and `command.changed`) cannot run on the hosted Linux job; there a command node is refused at
+submit, and that refusal is the Linux arm. Their acceptance is a named macOS run reported by test
+name. The other arms use agent nodes on a scripted provider and run on every host.
+
+### H13. Order of implementation
+
+Four pull requests, each carrying its H12 arms. Each leaves a version 2 file fail-closed for what
+it has not built: a node kind or key the installed release does not run is refused at submit,
+naming it and saying this release does not run it, so nothing is partly run.
+
+1. The version 2 loader, H1 and H2 for agent nodes, H7, checkpoint version 5 with the lease (H9),
+   and refusal groups 1 to 6 and 9. Rows L17, and L14 for agent graphs. `command` and `flow` are
+   refused as not built.
+2. Command nodes (H3), refusal group 7 and their H11 limits. Row L11. `flow` is still refused.
+3. Flow nodes with inputs or items (H4), workspaces and artifacts (H6), notices and the manifest
+   (H8). Rows L09, L10, L13 and L19, and L14 for nested runs. `remediate` is refused as not built.
+4. Bounded repair (H5) and refusal group 8. Row L12.
 
 ## Consequences
 
