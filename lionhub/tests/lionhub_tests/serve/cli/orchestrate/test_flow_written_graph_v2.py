@@ -390,6 +390,49 @@ async def test_a_cancelled_node_stays_started_and_a_resume_reruns_it(
 
 
 @pytest.mark.asyncio
+async def test_a_node_whose_call_ends_cancelled_stays_started_and_a_resume_reruns_it(
+    tmp_path, monkeypatch, runtime
+):
+    from lionagi.operations.node import Operation
+    from lionagi.protocols.types import EventStatus
+
+    source = _v2_source(tmp_path, [_node("a"), _node("b", ["a"]), _node("c")])
+    with monkeypatch.context() as first:
+        env, seen, _ = _engine_env(tmp_path, first)
+        invoke = Operation.invoke
+
+        async def cancel_a(self):
+            # a's call ends cancelled and returns, rather than raising its cancellation.
+            if self._branch.name == "a":
+                self.execution.status = EventStatus.CANCELLED
+                return
+            await invoke(self)
+
+        first.setattr(Operation, "invoke", cancel_a)
+        env.run.checkpoint_path = tmp_path / "first.json"
+        await _run(env, source)
+    assert list(seen) == ["c"], "a ran, or b ran after a was cancelled"
+    checkpoint = json.loads(env.run.checkpoint_path.read_text())
+    assert {key: (op["status"], op.get("execution")) for key, op in checkpoint["ops"].items()} == {
+        "a": ("started", 1),
+        "b": ("skipped", None),
+        "c": ("completed", 1),
+    }, checkpoint["ops"]
+
+    resumed, seen, _ = _engine_env(tmp_path, monkeypatch)
+    resumed.run.checkpoint_path = tmp_path / "resumed.json"
+    await _run(resumed, source, resume_checkpoint=checkpoint)
+
+    assert sorted(seen) == ["a", "b"]
+    ops = json.loads(resumed.run.checkpoint_path.read_text())["ops"]
+    assert {key: (op["status"], op.get("execution")) for key, op in ops.items()} == {
+        "a": ("completed", 2),
+        "b": ("completed", 1),
+        "c": ("completed", 1),
+    }
+
+
+@pytest.mark.asyncio
 async def test_a_resume_refuses_a_planned_node_setting_of_the_wrong_shape(
     tmp_path, monkeypatch, runtime
 ):

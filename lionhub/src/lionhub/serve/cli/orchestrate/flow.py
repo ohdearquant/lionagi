@@ -2243,8 +2243,11 @@ async def _execute_dag(
             return
         executor = _executor_ref.get("executor")
         status = operation.execution.status
-        # A cancelled node never reaches this hook (its cancellation is raised past it), so
-        # its entry stays ``started`` and a resume runs it again.
+        if status == EventStatus.CANCELLED:
+            # A cancelled node keeps its start as the last word, so a resume runs it again
+            # under a new execution number. One whose cancellation is raised never reaches
+            # this hook; this is one whose call ended cancelled without raising.
+            return
         if status == EventStatus.SKIPPED:
             outcome = "skipped"
         elif status == EventStatus.COMPLETED and operation.id not in executor.failed_operations:
