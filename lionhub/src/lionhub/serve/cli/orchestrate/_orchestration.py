@@ -1099,6 +1099,60 @@ def _worker_mcp_hand_off(servers: dict | None, *, contained: bool) -> tuple[dict
     return servers, servers is not None
 
 
+def _is_or_holds(root: str | os.PathLike[str], target: Path) -> bool:
+    """Whether the directory *root* is *target* or one of its ancestors.
+
+    Compared by identity (device and inode) with *target* and each of its ancestors, as written
+    and as resolved, since a spelling is not an identity: on a case-insensitive volume two
+    spellings name one directory. The resolved spelling covers a *target* that does not exist
+    yet.
+    """
+    real_root = os.path.realpath(os.path.expanduser(os.fspath(root)))
+    real_target = Path(os.path.realpath(target))
+    try:
+        found = os.stat(real_root)
+    except OSError:
+        found = None
+    if found is not None:
+        candidates = (target, *target.parents, real_target, *real_target.parents)
+        for directory in dict.fromkeys(candidates):
+            try:
+                info = os.stat(directory)
+            except OSError:
+                continue
+            if (info.st_dev, info.st_ino) == (found.st_dev, found.st_ino):
+                return True
+    return str(real_target) == real_root or str(real_target).startswith(
+        real_root.rstrip(os.sep) + os.sep
+    )
+
+
+def _refuse_roots_holding_run_state(cwd: str | None, save_dir: str | None) -> None:
+    """Refuse a run whose workers could write the directory every run's state is kept in.
+
+    Every CLI worker but a light codex one may write the project directory, and the ``--save``
+    directory holds each worker's output directory. The runs directory holds what this process
+    and later ones read back to decide what a run does next: each run's record, checkpoint,
+    item records and child flows. The sandboxes do not all keep a child out of a path inside a
+    directory it may write, so a project or ``--save`` directory that is the runs directory or
+    holds it is refused, before any model is built or run directory made. A directory inside
+    the runs directory is a run's own and is not refused here.
+    """
+    from lionhub.orchestration import runs
+
+    runs_root = Path(runs.RUNS_ROOT)
+    roots = [("the project directory", cwd if cwd is not None else os.getcwd())]
+    if save_dir is not None:
+        roots.append(("the --save directory", save_dir))
+    for what, root in roots:
+        if _is_or_holds(root, runs_root):
+            raise ConfigurationError(
+                f"{what} {os.fspath(root)!r} is or holds the runs directory {str(runs_root)!r}, "
+                "which the run's workers could then write; start the run from a project "
+                "directory that does not hold it, and save outside it."
+            )
+
+
 async def setup_orchestration(
     *,
     pattern_name: str,
@@ -1135,6 +1189,7 @@ async def setup_orchestration(
     # Fail fast: a nonexistent --cwd must never silently spawn into a
     # provider-created directory. Forward the tilde-expanded path (providers never expand `~`).
     cwd = validate_cwd_exists(cwd)
+    _refuse_roots_holding_run_state(cwd, save_dir)
 
     cache_cancelled_exc_class()
 
