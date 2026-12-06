@@ -72,6 +72,7 @@ from lionhub.orchestration.flow.workspace_files import (
     WorkspaceFileError,
     collect_artifacts,
     copy_seed,
+    replace_file,
     valid_artifact_records,
     valid_seed_listing,
 )
@@ -3942,11 +3943,16 @@ async def _execute_dag(
         if result["agent_id"] in _command_agents or result["agent_id"] in _controller_agents:
             # A command's output directory is its own: the run writes nothing into it (H3).
             return
-        with contextlib.suppress(OSError):
+        try:
             agent_dir = env.run.agent_artifact_dir(result["agent_id"])
             agent_dir.mkdir(parents=True, exist_ok=True)
-            # A qualified id's directory is its segments; the file takes its last (H4).
-            (agent_dir / _response_file(result["id"])).write_text(result["response"])
+            # A qualified id's directory is its segments; the file takes its last (H4). The
+            # node can write that directory, so what it left under the name is replaced,
+            # never written through (H6).
+            replace_file(agent_dir / _response_file(result["id"]), result["response"].encode())
+        except (OSError, ValueError):
+            # ValueError: the directory resolves outside the artifact root, and is refused.
+            logger.warning("the response file of %s was not written", result["id"], exc_info=True)
 
     def _result_status(nid: str) -> str:
         # What the node's run came to. Only a completed node's response is output: a
@@ -4272,7 +4278,7 @@ def _finalize_flow(
 
     if synthesis_result:
         try:
-            env.run.synthesis_path.write_text(synthesis_result["response"])
+            replace_file(env.run.synthesis_path, synthesis_result["response"].encode())
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "flow finalize: writing the synthesis artifact failed; the run "
@@ -4360,13 +4366,24 @@ def _finalize_flow(
     if show_graph:
 
         def _write_graph_image() -> None:
+            import io
+            import tempfile
+
             from lionagi.operations._visualize_graph import visualize_graph
 
-            visualize_graph(
-                env.builder,
-                title=f"Flow DAG — {len(assignments)} assignments (+{n_spawned} spawned)",
-                save_path=str(env.run.dag_image_path),
-            )
+            # Drawn in a private directory, then put in place like the response files: the
+            # artifact directory may be one a node can write.
+            image = env.run.dag_image_path
+            with tempfile.TemporaryDirectory() as scratch:
+                drawn = Path(scratch) / image.name
+                with contextlib.redirect_stdout(io.StringIO()):
+                    visualize_graph(
+                        env.builder,
+                        title=f"Flow DAG — {len(assignments)} assignments (+{n_spawned} spawned)",
+                        save_path=str(drawn),
+                    )
+                replace_file(image, drawn.read_bytes())
+            print(f"Graph saved: {image}")
 
         _guard_finalize_step("graph", _write_graph_image)
 

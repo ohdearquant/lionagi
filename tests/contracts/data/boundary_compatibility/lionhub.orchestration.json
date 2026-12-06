@@ -130,7 +130,7 @@
       "__all__ = (\n    \"COMMAND_ASSIGNEE\",\n    \"FLOW_ASSIGNEE\",\n    \"GRAPH_COPY_FILENAME\",\n    \"GRAPH_SOURCES_DIRNAME\",\n    \"MAX_GRAPH_BYTES\",\n    \"MAX_GRAPH_NODES\",\n    \"SINGLE_RUN_ITEM\",\n    \"FlowGraphError\",\n    \"GraphItem\",\n    \"GraphNode\",\n    \"GraphSource\",\n    \"PlannedNode\",\n    \"check_graph\",\n    \"check_graph_commands\",\n    \"check_graph_models\",\n    \"check_graph_seeds\",\n    \"graph_flag_refusal\",\n    \"load_graph\",\n    \"load_graph_record\",\n    \"write_graph_copy\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/workspace_files.py": [
-      "__all__ = (\n    \"ARTIFACT_STORE_DIRNAME\",\n    \"MAX_ARTIFACT_BYTES\",\n    \"MAX_ARTIFACT_FILES\",\n    \"MAX_SEED_BYTES\",\n    \"MAX_SEED_FILES\",\n    \"Collection\",\n    \"WorkspaceFileError\",\n    \"collect_artifacts\",\n    \"copy_seed\",\n    \"list_seed\",\n    \"valid_artifact_records\",\n    \"valid_seed_listing\",\n)"
+      "__all__ = (\n    \"ARTIFACT_STORE_DIRNAME\",\n    \"MAX_ARTIFACT_BYTES\",\n    \"MAX_ARTIFACT_FILES\",\n    \"MAX_SEED_BYTES\",\n    \"MAX_SEED_FILES\",\n    \"Collection\",\n    \"WorkspaceFileError\",\n    \"collect_artifacts\",\n    \"copy_seed\",\n    \"list_seed\",\n    \"open_replacing\",\n    \"replace_file\",\n    \"valid_artifact_records\",\n    \"valid_seed_listing\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/json_file.py": [
       "__all__ = (\"JsonFile\", \"read_json_file\")"
@@ -400,6 +400,8 @@
       "collect_artifacts",
       "copy_seed",
       "list_seed",
+      "open_replacing",
+      "replace_file",
       "valid_artifact_records",
       "valid_seed_listing"
     ],

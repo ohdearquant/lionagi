@@ -22,6 +22,7 @@ from lionagi.session.exchange import Exchange
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
 from lionhub.orchestration import plan
 from lionhub.orchestration.console import log_error, progress, warn
+from lionhub.orchestration.flow.workspace_files import replace_file
 from lionhub.orchestration.job import classify_exception
 from lionhub.orchestration.prompts import SYNTHESIS_INSTRUCTION
 from lionhub.orchestration.spawn import parse_model_spec, strip_connector_grant
@@ -574,7 +575,9 @@ async def _run_fanout_inner(
         }
         artifact_path = env.run.artifact_root / f"worker_{worker_number}.md"
         try:
-            artifact_path.write_text(response_text)
+            # A worker may be able to write the artifact directory: what it left under the
+            # name is replaced, never written through.
+            replace_file(artifact_path, response_text.encode())
         except OSError as exc:
             artifact_failures[worker_number] = {
                 "worker": worker_number,
@@ -739,7 +742,7 @@ async def _run_fanout_inner(
         output = _format_result_text(worker_results, synthesis_result)
 
     if synthesis_result:
-        env.run.synthesis_path.write_text(synthesis_result["response"])
+        replace_file(env.run.synthesis_path, synthesis_result["response"].encode())
     progress(f"Saved to {env.run.artifact_root}")
 
     if env.team_data:

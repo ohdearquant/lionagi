@@ -13,6 +13,10 @@ has its own.
 from __future__ import annotations
 
 import hashlib
+import logging
+import os
+import shutil
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,6 +27,7 @@ from lionhub.orchestration.flow import graph as graph_module
 from lionhub.orchestration.flow import workspace_files
 from lionhub.orchestration.flow.command import scope_workspace_path
 from lionhub.orchestration.flow.graph import check_graph_seeds, load_graph
+from lionhub.orchestration.runs import RunDir
 from lionhub.serve.cli.orchestrate import flow as flow_module
 from lionhub.serve.cli.orchestrate.flow import FlowPlanError
 
@@ -275,6 +280,105 @@ async def test_a_node_of_a_graph_without_a_flow_node_leaves_out_its_response_fil
     checkpoint = _checkpoint(env.run.checkpoint_path)
     assert checkpoint["ops"]["a"]["status"] == "completed"
     assert checkpoint["ops"]["a"]["artifacts"] == [_record(env, "a", "x.txt", b"x")]
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["file link", "directory link", "fifo"])
+async def test_what_a_node_leaves_under_its_response_file_name_is_replaced_not_written_through(
+    tmp_path, tmp_path_factory, monkeypatch, runtime, kind
+):
+    """A link under the response file's name pointing outside the run, to a file or to a
+    directory, leaves its target as it was; a FIFO there does not hold the run. Either way
+    the name ends as a regular, owner-only file holding the node's response."""
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch)
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "victim.txt").write_text("kept")
+    output = env.run.agent_artifact_dir("a")
+    output.mkdir(parents=True)
+    name = output / "a.md"
+    if kind == "file link":
+        name.symlink_to(outside / "victim.txt")
+    elif kind == "directory link":
+        name.symlink_to(outside, target_is_directory=True)
+    else:
+        os.mkfifo(name)
+    source = load_graph(_write(tmp_path / "graph.json", {"version": 2, "nodes": [_node("a")]}))
+
+    await _run(env, source)
+
+    entry = _checkpoint(env.run.checkpoint_path)["ops"]["a"]
+    # The name is checked when the node's files are collected, like any other entry.
+    assert (entry["status"], entry["response"]["reason"]) == ("failed", "artifact.collection")
+    info = os.lstat(name)
+    assert (stat.S_ISREG(info.st_mode), stat.S_IMODE(info.st_mode)) == (True, 0o600)
+    assert "a output" in name.read_text()
+    assert sorted(os.listdir(output)) == ["a.md"]
+    assert sorted(os.listdir(outside)) == ["victim.txt"]
+    assert (outside / "victim.txt").read_text() == "kept"
+
+
+@pytest.mark.asyncio
+async def test_a_response_file_that_cannot_be_put_in_place_is_logged_and_the_run_ends(
+    tmp_path, monkeypatch, runtime, caplog
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch)
+    output = env.run.agent_artifact_dir("a")
+    (output / "a.md").mkdir(parents=True)
+    (output / "a.md" / "kept.txt").write_text("kept")
+    source = load_graph(_write(tmp_path / "graph.json", {"version": 2, "nodes": [_node("a")]}))
+
+    with caplog.at_level(logging.WARNING, logger=flow_module.logger.name):
+        await _run(env, source)
+
+    assert _statuses(_checkpoint(env.run.checkpoint_path))["a"] == "failed"
+    assert (output / "a.md" / "kept.txt").read_text() == "kept"
+    assert sorted(os.listdir(output)) == ["a.md"]
+    logged = [
+        r for r in caplog.records if r.getMessage() == "the response file of a was not written"
+    ]
+    assert len(logged) == 1
+    assert logged[0].exc_info is not None
+
+
+@pytest.mark.asyncio
+async def test_an_output_directory_replaced_by_a_link_out_of_the_run_gets_no_response_file(
+    tmp_path, tmp_path_factory, monkeypatch, runtime, caplog
+):
+    """A later worker that can write the artifact root replaces an earlier node's output
+    directory with a link pointing outside it: that node's response file is refused and
+    logged, nothing is written where the link points, and the nodes after it still get
+    theirs."""
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch)
+    # The run's own directory check, which refuses a directory resolving outside its root.
+    env.run.agent_artifact_dir = lambda agent_id: RunDir.agent_artifact_dir(env.run, agent_id)
+    outside = tmp_path_factory.mktemp("outside")
+    worker = Branch.operate
+
+    async def replacing_a(self, **kwargs):
+        if self.name == "b":
+            shutil.rmtree(env.run.artifact_root / "a")
+            (env.run.artifact_root / "a").symlink_to(outside, target_is_directory=True)
+        return await worker(self, **kwargs)
+
+    monkeypatch.setattr(Branch, "operate", replacing_a)
+    graph = {"version": 2, "nodes": [_node("a"), _node("b", ["a"])]}
+    source = load_graph(_write(tmp_path / "graph.json", graph))
+
+    with caplog.at_level(logging.WARNING, logger=flow_module.logger.name):
+        await _run(env, source)
+
+    assert list(outside.iterdir()) == []
+    assert "b output" in (env.run.artifact_root / "b" / "b.md").read_text()
+    logged = [
+        r for r in caplog.records if r.getMessage() == "the response file of a was not written"
+    ]
+    assert len(logged) == 1
+    # Refused by the artifact root check, before any directory is opened.
+    assert logged[0].exc_info[0] is ValueError
 
 
 @pytest.mark.asyncio

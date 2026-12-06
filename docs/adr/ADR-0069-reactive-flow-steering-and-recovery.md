@@ -1376,7 +1376,11 @@ the response into the node's output directory after the graph ends, named for th
 of the node's id (`w.md` for `F/x/w`), so collection skips that name after checking it like any
 other entry, and a node run again on resume, which finds the earlier run's response file there,
 lists the same artifacts. A command node's output directory is its own, so a file of that name
-there is an artifact. Collection is flat: a subdirectory, a symlink, a device, a FIFO,
+there is an artifact. The run never writes through what a node left under the response file's
+name: it creates a new owner-only file in the directory, exclusively and without following a link,
+and renames it over the name, so a link there is replaced and a FIFO is never opened; a response
+that cannot be put in place is logged, and the run goes on.
+Collection is flat: a subdirectory, a symlink, a device, a FIFO,
 a socket or a file with more than one link is not copied and fails the node with reason
 `artifact.collection`, its result kept beside the reason; a node whose own work failed keeps its
 own reason, and what it left is still listed. Each file is opened without following links and

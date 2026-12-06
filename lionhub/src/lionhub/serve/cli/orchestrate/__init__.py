@@ -870,13 +870,17 @@ def run_orchestrate(args: argparse.Namespace) -> int:
             import uuid as _uuid
             from pathlib import Path as _Path
 
+            from lionhub.orchestration.flow.workspace_files import open_replacing
+
             bg_session_id = str(_uuid.uuid4())
             bg_args = [a for a in sys.argv[1:] if a != "--background"]
             log_root = _Path(args.save).expanduser()
             log_root.mkdir(parents=True, exist_ok=True)
             log_path = log_root / "flow.log"
             bg_env = {**_os.environ, "LIONAGI_SESSION_ID": bg_session_id}
-            with open(log_path, "w") as log_f:
+            # The --save directory may be one an earlier run's worker could write: the log
+            # replaces what stands under its name rather than writing through it.
+            with open(open_replacing(log_path), "w") as log_f:
                 proc = subprocess.Popen(  # noqa: S603
                     [sys.executable, "-m", "lionhub.serve.cli", *bg_args],
                     stdout=log_f,
