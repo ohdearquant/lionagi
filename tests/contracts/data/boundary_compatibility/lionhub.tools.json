@@ -49,7 +49,7 @@
       "__all__ = (\"ReaderTool\", \"EditorTool\")"
     ],
     "lionhub/src/lionhub/tools/khive_injection.py": [
-      "__all__ = (\n    \"RecallPolicy\",\n    \"ComposePolicy\",\n    \"WritebackPolicy\",\n    \"KhiveInjectionPolicy\",\n    \"KhiveInjectionProvider\",\n)"
+      "__all__ = (\n    \"RecallPolicy\",\n    \"ComposePolicy\",\n    \"GraphPolicy\",\n    \"WritebackPolicy\",\n    \"KhiveInjectionPolicy\",\n    \"KhiveInjectionProvider\",\n)"
     ],
     "lionhub/src/lionhub/tools/sandbox_backend.py": [
       "__all__ = (\n    \"ExecutionLimits\",\n    \"ExecutionTarget\",\n    \"SubstrateStreamEvent\",\n    \"BackendName\",\n    \"CellKind\",\n    \"ColdStartClass\",\n    \"Capabilities\",\n    \"ProvisionSpec\",\n    \"Handle\",\n    \"Cell\",\n    \"CellResult\",\n    \"SandboxBackend\",\n    \"DIFF_ARTIFACT\",\n    \"LocalWorktreeBackend\",\n    \"DaytonaBackend\",\n    \"get_backend\",\n    \"select_backend_for_cell\",\n)"
@@ -149,6 +149,7 @@
     ],
     "lionhub/src/lionhub/tools/khive_injection.py": [
       "ComposePolicy",
+      "GraphPolicy",
       "KhiveInjectionPolicy",
       "KhiveInjectionProvider",
       "RecallPolicy",
