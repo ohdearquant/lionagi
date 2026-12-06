@@ -8,6 +8,8 @@ input and of the settings that shape stage output, and each completed stage unit
 events. A run handed a checkpoint path writes the file when it finds none and resumes from
 it when it finds one. One run at a time holds a checkpoint: a sibling ``<checkpoint>.lock``
 carries an exclusive, non-blocking lock for as long as the run has the checkpoint open.
+A checkpoint made from the builder of that input reads it again before each save, and
+saves nothing more once it differs from what the digest was taken over.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import json
 import os
 import stat
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +36,7 @@ __all__ = (
     "CHECKPOINT_VERSION",
     "CheckpointError",
     "StageCheckpoint",
+    "check_inputs",
     "input_digest",
     "path_digest",
     "record_unit",
@@ -50,10 +53,35 @@ class CheckpointError(RuntimeError):
     """A checkpoint this run cannot use; the message names the file and the reason."""
 
 
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+
+
 def input_digest(payload: Mapping[str, Any]) -> str:
     """SHA-256 over the canonical JSON of *payload*, the input and the settings stage output depends on."""
-    text = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+
+
+def _changed_keys(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    return [
+        key
+        for key in sorted(set(before) | set(after))
+        if key not in before
+        or key not in after
+        or _canonical(before[key]) != _canonical(after[key])
+    ]
+
+
+def _changed_inputs(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    """The inputs that differ, as ``key``, or as ``key.subkey`` inside a mapping on both sides."""
+    names: list[str] = []
+    for key in _changed_keys(before, after):
+        old, new = before.get(key), after.get(key)
+        if isinstance(old, Mapping) and isinstance(new, Mapping):
+            names.extend(f"{key}.{sub}" for sub in _changed_keys(old, new))
+        else:
+            names.append(key)
+    return names
 
 
 def path_digest(path: Path) -> str:
@@ -118,6 +146,12 @@ class StageCheckpoint:
     file atomically. Once :meth:`close` has released the lock nothing more is written, so a
     stage that finishes after its run let the checkpoint go cannot interleave with the next
     holder's units.
+
+    The input digest is given either as *digest* or as *inputs*, a callable returning the
+    payload :func:`input_digest` is taken over. A checkpoint given *inputs* reads them again
+    at each :meth:`check`, which :meth:`record` runs first, so a setting the run changed
+    after the checkpoint was made stops the saves instead of being saved under a digest
+    that does not describe it.
     """
 
     def __init__(
@@ -125,13 +159,23 @@ class StageCheckpoint:
         path: str | os.PathLike[str],
         *,
         engine: str,
-        digest: str,
+        digest: str | None = None,
+        inputs: Callable[[], Mapping[str, Any]] | None = None,
         event_types: Iterable[type[BaseModel]],
     ) -> None:
         self.path = Path(path).expanduser()
         self.lock_path = self.path.with_name(self.path.name + ".lock")
         self.engine = engine
-        self.digest = digest
+        self._inputs = inputs
+        self._opened_inputs = ""
+        self._inputs_changed: str | None = None
+        if inputs is not None and digest is None:
+            self._opened_inputs = _canonical(inputs())
+            self.digest = hashlib.sha256(self._opened_inputs.encode("utf-8")).hexdigest()
+        elif inputs is None and digest is not None:
+            self.digest = digest
+        else:
+            raise TypeError("StageCheckpoint takes exactly one of digest and inputs")
         self._types = {cls.__name__: cls for cls in event_types}
         self._units: dict[str, dict[str, Any]] = {}
         self._lock_fd: int | None = None
@@ -198,6 +242,29 @@ class StageCheckpoint:
         state = self._units[unit].get("state")
         return dict(state) if isinstance(state, dict) else None
 
+    @property
+    def inputs_changed(self) -> str | None:
+        """Why the checkpoint saves no further unit, once :meth:`check` has seen a change."""
+        return self._inputs_changed
+
+    def check(self) -> None:
+        """Raise :class:`CheckpointError` once an input differs from when the digest was taken.
+
+        Only a checkpoint given *inputs* is checked, and only while it is open. The error
+        names each input that changed. Once a change is seen, every later check raises the
+        same error, even after the setting is put back: a unit that finished in between may
+        have run under the changed setting.
+        """
+        if self._inputs is None or self._lock_fd is None:
+            return
+        if self._inputs_changed is None:
+            now = _canonical(self._inputs())
+            if now == self._opened_inputs:
+                return
+            names = ", ".join(_changed_inputs(json.loads(self._opened_inputs), json.loads(now)))
+            self._inputs_changed = f"saves no further unit: {names} changed after the run opened it"
+        raise self._refuse(self._inputs_changed)
+
     # -- writing ----------------------------------------------------------------
 
     def record(
@@ -207,9 +274,13 @@ class StageCheckpoint:
         *,
         state: Mapping[str, Any] | None = None,
     ) -> None:
-        """Add or replace *unit* and rewrite the file; nothing is written once closed."""
+        """Add or replace *unit* and rewrite the file; nothing is written once closed.
+
+        Raises :class:`CheckpointError` when :meth:`check` does.
+        """
         if self._lock_fd is None:
             return
+        self.check()
         entry: dict[str, Any] = {
             "events": [
                 {"type": type(event).__name__, "data": event.model_dump(mode="json")}
@@ -363,6 +434,26 @@ class StageCheckpoint:
             raise
 
 
+def check_inputs(run: Any) -> bool:
+    """Say whether the inputs of the run's checkpoint still hold, reporting the first change.
+
+    True for a run with no checkpoint. The first change seen is reported on the run as a
+    ``checkpoint_inputs_changed`` notice naming what changed; the run goes on, and its
+    checkpoint saves no further unit.
+    """
+    store = getattr(run, "_checkpoint", None)
+    if store is None:
+        return True
+    seen = store.inputs_changed is not None
+    try:
+        store.check()
+    except CheckpointError as exc:
+        if not seen:
+            run.notify("checkpoint_inputs_changed", error=str(exc))
+        return False
+    return True
+
+
 def record_unit(
     run: Any,
     unit: str,
@@ -373,10 +464,11 @@ def record_unit(
     """Save *unit* to the run's checkpoint, if it has one, and say whether it was saved.
 
     A write that fails is reported on the run as ``checkpoint_write_failed`` and the run
-    goes on: the file keeps its last complete state, so a resume repeats that unit.
+    goes on: the file keeps its last complete state, so a resume repeats that unit. Nothing
+    is saved once the checkpoint's inputs changed (:func:`check_inputs`).
     """
     store = getattr(run, "_checkpoint", None)
-    if store is None:
+    if store is None or not check_inputs(run):
         return False
     try:
         store.record(unit, events, state=state)

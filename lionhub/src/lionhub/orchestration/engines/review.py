@@ -31,7 +31,7 @@ from lionagi.ln.concurrency._compat import (
 )
 from lionhub.agent.casts.emission import Finding, Verdict
 
-from .checkpoint import StageCheckpoint, input_digest, record_unit
+from .checkpoint import StageCheckpoint, record_unit
 from .engine import Engine, EngineEvent, EngineRun, check_max_tokens
 
 __all__ = (
@@ -889,8 +889,11 @@ class ReviewEngine(Engine):
     ) -> StageCheckpoint:
         """Lock and read *checkpoint* for this artifact and these settings, or raise."""
         stages = ("review", "review_fallback", "verify", "verdict")
-        digest = input_digest(
-            {
+
+        def inputs() -> dict[str, Any]:
+            # Read again before each save and each agent build, so a setting changed
+            # during the run stops the saves rather than being saved under this digest.
+            return {
                 "artifact": artifact,
                 "dimensions": list(dims),
                 "verify_severities": sorted(self.verify_severities),
@@ -907,11 +910,11 @@ class ReviewEngine(Engine):
                 "efforts": {stage: self.effort_for(stage) for stage in stages},
                 **self._pack_digest((self.reviewer_role, self.verifier_role, self.synthesis_role)),
             }
-        )
+
         return StageCheckpoint(
             checkpoint,
             engine="review",
-            digest=digest,
+            inputs=inputs,
             event_types=(IssueFound, DimensionClean, VerifyResult),
         ).open()
 

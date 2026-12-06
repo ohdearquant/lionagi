@@ -38,6 +38,8 @@ from lionhub._request_refusals import _GATED_REFUSALS, _JUDGE_REFUSALS, _AgentSe
 from lionhub.agent import AgentSpec, create_agent
 from lionhub.agent.casts.pack import Pack
 
+from .checkpoint import check_inputs
+
 if TYPE_CHECKING:
     from lionagi.protocols.generic.pile import Pile
     from lionagi.session.branch import Branch
@@ -888,6 +890,9 @@ class EngineRun:
         _effort_origin: str | None = None,
         _model_origin: str | None = None,
     ) -> Branch:
+        # A checkpointed run whose saved settings changed since it opened saves no more
+        # units; the first agent built after the change reports it.
+        check_inputs(self)
         # Before the budget is spent: a stage that cannot hold its role's deny_read never builds.
         _refuse_stage_deny_read(role)
         # Likewise a role the engine's pack does not name: its agent would carry no policy.

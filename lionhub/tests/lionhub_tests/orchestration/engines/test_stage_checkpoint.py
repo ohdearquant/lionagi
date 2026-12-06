@@ -17,10 +17,12 @@ from pydantic import BaseModel
 
 from lionhub.orchestration.engines import checkpoint as checkpoint_module
 from lionhub.orchestration.engines import coding as coding_module
+from lionhub.orchestration.engines import engine as engine_module
 from lionhub.orchestration.engines.checkpoint import (
     CHECKPOINT_VERSION,
     CheckpointError,
     StageCheckpoint,
+    check_inputs,
     input_digest,
     path_digest,
     record_unit,
@@ -1160,3 +1162,205 @@ async def test_coding_guard_reads_a_real_repository(tmp_path, monkeypatch):
     (ws / "README").write_text("edited\n")
     with pytest.raises(CheckpointError, match="moved: README"):
         await reopen()
+
+
+# -- inputs changed during the run ----------------------------------------------
+
+
+def _settings():
+    return {"task": "t", "models": {"plan": "a", "implement": "b"}}
+
+
+def _input_store(path, settings) -> StageCheckpoint:
+    # The same mapping every time, so a change made in place is what the store must see.
+    return StageCheckpoint(path, engine="test", inputs=lambda: settings, event_types=(_Ev,))
+
+
+@pytest.mark.parametrize("digest", [None, "d1"])
+def test_a_checkpoint_takes_exactly_one_of_digest_and_inputs(tmp_path, digest):
+    inputs = None if digest is None else _settings
+    with pytest.raises(TypeError, match="exactly one of digest and inputs"):
+        StageCheckpoint(
+            tmp_path / "ckpt.json", engine="test", digest=digest, inputs=inputs, event_types=()
+        )
+
+
+def test_a_checkpoint_made_from_inputs_saves_nothing_once_they_change(tmp_path):
+    path = tmp_path / "ckpt.json"
+    settings = _settings()
+    store = _input_store(path, settings).open()
+    try:
+        assert store.digest == input_digest(_settings())
+        store.check()
+        store.record("a", [_Ev(text="one")])
+        assert store.inputs_changed is None
+        settings["models"]["plan"] = "c"
+        settings["task"] = "u"
+        reason = "saves no further unit: models.plan, task changed after the run opened it"
+        with pytest.raises(CheckpointError, match=re.escape(f"checkpoint {path} {reason}")):
+            store.record("b", [_Ev(text="two")])
+        assert store.inputs_changed == reason
+        # Put back, the refusal stands: a unit that finished in between may have run
+        # under the changed setting.
+        settings.update(_settings())
+        with pytest.raises(CheckpointError, match=re.escape(reason)):
+            store.record("b", [_Ev(text="two")])
+        # Dropping a unit records nothing, so it is still written.
+        store.discard(["a"])
+    finally:
+        store.close()
+    doc = json.loads(path.read_text())
+    assert doc["input_digest"] == input_digest(_settings())
+    assert doc["units"] == []
+
+
+def test_a_closed_checkpoint_does_not_check_its_inputs(tmp_path):
+    settings = _settings()
+    store = _input_store(tmp_path / "ckpt.json", settings).open()
+    store.close()
+    settings["task"] = "u"
+    store.check()
+    assert store.inputs_changed is None
+
+
+@pytest.mark.parametrize(
+    ("change", "named"),
+    [
+        (lambda s: s.update(pack={"plan": {"model": "m"}}), "pack"),
+        (lambda s: s["models"].pop("implement"), "models.implement"),
+        (lambda s: s["models"].update(verify="v"), "models.verify"),
+        (lambda s: s.update(task={"text": "t"}), "task"),
+        (lambda s: s.update(models="one"), "models"),
+    ],
+)
+def test_a_changed_input_is_named_by_its_key(tmp_path, change, named):
+    settings = _settings()
+    store = _input_store(tmp_path / "ckpt.json", settings).open()
+    try:
+        change(settings)
+        with pytest.raises(CheckpointError, match=re.escape(f": {named} changed after")):
+            store.check()
+    finally:
+        store.close()
+
+
+def test_record_unit_reports_a_changed_input_once_and_saves_nothing_more(tmp_path):
+    path = tmp_path / "ckpt.json"
+    settings = _settings()
+    store = _input_store(path, settings).open()
+    notes: list = []
+
+    class _Run:
+        _checkpoint = store
+
+        def notify(self, kind, **data):
+            notes.append((kind, data))
+
+    run = _Run()
+    try:
+        assert check_inputs(run) is True
+        assert record_unit(run, "a", [_Ev(text="one")]) is True
+        settings["task"] = "u"
+        assert record_unit(run, "b", [_Ev(text="two")]) is False
+        assert check_inputs(run) is False
+        assert record_unit(run, "c", [_Ev(text="three")]) is False
+    finally:
+        store.close()
+    reason = f"checkpoint {path} saves no further unit: task changed after the run opened it"
+    assert notes == [("checkpoint_inputs_changed", {"error": reason})]
+    assert [u["unit"] for u in json.loads(path.read_text())["units"]] == ["a"]
+
+
+def test_check_inputs_passes_a_run_without_a_checkpoint():
+    class _Run:
+        def notify(self, kind, **data):
+            raise AssertionError(kind)
+
+    assert check_inputs(_Run()) is True
+
+
+def _changed(notes):
+    return [n["error"] for n in notes if n.get("type") == "checkpoint_inputs_changed"]
+
+
+@pytest.mark.asyncio
+async def test_coding_saves_no_unit_after_a_setting_changes_during_the_run(tmp_path, monkeypatch):
+    ws, git, ckpt = _workspace(tmp_path)
+    notes: list = []
+    eng, run = _coding(git, monkeypatch, notes=notes, max_fix_rounds=0)
+
+    def change_the_model_and_write_foo():
+        eng.models["implement"] = "provider/another-model"
+        (ws / "foo.py").write_text("x = 1\n")
+        git.listed["foo.py"] = "??"
+
+    change = ChangeProposed(summary="add foo", files_touched=["foo.py"], plan_ref="W-1")
+    agents = {
+        "plan": _Agent(run, [WorkPlanned(approach="add foo")]),
+        "implement": _Agent(run, [change], before=change_the_model_and_write_foo),
+        "verify": _verdict(run),
+    }
+
+    async def make(role, *, name=None, **kw):
+        return agents[name]
+
+    monkeypatch.setattr(run, "make_agent", make)
+    await eng._run(run, "add foo", test_cmd=_FAIL, workspace=str(ws), checkpoint=str(ckpt))
+    assert [u["unit"] for u in json.loads(ckpt.read_text())["units"]] == ["plan"]
+    (error,) = _changed(notes)
+    assert error.endswith("saves no further unit: models.implement changed after the run opened it")
+    assert not [n for n in notes if n.get("type") == "checkpoint_write_failed"]
+
+
+@pytest.mark.asyncio
+async def test_review_saves_no_unit_after_a_setting_changes_during_the_run(tmp_path):
+    dims = ("correctness",)
+    path = tmp_path / "ckpt.json"
+    notes: list = []
+    eng = ReviewEngine(dimensions=dims)
+    run = eng.new_run(on_event=notes.append)
+    events = {"review-correctness": DimensionClean(dimension="correctness", rationale="checked")}
+    make = _review_make(run, events, [])
+
+    async def make_after_a_change(role, *, name=None, **kw):
+        if name == "review-correctness":
+            eng.efforts["verdict"] = "high"
+        return await make(role, name=name, **kw)
+
+    run.make_agent = make_after_a_change
+    await eng._run(run, "ARTIFACT", checkpoint=str(path))
+    assert json.loads(path.read_text())["units"] == []
+    (error,) = _changed(notes)
+    assert error.endswith("saves no further unit: efforts.verdict changed after the run opened it")
+
+
+@pytest.mark.asyncio
+async def test_an_agent_built_after_a_setting_changes_reports_it_first(tmp_path, monkeypatch):
+    # A change put back before the next save is still seen, by the agent built under it.
+    dims = ("correctness",)
+    eng = ReviewEngine(dimensions=dims)
+    notes: list = []
+    run = eng.new_run(on_event=notes.append)
+    store = eng._open_checkpoint(tmp_path / "ckpt.json", "ARTIFACT", dims)
+    run._checkpoint = store
+
+    class _Stop(Exception):
+        pass
+
+    def stop(role):
+        raise _Stop(role)
+
+    monkeypatch.setattr(engine_module, "_refuse_stage_deny_read", stop)
+    try:
+        with pytest.raises(_Stop):
+            await run.make_agent(eng.reviewer_role)
+        assert _changed(notes) == []
+        eng.model = "provider/another-model"
+        with pytest.raises(_Stop):
+            await run.make_agent(eng.reviewer_role)
+        eng.model = None
+        assert record_unit(run, "review:correctness", []) is False
+    finally:
+        store.close()
+    (error,) = _changed(notes)
+    assert "models.review, models.verdict, models.verify changed" in error
