@@ -106,14 +106,145 @@ async def test_call_and_engine_settings_outrank_the_pack(built):
     assert engine_wide._model_origin == "explicit"
 
 
+_LUNA = "codex/gpt-5.6-luna"
+
+
 @pytest.mark.asyncio
-async def test_the_pack_model_outranks_the_profile_and_the_profile_effort_outranks_the_pack(
-    built, monkeypatch
+@pytest.mark.parametrize(
+    ("config", "profile_route", "engine_kwargs", "call_kwargs", "expected"),
+    [
+        pytest.param(
+            RoleConfig(model=_CRITIC_MODEL, effort="low"),
+            ("openai/o3", "high"),
+            {},
+            {},
+            (_CRITIC_MODEL, "low"),
+            id="the pack's model and effort over the profile's",
+        ),
+        pytest.param(
+            RoleConfig(model=_CRITIC_MODEL),
+            ("openai/o3", "high"),
+            {},
+            {},
+            (_CRITIC_MODEL, "high"),
+            id="the pack's model at the profile's effort",
+        ),
+        pytest.param(
+            RoleConfig(model=_CRITIC_MODEL, effort="low"),
+            ("openai/o3", "high"),
+            {"effort": "medium"},
+            {},
+            (_CRITIC_MODEL, "medium"),
+            id="an engine-wide effort over both",
+        ),
+        pytest.param(
+            RoleConfig(model=_CRITIC_MODEL, effort="low"),
+            ("openai/o3", "high"),
+            {},
+            {"effort": "xhigh"},
+            (_CRITIC_MODEL, "xhigh"),
+            id="a call's effort over both",
+        ),
+        pytest.param(
+            RoleConfig(model=f"{_LUNA}-low"),
+            (None, "high"),
+            {},
+            {},
+            (f"{_LUNA}-low", None),
+            id="the pack model's suffix over the profile's effort",
+        ),
+        pytest.param(
+            RoleConfig(model=f"{_LUNA}-low", effort="high"),
+            (None, None),
+            {},
+            {},
+            (f"{_LUNA}-low", "high"),
+            id="the pack's effort over its own model's suffix",
+        ),
+        pytest.param(
+            RoleConfig(model=_LUNA),
+            (f"{_LUNA}-high", None),
+            {},
+            {},
+            (_LUNA, None),
+            id="a displaced model's suffix is not used",
+        ),
+        pytest.param(
+            RoleConfig(effort="low"),
+            (None, "medium"),
+            {},
+            {"model": f"{_LUNA}-high"},
+            (f"{_LUNA}-high", None),
+            id="a call model's suffix over both role efforts",
+        ),
+        pytest.param(
+            RoleConfig(effort="low"),
+            (None, "medium"),
+            {"model": f"{_LUNA}-high"},
+            {},
+            (f"{_LUNA}-high", None),
+            id="an engine-wide model's suffix over both role efforts",
+        ),
+        pytest.param(
+            RoleConfig(effort="low"),
+            (f"{_LUNA}-high", None),
+            {},
+            {},
+            (f"{_LUNA}-high", "low"),
+            id="the pack's effort over the profile model's suffix",
+        ),
+        pytest.param(
+            RoleConfig(),
+            (f"{_LUNA}-low", "high"),
+            {},
+            {},
+            (f"{_LUNA}-low", "high"),
+            id="the profile's effort over its own model's suffix",
+        ),
+    ],
+)
+async def test_an_agent_takes_model_and_effort_in_one_order(
+    built, monkeypatch, config, profile_route, engine_kwargs, call_kwargs, expected
 ):
-    monkeypatch.setattr(engine_mod, "role_profile_route", lambda role: ("openai/o3", "xhigh"))
-    await Engine(pack=_pack()).new_run().make_agent("critic")
+    # An effort of None leaves the suffix on the model in force when the agent is built.
+    monkeypatch.setattr(engine_mod, "role_profile_route", lambda role: profile_route)
+    run = Engine(pack=_pack(critic=config), **engine_kwargs).new_run()
+    await run.make_agent("critic", **call_kwargs)
     (spec,) = built
-    assert (spec.model, spec.effort) == (_CRITIC_MODEL, "xhigh")
+    assert (spec.model, spec.effort) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "origin"),
+    [
+        pytest.param(_CRITIC_MODEL, "profile", id="no effort anywhere"),
+        pytest.param(f"{_LUNA}-low", "explicit", id="the effort is the model's suffix"),
+    ],
+)
+async def test_an_agent_with_no_role_effort_keeps_its_recorded_effort_origin(built, model, origin):
+    await Engine(pack=_pack(critic=RoleConfig(model=model))).new_run().make_agent("critic")
+    (spec,) = built
+    assert (spec.effort, spec._effort_origin) == (None, origin)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("config", "profile_effort", "runs_at"),
+    [
+        pytest.param(RoleConfig(model=f"{_LUNA}-low"), "high", "low", id="pack suffix"),
+        pytest.param(
+            RoleConfig(model=f"{_LUNA}-low", effort="high"), None, "high", id="pack effort"
+        ),
+    ],
+)
+async def test_the_built_agent_runs_at_the_effort_the_order_picks(
+    monkeypatch, config, profile_effort, runs_at
+):
+    monkeypatch.setattr(engine_mod, "role_profile_route", lambda role: (None, profile_effort))
+    monkeypatch.setattr(engine_mod, "role_profile_injection", lambda role: None)
+    branch = await Engine(pack=_pack(critic=config)).new_run().make_agent("critic")
+    assert branch.chat_model.endpoint.config.kwargs.get("reasoning_effort") == runs_at
 
 
 @pytest.mark.asyncio

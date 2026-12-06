@@ -17,6 +17,7 @@ import pytest
 from lionagi.protocols.messages import MessageManager
 from lionhub.agent.casts.emission import TaskAssignment
 from lionhub.serve.cli.orchestrate._common import _build_worker_operate_node, bare_worker_system
+from lionhub.serve.cli.orchestrate._orchestration import EFFORT_MAP
 from lionhub.serve.cli.orchestrate.flow import (
     _build_dag,
     _DagState,
@@ -351,6 +352,68 @@ async def test_build_dag_forwards_assignment_exit_criteria_to_worker_instruction
         "Exit criteria (must be satisfied before completion):\n"
         "The regression test and focused suite pass."
     )
+
+
+@pytest.mark.parametrize(
+    ("bare", "pool", "pack_effort", "profile_effort", "expected"),
+    [
+        # The pack's effort outranks the profile's.
+        (False, [], "low", "high", "low"),
+        # The suffix of a model given for the worker outranks both.
+        (False, ["codex/gpt-5.5-medium"], "low", "high", "medium"),
+        # With no pack effort the profile's applies.
+        (False, [], None, "high", "high"),
+        # A bare worker reads no pack and no profile, so nothing sets its effort.
+        (True, [], "low", None, None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_build_dag_effort_guidance_names_the_effort_the_worker_runs_at(
+    tmp_path, bare, pool, pack_effort, profile_effort, expected
+):
+    """The worker's effort guidance follows the order its model and effort are built in,
+    so it never names an effort other than the one the worker runs at."""
+    env = _make_env(tmp_path, bare=bare)
+    profile = (
+        None
+        if bare
+        else SimpleNamespace(
+            name="implementer", effort=profile_effort, mcp=None, artifact_defaults=None
+        )
+    )
+    plan_result = _PlanResult(
+        assignments=[TaskAssignment(task="implement the fix", assignee="implementer")],
+        agent_ids=["implementer"],
+        dep_indices=[[]],
+        pool=pool,
+        budget_preambles={},
+    )
+
+    with (
+        patch(
+            "lionhub.serve.cli.orchestrate.flow.build_worker_branch",
+            return_value=(
+                _FakeBranch("implementer"),
+                pool[0] if pool else "codex/gpt-5.5",
+                profile,
+                False,
+            ),
+        ),
+        patch(
+            "lionhub.serve.cli.orchestrate.flow.role_config",
+            return_value=SimpleNamespace(model=None, effort=pack_effort),
+        ),
+        patch(
+            "lionhub.serve.cli.orchestrate.flow._build_worker_operate_node",
+            wraps=_build_worker_operate_node,
+        ) as build_node,
+    ):
+        await _build_dag(env, "ship safely", plan_result, reactive_spec="off", max_spawn=20)
+
+    guidance = [
+        entry for entry in build_node.call_args.kwargs["context"] if "effort_guidance" in entry
+    ]
+    assert guidance == ([{"effort_guidance": EFFORT_MAP[expected]}] if expected else [])
 
 
 @pytest.mark.asyncio

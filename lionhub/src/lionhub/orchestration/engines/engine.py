@@ -929,11 +929,11 @@ class EngineRun:
             mcp_config_path = self.engine.agent_mcp_config_path
         if env is None:
             env = built_under[0]
-        # Resolution order, the one a flow worker uses: the model is explicit call >
-        # engine-wide > pack > role profile; the effort is explicit call > engine-wide >
-        # role profile > pack. An effort suffix baked into the model spec outranks both
-        # role-level efforts. A pack setting is a role default like the profile's, so it
-        # takes the profile origin.
+        # Resolution order, the one a flow worker uses (ADR-0043 D2): the model and the
+        # effort are each explicit call > engine-wide > pack > role profile. An effort
+        # suffix on the model ranks with the source that supplied the model, below that
+        # source's own effort; a model a higher source displaced lends no effort. A pack
+        # setting is a role default like the profile's, so it takes the profile origin.
         prof_model, prof_effort = role_profile_route(role)
         pack_model = pack_cfg.model if pack_cfg is not None else None
         pack_effort = pack_cfg.effort if pack_cfg is not None else None
@@ -951,8 +951,16 @@ class EngineRun:
         if not resolved_effort and resolved_model:
             from lionhub.agent.factory import _parse_agent_model_spec  # noqa: PLC0415
 
-            if not _parse_agent_model_spec(resolved_model, origin=model_origin).effort:
-                resolved_effort = prof_effort or pack_effort
+            suffix = _parse_agent_model_spec(resolved_model, origin=model_origin).effort
+            if suffix and (model or self.engine.model):
+                role_efforts: tuple[str | None, ...] = ()
+            elif suffix and pack_model:
+                role_efforts = (pack_effort,)
+            else:
+                role_efforts = (pack_effort, prof_effort)
+            role_effort = next((value for value in role_efforts if value), None)
+            if role_effort or not suffix:
+                resolved_effort = role_effort
                 effort_origin = "profile"
         # Same precedence for khive injection; explicit False stops the profile fallback.
         injection = khive_injection
