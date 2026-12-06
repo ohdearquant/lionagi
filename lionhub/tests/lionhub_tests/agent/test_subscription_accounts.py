@@ -474,6 +474,38 @@ def test_a_token_files_cap_table_is_checked_like_any_other(logins):
         resolve_account("alpha", "claude_code")
 
 
+def test_a_token_files_cap_table_does_not_refuse_the_deny_list(logins, monkeypatch):
+    """A confined launch lists every sign-in first; the cap table names no file of its own, so
+    the list holds the token file and the launch is not refused."""
+    from lionhub.agent.child_sandbox import _subscription_account_credentials
+
+    monkeypatch.setattr("lionhub.orchestration.spawn.global_profile_codex_homes", lambda: ())
+    (logins / "claude-alpha").write_text(TOKEN)
+    _toml(logins, "[claude_code.alpha]\nmax_concurrent = 4\n")
+    assert str(logins / "claude-alpha") in accounts.credential_paths()
+    assert _subscription_account_credentials()
+
+
+def test_a_cap_table_with_no_token_file_still_refuses_the_deny_list(logins, monkeypatch):
+    monkeypatch.setattr("lionhub.orchestration.spawn.global_profile_codex_homes", lambda: ())
+    _toml(logins, "[claude_code.alpha]\nmax_concurrent = 4\n")
+    with pytest.raises(SubscriptionAccountError, match="exactly one token source"):
+        accounts.credential_paths()
+
+
+def test_a_full_table_beside_a_token_file_still_names_its_env_file(logins, tmp_path, monkeypatch):
+    """That account is defined twice and refused when it is used, but the deny list still
+    names the .env file its table reads."""
+    monkeypatch.setattr("lionhub.orchestration.spawn.global_profile_codex_homes", lambda: ())
+    (logins / "claude-alpha").write_text(TOKEN)
+    env_file = tmp_path / "a.env"
+    _toml(
+        logins,
+        f'[claude_code.alpha]\ndotenv = {{ file = "{env_file}", var = "T" }}\nmax_concurrent = 2\n',
+    )
+    assert str(env_file) in accounts.credential_paths()
+
+
 def test_a_table_beside_a_token_file_with_more_than_a_cap_is_still_defined_twice(logins):
     (logins / "claude-alpha").write_text(TOKEN)
     _toml(
