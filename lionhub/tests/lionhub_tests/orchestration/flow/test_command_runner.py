@@ -21,15 +21,20 @@ from pathlib import Path
 import pytest
 
 from lionagi.ln._proc import _PROCESS_GROUP_MARKER, raw_create_time
+from lionhub.orchestration.flow import command as command_module
 from lionhub.orchestration.flow.command import (
     END_GRACE_SECONDS,
     KEPT_STREAM_BYTES,
     PIPE_GRACE_SECONDS,
+    approve_command,
     build_command_env,
     end_recorded_group,
+    make_workspace,
     recorded_group_gone,
     run_command,
+    run_command_node,
 )
+from lionhub.tools import _seatbelt
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
 
@@ -489,3 +494,31 @@ async def test_a_recorded_pid_now_held_by_another_process_is_not_signalled(tmp_p
 def test_no_recorded_group_is_not_gone():
     for group in (None, {}, {"pgid": 1, "pid": 1, "start_time": 0.0}, {"pgid": "9"}):
         assert recorded_group_gone(group) is None
+
+
+@pytest.mark.asyncio
+async def test_a_command_runs_under_its_resolved_path_not_the_approved_name(tmp_path, monkeypatch):
+    # A program that reads its name sees the path the approval resolved and checked, never the
+    # name of the link that was approved (H11).
+    monkeypatch.setattr(
+        _seatbelt.SeatbeltPolicy, "for_command", classmethod(lambda cls, *a, **k: None)
+    )
+    program = tmp_path / "real-program"
+    program.write_text('#!/bin/sh\necho "$0"\n')
+    program.chmod(0o755)
+    approved = tmp_path / "approved-name"
+    approved.symlink_to(program)
+    entry = {"argv": [str(approved)], "network": False, "max_deadline_seconds": None, "env": {}}
+    monkeypatch.setattr(command_module, "read_flow_commands", lambda: [entry])
+    result = await run_command_node(
+        approve_command([str(approved)], 30, [entry]),
+        node_id="c",
+        execution=1,
+        results={},
+        workspace=make_workspace(tmp_path / "workspace"),
+        output_dir=tmp_path / "output",
+        executions_root=tmp_path / "executions",
+        deny_read=[],
+    )
+    assert result["status"] == "completed"
+    assert _text(result, "stdout") == f"{os.path.realpath(program)}\n"

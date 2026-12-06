@@ -1828,8 +1828,9 @@ def _apply_checkpoint_precompletion(
     results-context only). checkpoint_spawned is rebuilt the same way — see
     _reconstruct_spawned_nodes.
 
-    A node the checkpoint recorded as failed refuses the resume unless
-    retry_failed is passed. Replaying it as terminal is what the executor's
+    A node the checkpoint recorded as failed, timed_out or uncertain refuses
+    the resume unless retry_failed is passed, and the refusal names each node
+    under the status it ended with. Replaying it as terminal is what the executor's
     pre-completed seam does with any terminal status, so the node is skipped
     and nothing downstream of it ever becomes runnable — a run that died on
     its deadline can never be finished by resuming it. Re-running it silently
@@ -1839,12 +1840,15 @@ def _apply_checkpoint_precompletion(
 
     failed_agent_ids = []
     failed_node_ids = set()
+    # The nodes that did not complete, by the status each one ended with.
+    ended: dict[str, list[str]] = {}
     # Uncertain commands --retry-failed may not reopen: a copy may still be running (H9).
     held: dict[str, dict] = {}
     for agent_id, node_id in zip(plan_result.agent_ids, dag_state.node_ids, strict=True):
         entry = checkpoint_ops.get(agent_id) or {}
         if entry.get("status") in _ENDED_UNFINISHED:
             failed_agent_ids.append(agent_id)
+            ended.setdefault(entry["status"], []).append(agent_id)
             if _still_uncertain(entry):
                 held[agent_id] = entry
             else:
@@ -1853,10 +1857,16 @@ def _apply_checkpoint_precompletion(
         entry["node_id"] for entry in (checkpoint_spawned or []) if entry.get("status") == "failed"
     ]
     if (failed_agent_ids or failed_spawned_ids) and not retry_failed:
-        named = ", ".join([*failed_agent_ids, *failed_spawned_ids])
+        if failed_spawned_ids:
+            ended.setdefault("failed", []).extend(failed_spawned_ids)
+        named = " and ".join(
+            f"[{', '.join(ended[status])}] as {status}"
+            for status in _ENDED_UNFINISHED
+            if status in ended
+        )
         raise FlowResumeError(
-            f"Resume refused: the checkpoint recorded [{named}] as failed. "
-            "Replaying a failed node as terminal skips it and everything "
+            f"Resume refused: the checkpoint recorded {named}. "
+            "Replaying a node that did not complete as terminal skips it and everything "
             "downstream of it, so resuming would finish nothing. Pass "
             "--retry-failed to run them again instead, which re-executes any "
             "side effects their first attempt already had."

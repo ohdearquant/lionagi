@@ -263,7 +263,17 @@ def test_a_failed_or_timed_out_command_is_reopened_by_retry_failed(status, monke
 @pytest.mark.parametrize("status", ["failed", "timed_out", "uncertain"])
 def test_a_command_that_did_not_complete_refuses_a_resume_without_retry_failed(status, monkeypatch):
     ops = {"c": {"agent_id": "c", "status": status, "response": uncertain_result(30, True)}}
-    with pytest.raises(FlowResumeError, match=r"\[c\]"):
+    with pytest.raises(FlowResumeError, match=rf"recorded \[c\] as {status}\. "):
+        _precomplete(ops, retry_failed=False, monkeypatch=monkeypatch)
+
+
+def test_the_resume_refusal_names_each_node_under_the_status_it_ended_with(monkeypatch):
+    ops = {
+        "c": {"agent_id": "c", "status": "timed_out", "response": {"status": "timed_out"}},
+        "d": {"agent_id": "d", "status": "failed", "response": {"error": "boom"}},
+    }
+    refusal = r"recorded \[d\] as failed and \[c\] as timed_out\. "
+    with pytest.raises(FlowResumeError, match=refusal):
         _precomplete(ops, retry_failed=False, monkeypatch=monkeypatch)
 
 

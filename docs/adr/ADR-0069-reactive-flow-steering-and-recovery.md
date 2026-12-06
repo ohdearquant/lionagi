@@ -1247,7 +1247,8 @@ execution gets a fresh input file outside every write root of the command, and a
 locale and add variables. lionagi then adds `LIONAGI_INTERNAL_PROCESS_GROUP_TOKEN`, its only
 variable of its own, a token for that execution by which it tells the command's processes from any
 other before it signals what is left of the group. An entry whose `env` names `HOME`, `TMPDIR`,
-`FLOW_INPUT_FILE`, `FLOW_OUTPUT_DIR` or `LIONAGI_INTERNAL_PROCESS_GROUP_TOKEN` is refused. No variable of the flow's own environment reaches it, so no
+`FLOW_INPUT_FILE`, `FLOW_OUTPUT_DIR` or `LIONAGI_INTERNAL_PROCESS_GROUP_TOKEN` is refused. No
+variable of the flow's own environment reaches it, so no
 credential, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR` or loader variable
 does unless the host wrote it into the entry.
 
@@ -1446,21 +1447,21 @@ transition (SIGTERM, then SIGKILL after one second), and only when a live proces
 leader pid and the recorded start time: by the time of a resume a group id can belong to an
 unrelated group (after a reboot, a long gap or reuse of the id). When that cannot be shown, nothing
 is signalled, and the result's `group_gone` is true when no live process holds the recorded group
-id and null when one does; with no group recorded it is null. Either way the command is then recorded
-`uncertain`. An `uncertain` command blocks its dependents as a failure does (H2), is a
+id and null when one does; with no group recorded it is null. Either way the command is then
+recorded `uncertain`. An `uncertain` command blocks its dependents as a failure does (H2), is a
 check error in a repair loop (H5), fails its item and writes the item's terminal event (H8).
 
 `--retry-failed` reruns, with a new execution number for each item it reopens, the nodes that ended
 `failed` or `timed_out` outside a repair loop, an `uncertain` command whose `group_gone` is true,
-and the nodes skipped because of them. An `uncertain` command whose `group_gone` is null is not
-reopened, since a copy may still be running; it stays `uncertain` and its dependents stay skipped.
-Every resume looks at the recorded group again: when no live process holds the recorded group id,
-`group_gone` becomes true and the command can be reopened. The refusal names the node and the
-group id and says this. Inside a repair loop it reruns only a check that ended in error; the loop goes on from that
-check's verdict, with the repairs already started still counted. A loop that ended
-`loop.exhausted` or on a failed repair is final, and `--retry-failed` does not reopen it. A check
-that rejected gave a verdict and is never rerun. `--retry-failed` never reopens a `not_selected`
-phase, never resets the repair count and never reruns a repair that had started.
+and the nodes skipped because of them. An `uncertain` command whose `group_gone` is null or false
+is not reopened, since a copy may still be running; it stays `uncertain` and its dependents stay
+skipped. Every resume looks at the recorded group again: when no live process holds the recorded
+group id, `group_gone` becomes true and the command can be reopened. The refusal names the node
+and the group id and says this. Inside a repair loop it reruns only a check that ended in error;
+the loop goes on from that check's verdict, with the repairs already started still counted. A loop
+that ended `loop.exhausted` or on a failed repair is final, and `--retry-failed` does not reopen
+it. A check that rejected gave a verdict and is never rerun. `--retry-failed` never reopens a
+`not_selected` phase, never resets the repair count and never reruns a repair that had started.
 
 The execution lease is an exclusive, non-blocking `flock` on a lock file in the run directory,
 taken before a run or a resume writes anything and held for the life of its process, as an engine
@@ -1520,6 +1521,9 @@ cannot be refused before the record exists.
 - The executable is checked by path and digest before each launch, and the resolved path that
   check read is the path launched. A file put at that path in the moment between the check and
   the exec still runs.
+- A command runs under its resolved path, so a program that reads its behaviour from the name it
+  was started under (a virtual environment's `python` link, a multi-call binary) does not see the
+  approved name; approve a wrapper script instead.
 - Items are kept apart by their working directories. An agent node whose profile runs without a
   filesystem sandbox can write outside its workspace, into another item's included.
 - A profile cannot refuse a node's `model`, `effort` or `workload` (H7), except that a node cannot
