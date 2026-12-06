@@ -2,7 +2,8 @@
 
 - **Status**: Accepted, amended 2026-10-16 (see Amendment 1); Amendment 2 (2026-10-26) is Proposed;
   Amendment 3 (2026-10-26, items 7 to 9 added 2026-11-29) is Accepted (2026-11-29); Amendment 4
-  (2026-11-23) is Accepted (2026-11-29); Amendment 5 (2026-12-02) is Accepted (2026-12-02)
+  (2026-11-23) is Accepted (2026-11-29); Amendment 5 (2026-12-02) is Accepted (2026-12-02);
+  Amendment 6 (2026-12-06) is Proposed
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
@@ -1153,6 +1154,276 @@ G6 bullet.
   run, is absent from the checkpoint's `ops` and is skipped with reason code `upstream_failed`
   naming that dependency, and the job ends `failed` naming the failed node, whose status is in
   the checkpoint.
+
+## Amendment 6 (2026-12-06): written graph version 2, composition, commands and bounded repair
+
+**Status**: Proposed (2026-12-06).
+
+Serves #5209 rows L09 (a parent invokes a separately written child and consumes its output), L10
+(a child graph over a list of items with dependencies between items), L11 (an approved command
+reports its exit status and bounded output, and a command over its deadline ends with a timeout),
+L12 (a bounded repair loop behind a check), L13 (a workspace per child instance and a named list of
+what it kept), L14 (a nested run resumes at its first unfinished node), L17 (model, effort and
+workload per node) and L19 (one terminal notice per item and a manifest of every item).
+
+Nothing in D1-D5 or Amendments 1-5 changes for a file without `version`. Such a file is read by
+the Amendment 4 loader, gets the G3 refusals, runs with the Amendment 5 join and writes a version 4
+checkpoint, exactly as now. Everything below applies only to a file whose top level holds
+`"version": 2`.
+
+### H1. The version 2 file
+
+The file is read under the same ADR-0048 Amendment 1 H2 rules 1-6 as Amendment 4. Its top level
+holds exactly `version` (the integer 2), `nodes` and, optionally, `output`: the id of one node whose
+result is the graph's result. A file that another file invokes must declare `output`, and every
+node of that file must be the output node or one it depends on, so no work of a child is left
+running after its result is taken. `version: 1` is refused, since it was an unknown key before.
+
+Every node holds `id`, `needs` and exactly one of `agent`, `command` or `flow`; the one present is
+the node's kind, and a node with none or more than one is refused. `prompt` (required),
+`exit_criteria`, `model`, `effort` and `workload` belong to an agent node only. A key of another
+kind, or any key not listed in H1-H5, is refused. Ids are local to their file.
+
+### H2. What `needs` means in version 2
+
+In a version 2 file `needs` is an all-success prerequisite. A node starts when every node it names
+has completed, and a node one of whose named nodes failed, was cancelled or was skipped does not
+start: it is skipped with reason code `upstream_failed`, naming the failed nodes it traces back to,
+as Amendment 5 names them. This differs from Amendment 5 on purpose. The executor's join runs a node
+on any open incoming path
+(`lionagi/operations/flow.py::DependencyAwareExecutor._check_edge_conditions`), which L10's
+"an item with an unmet prerequisite cannot start" does not allow.
+
+A node receives the results of the nodes it names, as G2 says. The shared-context merge of a
+result that is a dict carrying `context` does not apply in version 2: such a result is ordinary
+data, received only by the nodes that name it. Each child scope has its own data, so siblings do
+not see each other's results by the order they finished in.
+
+A failed node keeps its full result in the run's record. Today a failed operation's result is
+replaced by an error mapping (`lionagi/operations/flow.py::DependencyAwareExecutor`, the `FAILED`
+branch of its execution); a command's failure envelope (H3) and a child's outcome list (H4) are kept
+instead.
+
+### H3. Command nodes
+
+`command` is an object: `argv`, a non-empty list of literal strings, and `deadline_seconds`, an
+integer from 1 to 3600. There is no shell, no string form, no environment field, no cwd field and
+no substitution of any kind: `$`, braces, quotes and backticks in an argument are passed as they
+are.
+
+Approval is the host's, never the graph's. The global settings file (`~/.lionagi/settings.yaml`,
+never a project file) lists `flow_commands`, each entry an `argv` whose first element is an
+absolute path, an optional `network: true` and an optional `max_deadline_seconds`. A node's `argv`
+must equal one entry's `argv` exactly, and its deadline must not exceed that entry's maximum. At
+submit and again at launch the executable must resolve to a regular file, and neither that file nor
+its directory may be writable by the user running the flow. The scheduler's
+`LIONAGI_SCHEDULER_COMMAND_ALLOWLIST` is not this approval: it holds bare names resolved through
+`PATH`
+(`lionhub/src/lionhub/orchestration/schedule/action_validation.py::_validate_command_allowlisted`).
+An approved argv that runs code from the workspace (a test runner, an interpreter with a script)
+approves running that code.
+
+A command reads its data from one read-only JSON file whose path is in `FLOW_INPUT_FILE`: the
+scope's `inputs` and the results of the nodes it names. Its environment is built, never inherited:
+a fixed `PATH`, a locale, a private `HOME` and `TMPDIR`, `FLOW_INPUT_FILE` and
+`FLOW_OUTPUT_DIR`. No variable of the flow's own environment reaches it, so no credential,
+`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR` or loader variable does.
+
+It runs under the macOS Seatbelt policy lionagi builds for API tools
+(`lionhub/src/lionhub/tools/_seatbelt.py::SeatbeltPolicy`): writes only under its item workspace
+(H6), its own output directory and its private temporary directory, network only for an entry with
+`network: true`. On a host where that policy cannot be built a command node is refused at submit.
+
+It starts in a new session and is ended as the scheduler ends a command
+(`lionhub/src/lionhub/orchestration/scheduler/subprocess.py::spawn_and_wait` and `GroupEnd`): at the
+deadline or on cancellation the process group gets SIGTERM, then SIGKILL after one second. Both
+pipes are drained at once and each keeps at most 65,536 bytes.
+
+The result is a mapping: `status` (`completed`, `failed` or `timed_out`), `exit_code` and `signal`
+(each an integer or null), `elapsed_seconds`, `deadline_seconds`, `stdout` and `stderr` (base64 of
+the kept bytes), `stdout_omitted` and `stderr_omitted` (bytes read and not kept), and
+`group_gone`, true only when the process group was confirmed empty. Exit 0 completes the node; any
+other exit, a signal, a timeout or a launch failure fails it, and the result is kept (H2).
+
+### H4. Flow nodes: one child or one child per item
+
+`flow` is the absolute path of another version 2 file. With `inputs`, an object, the child runs once
+with those inputs. With `items`, a list of objects each holding `id`, `needs` (ids of other items in
+the same list) and `inputs`, the child runs once per item. `inputs` and `items` are exclusive; with
+neither the child runs once with empty inputs. An empty `items` list completes with no runs. Item
+`needs` are all-success, as in H2: an item whose prerequisite failed does not start, and items that
+do not depend on it go on.
+
+Every child file is read and copied at submit under H2 rule 6, each with its own sha256, path as
+given and resolved path in the run record; the run and its resume read only the copies. A file
+included again by itself, directly or through another file, is refused. Nesting is at most 8 deep.
+The child runs inside the parent's executor and checkpoint as a scope of its own; it is not a
+separate job.
+
+A flow node's result is a mapping from item id (`"_"` for a single run) to that run's status,
+reason, output node result or null, the failed nodes it traces back to, its artifacts and its
+workspace state (H6). The flow node completes when every item completed and fails otherwise, and
+its result is kept either way (H2).
+
+Items are literal. They cannot come from a file given at submit or from an earlier node's result:
+the number of runs, their ids and their dependencies are fixed at submit.
+
+### H5. Bounded repair
+
+A flow node may carry `remediate`: `{"flow": <absolute path>, "max_attempts": N}`, N a positive
+integer. The checked child's `output` must be a command node, and its exit status is the verdict:
+0 passes, 1 rejects, and anything else (another code, a signal, a timeout, a launch failure) is an
+error that ends the loop as a failure.
+
+The run is the check G0, then at most N pairs of a repair run R1..RN and a check G1..GN, all
+reserved at submit. G0 passing starts no repair. A check that rejects starts the next repair, which
+must complete before its check starts; a repair that fails ends the loop as a failure. A check that
+passes ends the loop as completed and marks every later phase `not_selected`. When GN rejects, the
+node fails with reason `loop.exhausted`, `max_attempts`, `repairs_started` and every check's result.
+With N = 2 and every check rejecting, exactly two repairs run and the result reports exhaustion,
+which is how this amendment reads L12's first check ("a gate failing twice" cannot also show that
+two repairs were used up: the second repair still needs its check). A rejected check that a later
+pass follows stays in the trace and does not fail the node.
+
+The repairs and checks of one item share that item's workspace, so a repair's change is what the
+next check reads.
+
+### H6. Workspaces and artifacts
+
+Each run of a child (each item, or the single run) gets a fresh directory owned by the run with
+owner-only mode under the run directory, and each node of it its own output directory. Two items
+never share a workspace, so each reads back its own file at the same relative path. Workspaces are
+never deleted: every item reports `workspace: retained, cleanup: not_requested`, and an item that
+never started reports `workspace: not_created`. No git worktree, template copy or cleanup option is
+provided.
+
+After a node ends, the supervisor copies each regular file of its output directory into the run's
+artifact store, outside every child's write roots, recording its path, size and sha256 and the node
+that made it, before any dependent starts. A symlink, a device, a FIFO, a socket or a file with more
+than one link is not copied and fails the collection. At most 1,024 files and 256 MiB per item; past
+that the item fails with `artifact.limit` and its manifest row says the list is incomplete.
+
+Agent nodes keep the containment their profile gives them. A profile that declares `read_roots` or
+`read_only` is refused when its worker is built, as today
+(`lionhub/src/lionhub/serve/cli/orchestrate/_orchestration.py::build_worker_branch`); in a version 2
+file that refusal moves to submit.
+
+### H7. Model, effort and workload per node
+
+An agent node may set `model`, `effort` and `workload`. The node's value comes first in the one
+order that #5412 set
+(`lionhub/src/lionhub/serve/cli/orchestrate/_orchestration.py::_resolve_worker_model_spec` and
+`_worker_effort_sources`): node, then the run's worker routing, the pack role, the profile and the
+orchestration default. An effort suffix on the node's model counts as the node's effort unless the
+node also sets `effort`. A node value never widens the profile's account, tool or sandbox limits.
+A model the account is known not to serve is refused at submit; one whose availability is unknown is
+recorded as unknown. The checkpoint and the node's status record the requested, resolved and sent
+model, effort and workload and which layer gave each.
+
+### H8. Notices and the manifest
+
+Every item of a flow node gets exactly one terminal event per execution, failed, cancelled and
+skipped items included, written to the checkpoint with the item's terminal state. Its payload is
+the run's terminal notice payload
+(`lionhub/src/lionhub/state/lifecycle/notify_settings.py::build_terminal_notice_payload`) with an
+`item` member: the scope path, the item id, the execution number, the manifest revision and a stable
+event id. The caller's `correlation_id` is kept as given. The event is sent through the run's own
+notifier, if one is configured, with retries under the same event id; a receiver that must not act
+twice deduplicates on it. Nothing in a graph names a recipient or a notifier command.
+
+The run directory holds `child-flows.json` (`schema_version` 1), rewritten atomically after each
+item's state changes, with every item listed from the start as `pending`. Each row has the scope
+path, item id, execution number, status and reason, output or null, the failed nodes it traces back
+to, its artifacts with size and sha256, its workspace state and, for a repaired item, the loop
+trace. The file is a view of the checkpoint and is rebuilt from it when its write fails.
+
+### H9. Checkpoint version 5 and resume
+
+A version 2 file writes checkpoint version 5, whatever kinds of node it holds. The supported set in
+`lionhub/src/lionhub/orchestration/flow/checkpoint_version.py` becomes {1, 2, 4, 5}; the reader
+refuses a version 5 checkpoint without the version 2 graph record and a version 4 checkpoint with
+one. Releases that read only {1, 2, 4} refuse version 5 by their version check.
+
+The checkpoint is one file for the whole run. It holds the copied sources and their digests, the
+expanded plan with a stable identity for every node (parent scope, flow node id, item id, phase,
+local id), the settings each agent node resolved, every node's outcome, the loop decisions and
+counters, each item's workspace and artifacts, and the event outbox. A transition is written before
+any dependent of it starts. The writer replaces the file whole, as
+`lionhub/src/lionhub/orchestration/flow/checkpoint.py::CheckpointWriter` does now, and fsyncs the
+file and its directory before the dependent is released.
+
+A resume reads the plan and the copies, never the original files. It restores every completed
+node's result into its scope and starts the first unfinished nodes, which receive the same results
+they would have received uninterrupted. A command that was running when the run stopped is recorded
+as `uncertain` and is not run again unless `--retry-failed` is passed. `--retry-failed` reruns
+failed nodes and the nodes skipped because of them, with a new execution number for each item it
+reopens; it never reopens a `not_selected` phase, never resets the repair count, and never reruns a
+repair that had started. One process at a time holds a run's execution lease; a second resume is
+refused while it is held.
+
+### H10. Refusals
+
+Each names the rule, the file and the node or item. On the MCP path all happen in `flow.submit`
+before a job record exists, `li o flow --graph` refuses at the same points before any leg starts,
+and `dry_run` prints the same text.
+
+1. A file without `version`: the G3 refusals, unchanged.
+2. Version and shape: `version` other than the integer 2; an unknown key; a key of another kind; a
+   node with no kind or two; malformed `inputs`, `items`, `output` or `remediate`.
+3. Sources: an H2 refusal for any file; a child without `version: 2` or without `output`; an
+   include cycle; nesting deeper than 8; more than 200 distinct files or 4 MiB of them.
+4. Graph: an empty `nodes`; a repeated or unsafe id; an unknown, self or cyclic need in a file or
+   among items; work in a child that the output node does not depend on.
+5. Size: more than 200 expanded nodes in all, every item, phase and scope controller counted, or
+   more than `--max-ops`. The refusal shows the multiplication. Nothing is truncated.
+6. Agent nodes: a profile that resolves to nothing from the op's cwd; a model the account is known
+   not to serve; an effort or workload the provider does not take; `read_roots` or `read_only`.
+7. Command nodes: an argv no `flow_commands` entry equals; an executable that is not absolute, not
+   a regular file or writable by the user; a missing or out-of-range deadline; a host that cannot
+   build the Seatbelt policy.
+8. Repair: a checked child whose output is not a command node; `max_attempts` not a positive
+   integer.
+9. Flags: the G3 item 9 flags, unchanged.
+
+A timeout, a cancellation, a launch failure, an executable or approval changed since submit, a
+replaced workspace, an artifact collection failure and an uncertain command are run outcomes. They
+are recorded on the node; they cannot be refused before the record exists.
+
+### H11. What this does not promise
+
+- A process that leaves the command's process group (`setsid`) is outside it and is not ended or
+  seen; `group_gone` speaks for the group only.
+- Seatbelt is the only command sandbox; other hosts refuse command nodes.
+- Items and topology are fixed at submit. A runtime list of items is a separate decision.
+- A notice is written once per item execution; delivery to a receiver is at least once.
+- A command's own side effects are not undone or deduplicated by a resume.
+- Workspaces are kept; deleting them is not part of this amendment.
+
+### H12. Tests the implementation carries
+
+- Every Amendment 4 G6 test passes unchanged on a file without `version`, and its checkpoint stays
+  version 4.
+- Each H10 refusal on the MCP path leaves no job record or directory, and `dry_run` and
+  `li o flow --graph` give the same text.
+- L09: a parent runs a child with inputs and receives its output; a failing child node is named in
+  the parent's result and the dependent of the flow node is skipped.
+- L10: three items give three distinguishable results; with item c needing a and b, a failing and b
+  completing, c never starts while an independent item d completes.
+- L11: exit 0 and exit 3 keep their code and both streams; output past the cap reports the omitted
+  bytes; a command that sleeps past its deadline ends `timed_out`; one that ignores SIGTERM is
+  killed. An argument holding `$HOME`, backticks or `;` reaches the program unchanged. A variable
+  set in the flow's environment, a credential and `GIT_DIR` included, is absent in the command.
+- L12: N = 2 with every check rejecting runs R1 and R2 and fails `loop.exhausted`; G1 passing runs
+  no R2; G0 passing runs no repair; exit 2 on a check and a failed repair end the loop as failures.
+- L13: two concurrent items write different content to `out.txt` and each reads its own back; each
+  item's manifest row lists its artifacts with sha256 and `cleanup: not_requested`.
+- L14: a run stopped after R1 and resumed twice runs G1 once and never R1 again; a resumed node
+  receives the results it would have received uninterrupted.
+- L17: two nodes with different `model` and `effort` send different values to the provider, and the
+  status shows what each sent.
+- L19: every item, a failed and a skipped one included, has one event and one manifest row; a
+  resume sends no second event for a finished item.
+- A version 5 checkpoint is refused by a reader that supports only {1, 2, 4}.
 
 ## Consequences
 
