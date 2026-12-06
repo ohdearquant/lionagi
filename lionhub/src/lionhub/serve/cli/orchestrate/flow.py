@@ -12,6 +12,7 @@ import math
 import os
 import statistics
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -36,11 +37,15 @@ from lionhub.orchestration import _profile_mcp, normalize_dep_indices, plan, rol
 from lionhub.orchestration.console import progress
 from lionhub.orchestration.console import warn as _warn
 from lionhub.orchestration.flow.checkpoint import (
+    ITEM_EVENTS_KEY,
+    ITEMS_KEY,
+    MANIFEST_REVISION_KEY,
     SCOPE_WORKSPACES_KEY,
     CheckpointWriter,
     FlowResumeError,
     hold_run_lease,
     resolve_checkpoint_target,
+    write_child_flows,
 )
 from lionhub.orchestration.flow.checkpoint_version import GRAPH_V2_CHECKPOINT_VERSION
 from lionhub.orchestration.flow.command import (
@@ -61,6 +66,14 @@ from lionhub.orchestration.flow.graph import (
     GraphSource,
     load_graph_record,
     write_graph_copy,
+)
+from lionhub.orchestration.flow.workspace_files import (
+    Collection,
+    WorkspaceFileError,
+    collect_artifacts,
+    copy_seed,
+    valid_artifact_records,
+    valid_seed_listing,
 )
 from lionhub.orchestration.job import classify_exception
 from lionhub.orchestration.runs import RunDir
@@ -1154,14 +1167,19 @@ def _valid_workspace_record(record: Any) -> bool:
     )
 
 
+# The reasons an item workspace failure records (ADR-0069 Amendment 6 H6).
+_WORKSPACE_FAILURES = ("workspace.create_failed", "seed.changed")
+
+
 def _valid_workspace_failure(record: Any) -> bool:
-    """Whether *record* is an item workspace creation failure, as :func:`_scope_workspace`
-    records one."""
+    """Whether *record* is an item workspace failure, as :func:`_scope_workspace` records one:
+    its reason and message, and the workspace when it was made before the failure."""
     return (
         isinstance(record, dict)
-        and set(record) == {"error", "message"}
-        and record["error"] == "workspace.create_failed"
+        and set(record) in ({"error", "message"}, {"error", "message", "workspace"})
+        and record["error"] in _WORKSPACE_FAILURES
         and isinstance(record["message"], str)
+        and ("workspace" not in record or _valid_workspace_record(record["workspace"]))
     )
 
 
@@ -1198,9 +1216,11 @@ def _valid_expansion(record: Any) -> bool:
         return True
     controller = record["controller"]
     item_keys = {"scope", "needs", "waits", "nodes", "output"}
+    keys = {"flow", "waits", "items"}
     return (
         isinstance(controller, dict)
-        and set(controller) == {"flow", "waits", "items"}
+        and set(controller) in (keys, keys | {"seed"})
+        and ("seed" not in controller or valid_seed_listing(controller["seed"]))
         and isinstance(controller["flow"], str)
         and _valid_strings(controller["waits"])
         and isinstance(controller["items"], dict)
@@ -1227,14 +1247,15 @@ def _command_operation(env: OrchestrationEnv):
     It reads the results of the nodes the command names out of the context the executor
     gives it, takes the execution number the node's ``started`` transition wrote, and writes
     the process group to the checkpoint once the command has started. A result other than
-    ``completed`` fails the node and is kept as its result (H2).
+    ``completed`` fails the node and is kept as its result (H2). The node's artifacts are
+    collected before it ends (:func:`_with_artifacts`).
     """
     from lionagi._errors import ConfigurationError
     from lionagi.operations.flow import _ResultKeptError
     from lionhub.agent.child_sandbox import configured_deny_read
     from lionhub.orchestration.flow.command import not_run_result, run_command_node
 
-    async def flow_command(
+    async def run_command_op(
         *,
         command_node: str,
         command: dict[str, Any],
@@ -1285,6 +1306,14 @@ def _command_operation(env: OrchestrationEnv):
             )
         return result
 
+    async def flow_command(*, command_node: str, scope: str = "", **kwargs: Any) -> Any:
+        return await _with_artifacts(
+            env,
+            command_node,
+            scope,
+            lambda: run_command_op(command_node=command_node, scope=scope, **kwargs),
+        )
+
     return flow_command
 
 
@@ -1300,9 +1329,106 @@ def _make_output_dir(env: OrchestrationEnv, node_id: str) -> Path:
 
 _FLOW_AGENT_OPERATION = "flow_agent"
 _FLOW_CONTROLLER_OPERATION = "flow_controller"
+_FLOW_OPERATE_OPERATION = "flow_operate"
 
 # A node of an item that ended so fails its item (ADR-0069 Amendment 6 H2, H4, H9).
 _ITEM_FAILED_STATUSES = frozenset({"failed", "timed_out", "uncertain"})
+
+
+def _pending_item_row(scope: str, item_id: str) -> dict[str, Any]:
+    """An item's manifest row before its flow node's controller has run (ADR-0069 Amendment 6
+    H8)."""
+    return {
+        "scope": scope,
+        "item": item_id,
+        "execution": 0,
+        "status": "pending",
+        "reason": None,
+        "output": None,
+        "failed": [],
+        "artifacts": [],
+        "artifacts_complete": True,
+        "workspace": {"state": "not_created", "cleanup": "not_requested"},
+    }
+
+
+def _checkpoint_items(checkpoint: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The item rows, event outbox and manifest revision a resumed checkpoint holds (H8), as
+    the checkpoint writer's fields, or None when it holds none. A record of another shape
+    refuses the resume: a row is keyed by its own scope, and an event has its id, which is
+    what keeps a resume from making it again."""
+    keys = (ITEMS_KEY, ITEM_EVENTS_KEY, MANIFEST_REVISION_KEY)
+    if checkpoint is None or not any(key in checkpoint for key in keys):
+        return None
+    items, events, revision = (checkpoint.get(key) for key in keys)
+    if not (
+        isinstance(items, dict)
+        and all(
+            _valid_scope(scope) and isinstance(row, dict) and row.get("scope") == scope
+            for scope, row in items.items()
+        )
+        and isinstance(events, list)
+        and all(
+            isinstance(event, dict) and isinstance(event.get("event_id"), str) for event in events
+        )
+        and type(revision) is int
+        and revision >= 0
+    ):
+        raise FlowResumeError("Checkpoint has an invalid item record.")
+    return {"items": dict(items), "item_events": list(events), "manifest_revision": revision}
+
+
+def _item_event(env: OrchestrationEnv, row: dict[str, Any]) -> dict[str, Any]:
+    """An item's terminal event for the execution its manifest *row* records (ADR-0069
+    Amendment 6 H8): the run's terminal notice payload with an ``item`` member, under an id
+    every resume of that execution gives it again, and its delivery. Item delivery is not
+    built (H13 step 3.3), so with a notifier the event is recorded ``not_sent`` and none is
+    sent; without one it is ``not_configured``."""
+    from lionhub.state.lifecycle.notify_settings import (
+        TerminalNoticeContext,
+        build_terminal_notice_payload,
+    )
+
+    context = env.item_notice_context or TerminalNoticeContext(run_id=env.run.run_id)
+    event_id = f"item:{context.run_id}:{row['scope']}:{row['execution']}"
+    item = {
+        "scope": row["scope"],
+        "item": row["item"],
+        "execution": row["execution"],
+        "event_id": event_id,
+    }
+    payload = build_terminal_notice_payload(
+        status=row["status"],
+        run_id=context.run_id,
+        reason_code=row["reason"],
+        label=context.label,
+        sender=context.sender,
+        cwd=context.cwd,
+        output_dir=context.output_dir,
+        correlation_id=context.correlation_id,
+        extensions={"item": item},
+    )
+    delivery = (
+        {"state": "not_sent", "reason": "item_delivery_not_built"}
+        if env.item_notifier
+        else {"state": "not_configured"}
+    )
+    return {
+        "event_id": event_id,
+        "scope": row["scope"],
+        "execution": row["execution"],
+        "payload": payload,
+        "delivery": delivery,
+    }
+
+
+def _write_manifest(env: OrchestrationEnv, writer: CheckpointWriter) -> None:
+    """Write the run's ``child-flows.json`` from the checkpoint's item rows (H8). A write that
+    fails is logged; the next one writes the whole file again from the rows."""
+    try:
+        write_child_flows(env.run.state_root, writer.items, writer.manifest_revision)
+    except OSError:
+        logger.warning("child-flows.json write failed", exc_info=True)
 
 
 async def _scope_workspace(env: OrchestrationEnv, scope: str) -> dict[str, Any]:
@@ -1310,9 +1436,12 @@ async def _scope_workspace(env: OrchestrationEnv, scope: str) -> dict[str, Any]:
 
     The run's own scope (``""``) has the workspace the run made. An item's is made by the
     first of its nodes to start, under the item's lock, and written to the checkpoint before
-    that node runs, so a resume finds it and never makes a second. A failed creation is
-    recorded once, as ``{"error": "workspace.create_failed", "message": ...}``, and every
-    node of the item ends with it; no node tries the creation again.
+    that node runs, so a resume finds it and never makes a second. When its flow node names
+    a seed, the seed is copied in before that node runs, checked against the listing taken
+    at submit (H6). A failed creation is recorded once, as ``{"error":
+    "workspace.create_failed", "message": ...}``, or ``seed.changed`` for a seed that
+    differs from its listing, with the workspace it made, and every node of the item ends
+    with it; no node tries the creation again.
     """
     if not scope:
         return env.command_workspace
@@ -1327,11 +1456,142 @@ async def _scope_workspace(env: OrchestrationEnv, scope: str) -> dict[str, Any]:
                     "error": "workspace.create_failed",
                     "message": f"the workspace of item {scope!r} could not be made: {exc}",
                 }
+            else:
+                seed = env.scope_seeds.get(scope)
+                if seed is not None:
+                    record = await _seeded(record, seed, scope)
             env.scope_workspaces[scope] = record
             writer: CheckpointWriter | None = getattr(env, "command_checkpoint", None)
             if writer is not None:
                 await writer.record_workspace(scope, record)
         return record
+
+
+async def _seeded(workspace: dict[str, Any], seed: dict[str, Any], scope: str) -> dict[str, Any]:
+    """*workspace* once the seed *seed* lists is copied into it, or the failure every node of
+    the item *scope* then ends with, naming the workspace (ADR-0069 Amendment 6 H6)."""
+    try:
+        await _asyncio.to_thread(copy_seed, seed, Path(workspace["path"]))
+    except WorkspaceFileError as exc:
+        return {
+            "error": "seed.changed",
+            "message": f"the workspace of item {scope!r} was not seeded: {exc}",
+            "workspace": workspace,
+        }
+    except OSError as exc:
+        return {
+            "error": "workspace.create_failed",
+            "message": f"the workspace of item {scope!r} could not be seeded: {exc}",
+            "workspace": workspace,
+        }
+    return workspace
+
+
+def _node_artifacts(
+    env: OrchestrationEnv, writer: CheckpointWriter | None, node_id: str
+) -> tuple[list[dict[str, Any]], bool]:
+    """What node *node_id* left in the artifact store, and whether no limit cut it: what this
+    process collected, else what the node's checkpoint entry recorded (ADR-0069 Amendment 6
+    H6)."""
+    collected = env.node_artifacts.get(node_id)
+    if collected is not None:
+        return collected["artifacts"], collected["complete"]
+    entry = writer.ops.get(node_id) if writer is not None else None
+    if not isinstance(entry, dict):
+        return [], True
+    recorded = entry.get("artifacts")
+    artifacts = recorded if valid_artifact_records(recorded) else []
+    return artifacts, entry.get("artifacts_complete") is not False
+
+
+def _response_file(node_id: str) -> str:
+    """The name of the file the run writes agent node *node_id*'s response to in its output
+    directory once the graph ends: a qualified id's file takes its last segment (ADR-0069
+    Amendment 6 H4, H6)."""
+    return f"{node_id.rsplit('/', 1)[-1]}.md"
+
+
+async def _collect(
+    env: OrchestrationEnv, node_id: str, scope: str, *, skip: str | None = None
+) -> Collection:
+    """Collect what the node *node_id* left in its output directory (ADR-0069 Amendment 6
+    H6), keep it for the node's checkpoint entry, and return it. An entry named *skip*, an
+    agent node's response file, is the run's and is left out.
+
+    A node of an item, *scope* naming the item, counts against the item's limits what the
+    item's other nodes left, read under the item's lock; a node outside any item has limits
+    of its own. The store keeps it under the execution number its ``started`` transition
+    wrote.
+    """
+    writer: CheckpointWriter | None = getattr(env, "command_checkpoint", None)
+    entry = (writer.ops.get(node_id) if writer is not None else None) or {}
+    execution = entry["execution"] if type(entry.get("execution")) is int else 1
+    lock = env.scope_locks.setdefault(scope, _asyncio.Lock()) if scope else contextlib.nullcontext()
+    async with lock:
+        used_files = used_bytes = 0
+        for other in env.scope_nodes.get(scope, ()) if scope else ():
+            if other != node_id:
+                artifacts, _ = _node_artifacts(env, writer, other)
+                used_files += len(artifacts)
+                used_bytes += sum(artifact["size"] for artifact in artifacts)
+        collection = await _asyncio.to_thread(
+            collect_artifacts,
+            env.run.agent_artifact_dir(node_id),
+            env.run.state_root,
+            node=node_id,
+            execution=execution,
+            owner=f"item {scope!r}" if scope else f"node {node_id!r}",
+            used_files=used_files,
+            used_bytes=used_bytes,
+            skip=skip,
+        )
+        env.node_artifacts[node_id] = {
+            "artifacts": list(collection.artifacts),
+            "complete": collection.reason != "artifact.limit",
+        }
+    return collection
+
+
+async def _with_artifacts(
+    env: OrchestrationEnv,
+    node_id: str,
+    scope: str,
+    work: Callable[[], Awaitable[Any]],
+    *,
+    skip: str | None = None,
+) -> Any:
+    """Run a version 2 node's *work*, then collect its artifacts before it ends (ADR-0069
+    Amendment 6 H6).
+
+    A node whose work failed keeps its own failure, and what it left is still collected and
+    recorded. A node whose work completed fails, its result kept beside the reason, when the
+    collection stops with ``artifact.collection`` or ``artifact.limit``. A cancelled node
+    collects nothing: a resume runs it again. *skip* names the entry collection leaves out.
+    """
+    from lionagi.operations.flow import _ResultKeptError
+
+    try:
+        result = await work()
+    except Exception:
+        # The node's own failure is what it ends with: a collection that raises after it is
+        # logged, never raised in its place.
+        try:
+            await _collect(env, node_id, scope, skip=skip)
+        except Exception:
+            logger.warning("artifact collection of failed node %r failed", node_id, exc_info=True)
+        raise
+    collection = await _collect(env, node_id, scope, skip=skip)
+    if collection.reason is None:
+        return result
+    raise _ResultKeptError(
+        f"node {node_id!r} ended {collection.reason}: {collection.message}",
+        {
+            "status": "failed",
+            "reason": collection.reason,
+            "message": collection.message,
+            "result": result,
+        },
+    )
 
 
 def _workspace_refusal(record: dict[str, Any]) -> tuple[str, str] | None:
@@ -1350,12 +1610,13 @@ def _agent_operation(env: OrchestrationEnv, planned_ops: set[str]):
     when that workspace could not be made or is not the directory made for it. Its context
     keeps, of the results the executor gives it, only those of the nodes it names, under
     ``results`` by their id in its file, and adds its scope's ``inputs``: what its scope
-    waits for is waited for and never received. Then its worker's ``operate`` runs.
+    waits for is waited for and never received. Then its worker's ``operate`` runs, and what
+    it left in its output directory is collected before it ends (:func:`_with_artifacts`).
     *planned_ops* holds every planned node's operation id, whose result keys are dropped.
     """
     from lionagi.operations.flow import _ResultKeptError
 
-    async def flow_agent(
+    async def run_agent(
         *,
         agent_node: str,
         scope: str,
@@ -1393,7 +1654,44 @@ def _agent_operation(env: OrchestrationEnv, planned_ops: set[str]):
             instruction=instruction, context=given, **({"actions": True} if actions else {})
         )
 
+    async def flow_agent(*, agent_node: str, scope: str, **kwargs: Any) -> Any:
+        return await _with_artifacts(
+            env,
+            agent_node,
+            scope,
+            lambda: run_agent(agent_node=agent_node, scope=scope, **kwargs),
+            skip=_response_file(agent_node),
+        )
+
     return flow_agent
+
+
+def _operate_operation(env: OrchestrationEnv):
+    """The session operation an agent node runs as in a version 2 graph without a flow node
+    (ADR-0069 Amendment 6 H6).
+
+    Its worker's ``operate`` runs with the context the executor gives it, as the plain
+    ``operate`` operation would, and what it left in its output directory is collected
+    before it ends (:func:`_with_artifacts`), limited per node.
+    """
+
+    async def flow_operate(
+        *, agent_node: str, instruction: str, context: Any = None, actions: bool = False
+    ) -> Any:
+        branch = env.graph_workers[agent_node]
+        return await _with_artifacts(
+            env,
+            agent_node,
+            "",
+            lambda: branch.operate(
+                instruction=instruction,
+                context=context,
+                **({"actions": True} if actions else {}),
+            ),
+            skip=_response_file(agent_node),
+        )
+
+    return flow_operate
 
 
 def _controller_operation(env: OrchestrationEnv):
@@ -1407,8 +1705,11 @@ def _controller_operation(env: OrchestrationEnv):
     when its output node completed; ``failed`` when one of its nodes failed, timed out or
     ended uncertain, the reason being that node's own reason or else its status; and
     ``skipped``, reason ``upstream_failed``, when nothing of it failed and what it waits for
-    did not complete. No artifact is collected yet, so each item lists none. The node fails,
-    its result kept (H2), unless every item completed and every node it waits for did.
+    did not complete. An item lists the artifacts its nodes left (H6), and says whether no
+    limit cut them; its workspace is ``retained`` once it was made, even when seeding it
+    failed. Each item's manifest row and, once per execution of the item, its terminal event
+    are written to the checkpoint before the node ends (H8). The node fails, its result kept
+    (H2), unless every item completed and every node it waits for did.
     """
     from lionagi.operations.flow import _ResultKeptError
 
@@ -1441,18 +1742,45 @@ def _controller_operation(env: OrchestrationEnv):
                 status, reason = "skipped", "upstream_failed"
                 traced = [n for n in item["waits"] if ended(n).get("status") != "completed"]
             workspace = env.scope_workspaces.get(item["scope"])
-            made = workspace is not None and "error" not in workspace
+            made = workspace is not None and ("error" not in workspace or "workspace" in workspace)
+            artifacts: list[dict[str, Any]] = []
+            complete = True
+            for node_id in item["nodes"]:
+                left, whole = _node_artifacts(env, writer, node_id)
+                artifacts.extend(left)
+                complete = complete and whole
             report[item_id] = {
                 "status": status,
                 "reason": reason,
                 "output": output.get("response") if status == "completed" else None,
                 "failed": traced,
-                "artifacts": [],
+                "artifacts": artifacts,
+                "artifacts_complete": complete,
                 "workspace": {
                     "state": "retained" if made else "not_created",
                     "cleanup": "not_requested",
                 },
             }
+        # Each item's manifest row, and its terminal event unless this execution of the item
+        # already has one, written before the node ends (H8). An item's execution is its
+        # nodes' latest; one none of whose nodes ran is execution 0.
+        rows: dict[str, dict[str, Any]] = {}
+        events: list[dict[str, Any]] = []
+        made_events = {event["event_id"] for event in writer.item_events}
+        for item_id, item in controller["items"].items():
+            executions = [ended(node_id).get("execution") for node_id in item["nodes"]]
+            row = {
+                "scope": item["scope"],
+                "item": item_id,
+                "execution": max((n for n in executions if n is not None), default=0),
+                **report[item_id],
+            }
+            rows[item["scope"]] = row
+            event = _item_event(env, row)
+            if event["event_id"] not in made_events:
+                events.append(event)
+        await writer.record_items(rows, events)
+        _write_manifest(env, writer)
         blocked = [n for n in controller["waits"] if ended(n).get("status") != "completed"]
         if blocked or any(row["status"] != "completed" for row in report.values()):
             raise _ResultKeptError(f"flow node {flow_node!r} did not complete every item", report)
@@ -1529,6 +1857,21 @@ async def _build_dag(
         env.session.register_operation(
             _FLOW_CONTROLLER_OPERATION, _controller_operation(env), update=True
         )
+    if graph_v2:
+        env.session.register_operation(
+            _FLOW_OPERATE_OPERATION, _operate_operation(env), update=True
+        )
+    # Each item's nodes, whose artifacts count against the item's limits, and the seed its
+    # workspace is copied from (H6).
+    for entry in entries:
+        if entry is None or "controller" not in entry:
+            continue
+        controller = entry["controller"]
+        for item_id, item in controller["items"].items():
+            env.flow_items[item["scope"]] = item_id
+            env.scope_nodes[item["scope"]] = list(item["nodes"])
+            if "seed" in controller:
+                env.scope_seeds[item["scope"]] = controller["seed"]
 
     for i, ta in enumerate(assignments):
         entry = entries[i]
@@ -1623,7 +1966,7 @@ async def _build_dag(
             attribute_worker_build_failure(exc, agent_id=agent_ids[i], role=ta.assignee)
             raise
         worker_branches[agent_ids[i]] = w_branch
-        if entry is not None:
+        if entry is not None or graph_v2:
             env.graph_workers[agent_ids[i]] = w_branch
         worker_messenger_bound[agent_ids[i]] = messenger_bound
         if recorded_profile_name:
@@ -1712,6 +2055,18 @@ async def _build_dag(
                 scope=entry["scope"],
                 receives=receives,
                 inputs=entry["inputs"],
+                instruction=instruction,
+                context=ctx,
+                **({"actions": True} if messenger_bound else {}),
+            )
+        elif graph_v2:
+            # A version 2 node outside any flow node collects its own artifacts (H6).
+            node = env.builder.add_operation(
+                _FLOW_OPERATE_OPERATION,
+                branch=w_branch,
+                depends_on=dep_nodes,
+                node_id=agent_ids[i],
+                agent_node=agent_ids[i],
                 instruction=instruction,
                 context=ctx,
                 **({"actions": True} if messenger_bound else {}),
@@ -2283,6 +2638,7 @@ async def _execute_dag(
     checkpoint_ops_seed: dict[str, dict] | None = None,
     checkpoint_flow_context: dict | None = None,
     checkpoint_spawned_seed: list[dict] | None = None,
+    checkpoint_items_seed: dict[str, Any] | None = None,
     team_max_rounds: int = 2,
     checkpoint_skip_ids: set[str] | None = None,
 ) -> _ExecResult:
@@ -2544,11 +2900,24 @@ async def _execute_dag(
             flow_context=dict(checkpoint_flow_context or {}),
             ops=dict(checkpoint_ops_seed or {}),
             spawned=list(checkpoint_spawned_seed or []),
+            **(checkpoint_items_seed or {}),
         )
         with contextlib.suppress(Exception):
             await _checkpoint_writer.flush()
     # A command node writes its process group through the run's writer once it starts (H3).
     env.command_checkpoint = _checkpoint_writer
+    # Every item of a flow node is in the run's manifest from the start (H8): each item the
+    # checkpoint does not hold yet is listed pending, and the manifest is written again.
+    flow_items = getattr(env, "flow_items", None)
+    if _checkpoint_writer is not None and flow_items:
+        await _checkpoint_writer.record_items(
+            {
+                scope: _pending_item_row(scope, item_id)
+                for scope, item_id in flow_items.items()
+                if scope not in _checkpoint_writer.items
+            }
+        )
+        _write_manifest(env, _checkpoint_writer)
 
     await _persist_session_phase(env, "executing")
     if reactive:
@@ -2819,6 +3188,8 @@ async def _execute_dag(
                 and kept.get("status") == "timed_out"
             ):
                 outcome = "timed_out"
+        # What a version 2 node left goes on its entry, so a resume counts it (H6).
+        collected = env.node_artifacts.get(agent_id)
         await _checkpoint_writer.record(
             agent_id,
             status=outcome,
@@ -2826,6 +3197,14 @@ async def _execute_dag(
             flow_context=dict(executor.context.content),
             artifact_dir=str(
                 dag_state.prior_artifact_dirs.get(agent_id) or env.run.agent_artifact_dir(agent_id)
+            ),
+            **(
+                {
+                    "artifacts": collected["artifacts"],
+                    "artifacts_complete": collected["complete"],
+                }
+                if collected is not None
+                else {}
             ),
         )
 
@@ -3567,7 +3946,7 @@ async def _execute_dag(
             agent_dir = env.run.agent_artifact_dir(result["agent_id"])
             agent_dir.mkdir(parents=True, exist_ok=True)
             # A qualified id's directory is its segments; the file takes its last (H4).
-            (agent_dir / f"{result['id'].rsplit('/', 1)[-1]}.md").write_text(result["response"])
+            (agent_dir / _response_file(result["id"])).write_text(result["response"])
 
     def _result_status(nid: str) -> str:
         # What the node's run came to. Only a completed node's response is output: a
@@ -4292,6 +4671,10 @@ async def _run_flow(
                 notice_context=notice_context,
             )
         )
+        # An item's terminal event carries the run's notice facts, and is for the run's
+        # notifier when it has one (H8).
+        env.item_notice_context = notice_context
+        env.item_notifier = _notify_scope_name is not None or _notify_outcome_scope_name is not None
 
         _orc_model, _orc_provider = parse_orchestrator_provider(env.default_model_spec)
 
@@ -4397,12 +4780,20 @@ async def _run_flow(
                     # nodes keep using; an item none of whose nodes started has none yet.
                     if scope_workspaces is not None:
                         # A made workspace must be where its scope's workspace is, so a record
-                        # never points a node at another directory.
+                        # never points a node at another directory; so must the one a failed
+                        # seeding names.
                         if not isinstance(scope_workspaces, dict) or not all(
                             scope
                             and _valid_scope(scope)
                             and (
-                                _valid_workspace_failure(record)
+                                (
+                                    _valid_workspace_failure(record)
+                                    and (
+                                        "workspace" not in record
+                                        or record["workspace"]["path"]
+                                        == str(scope_workspace_path(env.run.state_root, scope))
+                                    )
+                                )
                                 or (
                                     _valid_workspace_record(record)
                                     and record["path"]
@@ -4776,6 +5167,18 @@ async def _run_flow_inner(
                 f"command node(s) {', '.join(unapproved)} have no approval record; the graph "
                 "was not checked against flow_commands"
             )
+        unlisted = sorted(
+            f"{node.id} ({source.path})" if source is not graph_source else node.id
+            for source in graph_source.all_sources()
+            for node in source.nodes
+            if node.seed is not None and node.id not in source.seeds
+        )
+        if unlisted:
+            # check_graph_seeds runs at submit; a graph that skipped it never copies a seed.
+            raise FlowPlanError(
+                f"flow node(s) {', '.join(unlisted)} have no listing of their seed; the graph "
+                "was not checked against its seeds"
+            )
         for ta in assignments:
             env._name_counts[ta.assignee] = env._name_counts.get(ta.assignee, 0) + 1
         t_plan = 0.0
@@ -5072,6 +5475,7 @@ async def _run_flow_inner(
         checkpoint_spawned_seed=(
             resume_checkpoint.get("spawned") if resume_checkpoint is not None else None
         ),
+        checkpoint_items_seed=_checkpoint_items(resume_checkpoint),
         team_max_rounds=team_max_rounds,
     )
 

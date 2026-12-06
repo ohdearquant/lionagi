@@ -263,6 +263,48 @@ def test_an_approved_command_node_is_accepted_at_submit(world, monkeypatch):
     assert world["popen"].argv is not None
 
 
+def _seeded_graph(world) -> str:
+    """A flow node seeding two items from a directory of six bytes."""
+    seed = world["tmp"] / "seed"
+    seed.mkdir()
+    (seed / "in.txt").write_bytes(b"123456")
+    child = _graph(
+        world["tmp"], {"version": 2, "output": "w", "nodes": [_node("w")]}, name="child.json"
+    )
+    items = [{"id": "a", "needs": []}, {"id": "b", "needs": []}]
+    flow_node = {"id": "F", "needs": [], "flow": child, "items": items, "seed": str(seed)}
+    return _graph(world["tmp"], {"version": 2, "nodes": [flow_node]})
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["submit", "dry-run"])
+def test_a_seed_over_the_hosts_limit_is_refused_before_any_job_exists(world, monkeypatch, dry_run):
+    """Amendment 6 H10 group 10: the refusal shows the multiplication, and the command line's
+    is the same."""
+    import lionhub.serve.cli.orchestrate as orchestrate_mod
+
+    settings = Path(os.environ["LIONAGI_HOME"]) / "settings.yaml"
+    settings.write_text(json.dumps({"max_seed_total_bytes": 10}))
+    path = _seeded_graph(world)
+    args = {"graph": path, "cwd": str(world["project"])}
+    if dry_run:
+        args["dry_run"] = True
+    answer = call(ops=[spawn_op("flow.submit", args)])["ops"][0]
+
+    assert answer["ok"] is False, answer
+    assert answer["error"]["kind"] == "invalid_input", answer
+    assert (
+        "holds 6 bytes and seeds 2 item workspace(s): 6 * 2 = 12 bytes, more than "
+        "max_seed_total_bytes 10" in answer["error"]["message"]
+    ), answer
+    _no_job_left(world)
+
+    ns = _flow_namespace(["flow", "--graph", path, "--cwd", str(world["project"])])
+    logged: list[str] = []
+    monkeypatch.setattr(orchestrate_mod, "log_error", logged.append)
+    assert orchestrate_mod._load_checked_graph(ns) is None
+    assert logged == [answer["error"]["message"]], (logged, answer)
+
+
 def _answer_models(monkeypatch, answers: dict[str, str]) -> None:
     from lionhub.providers import model_availability
 

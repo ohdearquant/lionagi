@@ -133,6 +133,7 @@ async def test_a_flow_nodes_inputs_reach_its_file_and_its_report_reaches_the_nod
             "output": "F/_/c2 output",
             "failed": [],
             "artifacts": [],
+            "artifacts_complete": True,
             "workspace": _RETAINED,
         }
     }
@@ -166,6 +167,7 @@ async def test_a_failed_node_of_a_flow_node_is_named_and_what_needs_the_flow_nod
             "output": None,
             "failed": ["F/_/c1"],
             "artifacts": [],
+            "artifacts_complete": True,
             "workspace": _RETAINED,
         }
     }
@@ -378,6 +380,14 @@ def _made_at(where: str):
     return record
 
 
+def _failed_at(where: str):
+    def record(state_root: Path) -> dict:
+        made = _made_at(where)(state_root)
+        return {"error": "seed.changed", "message": "changed", "workspace": made}
+
+    return record
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("scope", "record", "kept"),
@@ -389,8 +399,20 @@ def _made_at(where: str):
         ("", _made_at("workspace"), False),
         ("F/../x", _made_at("x/workspace"), False),
         ("F/x", lambda _root: {"error": "other", "message": "full"}, False),
+        ("F/x", _failed_at("scopes/F/x/workspace"), True),
+        ("F/x", _failed_at("scopes/F/y/workspace"), False),
     ],
-    ids=["its-own", "a-failure", "another-item", "the-run", "no-scope", "unsafe", "unknown"],
+    ids=[
+        "its-own",
+        "a-failure",
+        "another-item",
+        "the-run",
+        "no-scope",
+        "unsafe",
+        "unknown",
+        "a-failure-naming-its-workspace",
+        "a-failure-naming-another-items",
+    ],
 )
 async def test_a_resume_keeps_an_item_workspace_only_where_its_scope_puts_it(
     temp_db_path: Path, tmp_path: Path, scope, record, kept

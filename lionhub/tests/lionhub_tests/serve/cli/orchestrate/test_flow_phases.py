@@ -62,6 +62,7 @@ def _make_env(
 
     return SimpleNamespace(
         run=SimpleNamespace(
+            run_id="run-test",
             artifact_root=tmp_path,
             dag_image_path=tmp_path / "dag.png",
             synthesis_path=tmp_path / "synthesis.md",
@@ -95,6 +96,12 @@ def _make_env(
         scope_workspaces={},
         scope_locks={},
         graph_workers={},
+        scope_seeds={},
+        scope_nodes={},
+        node_artifacts={},
+        flow_items={},
+        item_notice_context=None,
+        item_notifier=False,
     )
 
 

@@ -634,6 +634,16 @@ class OrchestrationEnv:
     scope_workspaces: dict[str, dict[str, Any]] = field(default_factory=dict)
     scope_locks: dict[str, Any] = field(default_factory=dict)
     graph_workers: dict[str, Any] = field(default_factory=dict)
+    # The seed listing each item workspace is made from and the nodes of each item, by scope,
+    # and what each node of this process left in the artifact store, by node id (H6).
+    scope_seeds: dict[str, dict[str, Any]] = field(default_factory=dict)
+    scope_nodes: dict[str, list[str]] = field(default_factory=dict)
+    node_artifacts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Each item's id by scope, which the run's manifest lists from the start; the run's notice
+    # facts an item's terminal event carries; and whether the run has a notifier (H8).
+    flow_items: dict[str, str] = field(default_factory=dict)
+    item_notice_context: Any = None
+    item_notifier: bool = False
 
     def expect_worker(self, agent_id: str) -> None:
         """Declare that this run intends to run a worker under *agent_id*."""

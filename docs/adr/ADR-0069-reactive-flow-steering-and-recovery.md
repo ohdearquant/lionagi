@@ -1371,11 +1371,23 @@ user's own act.
 After a node ends, the supervisor copies each regular file of its output directory into the run's
 artifact store, outside every child's write roots, recording its path, size and sha256 and the node
 that made it, before any dependent starts. Artifacts come from output directories only; a file
-left in the workspace is not one. Collection is flat: a subdirectory, a symlink, a device, a FIFO,
-a socket or a file with more than one link is not copied and fails the collection. Each file is
-opened without following links and without blocking, checked on the open descriptor (a regular
-file with one link) and read from that descriptor. At most 1,024 files and 256 MiB per item; past
-that the item fails with `artifact.limit` and its manifest row says the list is incomplete.
+left in the workspace is not one, and neither is an agent node's response file: the run writes
+the response into the node's output directory after the graph ends, named for the last segment
+of the node's id (`w.md` for `F/x/w`), so collection skips that name after checking it like any
+other entry, and a node run again on resume, which finds the earlier run's response file there,
+lists the same artifacts. A command node's output directory is its own, so a file of that name
+there is an artifact. Collection is flat: a subdirectory, a symlink, a device, a FIFO,
+a socket or a file with more than one link is not copied and fails the node with reason
+`artifact.collection`, its result kept beside the reason; a node whose own work failed keeps its
+own reason, and what it left is still listed. Each file is opened without following links and
+without blocking, checked on the open descriptor (a regular file with one link) and read from
+that descriptor. Every node of a version 2 file is collected, one outside any item too, and such
+a node's artifacts are listed on its checkpoint entry only. The limits, 1,024 files and 256 MiB,
+hold per item for the nodes of an item and per node for a node outside any item; past them the
+node fails with `artifact.limit`, and its item's manifest row, or its own entry, says the list is
+incomplete. The limits count each node's latest execution: a node run again on resume collects
+into a new execution directory and the store keeps the earlier ones, so the store can hold more
+than the limits for one item across its executions.
 
 Agent nodes keep the containment their profile gives them. A profile that declares `read_roots` or
 `read_only` is refused when its worker is built, as today
@@ -1412,7 +1424,8 @@ twice deduplicates on it. Each event's delivery is recorded in the checkpoint; a
 again only the events not recorded as delivered, under their own ids, and makes no new event for a
 finished item. Nothing in a graph names a recipient or a notifier command. A `li o flow --graph`
 run has no notifier: its events are written to the checkpoint's event outbox as `not_configured`
-and none is sent.
+and none is sent. Until item delivery is built (H13 step 3.3), a run with a notifier records each
+event `not_sent`, reason `item_delivery_not_built`, and sends none.
 
 The run directory holds `child-flows.json` (`schema_version` 1), rewritten atomically after each
 item's state changes, with every item listed from the start as `pending`. Each row has the scope
@@ -1511,8 +1524,8 @@ and `dry_run` prints the same text.
 A timeout, a cancellation, a launch failure, an executable changed since submit
 (`command.changed`), an approval withdrawn since submit (`command.withdrawn`), a replaced workspace
 (`workspace.replaced`), a seed changed since submit (`seed.changed`), an artifact collection
-failure and an uncertain command are run outcomes. They are recorded on the node; they
-cannot be refused before the record exists.
+failure (`artifact.collection`) and an uncertain command are run outcomes. They are recorded on the
+node; they cannot be refused before the record exists.
 
 ### H11. What this does not promise
 
@@ -1574,8 +1587,8 @@ cannot be refused before the record exists.
 - L17: two nodes with different `model` and `effort` send different values to the provider, and the
   status shows what each sent.
 - L19: every item, a failed and a skipped one included, has one event and one manifest row; a
-  resume makes no new event for a finished item and sends again, under the same id, only an event
-  not recorded as delivered.
+  resume makes no new event for a finished item.
+- L19 delivery: a resume sends again, under the same id, only an event not recorded as delivered.
 - Commands at the edges: a run killed while a command runs is resumed with that group ended and
   the command `uncertain`, its dependents skipped and its item's event written; a recorded group
   id that now belongs to another live process is not signalled, and the command is recorded
@@ -1600,7 +1613,7 @@ name. The other arms use agent nodes on a scripted provider and run on every hos
 
 ### H13. Order of implementation
 
-Four steps, the third in two pull requests, each pull request carrying its H12 arms. Each leaves a
+Four steps, the third in three pull requests, each pull request carrying its H12 arms. Each leaves a
 version 2 file fail-closed for what it has not built: a node kind or key the installed release does
 not run is refused at submit, naming it and saying this release does not run it, so nothing is
 partly run.
@@ -1609,13 +1622,17 @@ partly run.
    and refusal groups 1 to 6 and 9. Rows L17, and L14 for agent graphs. `command` and `flow` are
    refused as not built.
 2. Command nodes (H3), refusal group 7 and their H11 limits. Row L11. `flow` is still refused.
-3. Flow nodes, in two pull requests, in this order:
+3. Flow nodes, in three pull requests, in this order:
    1. Flow nodes with inputs or items (H4), each scope's workspace and each node's output
       directory (H6), and refusal groups 3 to 5 for the files flow nodes run. Rows L09 and L10, and
       L14 for nested runs. `seed` and `remediate` are refused as not built, and each item reports
       no artifacts.
-   2. Seeds and refusal group 10, artifacts (H6), notices and the manifest (H8). Rows L13 and L19.
+   2. Seeds and refusal group 10, artifacts (H6), each item's event in the checkpoint's outbox and
+      the manifest (H8), a configured notifier's events recorded `not_sent`. Rows L13 and L19.
       `remediate` is still refused.
+   3. Item delivery through the run's notifier (H8): retries under the event id, and a resume
+      sending again the events not recorded as delivered. Row L19 delivery. It lands before
+      step 4.
 4. Bounded repair (H5) and refusal group 8. Row L12.
 
 ## Consequences
