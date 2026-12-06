@@ -35,6 +35,7 @@ from lionagi.session.session import Session
 from lionagi.session.signal import Signal
 from lionhub._request_refusals import _GATED_REFUSALS, _JUDGE_REFUSALS, _AgentSettingError
 from lionhub.agent import AgentSpec, create_agent
+from lionhub.agent.casts.pack import Pack
 
 if TYPE_CHECKING:
     from lionagi.protocols.generic.pile import Pile
@@ -880,6 +881,16 @@ class EngineRun:
     ) -> Branch:
         # Before the budget is spent: a stage that cannot hold its role's deny_read never builds.
         _refuse_stage_deny_read(role)
+        # Likewise a role the engine's pack does not name: its agent would carry no policy.
+        pack = self.engine.pack
+        pack_cfg = None
+        if pack is not None:
+            if pack.policy(role) is None:
+                raise ConfigurationError(
+                    f"role {role!r} has no entry in pack {pack.name!r}; add one under "
+                    "`roles:` (an empty entry runs the role with no policy text)"
+                )
+            pack_cfg = pack.config(role)
         # exempt = terminal stages (synthesis/verdict) that must run even when
         # the expansion budget is gone — degrade, don't lose the run.
         if not exempt and not self.budget_left():
@@ -904,10 +915,15 @@ class EngineRun:
             mcp_config_path = self.engine.agent_mcp_config_path
         if env is None:
             env = built_under[0]
-        # Resolution order: explicit call > engine-wide > role profile. An
-        # effort suffix baked into the model spec outranks prof_effort too.
+        # Resolution order, the one a flow worker uses: the model is explicit call >
+        # engine-wide > pack > role profile; the effort is explicit call > engine-wide >
+        # role profile > pack. An effort suffix baked into the model spec outranks both
+        # role-level efforts. A pack setting is a role default like the profile's, so it
+        # takes the profile origin.
         prof_model, prof_effort = role_profile_route(role)
-        resolved_model = model or self.engine.model or prof_model
+        pack_model = pack_cfg.model if pack_cfg is not None else None
+        pack_effort = pack_cfg.effort if pack_cfg is not None else None
+        resolved_model = model or self.engine.model or pack_model or prof_model
         model_origin = (
             (_model_origin or "explicit")
             if model
@@ -922,7 +938,7 @@ class EngineRun:
             from lionhub.agent.factory import _parse_agent_model_spec  # noqa: PLC0415
 
             if not _parse_agent_model_spec(resolved_model, origin=model_origin).effort:
-                resolved_effort = prof_effort
+                resolved_effort = prof_effort or pack_effort
                 effort_origin = "profile"
         # Same precedence for khive injection; explicit False stops the profile fallback.
         injection = khive_injection
@@ -933,9 +949,14 @@ class EngineRun:
         if injection is not None and injection is not False:
             namespace = f"{type(self.engine).__name__.lower()}:{self.run_id}"
             injection = _namespaced_injection(injection, namespace)
+        if modes is None and pack_cfg is not None and pack_cfg.default_modes:
+            # A stage that names its own modes (the review verifier's adversarial
+            # pass) keeps them; the pack's default modes apply to every other stage.
+            modes = list(pack_cfg.default_modes)
         spec = AgentSpec.compose(
             role,
             modes=modes,
+            pack=pack if pack is not None else "default",
             model=resolved_model,
             effort=resolved_effort,
             tools=tuple(tools),
@@ -2093,6 +2114,53 @@ def check_max_tokens(name: str, value: Any) -> int:
     return value
 
 
+def _engine_pack(pack: Pack | str | os.PathLike[str] | None) -> Pack | None:
+    """The pack an engine applies to the agents it builds, read and checked once, or raise.
+
+    A path is read with ``Pack.from_file``. Each role's model and effort must be text, and
+    its default modes must be known modes that do not conflict with each other, so a bad
+    setting stops the engine when it is built rather than at the first agent that would
+    carry it.
+    """
+    if pack is None:
+        return None
+    if isinstance(pack, (str, os.PathLike)):
+        import yaml  # noqa: PLC0415
+
+        source = os.fspath(pack)
+        try:
+            pack = Pack.from_file(source)
+        except (OSError, ValueError, AttributeError, TypeError, yaml.YAMLError) as exc:
+            raise ConfigurationError(f"pack file {source!r} could not be read: {exc}") from exc
+    if not isinstance(pack, Pack):
+        raise ConfigurationError(
+            f"pack must be a Pack or the path of a pack file, got {type(pack).__name__}"
+        )
+    from lionhub.agent.casts.pattern import Mode  # noqa: PLC0415
+
+    for role, cfg in pack.configs.items():
+        where = f"pack {pack.name!r}, role {role!r}"
+        for setting in ("model", "effort"):
+            value = getattr(cfg, setting)
+            if value is not None and not isinstance(value, str):
+                raise ConfigurationError(f"{where}: {setting} must be text, got {value!r}")
+        modes = []
+        for name in cfg.default_modes:
+            if not isinstance(name, str):
+                raise ConfigurationError(f"{where}: default mode {name!r} is not a mode name")
+            try:
+                mode = Mode.load(name)
+            except ValueError as exc:
+                raise ConfigurationError(f"{where}: default mode {name!r} is unknown") from exc
+            for other in modes:
+                if mode.name in other.conflicts_with or other.name in mode.conflicts_with:
+                    raise ConfigurationError(
+                        f"{where}: default modes {other.name!r} and {mode.name!r} conflict"
+                    )
+            modes.append(mode)
+    return pack
+
+
 class Engine:
     """Stateless event-driven engine base; subclasses implement ``_run()``. See docs/reference/engines.md for parameter details."""
 
@@ -2105,6 +2173,7 @@ class Engine:
         models: dict[str, str] | None = None,
         effort: str | None = None,
         efforts: dict[str, str] | None = None,
+        pack: Pack | str | os.PathLike[str] | None = None,
         max_depth: int = 3,
         max_concurrent: int = 5,
         max_agents: int = 50,
@@ -2194,6 +2263,11 @@ class Engine:
         self.models = dict(models) if models else {}
         self.effort = effort
         self.efforts = dict(efforts) if efforts else {}
+        # Per-role settings and policy text for every agent make_agent builds
+        # (ADR-0043): each role entry may name a model, an effort and default modes.
+        # None keeps the packaged default pack's policy text and applies no role
+        # settings. Checked here, and again whenever the attribute is set.
+        self.pack = pack
         self.max_depth = max_depth
         self.max_concurrent = max_concurrent
         self.max_agents = max_agents
@@ -2203,6 +2277,41 @@ class Engine:
         self.cancel_timeout_s = cancel_timeout_s
         # Set from each run (see run()); empty until one has run.
         self._emission_failures: list[str] = []
+
+    @property
+    def pack(self) -> Pack | None:
+        """The pack whose role settings and policy text this engine's agents carry, or None."""
+        return self._pack
+
+    @pack.setter
+    def pack(self, value: Pack | str | os.PathLike[str] | None) -> None:
+        self._pack = _engine_pack(value)
+
+    def _pack_digest(self, roles: tuple[str, ...]) -> dict[str, Any]:
+        """The pack's settings for *roles*, for a stage checkpoint's input digest.
+
+        Empty without a pack, so a checkpoint written by an engine with no pack keeps
+        the digest it was written under.
+        """
+        if self._pack is None:
+            return {}
+        settings: dict[str, Any] = {}
+        for role in roles:
+            cfg = self._pack.config(role)
+            policy = self._pack.policy(role)
+            settings[role] = {
+                "model": cfg.model if cfg is not None else None,
+                "effort": cfg.effort if cfg is not None else None,
+                "default_modes": list(cfg.default_modes) if cfg is not None else [],
+                "policy": None
+                if policy is None
+                else {
+                    "authority": list(policy.authority),
+                    "boundaries": list(policy.boundaries),
+                    "escalations": list(policy.escalations),
+                },
+            }
+        return {"pack": settings}
 
     def model_for(self, stage: str) -> str | None:
         return self.models.get(stage) or self.model
