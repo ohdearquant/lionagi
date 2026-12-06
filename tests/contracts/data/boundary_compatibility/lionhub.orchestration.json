@@ -121,10 +121,10 @@
       "__all__ = (\n    \"CodecError\",\n    \"FrozenArray\",\n    \"FrozenObject\",\n    \"JournalRecord\",\n    \"PatchOp\",\n    \"apply_patch\",\n    \"capture_context\",\n    \"decode_json\",\n    \"decode_record\",\n    \"diff_context\",\n    \"encode_record\",\n    \"freeze_json\",\n    \"thaw_json\",\n    \"validate_entry\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/checkpoint_version.py": [
-      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"GRAPH_CHECKPOINT_VERSION\",\n    \"UnsupportedCheckpointVersionError\",\n    \"load_legacy_checkpoint_json\",\n)"
+      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"GRAPH_CHECKPOINT_VERSION\",\n    \"GRAPH_V2_CHECKPOINT_VERSION\",\n    \"UnsupportedCheckpointVersionError\",\n    \"checkpoint_version_for\",\n    \"load_legacy_checkpoint_json\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/graph.py": [
-      "__all__ = (\n    \"GRAPH_COPY_FILENAME\",\n    \"MAX_GRAPH_BYTES\",\n    \"MAX_GRAPH_NODES\",\n    \"FlowGraphError\",\n    \"GraphNode\",\n    \"GraphSource\",\n    \"check_graph\",\n    \"graph_flag_refusal\",\n    \"load_graph\",\n    \"load_graph_record\",\n    \"write_graph_copy\",\n)"
+      "__all__ = (\n    \"GRAPH_COPY_FILENAME\",\n    \"GRAPH_SOURCES_DIRNAME\",\n    \"MAX_GRAPH_BYTES\",\n    \"MAX_GRAPH_NODES\",\n    \"FlowGraphError\",\n    \"GraphNode\",\n    \"GraphSource\",\n    \"check_graph\",\n    \"graph_flag_refusal\",\n    \"load_graph\",\n    \"load_graph_record\",\n    \"write_graph_copy\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/json_file.py": [
       "__all__ = (\"JsonFile\", \"read_json_file\")"
@@ -333,6 +333,7 @@
     ],
     "lionhub/src/lionhub/orchestration/flow/checkpoint_version.py": [
       "UnsupportedCheckpointVersionError",
+      "checkpoint_version_for",
       "load_legacy_checkpoint_json"
     ],
     "lionhub/src/lionhub/orchestration/flow/graph.py": [

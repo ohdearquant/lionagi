@@ -17,8 +17,8 @@ from lionagi.ln._json_dump import raise_if_non_finite
 from lionagi.ln.concurrency import CapacityLimiter, run_sync
 from lionhub.orchestration.flow.checkpoint_version import (
     CHECKPOINT_VERSION,
-    GRAPH_CHECKPOINT_VERSION,
     UnsupportedCheckpointVersionError,
+    checkpoint_version_for,
     load_legacy_checkpoint_json,
 )
 from lionhub.orchestration.job import AmbiguousIdError
@@ -68,9 +68,10 @@ class CheckpointWriter:
     _seq: int = field(default=0, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
-        # A written graph's run is the only writer of version 4 (ADR-0069 Amendment 4 G4);
-        # its config's ``graph`` record is what a resume checks the run's copy against.
-        version = GRAPH_CHECKPOINT_VERSION if "graph" in self.config else CHECKPOINT_VERSION
+        # A written graph's run is the only writer of version 4 (ADR-0069 Amendment 4 G4),
+        # and a version 2 graph's of version 5 (Amendment 6 H9); the config's ``graph``
+        # record is what a resume checks the run's copies against.
+        version = checkpoint_version_for(self.config)
         checkpoint = {
             "version": version,
             "session_id": self.session_id,

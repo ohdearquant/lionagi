@@ -8,6 +8,11 @@ reads it once under ADR-0048 Amendment 1 H2 and checks its shape; :func:`check_g
 applies the refusals of G3 that need no running flow; :func:`write_graph_copy` writes the
 accepted bytes into a run's own directory, which is the only copy a run reads.
 
+A file whose top level holds ``"version": 2`` is read under ADR-0069 Amendment 6 instead:
+each node names its kind (``agent``, ``command`` or ``flow``), an agent node may set its own
+``model``, ``effort`` and ``workload``, and the file may name its ``output`` node. This
+release runs agent nodes only, and refuses a node of another kind at submit (H13).
+
 ``flow.submit`` and ``li o flow --graph`` both call these functions, so one file gets one
 answer on both paths.
 """
@@ -17,6 +22,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+import stat
 from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
 from heapq import heappop, heappush
@@ -27,6 +33,7 @@ from lionhub.orchestration.json_file import read_json_file
 
 __all__ = (
     "GRAPH_COPY_FILENAME",
+    "GRAPH_SOURCES_DIRNAME",
     "MAX_GRAPH_BYTES",
     "MAX_GRAPH_NODES",
     "FlowGraphError",
@@ -44,10 +51,27 @@ MAX_GRAPH_BYTES = 256 * 1024
 # above it instead, since truncating a graph would drop nodes others may need.
 MAX_GRAPH_NODES = 200
 GRAPH_COPY_FILENAME = "graph.json"
+# A version 2 run keeps each source it read here, named by the source's sha256 (H9).
+GRAPH_SOURCES_DIRNAME = "sources"
 
 _NODE_KEYS = frozenset({"id", "agent", "prompt", "needs", "exit_criteria"})
 _REQUIRED_NODE_KEYS = ("id", "agent", "prompt", "needs")
+_NODE_SETTING_KEYS = ("model", "effort", "workload")
 _RECORD_KEYS = frozenset({"sha256", "path", "resolved"})
+
+_V2_TOP_KEYS = frozenset({"version", "nodes", "output"})
+_V2_KINDS = ("agent", "command", "flow")
+_V2_COMMON_KEYS = frozenset({"id", "needs"})
+# The keys each kind of node holds besides its kind key (ADR-0069 Amendment 6 H1-H6).
+_V2_KIND_KEYS = {
+    "agent": frozenset({"prompt", "exit_criteria", *_NODE_SETTING_KEYS}),
+    "command": frozenset(),
+    "flow": frozenset({"inputs", "items", "seed", "remediate"}),
+}
+_V2_KIND_NAMES = {"agent": "an agent node", "command": "a command node", "flow": "a flow node"}
+# The kinds this release runs; a node of any other kind is refused at submit (H13).
+_V2_BUILT_KINDS = frozenset({"agent"})
+_V2_RECORD_KEYS = frozenset({"version", "sources"})
 _HEX = frozenset("0123456789abcdef")
 
 
@@ -68,21 +92,48 @@ class GraphNode:
     prompt: str
     needs: tuple[str, ...]
     exit_criteria: str | None = None
+    model: str | None = None
+    effort: str | None = None
+    workload: str | None = None
+
+    def settings(self) -> dict[str, str]:
+        """The ``model``, ``effort`` and ``workload`` the node sets itself, and no others."""
+        return {
+            key: value for key in _NODE_SETTING_KEYS if (value := getattr(self, key)) is not None
+        }
 
 
 @dataclass(frozen=True)
 class GraphSource:
-    """The accepted bytes of a graph file, where they came from, and the nodes read from them."""
+    """The accepted bytes of a graph file, where they came from, and the nodes read from them.
+
+    ``version`` is 2 for a file that declares it and None for a file without one, and
+    ``output`` is the id a version 2 file names as its result, or None.
+    """
 
     path: str
     resolved: str
     data: bytes
     sha256: str
     nodes: tuple[GraphNode, ...]
+    version: int | None = None
+    output: str | None = None
 
-    def record(self) -> dict[str, str]:
-        """The ``graph`` field a run's checkpoint config carries."""
-        return {"sha256": self.sha256, "path": self.path, "resolved": self.resolved}
+    def record(self) -> dict[str, Any]:
+        """The ``graph`` field a run's checkpoint config carries.
+
+        A version 2 run names each source it copied into its directory (Amendment 6 H9);
+        this release reads one source per run, the graph file itself.
+        """
+        entry = {"sha256": self.sha256, "path": self.path, "resolved": self.resolved}
+        if self.version == 2:
+            return {"version": 2, "sources": [entry]}
+        return entry
+
+    def node_settings(self) -> list[dict[str, str]]:
+        """Each node's :meth:`GraphNode.settings`, in the order :meth:`plan` gives the nodes."""
+        by_id = {node.id: node for node in self.nodes}
+        return [by_id[node_id].settings() for node_id in self.plan()[1]]
 
     def plan(self) -> tuple[list[dict[str, Any]], list[str], list[list[int]]]:
         """The graph as a flow's plan: assignment fields, agent ids and dependency positions.
@@ -143,33 +194,108 @@ def _nodes_from(document: dict[str, Any], path: str) -> tuple[GraphNode, ...]:
             raise FlowGraphError(
                 "schema", f"{where}: {name} has key(s) a node does not take: {', '.join(unknown)}"
             )
-        missing = [key for key in _REQUIRED_NODE_KEYS if key not in raw]
-        if missing:
-            raise FlowGraphError("schema", f"{where}: {name} has no {', '.join(missing)}")
-        for key in ("id", "agent", "prompt"):
-            value = raw[key]
-            if not isinstance(value, str) or not value.strip():
-                raise FlowGraphError(
-                    "schema", f"{where}: {name} needs '{key}' to be a non-empty string"
-                )
-        needs = raw["needs"]
-        if not isinstance(needs, list) or any(not isinstance(need, str) for need in needs):
-            raise FlowGraphError("schema", f"{where}: {name} needs 'needs' to be a list of ids")
-        exit_criteria = raw.get("exit_criteria")
-        if exit_criteria is not None and not isinstance(exit_criteria, str):
-            raise FlowGraphError(
-                "schema", f"{where}: {name} needs 'exit_criteria' to be a string when given"
-            )
-        nodes.append(
-            GraphNode(
-                id=raw["id"],
-                agent=raw["agent"],
-                prompt=raw["prompt"],
-                needs=tuple(needs),
-                exit_criteria=exit_criteria,
-            )
-        )
+        nodes.append(_agent_node(raw, name, where))
     return tuple(nodes)
+
+
+def _agent_node(raw: dict[str, Any], name: str, where: str) -> GraphNode:
+    """The agent node *raw* holds, once its keys are known to be ones it may hold."""
+    missing = [key for key in _REQUIRED_NODE_KEYS if key not in raw]
+    if missing:
+        raise FlowGraphError("schema", f"{where}: {name} has no {', '.join(missing)}")
+    for key in ("id", "agent", "prompt"):
+        value = raw[key]
+        if not isinstance(value, str) or not value.strip():
+            raise FlowGraphError(
+                "schema", f"{where}: {name} needs '{key}' to be a non-empty string"
+            )
+    needs = raw["needs"]
+    if not isinstance(needs, list) or any(not isinstance(need, str) for need in needs):
+        raise FlowGraphError("schema", f"{where}: {name} needs 'needs' to be a list of ids")
+    exit_criteria = raw.get("exit_criteria")
+    if exit_criteria is not None and not isinstance(exit_criteria, str):
+        raise FlowGraphError(
+            "schema", f"{where}: {name} needs 'exit_criteria' to be a string when given"
+        )
+    settings: dict[str, str] = {}
+    for key in _NODE_SETTING_KEYS:
+        if key not in raw:
+            continue
+        value = raw[key]
+        if not isinstance(value, str) or not value.strip():
+            raise FlowGraphError(
+                "schema", f"{where}: {name} needs '{key}' to be a non-empty string when given"
+            )
+        settings[key] = value
+    return GraphNode(
+        id=raw["id"],
+        agent=raw["agent"],
+        prompt=raw["prompt"],
+        needs=tuple(needs),
+        exit_criteria=exit_criteria,
+        **settings,
+    )
+
+
+def _v2_node(raw: Any, index: int, where: str) -> GraphNode:
+    """One node of a version 2 file: its kind, its keys, and then its fields (H1)."""
+    if not isinstance(raw, dict):
+        raise FlowGraphError("schema", f"{where}: node at position {index} is not an object")
+    name = _node_name(raw, index)
+    kinds = [kind for kind in _V2_KINDS if kind in raw]
+    if len(kinds) != 1:
+        held = " and ".join(repr(kind) for kind in kinds) if kinds else "none of them"
+        raise FlowGraphError(
+            "kind",
+            f"{where}: {name} must hold exactly one of 'agent', 'command' or 'flow', "
+            f"and holds {held}",
+        )
+    kind = kinds[0]
+    foreign = sorted(set(raw) - _V2_COMMON_KEYS - {kind} - _V2_KIND_KEYS[kind])
+    for key in foreign:
+        owner = next((other for other in _V2_KINDS if key in _V2_KIND_KEYS[other]), None)
+        if owner is not None:
+            raise FlowGraphError(
+                "other-kind-key",
+                f"{where}: {name} is {_V2_KIND_NAMES[kind]} and holds {key!r}, which belongs "
+                f"to {_V2_KIND_NAMES[owner]}",
+            )
+    if foreign:
+        raise FlowGraphError(
+            "schema", f"{where}: {name} has key(s) a node does not take: {', '.join(foreign)}"
+        )
+    if kind not in _V2_BUILT_KINDS:
+        raise FlowGraphError(
+            "not-built",
+            f"{where}: {name} is {_V2_KIND_NAMES[kind]}, which this release does not run",
+        )
+    return _agent_node(raw, name, where)
+
+
+def _v2_from(document: dict[str, Any], path: str) -> tuple[str | None, tuple[GraphNode, ...]]:
+    """The output id and the nodes of a file that declares ``version`` (Amendment 6 H1)."""
+    where = _label(path)
+    version = document["version"]
+    if type(version) is not int or version != 2:
+        raise FlowGraphError(
+            "version",
+            f"{where} declares version {version!r}; a graph declares the integer 2 or no version",
+        )
+    extra = sorted(set(document) - _V2_TOP_KEYS)
+    if extra:
+        raise FlowGraphError(
+            "schema",
+            f"{where} has top-level key(s) a version 2 graph does not take: {', '.join(extra)}",
+        )
+    if "nodes" not in document:
+        raise FlowGraphError("schema", f"{where} has no 'nodes' list")
+    raw_nodes = document["nodes"]
+    if not isinstance(raw_nodes, list):
+        raise FlowGraphError("schema", f"{where}: 'nodes' must be a list")
+    output = document.get("output")
+    if "output" in document and (not isinstance(output, str) or not output.strip()):
+        raise FlowGraphError("output", f"{where}: 'output' must be the id of one node")
+    return output, tuple(_v2_node(raw, index, where) for index, raw in enumerate(raw_nodes))
 
 
 def load_graph(
@@ -182,12 +308,22 @@ def load_graph(
     copy's own path.
     """
     read = read_json_file(path, label="graph", max_bytes=MAX_GRAPH_BYTES, error=FlowGraphError)
+    label = given_path or read.path
+    version: int | None = None
+    output: str | None = None
+    if "version" in read.document:
+        output, nodes = _v2_from(read.document, label)
+        version = 2
+    else:
+        nodes = _nodes_from(read.document, label)
     source = GraphSource(
         path=read.path,
         resolved=read.resolved_path,
         data=read.data,
         sha256=read.sha256,
-        nodes=_nodes_from(read.document, given_path or read.path),
+        nodes=nodes,
+        version=version,
+        output=output,
     )
     if given_path is not None or resolved is not None:
         source = replace(
@@ -230,6 +366,8 @@ def _cycle(nodes: tuple[GraphNode, ...]) -> list[str] | None:
 def check_graph(source: GraphSource, *, cwd: str | os.PathLike | None, max_ops: int = 0) -> None:
     """Refuse a graph under ADR-0069 Amendment 4 G3 rules 1 to 8.
 
+    A version 2 file also gets Amendment 6 H10 groups 4 to 6: its ``output`` must name a
+    node, and each agent node's profile and settings are checked (:func:`_check_agent_node`).
     A profile resolves from *cwd*, the directory the run starts in, as ``agent.submit``'s
     does; ``None`` is this process's working directory.
     """
@@ -280,16 +418,79 @@ def check_graph(source: GraphSource, *, cwd: str | os.PathLike | None, max_ops: 
     cycle = _cycle(nodes)
     if cycle is not None:
         raise FlowGraphError("cycle", f"{where} has a cycle: {' -> '.join(cycle)}")
+    if source.output is not None and source.output not in seen:
+        raise FlowGraphError(
+            "output", f"{where}: 'output' is {source.output!r}, which names no node"
+        )
     profile_cwd = None if cwd is None else Path(cwd).expanduser()
     for node in nodes:
         try:
-            load_agent_profile(node.agent, cwd=profile_cwd)
+            profile = load_agent_profile(node.agent, cwd=profile_cwd)
         except (AgentProfileNotFoundError, AmbiguousProfileNameError, ValueError) as exc:
             raise FlowGraphError(
                 "unknown-agent",
                 f"{where}: node {node.id!r} names agent {node.agent!r}, which resolves to no "
                 f"profile: {exc}",
             ) from None
+        if source.version == 2:
+            _check_agent_node(node, profile, where)
+
+
+def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
+    """Refuse an agent node of a version 2 file under Amendment 6 H10 group 6.
+
+    A profile that declares ``read_roots`` or ``read_only`` is refused here, where building
+    its worker would refuse it later (H6). The node's own ``model`` must parse, its ``effort``
+    must be a level lionagi knows and one the model's provider takes, and its ``workload``
+    must be a class lionagi knows. A node that sets an effort and no model is checked against
+    its profile's model; worker routing or a pack that names another model is checked again
+    when the node's worker is built.
+    """
+    from lionagi.service.connections.registry import EndpointRegistry
+    from lionagi.service.providers import EFFORT_LEVELS, normalize_effort
+    from lionhub.providers._subagent_admission import WORKLOADS
+    from lionhub.providers.model_spec import PROVIDERS_NO_EFFORT, parse_model_spec
+
+    name = f"node {node.id!r}"
+    for field, declared in (
+        ("read_roots", getattr(profile, "read_roots", None) is not None),
+        ("read_only", bool(getattr(profile, "read_only", False))),
+    ):
+        if declared:
+            raise FlowGraphError(
+                "contained-profile",
+                f"{where}: {name} names agent {node.agent!r}, whose profile declares {field}, "
+                "which a flow's worker cannot hold",
+            )
+    if node.model is not None:
+        try:
+            parse_model_spec(node.model)
+        except ValueError as exc:
+            raise FlowGraphError(
+                "model", f"{where}: {name} sets model {node.model!r}, which is refused: {exc}"
+            ) from None
+    if node.effort is not None:
+        if normalize_effort(node.effort) not in EFFORT_LEVELS:
+            raise FlowGraphError(
+                "effort",
+                f"{where}: {name} sets effort {node.effort!r}, which is not one of "
+                f"{', '.join(sorted(EFFORT_LEVELS))}",
+            )
+        model = node.model or getattr(profile, "model", None)
+        if isinstance(model, str) and "/" in model:
+            provider = EndpointRegistry.canonical_provider(model.split("/", 1)[0])
+            if provider in PROVIDERS_NO_EFFORT:
+                raise FlowGraphError(
+                    "effort",
+                    f"{where}: {name} sets effort {node.effort!r}, and model {model!r} is "
+                    f"served by {provider!r}, which takes no effort",
+                )
+    if node.workload is not None and node.workload not in WORKLOADS:
+        raise FlowGraphError(
+            "workload",
+            f"{where}: {name} sets workload {node.workload!r}, which is not one of "
+            f"{', '.join(WORKLOADS)}",
+        )
 
 
 # Flags a written graph cannot be combined with, each with the reason a refusal gives.
@@ -334,13 +535,40 @@ def graph_flag_refusal(
     return None
 
 
-def write_graph_copy(directory: str | os.PathLike, source: GraphSource) -> Path:
-    """Write *source*'s accepted bytes to ``graph.json`` in *directory*, owner-only.
+def _sources_dir(directory: str | os.PathLike, *, create: bool) -> Path:
+    """The run's ``sources`` directory, refused unless it is a real directory, not a link."""
+    sources = Path(directory) / GRAPH_SOURCES_DIRNAME
+    if create:
+        try:
+            sources.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+    try:
+        info = os.lstat(sources)
+    except FileNotFoundError:
+        raise FlowGraphError("copy", f"the run has no sources directory {str(sources)!r}") from None
+    if not stat.S_ISDIR(info.st_mode):
+        raise FlowGraphError("copy", f"{str(sources)!r} is not a directory")
+    return sources
 
-    The file is created exclusively. A copy already there holding the same bytes (the same
-    run directory written twice) is kept; any other file there is refused.
+
+def _copy_path(directory: str | os.PathLike, source: GraphSource, *, create: bool) -> Path:
+    """Where a run keeps its copy of *source*: ``graph.json`` for a file without a version,
+    and ``sources/<sha256>.json`` for a version 2 file (Amendment 6 H9)."""
+    if source.version == 2:
+        return _sources_dir(directory, create=create) / f"{source.sha256}.json"
+    return Path(directory) / GRAPH_COPY_FILENAME
+
+
+def write_graph_copy(directory: str | os.PathLike, source: GraphSource) -> Path:
+    """Write *source*'s accepted bytes into the run directory *directory*, owner-only.
+
+    A file without a version is copied to ``graph.json``, and a version 2 file to
+    ``sources/<sha256>.json``. The file is created exclusively. A copy already there holding
+    the same bytes (the same run directory written twice) is kept; any other file there is
+    refused.
     """
-    target = Path(directory) / GRAPH_COPY_FILENAME
+    target = _copy_path(directory, source, create=True)
     flags = (
         os.O_WRONLY
         | os.O_CREAT
@@ -395,7 +623,31 @@ def load_graph_record(record: Any, run_state_dir: str | os.PathLike) -> GraphSou
     The copy is read with the same loader a submit uses; its digest must equal the
     recorded one, so an edit after submit reaches no resume. The returned source names the
     path and resolved path the record names.
+
+    A version 2 record (``{"version": 2, "sources": [...]}``) names each source the run
+    copied, and the copy read is ``sources/<sha256>.json``; the copy must still be a version
+    2 file. The original file is never read, so an edit to it changes nothing.
     """
+    if isinstance(record, dict) and "version" in record:
+        if (
+            set(record) != _V2_RECORD_KEYS
+            or type(record["version"]) is not int
+            or record["version"] != 2
+            or not isinstance(record["sources"], list)
+            or len(record["sources"]) != 1
+        ):
+            raise FlowGraphError("record", "the checkpoint's graph record is malformed")
+        source = _load_recorded_copy(record["sources"][0], run_state_dir, version=2)
+        if source.version != 2:
+            raise FlowGraphError("record", "the run's graph copy is not a version 2 graph")
+        return source
+    return _load_recorded_copy(record, run_state_dir, version=None)
+
+
+def _load_recorded_copy(
+    record: Any, run_state_dir: str | os.PathLike, *, version: int | None
+) -> GraphSource:
+    """Read the copy one source entry names and check it against the entry's sha256."""
     if not isinstance(record, dict) or set(record) != _RECORD_KEYS:
         raise FlowGraphError("record", "the checkpoint's graph record is malformed")
     digest, given, resolved = record["sha256"], record["path"], record["resolved"]
@@ -404,7 +656,10 @@ def load_graph_record(record: Any, run_state_dir: str | os.PathLike) -> GraphSou
     for value in (given, resolved):
         if not (isinstance(value, str) and value and Path(value).is_absolute()):
             raise FlowGraphError("record", "the checkpoint's graph record has no absolute path")
-    copy = Path(run_state_dir) / GRAPH_COPY_FILENAME
+    if version == 2:
+        copy = _sources_dir(run_state_dir, create=False) / f"{digest}.json"
+    else:
+        copy = Path(run_state_dir) / GRAPH_COPY_FILENAME
     try:
         source = load_graph(str(copy), given_path=given, resolved=resolved)
     except FlowGraphError as exc:
