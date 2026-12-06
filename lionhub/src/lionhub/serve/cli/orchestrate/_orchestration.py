@@ -1283,6 +1283,14 @@ async def setup_orchestration(
         _hold_profile_read_roots(
             [orc_imodel], None, orc_profile.name, entries=tuple(orc_profile.read_roots)
         )
+    if orc_profile and getattr(orc_profile, "read_only", False):
+        # A flow carries no profile's read_only to its orchestrator or workers (ADR-0041
+        # Amendment 15): refused here, before the run exists.
+        raise ConfigurationError(
+            f"agent profile {orc_profile.name!r} declares read_only, which this run cannot "
+            "hold: a flow runs its orchestrator and workers without it. Run the profile with "
+            "`li agent`, or remove read_only from it."
+        )
     run = allocate_run(save_dir=save_dir)
     if isinstance(run, RunDir):
         provenance = mcp_resolution
@@ -1758,6 +1766,14 @@ async def build_worker_branch(
         # holding them (ADR-0041 Amendment 14), so the worker is refused when built.
         _hold_profile_read_roots(
             [w_imodel], None, w_profile.name, entries=tuple(w_profile.read_roots)
+        )
+    if not env.bare and getattr(w_profile, "read_only", False):
+        # A worker writes its artifacts in its working directory, which read_only would keep it
+        # from writing, so the worker is refused when built (ADR-0041 Amendment 15).
+        raise ConfigurationError(
+            f"agent profile {w_profile.name!r} declares read_only, which this run cannot "
+            "hold: a flow's worker writes its artifacts in its working directory. Run the "
+            "profile with `li agent`, or remove read_only from it."
         )
     env.worker_artifact_dirs[agent_id] = artifact_dir
     if is_cli:
