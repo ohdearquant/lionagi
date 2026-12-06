@@ -181,58 +181,145 @@ async def test_each_operation_is_announced_before_it_runs_and_ended_before_its_d
     }
 
 
-@pytest.mark.asyncio
-async def test_a_starting_hook_that_raises_fails_the_operation_before_it_runs():
-    log: list[str] = []
-    session = _session_with_ops(a=_op(log, "a"), b=_op(log, "b"))
+def _chain(log: list[str], *, fail_a: bool = False):
+    """a, then b, which needs a: a session and its graph."""
+    session = _session_with_ops(a=_op(log, "a", fail=fail_a), b=_op(log, "b"))
     builder = OperationGraphBuilder()
     a = builder.add_operation("a", node_id="a", depends_on=[])
-    b = builder.add_operation("b", node_id="b", depends_on=[a])
+    builder.add_operation("b", node_id="b", depends_on=[a])
+    return session, builder.get_graph()
+
+
+@pytest.mark.parametrize("reactive", [False, True])
+@pytest.mark.asyncio
+async def test_a_starting_hook_that_raises_stops_the_flow_before_the_operation_runs(reactive):
+    log: list[str] = []
+    session, graph = _chain(log)
     ended: list[str] = []
 
     async def starting(operation):
+        log.append(f"start:{operation.operation}")
         raise OSError("no space left to record the start")
 
     async def on_ended(operation):
         ended.append(operation.operation)
 
-    result = await flow(
-        session,
-        builder.get_graph(),
-        needs_all_success=True,
-        on_operation_starting=starting,
-        on_operation_ended=on_ended,
-    )
+    with pytest.raises(OSError, match="no space left to record the start") as raised:
+        await flow(
+            session,
+            graph,
+            reactive=reactive,
+            needs_all_success=True,
+            on_operation_starting=starting,
+            on_operation_ended=on_ended,
+        )
 
-    assert log == []
-    assert a in result["failed_operations"]
-    assert "no space left" in result["operation_results"][a]["error"]
-    assert result["operation_results"][b]["reason_code"] == "upstream_failed"
-    assert ended == ["a", "b"]
+    # The hook's own exception, not the task groups' wrapping of it.
+    assert type(raised.value) is OSError
+    assert log == ["start:a"], "the operation ran, or its dependent was released"
+    assert ended == []
 
 
+@pytest.mark.parametrize("fail_a", [False, True])
+@pytest.mark.parametrize("reactive", [False, True])
 @pytest.mark.asyncio
-async def test_an_ended_hook_that_raises_fails_the_operation_and_is_awaited_once():
+async def test_an_ended_hook_that_raises_stops_the_flow_before_any_dependent_starts(
+    reactive, fail_a
+):
     log: list[str] = []
-    session = _session_with_ops(a=_op(log, "a"), b=_op(log, "b"))
-    builder = OperationGraphBuilder()
-    a = builder.add_operation("a", node_id="a", depends_on=[])
-    b = builder.add_operation("b", node_id="b", depends_on=[a])
-    ended: list[str] = []
+    session, graph = _chain(log, fail_a=fail_a)
+
+    async def starting(operation):
+        log.append(f"start:{operation.operation}")
 
     async def on_ended(operation):
-        ended.append(operation.operation)
-        if operation.operation == "a":
-            raise OSError("no space left to record the end")
+        log.append(f"end:{operation.operation}")
+        raise OSError("no space left to record the end")
 
-    result = await flow(
-        session, builder.get_graph(), needs_all_success=True, on_operation_ended=on_ended
-    )
+    with pytest.raises(OSError, match="no space left to record the end") as raised:
+        await flow(
+            session,
+            graph,
+            reactive=reactive,
+            on_operation_starting=starting,
+            on_operation_ended=on_ended,
+        )
 
-    assert log == ["run:a"]
-    assert a in result["failed_operations"]
-    assert result["operation_results"][b]["reason_code"] == "upstream_failed"
-    assert ended == ["a", "b"]
+    assert type(raised.value) is OSError
+    # Ended once, whether a completed or failed, and b, which runs on any outcome of a
+    # without needs_all_success, is never released.
+    assert log == ["start:a", "run:a", "end:a"]
+
+
+@pytest.mark.parametrize("reactive", [False, True])
+@pytest.mark.asyncio
+async def test_an_ended_hook_that_raises_for_a_skipped_operation_stops_the_flow(reactive):
+    log: list[str] = []
+    session, graph = _chain(log, fail_a=True)
+
+    async def on_ended(operation):
+        log.append(f"end:{operation.operation}")
+        if operation.operation == "b":
+            raise OSError("no space left to record the skip")
+
+    with pytest.raises(OSError, match="no space left to record the skip"):
+        await flow(
+            session, graph, reactive=reactive, needs_all_success=True, on_operation_ended=on_ended
+        )
+
+    assert log == ["run:a", "end:a", "end:b"]
+
+
+@pytest.mark.parametrize("reactive", [False, True])
+@pytest.mark.asyncio
+async def test_a_refused_store_write_is_still_raised_as_itself_beside_the_hooks(reactive):
+    from lionagi._state_refusal import StateCompatibilityRefused
+
+    log: list[str] = []
+
+    async def refused(**_kw):
+        raise StateCompatibilityRefused("write", "messages@1", "refused")
+
+    session = _session_with_ops(a=refused)
+    builder = OperationGraphBuilder()
+    builder.add_operation("a", node_id="a", depends_on=[])
+
+    async def on_ended(operation):
+        log.append(f"end:{operation.operation}")
+
+    with pytest.raises(StateCompatibilityRefused, match="refused"):
+        await flow(session, builder.get_graph(), reactive=reactive, on_operation_ended=on_ended)
+
+    assert log == []
+
+
+@pytest.mark.parametrize("reactive", [False, True])
+@pytest.mark.asyncio
+async def test_an_ended_hook_that_raises_after_an_unexpected_error_stops_the_flow(
+    reactive, monkeypatch
+):
+    from lionagi.operations.flow import DependencyAwareExecutor
+
+    emit = DependencyAwareExecutor._emit_terminal_once
+
+    def emit_failing_a(self, operation, branch_name, outcome, *args, **kwargs):
+        # An error after a's own call returned: the executor's net for unexpected errors.
+        if outcome == "completed" and operation.operation == "a":
+            raise RuntimeError("a's result could not be handled")
+        return emit(self, operation, branch_name, outcome, *args, **kwargs)
+
+    monkeypatch.setattr(DependencyAwareExecutor, "_emit_terminal_once", emit_failing_a)
+    log: list[str] = []
+    session, graph = _chain(log)
+
+    async def on_ended(operation):
+        log.append(f"end:{operation.operation}")
+        raise OSError("no space left to record the end")
+
+    with pytest.raises(OSError, match="no space left to record the end"):
+        await flow(session, graph, reactive=reactive, on_operation_ended=on_ended)
+
+    assert log == ["run:a", "end:a"]
 
 
 @pytest.mark.asyncio

@@ -141,6 +141,26 @@ def _refusal(error: BaseException) -> BaseException | None:
     return refusal
 
 
+class _HookError(Exception):
+    """What an operation hook raised, carried past the operation's own failure handling.
+
+    A hook's failure is the flow's, not the operation's: the operation is left unsettled, so
+    nothing that depends on it is released, and the flow raises the hook's own exception.
+    """
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
+def _stopping_error(error: BaseException) -> BaseException | None:
+    """The failure a flow raises as itself: the store's refusal, else what a hook raised."""
+    refusal = _refusal(error)
+    if refusal is not None:
+        return refusal
+    return next((leaf.error for leaf in _leaf_errors(error) if isinstance(leaf, _HookError)), None)
+
+
 @dataclass(slots=True)
 class FlowEvent:
     """One operation's completion event."""
@@ -181,8 +201,9 @@ class DependencyAwareExecutor:
         *merge_response_context* False keeps a completed operation's ``response["context"]``
         out of the shared context. *on_operation_starting* is awaited for each operation
         about to be invoked, and *on_operation_ended* for each operation this executor ran or
-        skipped, after its outcome is set and before any dependent is released; an
-        exception from either fails that operation.
+        skipped, after its outcome is set and before any dependent is released. An exception
+        from either stops the flow: the flow raises it as itself, and the operation is left
+        unsettled, so no operation that depends on it is released.
         """
         self.session = session
         self.graph = graph
@@ -298,15 +319,16 @@ class DependencyAwareExecutor:
             self._cancel_announced_unfinished()
             raise
         except BaseExceptionGroup as group:
-            # A refused write is the one operation failure a flow raises (ADR-0128 D6), and
-            # it is raised as itself, with its own cause, rather than inside the task groups'
-            # wrapping. This path also sweeps: a sibling held behind the limiter never reaches its
-            # own terminal, so without the sweep it keeps "queued" as its last signal.
-            refusal = _refusal(group)
-            if refusal is None:
+            # A refused write is the one operation failure a flow raises (ADR-0128 D6), and a
+            # hook's failure stops it too; either is raised as itself, with its own cause,
+            # rather than inside the task groups' wrapping. This path also sweeps: a sibling
+            # held behind the limiter never reaches its own terminal, so without the sweep it
+            # keeps "queued" as its last signal.
+            stopping = _stopping_error(group)
+            if stopping is None:
                 raise
             self._cancel_announced_unfinished()
-            raise refusal from refusal.__cause__
+            raise stopping from stopping.__cause__
 
         completed_ops = self._completed_operation_ids()
 
@@ -731,6 +753,7 @@ class DependencyAwareExecutor:
             self._finish_operation(operation)
             return
 
+        settle = True
         try:
             should_execute = await self._check_edge_conditions(operation)
 
@@ -806,7 +829,10 @@ class DependencyAwareExecutor:
                 operation._branch = branch
                 self._render_pending_operator_steers(operation)
                 if self._on_operation_starting is not None:
-                    await self._on_operation_starting(operation)
+                    try:
+                        await self._on_operation_starting(operation)
+                    except Exception as exc:
+                        raise _HookError(exc) from exc
                 await operation.invoke()
 
                 elapsed = _time.monotonic() - self._op_start_times.get(
@@ -897,6 +923,10 @@ class DependencyAwareExecutor:
             self._emit_abandoned_terminal(operation, "cancelled", require_started=False)
             raise
 
+        except _HookError:
+            settle = False
+            raise
+
         except Exception as e:
             from lionagi._state_refusal import refusal_in  # noqa: PLC0415
 
@@ -912,17 +942,27 @@ class DependencyAwareExecutor:
                 logger.error("Operation %s failed: %s", str(operation.id)[:8], e)
 
             self._emit_abandoned_terminal(operation)
-            await self._operation_ended(operation)
+            try:
+                await self._operation_ended(operation)
+            except _HookError:
+                settle = False
+                raise
 
         finally:
-            self._finish_operation(operation)
+            # A hook's failure stops the flow, and its operation is not settled: settling it
+            # would release the operations that depend on it.
+            if settle:
+                self._finish_operation(operation)
 
     async def _operation_ended(self, operation: Operation) -> None:
         """Await ``on_operation_ended`` for *operation*, once, before its dependents wake."""
         if self._on_operation_ended is None or operation.id in self._ended_hooked:
             return
         self._ended_hooked.add(operation.id)
-        await self._on_operation_ended(operation)
+        try:
+            await self._on_operation_ended(operation)
+        except Exception as exc:
+            raise _HookError(exc) from exc
 
     def _finish_operation(self, operation: Operation) -> None:
         # Publish the veto before waking dependents on another incoming path.
@@ -1366,13 +1406,13 @@ class ReactiveExecutor(DependencyAwareExecutor):
             self._cancel_announced_unfinished()
             raise
         except BaseExceptionGroup as group:
-            refusal = _refusal(group)
-            if refusal is None:
+            stopping = _stopping_error(group)
+            if stopping is None:
                 raise
             # Sweep, as the cancellation path above does -- a sibling held behind the limiter
             # never reaches its own terminal, so without the sweep it keeps "queued".
             self._cancel_announced_unfinished()
-            raise refusal from refusal.__cause__
+            raise stopping from stopping.__cause__
         finally:
             self._running = False
             self._tg = None
@@ -1888,7 +1928,8 @@ async def flow(
     Raises ``StateCompatibilityRefused`` when the store refuses a write one of
     the operations made: that refusal is raised as itself, and no result is
     returned, so a refused write never reads as a flow that succeeded without
-    persistence."""
+    persistence. An exception from ``on_operation_starting`` or ``on_operation_ended``
+    is raised the same way."""
 
     if not parallel:
         max_concurrent = 1

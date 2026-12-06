@@ -63,8 +63,8 @@ def _record_writes(monkeypatch, events: list) -> None:
     """Log each checkpoint write, as each op's (status, execution) once it is on disk."""
     real_write = CheckpointWriter._write_locked
 
-    async def write(self):
-        await real_write(self)
+    async def write(self, **parts):
+        await real_write(self, **parts)
         events.append(
             ("write", {key: (op["status"], op.get("execution")) for key, op in self.ops.items()})
         )
@@ -205,11 +205,11 @@ async def test_two_ends_written_at_once_are_both_recorded(tmp_path, monkeypatch)
     real_write = CheckpointWriter._write_locked
     in_write: list[int] = []
 
-    async def write(self):
+    async def write(self, **parts):
         # Yield inside the write, so the other end is waiting on the writer lock when it lands.
         in_write.append(len(in_write))
         await asyncio.sleep(0)
-        await real_write(self)
+        await real_write(self, **parts)
 
     monkeypatch.setattr(CheckpointWriter, "_write_locked", write)
 
@@ -223,6 +223,105 @@ async def test_two_ends_written_at_once_are_both_recorded(tmp_path, monkeypatch)
     assert {key: (op["status"], op["execution"], op["response"]) for key, op in ops.items()} == {
         "a": ("completed", 1, "a out"),
         "b": ("failed", 1, "b err"),
+    }
+
+
+def _fail_write(monkeypatch, agent: str, status: str) -> None:
+    """Make the checkpoint write that would record *agent* as *status* raise."""
+    real_write = CheckpointWriter._write_locked
+
+    async def write(self, **parts):
+        if (parts.get("ops") or {}).get(agent, {}).get("status") == status:
+            raise OSError(f"no space left to record {agent} {status}")
+        await real_write(self, **parts)
+
+    monkeypatch.setattr(CheckpointWriter, "_write_locked", write)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_start_write_stops_the_flow_before_the_node_runs(
+    tmp_path, monkeypatch, runtime
+):
+    env, seen, _ = _engine_env(tmp_path, monkeypatch)
+    env.run.checkpoint_path = tmp_path / "checkpoint.json"
+    _fail_write(monkeypatch, "a", "started")
+    source = _v2_source(tmp_path, [_node("a"), _node("b", ["a"])])
+
+    with pytest.raises(OSError, match="no space left to record a started"):
+        await _run(env, source)
+
+    assert list(seen) == [], "a node ran after its start failed to reach the disk"
+    assert json.loads(env.run.checkpoint_path.read_text())["ops"] == {}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_end_write_stops_the_flow_before_any_dependent_starts(
+    tmp_path, monkeypatch, runtime
+):
+    env, seen, _ = _engine_env(tmp_path, monkeypatch)
+    env.run.checkpoint_path = tmp_path / "checkpoint.json"
+    _fail_write(monkeypatch, "a", "completed")
+    source = _v2_source(tmp_path, [_node("a"), _node("b", ["a"])])
+
+    with pytest.raises(OSError, match="no space left to record a completed"):
+        await _run(env, source)
+
+    assert list(seen) == ["a"], "the node that needs a started after a's end failed to be written"
+    ops = json.loads(env.run.checkpoint_path.read_text())["ops"]
+    # A resume finds a started and runs it again.
+    assert {key: (op["status"], op["execution"]) for key, op in ops.items()} == {
+        "a": ("started", 1)
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_write_that_fails_leaves_the_writer_as_it_was(tmp_path):
+    source = _v2_source(tmp_path, [_node("a"), _node("b")])
+    writer = CheckpointWriter(
+        path=tmp_path / "checkpoint.json",
+        session_id="s",
+        prompt="",
+        plan=[],
+        config={"graph": source.record()},
+        flow_context={"k": 0},
+    )
+    await writer.started("a", settings={"model": "m"})
+    await writer.record_spawned("s1", status="completed", response="s1 out", flow_context={"k": 1})
+    on_disk = writer.path.read_text()
+    nan = float("nan")  # refused at the write, after the new state is built
+
+    with pytest.raises(ValueError):
+        await writer.started("b", settings={"model": nan})
+    with pytest.raises(ValueError):
+        await writer.started("a", settings={"model": nan})
+    with pytest.raises(ValueError):
+        await writer.record("a", status="completed", response=nan)
+    with pytest.raises(ValueError):
+        await writer.record("a", status="completed", response="a out", flow_context={"k": nan})
+    with pytest.raises(ValueError):
+        await writer.record_spawned("s1", status="failed", response=nan)
+    with pytest.raises(ValueError):
+        await writer.record_spawned("s2", status="completed", response=nan)
+
+    assert writer.path.read_text() == on_disk
+    assert writer.ops == {
+        "a": {
+            "agent_id": "a",
+            "status": "started",
+            "response": None,
+            "execution": 1,
+            "settings": {"model": "m"},
+        }
+    }
+    assert [(entry["node_id"], entry["status"]) for entry in writer.spawned] == [
+        ("s1", "completed")
+    ]
+    assert writer.flow_context == {"k": 1}
+    # The next write that succeeds carries none of the failed ones.
+    assert await writer.started("a") == 2
+    ops = json.loads(writer.path.read_text())["ops"]
+    assert {key: (op["status"], op["execution"]) for key, op in ops.items()} == {
+        "a": ("started", 2)
     }
 
 

@@ -191,10 +191,7 @@ class CheckpointWriter:
                         entry[key] = prior[key]
             if artifact_dir is not None:
                 entry["artifact_dir"] = artifact_dir
-            self.ops[agent_id] = entry
-            if flow_context is not None:
-                self.flow_context = flow_context
-            await self._write_locked()
+            await self._write_locked(ops={**self.ops, agent_id: entry}, flow_context=flow_context)
 
     async def record_spawned(
         self,
@@ -249,15 +246,14 @@ class CheckpointWriter:
                 entry["emitter_contains_user_settings"] = True
             if profile_mcp_disabled:
                 entry["profile_mcp_disabled"] = True
-            for i, existing in enumerate(self.spawned):
+            spawned = list(self.spawned)
+            for i, existing in enumerate(spawned):
                 if existing.get("node_id") == node_id:
-                    self.spawned[i] = entry
+                    spawned[i] = entry
                     break
             else:
-                self.spawned.append(entry)
-            if flow_context is not None:
-                self.flow_context = flow_context
-            await self._write_locked()
+                spawned.append(entry)
+            await self._write_locked(spawned=spawned, flow_context=flow_context)
 
     async def started(self, agent_id: str, *, settings: dict[str, Any] | None = None) -> int:
         """Record that one planned op is starting and persist it before the op runs.
@@ -281,8 +277,7 @@ class CheckpointWriter:
             }
             if settings is not None:
                 entry["settings"] = settings
-            self.ops[agent_id] = entry
-            await self._write_locked()
+            await self._write_locked(ops={**self.ops, agent_id: entry})
             return execution
 
     async def flush(self) -> None:
@@ -290,11 +285,24 @@ class CheckpointWriter:
         async with self._lock:
             await self._write_locked()
 
-    async def _write_locked(self) -> None:
+    async def _write_locked(
+        self,
+        *,
+        ops: dict[str, dict[str, Any]] | None = None,
+        spawned: list[dict] | None = None,
+        flow_context: dict[str, Any] | None = None,
+    ) -> None:
+        """Write the whole checkpoint with each given part in place of the writer's own, and
+        take each part only once the write has succeeded: a write that raises leaves the
+        writer as it was, so no later write carries a transition whose own write failed
+        (ADR-0069 Amendment 6 H9)."""
         self._seq += 1
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(f"checkpoint.{self._seq}.tmp")
         state = self.to_dict()
+        for key, part in (("ops", ops), ("spawned", spawned), ("flow_context", flow_context)):
+            if part is not None:
+                state[key] = part
         # A non-finite float would be written as the token NaN/Infinity, which
         # Python reads back and strict readers reject; refuse it at the write.
         raise_if_non_finite(state, default=str)
@@ -302,15 +310,18 @@ class CheckpointWriter:
         if state["version"] != GRAPH_V2_CHECKPOINT_VERSION:
             tmp.write_text(payload)
             os.replace(tmp, self.path)
-            return
-        # A version 5 transition is on disk before the op or its dependent is released
-        # (H9): the file's bytes, then the rename in its directory.
-        with open(tmp, "w", encoding="utf-8") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, self.path)
-        _fsync_directory(self.path.parent)
+        else:
+            # A version 5 transition is on disk before the op or its dependent is released
+            # (H9): the file's bytes, then the rename in its directory.
+            with open(tmp, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, self.path)
+            _fsync_directory(self.path.parent)
+        self.ops = state["ops"]
+        self.spawned = state["spawned"]
+        self.flow_context = state["flow_context"]
 
 
 def load_checkpoint(path: Path) -> dict[str, Any]:
