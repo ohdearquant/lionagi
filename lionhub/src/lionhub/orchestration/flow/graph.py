@@ -11,9 +11,11 @@ accepted bytes into a run's own directory, which is the only copy a run reads.
 A file whose top level holds ``"version": 2`` is read under ADR-0069 Amendment 6 instead:
 each node names its kind (``agent``, ``command`` or ``flow``), an agent node may set its own
 ``model``, ``effort`` and ``workload``, a command node names an ``argv`` and a
-``deadline_seconds``, and the file may name its ``output`` node. :func:`check_graph_commands`
-matches each command node to the host's approval (H3). This release runs agent and command
-nodes, and refuses a flow node at submit (H13).
+``deadline_seconds``, a flow node names another version 2 file to run once or once per item,
+and the file may name its ``output`` node. :func:`check_graph_commands` matches each command
+node to the host's approval (H3). A flow node's files are read with the file that names them,
+and :meth:`GraphSource.expand` gives the expanded plan the run executes (H4). This release
+refuses a flow node's ``seed`` and ``remediate`` at submit as not built (H13).
 
 ``flow.submit`` and ``li o flow --graph`` both call these functions, so one file gets one
 answer on both paths.
@@ -25,8 +27,10 @@ import dataclasses
 import errno
 import hashlib
 import os
+import re
 import shlex
 import stat
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
 from heapq import heappop, heappush
@@ -37,13 +41,17 @@ from lionhub.orchestration.json_file import read_json_file
 
 __all__ = (
     "COMMAND_ASSIGNEE",
+    "FLOW_ASSIGNEE",
     "GRAPH_COPY_FILENAME",
     "GRAPH_SOURCES_DIRNAME",
     "MAX_GRAPH_BYTES",
     "MAX_GRAPH_NODES",
+    "SINGLE_RUN_ITEM",
     "FlowGraphError",
+    "GraphItem",
     "GraphNode",
     "GraphSource",
+    "PlannedNode",
     "check_graph",
     "check_graph_commands",
     "check_graph_models",
@@ -77,7 +85,23 @@ _V2_KIND_KEYS = {
 }
 _V2_KIND_NAMES = {"agent": "an agent node", "command": "a command node", "flow": "a flow node"}
 # The kinds this release runs; a node of any other kind is refused at submit (H13).
-_V2_BUILT_KINDS = frozenset({"agent", "command"})
+_V2_BUILT_KINDS = frozenset({"agent", "command", "flow"})
+# The keys of a flow node this release does not run, refused at submit (H13): a seed (H6) and
+# a repair loop (H5).
+_FLOW_KEYS_NOT_BUILT = ("seed", "remediate")
+_ITEM_KEYS = frozenset({"id", "needs", "inputs"})
+# A version 2 id is one segment of a qualified id, and a qualified id names directories of
+# the run, so an id is held to this set: letters, digits, '_', '.' and '-', starting with a
+# letter, a digit or '_' (so never '.' or '..'), at most 64 characters.
+_ID_SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
+# A flow node's child files (Amendment 6 H4, H10 group 3).
+MAX_FLOW_NESTING = 8
+MAX_GRAPH_FILES = 200
+MAX_GRAPH_FILES_BYTES = 4 * 1024 * 1024
+# The item id of a flow node's single run, one with no items (H4).
+SINGLE_RUN_ITEM = "_"
+# The assignee a flow node's plan entry names: the scope controller that gathers its items.
+FLOW_ASSIGNEE = "flow"
 # The keys a command node's ``command`` object holds (H3).
 _COMMAND_KEYS = ("argv", "deadline_seconds")
 _MAX_COMMAND_DEADLINE_SECONDS = 3600
@@ -96,11 +120,22 @@ class FlowGraphError(ValueError):
 
 
 @dataclass(frozen=True)
+class GraphItem:
+    """One item of a flow node: its id, the ids of the items it waits for, and its inputs."""
+
+    id: str
+    needs: tuple[str, ...]
+    inputs: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class GraphNode:
     """One node of a written graph.
 
-    ``kind`` is ``agent`` or ``command``. A command node holds ``argv`` and
-    ``deadline_seconds``, and its ``agent`` and ``prompt`` are empty.
+    ``kind`` is ``agent``, ``command`` or ``flow``. A command node holds ``argv`` and
+    ``deadline_seconds``, and its ``agent`` and ``prompt`` are empty. A flow node holds
+    ``flow``, the absolute path of the file it runs, and either ``inputs`` for one run or
+    ``items`` for one run per item; with neither it runs once with empty inputs.
     """
 
     id: str
@@ -114,6 +149,15 @@ class GraphNode:
     kind: str = "agent"
     argv: tuple[str, ...] = ()
     deadline_seconds: int | None = None
+    flow: str | None = None
+    inputs: dict[str, Any] | None = None
+    items: tuple[GraphItem, ...] | None = None
+
+    def runs(self) -> tuple[GraphItem, ...]:
+        """A flow node's runs: its items, or one run with id ``_`` and its inputs (H4)."""
+        if self.items is not None:
+            return self.items
+        return (GraphItem(SINGLE_RUN_ITEM, (), dict(self.inputs or {})),)
 
     def settings(self) -> dict[str, str]:
         """The ``model``, ``effort`` and ``workload`` the node sets itself, and no others."""
@@ -132,7 +176,8 @@ class GraphSource:
     (Amendment 6 H4), so a run of the file itself does not read it. ``availability``
     holds, by node id, what :func:`check_graph_models` was told about the model a node
     names, or that a node naming none was not checked. ``commands`` holds, by node id, the
-    record :func:`check_graph_commands` made of each command node's approval.
+    record :func:`check_graph_commands` made of each command node's approval. ``children``
+    holds, by the path a flow node names, the file that node runs, read when this one was.
     """
 
     path: str
@@ -144,64 +189,252 @@ class GraphSource:
     output: str | None = None
     availability: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict, compare=False)
     commands: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict, compare=False)
+    children: dict[str, GraphSource] = dataclasses.field(default_factory=dict, compare=False)
+
+    def all_sources(self) -> Iterator[GraphSource]:
+        """This file, then each file a flow node runs, each once by the path it is named by."""
+        seen: set[str] = set()
+        queue = [self]
+        while queue:
+            source = queue.pop(0)
+            if source.path in seen:
+                continue
+            seen.add(source.path)
+            yield source
+            queue.extend(source.children.values())
 
     def record(self) -> dict[str, Any]:
         """The ``graph`` field a run's checkpoint config carries.
 
-        A version 2 run names each source it copied into its directory (Amendment 6 H9);
-        this release reads one source per run, the graph file itself.
+        A version 2 run names each source it copied into its directory (Amendment 6 H9): the
+        graph file first, then each file a flow node runs, by the path it was named by.
         """
-        entry = {"sha256": self.sha256, "path": self.path, "resolved": self.resolved}
         if self.version == 2:
-            return {"version": 2, "sources": [entry]}
-        return entry
+            return {"version": 2, "sources": [_source_entry(s) for s in self.all_sources()]}
+        return _source_entry(self)
+
+    def expand(self) -> tuple[PlannedNode, ...]:
+        """The plan a run executes, every flow node expanded (Amendment 6 H4, H9).
+
+        A node of this file keeps its id. A node of a file a flow node runs is named
+        ``<flow node id>/<item id>/<its id>``, the item id being ``_`` for a single run, so
+        every expanded node has one id, stable across runs of the same files. A node waits,
+        as all-success prerequisites, for the nodes it names, whose results it receives, and,
+        when it names none, for what its scope waits for: the flow node's own needs (its
+        scope's, when it has none) and the output node of each item its item needs, whose
+        results it does not receive. A flow node becomes its scope controller, planned after
+        every node of its items, and :func:`plan` orders the nodes as the file does wherever
+        their prerequisites allow.
+        """
+        planned: list[PlannedNode] = []
+        _expand_into(self, prefix="", parent=None, inputs=None, scope_waits=(), out=planned)
+        return _ordered(planned)
 
     def node_settings(self) -> list[dict[str, str]]:
         """Each node's :meth:`GraphNode.settings`, in the order :meth:`plan` gives the nodes."""
-        by_id = {node.id: node for node in self.nodes}
-        return [by_id[node_id].settings() for node_id in self.plan()[1]]
+        return [planned.node.settings() for planned in self.expand()]
 
     def node_commands(self) -> list[dict[str, Any] | None]:
-        """Each command node's approval record, and None for an agent node, in plan order."""
-        return [self.commands.get(node_id) for node_id in self.plan()[1]]
+        """Each command node's approval record, and None for any other node, in plan order."""
+        return [
+            planned.source.commands.get(planned.node.id) if planned.node.kind == "command" else None
+            for planned in self.expand()
+        ]
+
+    def node_availability(self) -> list[dict[str, str] | None]:
+        """What :func:`check_graph_models` recorded for each node, or None, in plan order."""
+        return [planned.source.availability.get(planned.node.id) for planned in self.expand()]
+
+    def node_entries(self) -> list[dict[str, Any] | None]:
+        """Each node's expansion record for its plan entry, in plan order, or None for every
+        node of a graph with no flow node, whose plan is the file's own."""
+        planned = self.expand()
+        if not any(p.node.kind == "flow" for p in planned):
+            return [None] * len(planned)
+        return [p.entry() for p in planned]
 
     def plan(self) -> tuple[list[dict[str, Any]], list[str], list[list[int]]]:
         """The graph as a flow's plan: assignment fields, agent ids and dependency positions.
 
-        Emit the earliest node in file order whose dependencies have been emitted. Each
-        node's ``needs`` name those plan positions in declaration order, with repeats kept once.
+        Emit the earliest node in :meth:`expand` order whose dependencies have been emitted;
+        for a file without flow nodes that is file order. Each node's dependencies name
+        those plan positions: the nodes it names in declaration order, with repeats kept
+        once, then what it waits for without receiving.
         """
-        dependencies = TopologicalSorter({node.id: node.needs for node in self.nodes})
-        dependencies.prepare()
-        file_position = {node.id: i for i, node in enumerate(self.nodes)}
-        ready: list[int] = []
         plan_position: dict[str, int] = {}
         fields: list[dict[str, Any]] = []
         dep_indices: list[list[int]] = []
-        while dependencies.is_active():
-            for node_id in dependencies.get_ready():
-                heappush(ready, file_position[node_id])
-            node = self.nodes[heappop(ready)]
-            plan_position[node.id] = len(fields)
+        for planned in self.expand():
+            plan_position[planned.id] = len(fields)
+            node = planned.node
             if node.kind == "command":
-                fields.append(
-                    {
-                        "task": shlex.join(node.argv),
-                        "assignee": COMMAND_ASSIGNEE,
-                        "exit_criteria": None,
-                    }
+                task, assignee, exit_criteria = shlex.join(node.argv), COMMAND_ASSIGNEE, None
+            elif node.kind == "flow":
+                runs = len(node.runs())
+                task, assignee, exit_criteria = (
+                    f"run {node.flow} ({runs} run(s))",
+                    FLOW_ASSIGNEE,
+                    None,
                 )
             else:
-                fields.append(
-                    {
-                        "task": node.prompt,
-                        "assignee": node.agent,
-                        "exit_criteria": node.exit_criteria,
-                    }
-                )
-            dep_indices.append(list(dict.fromkeys(plan_position[need] for need in node.needs)))
-            dependencies.done(node.id)
+                task, assignee, exit_criteria = node.prompt, node.agent, node.exit_criteria
+            fields.append({"task": task, "assignee": assignee, "exit_criteria": exit_criteria})
+            dep_indices.append(
+                list(dict.fromkeys(plan_position[d] for d in (*planned.receives, *planned.after)))
+            )
         return fields, list(plan_position), dep_indices
+
+
+@dataclass(frozen=True)
+class PlannedNode:
+    """One node of a run's expanded plan (ADR-0069 Amendment 6 H4, H9).
+
+    ``id`` is the node's qualified id and ``scope`` the qualified prefix of the scope it
+    runs in (empty for the graph file's own nodes). ``identity`` is the node's stable
+    identity: the scope holding the flow node that runs it, that flow node's id, the item
+    id, the phase (none before repair is built) and its id in its file. ``receives`` are
+    the nodes it names, whose results it receives, and ``after`` the nodes it only waits
+    for. ``inputs`` are its scope's inputs. A flow node's ``controller`` holds what its
+    controller reports on: the file it runs, what the flow node waits for, and each item's
+    needs, nodes and output node.
+    """
+
+    id: str
+    node: GraphNode
+    source: GraphSource
+    scope: str
+    identity: dict[str, Any]
+    receives: tuple[str, ...]
+    after: tuple[str, ...]
+    inputs: dict[str, Any] | None = None
+    controller: dict[str, Any] | None = None
+
+    def entry(self) -> dict[str, Any]:
+        """The record a run's plan entry carries for this node, which a resume replays."""
+        # A controller receives no result; its needs are what it waits for.
+        locals_by_qid = (
+            {}
+            if self.controller is not None
+            else dict(zip(self.receives, dict.fromkeys(self.node.needs), strict=True))
+        )
+        entry: dict[str, Any] = {
+            "identity": dict(self.identity),
+            "scope": self.scope,
+            "receives": locals_by_qid,
+            "inputs": self.inputs,
+        }
+        if self.controller is not None:
+            entry["controller"] = self.controller
+        return entry
+
+
+def _source_entry(source: GraphSource) -> dict[str, str]:
+    return {"sha256": source.sha256, "path": source.path, "resolved": source.resolved}
+
+
+def _qualified_id(prefix: str, local_id: str) -> str:
+    """The qualified id of the node *local_id* in the scope whose prefix is *prefix*."""
+    return f"{prefix}/{local_id}" if prefix else local_id
+
+
+def _expand_into(
+    source: GraphSource,
+    *,
+    prefix: str,
+    parent: dict[str, Any] | None,
+    inputs: dict[str, Any] | None,
+    scope_waits: tuple[str, ...],
+    out: list[PlannedNode],
+) -> dict[str, str]:
+    """Append *source*'s nodes, run in the scope *prefix*, to *out*; return their qualified
+    ids by local id. *scope_waits* is what the scope's entry nodes wait for."""
+    qids = {node.id: _qualified_id(prefix, node.id) for node in source.nodes}
+    identity_base = parent or {"parent_scope": None, "flow_node": None, "item": None}
+    for node in source.nodes:
+        identity = {**identity_base, "phase": None, "local_id": node.id}
+        receives = tuple(dict.fromkeys(qids[need] for need in node.needs))
+        waits = receives or scope_waits
+        if node.kind != "flow":
+            out.append(
+                PlannedNode(
+                    id=qids[node.id],
+                    node=node,
+                    source=source,
+                    scope=prefix,
+                    identity=identity,
+                    receives=receives,
+                    after=() if receives else scope_waits,
+                    inputs=inputs,
+                )
+            )
+            continue
+        child = source.children[node.flow]
+        flow_qid = qids[node.id]
+        assert child.output is not None  # a file a flow node runs declares its output (H1)
+        outputs = {
+            item.id: _qualified_id(f"{flow_qid}/{item.id}", child.output) for item in node.runs()
+        }
+        items: dict[str, dict[str, Any]] = {}
+        for item in node.runs():
+            item_prefix = f"{flow_qid}/{item.id}"
+            item_waits = tuple(dict.fromkeys((*waits, *(outputs[n] for n in item.needs))))
+            child_qids = _expand_into(
+                child,
+                prefix=item_prefix,
+                parent={"parent_scope": prefix, "flow_node": node.id, "item": item.id},
+                inputs=dict(item.inputs),
+                scope_waits=item_waits,
+                out=out,
+            )
+            items[item.id] = {
+                "scope": item_prefix,
+                "needs": list(item.needs),
+                "waits": list(item_waits),
+                "nodes": list(child_qids.values()),
+                "output": outputs[item.id],
+            }
+        item_nodes = [qid for item in items.values() for qid in item["nodes"]]
+        out.append(
+            PlannedNode(
+                id=flow_qid,
+                node=node,
+                source=source,
+                scope=prefix,
+                identity=identity,
+                receives=(),
+                after=tuple(dict.fromkeys((*waits, *item_nodes))),
+                inputs=inputs,
+                controller={"flow": node.flow, "waits": list(waits), "items": items},
+            )
+        )
+    return qids
+
+
+def _ordered(planned: list[PlannedNode]) -> tuple[PlannedNode, ...]:
+    """*planned* in dependency order, the earliest in *planned* first wherever allowed."""
+    rank = {p.id: i for i, p in enumerate(planned)}
+    dependencies = TopologicalSorter({p.id: (*p.receives, *p.after) for p in planned})
+    dependencies.prepare()
+    ready: list[int] = []
+    ordered: list[PlannedNode] = []
+    while dependencies.is_active():
+        for node_id in dependencies.get_ready():
+            heappush(ready, rank[node_id])
+        chosen = planned[heappop(ready)]
+        ordered.append(chosen)
+        dependencies.done(chosen.id)
+    return tuple(ordered)
+
+
+def _expanded_count(source: GraphSource) -> int:
+    """How many nodes *source* expands to: each node once, and each flow node as its
+    controller plus, for each of its runs, the nodes its file expands to (H10 group 5)."""
+    total = 0
+    for node in source.nodes:
+        total += 1
+        if node.kind == "flow":
+            total += len(node.runs()) * _expanded_count(source.children[node.flow])
+    return total
 
 
 def _label(path: str) -> str:
@@ -372,7 +605,83 @@ def _v2_node(raw: Any, index: int, where: str) -> GraphNode:
         )
     if kind == "command":
         return _command_node(raw, name, where)
+    if kind == "flow":
+        return _flow_node(raw, name, where)
     return _agent_node(raw, name, where)
+
+
+def _flow_node(raw: dict[str, Any], name: str, where: str) -> GraphNode:
+    """The flow node *raw* holds, once its keys are known to be ones it may hold (H4)."""
+    for key in _FLOW_KEYS_NOT_BUILT:
+        if key in raw:
+            raise FlowGraphError(
+                "not-built", f"{where}: {name} holds {key!r}, which this release does not run"
+            )
+    _check_strings_and_needs(
+        raw, name, where, required=("id", "flow", "needs"), strings=("id", "flow")
+    )
+    flow = raw["flow"]
+    if not os.path.isabs(flow):
+        raise FlowGraphError(
+            "schema", f"{where}: {name} needs 'flow' to be the absolute path of a version 2 file"
+        )
+    if "inputs" in raw and "items" in raw:
+        raise FlowGraphError(
+            "schema",
+            f"{where}: {name} holds both 'inputs' and 'items'; a flow node runs once with "
+            "inputs or once per item",
+        )
+    inputs = raw.get("inputs")
+    if "inputs" in raw and not isinstance(inputs, dict):
+        raise FlowGraphError("inputs", f"{where}: {name} needs 'inputs' to be an object")
+    items = _items(raw["items"], name, where) if "items" in raw else None
+    return GraphNode(
+        id=raw["id"],
+        agent="",
+        prompt="",
+        needs=tuple(raw["needs"]),
+        kind="flow",
+        flow=flow,
+        inputs=inputs,
+        items=items,
+    )
+
+
+_ID_RULE = (
+    "must be letters, digits, '_', '.' or '-', start with a letter, a digit or '_' and be at "
+    "most 64 characters, since it names a directory of the run"
+)
+
+
+def _items(raw_items: Any, name: str, where: str) -> tuple[GraphItem, ...]:
+    """A flow node's ``items``: a list of objects with ``id``, ``needs`` and ``inputs``."""
+    if not isinstance(raw_items, list):
+        raise FlowGraphError("items", f"{where}: {name} needs 'items' to be a list of objects")
+    items: list[GraphItem] = []
+    for index, raw in enumerate(raw_items):
+        at = f"{where}: {name}: the item at position {index}"
+        if not isinstance(raw, dict):
+            raise FlowGraphError("items", f"{at} is not an object")
+        unknown = sorted(str(key) for key in raw if key not in _ITEM_KEYS)
+        if unknown:
+            raise FlowGraphError(
+                "items", f"{at} has key(s) an item does not take: {', '.join(unknown)}"
+            )
+        item_id = raw.get("id")
+        if not isinstance(item_id, str) or not _ID_SEGMENT.fullmatch(item_id):
+            raise FlowGraphError("unsafe-id", f"{at}: its id {_ID_RULE}")
+        needs = raw.get("needs")
+        if not isinstance(needs, list) or any(not isinstance(need, str) for need in needs):
+            raise FlowGraphError(
+                "items", f"{where}: {name}: item {item_id!r} needs 'needs' to be a list of item ids"
+            )
+        inputs = raw.get("inputs", {})
+        if not isinstance(inputs, dict):
+            raise FlowGraphError(
+                "inputs", f"{where}: {name}: item {item_id!r} needs 'inputs' to be an object"
+            )
+        items.append(GraphItem(item_id, tuple(needs), dict(inputs)))
+    return tuple(items)
 
 
 def _v2_from(document: dict[str, Any], path: str) -> tuple[str | None, tuple[GraphNode, ...]]:
@@ -398,7 +707,14 @@ def _v2_from(document: dict[str, Any], path: str) -> tuple[str | None, tuple[Gra
     output = document.get("output")
     if "output" in document and (not isinstance(output, str) or not output.strip()):
         raise FlowGraphError("output", f"{where}: 'output' must be the id of one node")
-    return output, tuple(_v2_node(raw, index, where) for index, raw in enumerate(raw_nodes))
+    nodes = tuple(_v2_node(raw, index, where) for index, raw in enumerate(raw_nodes))
+    for index, node in enumerate(nodes):
+        if not _ID_SEGMENT.fullmatch(node.id):
+            raise FlowGraphError(
+                "unsafe-id",
+                f"{where}: the id {node.id!r} of the node at position {index} {_ID_RULE}",
+            )
+    return output, nodes
 
 
 def load_graph(
@@ -408,8 +724,26 @@ def load_graph(
 
     *given_path* and *resolved*, when a run reads a copy written for it at submit, name the
     file the caller gave and where it resolved, so the run records those rather than the
-    copy's own path.
+    copy's own path. A version 2 file's flow nodes have their files read here too, each
+    under the same rules and each once, into the source's ``children`` (Amendment 6 H4, H10
+    group 3).
     """
+    return _load_graph(path, given_path=given_path, resolved=resolved, reader=_read_child)
+
+
+def _read_child(flow: str) -> GraphSource:
+    """The file a flow node names, read as given; its own children are read by the caller."""
+    return _load_graph(flow, given_path=flow, resolved=None, reader=None)
+
+
+def _load_graph(
+    path: Any,
+    *,
+    given_path: str | None,
+    resolved: str | None,
+    reader: Callable[[str], GraphSource] | None,
+) -> GraphSource:
+    """Read one graph file; with *reader*, also every file its flow nodes run."""
     read = read_json_file(path, label="graph", max_bytes=MAX_GRAPH_BYTES, error=FlowGraphError)
     label = given_path or read.path
     version: int | None = None
@@ -434,12 +768,99 @@ def load_graph(
             path=given_path if given_path is not None else source.path,
             resolved=resolved if resolved is not None else source.resolved,
         )
+    if source.version == 2 and reader is not None:
+        source = _with_children(
+            source,
+            reader,
+            stack=[source.resolved],
+            files={source.resolved: len(source.data)},
+            loaded={},
+        )
     return source
 
 
-def _cycle(nodes: tuple[GraphNode, ...]) -> list[str] | None:
-    """The ids on one cycle, in order, or None when the graph has none."""
-    needs = {node.id: node.needs for node in nodes}
+def _height(source: GraphSource) -> int:
+    """How many levels of flow nodes run below *source*."""
+    return max((1 + _height(child) for child in source.children.values()), default=0)
+
+
+def _with_children(
+    source: GraphSource,
+    reader: Callable[[str], GraphSource],
+    *,
+    stack: list[str],
+    files: dict[str, int],
+    loaded: dict[str, GraphSource],
+) -> GraphSource:
+    """*source* with the file of each of its flow nodes read through *reader* (H10 group 3).
+
+    *stack* holds the resolved paths of the files above *source* and its own, so a file
+    that includes itself, directly or through another, is refused; *files* counts every
+    distinct file read and its bytes; *loaded* holds each file already read with its own
+    children, by the path that named it, so a file two flow nodes name is read once.
+    """
+    where = _label(source.path)
+    children: dict[str, GraphSource] = {}
+    for node in source.nodes:
+        if node.kind != "flow" or node.flow is None or node.flow in children:
+            continue
+        name = f"node {node.id!r} runs {node.flow!r}"
+        child = loaded.get(node.flow)
+        if child is None:
+            child = reader(node.flow)
+        if child.resolved in stack:
+            chain = " -> ".join([*stack, child.resolved])
+            raise FlowGraphError(
+                "include-cycle", f"{where}: {name}, which includes itself: {chain}"
+            )
+        if node.flow not in loaded:
+            if child.version != 2:
+                raise FlowGraphError(
+                    "child-version", f"{where}: {name}, which does not declare version 2"
+                )
+            if child.output is None:
+                raise FlowGraphError(
+                    "child-output",
+                    f"{where}: {name}, which names no 'output'; a file a flow node runs names "
+                    "the node whose result is its result",
+                )
+            if child.resolved not in files:
+                files[child.resolved] = len(child.data)
+                if len(files) > MAX_GRAPH_FILES:
+                    raise FlowGraphError(
+                        "too-many-files",
+                        f"{where}: {name}, and the graph would read more than {MAX_GRAPH_FILES} "
+                        "files",
+                    )
+                total = sum(files.values())
+                if total > MAX_GRAPH_FILES_BYTES:
+                    raise FlowGraphError(
+                        "files-too-large",
+                        f"{where}: {name}, and the graph's files would hold {total} bytes, more "
+                        f"than {MAX_GRAPH_FILES_BYTES}",
+                    )
+            if len(stack) > MAX_FLOW_NESTING:
+                raise FlowGraphError(
+                    "nesting",
+                    f"{where}: {name} at depth {len(stack)}; flow nodes nest at most "
+                    f"{MAX_FLOW_NESTING} deep",
+                )
+            child = _with_children(
+                child, reader, stack=[*stack, child.resolved], files=files, loaded=loaded
+            )
+            loaded[node.flow] = child
+        if len(stack) + _height(child) > MAX_FLOW_NESTING:
+            raise FlowGraphError(
+                "nesting",
+                f"{where}: {name}, which nests {_height(child)} more level(s) at depth "
+                f"{len(stack)}; flow nodes nest at most {MAX_FLOW_NESTING} deep",
+            )
+        children[node.flow] = child
+    return replace(source, children=children)
+
+
+def _cycle(needs: dict[str, tuple[str, ...]]) -> list[str] | None:
+    """The ids on one cycle of *needs*, in order, or None when it has none."""
     state: dict[str, int] = {}  # 1 = on the current path, 2 = finished
     for start in needs:
         if state.get(start):
@@ -469,12 +890,60 @@ def _cycle(nodes: tuple[GraphNode, ...]) -> list[str] | None:
 def check_graph(source: GraphSource, *, cwd: str | os.PathLike | None, max_ops: int = 0) -> None:
     """Refuse a graph under ADR-0069 Amendment 4 G3 rules 1 to 8.
 
-    A version 2 file also gets Amendment 6 H10 groups 4 to 6: its ``output`` must name a
-    node, and each agent node's profile and settings are checked (:func:`_check_agent_node`).
-    Its command nodes are checked by :func:`check_graph_commands`.
+    A version 2 file also gets Amendment 6 H10 groups 4 to 6, and so does each file its flow
+    nodes run: its ``output`` must name a node, each flow node's items must name each other
+    without a repeat, a self need or a cycle, every node of a file a flow node runs must be
+    its output node or one that node depends on, and each agent node's profile and settings
+    are checked (:func:`_check_agent_node`). The graph may expand to at most
+    :data:`MAX_GRAPH_NODES` nodes and to no more than *max_ops*, every item and scope
+    controller counted, and the refusal shows the multiplication. Its command nodes are
+    checked by :func:`check_graph_commands`.
     A profile resolves from *cwd*, the directory the run starts in, as ``agent.submit``'s
     does; ``None`` is this process's working directory.
     """
+    profile_cwd = None if cwd is None else Path(cwd).expanduser()
+    if source.version != 2:
+        _check_file(source, profile_cwd, max_ops=max_ops, invoked=False)
+        return
+    for index, each in enumerate(source.all_sources()):
+        _check_file(each, profile_cwd, max_ops=0, invoked=index > 0)
+    _check_expanded_size(source, max_ops)
+
+
+def _check_expanded_size(source: GraphSource, max_ops: int) -> None:
+    """Refuse a version 2 graph that expands past :data:`MAX_GRAPH_NODES` or *max_ops*."""
+    total = _expanded_count(source)
+    if total <= MAX_GRAPH_NODES and not (max_ops > 0 and total > max_ops):
+        return
+    terms: list[str] = []
+    plain = sum(1 for node in source.nodes if node.kind != "flow")
+    if plain:
+        terms.append(f"{plain} node(s)")
+    for node in source.nodes:
+        if node.kind == "flow":
+            child = _expanded_count(source.children[node.flow])
+            terms.append(
+                f"flow node {node.id!r}: 1 controller + {len(node.runs())} run(s) * {child} "
+                f"node(s) of {node.flow!r}"
+            )
+    shown = " + ".join(terms)
+    where = _label(source.path)
+    if total > MAX_GRAPH_NODES:
+        raise FlowGraphError(
+            "too-many-nodes",
+            f"{where} expands to {total} nodes ({shown}); a graph may have at most "
+            f"{MAX_GRAPH_NODES}, and a written graph is never truncated",
+        )
+    raise FlowGraphError(
+        "max-ops", f"{where} expands to {total} nodes ({shown}), more than --max-ops {max_ops}"
+    )
+
+
+def _check_file(
+    source: GraphSource, profile_cwd: Path | None, *, max_ops: int, invoked: bool
+) -> None:
+    """The G3 rules and H10 groups 4 and 6 for one file; *invoked* for a file a flow node
+    runs, whose every node must be its output node or one that node depends on (H1)."""
     from lionagi.libs.path_safety import validate_path_component
     from lionhub.orchestration.spawn import (
         AgentProfileNotFoundError,
@@ -486,7 +955,7 @@ def check_graph(source: GraphSource, *, cwd: str | os.PathLike | None, max_ops: 
     nodes = source.nodes
     if not nodes:
         raise FlowGraphError("empty", f"{where} has an empty 'nodes' list")
-    if len(nodes) > MAX_GRAPH_NODES:
+    if source.version != 2 and len(nodes) > MAX_GRAPH_NODES:
         raise FlowGraphError(
             "too-many-nodes",
             f"{where} has {len(nodes)} nodes; a graph may have at most {MAX_GRAPH_NODES}, "
@@ -519,14 +988,33 @@ def check_graph(source: GraphSource, *, cwd: str | os.PathLike | None, max_ops: 
                     "unknown-need",
                     f"{where}: node {node.id!r} needs {need!r}, which names no node",
                 )
-    cycle = _cycle(nodes)
+    cycle = _cycle({node.id: node.needs for node in nodes})
     if cycle is not None:
         raise FlowGraphError("cycle", f"{where} has a cycle: {' -> '.join(cycle)}")
     if source.output is not None and source.output not in seen:
         raise FlowGraphError(
             "output", f"{where}: 'output' is {source.output!r}, which names no node"
         )
-    profile_cwd = None if cwd is None else Path(cwd).expanduser()
+    for node in nodes:
+        if node.kind == "flow":
+            _check_items(node, where)
+    if invoked and source.output is not None:
+        by_id = {node.id: node for node in nodes}
+        reached = {source.output}
+        pending = [source.output]
+        while pending:
+            for need in by_id[pending.pop()].needs:
+                if need not in reached:
+                    reached.add(need)
+                    pending.append(need)
+        stray = [node.id for node in nodes if node.id not in reached]
+        if stray:
+            raise FlowGraphError(
+                "unreached",
+                f"{where}: node(s) {', '.join(repr(i) for i in stray)} are neither its output "
+                f"node {source.output!r} nor needed by it, so they would still run after the "
+                "flow node takes its result",
+            )
     for node in nodes:
         if node.kind != "agent":
             continue
@@ -540,6 +1028,36 @@ def check_graph(source: GraphSource, *, cwd: str | os.PathLike | None, max_ops: 
             ) from None
         if source.version == 2:
             _check_agent_node(node, profile, where)
+
+
+def _check_items(node: GraphNode, where: str) -> None:
+    """Refuse a flow node whose items repeat an id or need themselves, an unknown item or
+    each other in a cycle (H10 group 4)."""
+    items = node.items or ()
+    ids: set[str] = set()
+    for item in items:
+        if item.id in ids:
+            raise FlowGraphError(
+                "repeated-id", f"{where}: node {node.id!r}: item id {item.id!r} is repeated"
+            )
+        ids.add(item.id)
+    for item in items:
+        for need in item.needs:
+            if need == item.id:
+                raise FlowGraphError(
+                    "self-need", f"{where}: node {node.id!r}: item {item.id!r} needs itself"
+                )
+            if need not in ids:
+                raise FlowGraphError(
+                    "unknown-need",
+                    f"{where}: node {node.id!r}: item {item.id!r} needs {need!r}, which names "
+                    "no item",
+                )
+    cycle = _cycle({item.id: item.needs for item in items})
+    if cycle is not None:
+        raise FlowGraphError(
+            "cycle", f"{where}: node {node.id!r}: its items have a cycle: {' -> '.join(cycle)}"
+        )
 
 
 def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
@@ -575,6 +1093,24 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
                 f"{where}: {name} names agent {node.agent!r}, whose profile declares {field}, "
                 "which a flow's worker cannot hold",
             )
+    # A node works in its scope's workspace and writes its output directory outside it (H6),
+    # so a worker that can write only its working directory cannot be a node. A codex worker
+    # at workload light is one: its builder refuses it every other writable root. When
+    # neither the node nor the profile names a model, building the worker refuses it.
+    worker_model = node.model or getattr(profile, "model", None)
+    worker_workload = node.workload or getattr(profile, "workload", None)
+    worker_raw = worker_model.split("/", 1)[0] if worker_model and "/" in worker_model else ""
+    if (
+        worker_workload == "light"
+        and worker_raw
+        and EndpointRegistry.canonical_provider(worker_raw) == "codex"
+    ):
+        raise FlowGraphError(
+            "cwd-only-worker",
+            f"{where}: {name} names agent {node.agent!r}, whose worker ({worker_model!r} at "
+            "workload light) can write only its working directory; a node works in its "
+            "scope's workspace and writes its output directory outside it",
+        )
     if node.model is not None:
         try:
             parse_model_spec(node.model)
@@ -641,9 +1177,13 @@ def check_graph_commands(source: GraphSource) -> GraphSource:
     maximum, and its executable must resolve to a regular file. The returned source holds, in
     ``commands``, each node's approval record
     (:func:`lionhub.orchestration.flow.command.approve_command`), which the plan carries and
-    every launch uses. A graph without a command node is returned unchanged.
+    every launch uses. The command nodes of every file a flow node runs are approved the same
+    way, each file's records kept by its own node ids. A graph without a command node is
+    returned unchanged.
     """
-    commands = [node for node in source.nodes if node.kind == "command"]
+    commands = [
+        node for each in source.all_sources() for node in each.nodes if node.kind == "command"
+    ]
     if not commands:
         return source
     from lionhub.orchestration.flow.command import (
@@ -664,14 +1204,34 @@ def check_graph_commands(source: GraphSource) -> GraphSource:
         entries = read_flow_commands()
     except CommandApprovalError as exc:
         raise FlowGraphError(exc.rule, f"{where}: {exc}") from None
-    records: dict[str, dict[str, Any]] = {}
-    for node in commands:
-        assert node.deadline_seconds is not None  # set for every command node by the loader
-        try:
-            records[node.id] = approve_command(node.argv, node.deadline_seconds, entries)
-        except CommandApprovalError as exc:
-            raise FlowGraphError(exc.rule, f"{where}: node {node.id!r}: {exc}") from None
-    return replace(source, commands=records)
+    approved: dict[str, dict[str, dict[str, Any]]] = {}
+    for each in source.all_sources():
+        records: dict[str, dict[str, Any]] = {}
+        for node in each.nodes:
+            if node.kind != "command":
+                continue
+            assert node.deadline_seconds is not None  # set for every command node by the loader
+            try:
+                records[node.id] = approve_command(node.argv, node.deadline_seconds, entries)
+            except CommandApprovalError as exc:
+                raise FlowGraphError(
+                    exc.rule, f"{_label(each.path)}: node {node.id!r}: {exc}"
+                ) from None
+        approved[each.path] = records
+    return _rebuild(source, lambda each: replace(each, commands=approved[each.path]))
+
+
+def _rebuild(
+    source: GraphSource,
+    change: Callable[[GraphSource], GraphSource],
+    memo: dict[str, GraphSource] | None = None,
+) -> GraphSource:
+    """*source* and every file below it passed through *change*, each file once."""
+    memo = {} if memo is None else memo
+    if source.path not in memo:
+        children = {path: _rebuild(child, change, memo) for path, child in source.children.items()}
+        memo[source.path] = change(replace(source, children=children))
+    return memo[source.path]
 
 
 def check_graph_models(source: GraphSource, *, cwd: str | os.PathLike | None) -> GraphSource:
@@ -685,26 +1245,30 @@ def check_graph_models(source: GraphSource, *, cwd: str | os.PathLike | None) ->
     profile names (``lionhub.providers.model_availability.check_model_availability``), once
     per model, account and node workload. ``unavailable`` is refused; any other answer is
     returned in the source's ``availability`` under the node's id, so the run records it (H7).
-    A model served over an API has no account list and gets no entry. A file without
-    ``version`` is returned unchanged.
+    A model served over an API has no account list and gets no entry. The agent nodes of
+    every file a flow node runs are asked about the same way. A file without ``version`` is
+    returned unchanged.
     """
     if source.version != 2:
         return source
     from lionagi.ln.concurrency import run_async
 
-    # The two submit points are synchronous, and the MCP one runs inside the server's loop.
-    return replace(source, availability=run_async(_model_answers(source, cwd)))
+    asked: dict[tuple[Any, ...], Any] = {}
+    by_path: dict[str, dict[str, dict[str, str]]] = {}
+    for each in source.all_sources():
+        # The two submit points are synchronous, and the MCP one runs inside the server's loop.
+        by_path[each.path] = run_async(_model_answers(each, cwd, asked))
+    return _rebuild(source, lambda each: replace(each, availability=by_path[each.path]))
 
 
 async def _model_answers(
-    source: GraphSource, cwd: str | os.PathLike | None
+    source: GraphSource, cwd: str | os.PathLike | None, asked: dict[tuple[Any, ...], Any]
 ) -> dict[str, dict[str, str]]:
     from lionagi._errors import ConfigurationError
     from lionhub.orchestration.spawn import load_agent_profile
 
     where = _label(source.path)
     profile_cwd = None if cwd is None else Path(cwd).expanduser()
-    asked: dict[tuple[Any, ...], Any] = {}
     answers: dict[str, dict[str, str]] = {}
     for node in source.nodes:
         if node.kind != "agent":
@@ -868,10 +1432,19 @@ def write_graph_copy(directory: str | os.PathLike, source: GraphSource) -> Path:
     """Write *source*'s accepted bytes into the run directory *directory*, owner-only.
 
     A file without a version is copied to ``graph.json``, and a version 2 file to
-    ``sources/<sha256>.json``. The file is created exclusively. A copy already there holding
-    the same bytes (the same run directory written twice) is kept; any other file there is
-    refused.
+    ``sources/<sha256>.json``, with every file its flow nodes run beside it. Each file is
+    created exclusively. A copy already there holding the same bytes (the same run directory
+    written twice, or one file two flow nodes run) is kept; any other file there is refused.
+    Returns the graph file's copy.
     """
+    target = _write_one_copy(directory, source)
+    if source.version == 2:
+        for each in source.all_sources():
+            _write_one_copy(directory, each)
+    return target
+
+
+def _write_one_copy(directory: str | os.PathLike, source: GraphSource) -> Path:
     target = _copy_path(directory, source, create=True)
     flags = (
         os.O_WRONLY
@@ -929,8 +1502,10 @@ def load_graph_record(record: Any, run_state_dir: str | os.PathLike) -> GraphSou
     path and resolved path the record names.
 
     A version 2 record (``{"version": 2, "sources": [...]}``) names each source the run
-    copied, and the copy read is ``sources/<sha256>.json``; the copy must still be a version
-    2 file. The original file is never read, so an edit to it changes nothing.
+    copied, the graph file first, and the copy read is ``sources/<sha256>.json``; the copy
+    must still be a version 2 file. Each file a flow node runs is read from the copy of the
+    source recorded under the path that node names, checked against its sha256 in turn. The
+    original files are never read, so an edit to one changes nothing.
     """
     if isinstance(record, dict) and "version" in record:
         if (
@@ -938,18 +1513,45 @@ def load_graph_record(record: Any, run_state_dir: str | os.PathLike) -> GraphSou
             or type(record["version"]) is not int
             or record["version"] != 2
             or not isinstance(record["sources"], list)
-            or len(record["sources"]) != 1
+            or not record["sources"]
         ):
             raise FlowGraphError("record", "the checkpoint's graph record is malformed")
-        source = _load_recorded_copy(record["sources"][0], run_state_dir, version=2)
+        recorded: dict[str, Any] = {}
+        first = record["sources"][0]
+        for entry in record["sources"][1:]:
+            if (
+                not isinstance(entry, dict)
+                or not isinstance(entry.get("path"), str)
+                or entry["path"] in recorded
+                or (isinstance(first, dict) and entry["path"] == first.get("path"))
+            ):
+                # A run names each file once (``all_sources``), so a repeat is no record
+                # a run wrote.
+                raise FlowGraphError("record", "the checkpoint's graph record is malformed")
+            recorded[entry["path"]] = entry
+
+        def read_copy(flow: str) -> GraphSource:
+            if flow not in recorded:
+                raise FlowGraphError(
+                    "record", f"the checkpoint's graph record names no copy of {flow!r}"
+                )
+            return _load_recorded_copy(recorded[flow], run_state_dir, version=2, reader=None)
+
+        source = _load_recorded_copy(
+            record["sources"][0], run_state_dir, version=2, reader=read_copy
+        )
         if source.version != 2:
             raise FlowGraphError("record", "the run's graph copy is not a version 2 graph")
         return source
-    return _load_recorded_copy(record, run_state_dir, version=None)
+    return _load_recorded_copy(record, run_state_dir, version=None, reader=None)
 
 
 def _load_recorded_copy(
-    record: Any, run_state_dir: str | os.PathLike, *, version: int | None
+    record: Any,
+    run_state_dir: str | os.PathLike,
+    *,
+    version: int | None,
+    reader: Callable[[str], GraphSource] | None,
 ) -> GraphSource:
     """Read the copy one source entry names and check it against the entry's sha256."""
     if not isinstance(record, dict) or set(record) != _RECORD_KEYS:
@@ -965,7 +1567,7 @@ def _load_recorded_copy(
     else:
         copy = Path(run_state_dir) / GRAPH_COPY_FILENAME
     try:
-        source = load_graph(str(copy), given_path=given, resolved=resolved)
+        source = _load_graph(str(copy), given_path=given, resolved=resolved, reader=reader)
     except FlowGraphError as exc:
         raise FlowGraphError(
             "copy", f"the run's graph copy {str(copy)!r} cannot be read: {exc}"

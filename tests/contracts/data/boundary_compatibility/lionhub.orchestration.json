@@ -115,7 +115,7 @@
       "__all__ = (\n    \"IssueFound\",\n    \"DimensionClean\",\n    \"VerifyResult\",\n    \"ProposedVerdict\",\n    \"StageServed\",\n    \"ReviewVerdict\",\n    \"ReviewEngine\",\n    \"ReviewRun\",\n    \"DEFAULT_DIMENSIONS\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/checkpoint.py": [
-      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"RUN_LEASE_FILENAME\",\n    \"CheckpointWriter\",\n    \"FlowResumeError\",\n    \"RunLeaseHeldError\",\n    \"UnsupportedFlowCheckpointVersionError\",\n    \"hold_run_lease\",\n    \"load_checkpoint\",\n    \"resolve_checkpoint_target\",\n)"
+      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"RUN_LEASE_FILENAME\",\n    \"SCOPE_WORKSPACES_KEY\",\n    \"CheckpointWriter\",\n    \"FlowResumeError\",\n    \"RunLeaseHeldError\",\n    \"UnsupportedFlowCheckpointVersionError\",\n    \"hold_run_lease\",\n    \"load_checkpoint\",\n    \"resolve_checkpoint_target\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/checkpoint_codec.py": [
       "__all__ = (\n    \"CodecError\",\n    \"FrozenArray\",\n    \"FrozenObject\",\n    \"JournalRecord\",\n    \"PatchOp\",\n    \"apply_patch\",\n    \"capture_context\",\n    \"decode_json\",\n    \"decode_record\",\n    \"diff_context\",\n    \"encode_record\",\n    \"freeze_json\",\n    \"thaw_json\",\n    \"validate_entry\",\n)"
@@ -124,10 +124,10 @@
       "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"GRAPH_CHECKPOINT_VERSION\",\n    \"GRAPH_V2_CHECKPOINT_VERSION\",\n    \"UnsupportedCheckpointVersionError\",\n    \"checkpoint_version_for\",\n    \"load_legacy_checkpoint_json\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/command.py": [
-      "__all__ = (\n    \"END_GRACE_SECONDS\",\n    \"FLOW_COMMANDS_KEY\",\n    \"KEPT_STREAM_BYTES\",\n    \"MAX_DEADLINE_SECONDS\",\n    \"PIPE_GRACE_SECONDS\",\n    \"RESERVED_ENV_NAMES\",\n    \"CommandApprovalError\",\n    \"approve_command\",\n    \"build_command_env\",\n    \"check_before_launch\",\n    \"end_recorded_group\",\n    \"make_execution_dirs\",\n    \"make_workspace\",\n    \"not_run_result\",\n    \"read_flow_commands\",\n    \"recorded_group_gone\",\n    \"resolve_executable\",\n    \"run_command\",\n    \"run_command_node\",\n    \"settings_label\",\n    \"uncertain_result\",\n    \"valid_command_record\",\n    \"workspace_replaced\",\n    \"write_input_file\",\n)"
+      "__all__ = (\n    \"END_GRACE_SECONDS\",\n    \"FLOW_COMMANDS_KEY\",\n    \"KEPT_STREAM_BYTES\",\n    \"MAX_DEADLINE_SECONDS\",\n    \"PIPE_GRACE_SECONDS\",\n    \"RESERVED_ENV_NAMES\",\n    \"CommandApprovalError\",\n    \"approve_command\",\n    \"build_command_env\",\n    \"check_before_launch\",\n    \"end_recorded_group\",\n    \"make_execution_dirs\",\n    \"make_private_dirs\",\n    \"make_scope_workspace\",\n    \"make_workspace\",\n    \"not_run_result\",\n    \"read_flow_commands\",\n    \"recorded_group_gone\",\n    \"resolve_executable\",\n    \"run_command\",\n    \"run_command_node\",\n    \"scope_workspace_path\",\n    \"settings_label\",\n    \"uncertain_result\",\n    \"valid_command_record\",\n    \"workspace_replaced\",\n    \"write_input_file\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/graph.py": [
-      "__all__ = (\n    \"COMMAND_ASSIGNEE\",\n    \"GRAPH_COPY_FILENAME\",\n    \"GRAPH_SOURCES_DIRNAME\",\n    \"MAX_GRAPH_BYTES\",\n    \"MAX_GRAPH_NODES\",\n    \"FlowGraphError\",\n    \"GraphNode\",\n    \"GraphSource\",\n    \"check_graph\",\n    \"check_graph_commands\",\n    \"check_graph_models\",\n    \"graph_flag_refusal\",\n    \"load_graph\",\n    \"load_graph_record\",\n    \"write_graph_copy\",\n)"
+      "__all__ = (\n    \"COMMAND_ASSIGNEE\",\n    \"FLOW_ASSIGNEE\",\n    \"GRAPH_COPY_FILENAME\",\n    \"GRAPH_SOURCES_DIRNAME\",\n    \"MAX_GRAPH_BYTES\",\n    \"MAX_GRAPH_NODES\",\n    \"SINGLE_RUN_ITEM\",\n    \"FlowGraphError\",\n    \"GraphItem\",\n    \"GraphNode\",\n    \"GraphSource\",\n    \"PlannedNode\",\n    \"check_graph\",\n    \"check_graph_commands\",\n    \"check_graph_models\",\n    \"graph_flag_refusal\",\n    \"load_graph\",\n    \"load_graph_record\",\n    \"write_graph_copy\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/json_file.py": [
       "__all__ = (\"JsonFile\", \"read_json_file\")"
@@ -348,6 +348,8 @@
       "check_before_launch",
       "end_recorded_group",
       "make_execution_dirs",
+      "make_private_dirs",
+      "make_scope_workspace",
       "make_workspace",
       "not_run_result",
       "read_flow_commands",
@@ -355,6 +357,7 @@
       "resolve_executable",
       "run_command",
       "run_command_node",
+      "scope_workspace_path",
       "settings_label",
       "uncertain_result",
       "valid_command_record",
@@ -363,8 +366,10 @@
     ],
     "lionhub/src/lionhub/orchestration/flow/graph.py": [
       "FlowGraphError",
+      "GraphItem",
       "GraphNode",
       "GraphSource",
+      "PlannedNode",
       "check_graph",
       "check_graph_commands",
       "check_graph_models",

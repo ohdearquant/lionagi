@@ -94,6 +94,40 @@ async def test_all_success_skips_a_join_one_of_whose_dependencies_failed(reactiv
         }
 
 
+@pytest.mark.parametrize("reactive", [False, True])
+@pytest.mark.asyncio
+async def test_a_node_marked_to_run_on_any_outcome_runs_after_its_dependencies_fail(reactive):
+    log: list[str] = []
+    ops = {
+        "bad": _op(log, "bad", fail=True),
+        "after_bad": _op(log, "after_bad"),
+        "report": _op(log, "report"),
+    }
+
+    def graph(marked: bool):
+        builder = OperationGraphBuilder()
+        bad = builder.add_operation("bad", node_id="bad", depends_on=[])
+        after_bad = builder.add_operation("after_bad", node_id="after_bad", depends_on=[bad])
+        report = builder.add_operation("report", node_id="report", depends_on=[bad, after_bad])
+        built = builder.get_graph()
+        if marked:
+            built.internal_nodes[report].metadata["runs_on_any_outcome"] = True
+        return built, report
+
+    # Unmarked, the gate skips it: one dependency failed and the other was skipped.
+    g, report = graph(marked=False)
+    result = await flow(_session_with_ops(**ops), g, reactive=reactive, needs_all_success=True)
+    assert log == ["run:bad"]
+    assert report in result["skipped_operations"]
+
+    # Marked, it waits for both to end and then runs.
+    log.clear()
+    g, report = graph(marked=True)
+    result = await flow(_session_with_ops(**ops), g, reactive=reactive, needs_all_success=True)
+    assert log == ["run:bad", "run:report"]
+    assert report in result["completed_operations"]
+
+
 @pytest.mark.asyncio
 async def test_all_success_skips_a_node_whose_dependency_was_cancelled():
     log: list[str] = []

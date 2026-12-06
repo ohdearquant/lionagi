@@ -1380,7 +1380,9 @@ that the item fails with `artifact.limit` and its manifest row says the list is 
 Agent nodes keep the containment their profile gives them. A profile that declares `read_roots` or
 `read_only` is refused when its worker is built, as today
 (`lionhub/src/lionhub/serve/cli/orchestrate/_orchestration.py::build_worker_branch`); in a version 2
-file that refusal moves to submit.
+file that refusal moves to submit. A profile or node setting whose worker can write only its working
+directory cannot be an agent node in a version 2 file, because the node's output directory is
+outside that directory; it is refused at submit too.
 
 ### H7. Model, effort and workload per node
 
@@ -1408,7 +1410,9 @@ event id. The caller's `correlation_id` is kept as given. The event is sent thro
 notifier, if one is configured, with retries under the same event id; a receiver that must not act
 twice deduplicates on it. Each event's delivery is recorded in the checkpoint; a resume sends
 again only the events not recorded as delivered, under their own ids, and makes no new event for a
-finished item. Nothing in a graph names a recipient or a notifier command.
+finished item. Nothing in a graph names a recipient or a notifier command. A `li o flow --graph`
+run has no notifier: its events are written to the checkpoint's event outbox as `not_configured`
+and none is sent.
 
 The run directory holds `child-flows.json` (`schema_version` 1), rewritten atomically after each
 item's state changes, with every item listed from the start as `pending`. Each row has the scope
@@ -1486,10 +1490,13 @@ and `dry_run` prints the same text.
 4. Graph: an empty `nodes`; a repeated or unsafe id; an unknown, self or cyclic need in a file or
    among items; work in a child that the output node does not depend on.
 5. Size: more than 200 expanded nodes in all, every item, phase and scope controller counted, or
-   more than `--max-ops`. The refusal shows the multiplication. Nothing is truncated.
+   more than `--max-ops`. The refusal shows the multiplication. Nothing is truncated. A flow node
+   counts one for its controller plus, for each of its runs, the nodes its file expands to: two
+   nodes beside a flow node whose two-node file runs as three items count 2 + 1 + 3 × 2 = 9.
 6. Agent nodes: a profile that resolves to nothing from the op's cwd; a model the node names and
    the account is known not to serve; an effort or workload the provider does not take; a workload
-   that raises a profile whose workload is light; `read_roots` or `read_only`.
+   that raises a profile whose workload is light; `read_roots` or `read_only`; a worker that can
+   write only its working directory (H6).
 7. Command nodes: an argv no `flow_commands` entry equals; an executable that is not absolute or
    not a regular file; an entry whose `env` is not a map of strings or names a variable H3 reserves;
    a missing or out-of-range deadline; a host that cannot build the Seatbelt policy.
@@ -1593,17 +1600,22 @@ name. The other arms use agent nodes on a scripted provider and run on every hos
 
 ### H13. Order of implementation
 
-Four pull requests, each carrying its H12 arms. Each leaves a version 2 file fail-closed for what
-it has not built: a node kind or key the installed release does not run is refused at submit,
-naming it and saying this release does not run it, so nothing is partly run.
+Four steps, the third in two pull requests, each pull request carrying its H12 arms. Each leaves a
+version 2 file fail-closed for what it has not built: a node kind or key the installed release does
+not run is refused at submit, naming it and saying this release does not run it, so nothing is
+partly run.
 
 1. The version 2 loader, H1 and H2 for agent nodes, H7, checkpoint version 5 with the lease (H9),
    and refusal groups 1 to 6 and 9. Rows L17, and L14 for agent graphs. `command` and `flow` are
    refused as not built.
 2. Command nodes (H3), refusal group 7 and their H11 limits. Row L11. `flow` is still refused.
-3. Flow nodes with inputs or items (H4), workspaces, seeds and artifacts (H6), notices and the
-   manifest (H8), refusal group 10. Rows L09, L10, L13 and L19, and L14 for nested runs.
-   `remediate` is refused as not built.
+3. Flow nodes, in two pull requests, in this order:
+   1. Flow nodes with inputs or items (H4), each scope's workspace and each node's output
+      directory (H6), and refusal groups 3 to 5 for the files flow nodes run. Rows L09 and L10, and
+      L14 for nested runs. `seed` and `remediate` are refused as not built, and each item reports
+      no artifacts.
+   2. Seeds and refusal group 10, artifacts (H6), notices and the manifest (H8). Rows L13 and L19.
+      `remediate` is still refused.
 4. Bounded repair (H5) and refusal group 8. Row L12.
 
 ## Consequences

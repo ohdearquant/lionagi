@@ -229,12 +229,19 @@ class RunDir:
         return self.stream_dir / f"{branch_id}.buffer.jsonl"
 
     def agent_artifact_dir(self, agent_id: str) -> Path:
-        """Return artifact dir for agent_id, rejecting any id that resolves outside artifact_root (path-traversal guard)."""
+        """Return artifact dir for agent_id, rejecting any id that resolves outside artifact_root (path-traversal guard).
+
+        A written graph's node id may be qualified, ``<flow node>/<item>/<node>`` (ADR-0069
+        Amendment 6 H4): each ``/``-separated segment must be a safe path component, and the
+        directory is those segments in turn under artifact_root.
+        """
+        segments = agent_id.split("/") if isinstance(agent_id, str) else [agent_id]
         try:
-            validate_path_component(agent_id, label="agent_id")
+            for segment in segments:
+                validate_path_component(segment, label="agent_id")
         except ValueError as exc:
             raise ValueError(f"agent_id {agent_id!r} is not a safe path component") from exc
-        candidate = (self.artifact_root / agent_id).resolve()
+        candidate = self.artifact_root.joinpath(*segments).resolve()
         root = self.artifact_root.resolve()
         try:
             candidate.relative_to(root)
@@ -242,7 +249,7 @@ class RunDir:
             raise ValueError(
                 f"agent_id {agent_id!r} resolves outside artifact_root {root}"
             ) from exc
-        return self.artifact_root / agent_id
+        return self.artifact_root.joinpath(*segments)
 
     @property
     def synthesis_path(self) -> Path:
