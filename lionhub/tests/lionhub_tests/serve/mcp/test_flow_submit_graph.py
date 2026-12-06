@@ -199,3 +199,64 @@ def test_one_file_gets_the_same_answer_from_the_command_line(world, monkeypatch,
 
     assert orchestrate_mod._load_checked_graph(ns) is None
     assert logged == [answer["error"]["message"]], (logged, answer)
+
+
+def _answer_models(monkeypatch, answers: dict[str, str]) -> None:
+    from lionhub.providers import model_availability
+
+    async def check(provider, model, **kwargs):
+        verdict = answers.get(model, "unknown")
+        return model_availability.ModelAvailability(model, verdict, f"{verdict} here")
+
+    monkeypatch.setattr(model_availability, "check_model_availability", check)
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["submit", "dry-run"])
+def test_a_model_the_account_does_not_serve_is_refused_before_any_job_exists(
+    world, monkeypatch, dry_run
+):
+    """Amendment 6 H10 group 6: the refusal is the submit's, and the command line's is the same."""
+    import lionhub.serve.cli.orchestrate as orchestrate_mod
+
+    _answer_models(monkeypatch, {"sonnet": "unavailable"})
+    path = _graph(world["tmp"], {"version": 2, "nodes": [_node("a")]})
+    args = {"graph": path, "cwd": str(world["project"])}
+    if dry_run:
+        args["dry_run"] = True
+    answer = call(ops=[spawn_op("flow.submit", args)])["ops"][0]
+
+    assert answer["ok"] is False, answer
+    assert answer["error"]["kind"] == "invalid_input", answer
+    assert (
+        "node 'a' uses model 'sonnet', which this machine's own sign-in does not serve"
+        in answer["error"]["message"]
+    ), answer
+    _no_job_left(world)
+
+    ns = _flow_namespace(["flow", "--graph", path, "--cwd", str(world["project"])])
+    logged: list[str] = []
+    monkeypatch.setattr(orchestrate_mod, "log_error", logged.append)
+    assert orchestrate_mod._load_checked_graph(ns) is None
+    assert logged == [answer["error"]["message"]], (logged, answer)
+
+
+def test_an_unverified_model_is_said_and_kept_on_the_command_line(world, monkeypatch):
+    import lionhub.orchestration.console as console
+    import lionhub.serve.cli.orchestrate as orchestrate_mod
+
+    _answer_models(monkeypatch, {"gpt-5.4": "available"})
+    said: list[str] = []
+    monkeypatch.setattr(console, "progress", said.append)
+    document = {"version": 2, "nodes": [_node("a"), {**_node("b"), "model": "codex/gpt-5.4"}]}
+    ns = _flow_namespace(
+        ["flow", "--graph", _graph(world["tmp"], document), "--cwd", str(world["project"])]
+    )
+
+    source = orchestrate_mod._load_checked_graph(ns)
+
+    assert source is not None
+    assert source.availability == {
+        "a": {"model": "sonnet", "availability": "unknown", "reason": "unknown here"},
+        "b": {"model": "gpt-5.4", "availability": "available", "reason": "available here"},
+    }
+    assert said == ["node 'a': model 'sonnet' availability not verified (unknown here)."]

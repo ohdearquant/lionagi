@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -254,6 +255,42 @@ async def test_a_resume_reruns_a_node_found_started_under_a_new_execution_number
 
 
 @pytest.mark.asyncio
+async def test_a_cancelled_node_stays_started_and_a_resume_reruns_it(
+    tmp_path, monkeypatch, runtime
+):
+    source = _v2_source(tmp_path, [_node("a"), _node("b", ["a"])])
+    with monkeypatch.context() as first:
+        env, _, _ = _engine_env(tmp_path, first)
+        running = asyncio.Event()
+
+        async def hang(self, **kwargs):
+            running.set()
+            await asyncio.Event().wait()
+
+        first.setattr(Branch, "operate", hang)
+        env.run.checkpoint_path = tmp_path / "first.json"
+        run = asyncio.ensure_future(_run(env, source))
+        await running.wait()
+        run.cancel()  # the run is cancelled while a runs
+        with pytest.raises(asyncio.CancelledError):
+            await run
+    checkpoint = json.loads(env.run.checkpoint_path.read_text())
+    # The cancellation is raised past the end hook, so the start is the last word on a.
+    assert {key: (op["status"], op.get("execution")) for key, op in checkpoint["ops"].items()} == {
+        "a": ("started", 1)
+    }, checkpoint["ops"]
+
+    resumed, seen, _ = _engine_env(tmp_path, monkeypatch)
+    resumed.run.checkpoint_path = tmp_path / "resumed.json"
+    await _run(resumed, source, resume_checkpoint=checkpoint)
+
+    assert list(seen) == ["a", "b"]
+    ops = json.loads(resumed.run.checkpoint_path.read_text())["ops"]
+    assert (ops["a"]["status"], ops["a"]["execution"]) == ("completed", 2)
+    assert (ops["b"]["status"], ops["b"]["execution"]) == ("completed", 1)
+
+
+@pytest.mark.asyncio
 async def test_a_resume_refuses_a_planned_node_setting_of_the_wrong_shape(
     tmp_path, monkeypatch, runtime
 ):
@@ -462,6 +499,39 @@ async def test_a_worker_with_no_node_settings_records_the_layer_that_gave_each(
     )
     assert record["model"]["resolved"] == "claude_code/haiku"
     assert record["effort"]["resolved"] == "medium"
+
+
+@pytest.mark.asyncio
+async def test_each_nodes_availability_at_submit_is_kept_in_its_plan_entry(
+    tmp_path, monkeypatch, runtime
+):
+    """H7: an answer given at submit is recorded with the node, and a resume keeps it."""
+    unknown = {"model": "sonnet", "availability": "unknown", "reason": "no list to read"}
+    source = replace(
+        _v2_source(tmp_path, [_node("a"), _node("b", ["a"])]), availability={"a": unknown}
+    )
+    with monkeypatch.context() as first:
+        env, _, _ = _engine_env(tmp_path, first)
+        env.run.checkpoint_path = tmp_path / "first.json"
+        await _run(env, source)
+    checkpoint = json.loads(env.run.checkpoint_path.read_text())
+    plan = {entry["agent_id"]: entry for entry in checkpoint["plan"]}
+    assert plan["a"]["availability"] == unknown
+    assert "availability" not in plan["b"]
+
+    checkpoint["ops"]["b"] = {
+        "agent_id": "b",
+        "status": "started",
+        "response": None,
+        "execution": 1,
+    }
+    resumed, seen, _ = _engine_env(tmp_path, monkeypatch)
+    resumed.run.checkpoint_path = tmp_path / "resumed.json"
+    await _run(resumed, replace(source, availability={}), resume_checkpoint=checkpoint)
+
+    assert list(seen) == ["b"]
+    resumed_plan = json.loads(resumed.run.checkpoint_path.read_text())["plan"]
+    assert resumed_plan[0]["availability"] == unknown
 
 
 def test_a_second_holder_of_a_run_lease_is_refused(tmp_path):

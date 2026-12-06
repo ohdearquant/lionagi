@@ -19,6 +19,7 @@ answer on both paths.
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import hashlib
 import os
@@ -40,6 +41,7 @@ __all__ = (
     "GraphNode",
     "GraphSource",
     "check_graph",
+    "check_graph_models",
     "graph_flag_refusal",
     "load_graph",
     "load_graph_record",
@@ -108,7 +110,8 @@ class GraphSource:
     """The accepted bytes of a graph file, where they came from, and the nodes read from them.
 
     ``version`` is 2 for a file that declares it and None for a file without one, and
-    ``output`` is the id a version 2 file names as its result, or None.
+    ``output`` is the id a version 2 file names as its result, or None. ``availability``
+    holds, by node id, what :func:`check_graph_models` was told about each node's model.
     """
 
     path: str
@@ -118,6 +121,7 @@ class GraphSource:
     nodes: tuple[GraphNode, ...]
     version: int | None = None
     output: str | None = None
+    availability: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict, compare=False)
 
     def record(self) -> dict[str, Any]:
         """The ``graph`` field a run's checkpoint config carries.
@@ -510,6 +514,122 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
             f"{where}: {name} sets workload {node.workload!r}, and model {model!r} is {served}, "
             "which starts no agent process and takes no workload",
         )
+
+
+def check_graph_models(source: GraphSource, *, cwd: str | os.PathLike | None) -> GraphSource:
+    """Refuse a version 2 graph whose node's account is known not to serve its model.
+
+    The last of Amendment 6 H10 group 6, run after :func:`check_graph`. Each agent node's
+    model is the node's own or, when it sets none, its profile's, as :func:`_check_agent_node`
+    reads it; a model the run's worker routing or a pack names instead is not asked about. A
+    model served through a provider's CLI is asked of that CLI for the account the node's
+    profile names (``lionhub.providers.model_availability.check_model_availability``), once
+    per model, account and node workload. ``unavailable`` is refused; any other answer is returned in the
+    source's ``availability`` under the node's id, so the run records it (H7). A model served
+    over an API has no account list and gets no entry. A file without ``version`` is returned
+    unchanged.
+    """
+    if source.version != 2:
+        return source
+    from lionagi.ln.concurrency import run_async
+
+    # The two submit points are synchronous, and the MCP one runs inside the server's loop.
+    return replace(source, availability=run_async(_model_answers(source, cwd)))
+
+
+async def _model_answers(
+    source: GraphSource, cwd: str | os.PathLike | None
+) -> dict[str, dict[str, str]]:
+    from lionagi._errors import ConfigurationError
+    from lionhub.orchestration.spawn import load_agent_profile
+
+    where = _label(source.path)
+    profile_cwd = None if cwd is None else Path(cwd).expanduser()
+    asked: dict[tuple[Any, ...], Any] = {}
+    answers: dict[str, dict[str, str]] = {}
+    for node in source.nodes:
+        profile = load_agent_profile(node.agent, cwd=profile_cwd)
+        # A profile with no model leaves the choice to the run, which submit does not ask about.
+        model = node.model or profile.model
+        if not model:
+            continue
+        account, codex_home = profile.account, profile.codex_home
+        key = (model, account, codex_home, node.workload)
+        if key not in asked:
+            try:
+                asked[key] = await _ask_model(model, profile, workload=node.workload)
+            except ConfigurationError as exc:
+                raise FlowGraphError(
+                    "model",
+                    f"{where}: node {node.id!r} uses model {model!r}, and its account cannot "
+                    f"be asked whether it serves it: {exc}",
+                ) from None
+        answer = asked[key]
+        if answer is None:
+            continue
+        if answer.availability == "unavailable":
+            if account is not None:
+                holder = f"account {account!r}"
+            elif codex_home is not None:
+                holder = f"the codex home {codex_home}"
+            else:
+                holder = "this machine's own sign-in"
+            raise FlowGraphError(
+                "model-unavailable",
+                f"{where}: node {node.id!r} uses model {answer.model!r}, which {holder} does "
+                f"not serve: {answer.reason}",
+            )
+        answers[node.id] = {
+            "model": answer.model,
+            "availability": answer.availability,
+            "reason": answer.reason,
+        }
+    return answers
+
+
+async def _ask_model(model: str, profile: Any, *, workload: str | None) -> Any:
+    """The CLI's answer for *model* on the account *profile* names, or None for an API model.
+
+    The model is built as a flow's worker builds it (no user config, and a codex account's
+    environment), and asked about as ``li agent`` asks before its child starts.
+    """
+    from lionagi.service.connections.registry import EndpointRegistry
+    from lionhub.agent.subscription_accounts import account_provider, resolve_leg_account
+    from lionhub.orchestration.spawn import build_imodel_from_spec
+    from lionhub.providers.model_availability import (
+        _codex_check_request,
+        check_model_availability,
+    )
+    from lionhub.providers.model_spec import CLI_PROVIDERS, parse_model_spec
+
+    provider = parse_model_spec(model).model.partition("/")[0]
+    if not ({provider, EndpointRegistry.canonical_provider(provider)} & CLI_PROVIDERS):
+        return None
+    account, codex_home = profile.account, profile.codex_home
+    env = None
+    if (account is not None or codex_home is not None) and account_provider(provider) == "codex":
+        env = resolve_leg_account(provider, account=account, codex_home=codex_home).env
+    built = build_imodel_from_spec(model, ignore_user_config=True, env=env)
+    if account is not None:
+        requested: dict[str, Any] = {"account": account}
+    elif codex_home is not None:
+        requested = {"codex_home": codex_home}
+    else:
+        requested = {}
+    return await check_model_availability(
+        provider,
+        built.model_name,
+        env=env,
+        profile={
+            **requested,
+            # check_graph has refused a read_only profile, so the probe runs as a writer.
+            "deny_read": tuple(profile.deny_read),
+            "workload": workload or profile.workload,
+            "yolo": profile.yolo,
+            "bypass": False,
+        },
+        codex_request=_codex_check_request(built.endpoint.config.kwargs),
+    )
 
 
 # Flags a written graph cannot be combined with, each with the reason a refusal gives.

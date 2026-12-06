@@ -4109,6 +4109,7 @@ async def _run_flow_inner(
                         "profile_mcp_source",
                         "node",
                         "settings",
+                        "availability",
                     )
                 }
             )
@@ -4369,8 +4370,12 @@ async def _run_flow_inner(
             for i in range(len(assignments))
         ]
         if plan_result.graph_version == 2:
+            availability = graph_source.availability if graph_source is not None else {}
             for i, entry in enumerate(checkpoint_plan):
                 entry["node"] = node_settings[i]
+                # What the node's account said of its model at submit, when it was asked (H7).
+                if agent_ids[i] in availability:
+                    entry["availability"] = availability[agent_ids[i]]
     if plan_result.graph_version == 2:
         # What each node asked for, resolved and sent, and the layer that gave each (H7).
         worker_settings = getattr(env, "worker_settings", {})

@@ -16,6 +16,7 @@ from lionhub.orchestration.flow.graph import (
     GRAPH_SOURCES_DIRNAME,
     FlowGraphError,
     check_graph,
+    check_graph_models,
     load_graph,
     load_graph_record,
     write_graph_copy,
@@ -341,3 +342,202 @@ def test_a_malformed_version_2_record_is_refused(tmp_path, record):
     with pytest.raises(FlowGraphError) as caught:
         load_graph_record(record, tmp_path)
     assert caught.value.rule == "record"
+
+
+@pytest.fixture
+def availability(monkeypatch) -> tuple[list[dict], dict[str, str]]:
+    """Each question asked of an account, answered by model name (``unknown`` by default)."""
+    from lionhub.providers import model_availability
+
+    calls: list[dict] = []
+    answers: dict[str, str] = {}
+
+    async def check(provider, model, *, env=None, profile=None, codex_request=None):
+        calls.append(
+            {
+                "provider": provider,
+                "model": model,
+                "env": env,
+                "profile": profile,
+                "codex_request": codex_request,
+            }
+        )
+        verdict = answers.get(model, "unknown")
+        return model_availability.ModelAvailability(model, verdict, f"{verdict} for the test")
+
+    monkeypatch.setattr(model_availability, "check_model_availability", check)
+    return calls, answers
+
+
+def _v2_source(tmp_path: Path, *nodes: dict):
+    return load_graph(_write(tmp_path / "g.json", _v2(*nodes)))
+
+
+def test_a_model_the_account_does_not_serve_is_refused(tmp_path, project, availability):
+    _, answers = availability
+    answers["gpt-5.4"] = "unavailable"
+    source = _v2_source(tmp_path, _node("a"), _node("b", ["a"], model="codex/gpt-5.4"))
+    check_graph(source, cwd=project)
+
+    with pytest.raises(FlowGraphError) as caught:
+        check_graph_models(source, cwd=project)
+    assert caught.value.rule == "model-unavailable"
+    assert str(caught.value) == (
+        f"graph {source.path!r}: node 'b' uses model 'gpt-5.4', which this machine's own "
+        "sign-in does not serve: unavailable for the test"
+    )
+
+
+def test_each_other_answer_is_kept_for_the_run_and_an_api_model_is_not_asked(
+    tmp_path, project, availability
+):
+    calls, answers = availability
+    answers["sonnet"] = "available"
+    source = _v2_source(
+        tmp_path, _node("a"), _node("b", model="codex/gpt-5.4"), _node("c", agent="api")
+    )
+
+    checked = check_graph_models(source, cwd=project)
+
+    assert checked.availability == {
+        "a": {"model": "sonnet", "availability": "available", "reason": "available for the test"},
+        "b": {"model": "gpt-5.4", "availability": "unknown", "reason": "unknown for the test"},
+    }
+    assert [(call["provider"], call["model"]) for call in calls] == [
+        ("claude_code", "sonnet"),
+        ("codex", "gpt-5.4"),
+    ]
+    assert source.availability == {}, "the loaded graph was changed in place"
+    assert checked == source, "the answers are not part of what the graph is"
+
+
+def test_one_model_on_one_account_is_asked_once(tmp_path, project, availability):
+    calls, _ = availability
+    source = _v2_source(tmp_path, _node("a"), _node("b"), _node("c", model="claude_code/sonnet"))
+
+    checked = check_graph_models(source, cwd=project)
+
+    assert len(calls) == 1
+    assert set(checked.availability) == {"a", "b", "c"}
+
+
+def test_the_question_carries_the_nodes_workload_and_the_profiles_limits(
+    tmp_path, project, availability
+):
+    calls, _ = availability
+    source = _v2_source(tmp_path, _node("a", workload="light"), _node("b"))
+
+    check_graph_models(source, cwd=project)
+
+    assert [call["profile"] for call in calls] == [
+        {"deny_read": (), "workload": "light", "yolo": False, "bypass": False},
+        {"deny_read": (), "workload": "heavy", "yolo": False, "bypass": False},
+    ]
+    assert [call["env"] for call in calls] == [None, None]
+
+
+def test_an_account_profile_is_asked_on_that_account_and_named_in_the_refusal(
+    tmp_path, project, availability
+):
+    calls, answers = availability
+    answers["sonnet"] = "unavailable"
+    (tmp_path / "home" / ".lionagi" / "agents" / "acct.md").write_text(
+        "---\nmodel: claude_code/sonnet\naccount: work\nworkload: light\nyolo: true\n"
+        "deny_read:\n  - /srv/secret\n---\nWork.\n"
+    )
+    source = _v2_source(tmp_path, _node("a", agent="acct"))
+
+    with pytest.raises(FlowGraphError) as caught:
+        check_graph_models(source, cwd=project)
+    assert "node 'a' uses model 'sonnet', which account 'work' does not serve" in str(caught.value)
+    (call,) = calls
+    assert call["profile"] == {
+        "account": "work",
+        "deny_read": ("/srv/secret",),
+        "workload": "light",
+        "yolo": True,
+        "bypass": False,
+    }
+    assert call["env"] is None, "a Claude Code account's token is read at submit"
+
+
+def test_an_api_model_and_a_profile_without_a_model_are_never_built_or_asked(
+    tmp_path, project, availability, monkeypatch
+):
+    from lionhub.orchestration import spawn
+
+    calls, _ = availability
+    built: list[str] = []
+    real = spawn.build_imodel_from_spec
+
+    def spy(spec, **kwargs):
+        built.append(spec)
+        model = real(spec, **kwargs)
+        # A codex config profile the request names decides where the model is served.
+        model.endpoint.config.kwargs["profile"] = "routed"
+        return model
+
+    monkeypatch.setattr(spawn, "build_imodel_from_spec", spy)
+    (project / ".lionagi" / "agents" / "bare.md").write_text("---\nyolo: false\n---\nWork.\n")
+    source = _v2_source(
+        tmp_path,
+        _node("a", agent="api"),
+        _node("b", model="openai/gpt-4.1"),
+        _node("c", agent="bare"),
+        _node("d", model="codex/gpt-5.4"),
+    )
+
+    checked = check_graph_models(source, cwd=project)
+
+    assert built == ["codex/gpt-5.4"]
+    assert set(checked.availability) == {"d"}
+    (call,) = calls
+    assert call["codex_request"] == {"config_overrides": None, "profile": "routed", "oss": None}
+
+
+def test_a_codex_home_profile_is_asked_in_that_home_and_named_in_the_refusal(
+    tmp_path, project, availability
+):
+    calls, answers = availability
+    answers["gpt-5.4"] = "unavailable"
+    home = tmp_path / "codex-home"
+    home.mkdir(mode=0o700)
+    # A profile names a codex home only from the user's own profile directory.
+    (tmp_path / "home" / ".lionagi" / "agents" / "homed.md").write_text(
+        f"---\nmodel: codex/gpt-5.4\ncodex_home: {home}\n---\nWork.\n"
+    )
+    source = _v2_source(tmp_path, _node("a", agent="homed"))
+
+    with pytest.raises(FlowGraphError) as caught:
+        check_graph_models(source, cwd=project)
+    assert f"which the codex home {home} does not serve" in str(caught.value)
+    (call,) = calls
+    assert call["profile"]["codex_home"] == str(home)
+    assert call["env"]["CODEX_HOME"] == str(home)
+
+
+def test_an_account_that_cannot_be_asked_refuses_the_graph(tmp_path, project, monkeypatch):
+    from lionagi._errors import ConfigurationError
+    from lionhub.providers import model_availability
+
+    async def check(*args, **kwargs):
+        raise ConfigurationError("the agy path contains '='")
+
+    monkeypatch.setattr(model_availability, "check_model_availability", check)
+    source = _v2_source(tmp_path, _node("a", model="gemini-cli/gemini-2.5-flash"))
+
+    with pytest.raises(FlowGraphError) as caught:
+        check_graph_models(source, cwd=project)
+    assert caught.value.rule == "model"
+    assert "node 'a' uses model 'gemini-cli/gemini-2.5-flash', and its account cannot be" in str(
+        caught.value
+    )
+
+
+def test_a_file_without_a_version_is_not_asked(tmp_path, project, availability):
+    calls, answers = availability
+    answers["sonnet"] = "unavailable"
+    source = load_graph(_write(tmp_path / "g.json", {"nodes": [_node("a")]}))
+
+    assert check_graph_models(source, cwd=project) is source
+    assert calls == []
