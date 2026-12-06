@@ -21,6 +21,8 @@ from lionhub.state.db import StateDB
 
 ADOPTION_COLUMNS = {
     "authored_spec",
+    "declared_name",
+    "declared_project",
     "managed_by",
     "owner_key",
     "resolved_digest",

@@ -739,6 +739,11 @@ def resolve_member(
     # row's stored action_project before it validates the member.
     authored["execution"] = member.execution.model_dump(mode="json", exclude_unset=True)
     db_fields = _to_db_fields(resolved_trigger, resolved_target, member, cwd, resolved_project)
+    # The two parts the row name joins, kept apart: a '/' inside either part makes the
+    # joined name ambiguous. A global set records its metadata project here, though its
+    # row name starts with 'global/'.
+    db_fields["declared_project"] = project
+    db_fields["declared_name"] = name
 
     return ResolvedMember(
         qualified_name=qualified_name,
@@ -864,8 +869,11 @@ class PlanEntry:
     model_change: tuple[str | None, str | None] | None = None
 
 
+# The columns that record the parts of a declared row's name. Every write of a member
+# sets them, so a row written before they existed is planned for one UPDATE.
+_DECLARED_NAME_COLUMNS = ("declared_project", "declared_name")
 _ADOPT_DECLARATION_FIELDS = frozenset(
-    {"spec_version", "authored_spec", "resolved_target", "resolved_digest"}
+    {"spec_version", "authored_spec", "resolved_target", "resolved_digest", *_DECLARED_NAME_COLUMNS}
 )
 # Columns the scheduler reads that a declaration never writes. A row setting one
 # keeps that behavior after adoption and through every later apply while the
@@ -1744,7 +1752,14 @@ async def build_plan(
         # Digest alone is not enough: a member disabled by omission keeps its
         # old digest, so re-adding identical content must UPDATE to re-enable.
         enabled_matches = existing_row.get("enabled") == resolved.db_fields.get("enabled")
-        if existing_row.get("resolved_digest") == resolved.digest and enabled_matches:
+        unchanged = existing_row.get("resolved_digest") == resolved.digest and enabled_matches
+        # A row written before the declared-name columns existed holds NULL there;
+        # the plan writes it once and says why, so the dry run shows the write.
+        names_recorded = all(
+            existing_row.get(column) == resolved.db_fields.get(column)
+            for column in _DECLARED_NAME_COLUMNS
+        )
+        if unchanged and names_recorded:
             plan.append(
                 PlanEntry(
                     qualified,
@@ -1763,6 +1778,7 @@ async def build_plan(
                 PlanEntry(
                     qualified,
                     "UPDATE",
+                    detail="records its declared name" if unchanged else None,
                     resolved=resolved,
                     existing_id=existing_row["id"],
                     claimed_owner_key=existing_row.get("owner_key"),

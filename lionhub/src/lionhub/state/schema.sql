@@ -623,6 +623,11 @@ CREATE TABLE IF NOT EXISTS schedules (
   managed_by          TEXT
                       CHECK(managed_by IS NULL OR managed_by IN ('cli', 'declaration')),
   owner_key           TEXT,
+  -- The project and the member name a declaration or quick-create resolved the
+  -- row from; the row name joins them with '/', which a split cannot undo when
+  -- either part holds one. NULL on legacy rows and rows created over HTTP.
+  declared_project    TEXT,
+  declared_name       TEXT,
   authored_spec       JSON,
   resolved_target     JSON,
   resolved_digest     TEXT,
