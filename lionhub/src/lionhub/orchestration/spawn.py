@@ -1024,6 +1024,9 @@ class AgentProfile:
     completion_marker: Any = None
     """The profile's ``completion_marker`` mapping as written; ``li agent`` validates it at
     launch (``lionhub.orchestration.completion_marker``, ADR-0108 Amendment 3)."""
+    account_fallback: tuple[str, ...] = ()
+    """Accounts a ``li agent`` run of this role moves to, in order, when ``account`` refuses its
+    first turn for quota (profile ``account_fallback``; docs/internals/subscription-accounts.md)."""
 
 
 def _refuse_orchestrated_scratch(profile: AgentProfile | None) -> None:
@@ -1681,6 +1684,46 @@ def _parse_profile_account(name: str, frontmatter: dict) -> tuple[str | None, st
             f"agent profile {name!r}: codex_home {codex_home!r} is not an absolute path."
         )
     return account, codex_home
+
+
+def _parse_profile_account_fallback(
+    name: str, frontmatter: dict, account: str | None
+) -> tuple[str, ...]:
+    """The profile's ``account_fallback``: the accounts a run moves to, in order.
+
+    Refused when it is not a list of account names, repeats a name or names ``account`` itself,
+    and when the profile names no ``account``: a run moves only off a named account, never off
+    this machine's own login or a Codex home named directly. Whether each name has an entry for
+    the run's provider is checked at launch, with ``account``, because the line's model can
+    change the provider.
+    """
+    if "account_fallback" not in frontmatter:
+        return ()
+    from lionhub.agent.subscription_accounts import (
+        SubscriptionAccountError,
+        validate_account_name,
+    )
+
+    where = f"agent profile {name!r}: account_fallback"
+    raw = frontmatter["account_fallback"]
+    if not isinstance(raw, list):
+        raise SubscriptionAccountError(
+            f"{where} must be a list of account names, got a {type(raw).__name__} value."
+        )
+    if account is None:
+        raise SubscriptionAccountError(
+            f"{where} needs `account` on the same profile: a run moves only off a named account."
+        )
+    names = tuple(validate_account_name(item, where=where) for item in raw)
+    repeated = sorted({n for n in names if names.count(n) > 1})
+    if repeated:
+        raise SubscriptionAccountError(f"{where} names {repeated} more than once.")
+    if account in names:
+        raise SubscriptionAccountError(
+            f"{where} names {account!r}, the profile's own account; list only the accounts a "
+            "run moves to."
+        )
+    return names
 
 
 _MCP_KEY = "mcp"
@@ -2731,6 +2774,7 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
         read_only=_parse_profile_read_only(name, frontmatter),
         require_hooks=_parse_profile_require_hooks(name, frontmatter),
         completion_marker=frontmatter.get("completion_marker"),
+        account_fallback=_parse_profile_account_fallback(name, frontmatter, account),
         extra={
             k: v
             for k, v in frontmatter.items()
@@ -2760,6 +2804,7 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
                 "read_only",
                 "require_hooks",
                 "completion_marker",
+                "account_fallback",
             )
         },
     )

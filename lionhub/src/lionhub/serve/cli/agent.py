@@ -1884,6 +1884,191 @@ def _admission_refusal(exc: BaseException) -> SubagentAdmissionRefusedError | No
     return _find_cause(exc, SubagentAdmissionRefusedError)
 
 
+def _account_endpoints(branch: Any) -> list[Any]:
+    """The endpoints a branch's subscription account runs on: the chat model's, and the parse
+    model's when it is its own CLI model of the same account provider, which spawns the same
+    child and so runs on the same account."""
+    from lionhub.agent.subscription_accounts import account_provider
+
+    chat = branch.chat_model
+    endpoints = [chat.endpoint]
+    parse = getattr(branch, "parse_model", None)
+    if (
+        parse is not None
+        and parse is not chat
+        and getattr(parse, "is_cli", False)
+        and account_provider(parse.endpoint.config.provider)
+        == account_provider(chat.endpoint.config.provider)
+    ):
+        endpoints.append(parse.endpoint)
+    return endpoints
+
+
+def _check_account_fallback(agent_name: str, profile: Any, provider: str) -> tuple[str, ...]:
+    """The profile's ``account_fallback``, checked for a new run whose provider is *provider*.
+
+    Only a Claude Code run moves to another account: its transcript is kept on this machine, so
+    the refused first turn can be sent again under another login. A Codex session lives under
+    its home, and moving it needs its model rebuilt. Each listed name must be an account of the
+    run's own provider. Checked before any run is allocated, like ``account``; a refusal names
+    the profile file, the key and the reason.
+    """
+    from lionhub.agent.subscription_accounts import (
+        SubscriptionAccountError,
+        account_provider,
+        resolve_account,
+    )
+    from lionhub.orchestration.spawn import _resolve_profile_path
+
+    # account_fallback needs account, and account is honoured only in a profile under
+    # ~/.lionagi/agents, so that is where this profile was read.
+    path = _resolve_profile_path(
+        Path.home() / ".lionagi" / "agents", agent_name, unreadable_symlinks=[]
+    )
+    where = f"agent profile {agent_name!r} at {path}"
+    if account_provider(provider) != "claude_code":
+        raise SubscriptionAccountError(
+            f"{where} sets account_fallback, which moves only a Claude Code run; this run's "
+            f"model provider is {provider!r}. Remove account_fallback from the profile, or run "
+            "the role on a Claude Code model."
+        )
+    for name in profile.account_fallback:
+        try:
+            resolve_account(name, provider)
+        except SubscriptionAccountError as exc:
+            raise SubscriptionAccountError(
+                f"{where} lists {name!r} in account_fallback, which this run cannot move to: {exc}"
+            ) from None
+    return tuple(profile.account_fallback)
+
+
+def _place_account_on_branch(branch: Any, leg: Any) -> str | None:
+    """Put *leg*'s account on the branch's endpoints and clear the session id each holds.
+
+    None when the account is in place; otherwise why it is not, and the run does not move.
+    The session id the refused account reported is cleared, so the next turn starts a session
+    of its own rather than resuming that one.
+    """
+    from lionhub.agent.subscription_accounts import leg_account_reached
+
+    placed: dict[str, Any] = {"env": leg.env}
+    if leg.secret_fill_skip:
+        placed["secret_fill_skip"] = leg.secret_fill_skip
+    endpoints = _account_endpoints(branch)
+    for endpoint in endpoints:
+        adopt = getattr(endpoint, "adopt_runtime_state", None)
+        if adopt is None or adopt(placed):
+            return "the branch's model cannot take that account's environment"
+    if not leg_account_reached(leg, getattr(endpoints[0], "_runtime_state", None)):
+        return "the branch's model did not take that account's environment"
+    for endpoint in endpoints:
+        endpoint.session_id = None
+    return None
+
+
+async def _first_turn_on_fallback_accounts(
+    branch: Any,
+    take_turn: Callable[[], Awaitable[Any]],
+    *,
+    provider: str,
+    leg_account: Any,
+    fallback: tuple[str, ...],
+    account_switches: list[dict[str, Any]],
+    run_manifest: dict[str, Any],
+    snapshot_dir: str,
+) -> Any:
+    """Take a new run's first turn, moving to the next account of *fallback* on a quota refusal.
+
+    The run moves only while nothing came back: the refused turn added nothing but Instructions
+    and the error carries no partial text. A move puts the next account on the branch's
+    endpoints, removes those Instructions, records the move, saves the branch and sends the
+    prompt again, so the saved branch holds the prompt once. Each account is tried at most
+    once. Any other failure, and a quota refusal on the last account, ends the run as before.
+    Every attempt is a row of the run record's ``account_attempts``; every move prints one
+    line, and a run that moved prints the accounts it tried, in order.
+    """
+    from lionagi._provider_errors import ProviderQuotaError
+    from lionagi.operations.run.run import _write_branch_snapshot
+    from lionagi.protocols.messages import Instruction
+    from lionhub.agent.subscription_accounts import (
+        SubscriptionAccountError,
+        resolve_leg_account,
+    )
+    from lionhub.orchestration.console import warn
+    from lionhub.orchestration.runs import resolve_run_reason
+
+    attempts: list[dict[str, Any]] = []
+    run_manifest["account_attempts"] = attempts
+    current = leg_account
+    remaining = list(fallback)
+    total = 1 + len(fallback)
+    try:
+        while True:
+            before = set(branch.msgs.progression)
+            row: dict[str, Any] = {
+                "account": current.record["account"],
+                "account_provider": current.record["account_provider"],
+            }
+            attempts.append(row)
+            try:
+                return await take_turn()
+            except Exception as exc:
+                row["reason"] = resolve_run_reason(status="failed", exception=exc)[0]
+                quota = _find_cause(exc, ProviderQuotaError)
+                if quota is None:
+                    raise
+                row["error_class"] = type(quota).__name__
+                retry_after = getattr(quota, "retry_after_seconds", None)
+                if retry_after is not None:
+                    row["retry_after_seconds"] = retry_after
+                if not remaining:
+                    raise
+                added = [
+                    branch.msgs.messages[uid]
+                    for uid in branch.msgs.progression
+                    if uid not in before
+                ]
+                held: str | None = None
+                if quota.partial_text:
+                    held = "the refused turn had already returned text"
+                elif any(not isinstance(msg, Instruction) for msg in added):
+                    held = "the refused turn added more than its prompt to the branch"
+                nxt = None
+                if held is None:
+                    try:
+                        nxt = resolve_leg_account(provider, account=remaining[0])
+                    except SubscriptionAccountError as move_exc:
+                        held = f"that account cannot be used: {move_exc}"
+                if held is None:
+                    held = _place_account_on_branch(branch, nxt)
+                if held is not None:
+                    warn(
+                        f"account {row['account']} refused the first turn (quota); not moving "
+                        f"to {remaining[0]}: {held}"
+                    )
+                    raise
+                name = remaining.pop(0)
+                if added:
+                    branch.msgs.remove_messages(added)
+                account_switches.append(dict(nxt.record))
+                branch.metadata[_SUBSCRIPTION_ACCOUNT_SWITCHES_KEY] = account_switches
+                await _write_branch_snapshot(branch, snapshot_dir)
+                run_manifest.update(nxt.record)
+                # A new run that can move always starts on a named account: leg_account.
+                run_manifest["account_history"] = [
+                    leg_account.record["account"],
+                    *(switch["account"] for switch in account_switches),
+                ]
+                warn(
+                    f"account {row['account']} refused (quota); retrying on {name} "
+                    f"(attempt {len(attempts) + 1} of {total})"
+                )
+                current = nxt
+    finally:
+        if len(attempts) > 1:
+            warn("accounts tried, in order: " + ", ".join(r["account"] for r in attempts))
+
+
 def _first_request_route_refusal(exc: BaseException, branch, usage) -> Exception | None:
     """The account router's refusal when *exc* is or wraps one that ended the run's first
     request before it left the process, else None.
@@ -2475,6 +2660,9 @@ async def _run_agent(
         leg_account = None
         account_switches: list[dict[str, Any]] = []
         account_switched_from: dict[str, Any] | None = None
+        # The accounts a new run moves to when its account refuses the first turn for quota:
+        # the profile's account_fallback, unless the line's --account pins the run.
+        fallback_accounts: tuple[str, ...] = ()
 
         profile_disables_mcp = getattr(profile, "mcp", None) == _profile_mcp.MCP_NONE
         if mcp_config is not None and mcp_submit_snapshot is not None:
@@ -2786,6 +2974,8 @@ async def _run_agent(
                 # Read now, before any run is allocated: a credential that cannot be read
                 # refuses the launch, with no fallback to this machine's own login.
                 leg_account = resolve_leg_account(provider, **requested_account)
+                if account is None and getattr(profile, "account_fallback", ()):
+                    fallback_accounts = _check_account_fallback(agent_name, profile, provider)
             chat_model = build_chat_model(
                 provider,
                 model,
@@ -3093,13 +3283,9 @@ async def _run_agent(
                     account_switched_from = recorded_request or {}
                     recorded_request = requested_account
             if recorded_request is not None:
-                from lionhub.agent.subscription_accounts import (
-                    account_provider,
-                    resolve_leg_account,
-                )
+                from lionhub.agent.subscription_accounts import resolve_leg_account
 
                 leg_account = resolve_leg_account(resumed_provider, **recorded_request)
-                kind_of_leg = account_provider(resumed_provider)
                 if (
                     recorded_home is not None
                     and leg_account.record.get("codex_home") != recorded_home
@@ -3113,18 +3299,7 @@ async def _run_agent(
                 placed_runtime = {"env": leg_account.env}
                 if leg_account.secret_fill_skip:
                     placed_runtime["secret_fill_skip"] = leg_account.secret_fill_skip
-                # The parse model is its own endpoint when it is not the chat model; one of the
-                # same account provider spawns the same child and runs on the same account.
-                parse = getattr(branch, "parse_model", None)
-                endpoints = [branch.chat_model.endpoint]
-                if (
-                    parse is not None
-                    and parse is not branch.chat_model
-                    and getattr(parse, "is_cli", False)
-                    and account_provider(parse.endpoint.config.provider) == kind_of_leg
-                ):
-                    endpoints.append(parse.endpoint)
-                for endpoint in endpoints:
+                for endpoint in _account_endpoints(branch):
                     adopt = getattr(endpoint, "adopt_runtime_state", None)
                     if adopt is None or adopt(placed_runtime):
                         raise ConfigurationError(
@@ -4192,16 +4367,32 @@ async def _run_agent(
                     )
                     warn(". ".join(warning))
             if _api_turn is None:
-                res = await branch.operate(
-                    instruction=prompt,
-                    stream_persist=True,
-                    persist_dir=str(run.stream_dir),
-                    snapshot_dir=str(run.branches_dir),
-                    timeout=_leg_time_left(),
-                    **_idle,
-                    **({"images": images} if images else {}),
-                    **({"repo": cwd} if cwd else {}),
-                )
+
+                async def _first_turn() -> object:
+                    return await branch.operate(
+                        instruction=prompt,
+                        stream_persist=True,
+                        persist_dir=str(run.stream_dir),
+                        snapshot_dir=str(run.branches_dir),
+                        timeout=_leg_time_left(),
+                        **_idle,
+                        **({"images": images} if images else {}),
+                        **({"repo": cwd} if cwd else {}),
+                    )
+
+                if fallback_accounts:
+                    res = await _first_turn_on_fallback_accounts(
+                        branch,
+                        _first_turn,
+                        provider=provider,
+                        leg_account=leg_account,
+                        fallback=fallback_accounts,
+                        account_switches=account_switches,
+                        run_manifest=run_manifest,
+                        snapshot_dir=str(run.branches_dir),
+                    )
+                else:
+                    res = await _first_turn()
             _steer_operate_kwargs = {
                 "stream_persist": True,
                 "persist_dir": str(run.stream_dir),
