@@ -60,10 +60,15 @@ def _graph_record_version(config: Any) -> int | None:
     return 2
 
 
-def checkpoint_version_for(config: Any) -> int:
-    """The version a checkpoint with this config is written as."""
+def checkpoint_version_for(config: Any, *, plain: int = CHECKPOINT_VERSION) -> int:
+    """The version a checkpoint with this config is written as.
+
+    *plain* is the version of a checkpoint whose config has no ``graph`` record. A writer passes
+    the ``CHECKPOINT_VERSION`` of its own module, read when it writes, so the value that module
+    exports is the one it writes.
+    """
     return {
-        None: CHECKPOINT_VERSION,
+        None: plain,
         1: GRAPH_CHECKPOINT_VERSION,
         2: GRAPH_V2_CHECKPOINT_VERSION,
     }[_graph_record_version(config)]

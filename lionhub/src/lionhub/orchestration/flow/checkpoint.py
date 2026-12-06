@@ -143,8 +143,9 @@ class CheckpointWriter:
     def to_dict(self) -> dict[str, Any]:
         # A written graph's run is the only writer of version 4 (ADR-0069 Amendment 4 G4),
         # and a version 2 graph's of version 5 (Amendment 6 H9); the config's ``graph``
-        # record is what a resume checks the run's copies against.
-        version = checkpoint_version_for(self.config)
+        # record is what a resume checks the run's copies against. A run without one writes
+        # this module's CHECKPOINT_VERSION as it reads now, under either import path.
+        version = checkpoint_version_for(self.config, plain=CHECKPOINT_VERSION)
         checkpoint = {
             "version": version,
             "session_id": self.session_id,
