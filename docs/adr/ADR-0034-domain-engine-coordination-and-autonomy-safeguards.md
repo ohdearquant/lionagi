@@ -179,7 +179,12 @@ policy text for each of those roles to both digests; without one the digest is
 unchanged. The file is rewritten atomically after each unit. A unit counts as
 completed only once its events are written. A write that fails is reported as a
 `checkpoint_write_failed` notice naming the unit, and the run goes on; the file keeps
-its last complete state, so a resume repeats that unit.
+its last complete state, so a resume repeats that unit. The digest input is read
+again before each unit is saved and before the run builds each agent. When a setting
+it covers changed during the run, the run reports a `checkpoint_inputs_changed`
+notice naming each changed setting, goes on, and saves no further unit, even after
+the setting is put back, because a unit finished in between may have run under the
+change. Dropping a unit is still written.
 
 Units. Review: a dimension that reported issues or an all-clear (a dimension that
 failed in isolation is not completed); a verification, keyed by its issue's
