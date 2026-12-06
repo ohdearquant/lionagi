@@ -80,6 +80,7 @@ from ._orchestration import (
     _hand_mcp_servers,
     _resolve_worker_model_spec,
     _uncontainable_cli_provider,
+    _worker_effort_sources,
     _worker_mcp_hand_off,
     attribute_worker_build_failure,
     available_roles,
@@ -90,6 +91,7 @@ from ._orchestration import (
     parse_orchestrator_provider,
     register_branch_hook,
     resolve_modes,
+    role_config,
     role_roster,
     setup_orchestration,
     start_live_persist,
@@ -1158,6 +1160,7 @@ async def _build_dag(
         env.expect_worker(agent_id)
 
     for i, ta in enumerate(assignments):
+        w_model_override = pool[i % len(pool)] if pool else None
         try:
             entry = checkpoint_plan[i] if checkpoint_plan is not None else {}
             recorded_profile_name = (
@@ -1167,7 +1170,7 @@ async def _build_dag(
                 env,
                 agent_id=agent_ids[i],
                 role=ta.assignee,
-                model_override=pool[i % len(pool)] if pool else None,
+                model_override=w_model_override,
                 explicit_name=agent_ids[i],
                 grant_spawn=_may_spawn(ta.assignee),
                 spawn_assignees=spawn_assignees,
@@ -1237,11 +1240,17 @@ async def _build_dag(
             )
             if history_ctx:
                 ctx.append(history_ctx)
-        w_effort = env.effort
-        if not env.bare and w_profile and w_profile.effort:
-            w_effort = w_profile.effort
-        if w_effort:
-            ctx.append({"effort_guidance": EFFORT_MAP.get(w_effort, "")})
+        # The effort the worker was built at, by the same order (ADR-0043 D2), so the
+        # guidance never names an effort other than the one in force.
+        effort_sources = _worker_effort_sources(
+            env,
+            model_override=w_model_override,
+            model=w_model,
+            profile=w_profile,
+            pack_config=None if env.bare else role_config(ta.assignee, env.pack),
+        )
+        if effort_sources:
+            ctx.append({"effort_guidance": EFFORT_MAP.get(effort_sources[0][1], "")})
 
         instruction = budget_preambles.get(i, "") + ta.task
         if ta.exit_criteria:
