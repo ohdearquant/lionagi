@@ -637,3 +637,53 @@ async def test_a_light_codex_worker_is_refused_a_workspace(tmp_path, monkeypatch
         env, agent_id="b", role="worker", explicit_name="b", node_settings=light
     )
     assert branch.chat_model.endpoint.config.kwargs["repo"] == tmp_path / "b"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("agent_id", ["b", "F/x/b"])
+async def test_a_workers_output_directory_is_made_owner_only_and_never_through_a_link(
+    tmp_path, tmp_path_factory, monkeypatch, agent_id
+):
+    """Each directory of a worker's output directory is made owner-only when the worker is
+    built, and a link left under its name is refused rather than followed (H4, H6)."""
+    from lionhub.orchestration.spawn import AgentProfile
+    from lionhub.serve.cli.orchestrate import _orchestration
+
+    profile = AgentProfile(
+        name="worker", model="claude_code/sonnet", system_prompt="W", raw_body="W"
+    )
+    monkeypatch.setattr(_orchestration, "load_agent_profile", lambda _name: profile)
+    from lionhub.orchestration.runs import RunDir
+
+    env = _l17_env(tmp_path)
+    # The run's own directory check, as a run has it.
+    env.run.agent_artifact_dir = RunDir(
+        run_id="r", state_root=tmp_path / "state", artifact_root=tmp_path
+    ).agent_artifact_dir
+    segments = agent_id.split("/")
+
+    await _orchestration.build_worker_branch(
+        env, agent_id=agent_id, role="worker", explicit_name=segments[-1]
+    )
+
+    for depth in range(1, len(segments) + 1):
+        directory = tmp_path.joinpath(*segments[:depth])
+        assert stat.S_IMODE(os.lstat(directory).st_mode) == 0o700, directory
+
+    # A link out of the run is refused by the run's own directory check; a link to another
+    # directory of the run passes it and is refused by the walk, never followed.
+    outside = tmp_path_factory.mktemp("outside")
+    inside = tmp_path / "inside"
+    inside.mkdir()
+    (tmp_path / "c").symlink_to(outside, target_is_directory=True)
+    (tmp_path / "d").symlink_to(inside, target_is_directory=True)
+    with pytest.raises(ValueError):
+        await _orchestration.build_worker_branch(
+            env, agent_id="c", role="worker", explicit_name="c"
+        )
+    with pytest.raises(NotADirectoryError):
+        await _orchestration.build_worker_branch(
+            env, agent_id="d", role="worker", explicit_name="d"
+        )
+    assert list(outside.iterdir()) == []
+    assert list(inside.iterdir()) == []

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -246,3 +247,115 @@ def test_an_id_with_an_unsafe_segment_makes_no_directory(tmp_path, node_id):
     with pytest.raises(ValueError):
         RunDir(run_id="r", state_root=tmp_path, artifact_root=tmp_path).agent_artifact_dir(node_id)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("where", ["first", "middle", "last"])
+@pytest.mark.parametrize("kind", ["link", "file"])
+def test_a_segment_that_is_not_a_directory_is_refused_and_never_followed(tmp_path, where, kind):
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    segments = ["F", "x", "w"]
+    index = {"first": 0, "middle": 1, "last": 2}[where]
+    parent = root.joinpath(*segments[:index])
+    parent.mkdir(parents=True)
+    if kind == "link":
+        parent.joinpath(segments[index]).symlink_to(outside, target_is_directory=True)
+    else:
+        parent.joinpath(segments[index]).write_text("a file")
+
+    with pytest.raises(NotADirectoryError):
+        make_private_dirs(root, segments)
+
+    assert list(outside.iterdir()) == []
+
+
+def test_a_segment_swapped_for_a_link_after_it_is_made_is_refused(tmp_path, monkeypatch):
+    """Each segment is opened from the directory above it after it is made, without following
+    a link, so a link put in its place between the two is refused rather than followed."""
+    from lionhub.orchestration.flow import command
+
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    make = os.mkdir
+
+    def make_then_swap(name, mode=0o777, *, dir_fd=None):
+        make(name, mode, dir_fd=dir_fd)
+        if name == "x":
+            os.rmdir(name, dir_fd=dir_fd)
+            os.symlink(outside, name, dir_fd=dir_fd)
+
+    monkeypatch.setattr(command.os, "mkdir", make_then_swap)
+
+    with pytest.raises(NotADirectoryError):
+        command.open_private_dirs(root, ["F", "x", "w"])
+
+    assert list(outside.iterdir()) == []
+
+
+def test_the_directory_returned_open_is_the_last_segment_made_owner_only(tmp_path):
+    from lionhub.orchestration.flow.command import open_private_dirs
+
+    fd = open_private_dirs(tmp_path, ["F", "x", "w"])
+    try:
+        made = tmp_path / "F" / "x" / "w"
+        assert os.fstat(fd).st_ino == os.lstat(made).st_ino
+        for directory in (tmp_path / "F", tmp_path / "F" / "x", made):
+            assert stat.S_IMODE(os.lstat(directory).st_mode) == 0o700, directory
+    finally:
+        os.close(fd)
+    # A walk over directories already made opens them again.
+    again = open_private_dirs(tmp_path, ["F", "x", "w"])
+    os.close(again)
+
+
+@pytest.mark.parametrize(
+    ("code", "raised"),
+    [
+        (errno.ELOOP, NotADirectoryError),
+        (errno.ENOTDIR, NotADirectoryError),
+        (errno.EACCES, PermissionError),
+    ],
+)
+def test_a_segment_that_cannot_be_opened_as_a_directory_reads_as_not_a_directory(
+    tmp_path, monkeypatch, code, raised
+):
+    """A link opened without following it fails with ELOOP on some systems and ENOTDIR on
+    others, and both read as NotADirectoryError; any other failure is raised as it came."""
+    from lionhub.orchestration.flow import command
+
+    real_open = os.open
+
+    def refuse(path, flags, mode=0o777, *, dir_fd=None):
+        if path == "x" and dir_fd is not None:
+            raise OSError(code, os.strerror(code), path)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(command.os, "open", refuse)
+
+    with pytest.raises(OSError) as caught:
+        command.open_private_dirs(tmp_path, ["F", "x", "w"])
+
+    assert caught.type is raised
+
+
+def test_no_descriptor_is_left_open_but_the_one_returned(tmp_path):
+    """Each directory is closed once the one below it is open, and every one held is closed
+    when a segment is refused."""
+    from lionhub.orchestration.flow.command import open_private_dirs
+
+    def open_descriptors() -> set[str]:
+        return set(os.listdir("/dev/fd"))
+
+    before = open_descriptors()
+    os.close(open_private_dirs(tmp_path, ["F", "x", "w"]))
+    assert open_descriptors() == before
+
+    made = tmp_path / "F" / "x" / "w"
+    made.rmdir()
+    made.symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(NotADirectoryError):
+        open_private_dirs(tmp_path, ["F", "x", "w"])
+    assert open_descriptors() == before

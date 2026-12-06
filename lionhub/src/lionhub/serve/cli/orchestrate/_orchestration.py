@@ -1977,13 +1977,14 @@ async def build_worker_branch(
         worker_mcp_servers, contained=_claude_worker_contained(w_imodel)
     )
     _hand_mcp_servers(w_imodel, servers, label=agent_id, exclusive=exclusive)
-    if "/" in agent_id:
-        # A qualified id takes one owner-only directory per segment (Amendment 6 H4).
-        from lionhub.orchestration.flow.command import make_private_dirs
+    from lionhub.orchestration.flow.command import make_private_dirs
 
-        make_private_dirs(env.run.artifact_root, agent_id.split("/"))
-    else:
-        artifact_dir.mkdir(parents=True, exist_ok=True)
+    # One owner-only directory per segment of a qualified id (Amendment 6 H4), and one for a
+    # plain id, each made from the one above without following a link.
+    segments = agent_id.split("/")
+    output_root = artifact_dir.parents[len(segments) - 1]
+    output_root.mkdir(parents=True, exist_ok=True)
+    make_private_dirs(output_root, segments)
     if is_cli and workspace is not None:
         if _is_light_codex(w_imodel):
             raise ConfigurationError(
