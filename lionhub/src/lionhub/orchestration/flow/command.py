@@ -27,6 +27,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from lionagi.libs.path_safety import validate_path_component
 from lionagi.ln._proc import (
     _PROCESS_GROUP_MARKER,
     _await_child_exit,
@@ -61,6 +62,8 @@ __all__ = (
     "check_before_launch",
     "end_recorded_group",
     "make_execution_dirs",
+    "make_private_dirs",
+    "make_scope_workspace",
     "make_workspace",
     "not_run_result",
     "read_flow_commands",
@@ -68,6 +71,7 @@ __all__ = (
     "resolve_executable",
     "run_command",
     "run_command_node",
+    "scope_workspace_path",
     "settings_label",
     "uncertain_result",
     "valid_command_record",
@@ -359,6 +363,56 @@ def _private_dir(path: Path, *, exist_ok: bool) -> Path:
     return path
 
 
+def make_private_dirs(root: Path, segments: Sequence[str]) -> Path:
+    """The directory *segments* name below *root*, made one segment at a time.
+
+    Each directory made here is owner-only; one that exists must be a directory, never a
+    link. A segment that is empty, ``.`` or ``..``, starts with a dot or holds a separator
+    is refused, so a qualified node id (ADR-0069 Amendment 6 H4) always names a directory
+    under *root*, one level per segment, and never one beside or above it. Every segment is
+    checked before any directory is made, so a refused id leaves nothing behind.
+    """
+    for segment in segments:
+        validate_path_component(segment, "id segment")
+    path = root
+    for segment in segments:
+        path = path / segment
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        if not stat.S_ISDIR(os.lstat(path).st_mode):
+            raise NotADirectoryError(f"{path} is not a directory")
+    return path
+
+
+def _scope_segments(scope: str) -> list[str]:
+    parts = scope.split("/") if scope else []
+    if len(parts) % 2:
+        raise ValueError(f"{scope!r} names no scope: a scope is pairs of flow node and item")
+    segments: list[str] = []
+    for flow_node, item in zip(parts[::2], parts[1::2], strict=True):
+        segments += ["scopes", flow_node, item]
+    return [validate_path_component(segment, "id segment") for segment in segments]
+
+
+def scope_workspace_path(state_root: Path, scope: str) -> Path:
+    """Where the workspace of *scope* is, under a run's *state_root* (ADR-0069 Amendment 6 H6).
+
+    The run's own scope (``""``) has ``workspace``; an item ``<flow node>/<item>`` has
+    ``scopes/<flow node>/<item>/workspace`` below the directory of the scope holding its flow
+    node, so a nested item's sits under its parent's. Nothing is made.
+    """
+    return state_root.joinpath(*_scope_segments(scope), "workspace")
+
+
+def make_scope_workspace(state_root: Path, scope: str) -> dict[str, Any]:
+    """Make the workspace of *scope* where :func:`scope_workspace_path` puts it, each
+    directory above it with :func:`make_private_dirs`, and return its record."""
+    parent = make_private_dirs(state_root, _scope_segments(scope))
+    return make_workspace(parent / "workspace")
+
+
 def make_workspace(path: Path) -> dict[str, Any]:
     """Make the scope workspace at *path*, owner-only, and return its record.
 
@@ -387,15 +441,15 @@ def workspace_replaced(record: Mapping[str, Any]) -> str | None:
 
 def make_execution_dirs(root: Path, node_id: str, execution: int) -> dict[str, Path]:
     """Fresh, owner-only directories for one execution of a command, at
-    ``root/<node_id>/<execution>``.
+    ``root/<node_id>/<execution>``, a qualified node id taking one directory per segment.
 
-    *root* and the node's directory are made when missing; the execution's must not exist
+    *root* and the node's directories are made when missing; the execution's must not exist
     yet. It holds the input file, which no write root of the command contains, and
     ``scratch``, the command's private temporary directory, holding its ``HOME`` and its
     ``TMPDIR``.
     """
-    _private_dir(root, exist_ok=True)
-    base = _private_dir(root / node_id, exist_ok=True) / str(execution)
+    base = make_private_dirs(_private_dir(root, exist_ok=True), node_id.split("/"))
+    base = base / str(execution)
     _private_dir(base, exist_ok=False)
     scratch = _private_dir(base / "scratch", exist_ok=False)
     return {
@@ -775,13 +829,14 @@ async def run_command_node(
     executions_root: Path,
     deny_read: Sequence[str],
     on_started: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    inputs: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """One execution of the approved command *record* names (ADR-0069 Amendment 6 H3).
 
     Before the launch the workspace must still be the directory the run made
     (``workspace.replaced``) and :func:`check_before_launch` must pass; otherwise the result
-    says why and nothing starts. The execution's input file holds *results*, by node id, and
-    the command runs from the workspace under :meth:`SeatbeltPolicy.for_command`, as
+    says why and nothing starts. The execution's input file holds *inputs*, its scope's
+    inputs, and *results*, by the id the node names them by, and the command runs from the workspace under :meth:`SeatbeltPolicy.for_command`, as
     ``[record["executable"], *argv[1:]]``: the path checked is the path launched.
     """
     from lionagi._errors import ConfigurationError
@@ -797,7 +852,7 @@ async def run_command_node(
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     _private_dir(output_dir, exist_ok=True)
     dirs = make_execution_dirs(executions_root, node_id, execution)
-    write_input_file(dirs["input"], {"inputs": {}, "results": dict(results)})
+    write_input_file(dirs["input"], {"inputs": dict(inputs or {}), "results": dict(results)})
     env = build_command_env(
         record["entry"]["env"],
         home=str(dirs["home"]),

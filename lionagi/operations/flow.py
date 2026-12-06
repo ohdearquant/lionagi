@@ -1044,6 +1044,15 @@ class DependencyAwareExecutor:
         if not incoming_edges:
             return True
 
+        if operation.metadata.get("runs_on_any_outcome"):
+            # A node marked so (a written graph's scope controller, ADR-0069 Amendment 6 H4)
+            # waits for every predecessor to end and then runs whatever each ended with, so
+            # it can report on them; no operation is marked so unless its builder marks it.
+            for edge in incoming_edges:
+                if edge.head in self.completion_events:
+                    await self.completion_events[edge.head].wait()
+            return True
+
         has_valid_path = False
         # needs_all_success: set by a predecessor that failed, was cancelled or was skipped.
         blocked = False

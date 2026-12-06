@@ -55,6 +55,9 @@ def project(tmp_path: Path, monkeypatch) -> Path:
         (agents / f"{workload}.md").write_text(
             f"---\nmodel: claude_code/sonnet\nworkload: {workload}\n---\nWork.\n"
         )
+    (agents / "codex-light.md").write_text(
+        "---\nmodel: codex/gpt-5.4\nworkload: light\n---\nWork.\n"
+    )
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
@@ -65,7 +68,7 @@ def test_a_version_2_file_reads_its_nodes_settings_and_output(tmp_path, project)
     path = _write(
         tmp_path / "g.json",
         _v2(
-            _node("b", ["a"], model="codex/gpt-5.4-high", workload="light"),
+            _node("b", ["a"], model="codex/gpt-5.4-high", workload="heavy"),
             _node("a", effort="LOW"),
             output="b",
         ),
@@ -81,7 +84,7 @@ def test_a_version_2_file_reads_its_nodes_settings_and_output(tmp_path, project)
     assert fields[1] == {"task": "do b", "assignee": "worker", "exit_criteria": None}
     assert source.node_settings() == [
         {"effort": "LOW"},
-        {"model": "codex/gpt-5.4-high", "workload": "light"},
+        {"model": "codex/gpt-5.4-high", "workload": "heavy"},
     ]
 
 
@@ -151,9 +154,14 @@ def test_a_file_without_a_version_reads_as_before(tmp_path, project):
             "node 'c' has key(s) a node does not take: max_deadline_seconds, network",
         ),
         (
-            _v2({"id": "f", "needs": [], "flow": "/child.json", "items": []}),
+            _v2({"id": "f", "needs": [], "flow": "/child.json", "seed": {}}),
             "not-built",
-            "node 'f' is a flow node, which this release does not run",
+            "node 'f' holds 'seed', which this release does not run",
+        ),
+        (
+            _v2({"id": "f", "needs": [], "flow": "/child.json", "remediate": {}}),
+            "not-built",
+            "node 'f' holds 'remediate', which this release does not run",
         ),
         (_v2({"id": "a", "needs": [], "agent": "w"}), "schema", "node 'a' has no prompt"),
         (_v2(_node("a", model="")), "schema", "'model' to be a non-empty string when given"),
@@ -217,6 +225,20 @@ def test_a_version_1_file_still_refuses_settings_as_unknown_keys(tmp_path):
             "node 'a' sets workload 'heavy', and agent 'light' names a profile whose workload "
             "is light, which also sets that worker's sandbox",
         ),
+        # A node works in its scope's workspace and writes its output directory outside it,
+        # so a worker that can write only its working directory is refused (H6).
+        (
+            _v2(_node("a", model="codex/gpt-5.4", workload="light")),
+            "cwd-only-worker",
+            "node 'a' names agent 'worker', whose worker ('codex/gpt-5.4' at workload light) "
+            "can write only its working directory",
+        ),
+        (
+            _v2(_node("a", agent="codex-light")),
+            "cwd-only-worker",
+            "node 'a' names agent 'codex-light', whose worker ('codex/gpt-5.4' at workload "
+            "light) can write only its working directory",
+        ),
         (
             _v2(_node("a"), _node("a")),
             "repeated-id",
@@ -247,7 +269,7 @@ def test_a_node_model_on_another_provider_lets_its_effort_through(tmp_path, proj
     "node",
     [
         _node("a", agent="api", model="gemini-cli/gemini-2.5-flash", effort="high"),
-        _node("a", agent="api", model="codex/gpt-5.4", workload="light"),
+        _node("a", agent="api", model="codex/gpt-5.4", workload="heavy"),
         _node("a", workload="heavy"),
         _node("a", agent="heavy", workload="light"),
         _node("a", agent="light", workload="light"),
@@ -359,6 +381,10 @@ _ENTRY = {"sha256": "0" * 64, "path": "/g.json", "resolved": "/g.json"}
         {"version": 2},
         {"version": 2, "sources": []},
         {"version": 2, "sources": [_ENTRY, _ENTRY]},
+        {
+            "version": 2,
+            "sources": [_ENTRY, {**_ENTRY, "path": "/c.json"}, {**_ENTRY, "path": "/c.json"}],
+        },
         {"version": 2, "sources": _ENTRY},
         {"version": 1, "sources": [_ENTRY]},
         {"version": True, "sources": [_ENTRY]},

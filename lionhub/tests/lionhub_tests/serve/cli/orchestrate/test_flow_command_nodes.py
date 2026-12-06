@@ -130,6 +130,38 @@ async def test_a_command_node_runs_between_agent_nodes_and_is_recorded(
     assert checkpoint["config"].get("graph") == source.record()
 
 
+@pytest.mark.asyncio
+async def test_a_command_node_of_an_item_gets_the_items_inputs_in_the_items_directories(
+    tmp_path, monkeypatch, runtime, approved
+):
+    child = tmp_path / "child.json"
+    nodes = [
+        {"id": "a", "agent": "worker", "prompt": "do a", "needs": []},
+        {"id": "c", "needs": ["a"], "command": {"argv": approved, "deadline_seconds": 30}},
+    ]
+    child.write_text(json.dumps({"version": 2, "output": "c", "nodes": nodes}))
+    graph = tmp_path / "graph.json"
+    items = [{"id": "x", "needs": [], "inputs": {"n": 1}}]
+    flow_node = {"id": "F", "needs": [], "flow": str(child), "items": items}
+    graph.write_text(json.dumps({"version": 2, "nodes": [flow_node]}))
+    source = check_graph_commands(load_graph(str(graph)))
+    env, _ = _env(tmp_path, monkeypatch, "items")
+
+    await _run(env, source, make_workspace(tmp_path / "workspace"))
+
+    ops = json.loads(env.run.checkpoint_path.read_text())["ops"]
+    assert {key: op["status"] for key, op in ops.items()} == {
+        "F/x/a": "completed",
+        "F/x/c": "completed",
+        "F": "completed",
+    }
+    # Its input file holds the item's inputs and the result it names, by its id in its file.
+    seen_input = json.loads((tmp_path / "items" / "F" / "x" / "c" / "seen.json").read_text())
+    assert seen_input == {"inputs": {"n": 1}, "results": {"a": "F/x/a output"}}
+    assert (env.run.state_root / "commands" / "F" / "x" / "c" / "1" / "input.json").is_file()
+    assert (env.run.state_root / "scopes" / "F" / "x" / "workspace").is_dir()
+
+
 def _dead_group() -> dict:
     """The recorded group of a command whose leader has exited and left nothing behind."""
     import psutil

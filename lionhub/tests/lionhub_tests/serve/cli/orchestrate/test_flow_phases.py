@@ -91,6 +91,10 @@ def _make_env(
         worker_artifact_dirs={},
         expected_worker_ids=expected_worker_ids,
         expect_worker=expect_worker,
+        command_workspace=None,
+        scope_workspaces={},
+        scope_locks={},
+        graph_workers={},
     )
 
 

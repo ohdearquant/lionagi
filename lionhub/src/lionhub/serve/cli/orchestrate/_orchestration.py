@@ -628,6 +628,12 @@ class OrchestrationEnv:
     # the checkpoint writer that records each command's process group (ADR-0069 Amendment 6).
     command_workspace: dict[str, Any] | None = None
     command_checkpoint: Any = None
+    # A written graph with a flow node (Amendment 6 H4, H6): each item workspace made or
+    # failed so far by scope, the lock the first node of an item takes to make it, and each
+    # agent node's worker branch by node id, which the node's operation runs on.
+    scope_workspaces: dict[str, dict[str, Any]] = field(default_factory=dict)
+    scope_locks: dict[str, Any] = field(default_factory=dict)
+    graph_workers: dict[str, Any] = field(default_factory=dict)
 
     def expect_worker(self, agent_id: str) -> None:
         """Declare that this run intends to run a worker under *agent_id*."""
@@ -1702,6 +1708,7 @@ async def build_worker_branch(
     modes: list[str] | None = None,
     recorded_profile_mcp_source: str | None = None,
     node_settings: dict[str, str] | None = None,
+    workspace: Path | None = None,
     _fixed_profile: _PreparedFixedWorkflowProfile | None = None,
 ) -> tuple[Branch, str, AgentProfile | None, bool]:
     """Resolve model/profile/system and build a worker Branch. The fourth
@@ -1710,7 +1717,11 @@ async def build_worker_branch(
 
     *node_settings* is the ``model``, ``effort`` and ``workload`` a written graph's node
     sets, each ahead of every other source (ADR-0069 Amendment 6 H7). What the worker
-    asked for, resolved and sent is put in ``env.worker_settings`` under *agent_id*."""
+    asked for, resolved and sent is put in ``env.worker_settings`` under *agent_id*.
+
+    *workspace* is a written graph node's scope workspace (H6): a CLI worker then works
+    there, with its artifact directory, its output directory, writable beside it. A light
+    codex worker writes its working directory only, so it is refused such a node."""
     from ._common import (
         bare_worker_system,
         retarget_artifact_section,
@@ -1886,7 +1897,8 @@ async def build_worker_branch(
         else attribute_khive_servers(
             getattr(env, "mcp_servers", None),
             worker_khive_actor,
-            cwd=artifact_dir if is_cli else None,
+            # The directory the worker's CLI runs in (set below).
+            cwd=(artifact_dir if workspace is None else workspace) if is_cli else None,
         )
     )
     _isolate_worker_cli_config(
@@ -1901,8 +1913,29 @@ async def build_worker_branch(
         worker_mcp_servers, contained=_claude_worker_contained(w_imodel)
     )
     _hand_mcp_servers(w_imodel, servers, label=agent_id, exclusive=exclusive)
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    if is_cli:
+    if "/" in agent_id:
+        # A qualified id takes one owner-only directory per segment (Amendment 6 H4).
+        from lionhub.orchestration.flow.command import make_private_dirs
+
+        make_private_dirs(env.run.artifact_root, agent_id.split("/"))
+    else:
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+    if is_cli and workspace is not None:
+        if _is_light_codex(w_imodel):
+            raise ConfigurationError(
+                f"{agent_id}: a light codex worker can write only its working directory, "
+                "and a graph node works in its scope's workspace with its output directory "
+                "beside it; give the node a workload other than light."
+            )
+        w_imodel.endpoint.config.kwargs["repo"] = workspace
+        w_imodel.endpoint.config.kwargs.setdefault("add_dir", []).append(str(artifact_dir))
+        if "output_dir" in getattr(w_imodel.endpoint, "_runtime_state_fields", ()):
+            # add_dir does not widen every CLI's limits: Claude Code's file-tool hook and the
+            # Antigravity CLI's sandbox take the output directory as a write root of its own.
+            # Runtime state, as a run's scratch directory is: no saved branch carries it.
+            w_imodel.endpoint._runtime_state["output_dir"] = str(artifact_dir)
+        _confine_claude_worker(w_imodel, None if env.bare else getattr(w_profile, "name", None))
+    elif is_cli:
         w_imodel.endpoint.config.kwargs["repo"] = artifact_dir
         _confine_claude_worker(w_imodel, None if env.bare else getattr(w_profile, "name", None))
     if not env.bare and getattr(w_profile, "deny_read", ()):

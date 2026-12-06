@@ -36,6 +36,7 @@ from lionhub.orchestration import _profile_mcp, normalize_dep_indices, plan, rol
 from lionhub.orchestration.console import progress
 from lionhub.orchestration.console import warn as _warn
 from lionhub.orchestration.flow.checkpoint import (
+    SCOPE_WORKSPACES_KEY,
     CheckpointWriter,
     FlowResumeError,
     hold_run_lease,
@@ -44,13 +45,18 @@ from lionhub.orchestration.flow.checkpoint import (
 from lionhub.orchestration.flow.checkpoint_version import GRAPH_V2_CHECKPOINT_VERSION
 from lionhub.orchestration.flow.command import (
     end_recorded_group,
+    make_private_dirs,
+    make_scope_workspace,
     make_workspace,
     recorded_group_gone,
+    scope_workspace_path,
     uncertain_result,
     valid_command_record,
+    workspace_replaced,
 )
 from lionhub.orchestration.flow.graph import (
     COMMAND_ASSIGNEE,
+    FLOW_ASSIGNEE,
     FlowGraphError,
     GraphSource,
     load_graph_record,
@@ -1033,6 +1039,11 @@ class _PlanResult:
     graph_version: int | None = None
     # Per assignment, a command node's approval record, and None for an agent node (H3).
     node_commands: list[dict | None] = field(default_factory=list)
+    # Per assignment, the expansion record of a written graph holding a flow node (H4, H9):
+    # the node's scope and identity, the nodes it receives by their id in its file, its
+    # scope's inputs and, for a scope controller, what it reports on. None for every node of
+    # any other plan, whose nodes run as before.
+    node_entries: list[dict | None] = field(default_factory=list)
 
 
 @dataclass
@@ -1143,6 +1154,69 @@ def _valid_workspace_record(record: Any) -> bool:
     )
 
 
+def _valid_workspace_failure(record: Any) -> bool:
+    """Whether *record* is an item workspace creation failure, as :func:`_scope_workspace`
+    records one."""
+    return (
+        isinstance(record, dict)
+        and set(record) == {"error", "message"}
+        and record["error"] == "workspace.create_failed"
+        and isinstance(record["message"], str)
+    )
+
+
+def _valid_scope(scope: Any) -> bool:
+    if not isinstance(scope, str):
+        return False
+    try:
+        scope_workspace_path(Path("/"), scope)
+    except ValueError:
+        return False
+    return True
+
+
+def _valid_strings(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(each, str) for each in value)
+
+
+def _valid_expansion(record: Any) -> bool:
+    """Whether *record* has the shape a plan entry's ``expansion`` has (H4, H9), each scope
+    in it naming directories one id segment at a time."""
+    keys = {"identity", "scope", "receives", "inputs"}
+    if not isinstance(record, dict) or not keys <= set(record) <= keys | {"controller"}:
+        return False
+    receives = record["receives"]
+    if not (
+        isinstance(record["identity"], dict)
+        and _valid_scope(record["scope"])
+        and isinstance(receives, dict)
+        and all(isinstance(k, str) and isinstance(v, str) for k, v in receives.items())
+        and (record["inputs"] is None or isinstance(record["inputs"], dict))
+    ):
+        return False
+    if "controller" not in record:
+        return True
+    controller = record["controller"]
+    item_keys = {"scope", "needs", "waits", "nodes", "output"}
+    return (
+        isinstance(controller, dict)
+        and set(controller) == {"flow", "waits", "items"}
+        and isinstance(controller["flow"], str)
+        and _valid_strings(controller["waits"])
+        and isinstance(controller["items"], dict)
+        and all(
+            isinstance(item, dict)
+            and set(item) == item_keys
+            and _valid_scope(item["scope"])
+            and _valid_strings(item["needs"])
+            and _valid_strings(item["waits"])
+            and _valid_strings(item["nodes"])
+            and isinstance(item["output"], str)
+            for item in controller["items"].values()
+        )
+    )
+
+
 # The checkpoint config key holding a written graph's top-level workspace record (H6).
 COMMAND_WORKSPACE_KEY = "command_workspace"
 
@@ -1166,6 +1240,8 @@ def _command_operation(env: OrchestrationEnv):
         command: dict[str, Any],
         needs: dict[str, str],
         context: Any = None,
+        scope: str = "",
+        inputs: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         results: dict[str, Any] = {}
         if isinstance(context, dict):
@@ -1180,22 +1256,29 @@ def _command_operation(env: OrchestrationEnv):
             if writer is not None:
                 await writer.record_group(command_node, group)
 
+        workspace = await _scope_workspace(env, scope)
         try:
             deny_read = configured_deny_read()
         except ConfigurationError as exc:
             result = not_run_result(command["deadline_seconds"], "command.launch_failed", str(exc))
         else:
-            result = await run_command_node(
-                command,
-                node_id=command_node,
-                execution=execution,
-                results=results,
-                workspace=env.command_workspace,
-                output_dir=env.run.agent_artifact_dir(command_node),
-                executions_root=env.run.state_root / "commands",
-                deny_read=deny_read,
-                on_started=on_started,
-            )
+            if "error" in workspace:
+                result = not_run_result(
+                    command["deadline_seconds"], workspace["error"], workspace["message"]
+                )
+            else:
+                result = await run_command_node(
+                    command,
+                    node_id=command_node,
+                    execution=execution,
+                    results=results,
+                    workspace=workspace,
+                    output_dir=_make_output_dir(env, command_node),
+                    executions_root=env.run.state_root / "commands",
+                    deny_read=deny_read,
+                    on_started=on_started,
+                    inputs=inputs,
+                )
         if result["status"] != "completed":
             raise _ResultKeptError(
                 f"command node {command_node!r} ended {result['status']}", result
@@ -1203,6 +1286,179 @@ def _command_operation(env: OrchestrationEnv):
         return result
 
     return flow_command
+
+
+def _make_output_dir(env: OrchestrationEnv, node_id: str) -> Path:
+    """The node's output directory, its id's segments made one owner-only directory at a
+    time below the directory holding them (ADR-0069 Amendment 6 H4, H6)."""
+    output_dir = env.run.agent_artifact_dir(node_id)
+    segments = node_id.split("/")
+    root = output_dir.parents[len(segments) - 1]
+    root.mkdir(parents=True, exist_ok=True)
+    return make_private_dirs(root, segments)
+
+
+_FLOW_AGENT_OPERATION = "flow_agent"
+_FLOW_CONTROLLER_OPERATION = "flow_controller"
+
+# A node of an item that ended so fails its item (ADR-0069 Amendment 6 H2, H4, H9).
+_ITEM_FAILED_STATUSES = frozenset({"failed", "timed_out", "uncertain"})
+
+
+async def _scope_workspace(env: OrchestrationEnv, scope: str) -> dict[str, Any]:
+    """The workspace record of *scope* (ADR-0069 Amendment 6 H6).
+
+    The run's own scope (``""``) has the workspace the run made. An item's is made by the
+    first of its nodes to start, under the item's lock, and written to the checkpoint before
+    that node runs, so a resume finds it and never makes a second. A failed creation is
+    recorded once, as ``{"error": "workspace.create_failed", "message": ...}``, and every
+    node of the item ends with it; no node tries the creation again.
+    """
+    if not scope:
+        return env.command_workspace
+    lock = env.scope_locks.setdefault(scope, _asyncio.Lock())
+    async with lock:
+        record = env.scope_workspaces.get(scope)
+        if record is None:
+            try:
+                record = make_scope_workspace(env.run.state_root, scope)
+            except (OSError, ValueError) as exc:
+                record = {
+                    "error": "workspace.create_failed",
+                    "message": f"the workspace of item {scope!r} could not be made: {exc}",
+                }
+            env.scope_workspaces[scope] = record
+            writer: CheckpointWriter | None = getattr(env, "command_checkpoint", None)
+            if writer is not None:
+                await writer.record_workspace(scope, record)
+        return record
+
+
+def _workspace_refusal(record: dict[str, Any]) -> tuple[str, str] | None:
+    """Why a node may not start in the workspace *record* names, as ``(reason, message)``."""
+    if "error" in record:
+        return record["error"], record["message"]
+    replaced = workspace_replaced(record)
+    return None if replaced is None else ("workspace.replaced", replaced)
+
+
+def _agent_operation(env: OrchestrationEnv, planned_ops: set[str]):
+    """The session operation an agent node runs as in a written graph that has a flow node
+    (ADR-0069 Amendment 6 H4, H6).
+
+    It takes its scope's workspace (:func:`_scope_workspace`) and fails, its reason kept,
+    when that workspace could not be made or is not the directory made for it. Its context
+    keeps, of the results the executor gives it, only those of the nodes it names, under
+    ``results`` by their id in its file, and adds its scope's ``inputs``: what its scope
+    waits for is waited for and never received. Then its worker's ``operate`` runs.
+    *planned_ops* holds every planned node's operation id, whose result keys are dropped.
+    """
+    from lionagi.operations.flow import _ResultKeptError
+
+    async def flow_agent(
+        *,
+        agent_node: str,
+        scope: str,
+        receives: dict[str, str],
+        inputs: dict[str, Any] | None,
+        instruction: str,
+        context: Any = None,
+        actions: bool = False,
+    ) -> Any:
+        refusal = _workspace_refusal(await _scope_workspace(env, scope))
+        if refusal is not None:
+            reason, message = refusal
+            raise _ResultKeptError(
+                f"agent node {agent_node!r} did not start: {message}",
+                {"status": "failed", "reason": reason, "message": message},
+            )
+        if isinstance(context, dict):
+            given = {
+                key: value
+                for key, value in context.items()
+                if not (key.endswith("_result") and key[: -len("_result")] in planned_ops)
+            }
+            results = {
+                name: context[f"{op_id}_result"]
+                for op_id, name in receives.items()
+                if f"{op_id}_result" in context
+            }
+        else:
+            given = {} if context is None else {"original_context": context}
+            results = {}
+        given["results"] = results
+        given["inputs"] = dict(inputs or {})
+        branch = env.graph_workers[agent_node]
+        return await branch.operate(
+            instruction=instruction, context=given, **({"actions": True} if actions else {})
+        )
+
+    return flow_agent
+
+
+def _controller_operation(env: OrchestrationEnv):
+    """The session operation a flow node runs as: its scope controller (ADR-0069 Amendment 6 H4).
+
+    The executor runs it once every node of its items has ended, whatever each ended with
+    (operation metadata ``runs_on_any_outcome``), and it reads each node's outcome from the
+    run's checkpoint, which holds every end before a dependent starts (H9). Its result maps
+    each item id to the item's status, reason, output node result or None, the nodes its
+    failure traces back to, its artifacts and its workspace state. An item is ``completed``
+    when its output node completed; ``failed`` when one of its nodes failed, timed out or
+    ended uncertain, the reason being that node's own reason or else its status; and
+    ``skipped``, reason ``upstream_failed``, when nothing of it failed and what it waits for
+    did not complete. No artifact is collected yet, so each item lists none. The node fails,
+    its result kept (H2), unless every item completed and every node it waits for did.
+    """
+    from lionagi.operations.flow import _ResultKeptError
+
+    async def flow_controller(
+        *, flow_node: str, controller: dict[str, Any], context: Any = None
+    ) -> dict[str, Any]:
+        writer: CheckpointWriter | None = getattr(env, "command_checkpoint", None)
+        if writer is None:
+            raise RuntimeError(
+                f"flow node {flow_node!r} has no checkpoint to read its items' outcomes from"
+            )
+
+        def ended(node_id: str) -> dict[str, Any]:
+            entry = writer.ops.get(node_id)
+            return entry if isinstance(entry, dict) else {}
+
+        report: dict[str, Any] = {}
+        for item_id, item in controller["items"].items():
+            output = ended(item["output"])
+            failed = [n for n in item["nodes"] if ended(n).get("status") in _ITEM_FAILED_STATUSES]
+            if output.get("status") == "completed":
+                status, reason, traced = "completed", None, []
+            elif failed:
+                first = ended(failed[0])
+                kept = first.get("response")
+                own = kept.get("reason") if isinstance(kept, dict) else None
+                status, traced = "failed", failed
+                reason = own if isinstance(own, str) else first["status"]
+            else:
+                status, reason = "skipped", "upstream_failed"
+                traced = [n for n in item["waits"] if ended(n).get("status") != "completed"]
+            workspace = env.scope_workspaces.get(item["scope"])
+            made = workspace is not None and "error" not in workspace
+            report[item_id] = {
+                "status": status,
+                "reason": reason,
+                "output": output.get("response") if status == "completed" else None,
+                "failed": traced,
+                "artifacts": [],
+                "workspace": {
+                    "state": "retained" if made else "not_created",
+                    "cleanup": "not_requested",
+                },
+            }
+        blocked = [n for n in controller["waits"] if ended(n).get("status") != "completed"]
+        if blocked or any(row["status"] != "completed" for row in report.values()):
+            raise _ResultKeptError(f"flow node {flow_node!r} did not complete every item", report)
+        return report
+
+    return flow_controller
 
 
 async def _build_dag(
@@ -1249,20 +1505,58 @@ async def _build_dag(
     spawn_assignees = sorted({ta.assignee for ta in assignments})
 
     commands = getattr(plan_result, "node_commands", None) or [None] * len(assignments)
+    entries = getattr(plan_result, "node_entries", None) or [None] * len(assignments)
+    graph_v2 = getattr(plan_result, "graph_version", None) == 2
+    # Every planned node's operation id, filled once the graph is built: a graph agent
+    # node's operation drops the results of those it does not name (H4).
+    planned_ops: set[str] = set()
 
     # The plan is the run's own statement of which workers it will have, made
     # before any of them is built. Recording it here is what lets finalization
     # notice a worker that was launched without being given a directory. A command
-    # node has no worker.
-    for agent_id, command in zip(agent_ids, commands, strict=True):
-        if command is None:
+    # node and a flow node's controller have no worker.
+    for agent_id, command, entry in zip(agent_ids, commands, entries, strict=True):
+        if command is None and not (entry is not None and "controller" in entry):
             env.expect_worker(agent_id)
     if any(command is not None for command in commands):
         env.session.register_operation(
             _FLOW_COMMAND_OPERATION, _command_operation(env), update=True
         )
+    if any(entry is not None for entry in entries):
+        env.session.register_operation(
+            _FLOW_AGENT_OPERATION, _agent_operation(env, planned_ops), update=True
+        )
+        env.session.register_operation(
+            _FLOW_CONTROLLER_OPERATION, _controller_operation(env), update=True
+        )
 
     for i, ta in enumerate(assignments):
+        entry = entries[i]
+        # What the node receives, by its id in its file; every other dependency is waited
+        # for only (H4). Without a flow node in the graph, every dependency is received.
+        receives = {
+            str(node_ids[j]): (agent_ids[j] if entry is None else entry["receives"][agent_ids[j]])
+            for j in dep_indices[i]
+            if entry is None or agent_ids[j] in entry["receives"]
+        }
+        if entry is not None and "controller" in entry:
+            # A flow node is its scope controller: it builds no worker, runs once every node
+            # of its items has ended, and reports on each item (H4). It is the one operation
+            # the executor starts whatever its predecessors ended with.
+            controller_id = env.builder.add_operation(
+                _FLOW_CONTROLLER_OPERATION,
+                branch=env.session.default_branch,
+                depends_on=[node_ids[j] for j in dep_indices[i]],
+                node_id=agent_ids[i],
+                flow_node=agent_ids[i],
+                controller=entry["controller"],
+            )
+            env.builder.get_graph().internal_nodes[controller_id].metadata[
+                "runs_on_any_outcome"
+            ] = True
+            node_ids.append(controller_id)
+            worker_models.append(FLOW_ASSIGNEE)
+            continue
         if commands[i] is not None:
             # A command node runs its approved argv and builds no worker (H3). It receives
             # the results of the nodes it names, by node id, in its input file.
@@ -1274,7 +1568,12 @@ async def _build_dag(
                     node_id=agent_ids[i],
                     command_node=agent_ids[i],
                     command=commands[i],
-                    needs={str(node_ids[j]): agent_ids[j] for j in dep_indices[i]},
+                    needs=receives,
+                    **(
+                        {"scope": entry["scope"], "inputs": entry["inputs"]}
+                        if entry is not None
+                        else {}
+                    ),
                 )
             )
             worker_models.append(COMMAND_ASSIGNEE)
@@ -1283,9 +1582,11 @@ async def _build_dag(
         planned_settings = getattr(plan_result, "node_settings", None)
         node_settings = planned_settings[i] if planned_settings else {}
         try:
-            entry = checkpoint_plan[i] if checkpoint_plan is not None else {}
+            plan_entry = checkpoint_plan[i] if checkpoint_plan is not None else {}
             recorded_profile_name = (
-                entry.get("profile_mcp_source") if entry.get("profile_mcp_disabled") else None
+                plan_entry.get("profile_mcp_source")
+                if plan_entry.get("profile_mcp_disabled")
+                else None
             )
             w_branch, w_model, w_profile, messenger_bound = await build_worker_branch(
                 env,
@@ -1302,11 +1603,28 @@ async def _build_dag(
                     else {}
                 ),
                 **({"node_settings": node_settings} if node_settings else {}),
+                # A written graph's agent node works in its scope's workspace, and a node
+                # outside any flow node in the run's own (H6).
+                **(
+                    {
+                        "workspace": scope_workspace_path(env.run.state_root, entry["scope"])
+                        if entry is not None and entry["scope"]
+                        else (
+                            Path(env.command_workspace["path"])
+                            if env.command_workspace is not None
+                            else None
+                        )
+                    }
+                    if graph_v2
+                    else {}
+                ),
             )
         except BaseException as exc:
             attribute_worker_build_failure(exc, agent_id=agent_ids[i], role=ta.assignee)
             raise
         worker_branches[agent_ids[i]] = w_branch
+        if entry is not None:
+            env.graph_workers[agent_ids[i]] = w_branch
         worker_messenger_bound[agent_ids[i]] = messenger_bound
         if recorded_profile_name:
             contained_worker_profiles[agent_ids[i]] = recorded_profile_name
@@ -1345,6 +1663,9 @@ async def _build_dag(
                 will_run=agent_ids[i] not in prior_artifact_dirs,
             )
         ctx.append({"artifact_instructions": artifact_note})
+        if graph_v2:
+            # Its output directory, beside the workspace it works in (H6).
+            ctx.append({"output_dir": str(env.run.agent_artifact_dir(agent_ids[i]))})
         if env.team_data:
             ctx.append(
                 {
@@ -1381,18 +1702,34 @@ async def _build_dag(
                 f"\n\nExit criteria (must be satisfied before completion):\n{ta.exit_criteria}"
             )
         dep_nodes = [node_ids[j] for j in dep_indices[i]]
-        node = _build_worker_operate_node(
-            env.builder,
-            branch=w_branch,
-            depends_on=dep_nodes,
-            instruction=instruction,
-            context=ctx,
-            messenger_bound=messenger_bound,
-            node_id=agent_ids[i],
-        )
+        if entry is not None:
+            node = env.builder.add_operation(
+                _FLOW_AGENT_OPERATION,
+                branch=w_branch,
+                depends_on=dep_nodes,
+                node_id=agent_ids[i],
+                agent_node=agent_ids[i],
+                scope=entry["scope"],
+                receives=receives,
+                inputs=entry["inputs"],
+                instruction=instruction,
+                context=ctx,
+                **({"actions": True} if messenger_bound else {}),
+            )
+        else:
+            node = _build_worker_operate_node(
+                env.builder,
+                branch=w_branch,
+                depends_on=dep_nodes,
+                instruction=instruction,
+                context=ctx,
+                messenger_bound=messenger_bound,
+                node_id=agent_ids[i],
+            )
         node_ids.append(node)
 
     known_nodes = set(node_ids)
+    planned_ops.update(str(node_id) for node_id in node_ids)
     # Observed from the graph just built, not re-derived from the plan that
     # asked for it — see _deps_from_built_graph.
     graph_deps = _deps_from_built_graph(
@@ -1984,6 +2321,17 @@ async def _execute_dag(
             strict=True,
         )
         if command is not None
+    }
+    # A flow node's scope controller: its result is its report on its items (H4), kept in the
+    # checkpoint, and no directory is its own.
+    _controller_agents = {
+        agent_id
+        for agent_id, entry in zip(
+            agent_ids,
+            getattr(plan_result, "node_entries", None) or [None] * len(agent_ids),
+            strict=True,
+        )
+        if entry is not None and "controller" in entry
     }
     deps_by_node = dag_state.deps_by_node
     worker_models = dag_state.worker_models
@@ -3212,13 +3560,14 @@ async def _execute_dag(
 
     def _record_result(result: dict) -> None:
         agent_results.append(result)
-        if result["agent_id"] in _command_agents:
+        if result["agent_id"] in _command_agents or result["agent_id"] in _controller_agents:
             # A command's output directory is its own: the run writes nothing into it (H3).
             return
         with contextlib.suppress(OSError):
             agent_dir = env.run.agent_artifact_dir(result["agent_id"])
             agent_dir.mkdir(parents=True, exist_ok=True)
-            (agent_dir / f"{result['id']}.md").write_text(result["response"])
+            # A qualified id's directory is its segments; the file takes its last (H4).
+            (agent_dir / f"{result['id'].rsplit('/', 1)[-1]}.md").write_text(result["response"])
 
     def _result_status(nid: str) -> str:
         # What the node's run came to. Only a completed node's response is output: a
@@ -3739,6 +4088,7 @@ async def _run_flow(
     mcp_config_named: str | None = None,
     graph_source: GraphSource | None = None,
     command_workspace: dict | None = None,
+    scope_workspaces: dict | None = None,
     **legacy_kwargs,
 ) -> tuple[str, str]:
     """Returns (output, terminal_status).
@@ -4034,8 +4384,8 @@ async def _run_flow(
                 # a resume checks it against (ADR-0048 Amendment 1 H2 rule 6).
                 write_graph_copy(env.run.state_root, graph_source)
                 _checkpoint_config["graph"] = graph_source.record()
-                if not dry_run and any(node.kind == "command" for node in graph_source.nodes):
-                    # The top-level scope's workspace, a command's working directory: made
+                if not dry_run and graph_source.version == 2:
+                    # The top-level scope's workspace, every node's working directory: made
                     # once for the run, owner-only, and kept by every resume of it (H6).
                     if command_workspace is None:
                         command_workspace = make_workspace(env.run.state_root / "workspace")
@@ -4043,6 +4393,29 @@ async def _run_flow(
                         raise FlowResumeError("Checkpoint has an invalid workspace record.")
                     env.command_workspace = command_workspace
                     _checkpoint_config[COMMAND_WORKSPACE_KEY] = command_workspace
+                    # Each item workspace an earlier run made or failed to make, which its
+                    # nodes keep using; an item none of whose nodes started has none yet.
+                    if scope_workspaces is not None:
+                        # A made workspace must be where its scope's workspace is, so a record
+                        # never points a node at another directory.
+                        if not isinstance(scope_workspaces, dict) or not all(
+                            scope
+                            and _valid_scope(scope)
+                            and (
+                                _valid_workspace_failure(record)
+                                or (
+                                    _valid_workspace_record(record)
+                                    and record["path"]
+                                    == str(scope_workspace_path(env.run.state_root, scope))
+                                )
+                            )
+                            for scope, record in scope_workspaces.items()
+                        ):
+                            raise FlowResumeError(
+                                "Checkpoint has an invalid item workspace record."
+                            )
+                        env.scope_workspaces = dict(scope_workspaces)
+                        _checkpoint_config[SCOPE_WORKSPACES_KEY] = dict(scope_workspaces)
 
             inner_kw = dict(
                 env=env,
@@ -4344,11 +4717,19 @@ async def _run_flow_inner(
                         "settings",
                         "availability",
                         "command",
+                        "expansion",
                     )
                 }
             )
             for entry in plan_entries
         ]
+        # A graph with a flow node records each node's expansion in its plan entry (H4, H9);
+        # the resume runs that record, never the graph file.
+        node_entries = [entry.get("expansion") for entry in plan_entries]
+        if any(
+            expansion is not None and not _valid_expansion(expansion) for expansion in node_entries
+        ):
+            raise FlowResumeError("Checkpoint has an invalid flow node expansion record.")
         # A command node's plan entry carries the approval it was given at submit, which every
         # launch uses (H3).
         node_commands = [entry.get("command") for entry in plan_entries]
@@ -4382,10 +4763,12 @@ async def _run_flow_inner(
         assignments = [TaskAssignment(**fields) for fields in graph_fields]
         node_settings = graph_source.node_settings()
         node_commands = graph_source.node_commands()
+        node_entries = graph_source.node_entries()
         unapproved = sorted(
-            node.id
-            for node in graph_source.nodes
-            if node.kind == "command" and node.id not in graph_source.commands
+            f"{node.id} ({source.path})" if source is not graph_source else node.id
+            for source in graph_source.all_sources()
+            for node in source.nodes
+            if node.kind == "command" and node.id not in source.commands
         )
         if unapproved:
             # check_graph_commands runs at submit; a graph that skipped it never runs a command.
@@ -4468,6 +4851,7 @@ async def _run_flow_inner(
             raise FlowPlanError(str(exc)) from exc
         node_settings = [{} for _ in assignments]
         node_commands = [None for _ in assignments]
+        node_entries = [None for _ in assignments]
 
     # --workers overrides model only; --bare also drops profiles (distinct behaviors).
     pool = [s.strip() for s in workers_str.split(",")] if workers_str else []
@@ -4590,6 +4974,7 @@ async def _run_flow_inner(
         node_settings=node_settings,
         graph_version=graph_source.version if graph_source is not None else None,
         node_commands=node_commands,
+        node_entries=node_entries,
     )
 
     if resume_checkpoint is not None and any(command is not None for command in node_commands):
@@ -4634,15 +5019,21 @@ async def _run_flow_inner(
             for i in range(len(assignments))
         ]
         if plan_result.graph_version == 2:
-            availability = graph_source.availability if graph_source is not None else {}
+            availability = (
+                graph_source.node_availability()
+                if graph_source is not None
+                else [None] * len(checkpoint_plan)
+            )
             for i, entry in enumerate(checkpoint_plan):
                 entry["node"] = node_settings[i]
                 if node_commands[i] is not None:
                     entry["command"] = node_commands[i]
+                if node_entries[i] is not None:
+                    entry["expansion"] = node_entries[i]
                 # What the node's account said at submit of the model the node names, or that
                 # a node naming none was not checked (H7).
-                if agent_ids[i] in availability:
-                    entry["availability"] = availability[agent_ids[i]]
+                if availability[i] is not None:
+                    entry["availability"] = availability[i]
     if plan_result.graph_version == 2:
         # What each node asked for, resolved and sent, and the layer that gave each (H7). A
         # node a resume restores as completed keeps what its own run recorded: the worker

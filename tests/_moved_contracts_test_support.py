@@ -814,6 +814,7 @@ CONTRACTS: tuple[MoveContract, ...] = (
                 "RUNS_ROOT",
                 "SIGNAL_PERSISTENCE_DEGRADED_AT_FIELD",
                 "TERMINAL_WRITE_LOST_FIELD",
+                "_ALLOCATED_ARTIFACT_ROOT",
                 "_ALLOCATED_RUN_ID",
                 "_LAST_BRANCH_POINTER",
                 "_LEGACY_AGENTS_ROOT",

@@ -36,6 +36,7 @@ except ImportError:  # pragma: no cover - Windows
 __all__ = (
     "CHECKPOINT_VERSION",
     "RUN_LEASE_FILENAME",
+    "SCOPE_WORKSPACES_KEY",
     "CheckpointWriter",
     "FlowResumeError",
     "RunLeaseHeldError",
@@ -47,6 +48,10 @@ __all__ = (
 
 # The lock file in a run directory whose flock is the run's execution lease.
 RUN_LEASE_FILENAME = "run.lease"
+
+# The checkpoint config key holding, by scope, each item workspace a written graph's run
+# made or failed to make (ADR-0069 Amendment 6 H6).
+SCOPE_WORKSPACES_KEY = "scope_workspaces"
 
 # Every checkpoint read uses this limit with run_sync, including future
 # coherent base and journal capture and decoding.
@@ -294,6 +299,18 @@ class CheckpointWriter:
                 raise RuntimeError(f"op {agent_id!r} is not started, so it has no group to record")
             await self._write_locked(ops={**self.ops, agent_id: {**prior, "group": dict(group)}})
 
+    async def record_workspace(self, scope: str, record: dict[str, Any]) -> None:
+        """Record what the first node of the item *scope* to start found when it made the
+        item's workspace, and persist it before that node runs (ADR-0069 Amendment 6 H6).
+
+        *record* is the workspace's record, or the failure every node of the item then ends
+        with; it is kept in the config's ``scope_workspaces`` by scope, so a resume finds
+        the workspace it made and never makes a second one for the same item.
+        """
+        async with self._lock:
+            workspaces = {**self.config.get(SCOPE_WORKSPACES_KEY, {}), scope: dict(record)}
+            await self._write_locked(config={**self.config, SCOPE_WORKSPACES_KEY: workspaces})
+
     async def flush(self) -> None:
         """Persist the current state without changing any op entry."""
         async with self._lock:
@@ -305,6 +322,7 @@ class CheckpointWriter:
         ops: dict[str, dict[str, Any]] | None = None,
         spawned: list[dict] | None = None,
         flow_context: dict[str, Any] | None = None,
+        config: dict[str, Any] | None = None,
     ) -> None:
         """Write the whole checkpoint with each given part in place of the writer's own, and
         take each part only once the write has succeeded: a write that raises leaves the
@@ -314,7 +332,13 @@ class CheckpointWriter:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(f"checkpoint.{self._seq}.tmp")
         state = self.to_dict()
-        for key, part in (("ops", ops), ("spawned", spawned), ("flow_context", flow_context)):
+        parts = (
+            ("ops", ops),
+            ("spawned", spawned),
+            ("flow_context", flow_context),
+            ("config", config),
+        )
+        for key, part in parts:
             if part is not None:
                 state[key] = part
         # A non-finite float would be written as the token NaN/Infinity, which
@@ -336,6 +360,7 @@ class CheckpointWriter:
         self.ops = state["ops"]
         self.spawned = state["spawned"]
         self.flow_context = state["flow_context"]
+        self.config = state["config"]
 
 
 def load_checkpoint(path: Path) -> dict[str, Any]:

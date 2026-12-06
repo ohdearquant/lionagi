@@ -110,6 +110,11 @@ def current_run_id() -> str | None:
 # reuse the first run's directory.
 _ALLOCATED_RUN_ID: str | None = None
 
+# The artifact root of the run this process most recently allocated, its save directory
+# when it was given one. Set only by allocate_run(), never from the environment: a run id
+# inherited from a parent brings no artifact root with it.
+_ALLOCATED_ARTIFACT_ROOT: Path | None = None
+
 
 def active_run_id() -> str | None:
     """The run_id of the run this process is recording under, if any.
@@ -229,12 +234,19 @@ class RunDir:
         return self.stream_dir / f"{branch_id}.buffer.jsonl"
 
     def agent_artifact_dir(self, agent_id: str) -> Path:
-        """Return artifact dir for agent_id, rejecting any id that resolves outside artifact_root (path-traversal guard)."""
+        """Return artifact dir for agent_id, rejecting any id that resolves outside artifact_root (path-traversal guard).
+
+        A written graph's node id may be qualified, ``<flow node>/<item>/<node>`` (ADR-0069
+        Amendment 6 H4): each ``/``-separated segment must be a safe path component, and the
+        directory is those segments in turn under artifact_root.
+        """
+        segments = agent_id.split("/") if isinstance(agent_id, str) else [agent_id]
         try:
-            validate_path_component(agent_id, label="agent_id")
+            for segment in segments:
+                validate_path_component(segment, label="agent_id")
         except ValueError as exc:
             raise ValueError(f"agent_id {agent_id!r} is not a safe path component") from exc
-        candidate = (self.artifact_root / agent_id).resolve()
+        candidate = self.artifact_root.joinpath(*segments).resolve()
         root = self.artifact_root.resolve()
         try:
             candidate.relative_to(root)
@@ -242,7 +254,7 @@ class RunDir:
             raise ValueError(
                 f"agent_id {agent_id!r} resolves outside artifact_root {root}"
             ) from exc
-        return self.artifact_root / agent_id
+        return self.artifact_root.joinpath(*segments)
 
     @property
     def synthesis_path(self) -> Path:
@@ -656,7 +668,7 @@ def allocate_run(
 ) -> RunDir:
     """Allocate a run dir whose provenance is a placeholder (the current directory,
     MCP reason ``not_resolved``) until :meth:`RunDir.with_execution_provenance` binds it."""
-    global _ALLOCATED_RUN_ID
+    global _ALLOCATED_RUN_ID, _ALLOCATED_ARTIFACT_ROOT
 
     inherited_run_id = os.environ.pop(_RUN_ID_ENV_VAR, None) or None
     if run_id:
@@ -672,12 +684,16 @@ def allocate_run(
     if resolved_dir is None:
         raise ValueError(f"invalid run id {rid!r} from {source}")
     _ALLOCATED_RUN_ID = rid
+    # The root of the run allocated before this one is no longer this process's, even when
+    # this allocation fails before it has a root of its own.
+    _ALLOCATED_ARTIFACT_ROOT = None
     state_root = RUNS_ROOT / rid
 
     if save_dir is not None:
         artifact_root = Path(save_dir).expanduser().resolve()
     else:
         artifact_root = state_root / "artifacts"
+    _ALLOCATED_ARTIFACT_ROOT = artifact_root
 
     run = RunDir(
         run_id=rid,
