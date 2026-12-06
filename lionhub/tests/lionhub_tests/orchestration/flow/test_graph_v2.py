@@ -193,6 +193,16 @@ def test_a_version_1_file_still_refuses_settings_as_unknown_keys(tmp_path):
             "sets workload 'medium', which is not one of light, heavy",
         ),
         (
+            _v2(_node("a", agent="api", workload="light")),
+            "workload",
+            "is served by 'gemini', which starts no agent process and takes no workload",
+        ),
+        (
+            _v2(_node("a", model="gemini/gemini-2.5-flash", workload="heavy")),
+            "workload",
+            "model 'gemini/gemini-2.5-flash' is served by 'gemini'",
+        ),
+        (
             _v2(_node("a"), _node("a")),
             "repeated-id",
             "'a' is repeated",
@@ -216,6 +226,19 @@ def test_a_node_model_on_another_provider_lets_its_effort_through(tmp_path, proj
         )
     )
     check_graph(source, cwd=project)
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        _node("a", agent="api", model="gemini-cli/gemini-2.5-flash", effort="high"),
+        _node("a", agent="api", model="codex/gpt-5.4", workload="light"),
+        _node("a", workload="heavy"),
+    ],
+    ids=["effort-in-the-model-name", "workload-on-an-agent-process", "profile-model"],
+)
+def test_a_setting_its_provider_takes_is_let_through(tmp_path, project, node):
+    check_graph(load_graph(_write(tmp_path / "g.json", _v2(node))), cwd=project)
 
 
 def test_a_contained_profile_is_not_refused_in_a_file_without_a_version(tmp_path, project):

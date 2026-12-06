@@ -441,15 +441,20 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
 
     A profile that declares ``read_roots`` or ``read_only`` is refused here, where building
     its worker would refuse it later (H6). The node's own ``model`` must parse, its ``effort``
-    must be a level lionagi knows and one the model's provider takes, and its ``workload``
-    must be a class lionagi knows. A node that sets an effort and no model is checked against
-    its profile's model; worker routing or a pack that names another model is checked again
-    when the node's worker is built.
+    must be a level lionagi knows and its ``workload`` a class lionagi knows, and each must be
+    one the model's provider takes. A node that sets no model is checked against its
+    profile's model; a model the run's worker routing or a pack names instead is not checked
+    here, and the node's record shows what its worker sent.
     """
     from lionagi.service.connections.registry import EndpointRegistry
     from lionagi.service.providers import EFFORT_LEVELS, normalize_effort
     from lionhub.providers._subagent_admission import WORKLOADS
-    from lionhub.providers.model_spec import PROVIDERS_NO_EFFORT, parse_model_spec
+    from lionhub.providers.model_spec import (
+        CLI_PROVIDERS,
+        PROVIDER_EFFORT_KWARG,
+        PROVIDERS_EFFORT_VIA_MODEL_NAME,
+        parse_model_spec,
+    )
 
     name = f"node {node.id!r}"
     for field, declared in (
@@ -476,20 +481,34 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
                 f"{where}: {name} sets effort {node.effort!r}, which is not one of "
                 f"{', '.join(sorted(EFFORT_LEVELS))}",
             )
-        model = node.model or getattr(profile, "model", None)
-        if isinstance(model, str) and "/" in model:
-            provider = EndpointRegistry.canonical_provider(model.split("/", 1)[0])
-            if provider in PROVIDERS_NO_EFFORT:
-                raise FlowGraphError(
-                    "effort",
-                    f"{where}: {name} sets effort {node.effort!r}, and model {model!r} is "
-                    f"served by {provider!r}, which takes no effort",
-                )
     if node.workload is not None and node.workload not in WORKLOADS:
         raise FlowGraphError(
             "workload",
             f"{where}: {name} sets workload {node.workload!r}, which is not one of "
             f"{', '.join(WORKLOADS)}",
+        )
+    model = node.model or getattr(profile, "model", None)
+    if not isinstance(model, str) or not model or (node.effort is None and node.workload is None):
+        return
+    # A flow's worker sends an effort only to a provider with an effort setting or one that
+    # reads it from the model name, and a workload only to one that starts an agent process
+    # (lionhub.orchestration.spawn.build_imodel_from_spec); a slashless name is an API model.
+    raw = model.split("/", 1)[0] if "/" in model else ""
+    provider = EndpointRegistry.canonical_provider(raw) if raw else ""
+    served = f"served by {provider!r}" if provider else "not named with a provider"
+    if node.effort is not None and not (
+        {raw, provider} & (set(PROVIDER_EFFORT_KWARG) | PROVIDERS_EFFORT_VIA_MODEL_NAME)
+    ):
+        raise FlowGraphError(
+            "effort",
+            f"{where}: {name} sets effort {node.effort!r}, and model {model!r} is {served}, "
+            "which takes no effort",
+        )
+    if node.workload is not None and not ({raw, provider} & CLI_PROVIDERS):
+        raise FlowGraphError(
+            "workload",
+            f"{where}: {name} sets workload {node.workload!r}, and model {model!r} is {served}, "
+            "which starts no agent process and takes no workload",
         )
 
 

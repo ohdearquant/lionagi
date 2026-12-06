@@ -115,7 +115,7 @@
       "__all__ = (\n    \"IssueFound\",\n    \"DimensionClean\",\n    \"VerifyResult\",\n    \"ProposedVerdict\",\n    \"StageServed\",\n    \"ReviewVerdict\",\n    \"ReviewEngine\",\n    \"ReviewRun\",\n    \"DEFAULT_DIMENSIONS\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/checkpoint.py": [
-      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"CheckpointWriter\",\n    \"FlowResumeError\",\n    \"UnsupportedFlowCheckpointVersionError\",\n    \"load_checkpoint\",\n    \"resolve_checkpoint_target\",\n)"
+      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"RUN_LEASE_FILENAME\",\n    \"CheckpointWriter\",\n    \"FlowResumeError\",\n    \"RunLeaseHeldError\",\n    \"UnsupportedFlowCheckpointVersionError\",\n    \"hold_run_lease\",\n    \"load_checkpoint\",\n    \"resolve_checkpoint_target\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/checkpoint_codec.py": [
       "__all__ = (\n    \"CodecError\",\n    \"FrozenArray\",\n    \"FrozenObject\",\n    \"JournalRecord\",\n    \"PatchOp\",\n    \"apply_patch\",\n    \"capture_context\",\n    \"decode_json\",\n    \"decode_record\",\n    \"diff_context\",\n    \"encode_record\",\n    \"freeze_json\",\n    \"thaw_json\",\n    \"validate_entry\",\n)"
@@ -311,7 +311,9 @@
     "lionhub/src/lionhub/orchestration/flow/checkpoint.py": [
       "CheckpointWriter",
       "FlowResumeError",
+      "RunLeaseHeldError",
       "UnsupportedFlowCheckpointVersionError",
+      "hold_run_lease",
       "load_checkpoint",
       "resolve_checkpoint_target"
     ],

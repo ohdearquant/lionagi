@@ -5,8 +5,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import errno
 import json
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,6 +20,7 @@ from lionagi.ln._json_dump import raise_if_non_finite
 from lionagi.ln.concurrency import CapacityLimiter, run_sync
 from lionhub.orchestration.flow.checkpoint_version import (
     CHECKPOINT_VERSION,
+    GRAPH_V2_CHECKPOINT_VERSION,
     UnsupportedCheckpointVersionError,
     checkpoint_version_for,
     load_legacy_checkpoint_json,
@@ -24,14 +28,25 @@ from lionhub.orchestration.flow.checkpoint_version import (
 from lionhub.orchestration.job import AmbiguousIdError
 from lionhub.orchestration.runs import PERSISTENCE_DEGRADED_REASON_FIELD, RunDir
 
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - Windows
+    _fcntl = None
+
 __all__ = (
     "CHECKPOINT_VERSION",
+    "RUN_LEASE_FILENAME",
     "CheckpointWriter",
     "FlowResumeError",
+    "RunLeaseHeldError",
     "UnsupportedFlowCheckpointVersionError",
+    "hold_run_lease",
     "load_checkpoint",
     "resolve_checkpoint_target",
 )
+
+# The lock file in a run directory whose flock is the run's execution lease.
+RUN_LEASE_FILENAME = "run.lease"
 
 # Every checkpoint read uses this limit with run_sync, including future
 # coherent base and journal capture and decoding.
@@ -44,6 +59,64 @@ class FlowResumeError(LionError):
 
 class UnsupportedFlowCheckpointVersionError(FlowResumeError):
     """A checkpoint has a version this reader cannot safely resume."""
+
+
+class RunLeaseHeldError(FlowResumeError):
+    """Another process holds a run's execution lease, so this one may not run it."""
+
+
+@contextlib.contextmanager
+def hold_run_lease(state_root: Path) -> Iterator[None]:
+    """Hold the execution lease of the run whose directory is *state_root*.
+
+    The lease is an exclusive, non-blocking ``flock`` on :data:`RUN_LEASE_FILENAME` in
+    that directory (ADR-0069 Amendment 6 H9), taken as an engine checkpoint takes its
+    lock (``lionhub.orchestration.engines.checkpoint.StageCheckpoint._take_lock``). A
+    second holder is refused with :class:`RunLeaseHeldError`. The lease is released when
+    the block ends, and by the operating system when the holding process ends however it
+    ends, so a run that crashed leaves nothing to clear before its resume. The descriptor
+    is not inherited by a child process.
+    """
+    state_root.mkdir(parents=True, exist_ok=True)
+    lock_path = state_root / RUN_LEASE_FILENAME
+    try:
+        # A link planted at the lock path is refused, never followed.
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        raise FlowResumeError(
+            f"Cannot take the execution lease {lock_path}: {exc.strerror or type(exc).__name__}."
+        ) from exc
+    try:
+        try:
+            if _fcntl is not None:
+                _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+            else:  # pragma: no cover - Windows
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
+            if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):
+                raise RunLeaseHeldError(
+                    f"Run {state_root.name!r} is running in another process, which holds its "
+                    f"execution lease {lock_path}; a second run or resume of it is refused "
+                    "until that process ends."
+                ) from None
+            raise FlowResumeError(
+                f"Cannot take the execution lease {lock_path}: "
+                f"{exc.strerror or type(exc).__name__}."
+            ) from exc
+        yield
+    finally:
+        os.close(fd)
+
+
+def _fsync_directory(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 @dataclass
@@ -104,14 +177,18 @@ class CheckpointWriter:
         the entry over unchanged, so a resume of a resume still names the run
         that holds the files. A call that passes no artifact_dir keeps the one
         the op's earlier entry recorded, so re-recording an op never drops the
-        name of the run that holds its files.
+        name of the run that holds its files. The execution number and settings a
+        :meth:`started` call wrote stay on the entry.
         """
         async with self._lock:
             entry: dict[str, Any] = {"agent_id": agent_id, "status": status, "response": response}
-            if artifact_dir is None:
-                prior = self.ops.get(agent_id)
-                if isinstance(prior, dict):
+            prior = self.ops.get(agent_id)
+            if isinstance(prior, dict):
+                if artifact_dir is None:
                     artifact_dir = prior.get("artifact_dir")
+                for key in ("execution", "settings"):
+                    if key in prior:
+                        entry[key] = prior[key]
             if artifact_dir is not None:
                 entry["artifact_dir"] = artifact_dir
             self.ops[agent_id] = entry
@@ -182,6 +259,32 @@ class CheckpointWriter:
                 self.flow_context = flow_context
             await self._write_locked()
 
+    async def started(self, agent_id: str, *, settings: dict[str, Any] | None = None) -> int:
+        """Record that one planned op is starting and persist it before the op runs.
+
+        The op's entry becomes ``started`` with an execution number one past the number
+        its entry held, or 1 when it held none, so an op a resume finds started and not
+        ended runs again under a new number (ADR-0069 Amendment 6 H9). *settings* is the
+        model, effort and workload its worker resolved (H7). :meth:`record` writes the
+        op's end over this entry and keeps both. Returns the execution number.
+        """
+        async with self._lock:
+            prior = self.ops.get(agent_id)
+            execution = 1
+            if isinstance(prior, dict) and type(prior.get("execution")) is int:
+                execution = prior["execution"] + 1
+            entry: dict[str, Any] = {
+                "agent_id": agent_id,
+                "status": "started",
+                "response": None,
+                "execution": execution,
+            }
+            if settings is not None:
+                entry["settings"] = settings
+            self.ops[agent_id] = entry
+            await self._write_locked()
+            return execution
+
     async def flush(self) -> None:
         """Persist the current state without changing any op entry."""
         async with self._lock:
@@ -196,8 +299,18 @@ class CheckpointWriter:
         # Python reads back and strict readers reject; refuse it at the write.
         raise_if_non_finite(state, default=str)
         payload = json.dumps(state, default=str)
-        tmp.write_text(payload)
+        if state["version"] != GRAPH_V2_CHECKPOINT_VERSION:
+            tmp.write_text(payload)
+            os.replace(tmp, self.path)
+            return
+        # A version 5 transition is on disk before the op or its dependent is released
+        # (H9): the file's bytes, then the rename in its directory.
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp, self.path)
+        _fsync_directory(self.path.parent)
 
 
 def load_checkpoint(path: Path) -> dict[str, Any]:
