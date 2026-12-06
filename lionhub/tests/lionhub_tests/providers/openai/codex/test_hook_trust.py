@@ -147,6 +147,39 @@ def test_a_context_limit_is_hashed_only_off_its_default_and_where_it_applies(eve
     assert ("additionalContextLimit" in normalized) is kept
 
 
+# Hooks as declared in a hooks.json, each with the hash the codex CLI computed for it: the value
+# it compares a hook's ``trusted_hash`` against. The file's header names the CLI version.
+_RECORDED = json.loads(
+    (Path(__file__).parent / "fixtures" / "hook_trust_recorded.json").read_text(encoding="utf-8")
+)
+_ENTRIES = _RECORDED["entries"]
+
+
+def test_the_recorded_hooks_cover_every_event_and_both_handler_shapes():
+    """Without this the hash test below could pass over a sample that leaves an event, a
+    matcher or a handler with its optional fields left out untested."""
+    assert _RECORDED["cli_version"].startswith("codex-cli ")
+    assert {entry["event"] for entry in _ENTRIES} == set(trust.EVENT_LABELS)
+    assert any(entry["matcher"] is not None for entry in _ENTRIES)
+    assert any(set(entry["handler"]) == {"type", "command"} for entry in _ENTRIES)
+    assert any("statusMessage" in entry["handler"] for entry in _ENTRIES)
+
+
+@pytest.mark.parametrize("entry", _ENTRIES, ids=[entry["key_tail"] for entry in _ENTRIES])
+def test_the_hash_equals_the_one_the_cli_computed(entry):
+    computed = _hash(entry["event"], entry["matcher"], entry["handler"])
+    assert computed == entry["hash"], (
+        f"{entry['key_tail']}: computed {computed}, the CLI computed {entry['hash']}"
+    )
+
+
+@pytest.mark.parametrize("entry", _ENTRIES, ids=[entry["key_tail"] for entry in _ENTRIES])
+def test_the_entry_label_and_matcher_are_the_ones_the_cli_reported(entry):
+    identity = trust.hook_identity(entry["event"], entry["matcher"], entry["handler"])
+    assert entry["key_tail"].split(":")[0] == trust.EVENT_LABELS[entry["event"]]
+    assert identity["matcher"] == entry["cli_matcher"]
+
+
 def test_an_mcp_tool_handler_hashes_its_server_tool_input_and_timeout():
     handler = {"type": "mcp_tool", "server": "s", "tool": "t", "input": {"a": 1}}
     assert _normalized("PreToolUse", handler) == {
