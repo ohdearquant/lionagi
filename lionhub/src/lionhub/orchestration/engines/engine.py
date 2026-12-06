@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
+from dataclasses import fields as dataclass_fields
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
@@ -2118,9 +2119,9 @@ def _engine_pack(pack: Pack | str | os.PathLike[str] | None) -> Pack | None:
     """The pack an engine applies to the agents it builds, read and checked once, or raise.
 
     A path is read with ``Pack.from_file``. Each role's model and effort must be text, and
-    its default modes must be known modes that do not conflict with each other, so a bad
-    setting stops the engine when it is built rather than at the first agent that would
-    carry it.
+    its default modes must be known modes, each named once, that do not conflict with each
+    other, so a bad setting stops the engine when it is built rather than at the first
+    agent that would carry it.
     """
     if pack is None:
         return None
@@ -2152,6 +2153,8 @@ def _engine_pack(pack: Pack | str | os.PathLike[str] | None) -> Pack | None:
                 mode = Mode.load(name)
             except ValueError as exc:
                 raise ConfigurationError(f"{where}: default mode {name!r} is unknown") from exc
+            if any(other.name == mode.name for other in modes):
+                raise ConfigurationError(f"{where}: default mode {mode.name!r} is named twice")
             for other in modes:
                 if mode.name in other.conflicts_with or other.name in mode.conflicts_with:
                     raise ConfigurationError(
@@ -2299,17 +2302,19 @@ class Engine:
         for role in roles:
             cfg = self._pack.config(role)
             policy = self._pack.policy(role)
+            # Every field of the policy, so a field added to RolePolicy is in the digest
+            # without an edit here.
+            policy_text = None
+            if policy is not None:
+                policy_text = {}
+                for item in dataclass_fields(policy):
+                    value = getattr(policy, item.name)
+                    policy_text[item.name] = list(value) if isinstance(value, tuple) else value
             settings[role] = {
                 "model": cfg.model if cfg is not None else None,
                 "effort": cfg.effort if cfg is not None else None,
                 "default_modes": list(cfg.default_modes) if cfg is not None else [],
-                "policy": None
-                if policy is None
-                else {
-                    "authority": list(policy.authority),
-                    "boundaries": list(policy.boundaries),
-                    "escalations": list(policy.escalations),
-                },
+                "policy": policy_text,
             }
         return {"pack": settings}
 

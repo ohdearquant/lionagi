@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
@@ -157,6 +158,10 @@ async def test_a_role_the_pack_does_not_name_is_refused_before_it_counts(built):
         (RoleConfig(default_modes=("telepathic",)), "default mode 'telepathic' is unknown"),
         (RoleConfig(default_modes=("fast", "slow")), "default modes 'fast' and 'slow' conflict"),
         (RoleConfig(default_modes=(3,)), "default mode 3 is not a mode name"),
+        (
+            RoleConfig(default_modes=("evidential", "evidential")),
+            "default mode 'evidential' is named twice",
+        ),
         (RoleConfig(model=5), "role 'critic': model must be text"),
         (RoleConfig(effort=["high"]), "role 'critic': effort must be text"),
     ],
@@ -258,6 +263,41 @@ def _review_store(path, pack):
 
 def test_without_a_pack_the_checkpoint_digest_gains_nothing():
     assert ReviewEngine(dimensions=("correctness",))._pack_digest(("critic",)) == {}
+
+
+@dataclass(frozen=True, slots=True)
+class _TonedPolicy(RolePolicy):
+    tone: tuple[str, ...] = ()
+    strict: bool = False
+
+
+def test_the_digest_carries_every_policy_field():
+    plain = Engine(pack=_pack())._pack_digest(("critic", "analyst"))
+    assert plain["pack"]["analyst"] == {
+        "model": None,
+        "effort": None,
+        "default_modes": [],
+        "policy": None,
+    }
+    assert plain["pack"]["critic"] == {
+        "model": _CRITIC_MODEL,
+        "effort": "high",
+        "default_modes": ["evidential"],
+        "policy": {
+            "authority": ["Rule on findings only."],
+            "boundaries": [],
+            "escalations": [],
+        },
+    }
+    toned = _with(_pack(), "critic", policy=_TonedPolicy(tone=("terse",), strict=True))
+    policy = Engine(pack=toned)._pack_digest(("critic",))["pack"]["critic"]["policy"]
+    assert policy == {
+        "authority": [],
+        "boundaries": [],
+        "escalations": [],
+        "tone": ["terse"],
+        "strict": True,
+    }
 
 
 @pytest.mark.parametrize(

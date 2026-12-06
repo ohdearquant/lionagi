@@ -55,7 +55,6 @@ tests/engines/test_engine.py
 tests/engines/test_engine_emission_reliability.py
 tests/engines/test_engine_fixes.py
 tests/engines/test_engine_judge_error_chain.py
-tests/engines/test_engine_pack.py
 tests/engines/test_review_served_model_agy.py
 tests/engines/test_tool_enrichment_repair.py
 tests/engines/test_typed_verdict_origin.py
