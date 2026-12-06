@@ -1384,8 +1384,9 @@ orchestration default. An effort suffix on the node's model counts as the node's
 node also sets `effort`. A node value never widens the profile's account, tool or sandbox limits,
 and a profile cannot refuse one (H11), except that a node cannot raise a profile whose workload is
 light, since light also sets that worker's sandbox.
-A model the account is known not to serve is refused at submit; one whose availability is unknown is
-recorded as unknown. The checkpoint and the node's status record the requested, resolved and sent
+A model the node names and the account is known not to serve is refused at submit; one whose
+availability is unknown is recorded as unknown, and a node that names no model records that its
+model was not checked. The checkpoint and the node's status record the requested, resolved and sent
 model, effort and workload and which layer gave each.
 
 ### H8. Notices and the manifest
@@ -1473,9 +1474,9 @@ and `dry_run` prints the same text.
    among items; work in a child that the output node does not depend on.
 5. Size: more than 200 expanded nodes in all, every item, phase and scope controller counted, or
    more than `--max-ops`. The refusal shows the multiplication. Nothing is truncated.
-6. Agent nodes: a profile that resolves to nothing from the op's cwd; a model the account is known
-   not to serve; an effort or workload the provider does not take; a workload that raises a profile
-   whose workload is light; `read_roots` or `read_only`.
+6. Agent nodes: a profile that resolves to nothing from the op's cwd; a model the node names and
+   the account is known not to serve; an effort or workload the provider does not take; a workload
+   that raises a profile whose workload is light; `read_roots` or `read_only`.
 7. Command nodes: an argv no `flow_commands` entry equals; an executable that is not absolute or
    not a regular file; an entry whose `env` is not a map of strings or names a variable H3 reserves;
    a missing or out-of-range deadline; a host that cannot build the Seatbelt policy.

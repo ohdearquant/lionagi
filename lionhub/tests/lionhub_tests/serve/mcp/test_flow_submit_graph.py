@@ -228,7 +228,8 @@ def test_a_model_the_account_does_not_serve_is_refused_before_any_job_exists(
     import lionhub.serve.cli.orchestrate as orchestrate_mod
 
     _answer_models(monkeypatch, {"sonnet": "unavailable"})
-    path = _graph(world["tmp"], {"version": 2, "nodes": [_node("a")]})
+    node = {**_node("a"), "model": "claude_code/sonnet"}
+    path = _graph(world["tmp"], {"version": 2, "nodes": [node]})
     args = {"graph": path, "cwd": str(world["project"])}
     if dry_run:
         args["dry_run"] = True
@@ -256,7 +257,14 @@ def test_an_unverified_model_is_said_and_kept_on_the_command_line(world, monkeyp
     _answer_models(monkeypatch, {"gpt-5.4": "available"})
     said: list[str] = []
     monkeypatch.setattr(console, "progress", said.append)
-    document = {"version": 2, "nodes": [_node("a"), {**_node("b"), "model": "codex/gpt-5.4"}]}
+    document = {
+        "version": 2,
+        "nodes": [
+            {**_node("a"), "model": "claude_code/sonnet"},
+            {**_node("b"), "model": "codex/gpt-5.4"},
+            _node("c"),
+        ],
+    }
     ns = _flow_namespace(
         ["flow", "--graph", _graph(world["tmp"], document), "--cwd", str(world["project"])]
     )
@@ -267,5 +275,11 @@ def test_an_unverified_model_is_said_and_kept_on_the_command_line(world, monkeyp
     assert source.availability == {
         "a": {"model": "sonnet", "availability": "unknown", "reason": "unknown here"},
         "b": {"model": "gpt-5.4", "availability": "available", "reason": "available here"},
+        "c": {
+            "availability": "not_checked",
+            "reason": "the node names no model; the run's worker routing, a pack or its profile "
+            "chooses one when the worker is built",
+        },
     }
+    # Only the model a node names and its account could not vouch for is said.
     assert said == ["node 'a': model 'sonnet' availability not verified (unknown here)."]

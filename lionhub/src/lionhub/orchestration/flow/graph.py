@@ -113,7 +113,8 @@ class GraphSource:
     ``output`` is the id a version 2 file names as its result, or None; it is checked here
     and first read by a flow node, which takes that node's result from the file it invokes
     (Amendment 6 H4), so a run of the file itself does not read it. ``availability``
-    holds, by node id, what :func:`check_graph_models` was told about each node's model.
+    holds, by node id, what :func:`check_graph_models` was told about the model a node
+    names, or that a node naming none was not checked.
     """
 
     path: str
@@ -532,17 +533,18 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
 
 
 def check_graph_models(source: GraphSource, *, cwd: str | os.PathLike | None) -> GraphSource:
-    """Refuse a version 2 graph whose node's account is known not to serve its model.
+    """Refuse a version 2 graph whose node names a model its account is known not to serve.
 
-    The last of Amendment 6 H10 group 6, run after :func:`check_graph`. Each agent node's
-    model is the node's own or, when it sets none, its profile's, as :func:`_check_agent_node`
-    reads it; a model the run's worker routing or a pack names instead is not asked about. A
+    The last of Amendment 6 H10 group 6, run after :func:`check_graph`. Only a model the node
+    itself names is asked about, as :func:`_check_agent_node` checks effort and workload only
+    against it: a node that names none runs on what the run's worker routing, a pack or its
+    profile chooses when the worker is built, and its entry records that it was not checked. A
     model served through a provider's CLI is asked of that CLI for the account the node's
     profile names (``lionhub.providers.model_availability.check_model_availability``), once
-    per model, account and node workload. ``unavailable`` is refused; any other answer is returned in the
-    source's ``availability`` under the node's id, so the run records it (H7). A model served
-    over an API has no account list and gets no entry. A file without ``version`` is returned
-    unchanged.
+    per model, account and node workload. ``unavailable`` is refused; any other answer is
+    returned in the source's ``availability`` under the node's id, so the run records it (H7).
+    A model served over an API has no account list and gets no entry. A file without
+    ``version`` is returned unchanged.
     """
     if source.version != 2:
         return source
@@ -563,11 +565,15 @@ async def _model_answers(
     asked: dict[tuple[Any, ...], Any] = {}
     answers: dict[str, dict[str, str]] = {}
     for node in source.nodes:
-        profile = load_agent_profile(node.agent, cwd=profile_cwd)
-        # A profile with no model leaves the choice to the run, which submit does not ask about.
-        model = node.model or profile.model
-        if not model:
+        model = node.model
+        if model is None:
+            answers[node.id] = {
+                "availability": "not_checked",
+                "reason": "the node names no model; the run's worker routing, a pack or its "
+                "profile chooses one when the worker is built",
+            }
             continue
+        profile = load_agent_profile(node.agent, cwd=profile_cwd)
         account, codex_home = profile.account, profile.codex_home
         key = (model, account, codex_home, node.workload)
         if key not in asked:

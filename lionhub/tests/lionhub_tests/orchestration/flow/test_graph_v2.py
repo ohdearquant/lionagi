@@ -402,6 +402,13 @@ def _v2_source(tmp_path: Path, *nodes: dict):
     return load_graph(_write(tmp_path / "g.json", _v2(*nodes)))
 
 
+_NOT_CHECKED = {
+    "availability": "not_checked",
+    "reason": "the node names no model; the run's worker routing, a pack or its profile chooses "
+    "one when the worker is built",
+}
+
+
 def test_a_model_the_account_does_not_serve_is_refused(tmp_path, project, availability):
     _, answers = availability
     answers["gpt-5.4"] = "unavailable"
@@ -417,13 +424,27 @@ def test_a_model_the_account_does_not_serve_is_refused(tmp_path, project, availa
     )
 
 
+def test_a_model_only_the_profile_names_is_not_asked_or_refused(tmp_path, project, availability):
+    calls, answers = availability
+    answers["sonnet"] = "unavailable"
+    source = _v2_source(tmp_path, _node("a"))
+
+    checked = check_graph_models(source, cwd=project)
+
+    assert calls == []
+    assert checked.availability == {"a": _NOT_CHECKED}
+
+
 def test_each_other_answer_is_kept_for_the_run_and_an_api_model_is_not_asked(
     tmp_path, project, availability
 ):
     calls, answers = availability
     answers["sonnet"] = "available"
     source = _v2_source(
-        tmp_path, _node("a"), _node("b", model="codex/gpt-5.4"), _node("c", agent="api")
+        tmp_path,
+        _node("a", model="claude_code/sonnet"),
+        _node("b", model="codex/gpt-5.4"),
+        _node("c", agent="api", model="openai/gpt-4.1"),
     )
 
     checked = check_graph_models(source, cwd=project)
@@ -442,7 +463,10 @@ def test_each_other_answer_is_kept_for_the_run_and_an_api_model_is_not_asked(
 
 def test_one_model_on_one_account_is_asked_once(tmp_path, project, availability):
     calls, _ = availability
-    source = _v2_source(tmp_path, _node("a"), _node("b"), _node("c", model="claude_code/sonnet"))
+    sonnet = "claude_code/sonnet"
+    source = _v2_source(
+        tmp_path, _node("a", model=sonnet), _node("b", model=sonnet), _node("c", model=sonnet)
+    )
 
     checked = check_graph_models(source, cwd=project)
 
@@ -454,7 +478,11 @@ def test_the_question_carries_the_nodes_workload_and_the_profiles_limits(
     tmp_path, project, availability
 ):
     calls, _ = availability
-    source = _v2_source(tmp_path, _node("a", workload="light"), _node("b"))
+    source = _v2_source(
+        tmp_path,
+        _node("a", model="claude_code/sonnet", workload="light"),
+        _node("b", model="claude_code/sonnet"),
+    )
 
     check_graph_models(source, cwd=project)
 
@@ -474,7 +502,7 @@ def test_an_account_profile_is_asked_on_that_account_and_named_in_the_refusal(
         "---\nmodel: claude_code/sonnet\naccount: work\nworkload: light\nyolo: true\n"
         "deny_read:\n  - /srv/secret\n---\nWork.\n"
     )
-    source = _v2_source(tmp_path, _node("a", agent="acct"))
+    source = _v2_source(tmp_path, _node("a", agent="acct", model="claude_code/sonnet"))
 
     with pytest.raises(FlowGraphError) as caught:
         check_graph_models(source, cwd=project)
@@ -490,7 +518,7 @@ def test_an_account_profile_is_asked_on_that_account_and_named_in_the_refusal(
     assert call["env"] is None, "a Claude Code account's token is read at submit"
 
 
-def test_an_api_model_and_a_profile_without_a_model_are_never_built_or_asked(
+def test_an_api_model_is_never_built_or_asked_and_a_node_without_a_model_is_not_checked(
     tmp_path, project, availability, monkeypatch
 ):
     from lionhub.orchestration import spawn
@@ -519,7 +547,8 @@ def test_an_api_model_and_a_profile_without_a_model_are_never_built_or_asked(
     checked = check_graph_models(source, cwd=project)
 
     assert built == ["codex/gpt-5.4"]
-    assert set(checked.availability) == {"d"}
+    assert set(checked.availability) == {"a", "c", "d"}
+    assert checked.availability["a"] == checked.availability["c"] == _NOT_CHECKED
     (call,) = calls
     assert call["codex_request"] == {"config_overrides": None, "profile": "routed", "oss": None}
 
@@ -535,7 +564,7 @@ def test_a_codex_home_profile_is_asked_in_that_home_and_named_in_the_refusal(
     (tmp_path / "home" / ".lionagi" / "agents" / "homed.md").write_text(
         f"---\nmodel: codex/gpt-5.4\ncodex_home: {home}\n---\nWork.\n"
     )
-    source = _v2_source(tmp_path, _node("a", agent="homed"))
+    source = _v2_source(tmp_path, _node("a", agent="homed", model="codex/gpt-5.4"))
 
     with pytest.raises(FlowGraphError) as caught:
         check_graph_models(source, cwd=project)

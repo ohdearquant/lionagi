@@ -565,7 +565,8 @@ def _load_checked_graph(args: argparse.Namespace):
         log_error(str(exc))
         return None
     for node_id, answer in source.availability.items():
-        if answer["availability"] != "available":
+        # A node that names no model has no model to name here; its plan entry says why.
+        if answer["availability"] not in ("available", "not_checked"):
             progress(
                 f"node {node_id!r}: model {answer['model']!r} availability not verified "
                 f"({answer['reason']})."
