@@ -1012,6 +1012,10 @@ class AgentProfile:
     """Directories a child of this role may read beside the run's writable roots and the system
     set, all other reads denied; None when the profile does not name the key
     (``lionhub.agent.child_sandbox.profile_read_roots``, ADR-0041 Amendment 14)."""
+    read_only: bool = False
+    """Keep a child of this role from writing its working directory: held only by the
+    Antigravity CLI's macOS sandbox policy, and refused on every other route (ADR-0041
+    Amendment 15)."""
     require_hooks: bool = False
     """Refuse a leg of this role when a hook declared for it will not run: checked against the
     codex home's hook trust on codex, refused when any lionagi hook is declared on an API model
@@ -1188,6 +1192,8 @@ def profile_config(profile: AgentProfile) -> dict[str, Any]:
         config["deny_read"] = list(profile.deny_read)
     if profile.read_roots is not None:
         config["read_roots"] = list(profile.read_roots)
+    if profile.read_only:
+        config["read_only"] = True
     if profile.require_hooks:
         config["require_hooks"] = True
     if profile.completion_marker is not None:
@@ -1323,11 +1329,13 @@ def _load_agent_profile(
 
 
 def _profile_files_naming_deny_read(name: str, *, cwd: Path | None = None) -> tuple[str, ...]:
-    """The files ``load_agent_profile(name)`` would read that name ``deny_read`` or
-    ``read_roots``, or whose entries cannot be ruled out, one line each; empty when there are none.
+    """The files ``load_agent_profile(name)`` would read that name ``deny_read``, ``read_roots``
+    or ``read_only``, or whose entries cannot be ruled out, one line each; empty when there are
+    none.
 
     For a caller that runs a role on its other settings when the role's profile fails to load:
-    that caller must not drop the profile's ``deny_read`` or ``read_roots`` with the rest. The files are found the
+    that caller must not drop the profile's ``deny_read``, ``read_roots`` or ``read_only`` with
+    the rest. The files are found the
     way the loader finds them and searched for the key as text, whatever else in them is
     malformed. Where the loader refuses to choose (two spellings of the name in one agents
     directory), each file it refuses between is searched. A file that cannot be read is listed,
@@ -1454,6 +1462,21 @@ def _parse_profile_contain_user_settings(name: str, frontmatter: dict) -> bool:
     from lionhub.orchestration.console import warn
 
     warn(f"agent profile {name!r}: contain_user_settings {raw!r} is not true or false; containing")
+    return True
+
+
+def _parse_profile_read_only(name: str, frontmatter: dict) -> bool:
+    """Validate the profile flag. Absent, it is off; a value other than true or false, an
+    empty one included, warns and reads as set, since dropping it would widen the child's
+    writes."""
+    if "read_only" not in frontmatter:
+        return False
+    raw = frontmatter["read_only"]
+    if isinstance(raw, bool):
+        return raw
+    from lionhub.orchestration.console import warn
+
+    warn(f"agent profile {name!r}: read_only {raw!r} is not true or false; keeping it set")
     return True
 
 
@@ -2077,10 +2100,10 @@ _CONTAINMENT_KEYS = (_CONTAIN_KEY, _CONTAIN_ACCOUNT_KEY)
 _FLAG_KEY_LINE = re.compile(
     rf"^[ \t]*(?:-[ \t]+)*[\"']?({'|'.join(_CONTAINMENT_KEYS)})[\"']?[ \t]*:", re.M
 )
-# The profile keys that limit what a child reads; a profile that names one and cannot be read
-# is refused, since running it without them would widen the child's reads.
-_READ_LIMIT_KEYS = ("deny_read", "read_roots")
-# A line that sets deny_read or read_roots as a key, in a mapping or a list item, quoted or not.
+# The profile keys that limit what a child reads or writes; a profile that names one and cannot
+# be read is refused, since running it without them would widen the child's reads or writes.
+_READ_LIMIT_KEYS = ("deny_read", "read_roots", "read_only")
+# A line that sets one of those keys, in a mapping or a list item, quoted or not.
 _READ_LIMIT_KEY_LINE = re.compile(
     rf"^[ \t]*(?:-[ \t]+)*[\"']?({'|'.join(_READ_LIMIT_KEYS)})[\"']?[ \t]*:", re.M
 )
@@ -2377,8 +2400,8 @@ def _check_readable_profile_settings(
         name, text[closing.end() :].splitlines(), line_offset=body_line_offset
     ):
         if found := _READ_LIMIT_KEY_LINE.search(_with_unescaped_scalars(block)):
-            # Read as prompt text, a deny_read here would deny nothing, and read_roots would
-            # leave reads unrestricted.
+            # Read as prompt text, a deny_read here would deny nothing, read_roots would leave
+            # reads unrestricted, and read_only would leave the working directory writable.
             raise ConfigurationError(
                 f"agent profile {name!r}: the --- block on line "
                 f"{body_line_offset + opening_line + 1} sets {found.group(1)} outside the "
@@ -2468,6 +2491,11 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             raise ConfigurationError(
                 f"agent profile {name!r}: deny_read could not be read, and the child would "
                 "read what it denies; fix the frontmatter to proceed"
+            )
+        if key == "read_only":
+            raise ConfigurationError(
+                f"agent profile {name!r}: read_only could not be read, and the child would "
+                "write its working directory; fix the frontmatter to proceed"
             )
         if key is not None:
             raise ConfigurationError(
@@ -2700,6 +2728,7 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
             if "read_roots" in frontmatter
             else None
         ),
+        read_only=_parse_profile_read_only(name, frontmatter),
         require_hooks=_parse_profile_require_hooks(name, frontmatter),
         completion_marker=frontmatter.get("completion_marker"),
         extra={
@@ -2728,6 +2757,7 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
                 "scratch",
                 "deny_read",
                 "read_roots",
+                "read_only",
                 "require_hooks",
                 "completion_marker",
             )

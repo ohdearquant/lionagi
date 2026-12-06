@@ -242,8 +242,8 @@ The target precedence table is normative:
 
 | Concern | Highest to lowest precedence |
 |---|---|
-| Model | task or CLI override → external profile → selected pack → runtime default |
-| Effort | task or CLI override → external profile → selected pack → runtime/model default |
+| Model | task, CLI or engine-wide override → selected pack → external profile → runtime default |
+| Effort | task, CLI or engine-wide override → external profile → selected pack → runtime/model default |
 | Modes | explicit task value, including empty → selected-pack defaults → none |
 | Tools | explicit task value, including empty → runtime default |
 | Permissions | explicit task policy → runtime default |
@@ -257,6 +257,16 @@ The target precedence table is normative:
 For model and effort, “external profile” participates only when a profile was explicitly selected
 or supplied by the discovery layer. The resolver never searches by name and never lets a file win
 because its name matches a Role.
+
+The model and effort orders differ. For the model, the selected pack outranks the external
+profile; for effort, the external profile outranks the selected pack. Both orders are recorded as
+they shipped, and this ADR makes no claim that the difference is intended. The CLI worker builder
+applies them in
+`lionhub/src/lionhub/serve/cli/orchestrate/_orchestration.py::_resolve_worker_model_spec` (model)
+and `lionhub/src/lionhub/serve/cli/orchestrate/_orchestration.py::build_worker_branch` (effort),
+and an engine given a pack resolves its agents' model and effort the same way. The engine-wide
+override is the `model` or `effort` an `Engine` is built with, used for every agent it builds
+whose call names none.
 
 Mode resolution distinguishes absence from emptiness:
 

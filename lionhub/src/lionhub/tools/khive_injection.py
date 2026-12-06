@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 __all__ = (
     "RecallPolicy",
     "ComposePolicy",
+    "GraphPolicy",
     "WritebackPolicy",
     "KhiveInjectionPolicy",
     "KhiveInjectionProvider",
@@ -51,6 +52,10 @@ _ERROR_CREDENTIAL_RE = re.compile(
 )
 _ERROR_BEARER_RE = re.compile(r"(?i)\bBearer\s+\S+")
 _MAX_ERROR_SUMMARY_CHARS = 200
+# A khive request carries at most 100 ops. The graph read checks each candidate note with two
+# ops (one for supersession, one for the record) and reads up to twice ``limit`` candidates.
+_MAX_GRAPH_NOTES = 25
+_MAX_GRAPH_ANCHORS = 20
 
 
 @dataclass(frozen=True)
@@ -64,6 +69,50 @@ class RecallPolicy:
 class ComposePolicy:
     enabled: bool = False
     max_tokens: int = 2000
+
+
+@dataclass(frozen=True)
+class GraphPolicy:
+    """Notes that annotate named anchor entities and that no other note supersedes.
+
+    ``anchors`` names each entity by id (a full UUID or an 8+ hex prefix) or by name; a prefix
+    or a name resolves in the provider's namespace. ``limit`` is the most notes rendered, newest
+    first among the notes read. Each anchor may be named once. Off by default.
+    """
+
+    enabled: bool = False
+    anchors: tuple[str, ...] = ()
+    limit: int = 5
+    max_tokens: int = 800
+
+    def __post_init__(self):
+        anchors = self.anchors
+        if not isinstance(anchors, (tuple, list)) or not all(
+            isinstance(anchor, str) and anchor.strip() for anchor in anchors
+        ):
+            raise ValueError(
+                f"graph.anchors must be a list of entity ids or names, got {anchors!r}"
+            )
+        object.__setattr__(self, "anchors", tuple(anchors))
+        seen: set[str] = set()
+        for anchor in self.anchors:
+            if anchor in seen:
+                raise ValueError(f"graph.anchors names {anchor!r} more than once")
+            seen.add(anchor)
+        if len(self.anchors) > _MAX_GRAPH_ANCHORS:
+            raise ValueError(
+                f"graph.anchors names {len(self.anchors)} entities; at most {_MAX_GRAPH_ANCHORS}"
+            )
+        if self.enabled and not self.anchors:
+            raise ValueError("graph.enabled needs at least one anchor in graph.anchors")
+        if (
+            isinstance(self.limit, bool)
+            or not isinstance(self.limit, int)
+            or not 1 <= self.limit <= _MAX_GRAPH_NOTES
+        ):
+            raise ValueError(
+                f"graph.limit must be an integer from 1 to {_MAX_GRAPH_NOTES}, got {self.limit!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -86,6 +135,7 @@ class KhiveInjectionPolicy:
     compose: ComposePolicy = field(default_factory=ComposePolicy)
     cadence: str = "first_turn"
     writeback: WritebackPolicy = field(default_factory=WritebackPolicy)
+    graph: GraphPolicy = field(default_factory=GraphPolicy)
 
     def __post_init__(self):
         if not self.profile_id:
@@ -346,6 +396,48 @@ def _render_compose(khive_response: Any) -> str | None:
     return f"# khive compose\n{op_result}"
 
 
+def _op_ok(op: Any) -> bool:
+    """Whether one op of a batch answered, by the rule ``_first_op_ok`` applies to reads."""
+    return _first_op_ok({"results": [op]}, allow_result_without_ok=True)
+
+
+def _op_results(khive_response: Any, expected: int) -> list[dict] | None:
+    """The entries of a batch answer, or None unless there is one entry per op sent."""
+    if not isinstance(khive_response, dict):
+        return None
+    results = khive_response.get("results")
+    if not isinstance(results, list) or len(results) != expected:
+        return None
+    if not all(isinstance(op, dict) for op in results):
+        return None
+    return results
+
+
+def _neighbor_hits(op_result: Any) -> list | None:
+    """The hits of a ``neighbors`` answer: a bare list, or a page holding them as ``neighbors``."""
+    if isinstance(op_result, list):
+        return op_result
+    if isinstance(op_result, dict) and isinstance(op_result.get("neighbors"), list):
+        return op_result["neighbors"]
+    return None
+
+
+def _render_graph(shown: list[str], unshown: list[str], notes: list[dict]) -> str:
+    """Render current notes, each dated and labelled with its kind, under a header naming the
+    anchors the rendered notes annotate and, after "none shown for", the anchors they do not."""
+    scope = f"notes on {', '.join(shown)} that no other note supersedes"
+    if unshown:
+        scope += f"; none shown for {', '.join(unshown)}"
+    lines = [f"# khive graph ({scope})"]
+    for note in notes:
+        created_at = note.get("created_at")
+        kind = note.get("kind")
+        label = f"{kind}: " if kind else ""
+        text = f"{label}{note.get('content')}"
+        lines.append(f"- [{created_at}] {text}" if created_at else f"- {text}")
+    return "\n".join(lines)
+
+
 def _ns_kwarg(namespace: str | None) -> str:
     """The ``, namespace="..."`` ops fragment when a namespace is pinned, else ""."""
     return f", namespace={json.dumps(namespace)}" if namespace else ""
@@ -505,7 +597,15 @@ class KhiveInjectionProvider:
         query = self._build_query(branch, instruction)
 
         try:
-            blocks = [b for b in (await self._recall(query), await self._maybe_compose(query)) if b]
+            blocks = [
+                b
+                for b in (
+                    await self._recall(query),
+                    await self._graph_block(),
+                    await self._maybe_compose(query),
+                )
+                if b
+            ]
         except Exception as exc:
             self._degradation_reason.set(f"transport_failure:{type(exc).__name__}")
             logger.warning(
@@ -518,8 +618,10 @@ class KhiveInjectionProvider:
             return None
 
         text = "\n".join(blocks)
-        cap = self.policy.recall.max_tokens + (
-            self.policy.compose.max_tokens if self.policy.compose.enabled else 0
+        cap = (
+            self.policy.recall.max_tokens
+            + (self.policy.compose.max_tokens if self.policy.compose.enabled else 0)
+            + (self.policy.graph.max_tokens if self.policy.graph.enabled else 0)
         )
         truncated = _truncate(text, cap)
         if not truncated:
@@ -647,3 +749,130 @@ class KhiveInjectionProvider:
             reason = "op_refused:knowledge.compose"
             self._degradation_reason.set(reason)
         return _render_compose(result)
+
+    def _graph_unavailable(self, reason: str, detail: str) -> str:
+        self._degradation_reason.set(reason)
+        return f"# khive graph unavailable\n- {detail}"
+
+    async def _graph_block(self) -> str | None:
+        """The graph block, with a transport failure of the graph read rendered as unavailable
+        so it costs only this block and never the recall or compose blocks beside it."""
+        try:
+            return await self._maybe_graph()
+        except Exception as exc:
+            logger.warning(
+                "KhiveInjectionProvider graph read failed; rendering the graph block as unavailable",
+                exc_info=True,
+            )
+            return self._graph_unavailable(
+                f"transport_failure:{type(exc).__name__}",
+                "khive could not be reached for the graph read",
+            )
+
+    async def _maybe_graph(self) -> str | None:
+        """Render the notes on the policy's anchors that no other note supersedes.
+
+        A superseded note keeps ``status: active`` in its own record, and an anchor's incoming
+        ``annotates`` edges include it beside the note that replaced it. So each candidate is
+        checked for an incoming ``supersedes`` edge, and only a note with none is rendered. The
+        candidates are up to twice ``limit`` annotating notes, taken from the anchors in turn
+        (each anchor's first note in khive's neighbor order, then each one's second, and so on),
+        so one anchor with many notes cannot fill the cap and leave the others unread. Of the
+        current notes read, the newest ``limit`` are rendered, and the header names the anchors
+        they annotate. A note whose own record is not ``status: active`` is skipped as well;
+        ``get`` returns no soft-deleted record unless asked with ``include_deleted``, and this
+        read never asks. A refused op or an answer that cannot be read renders the block as
+        unavailable, never the notes that could not be checked.
+        """
+        graph = self.policy.graph
+        if not graph.enabled:
+            return None
+        ns = _ns_kwarg(self.policy.namespace)
+        cap = 2 * graph.limit
+        anchor_ops = [
+            f'neighbors(id={json.dumps(anchor)}, direction="incoming", '
+            f'relations=["annotates"], limit={cap}{ns})'
+            for anchor in graph.anchors
+        ]
+        response = await _call_khive(f"[{', '.join(anchor_ops)}]", self._mcp_config)
+        answers = _op_results(response, len(anchor_ops))
+        if answers is None:
+            return self._graph_unavailable(
+                "unreadable_response:neighbors", "khive returned no readable answer for the anchors"
+            )
+        per_anchor: list[list[str]] = []
+        annotated: dict[str, set[str]] = {}
+        for anchor, answer in zip(graph.anchors, answers, strict=True):
+            if not _op_ok(answer):
+                return self._graph_unavailable(
+                    "op_refused:neighbors",
+                    f"anchor {anchor!r}: {_first_op_error({'results': [answer]})}",
+                )
+            hits = _neighbor_hits(answer.get("result"))
+            if hits is None:
+                return self._graph_unavailable(
+                    "unreadable_response:neighbors",
+                    f"anchor {anchor!r}: khive returned no readable list of notes",
+                )
+            ids: list[str] = []
+            for hit in hits:
+                note_id = hit.get("id") if isinstance(hit, dict) else None
+                if isinstance(note_id, str) and note_id:
+                    ids.append(note_id)
+                    annotated.setdefault(note_id, set()).add(anchor)
+            per_anchor.append(ids)
+        candidates: list[str] = []
+        for rank in range(cap):
+            for ids in per_anchor:
+                if rank < len(ids) and ids[rank] not in candidates:
+                    candidates.append(ids[rank])
+        candidates = candidates[:cap]
+        if not candidates:
+            return None
+
+        check_ops: list[str] = []
+        for note_id in candidates:
+            check_ops.append(
+                f'neighbors(id={json.dumps(note_id)}, direction="incoming", '
+                f'relations=["supersedes"], limit=1{ns})'
+            )
+            check_ops.append(f"get(id={json.dumps(note_id)}{ns})")
+        response = await _call_khive(f"[{', '.join(check_ops)}]", self._mcp_config)
+        answers = _op_results(response, len(check_ops))
+        if answers is None:
+            return self._graph_unavailable(
+                "unreadable_response:neighbors", "khive returned no readable answer for the notes"
+            )
+        notes: list[tuple[str, dict]] = []
+        for index, note_id in enumerate(candidates):
+            superseding, record = answers[2 * index], answers[2 * index + 1]
+            if not _op_ok(superseding):
+                return self._graph_unavailable(
+                    "op_refused:neighbors",
+                    f"note {note_id!r}: {_first_op_error({'results': [superseding]})}",
+                )
+            hits = _neighbor_hits(superseding.get("result"))
+            if hits is None:
+                return self._graph_unavailable(
+                    "unreadable_response:neighbors",
+                    f"note {note_id!r}: khive returned no readable list of superseding notes",
+                )
+            if not _op_ok(record):
+                return self._graph_unavailable(
+                    "op_refused:get", f"note {note_id!r}: {_first_op_error({'results': [record]})}"
+                )
+            body = record.get("result")
+            if not isinstance(body, dict) or "content" not in body:
+                return self._graph_unavailable(
+                    "unreadable_response:get", f"note {note_id!r}: khive returned no readable note"
+                )
+            # Any superseding hit hides the note whatever it holds: a misread fails toward hiding.
+            if not hits and body.get("status") == "active":
+                notes.append((note_id, body))
+        if not notes:
+            return None
+        notes.sort(key=lambda note: str(note[1].get("created_at") or ""), reverse=True)
+        rendered = notes[: graph.limit]
+        shown = [a for a in graph.anchors if any(a in annotated[n] for n, _ in rendered)]
+        unshown = [a for a in graph.anchors if a not in shown]
+        return _render_graph(shown, unshown, [body for _, body in rendered])

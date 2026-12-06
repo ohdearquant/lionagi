@@ -319,8 +319,9 @@ def role_profile_injection(role: str) -> Any:
 
 def _refuse_unloaded_stage_profile(role: str, failure: Exception | None) -> None:
     """Refuse a stage whose role's profile did not load when the profile's file names
-    ``deny_read`` or ``read_roots``, or cannot be read; return otherwise, leaving the stage on
-    its other settings. ``failure`` is the load error, or None when no profile was found."""
+    ``deny_read``, ``read_roots`` or ``read_only``, or cannot be read; return otherwise,
+    leaving the stage on its other settings. ``failure`` is the load error, or None when no
+    profile was found."""
     from lionhub.orchestration.spawn import _profile_files_naming_deny_read  # noqa: PLC0415
 
     named = _profile_files_naming_deny_read(role)
@@ -331,8 +332,8 @@ def _refuse_unloaded_stage_profile(role: str, failure: Exception | None) -> None
     raise ConfigurationError(
         f"agent profile {role!r} did not load{why}, and " + "; ".join(named) + ": an engine "
         "stage whose profile does not load runs on its other settings, so the profile's "
-        "deny_read or read_roots entries could not be shown to hold. Fix the profile so it "
-        "loads, or remove deny_read and read_roots from it."
+        "deny_read, read_roots or read_only could not be shown to hold. Fix the profile so it "
+        "loads, or remove deny_read, read_roots and read_only from it."
     )
 
 
@@ -366,7 +367,7 @@ def _refuse_stage_deny_read(role: str) -> None:
         return
     except ConfigurationError as exc:
         # Every loader refusal about either key names it; read as absent, the entries would drop.
-        if "deny_read" in str(exc) or "read_roots" in str(exc):
+        if any(key in str(exc) for key in ("deny_read", "read_roots", "read_only")):
             raise
         _refuse_unloaded_stage_profile(role, exc)
         return
@@ -387,6 +388,13 @@ def _refuse_stage_deny_read(role: str) -> None:
             role,
             "an engine stage takes only the model and effort from its role's profile, so "
             "nothing carries the roots to the stage's child, as `li agent` does",
+        )
+    if getattr(profile, "read_only", False):
+        raise ConfigurationError(
+            f"agent profile {role!r} declares read_only, which this run cannot hold: an engine "
+            "stage takes only the model and effort from its role's profile, so nothing keeps "
+            "the stage's child from writing its working directory. Run the profile with "
+            "`li agent`, or remove read_only from it."
         )
 
 

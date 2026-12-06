@@ -134,6 +134,36 @@ def _hold_profile_read_roots(
         )
 
 
+def _hold_profile_read_only(
+    models: list, sandbox_profile: str | None, enabled: bool | None = None
+) -> None:
+    """Hand the agent profile's ``read_only`` to every model, refusing one that cannot hold it.
+
+    ``enabled`` is the loaded profile's flag; ``None`` loads the profile named
+    ``sandbox_profile`` for it. Only the Antigravity CLI holds it, in the macOS sandbox policy
+    lionagi runs it under (ADR-0041 Amendment 15); its endpoint takes it as
+    ``profile_read_only`` in its config kwargs, so a restored model keeps it. Every other model
+    refuses the build, naming what is missing.
+
+    Raises:
+        ConfigurationError: the profile sets ``read_only`` and a model here cannot hold it, or
+            the child sandbox is switched off.
+    """
+    from .child_sandbox import _declared_read_only, refuse_unheld_read_only
+
+    if enabled is None:
+        enabled = _declared_read_only(sandbox_profile)
+    if not enabled:
+        return
+    for model in models:
+        refuse_unheld_read_only(
+            sandbox_profile,
+            _canonical_provider(model.endpoint.config.provider),
+            is_cli=bool(model.is_cli),
+        )
+        model.endpoint.config.kwargs["profile_read_only"] = True
+
+
 def _api_effort_kwargs(provider: str, model: str, effort: str, *, origin: str = "explicit") -> dict:
     """Map an explicitly requested effort to the provider's request fields.
 
@@ -727,6 +757,7 @@ async def create_agent(
             endpoint.config.kwargs["child_sandbox"] = policy.to_dict()
     _hold_profile_deny_read(models, spec, sandbox_profile)
     _hold_profile_read_roots(models, spec, sandbox_profile)
+    _hold_profile_read_only(models, sandbox_profile)
     branch.metadata[CREATE_AGENT_BRANCH_ORIGIN_KEY] = True
 
     system_message = spec.build_system_message()
@@ -1143,6 +1174,7 @@ def _register_providers(
 
     from lionhub.tools.khive_injection import (
         ComposePolicy,
+        GraphPolicy,
         KhiveInjectionPolicy,
         KhiveInjectionProvider,
         RecallPolicy,
@@ -1170,6 +1202,7 @@ def _register_providers(
                 "recall": RecallPolicy,
                 "compose": ComposePolicy,
                 "writeback": WritebackPolicy,
+                "graph": GraphPolicy,
             }
             for field_name, policy_type in nested_policy_types.items():
                 value = policy_kwargs.get(field_name)
