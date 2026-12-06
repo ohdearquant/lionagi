@@ -213,6 +213,55 @@ def test_claude_code_limits_are_not_recorded_whatever_the_error_says(logins, mon
     assert (main["last_limit"], main["last_limit_reason"]) == (None, accounts.LIMIT_NOT_RECORDED)
 
 
+def test_a_run_that_moved_credits_the_account_that_refused_it(logins, monkeypatch):
+    """The run ends on the account it moved to and counts there; each quota refusal of an
+    attempt is the last limit of the account that refused it, whatever the final error."""
+    run = {
+        "account": "solo",
+        "account_provider": "claude_code",
+        "account_attempts": [
+            {
+                "account": "main",
+                "account_provider": "claude_code",
+                "reason": "x",
+                "error_class": "ProviderQuotaExhaustedError",
+            },
+            {
+                "account": "solo",
+                "account_provider": "claude_code",
+                "reason": "x",
+                "error_class": "ProviderAuthError",
+            },
+        ],
+    }
+    statuses = [_status("r-moved", terminal=True, hours_ago=1, run=run)]
+    _with_jobs(monkeypatch, statuses)
+
+    rows = _rows(accounts.account_list())
+
+    main, solo = rows[("claude_code", "main")], rows[("claude_code", "solo")]
+    assert main["last_limit"] == {
+        "run_id": "r-moved",
+        "at": statuses[0]["finished_at"],
+        "reset_text": None,
+    }
+    assert (main["last_limit_reason"], main["completed_24h"]) == (None, 0)
+    assert (solo["last_limit"], solo["last_limit_reason"]) == (None, accounts.LIMIT_NOT_RECORDED)
+    assert solo["completed_24h"] == 1
+
+
+def test_a_codex_run_whose_allocation_ran_out_is_its_accounts_last_limit(logins, monkeypatch):
+    error = QUOTA.format(at="Nov 22nd, 2026 3:32 PM").replace(
+        "ProviderQuotaError", "ProviderQuotaExhaustedError", 1
+    )
+    run = {"account": "work", "account_provider": "codex", "error": error}
+    _with_jobs(monkeypatch, [_status("r", terminal=True, hours_ago=1, run=run)])
+
+    work = _rows(accounts.account_list())[("codex", "work")]
+
+    assert work["last_limit"]["reset_text"] == "Nov 22nd, 2026 3:32 PM"
+
+
 # ---- slots from the admission pools --------------------------------------------
 
 
