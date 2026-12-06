@@ -624,6 +624,10 @@ class OrchestrationEnv:
     # and a named file's snapshot marker keys: what a copy of a named set is written from.
     mcp_servers_as_read: dict | None = None
     mcp_snapshot_keys: dict[str, str] | None = None
+    # A written graph with a command node: the scope workspace record its commands run in, and
+    # the checkpoint writer that records each command's process group (ADR-0069 Amendment 6).
+    command_workspace: dict[str, Any] | None = None
+    command_checkpoint: Any = None
 
     def expect_worker(self, agent_id: str) -> None:
         """Declare that this run intends to run a worker under *agent_id*."""

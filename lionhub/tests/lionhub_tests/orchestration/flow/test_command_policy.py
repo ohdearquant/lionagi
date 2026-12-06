@@ -34,8 +34,7 @@ def dirs(tmp_path: Path) -> dict[str, Path]:
     made = {name: base / name for name in ("workspace", "output", "outside")}
     for path in made.values():
         path.mkdir()
-    (base / "commands").mkdir(mode=0o700)
-    made.update(make_execution_dirs(base / "commands" / "c" / "1"))
+    made.update(make_execution_dirs(base / "commands", "c", 1))
     return made
 
 

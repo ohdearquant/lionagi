@@ -533,6 +533,7 @@ def _load_checked_graph(args: argparse.Namespace):
     from lionhub.orchestration.flow.graph import (
         FlowGraphError,
         check_graph,
+        check_graph_commands,
         check_graph_models,
         graph_flag_refusal,
         load_graph,
@@ -561,6 +562,7 @@ def _load_checked_graph(args: argparse.Namespace):
             source = load_graph(args.graph)
         check_graph(source, cwd=getattr(args, "cwd", None), max_ops=args.max_ops or 0)
         source = check_graph_models(source, cwd=getattr(args, "cwd", None))
+        source = check_graph_commands(source)
     except FlowGraphError as exc:
         log_error(str(exc))
         return None

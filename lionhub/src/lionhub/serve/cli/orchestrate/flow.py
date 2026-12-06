@@ -42,7 +42,15 @@ from lionhub.orchestration.flow.checkpoint import (
     resolve_checkpoint_target,
 )
 from lionhub.orchestration.flow.checkpoint_version import GRAPH_V2_CHECKPOINT_VERSION
+from lionhub.orchestration.flow.command import (
+    end_recorded_group,
+    make_workspace,
+    recorded_group_gone,
+    uncertain_result,
+    valid_command_record,
+)
 from lionhub.orchestration.flow.graph import (
+    COMMAND_ASSIGNEE,
     FlowGraphError,
     GraphSource,
     load_graph_record,
@@ -1023,6 +1031,8 @@ class _PlanResult:
     # completed and share no context (ADR-0069 Amendment 6 H2), and each node's start and
     # end are written to the checkpoint before it or a dependent runs (H9).
     graph_version: int | None = None
+    # Per assignment, a command node's approval record, and None for an agent node (H3).
+    node_commands: list[dict | None] = field(default_factory=list)
 
 
 @dataclass
@@ -1118,6 +1128,83 @@ def _deps_from_built_graph(builder, label_by_node: dict[str, str]) -> dict[str, 
     return deps
 
 
+_FLOW_COMMAND_OPERATION = "flow_command"
+
+
+def _valid_workspace_record(record: Any) -> bool:
+    """Whether *record* has the shape :func:`make_workspace` gives, as a checkpoint must."""
+    return (
+        isinstance(record, dict)
+        and set(record) == {"path", "device", "inode"}
+        and isinstance(record["path"], str)
+        and Path(record["path"]).is_absolute()
+        and type(record["device"]) is int
+        and type(record["inode"]) is int
+    )
+
+
+# The checkpoint config key holding a written graph's top-level workspace record (H6).
+COMMAND_WORKSPACE_KEY = "command_workspace"
+
+
+def _command_operation(env: OrchestrationEnv):
+    """The session operation a command node runs as (ADR-0069 Amendment 6 H3).
+
+    It reads the results of the nodes the command names out of the context the executor
+    gives it, takes the execution number the node's ``started`` transition wrote, and writes
+    the process group to the checkpoint once the command has started. A result other than
+    ``completed`` fails the node and is kept as its result (H2).
+    """
+    from lionagi._errors import ConfigurationError
+    from lionagi.operations.flow import _ResultKeptError
+    from lionhub.agent.child_sandbox import configured_deny_read
+    from lionhub.orchestration.flow.command import not_run_result, run_command_node
+
+    async def flow_command(
+        *,
+        command_node: str,
+        command: dict[str, Any],
+        needs: dict[str, str],
+        context: Any = None,
+    ) -> dict[str, Any]:
+        results: dict[str, Any] = {}
+        if isinstance(context, dict):
+            for op_id, name in needs.items():
+                if f"{op_id}_result" in context:
+                    results[name] = context[f"{op_id}_result"]
+        writer: CheckpointWriter | None = getattr(env, "command_checkpoint", None)
+        entry = (writer.ops.get(command_node) if writer is not None else None) or {}
+        execution = entry["execution"] if type(entry.get("execution")) is int else 1
+
+        async def on_started(group: dict[str, Any]) -> None:
+            if writer is not None:
+                await writer.record_group(command_node, group)
+
+        try:
+            deny_read = configured_deny_read()
+        except ConfigurationError as exc:
+            result = not_run_result(command["deadline_seconds"], "command.launch_failed", str(exc))
+        else:
+            result = await run_command_node(
+                command,
+                node_id=command_node,
+                execution=execution,
+                results=results,
+                workspace=env.command_workspace,
+                output_dir=env.run.agent_artifact_dir(command_node),
+                executions_root=env.run.state_root / "commands",
+                deny_read=deny_read,
+                on_started=on_started,
+            )
+        if result["status"] != "completed":
+            raise _ResultKeptError(
+                f"command node {command_node!r} ended {result['status']}", result
+            )
+        return result
+
+    return flow_command
+
+
 async def _build_dag(
     env: OrchestrationEnv,
     prompt: str,
@@ -1161,13 +1248,37 @@ async def _build_dag(
     contained_worker_profiles: dict[str, str] = {}
     spawn_assignees = sorted({ta.assignee for ta in assignments})
 
+    commands = getattr(plan_result, "node_commands", None) or [None] * len(assignments)
+
     # The plan is the run's own statement of which workers it will have, made
     # before any of them is built. Recording it here is what lets finalization
-    # notice a worker that was launched without being given a directory.
-    for agent_id in agent_ids:
-        env.expect_worker(agent_id)
+    # notice a worker that was launched without being given a directory. A command
+    # node has no worker.
+    for agent_id, command in zip(agent_ids, commands, strict=True):
+        if command is None:
+            env.expect_worker(agent_id)
+    if any(command is not None for command in commands):
+        env.session.register_operation(
+            _FLOW_COMMAND_OPERATION, _command_operation(env), update=True
+        )
 
     for i, ta in enumerate(assignments):
+        if commands[i] is not None:
+            # A command node runs its approved argv and builds no worker (H3). It receives
+            # the results of the nodes it names, by node id, in its input file.
+            node_ids.append(
+                env.builder.add_operation(
+                    _FLOW_COMMAND_OPERATION,
+                    branch=env.session.default_branch,
+                    depends_on=[node_ids[j] for j in dep_indices[i]],
+                    node_id=agent_ids[i],
+                    command_node=agent_ids[i],
+                    command=commands[i],
+                    needs={str(node_ids[j]): agent_ids[j] for j in dep_indices[i]},
+                )
+            )
+            worker_models.append(COMMAND_ASSIGNEE)
+            continue
         w_model_override = pool[i % len(pool)] if pool else None
         planned_settings = getattr(plan_result, "node_settings", None)
         node_settings = planned_settings[i] if planned_settings else {}
@@ -1640,6 +1751,67 @@ def _drop_spawns_under_rerun_parents(
         remaining = keep
 
 
+# How a node a resume may rerun ended: ``timed_out`` and ``uncertain`` are a command's (H9).
+_ENDED_UNFINISHED = ("failed", "timed_out", "uncertain")
+
+
+def _still_uncertain(entry: dict) -> bool:
+    """Whether *entry* is an uncertain command whose process group is not confirmed gone."""
+    response = entry.get("response")
+    return entry.get("status") == "uncertain" and not (
+        isinstance(response, dict) and response.get("group_gone") is True
+    )
+
+
+def _held_command_refusal(agent_id: str, entry: dict) -> str:
+    """Why --retry-failed leaves the uncertain command *agent_id* as it is (H9)."""
+    group = entry.get("group") if isinstance(entry.get("group"), dict) else {}
+    pgid = group.get("pgid")
+    if pgid is None:
+        return (
+            f"--retry-failed does not reopen command node {agent_id!r}: it is uncertain and no "
+            "process group was recorded for it, so nothing can show that a copy of it is no "
+            "longer running; it stays uncertain and the nodes that need it stay skipped. Start "
+            "a fresh run to run it again."
+        )
+    return (
+        f"--retry-failed does not reopen command node {agent_id!r}: it is uncertain, and a live "
+        f"process still holds its recorded process group id {pgid}, so a copy of it may still "
+        "be running; it stays uncertain and the nodes that need it stay skipped. Wait for, or "
+        f"end, the processes holding group id {pgid}, then resume again, or start a fresh run."
+    )
+
+
+async def _settle_interrupted_commands(
+    ops: dict[str, dict], agent_ids: list[str], node_commands: list[dict | None]
+) -> dict[str, dict]:
+    """The ops of a resumed run once each unsettled command is settled (ADR-0069 Amendment 6 H9).
+
+    A command found ``started`` and not ended has its recorded group ended, only while a live
+    process has the recorded leader's pid and start time, and is recorded ``uncertain`` with
+    ``group_gone`` saying whether the group is then confirmed empty, or null when it could not
+    be shown to be the command's. An ``uncertain`` command whose group is not confirmed gone
+    has the group looked at again, never signalled: when no live process holds its id,
+    ``group_gone`` becomes true and ``--retry-failed`` can reopen it.
+    """
+    settled = dict(ops)
+    for agent_id, command in zip(agent_ids, node_commands, strict=True):
+        op = settled.get(agent_id)
+        if command is None or not isinstance(op, dict):
+            continue
+        if op.get("status") == "started":
+            gone = await end_recorded_group(op.get("group"))
+            settled[agent_id] = {
+                **op,
+                "status": "uncertain",
+                "response": uncertain_result(command["deadline_seconds"], gone),
+            }
+        elif _still_uncertain(op) and recorded_group_gone(op.get("group")):
+            response = op.get("response") if isinstance(op.get("response"), dict) else {}
+            settled[agent_id] = {**op, "response": {**response, "group_gone": True}}
+    return settled
+
+
 def _apply_checkpoint_precompletion(
     env: OrchestrationEnv,
     plan_result: _PlanResult,
@@ -1667,10 +1839,16 @@ def _apply_checkpoint_precompletion(
 
     failed_agent_ids = []
     failed_node_ids = set()
+    # Uncertain commands --retry-failed may not reopen: a copy may still be running (H9).
+    held: dict[str, dict] = {}
     for agent_id, node_id in zip(plan_result.agent_ids, dag_state.node_ids, strict=True):
-        if (checkpoint_ops.get(agent_id) or {}).get("status") == "failed":
+        entry = checkpoint_ops.get(agent_id) or {}
+        if entry.get("status") in _ENDED_UNFINISHED:
             failed_agent_ids.append(agent_id)
-            failed_node_ids.add(str(node_id))
+            if _still_uncertain(entry):
+                held[agent_id] = entry
+            else:
+                failed_node_ids.add(str(node_id))
     failed_spawned_ids = [
         entry["node_id"] for entry in (checkpoint_spawned or []) if entry.get("status") == "failed"
     ]
@@ -1714,7 +1892,12 @@ def _apply_checkpoint_precompletion(
         if entry and entry.get("status") == "completed":
             node.execution.status = EventStatus.COMPLETED
             node.execution.response = entry.get("response")
-        elif entry and entry.get("status") == "failed" and not retry_failed:
+        elif (
+            entry
+            and entry.get("status") in _ENDED_UNFINISHED
+            and (not retry_failed or agent_id in held)
+        ):
+            # Replayed as it ended, so the nodes that need it are skipped again.
             node.execution.status = EventStatus.FAILED
             node.execution.response = entry.get("response")
         elif node.metadata.get("inherit_context"):
@@ -1722,6 +1905,10 @@ def _apply_checkpoint_precompletion(
             # about to run for real, so it needs the same context its first
             # attempt had and resume cannot restore it either.
             degraded.append(agent_id)
+
+    if retry_failed:
+        for agent_id, entry in held.items():
+            _warn(_held_command_refusal(agent_id, entry))
 
     if degraded and not allow_degraded_context:
         raise FlowResumeError(
@@ -1777,6 +1964,17 @@ async def _execute_dag(
         if _graph_v2
         else {}
     )
+    # The planned nodes that are commands (H3): their output directory is their own, and one
+    # that timed out is recorded so.
+    _command_agents = {
+        agent_id
+        for agent_id, command in zip(
+            agent_ids,
+            getattr(plan_result, "node_commands", None) or [None] * len(agent_ids),
+            strict=True,
+        )
+        if command is not None
+    }
     deps_by_node = dag_state.deps_by_node
     worker_models = dag_state.worker_models
     role_base = dag_state.role_base
@@ -1991,6 +2189,8 @@ async def _execute_dag(
         )
         with contextlib.suppress(Exception):
             await _checkpoint_writer.flush()
+    # A command node writes its process group through the run's writer once it starts (H3).
+    env.command_checkpoint = _checkpoint_writer
 
     await _persist_session_phase(env, "executing")
     if reactive:
@@ -2254,6 +2454,13 @@ async def _execute_dag(
             outcome = "completed"
         else:
             outcome = "failed"
+            kept = executor.results.get(operation.id)
+            if (
+                agent_id in _command_agents
+                and isinstance(kept, dict)
+                and kept.get("status") == "timed_out"
+            ):
+                outcome = "timed_out"
         await _checkpoint_writer.record(
             agent_id,
             status=outcome,
@@ -2995,6 +3202,9 @@ async def _execute_dag(
 
     def _record_result(result: dict) -> None:
         agent_results.append(result)
+        if result["agent_id"] in _command_agents:
+            # A command's output directory is its own: the run writes nothing into it (H3).
+            return
         with contextlib.suppress(OSError):
             agent_dir = env.run.agent_artifact_dir(result["agent_id"])
             agent_dir.mkdir(parents=True, exist_ok=True)
@@ -3518,6 +3728,7 @@ async def _run_flow(
     mcp_launch_dir: str | None = None,
     mcp_config_named: str | None = None,
     graph_source: GraphSource | None = None,
+    command_workspace: dict | None = None,
     **legacy_kwargs,
 ) -> tuple[str, str]:
     """Returns (output, terminal_status).
@@ -3813,6 +4024,15 @@ async def _run_flow(
                 # a resume checks it against (ADR-0048 Amendment 1 H2 rule 6).
                 write_graph_copy(env.run.state_root, graph_source)
                 _checkpoint_config["graph"] = graph_source.record()
+                if not dry_run and any(node.kind == "command" for node in graph_source.nodes):
+                    # The top-level scope's workspace, a command's working directory: made
+                    # once for the run, owner-only, and kept by every resume of it (H6).
+                    if command_workspace is None:
+                        command_workspace = make_workspace(env.run.state_root / "workspace")
+                    elif not _valid_workspace_record(command_workspace):
+                        raise FlowResumeError("Checkpoint has an invalid workspace record.")
+                    env.command_workspace = command_workspace
+                    _checkpoint_config[COMMAND_WORKSPACE_KEY] = command_workspace
 
             inner_kw = dict(
                 env=env,
@@ -4113,11 +4333,19 @@ async def _run_flow_inner(
                         "node",
                         "settings",
                         "availability",
+                        "command",
                     )
                 }
             )
             for entry in plan_entries
         ]
+        # A command node's plan entry carries the approval it was given at submit, which every
+        # launch uses (H3).
+        node_commands = [entry.get("command") for entry in plan_entries]
+        if any(
+            command is not None and not valid_command_record(command) for command in node_commands
+        ):
+            raise FlowResumeError("Checkpoint has an invalid command node record.")
         # A version 2 graph's plan entry carries what its node sets; a resume builds the
         # worker from that record, never from the graph file.
         node_settings = [entry.get("node", {}) for entry in plan_entries]
@@ -4143,6 +4371,18 @@ async def _run_flow_inner(
         graph_fields, agent_ids, dep_indices = graph_source.plan()
         assignments = [TaskAssignment(**fields) for fields in graph_fields]
         node_settings = graph_source.node_settings()
+        node_commands = graph_source.node_commands()
+        unapproved = sorted(
+            node.id
+            for node in graph_source.nodes
+            if node.kind == "command" and node.id not in graph_source.commands
+        )
+        if unapproved:
+            # check_graph_commands runs at submit; a graph that skipped it never runs a command.
+            raise FlowPlanError(
+                f"command node(s) {', '.join(unapproved)} have no approval record; the graph "
+                "was not checked against flow_commands"
+            )
         for ta in assignments:
             env._name_counts[ta.assignee] = env._name_counts.get(ta.assignee, 0) + 1
         t_plan = 0.0
@@ -4217,6 +4457,7 @@ async def _run_flow_inner(
         except ValueError as exc:
             raise FlowPlanError(str(exc)) from exc
         node_settings = [{} for _ in assignments]
+        node_commands = [None for _ in assignments]
 
     # --workers overrides model only; --bare also drops profiles (distinct behaviors).
     pool = [s.strip() for s in workers_str.split(",")] if workers_str else []
@@ -4338,7 +4579,17 @@ async def _run_flow_inner(
         budget_preambles=budget_preambles,
         node_settings=node_settings,
         graph_version=graph_source.version if graph_source is not None else None,
+        node_commands=node_commands,
     )
+
+    if resume_checkpoint is not None and any(command is not None for command in node_commands):
+        # Each command found started and not ended is settled before anything is built (H9).
+        resume_checkpoint = {
+            **resume_checkpoint,
+            "ops": await _settle_interrupted_commands(
+                resume_checkpoint.get("ops") or {}, agent_ids, node_commands
+            ),
+        }
 
     restored_spawn_count = len((resume_checkpoint or {}).get("spawned") or [])
     max_spawn = _remaining_spawn_capacity(max_ops, len(assignments), restored_spawn_count)
@@ -4376,6 +4627,8 @@ async def _run_flow_inner(
             availability = graph_source.availability if graph_source is not None else {}
             for i, entry in enumerate(checkpoint_plan):
                 entry["node"] = node_settings[i]
+                if node_commands[i] is not None:
+                    entry["command"] = node_commands[i]
                 # What the node's account said at submit of the model the node names, or that
                 # a node naming none was not checked (H7).
                 if agent_ids[i] in availability:

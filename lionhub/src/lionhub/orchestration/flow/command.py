@@ -67,7 +67,10 @@ __all__ = (
     "recorded_group_gone",
     "resolve_executable",
     "run_command",
+    "run_command_node",
     "settings_label",
+    "uncertain_result",
+    "valid_command_record",
     "workspace_replaced",
     "write_input_file",
 )
@@ -382,14 +385,17 @@ def workspace_replaced(record: Mapping[str, Any]) -> str | None:
     return None
 
 
-def make_execution_dirs(base: Path) -> dict[str, Path]:
-    """Fresh, owner-only directories for one execution of a command, under *base*.
+def make_execution_dirs(root: Path, node_id: str, execution: int) -> dict[str, Path]:
+    """Fresh, owner-only directories for one execution of a command, at
+    ``root/<node_id>/<execution>``.
 
-    *base* must not exist yet. It holds the input file, which no write root of the command
-    contains, and ``scratch``, the command's private temporary directory, holding its ``HOME``
-    and its ``TMPDIR``.
+    *root* and the node's directory are made when missing; the execution's must not exist
+    yet. It holds the input file, which no write root of the command contains, and
+    ``scratch``, the command's private temporary directory, holding its ``HOME`` and its
+    ``TMPDIR``.
     """
-    _private_dir(base.parent, exist_ok=True)
+    _private_dir(root, exist_ok=True)
+    base = _private_dir(root / node_id, exist_ok=True) / str(execution)
     _private_dir(base, exist_ok=False)
     scratch = _private_dir(base / "scratch", exist_ok=False)
     return {
@@ -708,3 +714,112 @@ async def end_recorded_group(group: Any) -> bool | None:
         signal_group_if_witnessed(pgid, witnesses, sig)
         await _wait_group_empty(pgid, END_GRACE_SECONDS)
     return not _group_has_members(pgid)
+
+
+def uncertain_result(deadline_seconds: int, group_gone: bool | None) -> dict[str, Any]:
+    """The result a resume records for a command it found started and not ended (H9)."""
+    return {
+        **not_run_result(
+            deadline_seconds,
+            "command.interrupted",
+            "the run ended while the command was running, so how the command ended is unknown",
+        ),
+        "status": "uncertain",
+        "group_gone": group_gone,
+    }
+
+
+_RECORD_KEYS = frozenset({"argv", "deadline_seconds", "entry", "executable", "sha256"})
+
+
+def valid_command_record(record: Any) -> bool:
+    """Whether *record* has the shape :func:`approve_command` gives, as a checkpoint must."""
+    if not isinstance(record, dict) or set(record) != _RECORD_KEYS:
+        return False
+    raw = record["entry"]
+    # A recorded entry is written out whole, so an entry that set no limit holds None, which
+    # the settings file itself may not hold.
+    if (
+        isinstance(raw, dict)
+        and "max_deadline_seconds" in raw
+        and raw["max_deadline_seconds"] is None
+    ):
+        raw = {key: value for key, value in raw.items() if key != "max_deadline_seconds"}
+    try:
+        entry = _entry(raw, "the recorded entry")
+    except CommandApprovalError:
+        return False
+    argv, digest = record["argv"], record["sha256"]
+    limit = entry["max_deadline_seconds"] or MAX_DEADLINE_SECONDS
+    return (
+        entry == record["entry"]
+        and argv == entry["argv"]
+        and _deadline_in_range(record["deadline_seconds"])
+        and record["deadline_seconds"] <= limit
+        and isinstance(record["executable"], str)
+        and os.path.isabs(record["executable"])
+        and isinstance(digest, str)
+        and len(digest) == 64
+        and all(c in "0123456789abcdef" for c in digest)
+    )
+
+
+async def run_command_node(
+    record: Mapping[str, Any],
+    *,
+    node_id: str,
+    execution: int,
+    results: Mapping[str, Any],
+    workspace: Mapping[str, Any],
+    output_dir: Path,
+    executions_root: Path,
+    deny_read: Sequence[str],
+    on_started: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+) -> dict[str, Any]:
+    """One execution of the approved command *record* names (ADR-0069 Amendment 6 H3).
+
+    Before the launch the workspace must still be the directory the run made
+    (``workspace.replaced``) and :func:`check_before_launch` must pass; otherwise the result
+    says why and nothing starts. The execution's input file holds *results*, by node id, and
+    the command runs from the workspace under :meth:`SeatbeltPolicy.for_command`, as
+    ``[record["executable"], *argv[1:]]``: the path checked is the path launched.
+    """
+    from lionagi._errors import ConfigurationError
+    from lionhub.tools._seatbelt import SeatbeltPolicy
+
+    deadline = record["deadline_seconds"]
+    replaced = workspace_replaced(workspace)
+    if replaced is not None:
+        return not_run_result(deadline, "workspace.replaced", replaced)
+    refusal = check_before_launch(record)
+    if refusal is not None:
+        return not_run_result(deadline, *refusal)
+    output_dir.parent.mkdir(parents=True, exist_ok=True)
+    _private_dir(output_dir, exist_ok=True)
+    dirs = make_execution_dirs(executions_root, node_id, execution)
+    write_input_file(dirs["input"], {"inputs": {}, "results": dict(results)})
+    env = build_command_env(
+        record["entry"]["env"],
+        home=str(dirs["home"]),
+        tmpdir=str(dirs["tmp"]),
+        input_file=str(dirs["input"]),
+        output_dir=str(output_dir),
+    )
+    try:
+        policy = SeatbeltPolicy.for_command(
+            workspace["path"],
+            output_dir,
+            dirs["scratch"],
+            network=record["entry"]["network"],
+            deny_read=deny_read,
+        )
+    except ConfigurationError as exc:
+        return not_run_result(deadline, "command.launch_failed", str(exc))
+    return await run_command(
+        [record["executable"], *record["argv"][1:]],
+        cwd=workspace["path"],
+        env=env,
+        deadline_seconds=deadline,
+        sandbox=policy,
+        on_started=on_started,
+    )
