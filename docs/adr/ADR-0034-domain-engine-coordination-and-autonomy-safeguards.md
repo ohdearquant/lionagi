@@ -174,7 +174,9 @@ digest covers the dimensions, the verification severities, the clean verificatio
 switch, and the role, model and effort of each stage. The coding digest covers the
 experiment reference, the resolved workspace path, the role, model and effort of the
 plan and implement stages, and the implementer's tools, permissions, MCP servers and
-extra prompt. The file is rewritten atomically after each unit. A unit counts as
+extra prompt. An engine given a pack adds that pack's model, effort, default modes and
+policy text for each of those roles to both digests; without one the digest is
+unchanged. The file is rewritten atomically after each unit. A unit counts as
 completed only once its events are written. A write that fails is reported as a
 `checkpoint_write_failed` notice naming the unit, and the run goes on; the file keeps
 its last complete state, so a resume repeats that unit.
