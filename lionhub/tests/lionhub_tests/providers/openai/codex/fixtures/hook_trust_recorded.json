@@ -1,0 +1,311 @@
+{
+  "cli_version": "codex-cli 0.173.0",
+  "method": "app-server hooks/list currentHash",
+  "note": "Each entry is one hook as declared in a hooks.json, with the hash codex-cli computed for it: the value it compares a hook's trusted_hash against. The hooks were declared under a scratch codex home with neutral commands, and none was trusted there.",
+  "entries": [
+    {
+      "event": "PreToolUse",
+      "matcher": "Bash",
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:39057ebd30cc98418da09c661f1ff844e076ba83820ea7f8a14b085993f1a440",
+      "key_tail": "pre_tool_use:0:0",
+      "cli_matcher": "Bash"
+    },
+    {
+      "event": "PreToolUse",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "printf ok",
+        "timeout": 7,
+        "statusMessage": "checking"
+      },
+      "hash": "sha256:2a60e2ff931ada42189146b160f0047b04a8548d316affbd2d1585e1bac13d63",
+      "key_tail": "pre_tool_use:1:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "PreToolUse",
+      "matcher": "apply_patch|Edit",
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:b6d07ea07b90dfe51c17d5674c5b816458925b7af610f7ddfef8f4b704c25f4e",
+      "key_tail": "pre_tool_use:2:0",
+      "cli_matcher": "apply_patch|Edit"
+    },
+    {
+      "event": "PreToolUse",
+      "matcher": "apply_patch|Edit",
+      "handler": {
+        "type": "command",
+        "command": "printf ok",
+        "timeout": 7,
+        "statusMessage": "checking"
+      },
+      "hash": "sha256:622039a50f2d13f09c57a50cd4b2761209b584d072afd2a34c0deedde3857230",
+      "key_tail": "pre_tool_use:2:1",
+      "cli_matcher": "apply_patch|Edit"
+    },
+    {
+      "event": "PermissionRequest",
+      "matcher": "Bash",
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:9873796ebc25697a80cea4e80a22adfbf66c107f8d744c2d0c00df72bb6dbe1a",
+      "key_tail": "permission_request:0:0",
+      "cli_matcher": "Bash"
+    },
+    {
+      "event": "PermissionRequest",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:84bfab601cd796832edd357e1b1cff50587dfa272fa1464175bc664008d5de00",
+      "key_tail": "permission_request:1:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "PostToolUse",
+      "matcher": "*",
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:e1464e7f828398397ceee34c3fdc46771ad74a893028d6922c36e09603dbde79",
+      "key_tail": "post_tool_use:0:0",
+      "cli_matcher": "*"
+    },
+    {
+      "event": "PostToolUse",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "printf ok",
+        "timeout": 7,
+        "statusMessage": "checking"
+      },
+      "hash": "sha256:dcc33cb374c323f7be6208f4342065b3d368122e1493044d456dfd858cab6158",
+      "key_tail": "post_tool_use:1:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "PreCompact",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:012f2e9bc865cc69c0ab78b2a58ef467c79f8d9403198bebc6f27599d7df6897",
+      "key_tail": "pre_compact:0:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "PreCompact",
+      "matcher": "manual",
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:7da3e4aab5f261c61629487e1326ac21a13194e82c80b352d96e68fd49a227cc",
+      "key_tail": "pre_compact:1:0",
+      "cli_matcher": "manual"
+    },
+    {
+      "event": "PostCompact",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:d0df24381aab5a933aceb90d8f92048b9102ac3b3638aaca6b7c8c7b778b4181",
+      "key_tail": "post_compact:0:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "PostCompact",
+      "matcher": "auto",
+      "handler": {
+        "type": "command",
+        "command": "printf ok",
+        "timeout": 7,
+        "statusMessage": "checking"
+      },
+      "hash": "sha256:b3a4e90e2bc738394511fa88d7a4b7ebb1c79bf3c39f439cd4df66f3fdbe7900",
+      "key_tail": "post_compact:1:0",
+      "cli_matcher": "auto"
+    },
+    {
+      "event": "SessionStart",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:696abd07fc74736ff2d809abef82925e1ea697cd2e547d73317c677b0d407441",
+      "key_tail": "session_start:0:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "SessionStart",
+      "matcher": "startup",
+      "handler": {
+        "type": "command",
+        "command": "printf ok",
+        "timeout": 7,
+        "statusMessage": "checking"
+      },
+      "hash": "sha256:b6d769602fc1add06cf15a08f26ebc26ec962d2f2b9040fa3d551dce956ea8d8",
+      "key_tail": "session_start:1:0",
+      "cli_matcher": "startup"
+    },
+    {
+      "event": "SessionEnd",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:3a77f6214a1fc904ec3c34db73f74db5d254ba7cfe462739bd9d37a130a2839f",
+      "key_tail": "session_end:0:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "SessionEnd",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "true",
+        "timeout": 2
+      },
+      "hash": "sha256:cac4e4a184b0ca3c0618ccdfde96445e82dc845cd9197642fc885a1676ce10c2",
+      "key_tail": "session_end:1:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "UserPromptSubmit",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:0c5faf9b4c95d27d454f681f22931c6d071e6b0ab11bcbf2e461c464355de34d",
+      "key_tail": "user_prompt_submit:0:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "UserPromptSubmit",
+      "matcher": "ignored",
+      "handler": {
+        "type": "command",
+        "command": "printf ok",
+        "timeout": 7,
+        "statusMessage": "checking"
+      },
+      "hash": "sha256:0dace6fb6611daa78c7cb048c741b13272f209e748e64558df6b3a47a1495a0a",
+      "key_tail": "user_prompt_submit:1:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "SubagentStart",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:f5a3b0865ba2e7cd9b490c778898f8ad06396f9bbe5e53b832cf5cee2154291f",
+      "key_tail": "subagent_start:0:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "SubagentStart",
+      "matcher": "worker",
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:012991cc5a6d959cd1721809f8a9e6aa2dcb9933d3b2bb4447838fb1725911dc",
+      "key_tail": "subagent_start:1:0",
+      "cli_matcher": "worker"
+    },
+    {
+      "event": "SubagentStop",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:b11d89b2a2dbea1b6cb200727e3def2524942c32c6eb52fb76dbf4381fda37f7",
+      "key_tail": "subagent_stop:0:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "SubagentStop",
+      "matcher": "worker",
+      "handler": {
+        "type": "command",
+        "command": "printf ok",
+        "timeout": 7,
+        "statusMessage": "checking"
+      },
+      "hash": "sha256:d390002e10097d8d5470c3e15539b171a3b12a2207ea485566eaa0eae7f5a510",
+      "key_tail": "subagent_stop:1:0",
+      "cli_matcher": "worker"
+    },
+    {
+      "event": "Stop",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:2ba34c7a02841fada06b868a093d041fd3d9de81883c789a321916b0aa118851",
+      "key_tail": "stop:0:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "Stop",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "printf ok",
+        "timeout": 7,
+        "statusMessage": "checking"
+      },
+      "hash": "sha256:26c03cabf5cbd16b70af5aa80678b29d795aaf19b9680660606906a905abbb9a",
+      "key_tail": "stop:1:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "Interrupt",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "true"
+      },
+      "hash": "sha256:fb1ffe26e8dbd2e7fb8855d602d1545f7e1b53854ebfb71aead8f18db9e7607a",
+      "key_tail": "interrupt:0:0",
+      "cli_matcher": null
+    },
+    {
+      "event": "Interrupt",
+      "matcher": null,
+      "handler": {
+        "type": "command",
+        "command": "true",
+        "timeout": 2
+      },
+      "hash": "sha256:92d2d774b78598bb5c5b07123dc153bdb2f2499691d9ca6398116de3adb18697",
+      "key_tail": "interrupt:1:0",
+      "cli_matcher": null
+    }
+  ]
+}
