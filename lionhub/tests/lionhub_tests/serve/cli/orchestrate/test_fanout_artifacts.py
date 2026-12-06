@@ -98,12 +98,12 @@ async def test_worker_write_failure_is_recorded_without_losing_other_artifacts(
         await asyncio.gather(*emits, return_exceptions=True)
         return {"operation_results": operation_results}
 
-    real_write_text = Path.write_text
+    real_replace_file = fanout_module.replace_file
 
-    def fail_first_worker(path, data, *args, **kwargs):
+    def fail_first_worker(path, data):
         if path.name == "worker_1.md":
             raise OSError("disk full")
-        return real_write_text(path, data, *args, **kwargs)
+        return real_replace_file(path, data)
 
     warnings: list[str] = []
     progress_messages: list[str] = []
@@ -119,7 +119,7 @@ async def test_worker_write_failure_is_recorded_without_losing_other_artifacts(
     monkeypatch.setattr(fanout_module, "finalize_orchestration", lambda *args, **kwargs: None)
     monkeypatch.setattr(fanout_module, "progress", progress_messages.append)
     monkeypatch.setattr(fanout_module, "warn", warnings.append, raising=False)
-    monkeypatch.setattr(Path, "write_text", fail_first_worker)
+    monkeypatch.setattr(fanout_module, "replace_file", fail_first_worker)
     monkeypatch.setattr(PlanningEngine, "new_run", lambda self, **kwargs: engine_run)
 
     _, terminal_status = await fanout_module._run_fanout("codex/model", "work", num_workers=2)

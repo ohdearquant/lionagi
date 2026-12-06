@@ -335,6 +335,32 @@ async def test_assignment_shaped_synthesis_fails_the_run_and_artifact(
     assert any("assignment" in message.lower() for message in warnings)
 
 
+async def test_a_link_under_a_worker_or_synthesis_artifact_name_is_replaced(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    """A worker may be able to write the artifact directory: a link it left under a worker
+    or the synthesis artifact's name is replaced, and what it points at is kept."""
+    env, run, session = _fanout_env(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    for victim in ("worker-victim", "synthesis-victim"):
+        (outside / victim).write_text("kept")
+    (run.artifact_root / "worker_1.md").symlink_to(outside / "worker-victim")
+    run.synthesis_path.symlink_to(outside / "synthesis-victim")
+    assignments = [TaskAssignment(task="first", assignee="worker")]
+    _wire_fanout(monkeypatch, env, assignments, _workers_then_synthesis(session, "the answer"))
+
+    await fanout_module._run_fanout("codex/model", "work", num_workers=1, with_synthesis=True)
+
+    for name in ("worker_1.md", "synthesis.md"):
+        assert not (run.artifact_root / name).is_symlink()
+        assert (run.artifact_root / name).read_text()
+    assert sorted(p.name for p in outside.iterdir()) == ["synthesis-victim", "worker-victim"]
+    assert all(
+        (outside / name).read_text() == "kept" for name in ("synthesis-victim", "worker-victim")
+    )
+
+
 @pytest.mark.parametrize(
     ("with_synthesis", "synthesis_result", "assistant_text", "expected"),
     [

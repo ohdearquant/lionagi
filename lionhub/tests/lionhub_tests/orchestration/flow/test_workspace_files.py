@@ -22,6 +22,8 @@ from lionhub.orchestration.flow.workspace_files import (
     collect_artifacts,
     copy_seed,
     list_seed,
+    open_replacing,
+    replace_file,
     valid_artifact_records,
     valid_seed_listing,
 )
@@ -430,3 +432,75 @@ def test_a_copy_cut_short_leaves_nothing_in_the_store(tmp_path, monkeypatch):
     assert "No space left on device" in collection.message
     store = tmp_path / "state" / "artifact-store" / "F" / "item" / "w" / "2"
     assert list(store.iterdir()) == []
+
+
+def _left_under(tmp_path: Path, kind: str) -> tuple[Path, Path]:
+    """An output directory holding *kind* under the name ``r.md``, and a directory outside
+    it holding ``victim.txt``, which a link under the name points at (or at its directory)."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "victim.txt").write_text("kept")
+    output = tmp_path / "output"
+    output.mkdir()
+    name = output / "r.md"
+    if kind == "file link":
+        name.symlink_to(outside / "victim.txt")
+    elif kind == "directory link":
+        name.symlink_to(outside, target_is_directory=True)
+    elif kind == "fifo":
+        os.mkfifo(name)
+    elif kind == "file":
+        name.write_text("earlier")
+    return outside, name
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("kind", ["nothing", "file", "file link", "directory link", "fifo"])
+def test_a_replaced_file_is_a_new_owner_only_file_whatever_stood_under_its_name(tmp_path, kind):
+    outside, name = _left_under(tmp_path, kind)
+
+    replace_file(name, b"the response")
+
+    assert stat.S_ISREG(os.lstat(name).st_mode)
+    assert _mode(name) == 0o600
+    assert name.read_bytes() == b"the response"
+    assert sorted(os.listdir(name.parent)) == ["r.md"]
+    assert sorted(os.listdir(outside)) == ["victim.txt"]
+    assert (outside / "victim.txt").read_text() == "kept"
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("kind", ["nothing", "file link", "fifo"])
+def test_a_file_opened_replacing_is_written_in_place_of_what_stood_under_its_name(tmp_path, kind):
+    outside, name = _left_under(tmp_path, kind)
+
+    with open(open_replacing(name), "w") as handle:
+        handle.write("a log line\n")
+
+    assert stat.S_ISREG(os.lstat(name).st_mode)
+    assert _mode(name) == 0o600
+    assert name.read_text() == "a log line\n"
+    assert (outside / "victim.txt").read_text() == "kept"
+
+
+def test_a_file_that_cannot_replace_its_name_leaves_no_temporary_file(tmp_path):
+    output = tmp_path / "output"
+    (output / "r.md").mkdir(parents=True)
+    (output / "r.md" / "kept.txt").write_text("kept")
+
+    with pytest.raises(OSError):
+        replace_file(output / "r.md", b"the response")
+
+    assert sorted(os.listdir(output)) == ["r.md"]
+    assert (output / "r.md" / "kept.txt").read_text() == "kept"
+
+
+def test_a_file_is_not_replaced_through_a_directory_that_is_a_link(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (tmp_path / "output").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(OSError):
+        replace_file(tmp_path / "output" / "r.md", b"the response")
+
+    assert list(outside.iterdir()) == []
