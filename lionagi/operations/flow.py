@@ -68,6 +68,20 @@ _PRETERMINAL_ANNOUNCE_STATUS = {
     EventStatus.CANCELLED: "cancelled",
 }
 
+
+class _ResultKeptError(Exception):
+    """An operation failed with a result worth keeping (ADR-0069 Amendment 6 H2).
+
+    The executor records ``result`` as the failed operation's result in place of the
+    ``{"error": ...}`` mapping it records for any other failure, so a command's result is
+    kept whole when it fails.
+    """
+
+    def __init__(self, message: str, result: Any) -> None:
+        super().__init__(message)
+        self.result = result
+
+
 # Tracks which Operation a reactive task is running (per-task contextvar).
 _CURRENT_OP: contextvars.ContextVar = contextvars.ContextVar("reactive_current_op", default=None)
 
@@ -885,7 +899,11 @@ class DependencyAwareExecutor:
                         self._record_gate_verdict(operation)
 
                 elif operation.execution.status == EventStatus.FAILED:
-                    self.results[operation.id] = {"error": str(operation.execution.error)}
+                    error = operation.execution.error
+                    if isinstance(error, _ResultKeptError):
+                        self.results[operation.id] = error.result
+                    else:
+                        self.results[operation.id] = {"error": str(error)}
                     self.failed_operations.add(operation.id)
                     self._emit_terminal_once(
                         operation, branch_name, "failed", elapsed, name_is_fallback

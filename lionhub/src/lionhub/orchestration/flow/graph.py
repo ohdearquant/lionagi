@@ -10,8 +10,10 @@ accepted bytes into a run's own directory, which is the only copy a run reads.
 
 A file whose top level holds ``"version": 2`` is read under ADR-0069 Amendment 6 instead:
 each node names its kind (``agent``, ``command`` or ``flow``), an agent node may set its own
-``model``, ``effort`` and ``workload``, and the file may name its ``output`` node. This
-release runs agent nodes only, and refuses a node of another kind at submit (H13).
+``model``, ``effort`` and ``workload``, a command node names an ``argv`` and a
+``deadline_seconds``, and the file may name its ``output`` node. :func:`check_graph_commands`
+matches each command node to the host's approval (H3). This release runs agent and command
+nodes, and refuses a flow node at submit (H13).
 
 ``flow.submit`` and ``li o flow --graph`` both call these functions, so one file gets one
 answer on both paths.
@@ -23,6 +25,7 @@ import dataclasses
 import errno
 import hashlib
 import os
+import shlex
 import stat
 from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
@@ -33,6 +36,7 @@ from typing import Any
 from lionhub.orchestration.json_file import read_json_file
 
 __all__ = (
+    "COMMAND_ASSIGNEE",
     "GRAPH_COPY_FILENAME",
     "GRAPH_SOURCES_DIRNAME",
     "MAX_GRAPH_BYTES",
@@ -41,6 +45,7 @@ __all__ = (
     "GraphNode",
     "GraphSource",
     "check_graph",
+    "check_graph_commands",
     "check_graph_models",
     "graph_flag_refusal",
     "load_graph",
@@ -72,7 +77,12 @@ _V2_KIND_KEYS = {
 }
 _V2_KIND_NAMES = {"agent": "an agent node", "command": "a command node", "flow": "a flow node"}
 # The kinds this release runs; a node of any other kind is refused at submit (H13).
-_V2_BUILT_KINDS = frozenset({"agent"})
+_V2_BUILT_KINDS = frozenset({"agent", "command"})
+# The keys a command node's ``command`` object holds (H3).
+_COMMAND_KEYS = ("argv", "deadline_seconds")
+_MAX_COMMAND_DEADLINE_SECONDS = 3600
+# The assignee a command node's plan entry names; no profile or worker stands behind it.
+COMMAND_ASSIGNEE = "command"
 _V2_RECORD_KEYS = frozenset({"version", "sources"})
 _HEX = frozenset("0123456789abcdef")
 
@@ -87,7 +97,11 @@ class FlowGraphError(ValueError):
 
 @dataclass(frozen=True)
 class GraphNode:
-    """One leg of a written graph."""
+    """One node of a written graph.
+
+    ``kind`` is ``agent`` or ``command``. A command node holds ``argv`` and
+    ``deadline_seconds``, and its ``agent`` and ``prompt`` are empty.
+    """
 
     id: str
     agent: str
@@ -97,6 +111,9 @@ class GraphNode:
     model: str | None = None
     effort: str | None = None
     workload: str | None = None
+    kind: str = "agent"
+    argv: tuple[str, ...] = ()
+    deadline_seconds: int | None = None
 
     def settings(self) -> dict[str, str]:
         """The ``model``, ``effort`` and ``workload`` the node sets itself, and no others."""
@@ -114,7 +131,8 @@ class GraphSource:
     and first read by a flow node, which takes that node's result from the file it invokes
     (Amendment 6 H4), so a run of the file itself does not read it. ``availability``
     holds, by node id, what :func:`check_graph_models` was told about the model a node
-    names, or that a node naming none was not checked.
+    names, or that a node naming none was not checked. ``commands`` holds, by node id, the
+    record :func:`check_graph_commands` made of each command node's approval.
     """
 
     path: str
@@ -125,6 +143,7 @@ class GraphSource:
     version: int | None = None
     output: str | None = None
     availability: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict, compare=False)
+    commands: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict, compare=False)
 
     def record(self) -> dict[str, Any]:
         """The ``graph`` field a run's checkpoint config carries.
@@ -141,6 +160,10 @@ class GraphSource:
         """Each node's :meth:`GraphNode.settings`, in the order :meth:`plan` gives the nodes."""
         by_id = {node.id: node for node in self.nodes}
         return [by_id[node_id].settings() for node_id in self.plan()[1]]
+
+    def node_commands(self) -> list[dict[str, Any] | None]:
+        """Each command node's approval record, and None for an agent node, in plan order."""
+        return [self.commands.get(node_id) for node_id in self.plan()[1]]
 
     def plan(self) -> tuple[list[dict[str, Any]], list[str], list[list[int]]]:
         """The graph as a flow's plan: assignment fields, agent ids and dependency positions.
@@ -160,9 +183,22 @@ class GraphSource:
                 heappush(ready, file_position[node_id])
             node = self.nodes[heappop(ready)]
             plan_position[node.id] = len(fields)
-            fields.append(
-                {"task": node.prompt, "assignee": node.agent, "exit_criteria": node.exit_criteria}
-            )
+            if node.kind == "command":
+                fields.append(
+                    {
+                        "task": shlex.join(node.argv),
+                        "assignee": COMMAND_ASSIGNEE,
+                        "exit_criteria": None,
+                    }
+                )
+            else:
+                fields.append(
+                    {
+                        "task": node.prompt,
+                        "assignee": node.agent,
+                        "exit_criteria": node.exit_criteria,
+                    }
+                )
             dep_indices.append(list(dict.fromkeys(plan_position[need] for need in node.needs)))
             dependencies.done(node.id)
         return fields, list(plan_position), dep_indices
@@ -205,12 +241,19 @@ def _nodes_from(document: dict[str, Any], path: str) -> tuple[GraphNode, ...]:
     return tuple(nodes)
 
 
-def _agent_node(raw: dict[str, Any], name: str, where: str) -> GraphNode:
-    """The agent node *raw* holds, once its keys are known to be ones it may hold."""
-    missing = [key for key in _REQUIRED_NODE_KEYS if key not in raw]
+def _check_strings_and_needs(
+    raw: dict[str, Any],
+    name: str,
+    where: str,
+    *,
+    required: tuple[str, ...],
+    strings: tuple[str, ...],
+) -> None:
+    """Refuse a node missing one of *required*, or whose *strings* or ``needs`` are malformed."""
+    missing = [key for key in required if key not in raw]
     if missing:
         raise FlowGraphError("schema", f"{where}: {name} has no {', '.join(missing)}")
-    for key in ("id", "agent", "prompt"):
+    for key in strings:
         value = raw[key]
         if not isinstance(value, str) or not value.strip():
             raise FlowGraphError(
@@ -219,6 +262,14 @@ def _agent_node(raw: dict[str, Any], name: str, where: str) -> GraphNode:
     needs = raw["needs"]
     if not isinstance(needs, list) or any(not isinstance(need, str) for need in needs):
         raise FlowGraphError("schema", f"{where}: {name} needs 'needs' to be a list of ids")
+
+
+def _agent_node(raw: dict[str, Any], name: str, where: str) -> GraphNode:
+    """The agent node *raw* holds, once its keys are known to be ones it may hold."""
+    _check_strings_and_needs(
+        raw, name, where, required=_REQUIRED_NODE_KEYS, strings=("id", "agent", "prompt")
+    )
+    needs = raw["needs"]
     exit_criteria = raw.get("exit_criteria")
     if exit_criteria is not None and not isinstance(exit_criteria, str):
         raise FlowGraphError(
@@ -241,6 +292,49 @@ def _agent_node(raw: dict[str, Any], name: str, where: str) -> GraphNode:
         needs=tuple(needs),
         exit_criteria=exit_criteria,
         **settings,
+    )
+
+
+def _command_node(raw: dict[str, Any], name: str, where: str) -> GraphNode:
+    """The command node *raw* holds, once its keys are known to be ones it may hold (H3)."""
+    _check_strings_and_needs(raw, name, where, required=("id", "command", "needs"), strings=("id",))
+    command = raw["command"]
+    if not isinstance(command, dict):
+        raise FlowGraphError(
+            "schema",
+            f"{where}: {name} needs 'command' to be an object with argv and deadline_seconds",
+        )
+    unknown = sorted(str(key) for key in command if key not in _COMMAND_KEYS)
+    if unknown:
+        raise FlowGraphError(
+            "schema",
+            f"{where}: {name} has key(s) a command does not take: {', '.join(unknown)}; a "
+            "command has no shell, environment or working directory of its own",
+        )
+    argv = command.get("argv")
+    if (
+        not isinstance(argv, list)
+        or not argv
+        or not all(isinstance(arg, str) and "\0" not in arg for arg in argv)
+    ):
+        raise FlowGraphError(
+            "schema", f"{where}: {name} needs 'argv' to be a non-empty list of strings"
+        )
+    deadline = command.get("deadline_seconds")
+    if type(deadline) is not int or not 1 <= deadline <= _MAX_COMMAND_DEADLINE_SECONDS:
+        raise FlowGraphError(
+            "command-deadline",
+            f"{where}: {name} needs 'deadline_seconds' to be an integer from 1 to "
+            f"{_MAX_COMMAND_DEADLINE_SECONDS}",
+        )
+    return GraphNode(
+        id=raw["id"],
+        agent="",
+        prompt="",
+        needs=tuple(raw["needs"]),
+        kind="command",
+        argv=tuple(argv),
+        deadline_seconds=deadline,
     )
 
 
@@ -276,6 +370,8 @@ def _v2_node(raw: Any, index: int, where: str) -> GraphNode:
             "not-built",
             f"{where}: {name} is {_V2_KIND_NAMES[kind]}, which this release does not run",
         )
+    if kind == "command":
+        return _command_node(raw, name, where)
     return _agent_node(raw, name, where)
 
 
@@ -375,6 +471,7 @@ def check_graph(source: GraphSource, *, cwd: str | os.PathLike | None, max_ops: 
 
     A version 2 file also gets Amendment 6 H10 groups 4 to 6: its ``output`` must name a
     node, and each agent node's profile and settings are checked (:func:`_check_agent_node`).
+    Its command nodes are checked by :func:`check_graph_commands`.
     A profile resolves from *cwd*, the directory the run starts in, as ``agent.submit``'s
     does; ``None`` is this process's working directory.
     """
@@ -431,6 +528,8 @@ def check_graph(source: GraphSource, *, cwd: str | os.PathLike | None, max_ops: 
         )
     profile_cwd = None if cwd is None else Path(cwd).expanduser()
     for node in nodes:
+        if node.kind != "agent":
+            continue
         try:
             profile = load_agent_profile(node.agent, cwd=profile_cwd)
         except (AgentProfileNotFoundError, AmbiguousProfileNameError, ValueError) as exc:
@@ -532,6 +631,49 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
         )
 
 
+def check_graph_commands(source: GraphSource) -> GraphSource:
+    """Approve each command node of a version 2 graph under Amendment 6 H10 group 7.
+
+    Run after :func:`check_graph`, only when the graph holds a command node. The host must be
+    able to build the Seatbelt policy a command runs under. The global settings file's
+    ``flow_commands`` is read and every entry checked, a malformed one named by its index and
+    field. Each node's argv must equal one entry's, its deadline must not exceed that entry's
+    maximum, and its executable must resolve to a regular file. The returned source holds, in
+    ``commands``, each node's approval record
+    (:func:`lionhub.orchestration.flow.command.approve_command`), which the plan carries and
+    every launch uses. A graph without a command node is returned unchanged.
+    """
+    commands = [node for node in source.nodes if node.kind == "command"]
+    if not commands:
+        return source
+    from lionhub.orchestration.flow.command import (
+        CommandApprovalError,
+        approve_command,
+        read_flow_commands,
+    )
+    from lionhub.tools._seatbelt import seatbelt_available
+
+    where = _label(source.path)
+    if not seatbelt_available():
+        raise FlowGraphError(
+            "command-sandbox",
+            f"{where}: node {commands[0].id!r} is a command node, and this host cannot build "
+            "the Seatbelt policy a command runs under, which only macOS provides",
+        )
+    try:
+        entries = read_flow_commands()
+    except CommandApprovalError as exc:
+        raise FlowGraphError(exc.rule, f"{where}: {exc}") from None
+    records: dict[str, dict[str, Any]] = {}
+    for node in commands:
+        assert node.deadline_seconds is not None  # set for every command node by the loader
+        try:
+            records[node.id] = approve_command(node.argv, node.deadline_seconds, entries)
+        except CommandApprovalError as exc:
+            raise FlowGraphError(exc.rule, f"{where}: node {node.id!r}: {exc}") from None
+    return replace(source, commands=records)
+
+
 def check_graph_models(source: GraphSource, *, cwd: str | os.PathLike | None) -> GraphSource:
     """Refuse a version 2 graph whose node names a model its account is known not to serve.
 
@@ -565,6 +707,8 @@ async def _model_answers(
     asked: dict[tuple[Any, ...], Any] = {}
     answers: dict[str, dict[str, str]] = {}
     for node in source.nodes:
+        if node.kind != "agent":
+            continue
         model = node.model
         if model is None:
             answers[node.id] = {

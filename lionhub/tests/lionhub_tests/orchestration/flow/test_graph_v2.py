@@ -133,8 +133,8 @@ def test_a_file_without_a_version_reads_as_before(tmp_path, project):
         (_v2(_node("a", color="red")), "schema", "has key(s) a node does not take: color"),
         (
             _v2({"id": "c", "needs": [], "command": {"argv": ["/bin/true"]}}),
-            "not-built",
-            "node 'c' is a command node, which this release does not run",
+            "command-deadline",
+            "node 'c' needs 'deadline_seconds' to be an integer from 1 to 3600",
         ),
         # network and max_deadline_seconds belong to a host's flow_commands entry (H3).
         (
