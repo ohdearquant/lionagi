@@ -1790,11 +1790,15 @@ entities by id or by name, and the block lists the notes that annotate them and 
 note supersedes, newest first, at most `graph.limit` of them. A superseded note keeps
 `status: active` in its own record and still annotates the anchor, so each candidate is checked
 for an incoming `supersedes` edge before it is rendered. The candidates are up to twice
-`graph.limit` annotating notes, in khive's neighbor order. Two batched requests carry the read:
+`graph.limit` annotating notes, taken from the anchors in turn (each anchor's first note in
+khive's neighbor order, then each one's second, and so on), so one anchor with many notes does
+not leave the others unread. The header names the anchors the rendered notes annotate and,
+after `none shown for`, the anchors they do not. Two batched requests carry the read:
 one `neighbors` op per anchor, then one `neighbors` op and one `get` op per candidate. A refused
 op or an answer of the wrong shape renders `# khive graph unavailable` with the reason and sets
 `degradation_reason`, and no note that could not be checked is rendered. `graph.max_tokens` is
-added to the injected block's token cap. A profile turns the read on with
+added to the injected block's token cap, and the graph block sits inside the same
+`<untrusted-context>` wrapper as the recall and compose blocks. A profile turns the read on with
 `khive_injection: {graph: {enabled: true, anchors: [...]}}`.
 
 `KhiveInjectionPolicy.namespace`, when set, is threaded onto every khive verb the provider

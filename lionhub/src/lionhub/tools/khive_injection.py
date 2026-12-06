@@ -417,10 +417,13 @@ def _neighbor_hits(op_result: Any) -> list | None:
     return None
 
 
-def _render_graph(anchors: tuple[str, ...], notes: list[dict]) -> str:
+def _render_graph(shown: list[str], unshown: list[str], notes: list[dict]) -> str:
     """Render current notes, each dated and labelled with its kind, under a header naming the
-    anchors they annotate."""
-    lines = [f"# khive graph (notes on {', '.join(anchors)} that no other note supersedes)"]
+    anchors the rendered notes annotate and, after "none shown for", the anchors they do not."""
+    scope = f"notes on {', '.join(shown)} that no other note supersedes"
+    if unshown:
+        scope += f"; none shown for {', '.join(unshown)}"
+    lines = [f"# khive graph ({scope})"]
     for note in notes:
         created_at = note.get("created_at")
         kind = note.get("kind")
@@ -752,8 +755,11 @@ class KhiveInjectionProvider:
         A superseded note keeps ``status: active`` in its own record, and an anchor's incoming
         ``annotates`` edges include it beside the note that replaced it. So each candidate is
         checked for an incoming ``supersedes`` edge, and only a note with none is rendered. The
-        candidates are up to twice ``limit`` annotating notes, taken in khive's neighbor order;
-        the newest ``limit`` current ones are rendered. A refused op or an answer that cannot
+        candidates are up to twice ``limit`` annotating notes, taken from the anchors in turn
+        (each anchor's first note in khive's neighbor order, then each one's second, and so on),
+        so one anchor with many notes cannot fill the cap and leave the others unread. The
+        newest ``limit`` current ones are rendered, and the header names the anchors they
+        annotate. A refused op or an answer that cannot
         be read renders the block as unavailable, never the notes that could not be checked.
         """
         graph = self.policy.graph
@@ -772,7 +778,8 @@ class KhiveInjectionProvider:
             return self._graph_unavailable(
                 "unreadable_response:neighbors", "khive returned no readable answer for the anchors"
             )
-        candidates: list[str] = []
+        per_anchor: list[list[str]] = []
+        annotated: dict[str, set[str]] = {}
         for anchor, answer in zip(graph.anchors, answers, strict=True):
             if not _op_ok(answer):
                 return self._graph_unavailable(
@@ -785,10 +792,18 @@ class KhiveInjectionProvider:
                     "unreadable_response:neighbors",
                     f"anchor {anchor!r}: khive returned no readable list of notes",
                 )
+            ids: list[str] = []
             for hit in hits:
                 note_id = hit.get("id") if isinstance(hit, dict) else None
-                if isinstance(note_id, str) and note_id and note_id not in candidates:
-                    candidates.append(note_id)
+                if isinstance(note_id, str) and note_id:
+                    ids.append(note_id)
+                    annotated.setdefault(note_id, set()).add(anchor)
+            per_anchor.append(ids)
+        candidates: list[str] = []
+        for rank in range(cap):
+            for ids in per_anchor:
+                if rank < len(ids) and ids[rank] not in candidates:
+                    candidates.append(ids[rank])
         candidates = candidates[:cap]
         if not candidates:
             return None
@@ -806,7 +821,7 @@ class KhiveInjectionProvider:
             return self._graph_unavailable(
                 "unreadable_response:neighbors", "khive returned no readable answer for the notes"
             )
-        notes: list[dict] = []
+        notes: list[tuple[str, dict]] = []
         for index, note_id in enumerate(candidates):
             superseding, record = answers[2 * index], answers[2 * index + 1]
             if not _op_ok(superseding):
@@ -830,8 +845,11 @@ class KhiveInjectionProvider:
                     "unreadable_response:get", f"note {note_id!r}: khive returned no readable note"
                 )
             if not hits:
-                notes.append(body)
+                notes.append((note_id, body))
         if not notes:
             return None
-        notes.sort(key=lambda note: str(note.get("created_at") or ""), reverse=True)
-        return _render_graph(graph.anchors, notes[: graph.limit])
+        notes.sort(key=lambda note: str(note[1].get("created_at") or ""), reverse=True)
+        rendered = notes[: graph.limit]
+        shown = [a for a in graph.anchors if any(a in annotated[n] for n, _ in rendered)]
+        unshown = [a for a in graph.anchors if a not in shown]
+        return _render_graph(shown, unshown, [body for _, body in rendered])
