@@ -58,7 +58,9 @@ __all__ = (
     "profile_deny_read_refusal",
     "profile_read_roots",
     "profile_read_roots_refusal",
+    "profile_read_only_refusal",
     "read_roots_refusal",
+    "refuse_unheld_read_only",
     "refuse_unheld_read_roots",
     "resolve_child_sandbox",
     "run_state_paths",
@@ -769,6 +771,19 @@ def _declared_deny_read(profile: str | None) -> tuple[str, ...]:
         return ()
 
 
+def _declared_read_only(profile: str | None) -> bool:
+    """Whether the agent profile named ``profile`` sets ``read_only``, loaded the way a launch
+    loads it; False for ``None`` and for a name no profile file declares."""
+    if not profile:
+        return False
+    from lionhub.orchestration.spawn import AgentProfileNotFoundError, load_agent_profile
+
+    try:
+        return load_agent_profile(profile).read_only
+    except AgentProfileNotFoundError:
+        return False
+
+
 def _declared_read_roots(profile: str | None) -> tuple[str, ...] | None:
     """The ``read_roots`` the agent profile named ``profile`` declares, loaded the way a launch
     loads it; None for ``None``, for a name no profile file declares, and for a profile that
@@ -951,6 +966,50 @@ def refuse_unheld_read_roots(
     reason = profile_read_roots_refusal(provider, is_cli=is_cli, api_tools=api_tools)
     if reason is not None:
         raise read_roots_refusal(profile, reason)
+
+
+def profile_read_only_refusal(provider: str, *, is_cli: bool) -> str | None:
+    """Why a run on ``provider`` cannot hold an agent profile's ``read_only``, else None.
+
+    ``read_only`` is held only by the Antigravity CLI's macOS sandbox policy, whose writable
+    roots then leave the working directory out (ADR-0041 Amendment 15). Every other route keeps
+    its working directory writable: an API model's write tool set, and the Claude Code and codex
+    sandboxes.
+    """
+    if is_cli and provider == "gemini_code":
+        from lionhub.tools._seatbelt import seatbelt_available
+
+        if seatbelt_available():
+            return None
+        return (
+            "the Antigravity CLI is kept from writing its working directory only by the macOS "
+            "sandbox (/usr/bin/sandbox-exec), and this host has none"
+        )
+    route = f"the {provider or 'unknown'} provider" if is_cli else "an API model"
+    return (
+        f"{route} keeps its working directory writable; read_only is held only by the "
+        "Antigravity CLI's macOS sandbox policy"
+    )
+
+
+def refuse_unheld_read_only(profile: str | None, provider: str, *, is_cli: bool) -> None:
+    """Refuse a run on ``provider`` that cannot hold the ``read_only`` of the agent profile
+    named ``profile`` (None when the caller has no name for it): the child sandbox is switched
+    off, or :func:`profile_read_only_refusal` names a reason.
+
+    Raises:
+        ConfigurationError: the run cannot hold ``read_only``.
+    """
+    if not resolve_child_sandbox(None).enabled:
+        raise _sandbox_off_refusal(profile, "read_only")
+    reason = profile_read_only_refusal(provider, is_cli=is_cli)
+    if reason is not None:
+        named = f"agent profile {profile!r}" if profile else "the agent profile"
+        raise ConfigurationError(
+            f"{named} declares read_only, which this run cannot hold: {reason}. Run the "
+            "profile on gemini-cli on a host with /usr/bin/sandbox-exec, or remove read_only "
+            "from it."
+        )
 
 
 def _global_settings() -> dict:

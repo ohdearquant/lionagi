@@ -2246,6 +2246,7 @@ async def _refuse_unavailable_model(
         profile={
             **(requested_account or {}),
             "deny_read": tuple(getattr(profile, "deny_read", ()) or ()),
+            "read_only": bool(getattr(profile, "read_only", False)),
             "workload": workload,
             "yolo": yolo,
             "bypass": bypass,
@@ -3455,6 +3456,25 @@ async def _run_agent(
                 is_cli=branch.chat_model.is_cli,
                 api_tools=api_launch["tools"] if api_launch is not None else None,
             )
+        # The profile's read_only: held only by the Antigravity CLI's macOS sandbox policy and
+        # refused before the run exists on every other route (ADR-0041 Amendment 15). An API
+        # parse model runs no tools, so only a CLI one is checked. The roots the run may read
+        # and write go into run.json, computed the way the launch computes them.
+        _read_only_record = None
+        if getattr(profile, "read_only", False):
+            from lionhub.agent.child_sandbox import refuse_unheld_read_only
+            from lionhub.providers.google.gemini_code import _agy_read_only_record
+
+            for _model in (branch.chat_model, branch.parse_model):
+                if _model is None or (_model is not branch.chat_model and not _model.is_cli):
+                    continue
+                refuse_unheld_read_only(
+                    agent_name,
+                    _canonical_provider(_model.endpoint.config.provider),
+                    is_cli=bool(_model.is_cli),
+                )
+                _model.endpoint.config.kwargs["profile_read_only"] = True
+            _read_only_record = _agy_read_only_record(branch.chat_model.endpoint, cwd)
 
         # A hooks file named at submit: checked against its recorded digest and applied before
         # the run exists. A resumed branch checks the copy it started with again.
@@ -3597,6 +3617,8 @@ async def _run_agent(
             run_manifest["completion_marker"] = _marker_record
         if _model_availability is not None:
             run_manifest["model_availability"] = dict(_model_availability)
+        if _read_only_record is not None:
+            run_manifest["read_only"] = _read_only_record
         _write_run_manifest = getattr(run, "write_manifest", None)
         if _write_run_manifest is not None:
             _write_run_manifest(run_manifest)
