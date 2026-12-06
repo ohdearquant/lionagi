@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import errno
 import hashlib
 import json
 import os
@@ -66,6 +67,7 @@ __all__ = (
     "make_scope_workspace",
     "make_workspace",
     "not_run_result",
+    "open_private_dirs",
     "read_flow_commands",
     "recorded_group_gone",
     "resolve_executable",
@@ -363,27 +365,54 @@ def _private_dir(path: Path, *, exist_ok: bool) -> Path:
     return path
 
 
-def make_private_dirs(root: Path, segments: Sequence[str]) -> Path:
-    """The directory *segments* name below *root*, made one segment at a time.
+_BELOW_FLAGS = (
+    os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+)
 
-    Each directory made here is owner-only; one that exists must be a directory, never a
-    link. A segment that is empty, ``.`` or ``..``, starts with a dot or holds a separator
-    is refused, so a qualified node id (ADR-0069 Amendment 6 H4) always names a directory
-    under *root*, one level per segment, and never one beside or above it. Every segment is
-    checked before any directory is made, so a refused id leaves nothing behind.
+
+def open_private_dirs(root: Path, segments: Sequence[str]) -> int:
+    """The directory *segments* name below *root*, made one segment at a time, returned open.
+
+    A segment that is empty, ``.`` or ``..``, starts with a dot or holds a separator is
+    refused (ValueError), so a qualified node id (ADR-0069 Amendment 6 H4) always names a
+    directory under *root*, one level per segment, and never one beside or above it. Every
+    segment is checked before any directory is made, so a refused id leaves nothing behind.
+    *root* is opened as given; each segment is then made owner-only where it is missing and
+    opened from the descriptor of the directory above it, without following a link. A
+    segment that is a link or not a directory, whether it was there before the walk or put
+    there during it, raises NotADirectoryError and is never followed, so what is done through
+    the descriptor returned stays below *root*.
     """
     for segment in segments:
         validate_path_component(segment, "id segment")
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0))
     path = root
-    for segment in segments:
-        path = path / segment
-        try:
-            path.mkdir(mode=0o700)
-        except FileExistsError:
-            pass
-        if not stat.S_ISDIR(os.lstat(path).st_mode):
-            raise NotADirectoryError(f"{path} is not a directory")
-    return path
+    try:
+        for segment in segments:
+            path = path / segment
+            try:
+                os.mkdir(segment, 0o700, dir_fd=fd)
+            except FileExistsError:
+                pass
+            try:
+                below = os.open(segment, _BELOW_FLAGS, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno in (errno.ENOTDIR, errno.ELOOP):
+                    raise NotADirectoryError(f"{path} is not a directory") from exc
+                raise
+            os.close(fd)
+            fd = below
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def make_private_dirs(root: Path, segments: Sequence[str]) -> Path:
+    """The directory *segments* name below *root*, made as :func:`open_private_dirs` makes
+    it, one segment at a time and never through a link."""
+    os.close(open_private_dirs(root, segments))
+    return root.joinpath(*segments)
 
 
 def _scope_segments(scope: str) -> list[str]:

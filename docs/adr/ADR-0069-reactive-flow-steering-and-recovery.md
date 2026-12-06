@@ -1378,8 +1378,11 @@ other entry, and a node run again on resume, which finds the earlier run's respo
 lists the same artifacts. A command node's output directory is its own, so a file of that name
 there is an artifact. The run never writes through what a node left under the response file's
 name: it creates a new owner-only file in the directory, exclusively and without following a link,
-and renames it over the name, so a link there is replaced and a FIFO is never opened; a response
-that cannot be put in place is logged, and the run goes on.
+and renames it over the name, so a link there is replaced and a FIFO is never opened. It reaches
+that directory from the run's artifact directory one segment of the node's id at a time, each
+opened from the one above without following a link, so a segment a node replaced with a link or a
+file is refused, never followed. A response that cannot be put in place is logged, and the run
+goes on.
 Collection is flat: a subdirectory, a symlink, a device, a FIFO,
 a socket or a file with more than one link is not copied and fails the node with reason
 `artifact.collection`, its result kept beside the reason; a node whose own work failed keeps its

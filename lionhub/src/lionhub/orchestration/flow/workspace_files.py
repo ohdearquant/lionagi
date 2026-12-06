@@ -36,6 +36,7 @@ __all__ = (
     "list_seed",
     "open_replacing",
     "replace_file",
+    "replace_file_in",
     "valid_artifact_records",
     "valid_seed_listing",
 )
@@ -440,37 +441,41 @@ def collect_artifacts(
     return Collection(tuple(artifacts))
 
 
-def _create_over(path: Path, data: bytes) -> int:
-    """Create a file holding *data* in *path*'s directory, rename it over *path*'s name
-    and return it open for writing.
+def _create_in(dir_fd: int, name: str, data: bytes) -> int:
+    """Create a file holding *data* in the directory open as *dir_fd*, rename it over
+    *name* and return it open for writing.
 
-    The directory is opened without following a link. The file is created there under a
-    fresh name, exclusively, owner-only and without following a link, and *data* is written
-    to it before the rename. Whatever stood under the name (a file, a link, a FIFO) is
-    replaced without being opened, so nothing is written through it. An OSError leaves no
-    temporary file behind.
+    The file is created under a fresh name, exclusively, owner-only and without following a
+    link, and *data* is written to it before the rename. Whatever stood under the name (a
+    file, a link, a FIFO) is replaced without being opened, so nothing is written through
+    it. An OSError leaves no temporary file behind.
     """
+    temporary = f".{name}.{secrets.token_hex(8)}.tmp"
+    fd = os.open(temporary, _CREATE_FLAGS, 0o600, dir_fd=dir_fd)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view) :]
+        # rename, not replace: of the two only rename takes a directory descriptor on
+        # every POSIX platform, and it replaces an existing name all the same.
+        os.rename(temporary, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        os.close(fd)
+        try:
+            os.unlink(temporary, dir_fd=dir_fd)
+        except OSError:
+            pass
+        raise
+    return fd
+
+
+def _create_over(path: Path, data: bytes) -> int:
+    """As :func:`_create_in`, in *path*'s directory, opened without following a link."""
     dir_fd = os.open(path.parent, _DIR_FLAGS)
     try:
-        temporary = f".{path.name}.{secrets.token_hex(8)}.tmp"
-        fd = os.open(temporary, _CREATE_FLAGS, 0o600, dir_fd=dir_fd)
-        try:
-            view = memoryview(data)
-            while view:
-                view = view[os.write(fd, view) :]
-            # rename, not replace: of the two only rename takes a directory descriptor on
-            # every POSIX platform, and it replaces an existing name all the same.
-            os.rename(temporary, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-        except BaseException:
-            os.close(fd)
-            try:
-                os.unlink(temporary, dir_fd=dir_fd)
-            except OSError:
-                pass
-            raise
+        return _create_in(dir_fd, path.name, data)
     finally:
         os.close(dir_fd)
-    return fd
 
 
 def replace_file(path: Path, data: bytes) -> None:
@@ -481,6 +486,15 @@ def replace_file(path: Path, data: bytes) -> None:
     old file or the whole new one. Raises OSError, with no temporary file left behind.
     """
     os.close(_create_over(path, data))
+
+
+def replace_file_in(dir_fd: int, name: str, data: bytes) -> None:
+    """As :func:`replace_file`, for the file *name* in the directory open as *dir_fd*.
+
+    For a directory reached by descriptor, as ``open_private_dirs`` opens one, so no step of
+    its path is looked up again when the file is written.
+    """
+    os.close(_create_in(dir_fd, name, data))
 
 
 def open_replacing(path: Path) -> int:

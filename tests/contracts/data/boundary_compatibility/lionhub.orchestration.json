@@ -124,13 +124,13 @@
       "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"GRAPH_CHECKPOINT_VERSION\",\n    \"GRAPH_V2_CHECKPOINT_VERSION\",\n    \"UnsupportedCheckpointVersionError\",\n    \"checkpoint_version_for\",\n    \"load_legacy_checkpoint_json\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/command.py": [
-      "__all__ = (\n    \"END_GRACE_SECONDS\",\n    \"FLOW_COMMANDS_KEY\",\n    \"KEPT_STREAM_BYTES\",\n    \"MAX_DEADLINE_SECONDS\",\n    \"PIPE_GRACE_SECONDS\",\n    \"RESERVED_ENV_NAMES\",\n    \"CommandApprovalError\",\n    \"approve_command\",\n    \"build_command_env\",\n    \"check_before_launch\",\n    \"end_recorded_group\",\n    \"make_execution_dirs\",\n    \"make_private_dirs\",\n    \"make_scope_workspace\",\n    \"make_workspace\",\n    \"not_run_result\",\n    \"read_flow_commands\",\n    \"recorded_group_gone\",\n    \"resolve_executable\",\n    \"run_command\",\n    \"run_command_node\",\n    \"scope_workspace_path\",\n    \"settings_label\",\n    \"uncertain_result\",\n    \"valid_command_record\",\n    \"workspace_replaced\",\n    \"write_input_file\",\n)"
+      "__all__ = (\n    \"END_GRACE_SECONDS\",\n    \"FLOW_COMMANDS_KEY\",\n    \"KEPT_STREAM_BYTES\",\n    \"MAX_DEADLINE_SECONDS\",\n    \"PIPE_GRACE_SECONDS\",\n    \"RESERVED_ENV_NAMES\",\n    \"CommandApprovalError\",\n    \"approve_command\",\n    \"build_command_env\",\n    \"check_before_launch\",\n    \"end_recorded_group\",\n    \"make_execution_dirs\",\n    \"make_private_dirs\",\n    \"make_scope_workspace\",\n    \"make_workspace\",\n    \"not_run_result\",\n    \"open_private_dirs\",\n    \"read_flow_commands\",\n    \"recorded_group_gone\",\n    \"resolve_executable\",\n    \"run_command\",\n    \"run_command_node\",\n    \"scope_workspace_path\",\n    \"settings_label\",\n    \"uncertain_result\",\n    \"valid_command_record\",\n    \"workspace_replaced\",\n    \"write_input_file\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/graph.py": [
       "__all__ = (\n    \"COMMAND_ASSIGNEE\",\n    \"FLOW_ASSIGNEE\",\n    \"GRAPH_COPY_FILENAME\",\n    \"GRAPH_SOURCES_DIRNAME\",\n    \"MAX_GRAPH_BYTES\",\n    \"MAX_GRAPH_NODES\",\n    \"SINGLE_RUN_ITEM\",\n    \"FlowGraphError\",\n    \"GraphItem\",\n    \"GraphNode\",\n    \"GraphSource\",\n    \"PlannedNode\",\n    \"check_graph\",\n    \"check_graph_commands\",\n    \"check_graph_models\",\n    \"check_graph_seeds\",\n    \"graph_flag_refusal\",\n    \"load_graph\",\n    \"load_graph_record\",\n    \"write_graph_copy\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/workspace_files.py": [
-      "__all__ = (\n    \"ARTIFACT_STORE_DIRNAME\",\n    \"MAX_ARTIFACT_BYTES\",\n    \"MAX_ARTIFACT_FILES\",\n    \"MAX_SEED_BYTES\",\n    \"MAX_SEED_FILES\",\n    \"Collection\",\n    \"WorkspaceFileError\",\n    \"collect_artifacts\",\n    \"copy_seed\",\n    \"list_seed\",\n    \"open_replacing\",\n    \"replace_file\",\n    \"valid_artifact_records\",\n    \"valid_seed_listing\",\n)"
+      "__all__ = (\n    \"ARTIFACT_STORE_DIRNAME\",\n    \"MAX_ARTIFACT_BYTES\",\n    \"MAX_ARTIFACT_FILES\",\n    \"MAX_SEED_BYTES\",\n    \"MAX_SEED_FILES\",\n    \"Collection\",\n    \"WorkspaceFileError\",\n    \"collect_artifacts\",\n    \"copy_seed\",\n    \"list_seed\",\n    \"open_replacing\",\n    \"replace_file\",\n    \"replace_file_in\",\n    \"valid_artifact_records\",\n    \"valid_seed_listing\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/json_file.py": [
       "__all__ = (\"JsonFile\", \"read_json_file\")"
@@ -356,6 +356,7 @@
       "make_scope_workspace",
       "make_workspace",
       "not_run_result",
+      "open_private_dirs",
       "read_flow_commands",
       "recorded_group_gone",
       "resolve_executable",
@@ -402,6 +403,7 @@
       "list_seed",
       "open_replacing",
       "replace_file",
+      "replace_file_in",
       "valid_artifact_records",
       "valid_seed_listing"
     ],

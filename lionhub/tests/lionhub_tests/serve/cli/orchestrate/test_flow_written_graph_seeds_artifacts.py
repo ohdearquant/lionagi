@@ -382,6 +382,42 @@ async def test_an_output_directory_replaced_by_a_link_out_of_the_run_gets_no_res
 
 
 @pytest.mark.asyncio
+async def test_an_output_directory_replaced_by_a_link_inside_the_run_gets_no_response_file(
+    tmp_path, monkeypatch, runtime, caplog
+):
+    """A link to another directory of the run passes the run's own directory check; the
+    directory is then opened from the artifact root one segment at a time, so the link is
+    refused rather than followed and nothing is written where it points."""
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch)
+    env.run.agent_artifact_dir = lambda agent_id: RunDir.agent_artifact_dir(env.run, agent_id)
+    inside = env.run.artifact_root / "elsewhere"
+    worker = Branch.operate
+
+    async def replacing_a(self, **kwargs):
+        if self.name == "b":
+            shutil.rmtree(env.run.artifact_root / "a")
+            inside.mkdir()
+            (env.run.artifact_root / "a").symlink_to(inside, target_is_directory=True)
+        return await worker(self, **kwargs)
+
+    monkeypatch.setattr(Branch, "operate", replacing_a)
+    graph = {"version": 2, "nodes": [_node("a"), _node("b", ["a"])]}
+    source = load_graph(_write(tmp_path / "graph.json", graph))
+
+    with caplog.at_level(logging.WARNING, logger=flow_module.logger.name):
+        await _run(env, source)
+
+    assert list(inside.iterdir()) == []
+    assert "b output" in (env.run.artifact_root / "b" / "b.md").read_text()
+    logged = [
+        r for r in caplog.records if r.getMessage() == "the response file of a was not written"
+    ]
+    assert len(logged) == 1
+    assert logged[0].exc_info[0] is NotADirectoryError
+
+
+@pytest.mark.asyncio
 async def test_an_output_directory_holding_a_subdirectory_fails_its_node_keeping_its_result(
     tmp_path, monkeypatch, runtime
 ):

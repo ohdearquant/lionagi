@@ -53,6 +53,7 @@ from lionhub.orchestration.flow.command import (
     make_private_dirs,
     make_scope_workspace,
     make_workspace,
+    open_private_dirs,
     recorded_group_gone,
     scope_workspace_path,
     uncertain_result,
@@ -73,6 +74,7 @@ from lionhub.orchestration.flow.workspace_files import (
     collect_artifacts,
     copy_seed,
     replace_file,
+    replace_file_in,
     valid_artifact_records,
     valid_seed_listing,
 )
@@ -3944,14 +3946,21 @@ async def _execute_dag(
             # A command's output directory is its own: the run writes nothing into it (H3).
             return
         try:
+            # A qualified id's directory is its segments, each made and opened from the one
+            # above without following a link, and the file takes its last (H4). The node can
+            # write that directory, so what it left under the name is replaced, never written
+            # through (H6). The id was checked when the worker was built.
+            segments = result["agent_id"].split("/")
             agent_dir = env.run.agent_artifact_dir(result["agent_id"])
-            agent_dir.mkdir(parents=True, exist_ok=True)
-            # A qualified id's directory is its segments; the file takes its last (H4). The
-            # node can write that directory, so what it left under the name is replaced,
-            # never written through (H6).
-            replace_file(agent_dir / _response_file(result["id"]), result["response"].encode())
+            agent_fd = open_private_dirs(agent_dir.parents[len(segments) - 1], segments)
+            try:
+                response = result["response"].encode()
+                replace_file_in(agent_fd, _response_file(result["id"]), response)
+            finally:
+                os.close(agent_fd)
         except (OSError, ValueError):
-            # ValueError: the directory resolves outside the artifact root, and is refused.
+            # ValueError: the run's own check found the directory resolving outside the
+            # artifact root, before any directory is opened.
             logger.warning("the response file of %s was not written", result["id"], exc_info=True)
 
     def _result_status(nid: str) -> str:
