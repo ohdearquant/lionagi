@@ -4,7 +4,7 @@
 """Public session orchestration and graph-execution facade; new graph-execution surfaces must delegate through ``Session.flow``/the streaming kernel and include conformance coverage."""
 
 import contextlib
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -383,8 +383,17 @@ class Session(Node, Relational):
         on_branch_created: Callable[[Any], None] | None = None,
         spawn_branch_setup: Callable[[Any, Any], None] | None = None,
         on_op_complete: Callable[[Any], None] | None = None,
+        needs_all_success: bool = False,
+        merge_response_context: bool = True,
+        on_operation_starting: Callable[[Any], Awaitable[None]] | None = None,
+        on_operation_ended: Callable[[Any], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
-        """Execute a graph-based DAG workflow, optionally reactive (self-expanding)."""
+        """Execute a graph-based DAG workflow, optionally reactive (self-expanding).
+
+        ``needs_all_success``, ``merge_response_context``, ``on_operation_starting`` and
+        ``on_operation_ended`` are passed to the executor
+        (``lionagi.operations.flow.DependencyAwareExecutor``).
+        """
         from lionagi.operations.flow import flow
 
         branch = default_branch or self.default_branch
@@ -409,6 +418,10 @@ class Session(Node, Relational):
             on_branch_created=on_branch_created,
             spawn_branch_setup=spawn_branch_setup,
             on_op_complete=on_op_complete,
+            needs_all_success=needs_all_success,
+            merge_response_context=merge_response_context,
+            on_operation_starting=on_operation_starting,
+            on_operation_ended=on_operation_ended,
         )
 
     async def flow_stream(

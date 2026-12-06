@@ -1702,11 +1702,18 @@ class EngineRun:
         spawn_branch_setup: Any = None,
         on_op_complete: Any = None,
         skip_signal_ops: set[Any] | None = None,
+        needs_all_success: bool = False,
+        merge_response_context: bool = True,
+        on_operation_starting: Any = None,
+        on_operation_ended: Any = None,
     ) -> dict[str, Any]:
         """Execute a prebuilt operation DAG on the run's session and return operation results.
 
         ``skip_signal_ops`` names ops that already ran in an earlier pass, so this
         pass does not signal them a second time. Default signals every node.
+        ``needs_all_success``, ``merge_response_context``, ``on_operation_starting`` and
+        ``on_operation_ended`` are passed to the executor
+        (``lionagi.operations.flow.DependencyAwareExecutor``).
 
         With the engine's ``agent_env`` or ``contain_account_integrations`` set,
         every node must name a branch ``make_agent`` built while the engine's
@@ -1945,6 +1952,10 @@ class EngineRun:
                 on_branch_created=on_branch_created,
                 spawn_branch_setup=spawn_branch_setup,
                 on_op_complete=on_op_complete,
+                needs_all_success=needs_all_success,
+                merge_response_context=merge_response_context,
+                on_operation_starting=on_operation_starting,
+                on_operation_ended=on_operation_ended,
             )
         return result
 
