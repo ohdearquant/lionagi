@@ -1450,26 +1450,84 @@ def _resolve_worker_model_spec(
     return w_model, w_profile, w_cfg
 
 
+def _spec_effort(spec: str) -> str | None:
+    """The effort suffix on a model spec, or None. A spec that does not parse carries none
+    here; building its model refuses it."""
+    try:
+        return parse_model_spec(spec).effort
+    except ValueError:
+        return None
+
+
+def _worker_effort_sources(
+    env: OrchestrationEnv,
+    *,
+    model_override: str | None,
+    model: str,
+    profile: AgentProfile | None,
+    pack_config: Any,
+) -> list[tuple[str, str]]:
+    """Each source that sets a worker's effort, with its value, highest rank first.
+
+    The model and the effort resolve in one order (ADR-0043 D2): an explicit override,
+    then the selected pack's value for the role, then the agent profile's. An effort
+    suffix on ``model``, the spec `_resolve_worker_model_spec` chose, ranks with the
+    source that supplied it, below that source's own ``effort``; a model a higher source
+    displaced lends no effort. The first entry is the effort the worker runs at.
+    """
+    if model_override:
+        model_source = "worker override"
+    elif pack_config is not None and pack_config.model:
+        model_source = "pack"
+    else:
+        # The profile's model, or with no profile the orchestration default. Either way its
+        # suffix ranks last, where it is the effort building that model would read anyway.
+        model_source = "profile"
+    suffix = _spec_effort(model)
+    ranked = (
+        ("orchestration override", env.effort),
+        ("worker override model", suffix if model_source == "worker override" else None),
+        ("pack", pack_config.effort if pack_config is not None else None),
+        ("pack model", suffix if model_source == "pack" else None),
+        ("profile", profile.effort if profile is not None else None),
+        ("profile model", suffix if model_source == "profile" else None),
+    )
+    return [(source, value) for source, value in ranked if value]
+
+
+def _ranked_source(sources: list[tuple[str, Any]]) -> str:
+    """The first source, then the ones it outranked: ``pack (over profile)``."""
+    winner, *losers = (source for source, _ in sources)
+    return f"{winner} (over {', '.join(losers)})" if losers else winner
+
+
 def _warn_worker_config_collision(
     env: OrchestrationEnv,
     role: str,
     *,
     model_override: str | None,
+    model: str,
     system_prompt_override: str | None,
     modes: list[str] | None,
     profile: AgentProfile | None,
     pack_config: Any,
 ) -> None:
-    """Disclose the setting-by-setting precedence for a split worker config."""
+    """Disclose the setting-by-setting precedence for a split worker config: for the model
+    and the effort, the source that supplied the value and each source it outranked."""
     if env.bare or profile is None or pack_config is None:
         return
 
-    if model_override:
-        model_source = "worker override"
-    elif pack_config.model:
-        model_source = "pack"
-    elif profile.model:
-        model_source = "profile"
+    model_sources = [
+        (source, value)
+        for source, value in (
+            ("worker override", model_override),
+            ("pack", pack_config.model),
+            ("profile", profile.model),
+        )
+        if value
+    ]
+    if model_sources:
+        model_source = _ranked_source(model_sources)
     else:
         # `profile` is never None here (guarded above), so the profile branch
         # of `_resolve_worker_model_spec` always matches when neither an
@@ -1480,14 +1538,14 @@ def _warn_worker_config_collision(
         # the field can be present and still contribute nothing.
         model_source = "profile (no effective model; role name used as spec)"
 
-    if env.effort:
-        effort_source = "orchestration override"
-    elif profile.effort:
-        effort_source = "profile"
-    elif pack_config.effort:
-        effort_source = "pack"
-    else:
-        effort_source = "provider default"
+    effort_sources = _worker_effort_sources(
+        env,
+        model_override=model_override,
+        model=model,
+        profile=profile,
+        pack_config=pack_config,
+    )
+    effort_source = _ranked_source(effort_sources) if effort_sources else "provider default"
 
     if modes:
         modes_source = (
@@ -1630,12 +1688,14 @@ async def build_worker_branch(
             recorded=not live_profile_disables_mcp,
         )
 
-    w_effort = env.effort
-    if not env.bare and not env.effort:
-        if w_profile and w_profile.effort:
-            w_effort = w_profile.effort
-        elif w_cfg and w_cfg.effort:
-            w_effort = w_cfg.effort
+    effort_sources = _worker_effort_sources(
+        env,
+        model_override=model_override,
+        model=w_model,
+        profile=w_profile,
+        pack_config=w_cfg,
+    )
+    w_effort = effort_sources[0][1] if effort_sources else None
     w_yolo = env.yolo
     if not env.bare and w_profile and w_profile.yolo:
         w_yolo = True
@@ -1647,6 +1707,7 @@ async def build_worker_branch(
         env,
         role,
         model_override=model_override,
+        model=w_model,
         system_prompt_override=system_prompt_override,
         modes=modes,
         profile=w_profile,
