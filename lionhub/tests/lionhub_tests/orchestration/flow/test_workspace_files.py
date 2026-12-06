@@ -387,3 +387,23 @@ def test_a_file_that_grows_while_it_is_collected_stops_collection(tmp_path, monk
         "artifact.collection",
     )
     assert "'b.txt' changed while it was collected" in collection.message
+    # The store keeps only what the collection lists.
+    store = tmp_path / "state" / "artifact-store" / "F" / "item" / "w" / "2"
+    assert sorted(p.name for p in store.iterdir()) == ["a.txt"]
+
+
+def test_a_copy_cut_short_leaves_nothing_in_the_store(tmp_path, monkeypatch):
+    output = _output(tmp_path)
+
+    def failing(source, target, *, limit):
+        os.write(target, b"part")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(workspace_files, "_copy_fd", failing)
+
+    collection = _collect(tmp_path, output)
+
+    assert (collection.artifacts, collection.reason) == ((), "artifact.collection")
+    assert "No space left on device" in collection.message
+    store = tmp_path / "state" / "artifact-store" / "F" / "item" / "w" / "2"
+    assert list(store.iterdir()) == []

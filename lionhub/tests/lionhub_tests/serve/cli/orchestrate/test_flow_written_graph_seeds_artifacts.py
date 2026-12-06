@@ -400,6 +400,20 @@ async def test_a_collection_counts_the_items_other_nodes_and_stores_under_its_ex
 
 
 @pytest.mark.asyncio
+async def test_a_failed_node_keeps_its_own_failure_when_its_collection_raises(monkeypatch):
+    async def broken(env, node_id, scope):
+        raise ValueError("collection broke")
+
+    async def work():
+        raise RuntimeError("own failure")
+
+    monkeypatch.setattr(flow_module, "_collect", broken)
+
+    with pytest.raises(RuntimeError, match="own failure"):
+        await flow_module._with_artifacts(SimpleNamespace(), "F/i/w", "F/i", work)
+
+
+@pytest.mark.asyncio
 async def test_a_seed_copy_that_fails_on_the_workspace_names_the_workspace(tmp_path, monkeypatch):
     def full(listing, workspace):
         raise OSError(28, "No space left on device")

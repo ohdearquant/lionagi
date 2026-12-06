@@ -397,12 +397,19 @@ def collect_artifacts(
                 path = store / name
                 copy = os.open(path, _CREATE_FLAGS, 0o600)
                 try:
-                    size, sha256 = _copy_fd(fd, copy, limit=info.st_size)
-                finally:
-                    os.close(copy)
+                    try:
+                        size, sha256 = _copy_fd(fd, copy, limit=info.st_size)
+                    finally:
+                        os.close(copy)
+                except OSError:
+                    # A copy cut short is no artifact: the store keeps only what is listed.
+                    os.unlink(path)
+                    raise
             finally:
                 os.close(fd)
             if size != info.st_size:
+                # The file changed while it was read: its copy is no artifact either.
+                os.unlink(path)
                 return Collection(
                     tuple(artifacts),
                     "artifact.collection",

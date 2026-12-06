@@ -1557,7 +1557,12 @@ async def _with_artifacts(
     try:
         result = await work()
     except Exception:
-        await _collect(env, node_id, scope)
+        # The node's own failure is what it ends with: a collection that raises after it is
+        # logged, never raised in its place.
+        try:
+            await _collect(env, node_id, scope)
+        except Exception:
+            logger.warning("artifact collection of failed node %r failed", node_id, exc_info=True)
         raise
     collection = await _collect(env, node_id, scope)
     if collection.reason is None:

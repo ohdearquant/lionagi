@@ -1380,7 +1380,9 @@ that descriptor. Every node of a version 2 file is collected, one outside any it
 a node's artifacts are listed on its checkpoint entry only. The limits, 1,024 files and 256 MiB,
 hold per item for the nodes of an item and per node for a node outside any item; past them the
 node fails with `artifact.limit`, and its item's manifest row, or its own entry, says the list is
-incomplete.
+incomplete. The limits count each node's latest execution: a node run again on resume collects
+into a new execution directory and the store keeps the earlier ones, so the store can hold more
+than the limits for one item across its executions.
 
 Agent nodes keep the containment their profile gives them. A profile that declares `read_roots` or
 `read_only` is refused when its worker is built, as today
