@@ -1371,7 +1371,12 @@ user's own act.
 After a node ends, the supervisor copies each regular file of its output directory into the run's
 artifact store, outside every child's write roots, recording its path, size and sha256 and the node
 that made it, before any dependent starts. Artifacts come from output directories only; a file
-left in the workspace is not one. Collection is flat: a subdirectory, a symlink, a device, a FIFO,
+left in the workspace is not one, and neither is an agent node's response file: the run writes
+the response into the node's output directory after the graph ends, named for the last segment
+of the node's id (`w.md` for `F/x/w`), so collection skips that name after checking it like any
+other entry, and a node run again on resume, which finds the earlier run's response file there,
+lists the same artifacts. A command node's output directory is its own, so a file of that name
+there is an artifact. Collection is flat: a subdirectory, a symlink, a device, a FIFO,
 a socket or a file with more than one link is not copied and fails the node with reason
 `artifact.collection`, its result kept beside the reason; a node whose own work failed keeps its
 own reason, and what it left is still listed. Each file is opened without following links and

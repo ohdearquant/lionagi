@@ -1504,9 +1504,19 @@ def _node_artifacts(
     return artifacts, entry.get("artifacts_complete") is not False
 
 
-async def _collect(env: OrchestrationEnv, node_id: str, scope: str) -> Collection:
+def _response_file(node_id: str) -> str:
+    """The name of the file the run writes agent node *node_id*'s response to in its output
+    directory once the graph ends: a qualified id's file takes its last segment (ADR-0069
+    Amendment 6 H4, H6)."""
+    return f"{node_id.rsplit('/', 1)[-1]}.md"
+
+
+async def _collect(
+    env: OrchestrationEnv, node_id: str, scope: str, *, skip: str | None = None
+) -> Collection:
     """Collect what the node *node_id* left in its output directory (ADR-0069 Amendment 6
-    H6), keep it for the node's checkpoint entry, and return it.
+    H6), keep it for the node's checkpoint entry, and return it. An entry named *skip*, an
+    agent node's response file, is the run's and is left out.
 
     A node of an item, *scope* naming the item, counts against the item's limits what the
     item's other nodes left, read under the item's lock; a node outside any item has limits
@@ -1533,6 +1543,7 @@ async def _collect(env: OrchestrationEnv, node_id: str, scope: str) -> Collectio
             owner=f"item {scope!r}" if scope else f"node {node_id!r}",
             used_files=used_files,
             used_bytes=used_bytes,
+            skip=skip,
         )
         env.node_artifacts[node_id] = {
             "artifacts": list(collection.artifacts),
@@ -1542,7 +1553,12 @@ async def _collect(env: OrchestrationEnv, node_id: str, scope: str) -> Collectio
 
 
 async def _with_artifacts(
-    env: OrchestrationEnv, node_id: str, scope: str, work: Callable[[], Awaitable[Any]]
+    env: OrchestrationEnv,
+    node_id: str,
+    scope: str,
+    work: Callable[[], Awaitable[Any]],
+    *,
+    skip: str | None = None,
 ) -> Any:
     """Run a version 2 node's *work*, then collect its artifacts before it ends (ADR-0069
     Amendment 6 H6).
@@ -1550,7 +1566,7 @@ async def _with_artifacts(
     A node whose work failed keeps its own failure, and what it left is still collected and
     recorded. A node whose work completed fails, its result kept beside the reason, when the
     collection stops with ``artifact.collection`` or ``artifact.limit``. A cancelled node
-    collects nothing: a resume runs it again.
+    collects nothing: a resume runs it again. *skip* names the entry collection leaves out.
     """
     from lionagi.operations.flow import _ResultKeptError
 
@@ -1560,11 +1576,11 @@ async def _with_artifacts(
         # The node's own failure is what it ends with: a collection that raises after it is
         # logged, never raised in its place.
         try:
-            await _collect(env, node_id, scope)
+            await _collect(env, node_id, scope, skip=skip)
         except Exception:
             logger.warning("artifact collection of failed node %r failed", node_id, exc_info=True)
         raise
-    collection = await _collect(env, node_id, scope)
+    collection = await _collect(env, node_id, scope, skip=skip)
     if collection.reason is None:
         return result
     raise _ResultKeptError(
@@ -1644,6 +1660,7 @@ def _agent_operation(env: OrchestrationEnv, planned_ops: set[str]):
             agent_node,
             scope,
             lambda: run_agent(agent_node=agent_node, scope=scope, **kwargs),
+            skip=_response_file(agent_node),
         )
 
     return flow_agent
@@ -1671,6 +1688,7 @@ def _operate_operation(env: OrchestrationEnv):
                 context=context,
                 **({"actions": True} if actions else {}),
             ),
+            skip=_response_file(agent_node),
         )
 
     return flow_operate
@@ -3928,7 +3946,7 @@ async def _execute_dag(
             agent_dir = env.run.agent_artifact_dir(result["agent_id"])
             agent_dir.mkdir(parents=True, exist_ok=True)
             # A qualified id's directory is its segments; the file takes its last (H4).
-            (agent_dir / f"{result['id'].rsplit('/', 1)[-1]}.md").write_text(result["response"])
+            (agent_dir / _response_file(result["id"])).write_text(result["response"])
 
     def _result_status(nid: str) -> str:
         # What the node's run came to. Only a completed node's response is output: a

@@ -228,6 +228,56 @@ async def test_a_version_2_graph_without_a_flow_node_collects_each_nodes_artifac
 
 
 @pytest.mark.asyncio
+async def test_a_node_run_again_lists_the_same_artifacts_beside_an_earlier_response_file(
+    tmp_path, monkeypatch, runtime
+):
+    """An agent node's response file, written by the run after the graph ends, is no
+    artifact: a node that finds an earlier run's response file in its output directory lists
+    only what it wrote itself."""
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch, writes={"F/_/w": {"y.txt": b"y"}, "start": {"x.txt": b"x"}})
+    for node in ("F/_/w", "start"):
+        output = env.run.agent_artifact_dir(node)
+        output.mkdir(parents=True)
+        (output / flow_module._response_file(node)).write_text("an earlier run's response")
+    child = _file(tmp_path, "child.json", [_node("w")], output="w")
+    source = _graph(tmp_path, {"id": "F", "needs": ["start"], "flow": child})
+
+    await _run(env, source)
+
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    assert (_statuses(checkpoint)["start"], _statuses(checkpoint)["F/_/w"]) == (
+        "completed",
+        "completed",
+    )
+    assert checkpoint["ops"]["start"]["artifacts"] == [_record(env, "start", "x.txt", b"x")]
+    item = [_record(env, "F/_/w", "y.txt", b"y")]
+    assert checkpoint["ops"]["F/_/w"]["artifacts"] == item
+    assert checkpoint["ops"]["F"]["response"]["_"]["artifacts"] == item
+    # The run wrote this run's response over the earlier one once the graph ended.
+    response = (env.run.agent_artifact_dir("F/_/w") / "w.md").read_text()
+    assert "F/_/w output" in response
+
+
+@pytest.mark.asyncio
+async def test_a_node_of_a_graph_without_a_flow_node_leaves_out_its_response_file(
+    tmp_path, monkeypatch, runtime
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch, writes={"a": {"x.txt": b"x"}})
+    output = env.run.agent_artifact_dir("a")
+    output.mkdir(parents=True)
+    (output / "a.md").write_text("an earlier run's response")
+    source = load_graph(_write(tmp_path / "graph.json", {"version": 2, "nodes": [_node("a")]}))
+
+    await _run(env, source)
+
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    assert checkpoint["ops"]["a"]["status"] == "completed"
+    assert checkpoint["ops"]["a"]["artifacts"] == [_record(env, "a", "x.txt", b"x")]
+
+
+@pytest.mark.asyncio
 async def test_an_output_directory_holding_a_subdirectory_fails_its_node_keeping_its_result(
     tmp_path, monkeypatch, runtime
 ):
@@ -401,7 +451,7 @@ async def test_a_collection_counts_the_items_other_nodes_and_stores_under_its_ex
 
 @pytest.mark.asyncio
 async def test_a_failed_node_keeps_its_own_failure_when_its_collection_raises(monkeypatch):
-    async def broken(env, node_id, scope):
+    async def broken(env, node_id, scope, **kwargs):
         raise ValueError("collection broke")
 
     async def work():

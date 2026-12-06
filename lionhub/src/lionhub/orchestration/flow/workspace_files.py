@@ -336,6 +336,7 @@ def collect_artifacts(
     owner: str,
     used_files: int = 0,
     used_bytes: int = 0,
+    skip: str | None = None,
 ) -> Collection:
     """Copy each regular file of the node *node*'s *output_dir* into the run's artifact
     store (ADR-0069 Amendment 6 H6).
@@ -349,7 +350,9 @@ def collect_artifacts(
     or the node itself, in a message; *used_files* and *used_bytes* are what that item's other
     nodes already left, and a file that would take the total past :data:`MAX_ARTIFACT_FILES`
     files or :data:`MAX_ARTIFACT_BYTES` stops it with ``artifact.limit``. What was copied
-    before a stop is returned with it. A missing output directory holds no artifact.
+    before a stop is returned with it. A missing output directory holds no artifact. An entry
+    named *skip* is checked like any other and then left out: that file is the run's, not the
+    node's.
     """
     try:
         source = os.open(output_dir, _DIR_FLAGS)
@@ -375,6 +378,9 @@ def collect_artifacts(
                     f"the output directory {output_dir} holds {name!r}, which is "
                     f"{refused.what}; only regular files with one link are collected",
                 )
+            if name == skip:
+                os.close(fd)
+                continue
             try:
                 if files + 1 > MAX_ARTIFACT_FILES:
                     return Collection(

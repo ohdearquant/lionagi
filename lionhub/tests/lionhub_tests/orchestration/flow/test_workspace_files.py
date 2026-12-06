@@ -392,6 +392,29 @@ def test_a_file_that_grows_while_it_is_collected_stops_collection(tmp_path, monk
     assert sorted(p.name for p in store.iterdir()) == ["a.txt"]
 
 
+def test_the_skipped_name_is_checked_and_left_out_of_the_collection(tmp_path, monkeypatch):
+    output = _output(tmp_path)
+    # Left out, it takes no share of the limits either.
+    monkeypatch.setattr(workspace_files, "MAX_ARTIFACT_FILES", 1)
+
+    collection = _collect(tmp_path, output, skip="b.txt")
+
+    assert ([a["name"] for a in collection.artifacts], collection.reason) == (["a.txt"], None)
+    store = tmp_path / "state" / "artifact-store" / "F" / "item" / "w" / "2"
+    assert sorted(p.name for p in store.iterdir()) == ["a.txt"]
+
+
+def test_the_skipped_name_is_refused_when_it_is_not_a_regular_file(tmp_path):
+    output = _output(tmp_path)
+    (output / "b.txt").unlink()
+    (output / "b.txt").symlink_to(output / "a.txt")
+
+    collection = _collect(tmp_path, output, skip="b.txt")
+
+    assert collection.reason == "artifact.collection"
+    assert "'b.txt', which is a symbolic link" in collection.message
+
+
 def test_a_copy_cut_short_leaves_nothing_in_the_store(tmp_path, monkeypatch):
     output = _output(tmp_path)
 
