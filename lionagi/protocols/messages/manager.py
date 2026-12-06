@@ -3,10 +3,12 @@
 
 import logging
 import warnings
+from collections.abc import Iterable
 from typing import Any, Literal, NoReturn
 
 from pydantic import BaseModel, JsonValue
 
+from lionagi._errors import ItemNotFoundError
 from lionagi.ln.concurrency._compat import BaseExceptionGroup as _BaseExceptionGroup
 
 from .._concepts import Manager
@@ -61,9 +63,9 @@ class MessageManager(Manager):
     ):
         super().__init__()
         self._on_message_added: list = on_message_added or []
-        # Called with no argument after set_system or clear_messages removes messages from the
-        # pile or puts a system message at its head, so a holder of a subset of the pile's ids
-        # can reconcile it. Additions are reported through _on_message_added.
+        # Called with no argument after set_system, clear_messages or remove_messages removes
+        # messages from the pile or puts a system message at its head, so a holder of a subset
+        # of the pile's ids can reconcile it. Additions are reported through _on_message_added.
         self._on_pile_rewritten: list = []
         m_ = []
         if isinstance(messages, list):
@@ -457,6 +459,38 @@ class MessageManager(Manager):
         self.messages.clear()
         if self.system:
             self.messages.insert(0, self.system)
+        for callback in list(self._on_pile_rewritten):
+            callback()
+
+    def remove_messages(self, messages: Message | Iterable[Message], /) -> None:
+        """Remove messages from the pile, all of them or none.
+
+        Every message must be in the pile and none may be the system message (replace that one
+        with ``set_system``); otherwise nothing is removed. After a removal the pile-rewritten
+        callbacks run, so a holder of a subset of the pile's ids, such as a branch's curated
+        view, drops the removed ids too. Links other messages hold to a removed one (an action
+        request's response id, for example) are left as they are.
+
+        Raises:
+            TypeError: An item is not a ``Message``.
+            ValueError: An item is the system message.
+            ItemNotFoundError: An item is not in the pile.
+        """
+        targets = [messages] if isinstance(messages, Message) else list(messages)
+        for msg in targets:
+            if not isinstance(msg, Message):
+                raise TypeError(
+                    f"remove_messages takes Message instances, got {type(msg).__name__}"
+                )
+            if self.system is not None and msg.id == self.system.id:
+                raise ValueError(
+                    "The system message cannot be removed; replace it with set_system."
+                )
+            if msg.id not in self.messages:
+                raise ItemNotFoundError(f"Message {msg.id} is not in this manager's pile.")
+        if not targets:
+            return
+        self.messages.exclude([msg.id for msg in targets])
         for callback in list(self._on_pile_rewritten):
             callback()
 
