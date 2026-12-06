@@ -1,0 +1,389 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+"""Seeds and artifacts of a version 2 written graph's run (ADR-0069 Amendment 6 H6).
+
+A seed is listed once and copied from that listing, every file checked against it; what a
+node leaves in its output directory is copied into the run's artifact store, flat, and only
+regular files with one link are taken.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import stat
+from pathlib import Path
+
+import pytest
+
+from lionhub.orchestration.flow import workspace_files
+from lionhub.orchestration.flow.workspace_files import (
+    WorkspaceFileError,
+    collect_artifacts,
+    copy_seed,
+    list_seed,
+    valid_artifact_records,
+    valid_seed_listing,
+)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(os.lstat(path).st_mode)
+
+
+def _seed(tmp_path: Path) -> Path:
+    seed = tmp_path / "seed"
+    (seed / "b" / "c").mkdir(parents=True)
+    (seed / "a.txt").write_bytes(b"alpha")
+    (seed / "b" / "c" / "d.txt").write_bytes(b"delta!")
+    (seed / "b" / "e.sh").write_bytes(b"echo e")
+    (seed / "b" / "e.sh").chmod(0o755)
+    return seed
+
+
+def _refusal(seed: Path) -> WorkspaceFileError:
+    with pytest.raises(WorkspaceFileError) as caught:
+        list_seed(str(seed))
+    return caught.value
+
+
+def test_a_seed_is_listed_with_each_directory_before_what_it_holds_in_name_order(tmp_path):
+    seed = _seed(tmp_path)
+
+    listing = list_seed(str(seed))
+
+    assert listing == {
+        "path": str(seed),
+        "bytes": 17,
+        "dirs": ["b", "b/c"],
+        "files": [
+            {"path": "a.txt", "size": 5, "sha256": _sha(b"alpha")},
+            {"path": "b/c/d.txt", "size": 6, "sha256": _sha(b"delta!")},
+            {"path": "b/e.sh", "size": 6, "sha256": _sha(b"echo e")},
+        ],
+    }
+    assert valid_seed_listing(listing)
+
+
+def test_a_seed_that_is_missing_or_a_link_is_refused(tmp_path):
+    seed = _seed(tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(seed)
+
+    assert _refusal(link).rule == "seed"
+    assert _refusal(tmp_path / "absent").rule == "seed"
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hardlink", "fifo", "unreadable"])
+def test_a_seed_holding_anything_but_directories_and_single_link_files_is_refused(tmp_path, kind):
+    seed = _seed(tmp_path)
+    entry = seed / "b" / "z"
+    if kind == "symlink":
+        entry.symlink_to(seed / "a.txt")
+    elif kind == "hardlink":
+        os.link(seed / "a.txt", entry)
+    elif kind == "fifo":
+        os.mkfifo(entry)
+    else:
+        if os.geteuid() == 0:
+            pytest.skip("root reads a file without read permission")
+        entry.write_bytes(b"z")
+        entry.chmod(0)
+
+    refusal = _refusal(seed)
+
+    assert refusal.rule == "seed-entry"
+    # The hard link is met first as a.txt, the file it shares with b/z.
+    assert ("'a.txt'" if kind == "hardlink" else "'b/z'") in str(refusal)
+    if kind == "unreadable":
+        # A regular file that does not open is named as unreadable, not by its kind.
+        assert "which is unreadable: " in str(refusal)
+
+
+def test_a_seed_past_its_file_or_byte_limit_is_refused(tmp_path, monkeypatch):
+    seed = _seed(tmp_path)
+    monkeypatch.setattr(workspace_files, "MAX_SEED_FILES", 2)
+    assert _refusal(seed).rule == "seed-too-large"
+
+    monkeypatch.setattr(workspace_files, "MAX_SEED_FILES", 3)
+    monkeypatch.setattr(workspace_files, "MAX_SEED_BYTES", 16)
+    refusal = _refusal(seed)
+    assert (refusal.rule, "more than 16 bytes" in str(refusal)) == ("seed-too-large", True)
+
+    monkeypatch.setattr(workspace_files, "MAX_SEED_BYTES", 17)
+    assert list_seed(str(seed))["bytes"] == 17
+
+
+def test_a_seed_is_copied_owner_only_and_only_the_files_listed(tmp_path):
+    seed = _seed(tmp_path)
+    listing = list_seed(str(seed))
+    (seed / "added.txt").write_bytes(b"later")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(mode=0o700)
+
+    copy_seed(listing, workspace)
+
+    assert sorted(str(p.relative_to(workspace)) for p in workspace.rglob("*")) == [
+        "a.txt",
+        "b",
+        "b/c",
+        "b/c/d.txt",
+        "b/e.sh",
+    ]
+    assert (workspace / "b" / "c" / "d.txt").read_bytes() == b"delta!"
+    assert (_mode(workspace / "b"), _mode(workspace / "b" / "c")) == (0o700, 0o700)
+    assert (_mode(workspace / "a.txt"), _mode(workspace / "b" / "e.sh")) == (0o600, 0o700)
+
+
+@pytest.mark.parametrize(
+    "change", ["content", "size", "grown-past-a-read", "symlink", "removed", "seed-link"]
+)
+def test_a_seed_that_changed_since_it_was_listed_is_not_copied_past_the_change(
+    tmp_path, monkeypatch, change
+):
+    seed = _seed(tmp_path)
+    listing = list_seed(str(seed))
+    target = seed / "b" / "c" / "d.txt"
+    if change == "content":
+        target.write_bytes(b"DELTA!")
+    elif change == "size":
+        target.write_bytes(b"delta!!")
+    elif change == "grown-past-a-read":
+        # Read three bytes at a time, the six listed end on a read; the seventh is still read.
+        monkeypatch.setattr(workspace_files, "_CHUNK", 3)
+        target.write_bytes(b"delta!!")
+    elif change == "symlink":
+        target.unlink()
+        target.symlink_to(seed / "a.txt")
+    elif change == "removed":
+        target.unlink()
+    else:
+        seed.rename(tmp_path / "moved")
+        seed.symlink_to(tmp_path / "moved")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(mode=0o700)
+
+    with pytest.raises(WorkspaceFileError) as caught:
+        copy_seed(listing, workspace)
+
+    assert caught.value.rule == "seed.changed"
+    assert not (workspace / "b" / "e.sh").exists()
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"path": "relative/seed"},
+        {"dirs": ["../out"]},
+        {"files": [{"path": "a/../../x", "size": 1, "sha256": "0" * 64}]},
+        {"files": [{"path": "a", "size": 1, "sha256": "Z" * 64}]},
+        {"files": [{"path": "a", "size": True, "sha256": "0" * 64}]},
+        {"files": [{"path": "/etc/passwd", "size": 1, "sha256": "0" * 64}]},
+        {"files": [{"path": "a", "size": 1, "sha256": "0" * 63}]},
+        {"dirs": [""]},
+        {"bytes": "17"},
+        {"extra": 1},
+    ],
+)
+def test_a_seed_listing_with_a_path_outside_the_seed_or_a_bad_field_is_not_valid(tmp_path, broken):
+    listing = {**list_seed(str(_seed(tmp_path))), **broken}
+
+    assert not valid_seed_listing(listing)
+
+
+def _output(tmp_path: Path) -> Path:
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "b.txt").write_bytes(b"bravo")
+    (output / "a.txt").write_bytes(b"alpha")
+    return output
+
+
+def _collect(tmp_path: Path, output: Path, **kwargs):
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    return collect_artifacts(
+        output, state, node="F/item/w", execution=2, owner="item 'F/item'", **kwargs
+    )
+
+
+def test_an_output_directory_is_collected_into_the_store_under_its_node_and_execution(
+    tmp_path,
+):
+    collection = _collect(tmp_path, _output(tmp_path))
+
+    store = tmp_path / "state" / "artifact-store" / "F" / "item" / "w" / "2"
+    assert (collection.reason, collection.message) == (None, None)
+    assert list(collection.artifacts) == [
+        {
+            "name": "a.txt",
+            "path": str(store / "a.txt"),
+            "size": 5,
+            "sha256": _sha(b"alpha"),
+            "node": "F/item/w",
+        },
+        {
+            "name": "b.txt",
+            "path": str(store / "b.txt"),
+            "size": 5,
+            "sha256": _sha(b"bravo"),
+            "node": "F/item/w",
+        },
+    ]
+    assert (store / "b.txt").read_bytes() == b"bravo"
+    assert _mode(store / "a.txt") == 0o600
+    for directory in (store, store.parent, tmp_path / "state" / "artifact-store"):
+        assert _mode(directory) == 0o700
+    assert valid_artifact_records(list(collection.artifacts))
+
+
+def test_a_missing_output_directory_holds_no_artifact(tmp_path):
+    collection = _collect(tmp_path, tmp_path / "never-made")
+
+    assert (collection.artifacts, collection.reason) == ((), None)
+    assert not (tmp_path / "state" / "artifact-store").exists()
+
+
+@pytest.mark.parametrize("kind", ["subdirectory", "symlink", "hardlink", "fifo"])
+def test_an_entry_that_is_not_a_single_link_file_stops_collection_keeping_what_came_before(
+    tmp_path, kind
+):
+    output = _output(tmp_path)
+    entry = output / "am"
+    if kind == "subdirectory":
+        entry.mkdir()
+    elif kind == "symlink":
+        entry.symlink_to(output / "b.txt")
+    elif kind == "hardlink":
+        os.link(tmp_path / "output" / "b.txt", tmp_path / "outside")
+        entry.write_bytes(b"")
+    else:
+        os.mkfifo(entry)
+
+    collection = _collect(tmp_path, output)
+
+    assert collection.reason == "artifact.collection"
+    if kind == "hardlink":
+        # b.txt has a second link outside the directory; a.txt and am came before it.
+        assert [a["name"] for a in collection.artifacts] == ["a.txt", "am"]
+        assert "'b.txt'" in collection.message
+    else:
+        assert [a["name"] for a in collection.artifacts] == ["a.txt"]
+        assert "'am'" in collection.message
+
+
+def test_an_output_directory_that_is_a_link_is_not_collected(tmp_path):
+    output = _output(tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(output)
+
+    collection = _collect(tmp_path, link)
+
+    assert (collection.artifacts, collection.reason) == ((), "artifact.collection")
+
+
+def test_the_limits_count_what_the_items_other_nodes_left(tmp_path, monkeypatch):
+    output = _output(tmp_path)
+    monkeypatch.setattr(workspace_files, "MAX_ARTIFACT_FILES", 3)
+    monkeypatch.setattr(workspace_files, "MAX_ARTIFACT_BYTES", 100)
+
+    by_files = _collect(tmp_path, output, used_files=2)
+    assert ([a["name"] for a in by_files.artifacts], by_files.reason) == (
+        ["a.txt"],
+        "artifact.limit",
+    )
+    assert "item 'F/item' would leave more than 3 artifact files" in by_files.message
+
+    by_bytes = collect_artifacts(
+        output,
+        tmp_path / "state",
+        node="top",
+        execution=1,
+        owner="node 'top'",
+        used_bytes=91,
+    )
+    assert ([a["name"] for a in by_bytes.artifacts], by_bytes.reason) == (
+        ["a.txt"],
+        "artifact.limit",
+    )
+    assert "node 'top' would leave more than 100 bytes" in by_bytes.message
+
+    exact = collect_artifacts(
+        output, tmp_path / "state", node="top", execution=2, owner="node 'top'", used_bytes=90
+    )
+    assert (len(exact.artifacts), exact.reason) == (2, None)
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        None,
+        [{"name": "a", "path": "/p", "size": 1, "sha256": "0" * 64}],
+        [{"name": "a", "path": "/p", "size": "1", "sha256": "0" * 64, "node": "n"}],
+    ],
+)
+def test_artifact_records_without_their_fields_are_not_valid(records):
+    assert not valid_artifact_records(records)
+
+
+def test_a_seed_is_never_copied_over_a_file_already_in_the_workspace(tmp_path):
+    seed = _seed(tmp_path)
+    listing = list_seed(str(seed))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(mode=0o700)
+    (workspace / "a.txt").write_bytes(b"kept")
+
+    with pytest.raises(FileExistsError):
+        copy_seed(listing, workspace)
+
+    assert (workspace / "a.txt").read_bytes() == b"kept"
+
+
+@pytest.mark.parametrize("race", ["replaced", "grown"])
+def test_a_seed_file_changed_between_its_stat_and_its_read_is_refused(tmp_path, monkeypatch, race):
+    seed = _seed(tmp_path)
+    real = workspace_files._open_regular
+
+    def racing(dir_fd, name):
+        if name == "a.txt":
+            if race == "replaced":
+                # Another file of the same size takes its name.
+                (seed / "a.new").write_bytes(b"ALPHA")
+                os.replace(seed / "a.new", seed / "a.txt")
+            else:
+                with open(seed / "a.txt", "ab") as handle:
+                    handle.write(b"+")
+        return real(dir_fd, name)
+
+    monkeypatch.setattr(workspace_files, "_open_regular", racing)
+
+    refusal = _refusal(seed)
+
+    assert refusal.rule == "seed-entry"
+    assert "'a.txt' changed while it was listed" in str(refusal)
+
+
+def test_a_file_that_grows_while_it_is_collected_stops_collection(tmp_path, monkeypatch):
+    output = _output(tmp_path)
+    real = workspace_files._open_regular
+
+    def growing(dir_fd, name):
+        opened = real(dir_fd, name)
+        if name == "b.txt":
+            with open(output / "b.txt", "ab") as handle:
+                handle.write(b"+")
+        return opened
+
+    monkeypatch.setattr(workspace_files, "_open_regular", growing)
+
+    collection = _collect(tmp_path, output)
+
+    assert ([a["name"] for a in collection.artifacts], collection.reason) == (
+        ["a.txt"],
+        "artifact.collection",
+    )
+    assert "'b.txt' changed while it was collected" in collection.message

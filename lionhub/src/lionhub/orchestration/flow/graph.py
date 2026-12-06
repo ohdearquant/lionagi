@@ -14,8 +14,9 @@ each node names its kind (``agent``, ``command`` or ``flow``), an agent node may
 ``deadline_seconds``, a flow node names another version 2 file to run once or once per item,
 and the file may name its ``output`` node. :func:`check_graph_commands` matches each command
 node to the host's approval (H3). A flow node's files are read with the file that names them,
-and :meth:`GraphSource.expand` gives the expanded plan the run executes (H4). This release
-refuses a flow node's ``seed`` and ``remediate`` at submit as not built (H13).
+and :meth:`GraphSource.expand` gives the expanded plan the run executes (H4).
+:func:`check_graph_seeds` lists each directory a flow node names as its ``seed`` (H6). This
+release refuses a flow node's ``remediate`` at submit as not built (H13).
 
 ``flow.submit`` and ``li o flow --graph`` both call these functions, so one file gets one
 answer on both paths.
@@ -55,6 +56,7 @@ __all__ = (
     "check_graph",
     "check_graph_commands",
     "check_graph_models",
+    "check_graph_seeds",
     "graph_flag_refusal",
     "load_graph",
     "load_graph_record",
@@ -86,9 +88,12 @@ _V2_KIND_KEYS = {
 _V2_KIND_NAMES = {"agent": "an agent node", "command": "a command node", "flow": "a flow node"}
 # The kinds this release runs; a node of any other kind is refused at submit (H13).
 _V2_BUILT_KINDS = frozenset({"agent", "command", "flow"})
-# The keys of a flow node this release does not run, refused at submit (H13): a seed (H6) and
-# a repair loop (H5).
-_FLOW_KEYS_NOT_BUILT = ("seed", "remediate")
+# The keys of a flow node this release does not run, refused at submit (H13): a repair loop
+# (H5).
+_FLOW_KEYS_NOT_BUILT = ("remediate",)
+# The host setting that bounds a seed's bytes times the item workspaces it seeds (H6).
+MAX_SEED_TOTAL_BYTES_KEY = "max_seed_total_bytes"
+DEFAULT_MAX_SEED_TOTAL_BYTES = 8 * 1024**3
 _ITEM_KEYS = frozenset({"id", "needs", "inputs"})
 # A version 2 id is one segment of a qualified id, and a qualified id names directories of
 # the run, so an id is held to this set: letters, digits, '_', '.' and '-', starting with a
@@ -135,7 +140,9 @@ class GraphNode:
     ``kind`` is ``agent``, ``command`` or ``flow``. A command node holds ``argv`` and
     ``deadline_seconds``, and its ``agent`` and ``prompt`` are empty. A flow node holds
     ``flow``, the absolute path of the file it runs, and either ``inputs`` for one run or
-    ``items`` for one run per item; with neither it runs once with empty inputs.
+    ``items`` for one run per item; with neither it runs once with empty inputs. Its
+    ``seed``, when it names one, is the absolute path of the directory copied into each of
+    its item workspaces.
     """
 
     id: str
@@ -152,6 +159,7 @@ class GraphNode:
     flow: str | None = None
     inputs: dict[str, Any] | None = None
     items: tuple[GraphItem, ...] | None = None
+    seed: str | None = None
 
     def runs(self) -> tuple[GraphItem, ...]:
         """A flow node's runs: its items, or one run with id ``_`` and its inputs (H4)."""
@@ -176,8 +184,9 @@ class GraphSource:
     (Amendment 6 H4), so a run of the file itself does not read it. ``availability``
     holds, by node id, what :func:`check_graph_models` was told about the model a node
     names, or that a node naming none was not checked. ``commands`` holds, by node id, the
-    record :func:`check_graph_commands` made of each command node's approval. ``children``
-    holds, by the path a flow node names, the file that node runs, read when this one was.
+    record :func:`check_graph_commands` made of each command node's approval, and ``seeds``
+    the listing :func:`check_graph_seeds` took of each flow node's seed. ``children`` holds,
+    by the path a flow node names, the file that node runs, read when this one was.
     """
 
     path: str
@@ -189,6 +198,7 @@ class GraphSource:
     output: str | None = None
     availability: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict, compare=False)
     commands: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict, compare=False)
+    seeds: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict, compare=False)
     children: dict[str, GraphSource] = dataclasses.field(default_factory=dict, compare=False)
 
     def all_sources(self) -> Iterator[GraphSource]:
@@ -394,6 +404,11 @@ def _expand_into(
                 "output": outputs[item.id],
             }
         item_nodes = [qid for item in items.values() for qid in item["nodes"]]
+        controller: dict[str, Any] = {"flow": node.flow, "waits": list(waits), "items": items}
+        if node.id in source.seeds:
+            # The listing check_graph_seeds took: each item workspace is checked against it,
+            # and the seed is never walked again (H6).
+            controller["seed"] = source.seeds[node.id]
         out.append(
             PlannedNode(
                 id=flow_qid,
@@ -404,7 +419,7 @@ def _expand_into(
                 receives=(),
                 after=tuple(dict.fromkeys((*waits, *item_nodes))),
                 inputs=inputs,
-                controller={"flow": node.flow, "waits": list(waits), "items": items},
+                controller=controller,
             )
         )
     return qids
@@ -635,6 +650,11 @@ def _flow_node(raw: dict[str, Any], name: str, where: str) -> GraphNode:
     if "inputs" in raw and not isinstance(inputs, dict):
         raise FlowGraphError("inputs", f"{where}: {name} needs 'inputs' to be an object")
     items = _items(raw["items"], name, where) if "items" in raw else None
+    seed = raw.get("seed")
+    if "seed" in raw and (not isinstance(seed, str) or not os.path.isabs(seed)):
+        raise FlowGraphError(
+            "seed", f"{where}: {name} needs 'seed' to be the absolute path of a directory"
+        )
     return GraphNode(
         id=raw["id"],
         agent="",
@@ -644,6 +664,7 @@ def _flow_node(raw: dict[str, Any], name: str, where: str) -> GraphNode:
         flow=flow,
         inputs=inputs,
         items=items,
+        seed=seed,
     )
 
 
@@ -1232,6 +1253,102 @@ def _rebuild(
         children = {path: _rebuild(child, change, memo) for path, child in source.children.items()}
         memo[source.path] = change(replace(source, children=children))
     return memo[source.path]
+
+
+def check_graph_seeds(source: GraphSource) -> GraphSource:
+    """List each flow node's ``seed`` under Amendment 6 H10 group 10.
+
+    Run after :func:`check_graph`. Each seed is walked without following a link and refused
+    unless every entry is a directory or a regular file with one link; it may hold at most
+    16,384 files and 1 GiB (:func:`lionhub.orchestration.flow.workspace_files.list_seed`).
+    Its bytes times the number of item workspaces it seeds, every run of a file that holds
+    its flow node counted, may not exceed ``max_seed_total_bytes`` in the global settings
+    file (default 8 GiB), since a run removes no workspace; the refusal shows the
+    multiplication. The returned source holds, in ``seeds``, each seeding node's listing,
+    which its plan entry carries: every item workspace is checked against it, and the seed
+    is not walked again. The flow nodes of every file a flow node runs are listed the same
+    way. A graph without a seed is returned unchanged.
+    """
+    seeded = [
+        (each, node)
+        for each in source.all_sources()
+        for node in each.nodes
+        if node.seed is not None
+    ]
+    if not seeded:
+        return source
+    from lionhub.orchestration.flow.workspace_files import WorkspaceFileError, list_seed
+
+    limit = _max_seed_total_bytes()
+    walked: dict[str, dict[str, Any]] = {}
+    listed: dict[str, dict[str, dict[str, Any]]] = {}
+    for each, node in seeded:
+        seed = node.seed
+        assert seed is not None  # selected above
+        if seed not in walked:
+            try:
+                walked[seed] = list_seed(seed)
+            except WorkspaceFileError as exc:
+                raise FlowGraphError(
+                    exc.rule, f"{_label(each.path)}: node {node.id!r}: {exc}"
+                ) from None
+            except OSError as exc:
+                raise FlowGraphError(
+                    "seed",
+                    f"{_label(each.path)}: node {node.id!r}: its seed {seed!r} cannot be read: "
+                    f"{exc.strerror or exc}",
+                ) from None
+        listed.setdefault(each.path, {})[node.id] = walked[seed]
+    workspaces: dict[tuple[str, str], int] = {}
+    for planned in source.expand():
+        if planned.controller is not None and planned.node.seed is not None:
+            key = (planned.source.path, planned.node.id)
+            workspaces[key] = workspaces.get(key, 0) + len(planned.node.runs())
+    for (path, node_id), count in workspaces.items():
+        listing = listed[path][node_id]
+        size = listing["bytes"]
+        if size * count > limit:
+            raise FlowGraphError(
+                "seed-total",
+                f"{_label(path)}: node {node_id!r}: its seed {listing['path']!r} holds {size} "
+                f"bytes and seeds {count} item workspace(s): {size} * {count} = "
+                f"{size * count} bytes, more than {MAX_SEED_TOTAL_BYTES_KEY} {limit} of "
+                f"{_settings_label()}; a run removes no workspace",
+            )
+    return _rebuild(source, lambda each: replace(each, seeds=listed.get(each.path, {})))
+
+
+def _settings_label() -> str:
+    from lionhub.orchestration.flow.command import settings_label
+
+    return settings_label()
+
+
+def _max_seed_total_bytes() -> int:
+    """``max_seed_total_bytes`` from the global settings file, never a project file, or
+    :data:`DEFAULT_MAX_SEED_TOTAL_BYTES` when it is not set; anything but a positive integer
+    is refused naming the file."""
+    import yaml
+
+    from lionagi._errors import ConfigurationError
+    from lionagi._settings import load_global_settings_layer
+
+    where = _settings_label()
+    try:
+        document = load_global_settings_layer()
+    except (OSError, ValueError, yaml.YAMLError, ConfigurationError) as exc:
+        raise FlowGraphError(
+            "seed-settings", f"the settings file {where} cannot be read: {exc}"
+        ) from None
+    if not isinstance(document, dict):
+        raise FlowGraphError("seed-settings", f"the settings file {where} does not hold a mapping")
+    value = document.get(MAX_SEED_TOTAL_BYTES_KEY, DEFAULT_MAX_SEED_TOTAL_BYTES)
+    if type(value) is not int or value < 1:
+        raise FlowGraphError(
+            "seed-settings",
+            f"{where}: {MAX_SEED_TOTAL_BYTES_KEY} must be a positive integer, not {value!r}",
+        )
+    return value
 
 
 def check_graph_models(source: GraphSource, *, cwd: str | os.PathLike | None) -> GraphSource:

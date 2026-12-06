@@ -181,6 +181,9 @@ def _engine_env(tmp_path, monkeypatch, fail: str | None = None) -> tuple[object,
     monkeypatch.setattr(Branch, "operate", operate)
     monkeypatch.setattr(EngineRun, "run_dag", run_dag)
     env = _make_env(tmp_path)
+    # A version 2 node's artifacts are collected into the run's state directory.
+    env.run.state_root = tmp_path / "engine-state"
+    env.run.state_root.mkdir(exist_ok=True)
     env.builder = OperationGraphBuilder()
     env.orc_branch = Branch(name="orchestrator")
     env.session = Session(default_branch=env.orc_branch)

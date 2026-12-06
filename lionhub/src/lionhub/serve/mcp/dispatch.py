@@ -1026,6 +1026,7 @@ def _refuse_invalid_graph(verb: Verb, args: dict[str, Any], cwd: str | None) -> 
         check_graph,
         check_graph_commands,
         check_graph_models,
+        check_graph_seeds,
         graph_flag_refusal,
         load_graph,
     )
@@ -1045,6 +1046,7 @@ def _refuse_invalid_graph(verb: Verb, args: dict[str, Any], cwd: str | None) -> 
         check_graph(source, cwd=cwd, max_ops=args.get("max_ops") or 0)
         source = check_graph_models(source, cwd=cwd)
         source = check_graph_commands(source)
+        source = check_graph_seeds(source)
     except FlowGraphError as exc:
         raise OpError("invalid_input", str(exc)) from None
     return source

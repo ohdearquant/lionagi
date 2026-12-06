@@ -330,6 +330,7 @@ async def test_run_flow_inner_skips_synthesis_when_execution_has_no_agent_result
         checkpoint_ops_seed: dict[str, dict] | None = None,
         checkpoint_flow_context: dict | None = None,
         checkpoint_spawned_seed: list[dict] | None = None,
+        checkpoint_items_seed: dict | None = None,
         team_max_rounds: int = 2,
     ) -> _ExecResult:
         return _ExecResult(agent_results=[], n_spawned=1, t_exec_elapsed=0.0)

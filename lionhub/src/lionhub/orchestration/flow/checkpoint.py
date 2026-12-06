@@ -35,6 +35,10 @@ except ImportError:  # pragma: no cover - Windows
 
 __all__ = (
     "CHECKPOINT_VERSION",
+    "CHILD_FLOWS_FILENAME",
+    "ITEMS_KEY",
+    "ITEM_EVENTS_KEY",
+    "MANIFEST_REVISION_KEY",
     "RUN_LEASE_FILENAME",
     "SCOPE_WORKSPACES_KEY",
     "CheckpointWriter",
@@ -44,6 +48,7 @@ __all__ = (
     "hold_run_lease",
     "load_checkpoint",
     "resolve_checkpoint_target",
+    "write_child_flows",
 )
 
 # The lock file in a run directory whose flock is the run's execution lease.
@@ -52,6 +57,16 @@ RUN_LEASE_FILENAME = "run.lease"
 # The checkpoint config key holding, by scope, each item workspace a written graph's run
 # made or failed to make (ADR-0069 Amendment 6 H6).
 SCOPE_WORKSPACES_KEY = "scope_workspaces"
+
+# The checkpoint keys holding, for a run whose flow nodes have items, each item's manifest
+# row by scope, the item events written so far, and the manifest's revision (ADR-0069
+# Amendment 6 H8). A checkpoint of a run without items has none of them.
+ITEMS_KEY = "items"
+ITEM_EVENTS_KEY = "item_events"
+MANIFEST_REVISION_KEY = "manifest_revision"
+# The run directory's view of those rows, rewritten after each change.
+CHILD_FLOWS_FILENAME = "child-flows.json"
+_CHILD_FLOWS_SCHEMA_VERSION = 1
 
 # Every checkpoint read uses this limit with run_sync, including future
 # coherent base and journal capture and decoding.
@@ -142,6 +157,9 @@ class CheckpointWriter:
     flow_context: dict[str, Any] = field(default_factory=dict)
     ops: dict[str, dict[str, Any]] = field(default_factory=dict)
     spawned: list[dict] = field(default_factory=list)
+    items: dict[str, dict[str, Any]] = field(default_factory=dict)
+    item_events: list[dict[str, Any]] = field(default_factory=list)
+    manifest_revision: int = 0
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
     _seq: int = field(default=0, repr=False, compare=False)
 
@@ -163,6 +181,10 @@ class CheckpointWriter:
         }
         if self.max_spawn is not None:
             checkpoint["max_spawn"] = self.max_spawn
+        if self.items or self.item_events:
+            checkpoint[ITEMS_KEY] = self.items
+            checkpoint[ITEM_EVENTS_KEY] = self.item_events
+            checkpoint[MANIFEST_REVISION_KEY] = self.manifest_revision
         return checkpoint
 
     async def record(
@@ -173,6 +195,8 @@ class CheckpointWriter:
         response: Any,
         flow_context: dict[str, Any] | None = None,
         artifact_dir: str | None = None,
+        artifacts: list[dict[str, Any]] | None = None,
+        artifacts_complete: bool = True,
     ) -> None:
         """Record one planned op's outcome and persist the whole checkpoint atomically.
 
@@ -185,9 +209,15 @@ class CheckpointWriter:
         the op's earlier entry recorded, so re-recording an op never drops the
         name of the run that holds its files. The execution number and settings a
         :meth:`started` call wrote, and the group :meth:`record_group` wrote, stay on the entry.
+        *artifacts*, when given, is what the op left in the run's artifact store, and
+        *artifacts_complete* is False when a limit stopped its collection (ADR-0069
+        Amendment 6 H6); both are written on the entry.
         """
         async with self._lock:
             entry: dict[str, Any] = {"agent_id": agent_id, "status": status, "response": response}
+            if artifacts is not None:
+                entry["artifacts"] = list(artifacts)
+                entry["artifacts_complete"] = artifacts_complete
             prior = self.ops.get(agent_id)
             if isinstance(prior, dict):
                 if artifact_dir is None:
@@ -311,6 +341,30 @@ class CheckpointWriter:
             workspaces = {**self.config.get(SCOPE_WORKSPACES_KEY, {}), scope: dict(record)}
             await self._write_locked(config={**self.config, SCOPE_WORKSPACES_KEY: workspaces})
 
+    async def record_items(
+        self, rows: dict[str, dict[str, Any]], events: list[dict[str, Any]] | None = None
+    ) -> int:
+        """Write each row of *rows* over its item's manifest row, keyed by scope, add
+        *events* to the item event outbox, and persist both under the next manifest
+        revision (ADR-0069 Amendment 6 H8).
+
+        Each event's ``manifest_revision``, and its payload's ``item`` member's, is set to
+        that revision. Returns the revision.
+        """
+        async with self._lock:
+            revision = self.manifest_revision + 1
+            stamped = []
+            for event in events or ():
+                payload = dict(event["payload"])
+                payload["item"] = {**payload["item"], "manifest_revision": revision}
+                stamped.append({**event, "manifest_revision": revision, "payload": payload})
+            await self._write_locked(
+                items={**self.items, **rows},
+                item_events=[*self.item_events, *stamped],
+                manifest_revision=revision,
+            )
+            return revision
+
     async def flush(self) -> None:
         """Persist the current state without changing any op entry."""
         async with self._lock:
@@ -323,6 +377,9 @@ class CheckpointWriter:
         spawned: list[dict] | None = None,
         flow_context: dict[str, Any] | None = None,
         config: dict[str, Any] | None = None,
+        items: dict[str, dict[str, Any]] | None = None,
+        item_events: list[dict[str, Any]] | None = None,
+        manifest_revision: int | None = None,
     ) -> None:
         """Write the whole checkpoint with each given part in place of the writer's own, and
         take each part only once the write has succeeded: a write that raises leaves the
@@ -341,6 +398,11 @@ class CheckpointWriter:
         for key, part in parts:
             if part is not None:
                 state[key] = part
+        # The item rows, their events and the manifest revision are written together.
+        if items is not None:
+            state[ITEMS_KEY] = items
+            state[ITEM_EVENTS_KEY] = item_events
+            state[MANIFEST_REVISION_KEY] = manifest_revision
         # A non-finite float would be written as the token NaN/Infinity, which
         # Python reads back and strict readers reject; refuse it at the write.
         raise_if_non_finite(state, default=str)
@@ -361,6 +423,33 @@ class CheckpointWriter:
         self.spawned = state["spawned"]
         self.flow_context = state["flow_context"]
         self.config = state["config"]
+        self.items = state.get(ITEMS_KEY, {})
+        self.item_events = state.get(ITEM_EVENTS_KEY, [])
+        self.manifest_revision = state.get(MANIFEST_REVISION_KEY, 0)
+
+
+def write_child_flows(state_root: Path, items: dict[str, dict[str, Any]], revision: int) -> None:
+    """Write the run's ``child-flows.json``, the view of its item rows (ADR-0069 Amendment
+    6 H8): ``schema_version`` 1, the manifest *revision*, and each item's row in plan order.
+
+    The file is written owner-only under a temporary name and renamed into place, so a
+    reader sees a whole revision or the one before. It is a view of the checkpoint: a
+    write that fails raises, and the next write rebuilds the whole file from the rows.
+    """
+    path = state_root / CHILD_FLOWS_FILENAME
+    tmp = path.with_name(f".{CHILD_FLOWS_FILENAME}.{revision}.tmp")
+    payload = json.dumps(
+        {
+            "schema_version": _CHILD_FLOWS_SCHEMA_VERSION,
+            "revision": revision,
+            "items": list(items.values()),
+        },
+        default=str,
+    )
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(payload)
+    os.replace(tmp, path)
 
 
 def load_checkpoint(path: Path) -> dict[str, Any]:

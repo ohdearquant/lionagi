@@ -155,8 +155,8 @@ def test_a_file_without_a_version_reads_as_before(tmp_path, project):
         ),
         (
             _v2({"id": "f", "needs": [], "flow": "/child.json", "seed": {}}),
-            "not-built",
-            "node 'f' holds 'seed', which this release does not run",
+            "seed",
+            "needs 'seed' to be the absolute path of a directory",
         ),
         (
             _v2({"id": "f", "needs": [], "flow": "/child.json", "remediate": {}}),

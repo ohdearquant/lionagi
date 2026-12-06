@@ -1,0 +1,438 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+"""The files a version 2 written graph's run moves (ADR-0069 Amendment 6 H6).
+
+A flow node's ``seed`` is listed once at submit (:func:`list_seed`) and copied into each of
+its item workspaces when the workspace is made (:func:`copy_seed`), every file checked against
+that listing. After a node ends, the regular files of its output directory are copied into the
+run's artifact store (:func:`collect_artifacts`). A file is opened without following a link and
+without blocking, checked on its open descriptor (a regular file with one link) and read from
+that descriptor, so a link or a special file put in place of a listed file is never read.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import stat
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from lionhub.orchestration.flow.command import make_private_dirs
+
+__all__ = (
+    "ARTIFACT_STORE_DIRNAME",
+    "MAX_ARTIFACT_BYTES",
+    "MAX_ARTIFACT_FILES",
+    "MAX_SEED_BYTES",
+    "MAX_SEED_FILES",
+    "Collection",
+    "WorkspaceFileError",
+    "collect_artifacts",
+    "copy_seed",
+    "list_seed",
+    "valid_artifact_records",
+    "valid_seed_listing",
+)
+
+# What one seed may hold (H6, H10 group 10).
+MAX_SEED_FILES = 16_384
+MAX_SEED_BYTES = 1024**3
+# What one item's nodes, or one node outside any item, may leave as artifacts (H6).
+MAX_ARTIFACT_FILES = 1024
+MAX_ARTIFACT_BYTES = 256 * 1024**2
+# The directory of a run's state root that holds its artifacts, out of every child's reach.
+ARTIFACT_STORE_DIRNAME = "artifact-store"
+
+_CHUNK = 1024 * 1024
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | _NOFOLLOW
+# Without blocking, so a FIFO is opened and then refused rather than waited on.
+_FILE_FLAGS = os.O_RDONLY | os.O_NONBLOCK | _NOFOLLOW
+_CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW
+_ARTIFACT_KEYS = frozenset({"name", "path", "size", "sha256", "node"})
+_HEX = frozenset("0123456789abcdef")
+
+
+class WorkspaceFileError(ValueError):
+    """A seed holds what a run does not copy, or changed since it was listed.
+
+    ``rule`` names why: ``seed``, ``seed-entry`` or ``seed-too-large`` when it is listed,
+    ``seed.changed`` when it is copied.
+    """
+
+    def __init__(self, rule: str, message: str) -> None:
+        super().__init__(message)
+        self.rule = rule
+
+
+@dataclass(frozen=True)
+class Collection:
+    """What :func:`collect_artifacts` copied, in name order, and why it stopped, if it did.
+
+    ``reason`` is None when every file was collected, ``artifact.collection`` when the
+    output directory held something that is not collected, and ``artifact.limit`` when the
+    files would pass the limits; ``message`` says which. Each artifact is
+    ``{"name", "path", "size", "sha256", "node"}``: its name in the output directory, where
+    the store holds it, its size and sha256, and the node that made it.
+    """
+
+    artifacts: tuple[dict[str, Any], ...] = ()
+    reason: str | None = None
+    message: str | None = None
+
+
+class _RefusedError(Exception):
+    """An entry that is not a regular file with one link, and what it is instead."""
+
+    def __init__(self, what: str) -> None:
+        super().__init__(what)
+        self.what = what
+
+
+def _kind(info: os.stat_result) -> str:
+    mode = info.st_mode
+    if stat.S_ISLNK(mode):
+        return "a symbolic link"
+    if stat.S_ISDIR(mode):
+        return "a directory"
+    if stat.S_ISFIFO(mode):
+        return "a FIFO"
+    if stat.S_ISSOCK(mode):
+        return "a socket"
+    if stat.S_ISCHR(mode) or stat.S_ISBLK(mode):
+        return "a device"
+    if stat.S_ISREG(mode):
+        return f"a regular file with {info.st_nlink} links"
+    return "neither a directory nor a regular file"
+
+
+def _open_regular(dir_fd: int, name: str) -> tuple[int, os.stat_result]:
+    """*name* in the directory *dir_fd*, opened without following a link and without
+    blocking, and checked on its descriptor: a regular file with one link."""
+    try:
+        fd = os.open(name, _FILE_FLAGS, dir_fd=dir_fd)
+    except OSError as exc:
+        try:
+            info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        except OSError:
+            raise _RefusedError(f"unreadable: {exc.strerror}") from None
+        if stat.S_ISREG(info.st_mode):
+            raise _RefusedError(f"unreadable: {exc.strerror}") from None
+        raise _RefusedError(_kind(info)) from None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise _RefusedError(_kind(info))
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, info
+
+
+def _copy_fd(source: int, target: int | None, *, limit: int) -> tuple[int, str]:
+    """Read *source* to its end, or past *limit* bytes, hashing what it reads and writing it
+    to *target* when one is given; return how many bytes were read and their sha256."""
+    digest = hashlib.sha256()
+    total = 0
+    while total <= limit:
+        chunk = os.read(source, min(_CHUNK, limit + 1 - total))
+        if not chunk:
+            break
+        total += len(chunk)
+        digest.update(chunk)
+        if target is not None:
+            view = memoryview(chunk)
+            while view:
+                view = view[os.write(target, view) :]
+    return total, digest.hexdigest()
+
+
+def list_seed(seed: str) -> dict[str, Any]:
+    """The listing of the seed directory *seed* (ADR-0069 Amendment 6 H6).
+
+    Returns ``{"path", "bytes", "dirs", "files"}``: the seed as given, its total size, its
+    directories, and each file as ``{"path", "size", "sha256"}``, every path relative to
+    the seed, a directory before what it holds and names in sorted order. The walk follows no
+    link: *seed* itself and each directory below it are opened without following one, and
+    each file is read through its own descriptor.
+
+    Raises:
+        WorkspaceFileError: ``seed`` when *seed* is not a directory that opens without
+            following a link; ``seed-entry`` when it holds anything but directories and
+            regular files with one link, or a file changed while it was read;
+            ``seed-too-large`` past :data:`MAX_SEED_FILES` files or :data:`MAX_SEED_BYTES`.
+    """
+    try:
+        root = os.open(seed, _DIR_FLAGS)
+    except OSError as exc:
+        raise WorkspaceFileError(
+            "seed",
+            f"the seed {seed!r} is not a directory that opens without following a link: "
+            f"{exc.strerror}",
+        ) from None
+    listing: dict[str, Any] = {"path": seed, "bytes": 0, "dirs": [], "files": []}
+    try:
+        _walk_seed(root, "", listing)
+    finally:
+        os.close(root)
+    return listing
+
+
+def _walk_seed(fd: int, prefix: str, listing: dict[str, Any]) -> None:
+    seed = listing["path"]
+    for name in sorted(os.listdir(fd)):
+        rel = f"{prefix}{name}"
+        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if stat.S_ISDIR(info.st_mode):
+            listing["dirs"].append(rel)
+            child = os.open(name, _DIR_FLAGS, dir_fd=fd)
+            try:
+                _walk_seed(child, f"{rel}/", listing)
+            finally:
+                os.close(child)
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise WorkspaceFileError(
+                "seed-entry",
+                f"the seed {seed!r} holds {rel!r}, which is {_kind(info)}; a seed holds only "
+                "directories and regular files with one link",
+            )
+        if len(listing["files"]) == MAX_SEED_FILES:
+            raise WorkspaceFileError(
+                "seed-too-large", f"the seed {seed!r} holds more than {MAX_SEED_FILES} files"
+            )
+        if listing["bytes"] + info.st_size > MAX_SEED_BYTES:
+            raise WorkspaceFileError(
+                "seed-too-large", f"the seed {seed!r} holds more than {MAX_SEED_BYTES} bytes"
+            )
+        try:
+            file_fd, opened = _open_regular(fd, name)
+        except _RefusedError as refused:
+            raise WorkspaceFileError(
+                "seed-entry",
+                f"the seed {seed!r} holds {rel!r}, which is {refused.what}; a seed holds "
+                "only directories and regular files with one link",
+            ) from None
+        try:
+            size, sha256 = _copy_fd(file_fd, None, limit=info.st_size)
+        finally:
+            os.close(file_fd)
+        if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino) or size != info.st_size:
+            raise WorkspaceFileError(
+                "seed-entry", f"the seed {seed!r}: {rel!r} changed while it was listed"
+            )
+        listing["bytes"] += size
+        listing["files"].append({"path": rel, "size": size, "sha256": sha256})
+
+
+def _safe_relative(path: Any) -> bool:
+    """Whether *path* names something below a directory: no empty, ``.`` or ``..`` part."""
+    return isinstance(path, str) and all(part not in ("", ".", "..") for part in path.split("/"))
+
+
+def valid_seed_listing(record: Any) -> bool:
+    """Whether *record* has the shape :func:`list_seed` gives, every path in it below the
+    seed, as a plan entry must before a resume copies from it."""
+    if not (
+        isinstance(record, dict)
+        and set(record) == {"path", "bytes", "dirs", "files"}
+        and isinstance(record["path"], str)
+        and os.path.isabs(record["path"])
+        and type(record["bytes"]) is int
+        and isinstance(record["dirs"], list)
+        and all(_safe_relative(each) for each in record["dirs"])
+        and isinstance(record["files"], list)
+    ):
+        return False
+    return all(
+        isinstance(entry, dict)
+        and set(entry) == {"path", "size", "sha256"}
+        and _safe_relative(entry["path"])
+        and type(entry["size"]) is int
+        and isinstance(entry["sha256"], str)
+        and len(entry["sha256"]) == 64
+        and set(entry["sha256"]) <= _HEX
+        for entry in record["files"]
+    )
+
+
+def copy_seed(listing: Mapping[str, Any], workspace: Path) -> None:
+    """Copy the seed *listing* names into the new, empty item *workspace* (H6).
+
+    Each listed directory is made owner-only, then each listed file is read from the seed
+    through a descriptor opened one path part at a time without following a link, checked on
+    that descriptor (a regular file with one link) and against the listing's size and
+    sha256, and written to a file created in the workspace with the owner's permission bits.
+    Only listed files are copied, so a file added to the seed since it was listed is not.
+
+    Raises:
+        WorkspaceFileError: ``seed.changed``, naming the first file that is no longer the
+            one listed or cannot be read; what was copied before it stays.
+    """
+    seed = listing["path"]
+    try:
+        root = os.open(seed, _DIR_FLAGS)
+    except OSError as exc:
+        raise WorkspaceFileError(
+            "seed.changed",
+            f"the seed {seed!r} no longer opens as a directory without following a link: "
+            f"{exc.strerror}",
+        ) from None
+    try:
+        target = os.open(workspace, _DIR_FLAGS)
+        try:
+            for rel in listing["dirs"]:
+                os.mkdir(rel, 0o700, dir_fd=target)
+            for entry in listing["files"]:
+                _copy_seed_file(root, target, entry, seed)
+        finally:
+            os.close(target)
+    finally:
+        os.close(root)
+
+
+def _copy_seed_file(root: int, target: int, entry: Mapping[str, Any], seed: str) -> None:
+    rel = entry["path"]
+    *parents, name = rel.split("/")
+    opened: list[int] = []
+    try:
+        fd = root
+        for part in parents:
+            fd = os.open(part, _DIR_FLAGS, dir_fd=fd)
+            opened.append(fd)
+        source, info = _open_regular(fd, name)
+    except (OSError, _RefusedError) as exc:
+        what = exc.what if isinstance(exc, _RefusedError) else exc.strerror
+        raise WorkspaceFileError(
+            "seed.changed",
+            f"the seed {seed!r}: {rel!r} is no longer the file listed at submit ({what})",
+        ) from None
+    finally:
+        for each in opened:
+            os.close(each)
+    try:
+        copy = os.open(rel, _CREATE_FLAGS, (info.st_mode & 0o700) | 0o600, dir_fd=target)
+        try:
+            size, sha256 = _copy_fd(source, copy, limit=entry["size"])
+        finally:
+            os.close(copy)
+    finally:
+        os.close(source)
+    if size != entry["size"] or sha256 != entry["sha256"]:
+        raise WorkspaceFileError(
+            "seed.changed", f"the seed {seed!r}: {rel!r} differs from the file listed at submit"
+        )
+
+
+def collect_artifacts(
+    output_dir: Path,
+    state_root: Path,
+    *,
+    node: str,
+    execution: int,
+    owner: str,
+    used_files: int = 0,
+    used_bytes: int = 0,
+) -> Collection:
+    """Copy each regular file of the node *node*'s *output_dir* into the run's artifact
+    store (ADR-0069 Amendment 6 H6).
+
+    The store keeps execution *execution* of the node at
+    ``<state_root>/artifact-store/<node id, one directory per segment>/<execution>``, each
+    directory owner-only and each file created there exclusively, owner-only. Collection is
+    flat and in name order: the first entry that is not a regular file with one link (a
+    subdirectory, a link, a device, a FIFO, a socket, a file with more than one link) stops
+    it with ``artifact.collection``. *owner* names what the limits count for, the node's item
+    or the node itself, in a message; *used_files* and *used_bytes* are what that item's other
+    nodes already left, and a file that would take the total past :data:`MAX_ARTIFACT_FILES`
+    files or :data:`MAX_ARTIFACT_BYTES` stops it with ``artifact.limit``. What was copied
+    before a stop is returned with it. A missing output directory holds no artifact.
+    """
+    try:
+        source = os.open(output_dir, _DIR_FLAGS)
+    except FileNotFoundError:
+        return Collection()
+    except OSError as exc:
+        return Collection(
+            reason="artifact.collection",
+            message=f"the output directory {output_dir} does not open as a directory without "
+            f"following a link: {exc.strerror}",
+        )
+    artifacts: list[dict[str, Any]] = []
+    files, total = used_files, used_bytes
+    store: Path | None = None
+    try:
+        for name in sorted(os.listdir(source)):
+            try:
+                fd, info = _open_regular(source, name)
+            except _RefusedError as refused:
+                return Collection(
+                    tuple(artifacts),
+                    "artifact.collection",
+                    f"the output directory {output_dir} holds {name!r}, which is "
+                    f"{refused.what}; only regular files with one link are collected",
+                )
+            try:
+                if files + 1 > MAX_ARTIFACT_FILES:
+                    return Collection(
+                        tuple(artifacts),
+                        "artifact.limit",
+                        f"{owner} would leave more than {MAX_ARTIFACT_FILES} artifact files; "
+                        "the list is incomplete",
+                    )
+                if total + info.st_size > MAX_ARTIFACT_BYTES:
+                    return Collection(
+                        tuple(artifacts),
+                        "artifact.limit",
+                        f"{owner} would leave more than {MAX_ARTIFACT_BYTES} bytes of "
+                        "artifacts; the list is incomplete",
+                    )
+                if store is None:
+                    store = make_private_dirs(
+                        state_root, [ARTIFACT_STORE_DIRNAME, *node.split("/"), str(execution)]
+                    )
+                path = store / name
+                copy = os.open(path, _CREATE_FLAGS, 0o600)
+                try:
+                    size, sha256 = _copy_fd(fd, copy, limit=info.st_size)
+                finally:
+                    os.close(copy)
+            finally:
+                os.close(fd)
+            if size != info.st_size:
+                return Collection(
+                    tuple(artifacts),
+                    "artifact.collection",
+                    f"the output directory {output_dir}: {name!r} changed while it was collected",
+                )
+            files += 1
+            total += size
+            artifacts.append(
+                {"name": name, "path": str(path), "size": size, "sha256": sha256, "node": node}
+            )
+    except OSError as exc:
+        return Collection(
+            tuple(artifacts),
+            "artifact.collection",
+            f"the output directory {output_dir} could not be collected: {exc.strerror or exc}",
+        )
+    finally:
+        os.close(source)
+    return Collection(tuple(artifacts))
+
+
+def valid_artifact_records(records: Any) -> bool:
+    """Whether *records* is a list of artifacts as :class:`Collection` holds them."""
+    return isinstance(records, list) and all(
+        isinstance(each, dict)
+        and set(each) == _ARTIFACT_KEYS
+        and isinstance(each["name"], str)
+        and isinstance(each["path"], str)
+        and isinstance(each["node"], str)
+        and type(each["size"]) is int
+        and isinstance(each["sha256"], str)
+        for each in records
+    )

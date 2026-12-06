@@ -1,0 +1,427 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+"""Seeds and artifacts of a version 2 written graph through the flow command (ADR-0069
+Amendment 6 H6).
+
+An item's workspace is seeded from the listing its flow node's seed got at submit, and a
+seed that changed since fails the item. What a node leaves in its output directory is
+collected when it ends: on its checkpoint entry, and for a node of an item on the item's row
+of its flow node's report. An item's nodes share the item's limits; a node outside any item
+has its own.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from lionagi.session.branch import Branch
+from lionhub.orchestration.flow import graph as graph_module
+from lionhub.orchestration.flow import workspace_files
+from lionhub.orchestration.flow.command import scope_workspace_path
+from lionhub.orchestration.flow.graph import check_graph_seeds, load_graph
+from lionhub.serve.cli.orchestrate import flow as flow_module
+from lionhub.serve.cli.orchestrate.flow import FlowPlanError
+
+from .test_flow_written_graph import runtime as runtime  # noqa: F401 -- fixture
+from .test_flow_written_graph_flow_nodes import (
+    _RETAINED,
+    _checkpoint,
+    _env,
+    _file,
+    _graph,
+    _node,
+    _run,
+    _statuses,
+    _write,
+)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _seed(tmp_path: Path) -> Path:
+    seed = tmp_path / "seed"
+    (seed / "data").mkdir(parents=True)
+    (seed / "data" / "in.txt").write_bytes(b"seeded")
+    return seed
+
+
+@pytest.fixture
+def seeds(monkeypatch):
+    """Seeds are listed as at submit, with the host's limit set high."""
+    monkeypatch.setattr(graph_module, "_max_seed_total_bytes", lambda: 1 << 30)
+    return check_graph_seeds
+
+
+def _workers(env, monkeypatch, *, writes=None, fail: str | None = None) -> dict[str, object]:
+    """Each worker reads its item's seeded file, if any, writes into its output directory
+    what *writes* gives for it (name to bytes, or to None for a subdirectory), and fails when
+    it is *fail*, after writing."""
+    seen: dict[str, object] = {}
+
+    async def operate(self, *, instruction=None, context=None, **kwargs):
+        name = self.name
+        scope = name.rsplit("/", 1)[0] if "/" in name else ""
+        if scope:
+            workspace = scope_workspace_path(env.run.state_root, scope)
+            seeded = workspace / "data" / "in.txt"
+            seen[name] = seeded.read_bytes() if seeded.exists() else None
+            # Items share one file name in their own workspaces.
+            (workspace / "out.txt").write_text(name)
+            seen[f"{name} reads"] = (workspace / "out.txt").read_text()
+        else:
+            seen[name] = None
+        output = env.run.agent_artifact_dir(name)
+        output.mkdir(parents=True, exist_ok=True)
+        for file_name, data in (writes or {}).get(name, {}).items():
+            if data is None:
+                (output / file_name).mkdir()
+            else:
+                (output / file_name).write_bytes(data)
+        if name == fail:
+            raise RuntimeError(f"{name} failed")
+        return f"{name} output"
+
+    monkeypatch.setattr(Branch, "operate", operate)
+    return seen
+
+
+def _record(env, node: str, name: str, data: bytes, execution: int = 1) -> dict:
+    store = env.run.state_root / "artifact-store" / Path(*node.split("/")) / str(execution)
+    return {
+        "name": name,
+        "path": str(store / name),
+        "size": len(data),
+        "sha256": _sha(data),
+        "node": node,
+    }
+
+
+@pytest.mark.asyncio
+async def test_items_are_seeded_and_each_keeps_its_own_file_and_artifact(
+    tmp_path, monkeypatch, runtime, seeds
+):
+    """L13: two items write out.txt; each reads its own, and each lists its own artifact."""
+    env, _, _ = _env(tmp_path, monkeypatch)
+    writes = {"F/a/w": {"out.txt": b"from a"}, "F/b/w": {"out.txt": b"from b!"}}
+    seen = _workers(env, monkeypatch, writes=writes)
+    seed = _seed(tmp_path)
+    child = _file(tmp_path, "child.json", [_node("w")], output="w")
+    items = [{"id": "a", "needs": []}, {"id": "b", "needs": []}]
+    source = seeds(
+        _graph(tmp_path, {"id": "F", "needs": [], "flow": child, "items": items, "seed": str(seed)})
+    )
+
+    await _run(env, source)
+
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    assert set(_statuses(checkpoint).values()) == {"completed"}
+    assert (seen["F/a/w"], seen["F/b/w"]) == (b"seeded", b"seeded")
+    assert (seen["F/a/w reads"], seen["F/b/w reads"]) == ("F/a/w", "F/b/w")
+    report = checkpoint["ops"]["F"]["response"]
+    for item, data in (("a", b"from a"), ("b", b"from b!")):
+        record = _record(env, f"F/{item}/w", "out.txt", data)
+        assert Path(record["path"]).read_bytes() == data
+        assert report[item]["artifacts"] == [record]
+        assert (report[item]["artifacts_complete"], report[item]["workspace"]) == (True, _RETAINED)
+        entry = checkpoint["ops"][f"F/{item}/w"]
+        assert (entry["artifacts"], entry["artifacts_complete"]) == ([record], True)
+    # The seed copy is the workspace's own, owner-only.
+    copied = scope_workspace_path(env.run.state_root, "F/a") / "data" / "in.txt"
+    assert (copied.stat().st_mode & 0o077, copied.parent.stat().st_mode & 0o077) == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_seed_changed_since_submit_fails_its_items_with_the_workspace_kept(
+    tmp_path, monkeypatch, runtime, seeds
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    seen = _workers(env, monkeypatch)
+    seed = _seed(tmp_path)
+    child = _file(tmp_path, "child.json", [_node("w1"), _node("w2")], output="w2")
+    source = seeds(_graph(tmp_path, {"id": "F", "needs": [], "flow": child, "seed": str(seed)}))
+    (seed / "data" / "in.txt").write_bytes(b"SEEDED")
+
+    await _run(env, source)
+
+    assert set(seen) == {"start"}, "a node ran in a workspace its seed did not fill"
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    assert _statuses(checkpoint) == {
+        "start": "completed",
+        "F/_/w1": "failed",
+        "F/_/w2": "failed",
+        "F": "failed",
+        "z": "skipped",
+    }
+    for node in ("F/_/w1", "F/_/w2"):
+        assert checkpoint["ops"][node]["response"]["reason"] == "seed.changed"
+    recorded = checkpoint["config"]["scope_workspaces"]["F/_"]
+    workspace = scope_workspace_path(env.run.state_root, "F/_")
+    assert (recorded["error"], recorded["workspace"]["path"]) == ("seed.changed", str(workspace))
+    row = checkpoint["ops"]["F"]["response"]["_"]
+    assert (row["reason"], row["workspace"], row["artifacts"]) == (
+        "seed.changed",
+        _RETAINED,
+        [],
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_graph_whose_seed_was_not_listed_never_starts(tmp_path, monkeypatch, runtime):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    seen = _workers(env, monkeypatch)
+    child = _file(tmp_path, "child.json", [_node("w")], output="w")
+    source = _graph(tmp_path, {"id": "F", "needs": [], "flow": child, "seed": str(_seed(tmp_path))})
+
+    with pytest.raises(FlowPlanError, match=r"flow node\(s\) F have no listing of their seed"):
+        await _run(env, source)
+
+    assert seen == {}
+
+
+@pytest.mark.asyncio
+async def test_a_node_outside_any_item_lists_its_artifacts_on_its_own_entry(
+    tmp_path, monkeypatch, runtime
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch, writes={"start": {"r.md": b"report"}})
+    child = _file(tmp_path, "child.json", [_node("w")], output="w")
+    source = _graph(tmp_path, {"id": "F", "needs": ["start"], "flow": child})
+
+    await _run(env, source)
+
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    entry = checkpoint["ops"]["start"]
+    assert (entry["status"], entry["artifacts"], entry["artifacts_complete"]) == (
+        "completed",
+        [_record(env, "start", "r.md", b"report")],
+        True,
+    )
+    assert set(checkpoint["ops"]["F"]["response"]) == {"_"}
+    assert checkpoint["ops"]["F"]["response"]["_"]["artifacts"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_version_2_graph_without_a_flow_node_collects_each_nodes_artifacts(
+    tmp_path, monkeypatch, runtime
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    seen = _workers(env, monkeypatch, writes={"a": {"x.txt": b"x"}})
+    source = load_graph(
+        _write(tmp_path / "graph.json", {"version": 2, "nodes": [_node("a"), _node("b", ["a"])]})
+    )
+
+    await _run(env, source)
+
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    assert _statuses(checkpoint) == {"a": "completed", "b": "completed"}
+    assert checkpoint["ops"]["a"]["artifacts"] == [_record(env, "a", "x.txt", b"x")]
+    assert checkpoint["ops"]["b"]["artifacts"] == []
+    assert set(seen) == {"a", "b"}
+    operations = {node.operation for node in env.builder.get_graph().internal_nodes}
+    assert operations == {"flow_operate"}
+
+
+@pytest.mark.asyncio
+async def test_an_output_directory_holding_a_subdirectory_fails_its_node_keeping_its_result(
+    tmp_path, monkeypatch, runtime
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch, writes={"start": {"a.txt": b"a", "sub": None}})
+    child = _file(tmp_path, "child.json", [_node("w")], output="w")
+    source = _graph(tmp_path, {"id": "F", "needs": ["start"], "flow": child})
+
+    await _run(env, source)
+
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    assert _statuses(checkpoint)["start"] == "failed"
+    assert _statuses(checkpoint)["z"] == "skipped"
+    entry = checkpoint["ops"]["start"]
+    response = entry["response"]
+    assert (response["status"], response["reason"], response["result"]) == (
+        "failed",
+        "artifact.collection",
+        "start output",
+    )
+    assert "'sub'" in response["message"]
+    assert entry["artifacts"] == [_record(env, "start", "a.txt", b"a")]
+
+
+@pytest.mark.asyncio
+async def test_an_items_nodes_share_its_limits_and_the_cut_list_says_it_is_incomplete(
+    tmp_path, monkeypatch, runtime
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    monkeypatch.setattr(workspace_files, "MAX_ARTIFACT_FILES", 2)
+    writes = {
+        "F/_/w1": {"1.txt": b"1", "2.txt": b"2"},
+        "F/_/w2": {"3.txt": b"3"},
+        "start": {"s1": b"s", "s2": b"s"},
+    }
+    _workers(env, monkeypatch, writes=writes)
+    child = _file(tmp_path, "child.json", [_node("w1"), _node("w2", ["w1"])], output="w2")
+    source = _graph(tmp_path, {"id": "F", "needs": ["start"], "flow": child})
+
+    await _run(env, source)
+
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    # start, outside the item, has limits of its own.
+    assert _statuses(checkpoint)["start"] == "completed"
+    assert _statuses(checkpoint)["F/_/w2"] == "failed"
+    response = checkpoint["ops"]["F/_/w2"]["response"]
+    assert response["reason"] == "artifact.limit"
+    assert "item 'F/_' would leave more than 2 artifact files" in response["message"]
+    row = checkpoint["ops"]["F"]["response"]["_"]
+    assert (row["status"], row["reason"], row["artifacts_complete"]) == (
+        "failed",
+        "artifact.limit",
+        False,
+    )
+    assert [a["name"] for a in row["artifacts"]] == ["1.txt", "2.txt"]
+    assert checkpoint["ops"]["F/_/w2"]["artifacts_complete"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_failed_node_keeps_its_own_reason_and_what_it_left_is_listed(
+    tmp_path, monkeypatch, runtime
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch, writes={"F/_/w": {"partial.txt": b"half"}}, fail="F/_/w")
+    child = _file(tmp_path, "child.json", [_node("w")], output="w")
+    source = _graph(tmp_path, {"id": "F", "needs": [], "flow": child})
+
+    await _run(env, source)
+
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    row = checkpoint["ops"]["F"]["response"]["_"]
+    assert (row["status"], row["reason"]) == ("failed", "failed")
+    assert row["artifacts"] == [_record(env, "F/_/w", "partial.txt", b"half")]
+
+
+@pytest.mark.asyncio
+async def test_an_item_cut_at_an_earlier_node_stays_incomplete_after_a_later_one(
+    tmp_path, monkeypatch, runtime
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    monkeypatch.setattr(workspace_files, "MAX_ARTIFACT_FILES", 2)
+    _workers(env, monkeypatch, writes={"F/_/w1": {"1.txt": b"1", "2.txt": b"2", "3.txt": b"3"}})
+    child = _file(tmp_path, "child.json", [_node("w1"), _node("w2")], output="w2")
+    source = _graph(tmp_path, {"id": "F", "needs": [], "flow": child})
+
+    await _run(env, source)
+
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    assert _statuses(checkpoint)["F/_/w1"] == "failed"
+    row = checkpoint["ops"]["F"]["response"]["_"]
+    assert ([a["name"] for a in row["artifacts"]], row["artifacts_complete"]) == (
+        ["1.txt", "2.txt"],
+        False,
+    )
+
+
+def _artifact(node: str, size: int) -> dict:
+    return {"name": "f", "path": "/store/f", "size": size, "sha256": "0" * 64, "node": node}
+
+
+@pytest.mark.parametrize(
+    ("collected", "entry", "expected"),
+    [
+        ({"artifacts": [_artifact("n", 1)], "complete": False}, None, ([_artifact("n", 1)], False)),
+        (None, None, ([], True)),
+        (None, {"artifacts": [{"name": "f"}], "artifacts_complete": True}, ([], True)),
+        (
+            None,
+            {"artifacts": [_artifact("n", 1)], "artifacts_complete": False},
+            ([_artifact("n", 1)], False),
+        ),
+        (None, {"artifacts": [_artifact("n", 1)]}, ([_artifact("n", 1)], True)),
+    ],
+    ids=["collected", "no-entry", "invalid-records", "recorded-cut", "recorded-whole"],
+)
+def test_a_nodes_artifacts_come_from_this_run_else_from_its_checkpoint_entry(
+    collected, entry, expected
+):
+    env = SimpleNamespace(node_artifacts={} if collected is None else {"n": collected})
+    writer = SimpleNamespace(ops={} if entry is None else {"n": entry})
+
+    assert flow_module._node_artifacts(env, writer, "n") == expected
+
+
+@pytest.mark.asyncio
+async def test_a_collection_counts_the_items_other_nodes_and_stores_under_its_execution(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(workspace_files, "MAX_ARTIFACT_BYTES", 100)
+    state = tmp_path / "state"
+    state.mkdir()
+    outputs = tmp_path / "outputs"
+    env = SimpleNamespace(
+        run=SimpleNamespace(state_root=state, agent_artifact_dir=lambda node: outputs / node),
+        # The item's other node left 90 bytes. This node's entry holds its earlier
+        # execution's 50, which its new collection does not count.
+        node_artifacts={"F/i/a": {"artifacts": [_artifact("F/i/a", 90)], "complete": True}},
+        command_checkpoint=SimpleNamespace(
+            ops={"F/i/b": {"execution": 3, "artifacts": [_artifact("F/i/b", 50)]}}
+        ),
+        scope_locks={},
+        scope_nodes={"F/i": ["F/i/a", "F/i/b"]},
+    )
+    output = outputs / "F" / "i" / "b"
+    output.mkdir(parents=True)
+    (output / "x.txt").write_bytes(b"x" * 10)
+
+    fits = await flow_module._collect(env, "F/i/b", "F/i")
+
+    assert fits.reason is None
+    assert [a["path"] for a in fits.artifacts] == [
+        str(state / "artifact-store" / "F" / "i" / "b" / "3" / "x.txt")
+    ]
+    (output / "x.txt").unlink()
+    (output / "y.txt").write_bytes(b"y" * 11)
+
+    past = await flow_module._collect(env, "F/i/b", "F/i")
+
+    assert (past.reason, env.node_artifacts["F/i/b"]["complete"]) == ("artifact.limit", False)
+    (output / "y.txt").unlink()
+    (output / "sub").mkdir()
+
+    refused = await flow_module._collect(env, "F/i/b", "F/i")
+
+    # A collection stopped by what the directory holds is not one a limit cut.
+    assert (refused.reason, env.node_artifacts["F/i/b"]["complete"]) == (
+        "artifact.collection",
+        True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_seed_copy_that_fails_on_the_workspace_names_the_workspace(tmp_path, monkeypatch):
+    def full(listing, workspace):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(flow_module, "copy_seed", full)
+    workspace = {"path": str(tmp_path), "device": 1, "inode": 2}
+
+    record = await flow_module._seeded(workspace, {}, "F/i")
+
+    assert (record["error"], record["workspace"]) == ("workspace.create_failed", workspace)
+    assert "could not be seeded" in record["message"]
+
+
+def test_a_flow_node_expansion_with_a_broken_seed_listing_is_not_resumed(tmp_path, seeds):
+    child = _file(tmp_path, "child.json", [_node("w")], output="w")
+    source = seeds(
+        _graph(tmp_path, {"id": "F", "needs": [], "flow": child, "seed": str(_seed(tmp_path))})
+    )
+    expansion = dict(zip(source.plan()[1], source.node_entries(), strict=True))["F"]
+    broken = {**expansion, "controller": {**expansion["controller"], "seed": {"path": "x"}}}
+
+    assert (flow_module._valid_expansion(expansion), flow_module._valid_expansion(broken)) == (
+        True,
+        False,
+    )
