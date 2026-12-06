@@ -3,7 +3,7 @@
 - **Status**: Accepted, amended 2026-10-16 (see Amendment 1); Amendment 2 (2026-10-26) is Proposed;
   Amendment 3 (2026-10-26, items 7 to 9 added 2026-11-29) is Accepted (2026-11-29); Amendment 4
   (2026-11-23) is Accepted (2026-11-29); Amendment 5 (2026-12-02) is Accepted (2026-12-02);
-  Amendment 6 (2026-12-06) is Proposed
+  Amendment 6 (2026-12-06) is Accepted (2026-12-06)
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
@@ -1157,7 +1157,7 @@ G6 bullet.
 
 ## Amendment 6 (2026-12-06): written graph version 2, composition, commands and bounded repair
 
-**Status**: Proposed (2026-12-06).
+**Status**: Accepted (2026-12-06).
 
 Serves #5209 rows L09 (a parent invokes a separately written child and consumes its output), L10
 (a child graph over a list of items with dependencies between items), L11 (an approved command
