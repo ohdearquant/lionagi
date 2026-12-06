@@ -65,21 +65,58 @@ def _write_role(agents_dir: Path, **keys: str) -> Path:
     return path
 
 
-def _harness(monkeypatch, tmp_path, refusals: dict[str, Any], *, reply_first: bool = False):
+def _harness(
+    monkeypatch,
+    tmp_path,
+    refusals: dict[str, Any],
+    *,
+    reply_first: bool = False,
+    admit: bool = False,
+):
     """Run the agent with an ``operate`` that adds the prompt, then raises what *refusals*
     holds for the token the turn ran with, or saves the branch and returns.
 
     Records, per turn: the child environment, the session id the endpoint held, the prompts
-    already on the branch, and the branch id. Records every manifest written.
+    already on the branch, and the branch id. Records every manifest written. With *admit*,
+    each turn first takes the machine-wide admission the CLI spawn takes from that child
+    environment, records each account pool's held slots while it holds them, and gives them
+    back when the turn ends, as the provider's closed stream does.
     """
     import lionhub.serve.cli.agent as agent_mod
     from lionagi import Branch
     from lionagi.operations.run.run import _write_branch_snapshot
     from lionagi.protocols.messages import Instruction
+    from lionhub.providers._subagent_admission import (
+        account_admission,
+        admit_subagent,
+        subagent_admission_status,
+    )
 
-    seen: dict[str, list] = {"env": [], "session": [], "prior": [], "branch": [], "manifest": []}
+    seen: dict[str, list] = {
+        "env": [],
+        "session": [],
+        "prior": [],
+        "branch": [],
+        "manifest": [],
+        "pools": [],
+    }
 
     async def fake_operate(self, instruction=None, **kw):
+        if not admit:
+            return await turn(self, instruction, **kw)
+        env = reveal_redacted(self.chat_model.endpoint._runtime_state.get("env"))
+        account, cap = account_admission(env)
+        lease = await admit_subagent(engine=None, environ={}, account=account, account_cap=cap)
+        try:
+            pools = subagent_admission_status({})["pools"]
+            seen["pools"].append(
+                {p: e["held"] for p, e in pools.items() if p.startswith("account.")}
+            )
+            return await turn(self, instruction, **kw)
+        finally:
+            lease.release()
+
+    async def turn(self, instruction, **kw):
         endpoint = self.chat_model.endpoint
         env = reveal_redacted(endpoint._runtime_state.get("env"))
         seen["env"].append(env)
@@ -266,6 +303,40 @@ async def test_a_quota_refusal_moves_the_first_turn_to_the_next_account(
     assert snapshot["metadata"]["subscription_account"]["account"] == "alpha"
     assert snapshot["metadata"]["subscription_account_switches"] == [
         {"account": "two", "account_provider": "claude_code"}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_retry_is_admitted_in_the_next_accounts_pool(
+    monkeypatch, tmp_path, logins, agents_dir
+):
+    """The admission slot is taken per spawn from the account the endpoint holds, so the
+    retry after a move counts in the next account's pool, not the refused one's."""
+    import lionhub.providers._subagent_admission as admission
+    from lionhub.serve.cli.agent import _run_agent
+
+    monkeypatch.setattr(admission, "_pools_root", lambda: tmp_path / "pools")
+    # Both accounts as accounts.toml rows with a cap, reading the same tokens from a .env file.
+    dotenv = tmp_path / "tokens.env"
+    dotenv.write_text(f"ALPHA_TOKEN={TOKEN}\nTWO_TOKEN={TOKEN_TWO}\n")
+    for name in ("alpha", "two"):
+        (logins / f"claude-{name}").unlink()
+    (logins / accounts.ACCOUNTS_FILE).write_text(
+        "".join(
+            f'[claude_code.{name}]\nmax_concurrent = 1\ndotenv = {{ file = "{dotenv}", '
+            f'var = "{var}" }}\n'
+            for name, var in (("alpha", "ALPHA_TOKEN"), ("two", "TWO_TOKEN"))
+        )
+    )
+    _write_role(agents_dir, model="claude_code/sonnet", account="alpha", account_fallback="[two]")
+    seen = _harness(monkeypatch, tmp_path, {TOKEN: _quota}, admit=True)
+
+    await _run_agent(None, PROMPT, agent_name="role")
+
+    assert [env["CLAUDE_CODE_OAUTH_TOKEN"] for env in seen["env"]] == [TOKEN, TOKEN_TWO]
+    assert seen["pools"] == [
+        {"account.claude_code.alpha": 1},
+        {"account.claude_code.alpha": 0, "account.claude_code.two": 1},
     ]
 
 
@@ -552,7 +623,8 @@ async def test_the_store_lists_one_prompt_per_attempt_and_the_snapshot_one(tmp_p
     assert all(PROMPT in json.dumps(row["content"]) for row in sent)
     saved = Branch.from_dict(json.loads((snapshots / f"{branch_id}.json").read_text()))
     assert [m.content.instruction for m in saved.messages if isinstance(m, Instruction)] == [PROMPT]
-    assert manifest["account_history"] == [None, "two"]
+    # The branch carries no starting account record here; the history starts at the run's own.
+    assert manifest["account_history"] == ["alpha", "two"]
 
 
 # ---- the endpoints an account is put on -------------------------------------------------

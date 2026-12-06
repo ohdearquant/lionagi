@@ -2054,10 +2054,10 @@ async def _first_turn_on_fallback_accounts(
                 branch.metadata[_SUBSCRIPTION_ACCOUNT_SWITCHES_KEY] = account_switches
                 await _write_branch_snapshot(branch, snapshot_dir)
                 run_manifest.update(nxt.record)
-                started_on = branch.metadata.get(_SUBSCRIPTION_ACCOUNT_KEY)
+                # A new run that can move always starts on a named account: leg_account.
                 run_manifest["account_history"] = [
-                    started_on.get("account") if isinstance(started_on, dict) else None,
-                    *(switch.get("account") for switch in account_switches),
+                    leg_account.record["account"],
+                    *(switch["account"] for switch in account_switches),
                 ]
                 warn(
                     f"account {row['account']} refused (quota); retrying on {name} "
