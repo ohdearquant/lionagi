@@ -446,9 +446,11 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
     A profile that declares ``read_roots`` or ``read_only`` is refused here, where building
     its worker would refuse it later (H6). The node's own ``model`` must parse, its ``effort``
     must be a level lionagi knows and its ``workload`` a class lionagi knows, and each must be
-    one the model's provider takes. A node that sets no model is checked against its
-    profile's model; a model the run's worker routing or a pack names instead is not checked
-    here, and the node's record shows what its worker sent.
+    one the model's provider takes. A node may lower its profile's workload and may not raise
+    a profile whose workload is light, since light also sets that worker's sandbox. A node
+    that sets no model is checked against its profile's model; a model the run's worker
+    routing or a pack names instead is not checked here, and the node's record shows what
+    its worker sent.
     """
     from lionagi.service.connections.registry import EndpointRegistry
     from lionagi.service.providers import EFFORT_LEVELS, normalize_effort
@@ -490,6 +492,13 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
             "workload",
             f"{where}: {name} sets workload {node.workload!r}, which is not one of "
             f"{', '.join(WORKLOADS)}",
+        )
+    if node.workload not in (None, "light") and getattr(profile, "workload", None) == "light":
+        raise FlowGraphError(
+            "workload-widens",
+            f"{where}: {name} sets workload {node.workload!r}, and agent {node.agent!r} names a "
+            "profile whose workload is light, which also sets that worker's sandbox; a node may "
+            "lower a profile's workload, never raise it",
         )
     model = node.model or getattr(profile, "model", None)
     if not isinstance(model, str) or not model or (node.effort is None and node.workload is None):

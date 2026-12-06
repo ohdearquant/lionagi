@@ -55,6 +55,9 @@ def world(monkeypatch, tmp_path: Path) -> dict[str, Any]:
     agents = project / ".lionagi" / "agents"
     agents.mkdir(parents=True)
     (agents / "worker.md").write_text("---\nmodel: claude_code/sonnet\n---\nWork.\n")
+    (agents / "light.md").write_text(
+        "---\nmodel: claude_code/sonnet\nworkload: light\n---\nWork.\n"
+    )
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
@@ -101,6 +104,10 @@ _REFUSED = {
     ),
     "unknown-top-key": ({"nodes": [_node("a")], "x": 1}, "a graph does not take: x"),
     "repeated-name": ('{"nodes": [], "nodes": []}', "repeats a name inside an object"),
+    "workload-widens": (
+        {"version": 2, "nodes": [{**_node("a", agent="light"), "workload": "heavy"}]},
+        "node 'a' sets workload 'heavy', and agent 'light' names a profile whose workload is light",
+    ),
 }
 
 
@@ -183,7 +190,9 @@ def test_an_accepted_graph_reaches_the_run_through_its_copy(world):
     assert not ns.query, "a graph needs no prompt"
 
 
-@pytest.mark.parametrize("case", ["repeated-name", "cycle", "unknown-agent", "unsafe-id"])
+@pytest.mark.parametrize(
+    "case", ["repeated-name", "cycle", "unknown-agent", "unsafe-id", "workload-widens"]
+)
 def test_one_file_gets_the_same_answer_from_the_command_line(world, monkeypatch, case):
     """The refusal text of ``li o flow --graph`` is the submit's, a repeated name included."""
     import lionhub.serve.cli.orchestrate as orchestrate_mod

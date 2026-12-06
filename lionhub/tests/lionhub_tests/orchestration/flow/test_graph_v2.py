@@ -51,6 +51,10 @@ def project(tmp_path: Path, monkeypatch) -> Path:
     agents.mkdir(parents=True)
     (agents / "worker.md").write_text("---\nmodel: claude_code/sonnet\n---\nWork.\n")
     (agents / "api.md").write_text("---\nmodel: gemini/gemini-2.5-flash\n---\nWork.\n")
+    for workload in ("light", "heavy"):
+        (agents / f"{workload}.md").write_text(
+            f"---\nmodel: claude_code/sonnet\nworkload: {workload}\n---\nWork.\n"
+        )
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
@@ -204,6 +208,12 @@ def test_a_version_1_file_still_refuses_settings_as_unknown_keys(tmp_path):
             "model 'gemini/gemini-2.5-flash' is served by 'gemini'",
         ),
         (
+            _v2(_node("a", agent="light", workload="heavy")),
+            "workload-widens",
+            "node 'a' sets workload 'heavy', and agent 'light' names a profile whose workload "
+            "is light, which also sets that worker's sandbox",
+        ),
+        (
             _v2(_node("a"), _node("a")),
             "repeated-id",
             "'a' is repeated",
@@ -235,8 +245,18 @@ def test_a_node_model_on_another_provider_lets_its_effort_through(tmp_path, proj
         _node("a", agent="api", model="gemini-cli/gemini-2.5-flash", effort="high"),
         _node("a", agent="api", model="codex/gpt-5.4", workload="light"),
         _node("a", workload="heavy"),
+        _node("a", agent="heavy", workload="light"),
+        _node("a", agent="light", workload="light"),
+        _node("a", agent="light", effort="high"),
     ],
-    ids=["effort-in-the-model-name", "workload-on-an-agent-process", "profile-model"],
+    ids=[
+        "effort-in-the-model-name",
+        "workload-on-an-agent-process",
+        "profile-model",
+        "lowering-a-heavy-profile",
+        "light-on-a-light-profile",
+        "no-workload-on-a-light-profile",
+    ],
 )
 def test_a_setting_its_provider_takes_is_let_through(tmp_path, project, node):
     check_graph(load_graph(_write(tmp_path / "g.json", _v2(node))), cwd=project)

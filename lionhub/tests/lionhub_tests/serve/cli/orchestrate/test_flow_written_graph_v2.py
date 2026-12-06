@@ -607,6 +607,41 @@ async def test_two_nodes_with_different_model_and_effort_send_different_values(
 
 
 @pytest.mark.asyncio
+async def test_a_node_that_lowers_a_heavy_profile_builds_a_light_request(tmp_path, monkeypatch):
+    from lionhub.orchestration.spawn import AgentProfile
+    from lionhub.serve.cli.orchestrate._orchestration import build_worker_branch
+
+    profile = AgentProfile(
+        name="worker",
+        model="claude_code/sonnet",
+        workload="heavy",
+        system_prompt="profile-authored prompt",
+        raw_body="profile-authored prompt",
+    )
+    monkeypatch.setattr(
+        "lionhub.serve.cli.orchestrate._orchestration.load_agent_profile", lambda _name: profile
+    )
+    env = _l17_env(tmp_path)
+
+    branch, *_ = await build_worker_branch(
+        env,
+        agent_id="a",
+        role="worker",
+        model_override=None,
+        explicit_name="a",
+        node_settings={"workload": "light"},
+    )
+
+    assert branch.chat_model.endpoint.config.kwargs["workload"] == "light"
+    assert env.worker_settings["a"]["workload"] == {
+        "requested": "light",
+        "resolved": "light",
+        "layer": "node",
+        "sent": "light",
+    }
+
+
+@pytest.mark.asyncio
 async def test_a_worker_with_no_node_settings_records_the_layer_that_gave_each(
     tmp_path, monkeypatch
 ):
