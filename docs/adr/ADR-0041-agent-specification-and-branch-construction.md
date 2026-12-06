@@ -5,7 +5,7 @@
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
   Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
-  (2026-12-06) Proposed
+  (2026-12-06) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
@@ -13,7 +13,7 @@
 
 ## Amendment 15 (2026-12-06): an agent profile keeps its child from writing its working directory
 
-**Status: Proposed (2026-12-06).**
+**Status: Accepted (2026-12-06).**
 
 Every route lets its child write its working directory. A profile for reading or reviewing has
 no way to say that its child should change nothing there. One route runs under a policy whose
