@@ -3,7 +3,8 @@
 """A written graph node's output directory lies outside its working directory (ADR-0069
 Amendment 6 H6). Claude Code's file-tool hook and the Antigravity CLI's sandbox do not read
 ``add_dir``, so each takes the output directory as a write root of its own, and only from below
-the directory of the run this process records under.
+the directory of the run this process records under or the artifact root it allocated for that
+run, which ``--save`` puts elsewhere.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ def run_root(monkeypatch, tmp_path):
     (root / RUN).mkdir(parents=True)
     monkeypatch.setattr(runs, "RUNS_ROOT", root)
     monkeypatch.setattr(runs, "_ALLOCATED_RUN_ID", RUN)
+    monkeypatch.setattr(runs, "_ALLOCATED_ARTIFACT_ROOT", None)
     monkeypatch.delenv(runs._RUN_ID_ENV_VAR, raising=False)
     return root
 
@@ -210,6 +212,89 @@ def test_a_run_inherited_from_the_parent_owns_the_output_directory(monkeypatch, 
     monkeypatch.setattr(runs, "_ALLOCATED_RUN_ID", None)
     monkeypatch.setenv(runs._RUN_ID_ENV_VAR, RUN)
     assert str(output.resolve()) in _writable(_agy_argv(workspace, output_dir=str(output)))
+
+
+def _granted(provider: str, workspace: Path, output: Path) -> bool:
+    """Whether the child the provider builds may write a file into ``output``."""
+    if provider == "claude":
+        return _hook(_claude_settings(workspace, output_dir=str(output)), output / "y.txt") == 0
+    return str(output.resolve()) in _writable(_agy_argv(workspace, output_dir=str(output)))
+
+
+def _saved_run(tmp_path: Path, name: str = "save") -> tuple[runs.RunDir, Path, Path]:
+    """A run this process allocates with ``--save``, its workspace and a node's output
+    directory, which lies in the save directory, outside the run's directory."""
+    run = runs.allocate_run(save_dir=tmp_path / name)
+    workspace = run.state_root / "workspace"
+    workspace.mkdir()
+    output = run.agent_artifact_dir("node")
+    output.mkdir(parents=True)
+    return run, workspace, output
+
+
+@pytest.mark.usefixtures("claude", "agy", "run_root")
+@pytest.mark.parametrize("provider", ["claude", "agy"])
+def test_a_node_of_a_saved_run_may_write_its_output_directory(tmp_path, provider):
+    _, workspace, output = _saved_run(tmp_path)
+    assert not os.path.realpath(output).startswith(os.path.realpath(runs.RUNS_ROOT))
+    assert _granted(provider, workspace, output)
+
+
+@pytest.mark.usefixtures("claude", "agy", "run_root")
+@pytest.mark.parametrize("provider", ["claude", "agy"])
+@pytest.mark.parametrize("where", ["beside", "itself"])
+def test_a_directory_beside_the_save_directory_or_the_save_directory_is_refused(
+    tmp_path, provider, where
+):
+    run, workspace, _ = _saved_run(tmp_path)
+    target = tmp_path / "save-beside" if where == "beside" else run.artifact_root
+    target.mkdir(exist_ok=True)
+    with pytest.raises(ConfigurationError) as refused:
+        _launch(provider, workspace, target)
+    assert (
+        f"output directory {target.resolve()} is not inside this run's directory "
+        f"{run.state_root.resolve()} or its artifact root {(tmp_path / 'save').resolve()}"
+    ) in str(refused.value)
+
+
+@pytest.mark.usefixtures("claude", "agy", "run_root")
+@pytest.mark.parametrize("provider", ["claude", "agy"])
+def test_the_save_directory_of_another_run_of_this_process_is_refused(tmp_path, provider):
+    _, _, first_output = _saved_run(tmp_path, "first")
+    _, workspace, output = _saved_run(tmp_path, "second")
+    assert _granted(provider, workspace, output)
+    with pytest.raises(ConfigurationError, match="is not inside this run's directory"):
+        _launch(provider, workspace, first_output)
+
+
+@pytest.mark.usefixtures("claude", "agy", "run_root")
+@pytest.mark.parametrize("provider", ["claude", "agy"])
+def test_an_allocation_that_fails_drops_the_artifact_root_of_the_run_before_it(tmp_path, provider):
+    run, workspace, output = _saved_run(tmp_path)
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    with pytest.raises((OSError, RuntimeError, ValueError)):
+        runs.allocate_run(save_dir=loop / "save")
+    assert runs._ALLOCATED_RUN_ID != run.run_id
+    with pytest.raises(ConfigurationError, match="is not inside this run's directory"):
+        _launch(provider, workspace, output)
+
+
+@pytest.mark.usefixtures("claude", "agy")
+@pytest.mark.parametrize("provider", ["claude", "agy"])
+def test_a_run_inherited_from_the_parent_brings_no_artifact_root(
+    monkeypatch, run_root, tmp_path, provider
+):
+    workspace, _ = _dirs(run_root)
+    monkeypatch.setattr(runs, "_ALLOCATED_RUN_ID", None)
+    monkeypatch.setenv(runs._RUN_ID_ENV_VAR, RUN)
+    saved = tmp_path / "save" / "node"
+    saved.mkdir(parents=True)
+    with pytest.raises(ConfigurationError) as refused:
+        _launch(provider, workspace, saved)
+    assert str(refused.value).endswith(
+        f"is not inside this run's directory {(run_root / RUN).resolve()}; the child is not started"
+    )
 
 
 def test_the_output_directory_is_never_serialized(tmp_path):

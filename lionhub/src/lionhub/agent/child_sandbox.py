@@ -310,7 +310,11 @@ def _output_dir_root(value: str | Path) -> str:
     not a directory is refused: the sandbox would grant writes wherever it points. The root
     widens the child past what the host settings allow, so it is taken only from below the
     directory of the run this process records under, the owner of the run's scratch directory
-    too; anywhere else, or with no run, it is refused.
+    too, or from below the artifact root this process allocated for that run, which ``--save``
+    puts outside the run's directory; anywhere else, or with no run, it is refused. A run id
+    inherited from a parent brings no artifact root, so such a run keeps the first rule only.
+    A process records under one run at a time: once it allocates a second run, the first run's
+    directory and artifact root are refused.
     """
     from lionhub.orchestration import runs
 
@@ -323,10 +327,17 @@ def _output_dir_root(value: str | Path) -> str:
     resolved = os.path.realpath(path)
     run_id = runs.active_run_id()
     run_dir = os.path.realpath(runs.RUNS_ROOT / run_id) if run_id else None
-    if run_dir is None or not _lies_under(resolved, run_dir):
-        where = (
-            f"this run's directory {run_dir}" if run_dir else "a run's directory: no run is active"
-        )
+    # Resolved when it was allocated, so a link put in its path since then is not followed.
+    allocated = runs._ALLOCATED_ARTIFACT_ROOT
+    artifact_root = os.fspath(allocated) if allocated is not None else None
+    roots = [root for root in (run_dir, artifact_root) if root is not None]
+    if not any(_lies_under(resolved, root) for root in roots):
+        if run_dir is None:
+            where = "a run's directory: no run is active"
+        elif artifact_root is None:
+            where = f"this run's directory {run_dir}"
+        else:
+            where = f"this run's directory {run_dir} or its artifact root {artifact_root}"
         raise ConfigurationError(
             f"the node's output directory {resolved} is not inside {where}; the child is not "
             "started"
