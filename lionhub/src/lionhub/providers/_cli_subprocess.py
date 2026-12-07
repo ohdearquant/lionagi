@@ -44,6 +44,7 @@ from lionagi.libs.path_safety import (
 from lionagi.libs.schema.as_readable import as_readable
 from lionagi.ln._proc import (
     _PROCESS_GROUP_MARKER,
+    GroupLaunch,
     SignalGate,
     _group_has_members,
     _pop_state_store_settings,
@@ -608,6 +609,68 @@ def redact_runtime_fields_in_place(data) -> None:
         ) from None
 
 
+def _close_group_launch(proc: Any) -> bool:
+    """Close the lifeline of *proc*'s group sentinel; whether *proc* was started with one."""
+    launch = getattr(proc, "_lionagi_group_launch", None)
+    if not isinstance(launch, GroupLaunch):
+        return False
+    launch.close()
+    return True
+
+
+@dataclass
+class _PublishedChild:
+    """A spawned child, handed to its caller as soon as the create call returns it.
+
+    The spawn task still waits after that (for the exec, the start time, the worker record).
+    A caller that unwinds in that wait ends the child itself, in its own frame, through
+    :func:`_end_published_child`: a callback on the spawn task would wait for an event loop
+    that may never run again, as when the loop is closed or the process leaves with
+    ``os._exit``. The caller reads the group's identity there, as the spawn task would, and
+    ends the whole group by it, so a member the child has already started goes too; where
+    the identity cannot be read, only the child is signalled. Whatever the spawn task reads
+    of the group afterwards, the late-spawn cleanup and the failure path end what is left of
+    it by that, as for any abandoned spawn. ``ended`` tells the failure path that the child
+    itself was signalled already.
+    """
+
+    marker: str
+    proc: Any = None
+    ended: bool = False
+
+
+def _end_published_child(published: _PublishedChild) -> None:
+    """End a published child once, synchronously, with what can be read of its group now.
+
+    The spawn task has not read the group's identity yet, so it is read here the same way
+    (:func:`observe_spawned`, then the start-time witnesses). With it the whole group is
+    ended, a member the child already started included; without it only the child is
+    signalled, and its sentinel ends with the lifeline. The launch is left open, since the
+    spawn task may still be reading its exec status; whoever settles the child closes it.
+    """
+    if published.ended or published.proc is None:
+        return
+    published.ended = True
+    proc = published.proc
+    try:
+        witnesses = _witnesses_for_spawn(
+            proc, observe_spawned(proc.pid, expected_marker=published.marker)
+        )
+    except Exception:
+        witnesses = ()
+    _end_group_with_evidence(proc, witnesses)
+
+
+async def _settle_published_child(proc: Any, spawned: SpawnedProcess | None) -> _ChildGroupCleanup:
+    """Settle a child the caller already signalled: close its lifeline, give its group a
+    bounded moment to empty, and read the outcome. Nothing is signalled here."""
+    _close_group_launch(proc)
+    with CancelScope(shield=True), move_on_after(5.0):
+        await _wait_owned_child_exit(proc)
+        await _wait_group_empty(proc.pid)
+    return _group_cleanup_outcome(proc, spawned)
+
+
 def _kill_abandoned_spawn(task: asyncio.Future) -> _ChildGroupCleanup:
     """End the group of a child nobody is left to receive.
 
@@ -642,6 +705,7 @@ def _kill_abandoned_spawn(task: asyncio.Future) -> _ChildGroupCleanup:
             witnesses,
             expected_marker=spawned._group_marker,
         )
+    _close_group_launch(proc)
     return _group_cleanup_outcome(proc, spawned)
 
 
@@ -656,6 +720,9 @@ async def _cleanup_abandoned_spawn(
     try:
         await start_gate.wait()
         entered.set()
+        # Group-wide by the spawn's identity, also when the caller's unwind has signalled the
+        # child alone already (_end_published_child): a member the child started before that
+        # signal is still in the group.
         outcome = _kill_abandoned_spawn(task)
         if not task.cancelled() and task.exception() is None:
             proc, spawned = task.result()
@@ -664,6 +731,9 @@ async def _cleanup_abandoned_spawn(
                 # backstop. Reuse the bounded child-exit poll, not a pipe wait.
                 with move_on_after(5.0):
                     await _wait_owned_child_exit(proc)
+                    # A member the kill reached, and the sentinel whose lifeline it closed,
+                    # leave the group a moment later; the group is read once they have.
+                    await _wait_group_empty(proc.pid)
                 outcome = _group_cleanup_outcome(proc, spawned)
         if outcome is _ChildGroupCleanup.CONFIRMED_EMPTY:
             _finish_child_lease(lease, outcome)
@@ -738,6 +808,26 @@ def _end_group_with_evidence(
 
 
 _GROUP_EXIT_POLL_SECONDS = 0.02
+# How long teardown waits for a group's sentinel to leave once its lifeline is closed. The
+# sentinel is already blocked reading the lifeline, so it exits as soon as it sees end of file.
+_SENTINEL_EXIT_SECONDS = 1.0
+
+
+async def _wait_group_empty(pgid: int) -> None:
+    """Poll until group *pgid* has no member or cannot be read; the caller bounds the wait.
+
+    A number that is not a child's pid (not an int, or init's 1 and below) is never probed,
+    as everywhere else a group number reaches ``os.killpg``.
+    """
+    if type(pgid) is not int or pgid <= 1:
+        return
+    while True:
+        try:
+            if not _group_has_members(pgid):
+                return
+        except Exception:
+            return
+        await asyncio.sleep(_GROUP_EXIT_POLL_SECONDS)
 
 
 async def end_child_group(
@@ -849,6 +939,16 @@ async def end_child_group(
                     expected_marker=expected_marker,
                     **sync_kwargs,
                 )
+    if (
+        not witnesses
+        and getattr(proc, "returncode", None) is not None
+        and _close_group_launch(proc)
+    ):
+        # No member could be signalled, so nothing has ended the group's sentinel, which
+        # leaves only when its lifeline closes. Close it here and give it a moment to go, so
+        # the group is read as it would be with no sentinel in it.
+        with move_on_after(min(grace, _SENTINEL_EXIT_SECONDS)):
+            await _wait_group_empty(proc.pid)
     return _group_cleanup_outcome(proc, spawned)
 
 
@@ -1058,6 +1158,9 @@ async def _bounded_cli_cleanup(
                 log.warning("CLI %s helper remains owned after cutoff (pid %s)", name, proc.pid)
             elif not task.cancelled():
                 task.exception()
+    # The group has been dealt with, so the sentinel's lifeline goes whatever the outcome: a
+    # sentinel the signal did not reach then ends by itself.
+    _close_group_launch(proc)
     if cancellations >= 2 or witness_error is not None or witness_unconfirmed:
         result.outcome = _ChildGroupCleanup.UNCONFIRMED
     if result.outcome is _ChildGroupCleanup.CONFIRMED_EMPTY:
@@ -1603,6 +1706,7 @@ async def ndjson_from_cli(
         lease.release()
         raise
     spawn_permitted = asyncio.Event()
+    published = _PublishedChild(marker=spawn_marker)
 
     async def _spawn_and_register() -> tuple[asyncio.subprocess.Process, SpawnedProcess]:
         nonlocal redaction_env, opaque_env, bounded_env
@@ -1640,7 +1744,23 @@ async def ndjson_from_cli(
                 opaque_env = _opaque_env_values({**spawn_env, **withheld}, redaction_env)
                 bounded_env = _bounded_env_values({**spawn_env, **withheld}, redaction_env)
             attempted = True
-            child = await asyncio.create_subprocess_exec(*cmd, **kwargs)
+            # Started through the group launcher, so the group keeps a member teardown can
+            # read after the CLI itself has exited (GroupLaunch). The pid is the CLI's.
+            launch = GroupLaunch(cmd)
+            try:
+                child = await asyncio.create_subprocess_exec(
+                    *launch.argv, pass_fds=launch.pass_fds, **kwargs
+                )
+            except BaseException:
+                launch.close()
+                raise
+            launch.started()
+            # Held with the handle until the group has been ended (_close_group_launch).
+            child._lionagi_group_launch = launch
+            published.proc = child
+            exec_error = await launch.exec_error()
+            if exec_error is not None:
+                raise exec_error
             try:
                 observed = observe_spawned(child.pid, expected_marker=spawn_marker)
                 if (lease.slots or admission is not None) and observed.create_time is None:
@@ -1679,6 +1799,19 @@ async def ndjson_from_cli(
                 # An exception with no handle can occur after OS launch.
                 # Without positive provenance it proves no group absence.
                 _finish_child_lease(lease, _ChildGroupCleanup.UNCONFIRMED, launch_outcome=True)
+            elif published.ended:
+                # The caller's unwind signalled the child alone. When the group's identity was
+                # read before the failure, the rest of the group goes by it before the slot is
+                # settled; without one there is nothing more this path can signal.
+                try:
+                    witnesses = (
+                        _witnesses_for_spawn(child, observed) if observed is not None else ()
+                    )
+                    if witnesses:
+                        _end_group_with_evidence(child, witnesses)
+                    outcome = await _settle_published_child(child, observed)
+                finally:
+                    _finish_child_lease(lease, outcome)
             else:
                 # Shielded from this task's own cancellation and bounded by one
                 # budget, so a cancelled launch still ends the child's group.
@@ -1778,6 +1911,13 @@ async def ndjson_from_cli(
         if spawn.done():
             _end_late_spawn(spawn)
         else:
+            # Create has returned and the spawn task is still waiting: end the child here, in
+            # this frame, so the end does not depend on the loop running the callback below.
+            # Before create returns there is no child to end, and the callback stays the end.
+            try:
+                _end_published_child(published)
+            except BaseException:
+                log.warning("could not end a CLI child whose caller unwound during its spawn")
             spawn.add_done_callback(_end_late_spawn)
         raise
     if admission is not None:
