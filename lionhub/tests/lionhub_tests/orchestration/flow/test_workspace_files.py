@@ -21,8 +21,10 @@ from lionhub.orchestration.flow import workspace_files
 from lionhub.orchestration.flow.workspace_files import (
     SEED_LISTINGS_DIRNAME,
     WorkspaceFileError,
+    artifact_dir_digest,
     collect_artifacts,
     copy_seed,
+    file_digest,
     list_seed,
     open_replacing,
     read_seed_listing,
@@ -448,6 +450,95 @@ def test_the_limits_count_what_the_items_other_nodes_left(tmp_path, monkeypatch)
 )
 def test_artifact_records_without_their_fields_are_not_valid(records):
     assert not valid_artifact_records(records)
+
+
+def _digested(tmp_path: Path) -> Path:
+    """An output directory holding a file, a subdirectory with a file, and a response file."""
+    output = tmp_path / "out"
+    (output / "sub").mkdir(parents=True)
+    (output / "a.txt").write_bytes(b"alpha")
+    (output / "sub" / "b.txt").write_bytes(b"beta")
+    (output / "n.md").write_bytes(b"response")
+    return output
+
+
+def _link_in_place_of(path: Path) -> None:
+    """Put a link to a copy of the file *path*, same bytes, where the file was."""
+    copy = path.with_name(f"{path.name}.copy")
+    copy.write_bytes(path.read_bytes())
+    path.unlink()
+    path.symlink_to(copy.name)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda d: (d / "a.txt").write_bytes(b"ALPHA"),
+        lambda d: (d / "sub" / "b.txt").unlink(),
+        lambda d: (d / "sub" / "c.txt").write_bytes(b""),
+        lambda d: (d / "sub" / "n.md").write_bytes(b"only the top entry is left out"),
+        lambda d: (d / "empty").mkdir(),
+        lambda d: _link_in_place_of(d / "a.txt"),
+        lambda d: os.mkfifo(d / "fifo"),
+    ],
+    ids=["same-size-change", "deleted", "added-empty", "nested-n.md", "new-dir", "link", "fifo"],
+)
+def test_every_change_below_an_artifact_directory_changes_its_digest(tmp_path, change):
+    output = _digested(tmp_path)
+    before = artifact_dir_digest(output, skip="n.md")
+
+    change(output)
+
+    assert artifact_dir_digest(output, skip="n.md") != before
+
+
+def test_the_skipped_top_entry_and_nothing_else_is_left_out_of_the_digest(tmp_path):
+    output = _digested(tmp_path)
+    before = artifact_dir_digest(output, skip="n.md")
+
+    (output / "n.md").write_bytes(b"another response")
+
+    assert artifact_dir_digest(output, skip="n.md") == before
+    assert artifact_dir_digest(output) != before
+
+
+def test_a_missing_directory_digests_as_an_empty_one_and_a_linked_one_does_not(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    output = _digested(tmp_path)
+    (tmp_path / "linked").symlink_to(output)
+
+    assert artifact_dir_digest(tmp_path / "missing") == artifact_dir_digest(empty)
+    assert artifact_dir_digest(tmp_path / "linked") != artifact_dir_digest(output)
+    assert artifact_dir_digest(tmp_path / "linked") != artifact_dir_digest(empty)
+
+
+def test_a_link_is_digested_by_its_target_and_never_followed(tmp_path):
+    output = _digested(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "x.txt").write_bytes(b"x")
+    (outside / "y.txt").write_bytes(b"y")
+    (output / "linked").symlink_to(outside / "x.txt")
+    before = artifact_dir_digest(output, skip="n.md")
+
+    (outside / "x.txt").write_bytes(b"changed outside the directory")
+    assert artifact_dir_digest(output, skip="n.md") == before
+
+    (output / "linked").unlink()
+    (output / "linked").symlink_to(outside / "y.txt")
+    assert artifact_dir_digest(output, skip="n.md") != before
+
+
+def test_a_file_digest_reads_only_a_regular_file(tmp_path):
+    output = _digested(tmp_path)
+    (output / "linked.md").symlink_to("n.md")
+
+    assert file_digest(output, "n.md") == hashlib.sha256(b"response").hexdigest()
+    assert file_digest(output, "absent.md") is None
+    assert file_digest(tmp_path / "missing", "n.md") is None
+    assert file_digest(output, "linked.md") == "a symbolic link"
+    assert file_digest(output, "sub") == "a directory"
 
 
 def test_a_seed_is_never_copied_over_a_file_already_in_the_workspace(tmp_path):

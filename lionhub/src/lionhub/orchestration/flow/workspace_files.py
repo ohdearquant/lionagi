@@ -5,8 +5,9 @@
 A flow node's ``seed`` is listed once at submit (:func:`list_seed`) and copied into each of
 its item workspaces when the workspace is made (:func:`copy_seed`), every file checked against
 that listing. After a node ends, the regular files of its output directory are copied into the
-run's artifact store (:func:`collect_artifacts`). A file is opened without following a link and
-without blocking, checked on its open descriptor (a regular file with one link) and read from
+run's artifact store (:func:`collect_artifacts`). An operation's artifact directory is digested
+when the operation completes (:func:`artifact_dir_digest`), so a resume can tell whether it
+changed since. A file is opened without following a link and without blocking, checked on its open descriptor (a regular file with one link) and read from
 that descriptor, so a link or a special file put in place of a listed file is never read.
 """
 
@@ -34,8 +35,10 @@ __all__ = (
     "SEED_LISTINGS_DIRNAME",
     "Collection",
     "WorkspaceFileError",
+    "artifact_dir_digest",
     "collect_artifacts",
     "copy_seed",
+    "file_digest",
     "list_seed",
     "open_replacing",
     "read_seed_listing",
@@ -240,6 +243,129 @@ def _walk_seed(fd: int, prefix: str, listing: dict[str, Any]) -> None:
             )
         listing["bytes"] += size
         listing["files"].append({"path": rel, "size": size, "sha256": sha256})
+
+
+def artifact_dir_digest(path: str | os.PathLike[str], *, skip: str | None = None) -> str:
+    """The sha256 a flow's checkpoint records of an operation's artifact directory *path*.
+
+    It is taken over a listing of everything below *path*, names in sorted order and a
+    directory before what it holds: each directory, each regular file by its size and the
+    sha256 of its bytes, each symbolic link by its target, and anything else by its kind. The
+    walk follows no link, and each file is read through its own descriptor in chunks, so
+    memory stays flat however large the directory is. A top-level entry named *skip* is left
+    out. A missing *path* lists as an empty directory. A *path* that does not open as a
+    directory without following a link, and an entry that cannot be read, are listed by what
+    they are or why they could not be read, so nothing here raises and a change to the
+    directory changes the digest.
+    """
+    digest = hashlib.sha256()
+
+    def add(*fields: Any) -> None:
+        digest.update(json.dumps(fields, separators=(",", ":")).encode())
+        digest.update(b"\n")
+
+    try:
+        root = os.open(path, _DIR_FLAGS)
+    except FileNotFoundError:
+        return digest.hexdigest()
+    except OSError as exc:
+        try:
+            what = _kind(os.lstat(path))
+        except OSError:
+            what = f"unreadable: {exc.strerror}"
+        add("root", what)
+        return digest.hexdigest()
+    try:
+        _walk_digest(root, "", skip, add)
+    finally:
+        os.close(root)
+    return digest.hexdigest()
+
+
+def _walk_digest(fd: int, prefix: str, skip: str | None, add: Any) -> None:
+    try:
+        names = sorted(os.listdir(fd))
+    except OSError as exc:
+        add("unlistable", prefix, exc.strerror)
+        return
+    for name in names:
+        if not prefix and name == skip:
+            continue
+        rel = f"{prefix}{name}"
+        try:
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except OSError as exc:
+            add("unreadable", rel, exc.strerror)
+            continue
+        if stat.S_ISDIR(info.st_mode):
+            add("dir", rel)
+            try:
+                child = os.open(name, _DIR_FLAGS, dir_fd=fd)
+            except OSError as exc:
+                add("unreadable", rel, exc.strerror)
+                continue
+            try:
+                _walk_digest(child, f"{rel}/", None, add)
+            finally:
+                os.close(child)
+        elif stat.S_ISLNK(info.st_mode):
+            try:
+                add("link", rel, os.readlink(name, dir_fd=fd))
+            except OSError as exc:
+                add("unreadable", rel, exc.strerror)
+        elif stat.S_ISREG(info.st_mode):
+            add("file", rel, *_file_fields(fd, name))
+        else:
+            add("other", rel, _kind(info))
+
+
+def _file_fields(dir_fd: int, name: str) -> tuple[Any, ...]:
+    """The size and sha256 of the regular file *name* in *dir_fd*, read through its own
+    descriptor in chunks, or what it turned out to be or why it could not be read."""
+    try:
+        fd = os.open(name, _FILE_FLAGS, dir_fd=dir_fd)
+    except OSError as exc:
+        return ("unreadable", exc.strerror)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return ("not a regular file", _kind(info))
+        digest = hashlib.sha256()
+        size = 0
+        while chunk := os.read(fd, _CHUNK):
+            size += len(chunk)
+            digest.update(chunk)
+        return (size, digest.hexdigest())
+    except OSError as exc:
+        return ("unreadable", exc.strerror)
+    finally:
+        os.close(fd)
+
+
+def file_digest(directory: str | os.PathLike[str], name: str) -> str | None:
+    """The sha256 of the regular file *name* in *directory*, or None when there is none.
+
+    Neither *directory* nor the file is opened through a link. Something under *name* that
+    is not a regular file, or a file that cannot be read, gives a sentence saying so, which
+    no sha256 equals.
+    """
+    try:
+        dir_fd = os.open(directory, _DIR_FLAGS)
+    except OSError:
+        return None
+    try:
+        try:
+            info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            return f"unreadable: {exc.strerror}"
+        if not stat.S_ISREG(info.st_mode):
+            return _kind(info)
+        fields = _file_fields(dir_fd, name)
+    finally:
+        os.close(dir_fd)
+    return fields[1] if isinstance(fields[0], int) else f"{fields[0]}: {fields[1]}"
 
 
 def _safe_relative(path: Any) -> bool:
