@@ -26,8 +26,14 @@ dependencies = [
     "tomli>=2.0.1; python_version < '3.11'",
     "python-dotenv>=1.2.2",
     "tiktoken>=0.10.0",
-    # lionagi/state/engine.py reads the private Connection._thread; widen the
-    # bound once a new release is checked (lionhub/tests/lionhub_tests/state/test_failed_open_worker.py).
+    # aiosqlite and SQLAlchemy are the state store's database packages. The
+    # store lives in lionhub, and no module under lionagi/ imports either one
+    # (tests/test_moved_modules.py); they stay in this list because the one
+    # distribution installs lionhub through 1.x, and leave the core's list when
+    # lionhub becomes its own distribution in 2.0.
+    # lionhub/src/lionhub/state/engine.py reads the private Connection._thread;
+    # widen the bound once a new release is checked
+    # (lionhub/tests/lionhub_tests/state/test_failed_open_worker.py).
     "aiosqlite>=0.22.0,<0.23",
     # 2.0.38 is the first release whose aiosqlite dialect pools file databases;
     # compatibility mode is tested only with pooled connections.
@@ -114,15 +120,15 @@ pandas = [
 ]
 
 postgres = [
-    # sqlalchemy[asyncio] is now a core dependency (the StateDB backend is
-    # built on SQLAlchemy-Core for both the default sqlite path and postgres);
-    # this extra only adds the postgres driver stack.
+    # sqlalchemy[asyncio] is in the base dependencies (the state store is built
+    # on SQLAlchemy Core for both the default sqlite path and postgres); this
+    # extra only adds the postgres driver stack.
     "pydapter[postgres]>=1.3.2",
     "asyncpg>=0.27.0",
 ]
 
 sqlite = [
-    # aiosqlite is now a core dependency; this extra is kept for backwards
+    # aiosqlite is in the base dependencies; this extra is kept for backwards
     # compatibility with existing `pip install lionagi[sqlite]` invocations.
     "aiosqlite>=0.22.0,<0.23",
 ]
