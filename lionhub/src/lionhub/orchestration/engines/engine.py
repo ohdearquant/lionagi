@@ -400,21 +400,27 @@ def _refuse_stage_deny_read(role: str) -> None:
         )
 
 
-def _role_sets_completion_marker(role: str) -> bool:
-    """Whether the role's agent profile sets ``completion_marker``.
+def _role_completion_keys(role: str) -> tuple[str, ...]:
+    """The completion keys (``completion_marker``, ``completion_status``) the role's agent
+    profile sets.
 
-    False when there is no profile or it does not load: :func:`role_profile_route` logs a
+    Empty when there is no profile or it does not load: :func:`role_profile_route` logs a
     load failure, and the stage runs on its other settings.
     """
     if not isinstance(role, str) or not role:
-        return False
+        return ()
     from lionhub.orchestration.spawn import load_agent_profile  # noqa: PLC0415
 
     try:
         profile = load_agent_profile(role)
     except Exception:
-        return False
-    return getattr(profile, "completion_marker", None) is not None
+        return ()
+    keys: list[str] = []
+    if getattr(profile, "completion_marker", None) is not None:
+        keys.append("completion_marker")
+    if bool(getattr(profile, "completion_status", False)):
+        keys.append("completion_status")
+    return tuple(keys)
 
 
 def _event_dict(event: Any) -> dict[str, Any]:
@@ -746,9 +752,9 @@ class EngineRun:
         # Terminal sub-agent failures (e.g. missing API key), so a run where
         # every agent errored can be surfaced as failed instead of green.
         self._agent_errors: list[str] = []
-        # Roles whose profile has been checked for a completion_marker in this run, so a
-        # role with one is named once however many stages it runs.
-        self._completion_marker_roles_checked: set[str] = set()
+        # Roles whose profile has been checked for a completion_marker or completion_status
+        # in this run, so a role with either is named once however many stages it runs.
+        self._completion_keys_roles_checked: set[str] = set()
 
     @property
     def events(self) -> Pile:
@@ -841,21 +847,23 @@ class EngineRun:
         if self.on_event:
             self.on_event({"type": kind, "engine_instance_id": self.run_id, **data})
 
-    def _warn_unused_completion_marker(self, role: str) -> None:
-        """Log once per run that *role*'s ``completion_marker`` has no effect on a stage.
+    def _warn_unused_completion_keys(self, role: str) -> None:
+        """Log once per run, per key, that *role*'s ``completion_marker`` or
+        ``completion_status`` has no effect on a stage.
 
-        Only ``li agent`` checks a completion marker (ADR-0108 Amendment 3). A stage takes
-        only the model and effort from its role's profile, so without this line the run
-        reads as if the marker were in force.
+        Only ``li agent`` checks either (ADR-0108 Amendment 3, ADR-0064). A stage takes only
+        the model and effort from its role's profile, so without this line the run reads as
+        if the key were in force.
         """
-        if role in self._completion_marker_roles_checked:
+        if role in self._completion_keys_roles_checked:
             return
-        self._completion_marker_roles_checked.add(role)
-        if _role_sets_completion_marker(role):
+        self._completion_keys_roles_checked.add(role)
+        for key in _role_completion_keys(role):
             logger.warning(
-                "agent profile %r sets completion_marker, which has no effect on an engine "
-                "stage; only `li agent` checks it.",
+                "agent profile %r sets %s, which has no effect on an engine stage; only "
+                "`li agent` checks it.",
                 role,
+                key,
             )
 
     def seen(self, key: str) -> bool:
@@ -913,7 +921,7 @@ class EngineRun:
                 f"agent budget exhausted ({self.agents_made}/{self.engine.max_agents})"
             )
         self.agents_made += 1
-        self._warn_unused_completion_marker(role)
+        self._warn_unused_completion_keys(role)
         # One reading of the engine's agent settings, taken before any await: the
         # build below and the record run_dag checks both use it, so a setting
         # changed while create_agent awaits cannot be recorded as the build's.

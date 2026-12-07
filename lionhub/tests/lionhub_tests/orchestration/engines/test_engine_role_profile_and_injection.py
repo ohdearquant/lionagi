@@ -198,13 +198,14 @@ async def test_make_agent_profile_effort_applies_when_model_has_no_suffix(monkey
 # make_agent(): a role whose profile sets completion_marker is named once per run
 
 
-def _stage_profile(completion_marker):
+def _stage_profile(completion_marker, completion_status=False):
     return SimpleNamespace(
         model=None,
         effort=None,
         khive_injection=None,
         deny_read=(),
         completion_marker=completion_marker,
+        completion_status=completion_status,
     )
 
 
@@ -241,6 +242,46 @@ async def test_make_agent_names_a_completion_marker_once_per_run(monkeypatch, ca
     # A second run is told again.
     await eng.new_run().make_agent("writer", name="w", model="codex/gpt-5.6-luna")
     assert told() == [unused, unused]
+
+
+@pytest.mark.asyncio
+async def test_make_agent_names_completion_status_once_per_run_per_key(monkeypatch, caplog):
+    profiles = {
+        "writer": _stage_profile(None, completion_status=True),
+        "critic": _stage_profile(
+            {"file": "report.md", "text": "STATUS: PENDING"}, completion_status=True
+        ),
+        "reviewer": _stage_profile(None),
+    }
+
+    def fake_load(role):
+        return profiles[role]
+
+    monkeypatch.setattr(providers_mod, "load_agent_profile", fake_load)
+    caplog.set_level(logging.WARNING, logger="lionagi.engines")
+
+    def unused(role, key):
+        return (
+            f"agent profile {role!r} sets {key}, which has no effect on an engine stage; "
+            "only `li agent` checks it."
+        )
+
+    def told():
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == "lionagi.engines" and "only `li agent` checks it" in r.getMessage()
+        ]
+
+    run = Engine().new_run()
+    for n, role in enumerate(("writer", "reviewer", "critic", "writer", "critic")):
+        await run.make_agent(role, name=f"{role}-{n}", model="codex/gpt-5.6-luna")
+
+    assert told() == [
+        unused("writer", "completion_status"),
+        unused("critic", "completion_marker"),
+        unused("critic", "completion_status"),
+    ]
 
 
 @pytest.mark.asyncio

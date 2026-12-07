@@ -575,6 +575,8 @@ class OrchestrationEnv:
     # Profiles already told that their ``completion_marker`` has no effect in this run, so
     # each is told once however many workers run it.
     reported_completion_markers: set[str] = field(default_factory=set, repr=False)
+    # The same for ``completion_status``.
+    reported_completion_status: set[str] = field(default_factory=set, repr=False)
 
     # None = no budget configured; workers skip the BUDGET preamble.
     total_budget: int | None = None
@@ -1202,6 +1204,7 @@ async def setup_orchestration(
     agent_name, defaulted_agent = _select_orchestrator_agent(agent_name, model_spec)
 
     reported_completion_markers: set[str] = set()
+    reported_completion_status: set[str] = set()
     orc_profile: AgentProfile | None = None
     if agent_name:
         try:
@@ -1219,7 +1222,9 @@ async def setup_orchestration(
             ) from exc
         # Before the run is allocated, so the refusal leaves no run directory behind.
         _refuse_orchestrated_scratch(orc_profile)
-        _warn_unused_completion_marker(orc_profile, command, reported_completion_markers)
+        _warn_unused_completion_keys(
+            orc_profile, command, reported_completion_markers, reported_completion_status
+        )
         if orc_profile.model and not model_spec:
             model_spec = orc_profile.model
         if orc_profile.effort and not effort:
@@ -1474,31 +1479,45 @@ async def setup_orchestration(
         mcp_snapshot_keys=mcp_resolution.snapshot_keys,
         command=command,
         reported_completion_markers=reported_completion_markers,
+        reported_completion_status=reported_completion_status,
     )
     env.khive_actors[str(orc_branch.id)] = orc_khive_actor
     return env
 
 
-def _warn_unused_completion_marker(
-    profile: AgentProfile | None, command: str | None, reported: set[str]
+def _warn_unused_completion_keys(
+    profile: AgentProfile | None,
+    command: str | None,
+    reported_markers: set[str],
+    reported_status: set[str],
 ) -> None:
-    """Say once per run that a profile's ``completion_marker`` is not checked here.
+    """Say once per run that a profile's ``completion_marker`` or ``completion_status`` is
+    not checked here.
 
-    Only ``li agent`` checks a completion marker (ADR-0108 Amendment 3). A flow, fan-out or
-    play runs the rest of such a profile, so without this line the run reads as if the marker
-    were in force. *command* is the run's command as typed after ``li``, and *reported* holds
-    the profile names already told in this run.
+    Only ``li agent`` checks either (ADR-0108 Amendment 3, ADR-0064). A flow, fan-out or play
+    runs the rest of such a profile, so without this line the run reads as if the key were in
+    force: a worker that reports itself unfinished still ends completed. *command* is the
+    run's command as typed after ``li``; *reported_markers* and *reported_status* hold the
+    profile names already told about each key in this run.
     """
-    if profile is None or getattr(profile, "completion_marker", None) is None:
+    if profile is None:
         return
-    if profile.name in reported:
-        return
-    reported.add(profile.name)
     where = f"`li {command}`" if command else "a flow, fan-out or play"
-    warn(
-        f"agent profile {profile.name!r} sets completion_marker, which has no effect on "
-        f"{where}; only `li agent` checks it."
-    )
+    for key, is_set, reported in (
+        (
+            "completion_marker",
+            getattr(profile, "completion_marker", None) is not None,
+            reported_markers,
+        ),
+        ("completion_status", bool(getattr(profile, "completion_status", False)), reported_status),
+    ):
+        if not is_set or profile.name in reported:
+            continue
+        reported.add(profile.name)
+        warn(
+            f"agent profile {profile.name!r} sets {key}, which has no effect on "
+            f"{where}; only `li agent` checks it."
+        )
 
 
 def _resolve_worker_model_spec(
@@ -1524,7 +1543,12 @@ def _resolve_worker_model_spec(
         w_model = model_override or env.default_model_spec
     else:
         resolved_model, w_profile = resolve_worker_spec(role)
-        _warn_unused_completion_marker(w_profile, env.command, env.reported_completion_markers)
+        _warn_unused_completion_keys(
+            w_profile,
+            env.command,
+            env.reported_completion_markers,
+            env.reported_completion_status,
+        )
         if model_override:
             w_model = model_override
         elif w_cfg and w_cfg.model:

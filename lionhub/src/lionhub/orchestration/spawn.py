@@ -1048,18 +1048,23 @@ def _refuse_orchestrated_scratch(profile: AgentProfile | None) -> None:
         )
 
 
-def _refuse_workflow_completion_marker(profile: AgentProfile) -> None:
-    """Refuse a profile that sets ``completion_marker`` as a saved workflow's worker.
+def _refuse_workflow_completion_keys(profile: AgentProfile) -> None:
+    """Refuse a profile that sets ``completion_marker`` or ``completion_status`` as a saved
+    workflow's worker.
 
-    Only ``li agent`` checks a completion marker (ADR-0108 Amendment 3), and a saved
+    Only ``li agent`` checks either (ADR-0108 Amendment 3, ADR-0064), and a saved
     workflow's caller reads only its compile errors, so the profile is refused there.
     """
-    if getattr(profile, "completion_marker", None) is not None:
-        raise ConfigurationError(
-            f"agent profile {profile.name!r} sets completion_marker, which a saved workflow "
-            "does not check; only `li agent` checks it. Remove completion_marker from the "
-            "profile to use it in a workflow."
-        )
+    for key, is_set in (
+        ("completion_marker", getattr(profile, "completion_marker", None) is not None),
+        ("completion_status", bool(getattr(profile, "completion_status", False))),
+    ):
+        if is_set:
+            raise ConfigurationError(
+                f"agent profile {profile.name!r} sets {key}, which a saved workflow does not "
+                f"check; only `li agent` checks it. Remove {key} from the profile to use it "
+                "in a workflow."
+            )
 
 
 @dataclass(frozen=True)
@@ -1072,7 +1077,7 @@ class _PreparedFixedWorkflowProfile:
 
 def _prepare_fixed_workflow_profile(profile: AgentProfile) -> _PreparedFixedWorkflowProfile:
     _refuse_orchestrated_scratch(profile)
-    _refuse_workflow_completion_marker(profile)
+    _refuse_workflow_completion_keys(profile)
     model = profile.model
     if not isinstance(model, str) or not model.strip():
         raise ConfigurationError("model must be a non-empty string")
