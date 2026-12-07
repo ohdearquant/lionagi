@@ -632,7 +632,8 @@
       "post_done_signal",
       "post_finished_signal",
       "post_wakeup_signal",
-      "run_team"
+      "run_team",
+      "teams_root"
     ],
     "lionhub/src/lionhub/serve/cli/wait.py": [
       "format_wait_line",

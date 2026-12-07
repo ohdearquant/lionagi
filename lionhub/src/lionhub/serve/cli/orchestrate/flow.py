@@ -4392,7 +4392,7 @@ async def _execute_dag(
         ):
             from .. import team as _team_module
 
-            teams_dir = str(_team_module.TEAMS_DIR.resolve())
+            teams_dir = str(_team_module.teams_root().resolve())
             if teams_dir not in add_dir:
                 add_dir.append(teams_dir)
 

@@ -35,7 +35,7 @@ def store_path() -> str:
     from lionhub.state import db as db_mod
 
     path = db_mod.state_db_file()
-    return str(path if path is not None else db_mod.DEFAULT_DB_PATH)
+    return str(path if path is not None else db_mod.default_db_path())
 
 
 def store_exists() -> bool:
@@ -78,7 +78,7 @@ def require_file_store() -> None:
 
     raw = db_mod.settings.LIONAGI_STATE_DB_URL
     if raw is None:
-        raw = db_mod.DEFAULT_DB_PATH
+        raw = db_mod.default_db_path()
     url = normalize_state_db_url(raw)
     dialect = dialect_of(url)
     from sqlalchemy.engine import make_url
