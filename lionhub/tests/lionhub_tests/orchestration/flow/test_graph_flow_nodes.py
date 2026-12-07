@@ -186,6 +186,211 @@ def test_the_count_is_each_runs_expanded_nodes_plus_one_per_controller(tmp_path,
     ) in str(caught.value)
 
 
+def _command(node_id: str, needs: list[str] | None = None) -> dict:
+    return {
+        "id": node_id,
+        "needs": needs or [],
+        "command": {"argv": ["/bin/true"], "deadline_seconds": 5},
+    }
+
+
+def _repaired(tmp_path: Path, attempts: int = 2, **flow_node) -> tuple[str, str, dict]:
+    """A check file whose output is the command ``t``, a repair file of one agent node
+    ``fix``, and a flow node ``F`` repairing with them."""
+    check = _child(tmp_path, [_command("t")], output="t", name="check.json")
+    repair = _child(tmp_path, [_node("fix")], output="fix", name="repair.json")
+    node = {
+        "id": "F",
+        "needs": ["a"],
+        "flow": check,
+        "remediate": {"flow": repair, "max_attempts": attempts},
+        **flow_node,
+    }
+    return check, repair, node
+
+
+def _loop_nodes(item: str) -> list[str]:
+    return [
+        f"F/{item}/G0/t",
+        f"F/{item}/select-R1",
+        f"F/{item}/R1/fix",
+        f"F/{item}/G1/t",
+        f"F/{item}/select-R2",
+        f"F/{item}/R2/fix",
+        f"F/{item}/G2/t",
+        f"F/{item}/loop",
+    ]
+
+
+def test_a_repaired_item_runs_its_check_selectors_repairs_and_loop_node_in_order(tmp_path):
+    check, repair, node = _repaired(tmp_path, items=_items(("x", []), ("y", ["x"])))
+    source = _parent(tmp_path, node)
+
+    fields, agent_ids, deps = source.plan()
+
+    assert agent_ids == ["a", *_loop_nodes("x"), *_loop_nodes("y"), "F", "z"]
+    position = {qid: index for index, qid in enumerate(agent_ids)}
+
+    def waits_for(qid: str) -> list[str]:
+        return [agent_ids[j] for j in deps[position[qid]]]
+
+    assert waits_for("F/x/G0/t") == ["a"]
+    assert waits_for("F/x/select-R1") == ["F/x/G0/t"]
+    assert waits_for("F/x/R1/fix") == ["F/x/select-R1"]
+    assert waits_for("F/x/G1/t") == ["F/x/R1/fix"]
+    assert waits_for("F/x/select-R2") == ["F/x/G1/t"]
+    assert waits_for("F/x/G2/t") == ["F/x/R2/fix"]
+    # The loop node waits for what the item waits for and for every node of the loop.
+    assert waits_for("F/x/loop") == ["a", *_loop_nodes("x")[:-1]]
+    # An item that needs a repaired item waits for its loop node.
+    assert waits_for("F/y/G0/t") == ["a", "F/x/loop"]
+    assert set(waits_for("F")) == {"a", *_loop_nodes("x"), *_loop_nodes("y")}
+    assert fields[position["F/x/select-R1"]]["assignee"] == "select"
+    assert fields[position["F/x/loop"]]["assignee"] == "loop"
+
+    entries = dict(zip(agent_ids, source.node_entries(), strict=True))
+    identity = {"parent_scope": "", "flow_node": "F", "item": "x"}
+    # Every phase works in the item's one workspace.
+    assert {entries[qid]["scope"] for qid in _loop_nodes("x")} == {"F/x"}
+    assert entries["F/x/G1/t"] == {
+        "identity": {**identity, "phase": "G1", "local_id": "t"},
+        "scope": "F/x",
+        "receives": {},
+        "inputs": {"item": "x"},
+        "verdict": {"reject_exit_codes": [1]},
+    }
+    assert entries["F/x/R2/fix"] == {
+        "identity": {**identity, "phase": "R2", "local_id": "fix"},
+        "scope": "F/x",
+        "receives": {},
+        "inputs": {"item": {"item": "x"}, "attempt": 2, "max_attempts": 2, "check": None},
+        "repair": {"attempt": 2, "max_attempts": 2, "check": "F/x/G1/t"},
+    }
+    assert entries["F/x/select-R2"] == {
+        "identity": {**identity, "phase": "R2", "local_id": None},
+        "scope": "F/x",
+        "receives": {},
+        "inputs": None,
+        "selector": {"check": "F/x/G1/t"},
+    }
+    assert entries["F/x/loop"]["identity"] == {**identity, "phase": None, "local_id": None}
+    assert entries["F/x/loop"]["loop"] == {
+        "max_attempts": 2,
+        "reject_exit_codes": [1],
+        "waits": ["a"],
+        "phases": [
+            {"phase": "G0", "nodes": ["F/x/G0/t"], "output": "F/x/G0/t"},
+            {
+                "phase": "R1",
+                "nodes": ["F/x/R1/fix"],
+                "output": "F/x/R1/fix",
+                "attempt": 1,
+                "selector": "F/x/select-R1",
+            },
+            {"phase": "G1", "nodes": ["F/x/G1/t"], "output": "F/x/G1/t", "attempt": 1},
+            {
+                "phase": "R2",
+                "nodes": ["F/x/R2/fix"],
+                "output": "F/x/R2/fix",
+                "attempt": 2,
+                "selector": "F/x/select-R2",
+            },
+            {"phase": "G2", "nodes": ["F/x/G2/t"], "output": "F/x/G2/t", "attempt": 2},
+        ],
+    }
+    assert entries["F"]["controller"]["items"]["y"] == {
+        "scope": "F/y",
+        "needs": ["x"],
+        "waits": ["a", "F/x/loop"],
+        "nodes": _loop_nodes("y"),
+        "output": "F/y/loop",
+        "loop": "F/y/loop",
+    }
+    # The check and the repair file are both sources of the run.
+    assert [s["path"] for s in source.record()["sources"]][1:] == [check, repair]
+
+
+def test_no_selector_or_loop_node_can_share_an_id_with_a_node_of_a_file(tmp_path):
+    check = _child(
+        tmp_path, [_command("loop"), _command("t", ["loop"])], output="t", name="check.json"
+    )
+    repair = _child(tmp_path, [_node("select-R1")], output="select-R1", name="repair.json")
+    node = {"id": "F", "needs": [], "flow": check, "remediate": {"flow": repair, "max_attempts": 1}}
+
+    _, agent_ids, _ = _parent(tmp_path, node).plan()
+
+    assert len(agent_ids) == len(set(agent_ids))
+    assert {"F/_/G0/loop", "F/_/R1/select-R1", "F/_/select-R1", "F/_/loop"} <= set(agent_ids)
+
+
+def test_a_flow_node_in_a_phase_gives_its_items_one_scope_per_phase(tmp_path):
+    inner = _child(tmp_path, [_node("w")], output="w", name="inner.json")
+    check = _child(
+        tmp_path,
+        [{"id": "N", "needs": [], "flow": inner, "items": _items(("p", []))}, _command("t", ["N"])],
+        output="t",
+        name="check.json",
+    )
+    repair = _child(tmp_path, [_node("fix")], output="fix", name="repair.json")
+    node = {"id": "F", "needs": [], "flow": check, "remediate": {"flow": repair, "max_attempts": 1}}
+
+    source = _parent(tmp_path, node)
+    _, agent_ids, _ = source.plan()
+    entries = dict(zip(agent_ids, source.node_entries(), strict=True))
+
+    assert entries["F/_/G0/N/p/w"]["scope"] == "F/_/G0.N/p"
+    assert entries["F/_/G1/N/p/w"]["scope"] == "F/_/G1.N/p"
+    assert entries["F/_/G1/N"]["scope"] == "F/_"
+    root = tmp_path / "state"
+    assert scope_workspace_path(root, "F/_/G1.N/p") == (
+        root / "scopes" / "F" / "_" / "scopes" / "G1.N" / "p" / "workspace"
+    )
+
+
+def test_a_repaired_run_counts_its_checks_repairs_selectors_and_loop_node(tmp_path, project):
+    check, repair, node = _repaired(tmp_path, items=_items(("i0", []), ("i1", []), ("i2", [])))
+    source = _parent(tmp_path, node)
+
+    # 2 nodes + F: 1 controller + 3 runs * ((2 + 1) * 1 + 2 * 1 + 2 selectors + 1 loop) = 27.
+    check_graph(source, cwd=project, max_ops=27)
+    assert len(source.plan()[1]) == 27
+    with pytest.raises(FlowGraphError) as caught:
+        check_graph(source, cwd=project, max_ops=26)
+
+    assert caught.value.rule == "max-ops"
+    assert (
+        f"expands to 27 nodes (2 node(s) + flow node 'F': 1 controller + 3 run(s) * ((2 + 1) * "
+        f"1 node(s) of {check!r} + 2 * 1 node(s) of {repair!r} + 2 selector(s) + 1 loop node)), "
+        "more than --max-ops 26"
+    ) in str(caught.value)
+
+
+def test_a_checked_file_whose_output_is_not_a_command_node_is_refused(tmp_path, project):
+    check = _child(tmp_path, [_node("t")], output="t", name="check.json")
+    repair = _child(tmp_path, [_node("fix")], output="fix", name="repair.json")
+    node = {"id": "F", "needs": [], "flow": check, "remediate": {"flow": repair, "max_attempts": 1}}
+
+    with pytest.raises(FlowGraphError) as caught:
+        check_graph(_parent(tmp_path, node), cwd=project)
+
+    assert caught.value.rule == "repair-check-output"
+    assert f"node 'F' repairs {check!r}, whose output node 't' is an agent node" in str(
+        caught.value
+    )
+
+
+def test_a_repair_file_is_read_under_the_rules_of_a_file_a_flow_node_runs(tmp_path):
+    check = _child(tmp_path, [_command("t")], output="t", name="check.json")
+    repair = _write(tmp_path / "repair.json", {"version": 2, "nodes": [_node("fix")]})
+    node = {"id": "F", "needs": [], "flow": check, "remediate": {"flow": repair, "max_attempts": 1}}
+
+    with pytest.raises(FlowGraphError) as caught:
+        _parent(tmp_path, node)
+
+    assert caught.value.rule == "child-output"
+    assert f"node 'F' runs {repair!r}, which names no 'output'" in str(caught.value)
+
+
 @pytest.mark.parametrize("bad", ["a/b", "..", ".", ".hidden"])
 def test_a_child_node_id_that_is_not_one_safe_segment_is_refused_at_load(tmp_path, bad):
     child = _child(tmp_path, [_node(bad)], output=bad)

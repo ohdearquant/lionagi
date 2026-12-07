@@ -298,6 +298,19 @@ def test_an_upstream_op_of_this_run_keeps_its_own_directory_and_no_read_only_not
     assert note == f" Upstream deps: step 1 (a): {run.agent_artifact_dir('a')}/."
 
 
+def test_an_upstream_op_that_keeps_no_files_is_neither_named_nor_required(tmp_path: Path):
+    run = _run_dir(tmp_path, "run-4")
+    gone = {"s": tmp_path / "run-1" / "artifacts" / "s", "a": tmp_path / "run-1" / "a"}
+    (tmp_path / "run-1" / "a").mkdir(parents=True)
+    ids = ["a", "s", "b"]
+
+    note = flow_module._upstream_note(run, ids, [0, 1], gone, will_run=True, without_dir={"s"})
+
+    assert note.startswith(f" Upstream deps: step 1 (a): {gone['a']}/ (earlier run, read-only).")
+    assert "(s)" not in note
+    assert flow_module._upstream_note(run, ids, [1], gone, will_run=True, without_dir={"s"}) == ""
+
+
 class _Store:
     """Stands in for the state store the resume check reads one session row from."""
 

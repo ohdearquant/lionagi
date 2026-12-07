@@ -1293,7 +1293,8 @@ the same list) and `inputs`, the child runs once per item. `inputs` and `items` 
 neither the child runs once with empty inputs. An empty `items` list completes with no runs. Item
 `needs` are all-success, as in H2: an item whose prerequisite failed does not start, and items that
 do not depend on it go on. An item that needs another item only waits for it; it does not receive
-that item's output. `inputs`, `items`, `seed` (H6) and `remediate` (H5) belong to a flow node only.
+that item's output, and one that needs a repaired item waits for that item's loop node (H5).
+`inputs`, `items`, `seed` (H6) and `remediate` (H5) belong to a flow node only.
 
 Every child file is read and copied at submit under ADR-0048 Amendment 1 H2 rule 6, each with its
 own sha256, path as
@@ -1335,7 +1336,38 @@ pass follows stays in the trace and does not fail the node.
 The repairs and checks of one item share that item's workspace, so a repair's change is what the
 next check reads. Each check runs with the item's inputs. Repair Rk runs with the inputs
 `{"item": <the item's inputs>, "attempt": k, "max_attempts": N, "check": <the result of check
-G(k-1)>}`, so it receives the rejecting check's exit status and kept output.
+G(k-1)>}`, so it receives the rejecting check's exit status and kept output. Rk's `check` input is
+read from the checkpoint when Rk starts and written with its `started` transition, so a repair
+that runs again receives the same bytes. A check's output command that rejected is recorded
+`completed` with its H3 result whole: the rejection is the check's verdict, not a failure of the
+node. When GN rejects, the item's failed list names GN's output node.
+
+Every phase works in the item's workspace. A flow node inside the checked or the repair file gives
+each of its own items the scope `<item scope>/<phase>.<node id>/<item id>`, so the same flow node
+run in two phases never shares an item scope between them.
+
+Two nodes of the item's own carry the loop beside its phases:
+
+- Selector `select-R<k>` needs the output node of check G(k-1) and reads that check's result from
+  the checkpoint. It is a gate: after a pass it rejects with reason code `not_selected`, so Rk and
+  every later phase are skipped under that code; after a rejection it lets Rk start. The nodes of
+  Rk that need nothing in their file need it.
+- The loop node `loop` needs what the item waits for and every node of the loop, and runs once
+  each of them has ended, whatever it ended with (operation metadata `runs_on_any_outcome`, read
+  by `lionagi/operations/flow.py::DependencyAwareExecutor._check_edge_conditions`). It is the
+  only place the item's status, reason, output, failed list and trace are computed: the flow
+  node's report takes the item's row from its result, and an item that needs this one waits for
+  it (H4). The trace holds `max_attempts`, `repairs_started` (the repairs any node of which
+  started) and, for each phase, its state (`passed`, `rejected` or `error` for a check,
+  `completed` or `failed` for a repair, `not_selected`, `pending`), its attempt, the highest
+  execution number its nodes recorded and, for a check that ended, its result. A loop whose first
+  check never started, because what the item waits for did not complete, is skipped
+  `upstream_failed`. The loop node completes when the item completed and fails otherwise, its
+  result kept (H2).
+
+Neither has a worker, an output directory or artifacts, and neither is ever named in a failed
+list. Their ids sit beside the phase segments `G<k>` and `R<k>` in the item's scope, where no node
+of a file can be, so they cannot collide with one.
 
 ### H6. Workspaces and artifacts
 
@@ -1518,9 +1550,16 @@ skipped. Every resume looks at the recorded group again: when no live process ho
 group id, `group_gone` becomes true and the command can be reopened. The refusal names the node
 and the group id and says this. Inside a repair loop it reruns only a check that ended in error;
 the loop goes on from that check's verdict, with the repairs already started still counted. A loop
-that ended `loop.exhausted` or on a failed repair is final, and `--retry-failed` does not reopen
-it. A check that rejected gave a verdict and is never rerun. `--retry-failed` never reopens a
-`not_selected` phase, never resets the repair count and never reruns a repair that had started.
+that ended `loop.exhausted` or on a failed repair is final: `--retry-failed` does not reopen it,
+leaves its repairs and its loop node as they ended and warns once for the item. A check that
+rejected gave a verdict and is never rerun. `--retry-failed` never reopens a `not_selected` phase,
+never resets the repair count and never reruns a repair that ended `failed`, `timed_out` or
+`uncertain`.
+
+A repair interrupted while it ran has not ended. An agent repair found `started` runs again as
+any agent node does (above), as the same attempt k and with the inputs written at its start;
+`repairs_started` does not grow. A command repair found `started` is recorded `uncertain` as any
+command is, and that ends its loop as a failed repair.
 
 The execution lease is an exclusive, non-blocking `flock` on a lock file in the run directory,
 taken before a run or a resume writes anything and held for the life of its process, as an engine
@@ -1547,7 +1586,10 @@ and `dry_run` prints the same text.
 5. Size: more than 200 expanded nodes in all, every item, phase and scope controller counted, or
    more than `--max-ops`. The refusal shows the multiplication. Nothing is truncated. A flow node
    counts one for its controller plus, for each of its runs, the nodes its file expands to: two
-   nodes beside a flow node whose two-node file runs as three items count 2 + 1 + 3 × 2 = 9.
+   nodes beside a flow node whose two-node file runs as three items count 2 + 1 + 3 × 2 = 9. With
+   `remediate`, each run counts (N + 1) × the checked file's nodes + N × the repair file's nodes +
+   N selectors + 1 loop node: a one-node check and a one-node repair with N = 2, run once, count
+   1 + (3 × 1 + 2 × 1 + 2 + 1) = 9.
 6. Agent nodes: a profile that resolves to nothing from the op's cwd; a model the node names and
    the account is known not to serve; an effort or workload the provider does not take; a workload
    that raises a profile whose workload is light; `read_roots` or `read_only`; a worker that can
@@ -1580,6 +1622,8 @@ node; they cannot be refused before the record exists.
 - A notice is written once per item execution. Delivery to a receiver is at least once for an
   event recorded `delivered`; one left `pending` or `failed` is sent again only by a resume.
 - A command's own side effects are not undone or deduplicated by a resume.
+- A repair run again after an interruption works on the workspace the interrupted attempt left;
+  nothing that attempt changed is undone.
 - Workspaces are kept; deleting them is not part of this amendment.
 - The executable is checked by path and digest before each launch, and the resolved path that
   check read is the path launched. A file put at that path in the moment between the check and
@@ -1607,15 +1651,23 @@ node; they cannot be refused before the record exists.
   bytes; a command that sleeps past its deadline ends `timed_out`; one that ignores SIGTERM is
   killed. An argument holding `$HOME`, backticks or `;` reaches the program unchanged. A variable
   set in the flow's environment, a credential and `GIT_DIR` included, is absent in the command.
-- L12: N = 2 with every check rejecting runs R1 and R2 and fails `loop.exhausted`; G1 passing runs
-  no R2; G0 passing runs no repair; exit 2 on a check and a failed repair end the loop as failures.
+- L12: N = 2 with every check rejecting runs R1 and R2 and fails `loop.exhausted`, naming G2's
+  output node; G1 passing runs no R2; G0 passing runs no repair; exit 2 on a check and a failed
+  repair end the loop as failures. Each repair receives its attempt and the result of the check
+  before it, as written with its start. The item's row on the flow node's report is its loop
+  node's result, and a selector's rejection is not a gate rejection of the run. An item that needs
+  a repaired item starts once that item's check passes, at once or after a repair, and is skipped
+  `upstream_failed` when that item's loop is exhausted.
 - L12 end to end, with no stubbed exit code: a seed holds a failing test file; the host approves an
   interpreter running it in the item workspace; G0 runs the test and it fails; R1 is a command
   that edits that file; G1 runs the same test and it passes, and the node completes with one
   repair. R1's inputs carry `attempt` 1 and G0's result. A check whose runner exits 101, with
   `reject_exit_codes: [101]`, starts a repair; without it, the loop ends on a check error.
 - `--retry-failed`: a check error is rerun and the loop goes on; an exhausted loop and a loop
-  ended by a failed repair are not reopened.
+  ended by a failed repair are not reopened, with one warning for the item; a command repair
+  interrupted while it ran is recorded `uncertain` and its loop is not reopened. An agent repair
+  interrupted while it ran runs again as the same attempt with the inputs written at its start,
+  and `repairs_started` stays 1.
 - L13: two concurrent items write different content to `out.txt` and each reads its own back; each
   item's manifest row lists its artifacts with sha256 and `cleanup: not_requested`.
 - L14: a run stopped after R1 and resumed twice runs G1 once and never R1 again; a resumed node

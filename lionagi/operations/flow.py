@@ -53,6 +53,8 @@ UNLIMITED_CONCURRENCY = int(os.environ.get("LIONAGI_MAX_CONCURRENCY", "10000"))
 # Gate-reject contract: see docs/internals/core.md (operations/flow.py).
 GATE_VERDICT_KEY = "gate_verdict"
 GATE_VERDICT_REJECT = "reject"
+# A rejecting gate's result may name the reason code its dependents' skips carry.
+GATE_REASON_CODE_KEY = "gate_reason_code"
 SKIP_REASON_UPSTREAM_GATE_REJECT = "upstream_gate_reject"
 SKIP_REASON_UPSTREAM_FAILED = "upstream_failed"
 
@@ -705,14 +707,14 @@ class DependencyAwareExecutor:
     def _restored_gate_reason(self, operation: Operation) -> dict[str, Any] | None:
         """The gate veto a node restored already ``SKIPPED`` carried.
 
-        Read from the ``skip_reason_*`` keys its skip left in its metadata; None for a node
-        skipped for any other reason.
+        Read from the ``skip_reason_*`` keys its skip left in its metadata, the reason code
+        it recorded kept; None for a node skipped for any other reason, which names no gate.
         """
         metadata = operation.metadata
-        if metadata.get("skip_reason_code") != SKIP_REASON_UPSTREAM_GATE_REJECT:
+        if "skip_reason_gate_id" not in metadata:
             return None
         return {
-            "reason_code": SKIP_REASON_UPSTREAM_GATE_REJECT,
+            "reason_code": metadata.get("skip_reason_code") or SKIP_REASON_UPSTREAM_GATE_REJECT,
             "gate_id": metadata.get("skip_reason_gate_id"),
             "gate_name": metadata.get("skip_reason_gate_name"),
         }
@@ -1005,12 +1007,18 @@ class DependencyAwareExecutor:
         if not isinstance(verdict, str) or verdict.strip().lower() != GATE_VERDICT_REJECT:
             return
 
-        self._record_gate_rejection(operation)
+        reason_code = result.get(GATE_REASON_CODE_KEY)
+        if isinstance(reason_code, str) and reason_code.strip():
+            self._record_gate_rejection(operation, reason_code=reason_code.strip())
+        else:
+            self._record_gate_rejection(operation)
 
-    def _record_gate_rejection(self, operation: Operation) -> None:
+    def _record_gate_rejection(
+        self, operation: Operation, *, reason_code: str = SKIP_REASON_UPSTREAM_GATE_REJECT
+    ) -> None:
         display_name, _ = self._display_name(operation)
         self._gate_rejections[operation.id] = {
-            "reason_code": SKIP_REASON_UPSTREAM_GATE_REJECT,
+            "reason_code": reason_code,
             "gate_id": str(operation.id),
             "gate_name": display_name,
         }
@@ -1045,9 +1053,10 @@ class DependencyAwareExecutor:
             return True
 
         if operation.metadata.get("runs_on_any_outcome"):
-            # A node marked so (a written graph's scope controller, ADR-0069 Amendment 6 H4)
-            # waits for every predecessor to end and then runs whatever each ended with, so
-            # it can report on them; no operation is marked so unless its builder marks it.
+            # A node marked so (a written graph's scope controller or a repaired item's loop
+            # node, ADR-0069 Amendment 6 H4 and H5) waits for every predecessor to end and then
+            # runs whatever each ended with, so it can report on them; no operation is marked
+            # so unless its builder marks it.
             for edge in incoming_edges:
                 if edge.head in self.completion_events:
                     await self.completion_events[edge.head].wait()

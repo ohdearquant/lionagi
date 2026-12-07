@@ -63,6 +63,8 @@ from lionhub.orchestration.flow.command import (
 from lionhub.orchestration.flow.graph import (
     COMMAND_ASSIGNEE,
     FLOW_ASSIGNEE,
+    LOOP_ASSIGNEE,
+    SELECTOR_ASSIGNEE,
     FlowGraphError,
     GraphSource,
     load_graph_record,
@@ -587,18 +589,23 @@ def _upstream_note(
     prior_artifact_dirs: dict[str, Path],
     *,
     will_run: bool,
+    without_dir: frozenset[str] | set[str] = frozenset(),
 ) -> str:
     """The upstream-deps pointer for one worker's artifact instructions.
 
     An upstream op an earlier run completed is pointed at that run's directory, named
     read-only in the worker's prompt. When the worker will run and such a directory is gone, the
     resume is refused here, before any worker starts, rather than handing over a
-    directory that holds nothing.
+    directory that holds nothing. An upstream op in *without_dir* keeps no files (a
+    repaired item's selector or loop node, a flow node's controller), so it is neither
+    pointed at nor required.
     """
     parts = []
     earlier = False
     for j in deps:
         dep_id = agent_ids[j]
+        if dep_id in without_dir:
+            continue
         prior = prior_artifact_dirs.get(dep_id)
         if prior is None:
             parts.append(f"step {j + 1} ({dep_id}): {run.agent_artifact_dir(dep_id)}/")
@@ -611,6 +618,8 @@ def _upstream_note(
             )
         earlier = True
         parts.append(f"step {j + 1} ({dep_id}): {prior}/ (earlier run, read-only)")
+    if not parts:
+        return ""
     note = f" Upstream deps: {'; '.join(parts)}."
     if earlier:
         note += (
@@ -1213,11 +1222,71 @@ def _valid_strings(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(each, str) for each in value)
 
 
+def _valid_exit_codes(value: Any) -> bool:
+    return (
+        isinstance(value, list)
+        and bool(value)
+        and all(type(code) is int and 1 <= code <= 255 for code in value)
+    )
+
+
+def _positive(value: Any) -> bool:
+    return type(value) is int and value >= 1
+
+
+def _valid_phase(phase: Any) -> bool:
+    return (
+        isinstance(phase, dict)
+        and {"phase", "nodes", "output"}
+        <= set(phase)
+        <= {"phase", "nodes", "output", "attempt", "selector"}
+        and isinstance(phase["phase"], str)
+        and phase["phase"][:1] in ("G", "R")
+        and _valid_strings(phase["nodes"])
+        and isinstance(phase["output"], str)
+        and ("attempt" not in phase or _positive(phase["attempt"]))
+        and ("selector" not in phase or isinstance(phase["selector"], str))
+    )
+
+
+# What a node of a repaired item adds to its plan entry, and the shape of each (H5).
+_EXPANSION_EXTRA_KEYS: dict[str, Any] = {
+    "controller": lambda value: isinstance(value, dict),
+    "verdict": lambda value: (
+        isinstance(value, dict)
+        and set(value) == {"reject_exit_codes"}
+        and _valid_exit_codes(value["reject_exit_codes"])
+    ),
+    "repair": lambda value: (
+        isinstance(value, dict)
+        and set(value) == {"attempt", "max_attempts", "check"}
+        and _positive(value["attempt"])
+        and _positive(value["max_attempts"])
+        and isinstance(value["check"], str)
+    ),
+    "selector": lambda value: (
+        isinstance(value, dict) and set(value) == {"check"} and isinstance(value["check"], str)
+    ),
+    "loop": lambda value: (
+        isinstance(value, dict)
+        and set(value) == {"max_attempts", "reject_exit_codes", "waits", "phases"}
+        and _positive(value["max_attempts"])
+        and _valid_exit_codes(value["reject_exit_codes"])
+        and _valid_strings(value["waits"])
+        and isinstance(value["phases"], list)
+        and bool(value["phases"])
+        and all(_valid_phase(phase) for phase in value["phases"])
+    ),
+}
+
+
 def _valid_expansion(record: Any) -> bool:
     """Whether *record* has the shape a plan entry's ``expansion`` has (H4, H9), each scope
     in it naming directories one id segment at a time."""
     keys = {"identity", "scope", "receives", "inputs"}
-    if not isinstance(record, dict) or not keys <= set(record) <= keys | {"controller"}:
+    if not isinstance(record, dict) or not keys <= set(record) <= keys | set(_EXPANSION_EXTRA_KEYS):
+        return False
+    if not all(_EXPANSION_EXTRA_KEYS[key](record[key]) for key in set(record) - keys):
         return False
     receives = record["receives"]
     if not (
@@ -1233,6 +1302,8 @@ def _valid_expansion(record: Any) -> bool:
     controller = record["controller"]
     item_keys = {"scope", "needs", "waits", "nodes", "output"}
     keys = {"flow", "waits", "items"}
+    # A repaired item names its loop node (H5).
+    loop_item_keys = item_keys | {"loop"}
     return (
         isinstance(controller, dict)
         and set(controller) in (keys, keys | {"seed"})
@@ -1242,7 +1313,8 @@ def _valid_expansion(record: Any) -> bool:
         and isinstance(controller["items"], dict)
         and all(
             isinstance(item, dict)
-            and set(item) == item_keys
+            and set(item) in (item_keys, loop_item_keys)
+            and ("loop" not in item or isinstance(item["loop"], str))
             and _valid_scope(item["scope"])
             and _valid_strings(item["needs"])
             and _valid_strings(item["waits"])
@@ -1332,6 +1404,7 @@ def _command_operation(env: OrchestrationEnv):
         context: Any = None,
         scope: str = "",
         inputs: dict[str, Any] | None = None,
+        verdict: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         results: dict[str, Any] = {}
         if isinstance(context, dict):
@@ -1341,6 +1414,9 @@ def _command_operation(env: OrchestrationEnv):
         writer: CheckpointWriter | None = getattr(env, "command_checkpoint", None)
         entry = (writer.ops.get(command_node) if writer is not None else None) or {}
         execution = entry["execution"] if type(entry.get("execution")) is int else 1
+        # A repair's inputs were filled when it started and kept on its entry (H5).
+        if isinstance(entry.get("inputs"), dict):
+            inputs = entry["inputs"]
 
         async def on_started(group: dict[str, Any]) -> None:
             if writer is not None:
@@ -1369,7 +1445,7 @@ def _command_operation(env: OrchestrationEnv):
                     on_started=on_started,
                     inputs=inputs,
                 )
-        if result["status"] != "completed":
+        if result["status"] != "completed" and not _rejects(result, verdict):
             raise _ResultKeptError(
                 f"command node {command_node!r} ended {result['status']}", result
             )
@@ -1386,6 +1462,18 @@ def _command_operation(env: OrchestrationEnv):
     return flow_command
 
 
+def _rejects(result: dict[str, Any], verdict: dict[str, Any] | None) -> bool:
+    """Whether the command *result* is a check's rejection under *verdict* (ADR-0069
+    Amendment 6 H5): its process exited with a status the loop lists. A process ended by a
+    signal, or never started, has no exit status. Such a result is the check's verdict, so
+    its node completes with the result whole."""
+    return (
+        verdict is not None
+        and result["status"] == "failed"
+        and result.get("exit_code") in verdict["reject_exit_codes"]
+    )
+
+
 def _make_output_dir(env: OrchestrationEnv, node_id: str) -> Path:
     """The node's output directory, its id's segments made one owner-only directory at a
     time below the directory holding them (ADR-0069 Amendment 6 H4, H6)."""
@@ -1399,6 +1487,10 @@ def _make_output_dir(env: OrchestrationEnv, node_id: str) -> Path:
 _FLOW_AGENT_OPERATION = "flow_agent"
 _FLOW_CONTROLLER_OPERATION = "flow_controller"
 _FLOW_OPERATE_OPERATION = "flow_operate"
+_FLOW_SELECTOR_OPERATION = "flow_selector"
+_FLOW_LOOP_OPERATION = "flow_loop"
+# The plan entry keys of the nodes no worker stands behind (ADR-0069 Amendment 6 H4, H5).
+_WORKERLESS_KEYS = frozenset({"controller", "selector", "loop"})
 
 # A node of an item that ended so fails its item (ADR-0069 Amendment 6 H2, H4, H9).
 _ITEM_FAILED_STATUSES = frozenset({"failed", "timed_out", "uncertain"})
@@ -1523,6 +1615,9 @@ def _item_event(
         "execution": row["execution"],
         "event_id": event_id,
     }
+    if row.get("loop") is not None:
+        # A repaired item's event carries its loop trace, as its row does (H5).
+        item["loop"] = row["loop"]
     payload = build_terminal_notice_payload(
         status=row["status"],
         run_id=context.run_id,
@@ -1890,7 +1985,11 @@ def _agent_operation(env: OrchestrationEnv, planned_ops: set[str]):
             given = {} if context is None else {"original_context": context}
             results = {}
         given["results"] = results
-        given["inputs"] = dict(inputs or {})
+        # A repair's inputs were filled when it started and kept on its entry (H5).
+        writer: CheckpointWriter | None = getattr(env, "command_checkpoint", None)
+        entry = (writer.ops.get(agent_node) if writer is not None else None) or {}
+        recorded = entry.get("inputs") if isinstance(entry, dict) else None
+        given["inputs"] = dict(recorded if isinstance(recorded, dict) else inputs or {})
         branch = env.graph_workers[agent_node]
         return await branch.operate(
             instruction=instruction, context=given, **({"actions": True} if actions else {})
@@ -1949,9 +2048,11 @@ def _controller_operation(env: OrchestrationEnv):
     ``skipped``, reason ``upstream_failed``, when nothing of it failed and what it waits for
     did not complete. An item lists the artifacts its nodes left (H6), and says whether no
     limit cut them; its workspace is ``retained`` once it was made, even when seeding it
-    failed. Each item's manifest row and, once per execution of the item, its terminal event
-    are written to the checkpoint before the node ends (H8). The node fails, its result kept
-    (H2), unless every item completed and every node it waits for did.
+    failed. A repaired item's status, reason, output, failed nodes and loop trace are its
+    loop node's result (:func:`_loop_operation`, H5), never derived here. Each item's
+    manifest row and, once per execution of the item, its terminal event are written to the
+    checkpoint before the node ends (H8). The node fails, its result kept (H2), unless every
+    item completed and every node it waits for did.
     """
     from lionagi.operations.flow import _ResultKeptError
 
@@ -1970,6 +2071,13 @@ def _controller_operation(env: OrchestrationEnv):
 
         report: dict[str, Any] = {}
         for item_id, item in controller["items"].items():
+            if "loop" in item:
+                # A repaired item's status and trace are its loop node's result (H5).
+                report[item_id] = {
+                    **_loop_row(ended(item["loop"])),
+                    **_item_leftovers(env, writer, item["scope"], item["nodes"]),
+                }
+                continue
             output = ended(item["output"])
             failed = [n for n in item["nodes"] if ended(n).get("status") in _ITEM_FAILED_STATUSES]
             if output.get("status") == "completed":
@@ -2018,6 +2126,183 @@ def _controller_operation(env: OrchestrationEnv):
         return report
 
     return flow_controller
+
+
+# The fields of a repaired item's row its loop node computes (ADR-0069 Amendment 6 H5).
+_LOOP_ROW_KEYS = ("status", "reason", "output", "failed", "loop")
+
+
+def _loop_row(entry: dict[str, Any]) -> dict[str, Any]:
+    """A repaired item's row fields, read from its loop node's checkpoint *entry*: the
+    report the node kept, or, for a node that ended without one, a failure under the
+    status it ended with and no trace."""
+    kept = entry.get("response")
+    if isinstance(kept, dict) and all(key in kept for key in _LOOP_ROW_KEYS):
+        return {key: kept[key] for key in _LOOP_ROW_KEYS}
+    reason = entry.get("status") or "pending"
+    return {"status": "failed", "reason": reason, "output": None, "failed": [], "loop": None}
+
+
+def _selector_operation(env: OrchestrationEnv):
+    """The session operation a repaired item's selector runs as (ADR-0069 Amendment 6 H5).
+
+    Selector ``select-R<k>`` starts once check G(k-1)'s output command completed, which it
+    does when the check passed or rejected, and reads that command's result from the run's
+    checkpoint. It runs as a gate: after a pass it rejects with reason code
+    ``not_selected``, so repair R<k> and every later phase is skipped under that code; after
+    a rejection it lets R<k> start. It has no worker, no output directory and no artifacts,
+    and is never in an item's ``failed`` list.
+    """
+    from lionagi.operations.flow import (
+        GATE_REASON_CODE_KEY,
+        GATE_VERDICT_KEY,
+        GATE_VERDICT_REJECT,
+    )
+
+    async def flow_selector(
+        *, selector_node: str, check: str, context: Any = None
+    ) -> dict[str, Any]:
+        writer: CheckpointWriter | None = getattr(env, "command_checkpoint", None)
+        if writer is None:
+            raise RuntimeError(
+                f"selector {selector_node!r} has no checkpoint to read its check's result from"
+            )
+        entry = writer.ops.get(check)
+        result = entry.get("response") if isinstance(entry, dict) else None
+        if isinstance(result, dict) and result.get("status") == "completed":
+            return {
+                GATE_VERDICT_KEY: GATE_VERDICT_REJECT,
+                GATE_REASON_CODE_KEY: "not_selected",
+                "check": check,
+                "verdict": "passed",
+            }
+        return {GATE_VERDICT_KEY: "pass", "check": check, "verdict": "rejected"}
+
+    return flow_selector
+
+
+def _loop_operation(env: OrchestrationEnv):
+    """The session operation a repaired item's loop node runs as (ADR-0069 Amendment 6 H5).
+
+    The executor runs it once every node of the item's loop has ended, whatever each ended
+    with (operation metadata ``runs_on_any_outcome``), and it reads their outcomes from the
+    run's checkpoint (:func:`_loop_report`). It is the one place the item's status and
+    trace are computed: the flow node's controller takes its result as the item's row, and
+    an item that needs this one waits for it. It has no worker, no output directory and no
+    artifacts, and is never in an item's ``failed`` list. It fails, its result kept (H2),
+    unless the loop completed.
+    """
+    from lionagi.operations.flow import _ResultKeptError
+
+    async def flow_loop(
+        *, loop_node: str, loop: dict[str, Any], context: Any = None
+    ) -> dict[str, Any]:
+        writer: CheckpointWriter | None = getattr(env, "command_checkpoint", None)
+        if writer is None:
+            raise RuntimeError(f"loop node {loop_node!r} has no checkpoint to read its phases from")
+        report = _loop_report(writer, loop)
+        if report["status"] != "completed":
+            raise _ResultKeptError(f"repair loop {loop_node!r} ended {report['reason']}", report)
+        return report
+
+    return flow_loop
+
+
+def _loop_report(writer: CheckpointWriter, loop: dict[str, Any]) -> dict[str, Any]:
+    """A repaired item's status, reason, output, failed nodes and loop trace, read from the
+    ends *writer* holds for the phases *loop* plans (ADR-0069 Amendment 6 H5).
+
+    A check reads ``passed`` when its output command exited 0, ``rejected`` when its output
+    node completed with an exit status the loop lists, and ``error`` when one of its nodes
+    failed, timed out or ended uncertain; a repair reads ``completed`` or ``failed``. After a
+    pass every later phase reads ``not_selected``, and after an error or a failed repair
+    ``pending``, as does a phase nothing of which ended. Each phase row shows the highest
+    execution number its nodes recorded, and a check's row its output command's result.
+    ``repairs_started`` counts the repairs any node of which started. The item completes
+    with the passing check's result; fails with the first failing node's own reason, or else
+    its status, on a check error or a failed repair; fails ``loop.exhausted``, naming the
+    last check's output node, when every check rejected; and is skipped
+    ``upstream_failed``, naming what it waits for that did not complete, when its first
+    check never ran.
+    """
+
+    def ended(node_id: str) -> dict[str, Any]:
+        entry = writer.ops.get(node_id)
+        return entry if isinstance(entry, dict) else {}
+
+    rows: list[dict[str, Any]] = []
+    outcome: dict[str, Any] | None = None
+    # The state every later phase reads once the loop is decided.
+    then: str | None = None
+    repairs_started = 0
+    for phase in loop["phases"]:
+        check = phase["phase"].startswith("G")
+        entries = [ended(node_id) for node_id in phase["nodes"]]
+        numbers = [e["execution"] for e in entries if type(e.get("execution")) is int]
+        if numbers and not check:
+            repairs_started += 1
+        row: dict[str, Any] = {"phase": phase["phase"]}
+        if "attempt" in phase:
+            row["attempt"] = phase["attempt"]
+        failed = [
+            node_id
+            for node_id, entry in zip(phase["nodes"], entries, strict=True)
+            if entry.get("status") in _ITEM_FAILED_STATUSES
+        ]
+        output = ended(phase["output"])
+        if then is not None:
+            state = then
+        elif failed:
+            state = "error" if check else "failed"
+            first = ended(failed[0])
+            kept = first.get("response")
+            own = kept.get("reason") if isinstance(kept, dict) else None
+            reason = own if isinstance(own, str) else first["status"]
+            outcome = {"status": "failed", "reason": reason, "output": None, "failed": failed}
+            then = "pending"
+        elif output.get("status") != "completed":
+            state = then = "pending"
+        elif not check:
+            state = "completed"
+        elif (
+            isinstance(output.get("response"), dict)
+            and output["response"].get("status") == "completed"
+        ):
+            state, then = "passed", "not_selected"
+            outcome = {
+                "status": "completed",
+                "reason": None,
+                "output": output["response"],
+                "failed": [],
+            }
+        else:
+            state = "rejected"
+        row["state"] = state
+        row["execution"] = max(numbers, default=None)
+        if check and state in ("passed", "rejected", "error") and "response" in output:
+            row["result"] = output["response"]
+        rows.append(row)
+    if outcome is None and rows and rows[-1]["state"] == "rejected":
+        outcome = {
+            "status": "failed",
+            "reason": "loop.exhausted",
+            "output": None,
+            "failed": [loop["phases"][-1]["output"]],
+        }
+    elif outcome is None:
+        waits = [n for n in loop["waits"] if ended(n).get("status") != "completed"]
+        outcome = {
+            "status": "skipped",
+            "reason": "upstream_failed",
+            "output": None,
+            "failed": waits,
+        }
+    trace = {
+        "max_attempts": loop["max_attempts"],
+        "repairs_started": repairs_started,
+        "phases": rows,
+    }
+    return {**outcome, "loop": trace}
 
 
 async def _build_dag(
@@ -2073,9 +2358,15 @@ async def _build_dag(
     # The plan is the run's own statement of which workers it will have, made
     # before any of them is built. Recording it here is what lets finalization
     # notice a worker that was launched without being given a directory. A command
-    # node and a flow node's controller have no worker.
-    for agent_id, command, entry in zip(agent_ids, commands, entries, strict=True):
-        if command is None and not (entry is not None and "controller" in entry):
+    # node, a flow node's controller and a repaired item's selectors and loop node have
+    # no worker.
+    workerless = {
+        agent_id
+        for agent_id, entry in zip(agent_ids, entries, strict=True)
+        if entry is not None and _WORKERLESS_KEYS & entry.keys()
+    }
+    for agent_id, command in zip(agent_ids, commands, strict=True):
+        if command is None and agent_id not in workerless:
             env.expect_worker(agent_id)
     if any(command is not None for command in commands):
         env.session.register_operation(
@@ -2092,6 +2383,11 @@ async def _build_dag(
         env.session.register_operation(
             _FLOW_OPERATE_OPERATION, _operate_operation(env), update=True
         )
+    if any(entry is not None and "loop" in entry for entry in entries):
+        env.session.register_operation(
+            _FLOW_SELECTOR_OPERATION, _selector_operation(env), update=True
+        )
+        env.session.register_operation(_FLOW_LOOP_OPERATION, _loop_operation(env), update=True)
     # Each item's nodes, whose artifacts count against the item's limits, and the seed its
     # workspace is copied from (H6).
     for entry in entries:
@@ -2115,8 +2411,9 @@ async def _build_dag(
         }
         if entry is not None and "controller" in entry:
             # A flow node is its scope controller: it builds no worker, runs once every node
-            # of its items has ended, and reports on each item (H4). It is the one operation
-            # the executor starts whatever its predecessors ended with.
+            # of its items has ended, and reports on each item (H4). It and a repaired item's
+            # loop node are the operations the executor starts whatever their predecessors
+            # ended with.
             controller_id = env.builder.add_operation(
                 _FLOW_CONTROLLER_OPERATION,
                 branch=env.session.default_branch,
@@ -2130,6 +2427,37 @@ async def _build_dag(
             ] = True
             node_ids.append(controller_id)
             worker_models.append(FLOW_ASSIGNEE)
+            continue
+        if entry is not None and "selector" in entry:
+            # A repaired item's selector is a gate with no worker: it lets repair R<k> start
+            # only when check G(k-1) rejected (H5).
+            node_ids.append(
+                env.builder.add_operation(
+                    _FLOW_SELECTOR_OPERATION,
+                    branch=env.session.default_branch,
+                    depends_on=[node_ids[j] for j in dep_indices[i]],
+                    node_id=agent_ids[i],
+                    is_gate=True,
+                    selector_node=agent_ids[i],
+                    check=entry["selector"]["check"],
+                )
+            )
+            worker_models.append(SELECTOR_ASSIGNEE)
+            continue
+        if entry is not None and "loop" in entry:
+            # A repaired item's loop node has no worker and runs once every node of the loop
+            # has ended, whatever each ended with, as a scope controller does (H4, H5).
+            loop_id = env.builder.add_operation(
+                _FLOW_LOOP_OPERATION,
+                branch=env.session.default_branch,
+                depends_on=[node_ids[j] for j in dep_indices[i]],
+                node_id=agent_ids[i],
+                loop_node=agent_ids[i],
+                loop=entry["loop"],
+            )
+            env.builder.get_graph().internal_nodes[loop_id].metadata["runs_on_any_outcome"] = True
+            node_ids.append(loop_id)
+            worker_models.append(LOOP_ASSIGNEE)
             continue
         if commands[i] is not None:
             # A command node runs its approved argv and builds no worker (H3). It receives
@@ -2146,6 +2474,13 @@ async def _build_dag(
                     **(
                         {"scope": entry["scope"], "inputs": entry["inputs"]}
                         if entry is not None
+                        else {}
+                    ),
+                    # A check's output command: an exit status the loop lists is the check's
+                    # rejection, its node completed with the result whole (H5).
+                    **(
+                        {"verdict": entry["verdict"]}
+                        if entry is not None and "verdict" in entry
                         else {}
                     ),
                 )
@@ -2235,6 +2570,7 @@ async def _build_dag(
                 dep_indices[i],
                 prior_artifact_dirs,
                 will_run=agent_ids[i] not in prior_artifact_dirs,
+                without_dir=workerless,
             )
         ctx.append({"artifact_instructions": artifact_note})
         if graph_v2:
@@ -2705,6 +3041,69 @@ def _held_command_refusal(agent_id: str, entry: dict) -> str:
     )
 
 
+def _loop_repair_nodes(entries: dict[str, dict | None], loop: dict[str, Any]) -> list[str]:
+    """The nodes of a repair loop's repair phases, a flow node's among them with the nodes
+    of its items."""
+    nodes: list[str] = []
+    pending = [n for phase in loop["phases"] if phase["phase"][:1] == "R" for n in phase["nodes"]]
+    while pending:
+        node = pending.pop(0)
+        nodes.append(node)
+        entry = entries.get(node)
+        if entry is not None and "controller" in entry:
+            for item in entry["controller"]["items"].values():
+                pending.extend(item["nodes"])
+    return nodes
+
+
+def _held_repair_loops(
+    entries: dict[str, dict | None], ops: dict[str, dict]
+) -> tuple[set[str], list[str]]:
+    """What ``--retry-failed`` leaves as it ended in each repair loop, and one warning per
+    loop it holds (ADR-0069 Amendment 6 H5, H9).
+
+    A repair node that ended failed, timed out or uncertain is never run again, so its loop
+    goes on no further; a loop node that ended ``loop.exhausted`` or on a failed repair is
+    final. A check that ended in error is not held: it runs again, and the loop goes on
+    from its verdict.
+    """
+    held: set[str] = set()
+    warnings: list[str] = []
+    for loop_id, planned in entries.items():
+        if planned is None or "loop" not in planned:
+            continue
+        repairs = [
+            node
+            for node in _loop_repair_nodes(entries, planned["loop"])
+            if (ops.get(node) or {}).get("status") in _ENDED_UNFINISHED
+        ]
+        entry = ops.get(loop_id) or {}
+        kept = entry.get("response") if isinstance(entry.get("response"), dict) else {}
+        trace = kept.get("loop") if isinstance(kept.get("loop"), dict) else {}
+        exhausted = kept.get("reason") == "loop.exhausted"
+        repair_failed = any(
+            isinstance(row, dict) and row.get("state") == "failed"
+            for row in trace.get("phases") or ()
+        )
+        final = entry.get("status") in _ENDED_UNFINISHED and (exhausted or repair_failed)
+        if not repairs and not final:
+            continue
+        held.update(repairs)
+        if final:
+            held.add(loop_id)
+        why = (
+            "every check rejected (loop.exhausted)"
+            if exhausted
+            else "a repair of it ended without completing"
+        )
+        warnings.append(
+            f"--retry-failed does not reopen the repair loop of item {planned['scope']!r}: {why}. "
+            "A loop that ended so is final and a repair that ended is never run again; "
+            "start a fresh run to repair it again."
+        )
+    return held, warnings
+
+
 async def _settle_interrupted_commands(
     ops: dict[str, dict], agent_ids: list[str], node_commands: list[dict | None]
 ) -> dict[str, dict]:
@@ -2767,14 +3166,31 @@ def _apply_checkpoint_precompletion(
     ended: dict[str, list[str]] = {}
     # Uncertain commands --retry-failed may not reopen: a copy may still be running (H9).
     held: dict[str, dict] = {}
+    # The repairs that ended and the loops that are final, which --retry-failed leaves as
+    # they ended (H5, H9).
+    held_repairs, loop_warnings = (
+        _held_repair_loops(
+            dict(
+                zip(
+                    plan_result.agent_ids,
+                    getattr(plan_result, "node_entries", None)
+                    or [None] * len(plan_result.agent_ids),
+                    strict=True,
+                )
+            ),
+            checkpoint_ops,
+        )
+        if retry_failed
+        else (set(), [])
+    )
     for agent_id, node_id in zip(plan_result.agent_ids, dag_state.node_ids, strict=True):
         entry = checkpoint_ops.get(agent_id) or {}
         if entry.get("status") in _ENDED_UNFINISHED:
             failed_agent_ids.append(agent_id)
             ended.setdefault(entry["status"], []).append(agent_id)
-            if _still_uncertain(entry):
+            if _still_uncertain(entry) and agent_id not in held_repairs:
                 held[agent_id] = entry
-            else:
+            elif agent_id not in held_repairs:
                 failed_node_ids.add(str(node_id))
     failed_spawned_ids = [
         entry["node_id"] for entry in (checkpoint_spawned or []) if entry.get("status") == "failed"
@@ -2828,7 +3244,7 @@ def _apply_checkpoint_precompletion(
         elif (
             entry
             and entry.get("status") in _ENDED_UNFINISHED
-            and (not retry_failed or agent_id in held)
+            and (not retry_failed or agent_id in held or agent_id in held_repairs)
         ):
             # Replayed as it ended, so the nodes that need it are skipped again.
             node.execution.status = EventStatus.FAILED
@@ -2842,6 +3258,8 @@ def _apply_checkpoint_precompletion(
     if retry_failed:
         for agent_id, entry in held.items():
             _warn(_held_command_refusal(agent_id, entry))
+        for warning in loop_warnings:
+            _warn(warning)
 
     if degraded and not allow_degraded_context:
         raise FlowResumeError(
@@ -2911,14 +3329,33 @@ async def _execute_dag(
     }
     # A flow node's scope controller: its result is its report on its items (H4), kept in the
     # checkpoint, and no directory is its own.
-    _controller_agents = {
-        agent_id
-        for agent_id, entry in zip(
+    _plan_entries = dict(
+        zip(
             agent_ids,
             getattr(plan_result, "node_entries", None) or [None] * len(agent_ids),
             strict=True,
         )
-        if entry is not None and "controller" in entry
+    )
+    # A flow node's scope controller and a repaired item's selectors and loop node: no
+    # worker, no directory of their own, and their results stay in the checkpoint (H5).
+    _controller_agents = {
+        agent_id
+        for agent_id, entry in _plan_entries.items()
+        if entry is not None and _WORKERLESS_KEYS & entry.keys()
+    }
+    # The selectors, whose rejection says only that no repair is needed: the run records no
+    # gate rejection for one (H5).
+    _selector_agents = {
+        agent_id
+        for agent_id, entry in _plan_entries.items()
+        if entry is not None and "selector" in entry
+    }
+    # Each repair node's mark and planned inputs; its inputs are filled from its check's
+    # result when it starts (H5).
+    _repairs = {
+        agent_id: (entry["repair"], entry["inputs"])
+        for agent_id, entry in _plan_entries.items()
+        if entry is not None and "repair" in entry
     }
     deps_by_node = dag_state.deps_by_node
     worker_models = dag_state.worker_models
@@ -3390,7 +3827,16 @@ async def _execute_dag(
         agent_id = _planned_agent(operation)
         if agent_id is not None:
             settings = getattr(env, "worker_settings", {}).get(agent_id)
-            await _checkpoint_writer.started(agent_id, settings=settings)
+            inputs = None
+            if agent_id in _repairs:
+                # Repair R<k> receives the result of check G(k-1), written with its start, so
+                # a repair run again receives the same bytes (H5). An entry that already
+                # holds inputs keeps them.
+                mark, planned = _repairs[agent_id]
+                check = _checkpoint_writer.ops.get(mark["check"])
+                result = check.get("response") if isinstance(check, dict) else None
+                inputs = {**(planned or {}), "check": result}
+            await _checkpoint_writer.started(agent_id, settings=settings, inputs=inputs)
 
     async def _on_operation_ended(operation) -> None:
         # Its end is on disk before any dependent of it starts: the executor awaits this
@@ -4162,7 +4608,7 @@ async def _execute_dag(
         # annotation -- compare on the string form so a planned (non-spawned)
         # gate is recognized here instead of falling through to the spawned
         # branch below and losing its assignee label.
-        if str(node_ids[i]) in gate_rejected_op_ids
+        if str(node_ids[i]) in gate_rejected_op_ids and agent_ids[i] not in _selector_agents
     ]
     known_node_strs_for_gates = {str(n) for n in known_nodes}
     for spawned_nid in sorted(gate_rejected_op_ids - known_node_strs_for_gates):

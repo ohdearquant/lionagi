@@ -207,7 +207,7 @@ class CheckpointWriter:
         the entry over unchanged, so a resume of a resume still names the run
         that holds the files. A call that passes no artifact_dir keeps the one
         the op's earlier entry recorded, so re-recording an op never drops the
-        name of the run that holds its files. The execution number and settings a
+        name of the run that holds its files. The execution number, settings and inputs a
         :meth:`started` call wrote, and the group :meth:`record_group` wrote, stay on the entry.
         *artifacts*, when given, is what the op left in the run's artifact store, and
         *artifacts_complete* is False when a limit stopped its collection (ADR-0069
@@ -222,7 +222,7 @@ class CheckpointWriter:
             if isinstance(prior, dict):
                 if artifact_dir is None:
                     artifact_dir = prior.get("artifact_dir")
-                for key in ("execution", "settings", "group"):
+                for key in ("execution", "settings", "group", "inputs"):
                     if key in prior:
                         entry[key] = prior[key]
             if artifact_dir is not None:
@@ -291,14 +291,23 @@ class CheckpointWriter:
                 spawned.append(entry)
             await self._write_locked(spawned=spawned, flow_context=flow_context)
 
-    async def started(self, agent_id: str, *, settings: dict[str, Any] | None = None) -> int:
+    async def started(
+        self,
+        agent_id: str,
+        *,
+        settings: dict[str, Any] | None = None,
+        inputs: dict[str, Any] | None = None,
+    ) -> int:
         """Record that one planned op is starting and persist it before the op runs.
 
         The op's entry becomes ``started`` with an execution number one past the number
         its entry held, or 1 when it held none, so an op a resume finds started and not
         ended runs again under a new number (ADR-0069 Amendment 6 H9). *settings* is the
-        model, effort and workload its worker resolved (H7). :meth:`record` writes the
-        op's end over this entry and keeps both. Returns the execution number.
+        model, effort and workload its worker resolved (H7). *inputs* are the inputs filled
+        for a repair when it starts (H5); an entry that already holds inputs keeps them, so
+        a repair run again receives the bytes its first start received. :meth:`record`
+        writes the op's end over this entry and keeps all three. Returns the execution
+        number.
         """
         async with self._lock:
             prior = self.ops.get(agent_id)
@@ -313,6 +322,10 @@ class CheckpointWriter:
             }
             if settings is not None:
                 entry["settings"] = settings
+            if isinstance(prior, dict) and isinstance(prior.get("inputs"), dict):
+                entry["inputs"] = prior["inputs"]
+            elif inputs is not None:
+                entry["inputs"] = inputs
             await self._write_locked(ops={**self.ops, agent_id: entry})
             return execution
 
