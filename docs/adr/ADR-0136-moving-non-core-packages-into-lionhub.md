@@ -4,7 +4,7 @@
   (2026-10-31), Amendment 4 (2026-11-10) and Amendment 5 (2026-11-13) accepted 2026-11-23;
   Amendment 6 (2026-11-26), Amendment 7 (2026-11-26), Amendment 8 (2026-11-26) and Amendment 9
   (2026-11-26) accepted 2026-11-26; Amendment 10 (2026-11-27) accepted 2026-11-27; Amendment 11
-  (2026-12-07) proposed
+  (2026-12-07) accepted 2026-12-07
 - **Kind**: Aspirational
 - **Implementation-status**: partial. Wave 1 (D6) moved `lionagi.orchestration`, `lionagi.engines`,
   `lionagi.dispatch` and `lionagi.work` (#3752–#3754), with the `lionhub` root and the moved-module
@@ -55,7 +55,7 @@
 
 ## Amendment 11 (2026-12-07): the shared chat request schema moves into lionhub
 
-**Status**: Proposed.
+**Status**: Accepted (2026-12-07).
 
 `lionagi.service.connections._chat_schemas` holds `OpenAIChatCompletionsRequest`, the request model
 shared by the OpenAI-compatible chat endpoints, together with the OpenAI model lists,
