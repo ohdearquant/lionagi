@@ -341,7 +341,11 @@ profile's, else `heavy`. Resuming a `light` leg without `-a` or `--workload ligh
 it `heavy`; pass the flag again to keep it light.
 
 In `li o flow` and `li o fanout` each worker takes its own profile's class, whatever the
-orchestrator's. A `light` codex worker is given no extra writable directory, so it writes only
+orchestrator's. A flow graph node's `workload` sets the class its worker counts against the caps,
+and the worker is confined light when its profile's workload or the node's is `light`, heavy
+otherwise: a node that lowers a `heavy` profile to `light` counts as light and is confined light,
+and one that raises a `light` profile to `heavy` counts as heavy and stays confined light. A node
+that sets `confinement` is refused. A `light` codex worker is given no extra writable directory, so it writes only
 its artifact directory, and under `--team-mode` it is refused before it starts. An independent
 agent a `light` worker asks for without naming an assignee runs on the orchestrator's engine with
 the worker's class; when that engine is another one, an API model included, the request is
@@ -1520,7 +1524,7 @@ All frontmatter fields are optional; matching CLI flags override them at invocat
 | `disallowed_tools` | Claude Code only. List of tools the agent may not use; it becomes `--disallowedTools`. Each entry is a non-empty string. A `light` workload adds `Edit`, `Write` and `NotebookEdit` to this list |
 | `timeout` | Default hard timeout in seconds. `--timeout` (or the `timeout` a caller passes) wins over it. The run records the deadline it is held to as `deadline` in its `run.json`, with `seconds` and `origin` (`explicit` or `profile`), plus `legs` (the first attempt's share and the continuation's) when `resume_on_timeout` splits it, which `job.status` returns under `run`; a run past it ends as `timed_out` |
 | `idle_timeout` | Seconds of silence from an answering worker before the run counts as stalled; defaults to `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`). `--idle-timeout` overrides it |
-| `workload` | `light` or `heavy` (default). Sets how the role's CLI workers count against the agent caps and how they are confined; see [Agent caps and workload](#agent-caps-and-workload). Any other value reads as `heavy` with a warning. `--workload` overrides it, and orchestration workers take their own profile's value |
+| `workload` | `light` or `heavy` (default). Sets how the role's CLI workers count against the agent caps and how they are confined; see [Agent caps and workload](#agent-caps-and-workload). Any other value reads as `heavy` with a warning. `--workload` overrides it, and orchestration workers take their own profile's value. A flow graph node at `light` also confines its worker light; one at `heavy` changes only how the worker counts against the caps |
 | `scratch` | `true` or `keep` gives each `li agent` run of the role a writable directory of its own, `scratch` in the run's state directory; see [Scratch directory](#scratch-directory). `false` or no key gives none, and any other value refuses the profile |
 | `resume_on_timeout` | Set to `once` for one automatic continuation inside the run's deadline; see [`li agent`](#li-agent) for how the deadline is split |
 | `lion_system` | Prepend `LION_SYSTEM_MESSAGE` to the body (default: `true`) |
@@ -1537,8 +1541,8 @@ no role is a copy of the orchestrator's branch, and the orchestrator profile's f
 the orchestrator's own process only, so the copy does not carry them: it runs as a worker with
 no role does, with the contained tools and the run's servers when the worker that asked for it
 is run with `contain_user_settings`, and with none of the three fields otherwise. The denials
-of a `light` workload do not depend on these fields: the copy takes the workload of the worker
-that asked for it.
+of a `light` workload do not depend on these fields: the copy counts against the caps with the
+workload of the worker that asked for it and is confined as that worker is.
 
 #### Claude worker setting containment
 
