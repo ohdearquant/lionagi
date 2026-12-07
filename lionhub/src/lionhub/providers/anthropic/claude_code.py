@@ -55,7 +55,11 @@ from lionhub.providers._cli_subprocess import (
 from lionhub.providers._cli_subprocess import (
     make_cli_flag as _cli,
 )
-from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, SubagentWorkload
+from lionhub.providers._subagent_admission import (
+    DEFAULT_WORKLOAD,
+    SubagentWorkload,
+    refuse_heavy_confinement_at_light,
+)
 from lionhub.providers.model_spec import _clamp_claude_effort
 
 # CONTEXT_WINDOWS is defined in ._config and re-exported here.
@@ -342,6 +346,12 @@ class ClaudeCodeRequest(BaseModel):
             "caps the agent counts against. None (the default) follows `workload`."
         ),
     )
+
+    @model_validator(mode="after")
+    def _refuse_heavy_confinement_at_light(self):
+        refuse_heavy_confinement_at_light(self.workload, self.confinement)
+        return self
+
     child_sandbox: dict[str, Any] | None = Field(
         default=None,
         exclude=True,
