@@ -259,3 +259,21 @@ async def test_the_cli_starts_with_sigpipe_at_its_default() -> None:
     assert objs == [{"done": True}]
     # With SIGPIPE ignored, yes is told of the closed pipe by a failed write and says so.
     assert "Broken pipe" not in stderr[0]
+
+
+@pytest.mark.parametrize("pgid", [1, 0, -1, True, 2.0, None])
+async def test_the_wait_for_the_sentinel_never_probes_a_number_that_is_not_a_childs(
+    monkeypatch, pgid
+) -> None:
+    probes: list[tuple] = []
+
+    def killpg(*args):
+        probes.append(args)
+        raise ProcessLookupError
+
+    monkeypatch.setattr(_proc.os, "killpg", killpg)
+    await _cli_subprocess._wait_group_empty(pgid)
+    assert probes == []
+    # The same wait probes a child's group number.
+    await _cli_subprocess._wait_group_empty(4_000_000)
+    assert probes == [(4_000_000, 0)]

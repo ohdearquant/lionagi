@@ -703,6 +703,51 @@ async def test_a_cancel_as_the_spawn_finishes_ends_the_child_before_the_slot_fre
 
 
 @pytest.mark.asyncio
+async def test_a_cancel_as_the_spawn_task_returns_ends_the_child_before_the_slot_frees(
+    capped, monkeypatch
+):
+    """The caller is cancelled in the step the spawn task returns its child, so it unwinds
+    over a spawn that is already done and hands the child to cleanup itself."""
+    from lionagi.ln import _proc
+    from lionhub.providers import _cli_subprocess
+
+    real_create = asyncio.create_subprocess_exec
+    real_exec_error = _proc.GroupLaunch.exec_error
+    real_end = _cli_subprocess._end_group_with_evidence
+    first: list[asyncio.Future] = []
+    pids: list[int] = []
+    ended = []
+
+    async def _create(*args, **kwargs):
+        child = await real_create(*args, **kwargs)
+        pids.append(child.pid)
+        return child
+
+    async def _cancel_once_launched(self):
+        error = await real_exec_error(self)
+        first[0].cancel()
+        return error
+
+    def _record_end(proc, *args, **kwargs):
+        ended.append((proc.pid, _held()["held"], asyncio.current_task() is first[0]))
+        return real_end(proc, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _create)
+    monkeypatch.setattr(_proc.GroupLaunch, "exec_error", _cancel_once_launched)
+    monkeypatch.setattr(_cli_subprocess, "_end_group_with_evidence", _record_end)
+    stream = ndjson_from_cli([sys.executable, "-c", _SLEEPER], engine="codex")
+    first.append(asyncio.ensure_future(stream.__anext__()))
+    with pytest.raises(asyncio.CancelledError):
+        await first[0]
+    await _join_owned_cli_tasks(_cli_subprocess)
+    [pid] = pids
+    assert ended == [(pid, 1, False)]
+    assert _held()["held"] == 0
+    assert _await_death(pid)
+    await stream.aclose()
+
+
+@pytest.mark.asyncio
 async def test_an_abandoned_child_whose_group_end_raises_keeps_its_slot(
     capped, monkeypatch, caplog
 ):
@@ -748,12 +793,17 @@ async def test_an_abandoned_child_whose_group_end_raises_keeps_its_slot(
     await stream.aclose()
 
 
-async def _join_owned_cli_tasks(module) -> None:
+async def _join_owned_cli_tasks(module, *, rounds: int = 10) -> None:
     # Late cleanup is retained asynchronous work; give it the loop before any
     # blocking death probe or simulated holder exit in these tests.
-    tasks = tuple(module._RETAINED_CLI_TASKS)
-    if tasks:
+    # A joined task can retain another: a spawn that finishes after its caller unwound hands
+    # its child to a cleanup task from its done-callback. So join until nothing is retained.
+    for _ in range(rounds):
+        tasks = tuple(module._RETAINED_CLI_TASKS)
+        if not tasks:
+            return
         await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=10.0)
+    raise AssertionError(f"CLI tasks were still retained after {rounds} joins")
 
 
 def _exit_the_holder(lease) -> None:
