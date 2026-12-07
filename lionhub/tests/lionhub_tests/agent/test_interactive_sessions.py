@@ -663,15 +663,20 @@ def test_a_launcher_killed_before_it_records_its_program_leaves_the_program_to_e
         "dead_pid",
         "another_start",
         "another_group",
-        "started_before_the_row",
+        "started_before_its_launcher",
+        "row_recorded_after_the_program_started",
         "another_launch",
     ],
 )
 def test_a_launch_file_is_adopted_only_for_the_program_of_that_launch(env, case):
     """A row whose launcher is gone with no pid recorded takes the pid from its launch file
     only when that pid is alive with the start time the launcher read, in the launcher's
-    group, started after the row, and was written for the row's current launch. Otherwise
-    it is closed as found dead, and nothing named in the file is touched."""
+    group, started after the launcher, and was written for the row's current launch.
+    Otherwise it is closed as found dead, and nothing named in the file is touched.
+
+    The row's wall-clock ``started_at`` does not decide it: on Linux the process table's
+    start times can read up to a second earlier than the wall clock, so a program started
+    just after its row was recorded can show a start time before it, and is still adopted."""
     holder, holder_started = _dead_process()
     sleeper = _sleeper_in(0) if case == "another_group" else _sleeper()
     try:
@@ -684,7 +689,11 @@ def test_a_launch_file_is_adopted_only_for_the_program_of_that_launch(env, case)
         if case == "another_start":
             # The pid as another process held it before: alive now, as something else.
             started = sleeper_started - 5
-        created = time.time() + 1 if case == "started_before_the_row" else time.time() - 60
+        if case == "started_before_its_launcher":
+            holder_started = sleeper_started + 1
+        created = time.time() - 60
+        if case == "row_recorded_after_the_program_started":
+            created = sleeper_started + 0.5
         row_id = _run(
             _insert(env, holder_pid=holder, holder_started=holder_started, started_at=created)
         )
@@ -700,7 +709,7 @@ def test_a_launch_file_is_adopted_only_for_the_program_of_that_launch(env, case)
 
         row = _run(_judged(env))
 
-        if case == "adopted":
+        if case in ("adopted", "row_recorded_after_the_program_started"):
             assert (row["state"], row["pid"], row["ended_at"]) == ("live", sleeper.pid, None)
             assert row["pid_started"] == pytest.approx(sleeper_started, abs=0.1)
         else:

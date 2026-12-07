@@ -385,8 +385,14 @@ def _adoptable(row: Mapping[str, Any]) -> tuple[int, float] | None:
     provably the program this launch started; else None.
 
     It is, when the file was written for this launch, the pid is alive with the start time
-    the launcher read (where it read one), that start is not before the row was recorded,
+    the launcher read (where it read one), that start is not before the launcher's own,
     and the pid is in the process group the launcher ran in, which its program shares.
+
+    The two start times come from the process table and are compared with each other,
+    never with the row's ``started_at``: that is the wall clock, and on Linux a process's
+    start time is derived from a boot time kept in whole seconds, so it can read up to a
+    second earlier than the wall clock did at the same moment. A row without the
+    launcher's start time adopts nothing.
     """
     from lionagi.ln._proc import CREATE_TIME_TOLERANCE, process_create_time, start_time_matches
 
@@ -399,8 +405,12 @@ def _adoptable(row: Mapping[str, Any]) -> tuple[int, float] | None:
     state, observed = process_create_time(pid)
     if state != "found" or observed is None:
         return None
-    created = row.get("started_at")
-    if not isinstance(created, (int, float)) or observed < float(created) - CREATE_TIME_TOLERANCE:
+    launcher_started = row.get("holder_started")
+    if (
+        not isinstance(launcher_started, (int, float))
+        or isinstance(launcher_started, bool)
+        or observed < float(launcher_started) - CREATE_TIME_TOLERANCE
+    ):
         return None
     if isinstance(recorded, (int, float)) and not isinstance(recorded, bool):
         if not start_time_matches(observed, float(recorded)):
