@@ -82,6 +82,9 @@
     "state migrate",
     "state null-content",
     "state prune",
+    "state runs",
+    "state runs list",
+    "state runs remove",
     "state stats",
     "state terminal-consumer",
     "state terminal-consumer list",
@@ -100,9 +103,9 @@
     "team send",
     "team show"
   ],
-  "available_path_count": 99,
+  "available_path_count": 102,
   "catalog": {
-    "verb_count": 82,
+    "verb_count": 84,
     "available_count": 53,
     "max_ops": 8,
     "verb_names": [
@@ -175,6 +178,8 @@
       "state.ls",
       "state.null-content",
       "state.prune",
+      "state.runs.list",
+      "state.runs.remove",
       "state.stats",
       "state.terminal-consumer.list",
       "state.vacuum",
@@ -252,7 +257,7 @@
           "summary",
           "verb"
         ],
-        29
+        31
       ],
       [
         [
@@ -2800,6 +2805,29 @@
         "description": "Delete sessions older than `keep_days` (default 30), keeping the most recent `keep_n` (default 100). Foreign key cascades drop branches; messages are dropped if no other session references them via progression. Sessions referenced by retained records are skipped and reported by table. Use `dry_run` to preview.\n\nSESSIONS ARE THE AXIS, AND MESSAGES HOLD THE BYTES. A message a surviving progression still names is kept whatever its age, so a run can delete thousands of sessions and free no message rows. Read the message counts, not the session count, to judge whether this reclaimed space; `li state stats` shows both distributions.\n\n`dry_run` is not a read. It runs the real deletes and rolls the transaction back, which is what makes its counts exact rather than estimated, and which means it takes the same write lock for the same duration as the real thing."
       }
     },
+    "state runs remove": {
+      "path": "state runs remove",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "state runs remove",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "The run's full id; a prefix is refused.",
+            "x-positional": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Remove the directory of the run with exactly this id. Refused, with nothing removed, when the id is not a real directory under the runs directory, when the run has not finished (every session the store records for it must have ended; with no session there, its run.json must record an end; with neither, it is refused as unknown), or when its execution lease is held. Store rows stay.\n\nOnly flow runs and resumes take the execution lease, so for any other run the recorded status is the only guard.",
+        "required": [
+          "run_id"
+        ],
+        "x-positional-order": [
+          "run_id"
+        ]
+      }
+    },
     "state stats": {
       "path": "state stats",
       "stage": "static",
@@ -3144,7 +3172,7 @@
       }
     }
   },
-  "projection_count": 77,
+  "projection_count": 78,
   "projection_errors": {
     "dispatch": {
       "kind": "SchemaProjectionError",
@@ -3234,7 +3262,17 @@
     "state": {
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
-      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'stats', 'terminal-consumer', 'vacuum', 'version']"
+      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'runs', 'stats', 'terminal-consumer', 'vacuum', 'version']"
+    },
+    "state runs": {
+      "kind": "SchemaProjectionError",
+      "class": "unresolved_subcommand",
+      "message": "cannot project 'state runs' action 'runs_command': path stops at an unresolved subcommand; name one of ['list', 'remove']"
+    },
+    "state runs list": {
+      "kind": "SchemaProjectionError",
+      "class": "unsupported_argparse_type",
+      "message": "cannot project 'state runs list' action '--older-than': type=_non_negative_days has no scalar JSON counterpart"
     },
     "state terminal-consumer": {
       "kind": "SchemaProjectionError",
@@ -3257,7 +3295,7 @@
       "message": "cannot project 'team' action 'team_command': path stops at an unresolved subcommand; name one of ['create', 'list', 'ls', 'receive', 'recv', 'send', 'show']"
     }
   },
-  "projection_error_count": 22,
+  "projection_error_count": 24,
   "absent_verbs": [
     {
       "name": "casts",
@@ -3422,6 +3460,18 @@
       "cli_path": "state prune"
     },
     {
+      "name": "state.runs.list",
+      "summary": "Run directories by age, with each one's status and size.",
+      "reason": "the CLI path emits no versioned machine result (`li <path> --machine`), so there is nothing to return that is not scraped console text",
+      "cli_path": "state runs list"
+    },
+    {
+      "name": "state.runs.remove",
+      "summary": "Removing one finished run's directory.",
+      "reason": "it deletes a run's directory, with its checkpoint, artifacts and workspaces, and nothing a machine result could say would give a caller back what its own call removed",
+      "cli_path": "state runs remove"
+    },
+    {
       "name": "state.vacuum",
       "summary": "Writes against the lifecycle store.",
       "reason": "it rewrites or removes rows in the lifecycle store that every read verb reports on, and nothing in a machine result tells a caller which of its own earlier answers the write invalidated",
@@ -3434,7 +3484,7 @@
       "cli_path": "studio start"
     }
   ],
-  "absent_verb_count": 29,
+  "absent_verb_count": 31,
   "errors": [
     {
       "input": "",
@@ -3458,7 +3508,7 @@
       "input": "state",
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
-      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'stats', 'terminal-consumer', 'vacuum', 'version']"
+      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'runs', 'stats', 'terminal-consumer', 'vacuum', 'version']"
     },
     {
       "input": "mirror",

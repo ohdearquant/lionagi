@@ -102,6 +102,9 @@
     "lionhub/src/lionhub/serve/cli/_remote_record.py": [
       "__all__ = (\n    \"RemoteRecord\",\n    \"caller_gone\",\n    \"close_manifest\",\n    \"close_row\",\n    \"create_row\",\n    \"note_manifest\",\n    \"reason_for\",\n    \"running_rows\",\n    \"start_run\",\n)"
     ],
+    "lionhub/src/lionhub/serve/cli/_state_runs.py": [
+      "__all__ = (\n    \"RunEntry\",\n    \"RunRemovalError\",\n    \"RunStatus\",\n    \"list_run_dirs\",\n    \"remove_run_dir\",\n    \"run_runs_command\",\n)"
+    ],
     "lionhub/src/lionhub/serve/cli/catalog.py": [
       "__all__ = (\n    \"build_cli_parser\",\n    \"command_exists\",\n    \"iter_cli_seeds\",\n    \"load_cli_command\",\n    \"seed_for\",\n)"
     ],
@@ -337,6 +340,15 @@
       "reason_for",
       "running_rows",
       "start_run"
+    ],
+    "lionhub/src/lionhub/serve/cli/_state_runs.py": [
+      "RunEntry",
+      "RunRemovalError",
+      "RunStatus",
+      "list_run_dirs",
+      "remove_run_dir",
+      "run_runs_command",
+      "run_status"
     ],
     "lionhub/src/lionhub/serve/cli/agent.py": [
       "add_agent_subparser",

@@ -1826,6 +1826,13 @@ async def _import_teams() -> dict[str, int]:
     return counts
 
 
+def _non_negative_days(value: str) -> int:
+    days = int(value)
+    if days < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more days, not {days}")
+    return days
+
+
 def add_state_subparser(subparsers: argparse._SubParsersAction) -> None:
     state = subparsers.add_parser(
         "state",
@@ -2046,6 +2053,53 @@ def add_state_subparser(subparsers: argparse._SubParsersAction) -> None:
         "--dry-run",
         action="store_true",
         help="Perform the reclaim and roll it back, reporting what it measured.",
+    )
+
+    # li state runs — run directories under RUNS_ROOT, which no other verb removes
+    runs = state_sub.add_parser(
+        "runs",
+        help="List run directories by age and remove a finished one.",
+        description=(
+            "A run's directory holds its manifest, checkpoint and artifacts, and for a "
+            "written graph every scope's workspace. `li state prune` removes store rows only; "
+            "these commands work on the directories and never touch the store."
+        ),
+    )
+    runs_sub = runs.add_subparsers(dest="runs_command", required=True)
+    runs_list = runs_sub.add_parser(
+        "list",
+        help="List run directories, with status, age and size.",
+        description=(
+            "Scan the runs directory and print, after a line saying how many run directories "
+            "were scanned and how many passed the bound, each run's status, where that status "
+            "was read (the store, else the run's run.json), its age and its size. Age is "
+            "measured from the recorded end, or from the directory's modification time when "
+            "no end is recorded, and says which. Nothing is removed."
+        ),
+    )
+    runs_list.add_argument(
+        "--older-than",
+        type=_non_negative_days,
+        default=None,
+        metavar="DAYS",
+        help="List only runs older than N days. Omit to list every run.",
+    )
+    runs_remove = runs_sub.add_parser(
+        "remove",
+        help="Remove one finished run's directory.",
+        description=(
+            "Remove the directory of the run with exactly this id. Refused, with nothing "
+            "removed, when the id is not a real directory under the runs directory, when the "
+            "run has not finished (every session the store records for it must have ended; "
+            "with no session there, its run.json must record an end; with neither, it is "
+            "refused as unknown), or when its execution lease is held. Store rows stay.\n\n"
+            "Only flow runs and resumes take the execution lease, so for any other run the "
+            "recorded status is the only guard."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    runs_remove.add_argument(
+        "run_id", metavar="RUN_ID", help="The run's full id; a prefix is refused."
     )
 
     # li state doctor — sweep stale 'running' sessions
@@ -2280,6 +2334,11 @@ def run_state(args: argparse.Namespace) -> int:
         print("  the file does not shrink until `li state vacuum`")
         return 0
 
+    if args.state_command == "runs":
+        from ._state_runs import run_runs_command
+
+        return run_runs_command(args)
+
     if args.state_command == "doctor":
         result = run_async(
             _doctor(
@@ -2429,5 +2488,6 @@ def machine_result(argv: list[str]) -> dict[str, Any]:
             "prune": "it deletes rows",
             "null-content": "it destroys message bodies, which is an irreversible write",
             "doctor": "it sweeps stale rows to a new status, which is a write",
+            "runs": "it prints a listing for a person, and its remove deletes run files",
         },
     )
