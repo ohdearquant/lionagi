@@ -42,6 +42,7 @@ __all__ = (
     "DEFAULT_DENY_READ",
     "PROJECT_CONFIG_NAMES",
     "ChildSandboxPolicy",
+    "admit_claude_read_roots",
     "agy_keychain_allowed",
     "check_claude_cli_floor",
     "check_sandbox_backend",
@@ -64,6 +65,7 @@ __all__ = (
     "refuse_unheld_read_roots",
     "resolve_child_sandbox",
     "run_state_paths",
+    "single_tenant_uid_declared",
     "warn_project_child_sandbox",
     "with_profile_deny_read",
 )
@@ -195,10 +197,20 @@ PROJECT_CONFIG_NAMES: tuple[str, ...] = (
 #: Programs Claude Code's sandbox needs on Linux and WSL2.
 _LINUX_BACKEND_PROGRAMS: tuple[str, ...] = ("bwrap", "socat")
 
-# ``enabled`` and ``agy_keychain`` are read from the global settings block only: an ``extends``
-# file holds the layer keys, and a ``profiles`` entry holds ``allow_read``, so either refuses them.
+# ``enabled``, ``agy_keychain`` and ``single_tenant_uid`` are read from the global settings block
+# only: an ``extends`` file holds the layer keys, and a ``profiles`` entry holds ``allow_read``,
+# so either refuses them.
 _ROOT_KEYS = frozenset(
-    {"enabled", "agy_keychain", "deny_read", "allow_write", "deny_edit", "profiles", "extends"}
+    {
+        "enabled",
+        "agy_keychain",
+        "single_tenant_uid",
+        "deny_read",
+        "allow_write",
+        "deny_edit",
+        "profiles",
+        "extends",
+    }
 )
 _LAYER_KEYS = frozenset({"deny_read", "allow_write", "deny_edit", "profiles"})
 
@@ -1159,6 +1171,7 @@ def _resolve_child_sandbox(profile: str | None, settings: dict | None) -> ChildS
     if not isinstance(enabled, bool):
         raise _refusal("child_sandbox: enabled must be true or false")
     _agy_keychain_value(raw)
+    _single_tenant_uid_value(raw)
 
     layers = [("child_sandbox", {k: v for k, v in raw.items() if k in _LAYER_KEYS})]
     extends = _read_extends(raw.get("extends", []))
@@ -1263,6 +1276,94 @@ def agy_keychain_allowed(settings: dict | None = None) -> bool:
         settings = _global_settings()
     raw = (settings or {}).get("child_sandbox")
     return _agy_keychain_value(_mapping("block", {} if raw is None else raw))
+
+
+def _single_tenant_uid_value(block: dict) -> bool:
+    value = block.get("single_tenant_uid", False)
+    if not isinstance(value, bool):
+        raise _refusal("child_sandbox: single_tenant_uid must be true or false")
+    return value
+
+
+def single_tenant_uid_declared(settings: dict | None = None) -> bool:
+    """Whether the user declares that this OS account runs no process outside the agents it
+    launches: ``child_sandbox.single_tenant_uid`` in the global settings, off by default
+    (ADR-0041 Amendment 16).
+
+    Claude Code gives Bash one temporary directory per OS user, ``/tmp/claude-<uid>``, whatever
+    its settings say, so a Claude Code child confined to an agent profile's ``read_roots`` is
+    granted that directory, and with it whatever any other process of the user leaves there. This
+    is a declaration, not a measurement: nothing the Claude Code read probe records can contradict
+    it. Only the global settings block is read, as for ``enabled``: the project layer is never
+    read, and an ``extends`` file or a ``profiles`` entry that carries the key is refused.
+
+    Raises:
+        ConfigurationError: the value is not true or false, or the global settings file cannot
+            be read.
+    """
+    if settings is None:
+        settings = _global_settings()
+    raw = (settings or {}).get("child_sandbox")
+    return _single_tenant_uid_value(_mapping("block", {} if raw is None else raw))
+
+
+def admit_claude_read_roots(
+    profile: str | None,
+    policy: ChildSandboxPolicy,
+    *,
+    binary: str | None,
+    workspace: str | Path,
+    settings: dict | None = None,
+) -> dict[str, Any]:
+    """Admit a Claude Code launch that holds the ``read_roots`` of the agent profile named
+    ``profile`` under ``policy`` (ADR-0041 Amendment 16), and return what its ``run.json``
+    records about it.
+
+    In this order: the sandbox must be on; the global settings (``settings`` when given) must
+    declare ``child_sandbox.single_tenant_uid`` (:func:`single_tenant_uid_declared`), since the
+    child is granted Claude Code's shared temporary directory; and ``binary`` must have a passing
+    read record (``claude_read_probe.require_passing_read_record``), no write root of the launch
+    (the working directory ``workspace`` and ``policy.allow_write``) holding the record directory.
+    The record returned names the declaration, the shared directory the launch opens under each
+    spelling, and the binary whose read record admitted it.
+
+    Raises:
+        ConfigurationError: a check fails. Every refusal after a switched-off sandbox reads as
+            every refusal of the roots does (:func:`read_roots_refusal`).
+    """
+    from lionhub.providers.anthropic import claude_read_probe
+
+    if not policy.enabled:
+        raise _sandbox_off_refusal(profile, "read_roots")
+    shared = claude_read_probe._shared_claude_temp()
+    if not single_tenant_uid_declared(settings):
+        spellings = f"{shared[0]} (resolved, {shared[1]})" if len(shared) > 1 else shared[0]
+        raise read_roots_refusal(
+            profile,
+            f"Claude Code gives Bash the directory {spellings}, which every process of this OS "
+            "user shares, and a read-confined child is granted it only when "
+            f"child_sandbox.single_tenant_uid is true in {_settings_file()}, declaring that this "
+            "account runs no process outside the agents it launches. Claude Code has no other "
+            "way to run a read-confined profile",
+        )
+    if not binary:
+        raise read_roots_refusal(
+            profile, "the Claude Code CLI cannot be found, so its read record cannot be checked"
+        )
+    try:
+        record = claude_read_probe.require_passing_read_record(
+            binary, writable_roots=(str(workspace), *policy.allow_write)
+        )
+    except ConfigurationError as exc:
+        raise read_roots_refusal(profile, str(exc).rstrip(". ")) from None
+    return {
+        "single_tenant_uid": True,
+        "shared_temp": list(shared),
+        "binary": record["binary"],
+        "version": record["version"],
+        "sha256": record["sha256"],
+        "probed_at": record.get("probed_at"),
+    }
 
 
 def _home_relative(path: str) -> str:

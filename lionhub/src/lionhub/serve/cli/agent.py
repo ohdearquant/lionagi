@@ -3631,19 +3631,48 @@ async def _run_agent(
             for _model in (branch.chat_model, branch.parse_model):
                 if _model is not None and _model.is_cli:
                     _model.endpoint.config.kwargs["profile_deny_read"] = list(profile_reads)
-        # The profile's read_roots: held only by an API model's write tool set, whose spec was
-        # built with them above, and refused before the run exists on every other route
-        # (ADR-0041 Amendment 14).
+        # The profile's read_roots: held by an API model's write tool set, whose spec was built
+        # with them above (ADR-0041 Amendment 14), and by a Claude Code CLI model admitted on
+        # the user's declaration and its binary's read record (Amendment 16), which then writes
+        # the admission into run.json. Refused before the run exists on every other route.
         profile_roots = getattr(profile, "read_roots", None)
+        _read_roots_record = None
         if profile_roots is not None:
-            from lionhub.agent.child_sandbox import refuse_unheld_read_roots
-
-            refuse_unheld_read_roots(
-                agent_name,
-                _canonical_provider(branch.chat_model.endpoint.config.provider),
-                is_cli=branch.chat_model.is_cli,
-                api_tools=api_launch["tools"] if api_launch is not None else None,
+            from lionhub.agent.child_sandbox import (
+                admit_claude_read_roots,
+                refuse_unheld_read_roots,
+                resolve_child_sandbox,
             )
+
+            _roots_provider = _canonical_provider(branch.chat_model.endpoint.config.provider)
+            if _roots_provider == "claude_code" and branch.chat_model.is_cli and api_launch is None:
+                from lionhub.providers.anthropic import claude_code as _claude_code
+
+                _read_roots_record = {
+                    "roots": list(profile_roots),
+                    **admit_claude_read_roots(
+                        agent_name,
+                        resolve_child_sandbox(agent_name),
+                        binary=_claude_code.resolve_claude_cli(),
+                        workspace=cwd or os.getcwd(),
+                    ),
+                }
+                for _model in (branch.chat_model, branch.parse_model):
+                    if _model is None or not _model.is_cli:
+                        continue
+                    # A CLI parse model on another route runs its tools with nothing holding
+                    # the roots, so it is refused for that route's own reason.
+                    _model_provider = _canonical_provider(_model.endpoint.config.provider)
+                    if _model_provider != "claude_code":
+                        refuse_unheld_read_roots(agent_name, _model_provider, is_cli=True)
+                    _model.endpoint.config.kwargs["profile_read_roots"] = list(profile_roots)
+            else:
+                refuse_unheld_read_roots(
+                    agent_name,
+                    _roots_provider,
+                    is_cli=branch.chat_model.is_cli,
+                    api_tools=api_launch["tools"] if api_launch is not None else None,
+                )
         # The profile's read_only: held only by the Antigravity CLI's macOS sandbox policy and
         # refused before the run exists on every other route (ADR-0041 Amendment 15). An API
         # parse model runs no tools, so only a CLI one is checked. The roots the run may read
@@ -3807,6 +3836,9 @@ async def _run_agent(
             run_manifest["model_availability"] = dict(_model_availability)
         if _read_only_record is not None:
             run_manifest["read_only"] = _read_only_record
+        if _read_roots_record is not None:
+            # The runs that rested on the single-tenant declaration can be listed by this field.
+            run_manifest["read_roots"] = _read_roots_record
         _write_run_manifest = getattr(run, "write_manifest", None)
         if _write_run_manifest is not None:
             _write_run_manifest(run_manifest)

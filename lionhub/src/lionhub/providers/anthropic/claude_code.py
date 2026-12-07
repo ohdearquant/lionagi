@@ -379,6 +379,26 @@ class ClaudeCodeRequest(BaseModel):
             "refused."
         ),
     )
+    profile_read_roots: SkipJsonSchema[tuple[str, ...] | None] = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "The agent profile's read_roots, None when it names none. With them the child runs "
+            "with reads denied by default (ADR-0041 Amendment 16): only when the user settings "
+            "declare child_sandbox.single_tenant_uid and the binary has a passing read record, "
+            "with Bash alone and no MCP server."
+        ),
+    )
+    read_temp_dir: SkipJsonSchema[str | None] = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description=(
+            "The private directory a child confined to read_roots is given as "
+            "CLAUDE_CODE_TMPDIR when the run has no scratch directory; the spawn makes it and "
+            "removes it when the child ends."
+        ),
+    )
     carried_deny: SkipJsonSchema[tuple[str, ...]] = Field(
         default=(),
         exclude=True,
@@ -629,6 +649,20 @@ class ClaudeCodeRequest(BaseModel):
             denied = list(self.disallowed_tools or [])
             denied += [t for t in LIGHT_DISALLOWED_TOOLS if t not in denied]
             updates["disallowed_tools"] = denied
+        if self.profile_read_roots is not None:
+            # Bash alone: on the release a read record measured, the Read tool ignored the read
+            # rules and Glob and Grep were missing (ADR-0041 Amendment 16). An MCP server runs
+            # outside the sandbox, so none is started.
+            if self.mcp_config or self.mcp_servers:
+                from lionhub.agent.child_sandbox import read_roots_refusal
+
+                raise read_roots_refusal(
+                    None,
+                    "an MCP server runs outside the sandbox, so its reads are not held to the "
+                    "roots, and a Claude Code child confined to them is started with none",
+                )
+            updates["tools"] = ["Bash"]
+            updates["strict_mcp_config"] = True
         # One --settings carries the caller's own settings and the sandbox block. The renderer
         # must not emit a second one, and a policy that cannot be applied refuses here, before
         # anything launches.
@@ -703,11 +737,14 @@ class ClaudeCodeRequest(BaseModel):
         from lionhub.agent.child_sandbox import (
             _output_dir_root,
             _refuse_a_home_workspace,
+            _sandbox_off_refusal,
+            admit_claude_read_roots,
             check_claude_cli_floor,
             check_sandbox_backend,
             claude_settings_argument,
             effective_policy,
             policy_from_dict,
+            read_roots_refusal,
             resolve_child_sandbox,
             with_profile_deny_read,
         )
@@ -728,6 +765,9 @@ class ClaudeCodeRequest(BaseModel):
         # Refuses a request that names entries while the sandbox is off: nothing would hold them.
         policy = with_profile_deny_read(policy, self.profile_deny_read)
         if not policy.enabled:
+            if self.profile_read_roots is not None:
+                # Nothing else holds the roots: refused, never launched with reads unconfined.
+                raise _sandbox_off_refusal(None, "read_roots")
             return None
         scratch = self._scratch_root()
         if scratch is not None:
@@ -744,6 +784,18 @@ class ClaudeCodeRequest(BaseModel):
         binary = resolve_claude_cli()
         if binary:
             check_claude_cli_floor(binary)
+        read_temp = None
+        if self.profile_read_roots is not None:
+            # Checked again at every launch, a resumed one included: the binary may have been
+            # replaced, or the declaration withdrawn, since the run was admitted.
+            admit_claude_read_roots(None, policy, binary=binary, workspace=self.cwd())
+            read_temp = self._read_temp_root()
+            if read_temp is None:
+                raise read_roots_refusal(
+                    None,
+                    "the child has no temporary directory of its own to be given as "
+                    "CLAUDE_CODE_TMPDIR",
+                )
         existing = self.settings
         # A settings path is read against the workspace the child runs in; inline JSON has no base.
         base_dir = None
@@ -753,7 +805,55 @@ class ClaudeCodeRequest(BaseModel):
             if not text.lstrip().startswith("{"):
                 base_dir = self.cwd()
         value = claude_settings_argument(policy, existing, base_dir, self.cwd())
+        if read_temp is not None:
+            value = self._with_read_rules(value, policy, read_temp)
         return self._with_carried_deny(value) if self.carried_deny else value
+
+    def _with_read_rules(self, value: str, policy: Any, temp: str) -> str:
+        """The inline-JSON ``--settings`` ``value`` with the sandbox's read rules replaced by those
+        of a launch confined to the profile's roots (``launch_read_rules``), ``temp`` being the
+        child's ``CLAUDE_CODE_TMPDIR``."""
+        from lionhub.providers.anthropic.claude_read_probe import launch_read_rules
+
+        data = json.loads(value)
+        data["sandbox"]["filesystem"].update(
+            launch_read_rules(
+                self.profile_read_roots or (),
+                cwd=str(self.cwd()),
+                write_roots=policy.allow_write,
+                claude_tmp=temp,
+                deny_read=policy.deny_read,
+            )
+        )
+        return json.dumps(data)
+
+    def _read_temp_root(self) -> str | None:
+        """The directory a child confined to the profile's roots is given as
+        ``CLAUDE_CODE_TMPDIR``: the run's scratch directory, else the private one the spawn made
+        (``read_temp_dir``), resolved; None when there is neither."""
+        scratch = self._scratch_root()
+        if scratch is not None:
+            return scratch
+        return os.path.realpath(self.read_temp_dir) if self.read_temp_dir else None
+
+    def _launch_env(self) -> dict[str, str] | None:
+        """The environment the child starts with, None to inherit this process's.
+
+        Temporary files go to the run's scratch directory, the one place a read-only child may
+        write besides its toolchain caches. A child confined to the profile's roots is also given
+        its own directory as ``CLAUDE_CODE_TMPDIR``, the one its read rules grant.
+        """
+        child_env = self.env
+        scratch = self._scratch_root()
+        if scratch is not None:
+            base = dict(os.environ) if child_env is None else dict(child_env)
+            child_env = {**base, **dict.fromkeys(_SCRATCH_TEMP_VARIABLES, scratch)}
+        if self.profile_read_roots is not None:
+            temp = self._read_temp_root()
+            if temp is not None:
+                base = dict(os.environ) if child_env is None else dict(child_env)
+                child_env = {**base, "CLAUDE_CODE_TMPDIR": temp}
+        return child_env
 
     def _with_carried_deny(self, existing: Any) -> str:
         """``existing`` with the carried deny rules added to ``permissions.deny``, as inline JSON.
@@ -873,13 +973,25 @@ async def _ndjson_from_cli(request: ClaudeCodeRequest):
     servers_file: Path | None = None
     if request.mcp_servers and not request.mcp_config:
         servers_dir, servers_file = _write_private_mcp_servers(request.mcp_servers)
+    # A child confined to the profile's roots with no scratch directory gets a temporary
+    # directory of its own, private to this user and removed when the child ends.
+    read_dir: str | None = None
     try:
+        if (
+            request.profile_read_roots is not None
+            and not request.read_temp_dir
+            and request._scratch_root() is None
+        ):
+            read_dir = tempfile.mkdtemp(prefix="lionagi-claude-")
+            request = request.model_copy(update={"read_temp_dir": read_dir})
         async with contextlib.aclosing(_ndjson_from_cmd(request, servers_file)) as stream:
             async for obj in stream:
                 yield obj
     finally:
         if servers_dir is not None:
             shutil.rmtree(servers_dir, ignore_errors=True)
+        if read_dir is not None:
+            shutil.rmtree(read_dir, ignore_errors=True)
 
 
 # TODO: migrate create_subprocess_exec + wait_for to anyio
@@ -916,13 +1028,7 @@ async def _ndjson_from_cmd(request: ClaudeCodeRequest, mcp_servers_file: Path | 
     # nonzero with nothing on stderr; the exit alone would read as a crash, so the result it gave
     # rides the raised error, classified.
     refusal: dict | None = None
-    child_env = request.env
-    scratch = request._scratch_root()
-    if scratch is not None:
-        # Temporary files go to the run's scratch directory, the one place a read-only child
-        # may write besides its toolchain caches.
-        base = dict(os.environ) if child_env is None else dict(child_env)
-        child_env = {**base, **dict.fromkeys(_SCRATCH_TEMP_VARIABLES, scratch)}
+    child_env = request._launch_env()
     try:
         # tail_repair recovers a malformed-but-repairable final JSON object instead of dropping it.
         async with contextlib.aclosing(

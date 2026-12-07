@@ -98,7 +98,7 @@
       "__all__ = (\n    \"REQUIRED_ARMS\",\n    \"SOURCE_RULES\",\n    \"deny_record_dir\",\n    \"deny_record_path\",\n    \"main\",\n    \"probe\",\n    \"write_record\",\n)"
     ],
     "lionhub/src/lionhub/providers/anthropic/claude_read_probe.py": [
-      "__all__ = (\n    \"PLACEHOLDER_API_KEY\",\n    \"REQUIRED_ARMS\",\n    \"MessagesStandIn\",\n    \"ProxyRecorder\",\n    \"main\",\n    \"probe\",\n    \"read_record_dir\",\n    \"read_record_path\",\n    \"run_claude\",\n    \"write_record\",\n)"
+      "__all__ = (\n    \"PLACEHOLDER_API_KEY\",\n    \"REQUIRED_ARMS\",\n    \"SHARED_ARMS\",\n    \"TMPDIR_PINS\",\n    \"TOOL_ARMS\",\n    \"MessagesStandIn\",\n    \"ProxyRecorder\",\n    \"denies_reads_by_default\",\n    \"launch_read_rules\",\n    \"main\",\n    \"probe\",\n    \"read_record_dir\",\n    \"read_record_path\",\n    \"require_passing_read_record\",\n    \"run_claude\",\n    \"tool_states\",\n    \"write_record\",\n)"
     ],
     "lionhub/src/lionhub/providers/anthropic/claude_tools_probe.py": [
       "__all__ = (\n    \"REQUIRED_ARMS\",\n    \"SERVER_NAME\",\n    \"ToolListStandIn\",\n    \"main\",\n    \"parse_extra_flag\",\n    \"probe\",\n    \"tool_shape\",\n    \"tools_off_flags\",\n    \"tools_record_dir\",\n    \"tools_record_path\",\n    \"write_record\",\n)"
@@ -516,11 +516,15 @@
     "lionhub/src/lionhub/providers/anthropic/claude_read_probe.py": [
       "MessagesStandIn",
       "ProxyRecorder",
+      "denies_reads_by_default",
+      "launch_read_rules",
       "main",
       "probe",
       "read_record_dir",
       "read_record_path",
+      "require_passing_read_record",
       "run_claude",
+      "tool_states",
       "write_record"
     ],
     "lionhub/src/lionhub/providers/anthropic/claude_tools_probe.py": [
