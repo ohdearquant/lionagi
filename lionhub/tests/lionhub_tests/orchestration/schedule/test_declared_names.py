@@ -18,6 +18,7 @@ pytest.importorskip("croniter", reason="studio extra not installed")
 
 from lionhub.orchestration.schedule.declaration import (
     ScheduleMember,
+    ScheduleSetError,
     apply_schedule_set,
     build_plan,
     create_quick_schedule,
@@ -262,4 +263,114 @@ async def test_a_changed_member_plans_a_plain_update(temp_db_path, agent_profile
         plan, _resolved = await build_plan(db, edited, agent_profile)
     assert [(e.qualified_name, e.action, e.detail) for e in plan] == [
         ("demo/nightly", "UPDATE", None)
+    ]
+
+
+# A row name joins the project (or 'global') and the member name with '/', so the pairs
+# below join to one name: ('a/b', 'c') and ('a', 'b/c') both to 'a/b/c'.
+_JOINED_REFUSAL = (
+    "a/b/c is stored for the schedule declared as project 'a/b', name 'c'; this member is "
+    "project 'a', name 'b/c', which joins to the same name. Rename the member or the "
+    "project so the two names differ"
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("adopt", [False, True])
+async def test_a_member_whose_pair_joins_to_another_rows_name_is_refused_before_any_write(
+    temp_db_path, agent_profile, adopt
+):
+    first = parse_schedule_set(_manifest_for("a/b", "c", agent_profile))
+    second = parse_schedule_set(_manifest_for("a", "b/c", agent_profile))
+    async with StateDB() as db:
+        await apply_schedule_set(db, first, agent_profile)
+        before = await db.get_schedule_by_name("a/b/c")
+
+        plan, _resolved = await build_plan(db, second, agent_profile, adopt=adopt)
+        assert [(e.qualified_name, e.action, e.detail) for e in plan] == [
+            ("a/b/c", "ERROR", _JOINED_REFUSAL)
+        ]
+        with pytest.raises(ScheduleSetError):
+            await apply_schedule_set(db, second, agent_profile, adopt=adopt)
+        assert await db.get_schedule_by_name("a/b/c") == before
+
+
+@pytest.mark.asyncio
+async def test_adopt_does_not_take_a_quick_create_row_declared_from_another_pair(
+    temp_db_path, agent_profile
+):
+    quick = parse_schedule_set(_manifest_for("a/b", "c", agent_profile)).schedules["c"]
+    # The member runs under the quick-create's project, so it declares the row's
+    # behaviour exactly and adoption would otherwise take the row.
+    second = parse_schedule_set(
+        _manifest_for("a", "b/c", agent_profile).replace(
+            f"      cwd: {agent_profile}\n", f"      cwd: {agent_profile}\n      project: a/b\n"
+        )
+    )
+    async with StateDB() as db:
+        await create_quick_schedule(db, "c", quick, cwd=agent_profile, project="a/b")
+        before = await db.get_schedule_by_name("a/b/c")
+
+        plan, _resolved = await build_plan(db, second, agent_profile, adopt=True)
+        assert [(e.qualified_name, e.action, e.detail) for e in plan] == [
+            ("a/b/c", "ERROR", _JOINED_REFUSAL)
+        ]
+        with pytest.raises(ScheduleSetError):
+            await apply_schedule_set(db, second, agent_profile, adopt=True)
+        assert await db.get_schedule_by_name("a/b/c") == before
+
+
+@pytest.mark.asyncio
+async def test_a_quick_create_over_a_row_of_another_pair_names_both_pairs(
+    temp_db_path, agent_profile
+):
+    doc = parse_schedule_set(_manifest_for("a", "b/c", agent_profile))
+    async with StateDB() as db:
+        await apply_schedule_set(db, doc, agent_profile)
+        with pytest.raises(ScheduleSetError) as caught:
+            await create_quick_schedule(
+                db, "c", doc.schedules["b/c"], cwd=agent_profile, project="a/b"
+            )
+    ((_name, message),) = caught.value.errors
+    assert "declared as project 'a', name 'b/c'" in message
+    assert "this member is project 'a/b', name 'c'" in message
+
+
+@pytest.mark.asyncio
+async def test_a_project_named_global_does_not_take_a_global_set_row(temp_db_path, agent_profile):
+    manifest = _agent_manifest("nightly", cwd=agent_profile)
+    global_set = parse_schedule_set(
+        manifest.replace("  project: demo\n", "  project: demo\n  scope: global\n")
+    )
+    project_set = parse_schedule_set(manifest.replace("  project: demo\n", "  project: global\n"))
+    async with StateDB() as db:
+        await apply_schedule_set(db, global_set, agent_profile)
+        plan, _resolved = await build_plan(db, project_set, agent_profile, adopt=True)
+    assert [(e.qualified_name, e.action) for e in plan] == [("global/nightly", "ERROR")]
+    assert "declared as project 'demo', name 'nightly'" in plan[0].detail
+    assert "this member is project 'global', name 'nightly'" in plan[0].detail
+
+
+@pytest.mark.asyncio
+async def test_a_row_recording_no_declared_name_keeps_the_ownership_refusal(
+    temp_db_path, agent_profile
+):
+    async with StateDB() as db:
+        await apply_schedule_set(
+            db, parse_schedule_set(_manifest_for("a/b", "c", agent_profile)), agent_profile
+        )
+    with closing(sqlite3.connect(temp_db_path)) as conn:
+        conn.execute("UPDATE schedules SET declared_project = NULL, declared_name = NULL")
+        conn.commit()
+
+    second = parse_schedule_set(_manifest_for("a", "b/c", agent_profile))
+    async with StateDB() as db:
+        plan, _resolved = await build_plan(db, second, agent_profile)
+    assert [(e.qualified_name, e.action, e.detail) for e in plan] == [
+        (
+            "a/b/c",
+            "ERROR",
+            "a/b/c is already owned by a/b/automation, not by a/automation; "
+            "another set's row cannot be adopted",
+        )
     ]
