@@ -374,6 +374,10 @@ do not wait for this amendment. This move starts after it is accepted.
    imports, and moves the tests that exercise only the moved code into `lionhub/tests` (D6 item 7).
 2. A separate change moves `sqlalchemy[asyncio]` and `aiosqlite` out of the core dependency list and
    regenerates the lock. Through 1.x the one distribution still installs them (D1).
+   In 1.x the distribution has one dependency list, so this step is a comment in `pyproject.toml`
+   naming both as the state store's packages and a test that no module under `lionagi/` imports
+   either (`tests/test_moved_modules.py`); the list change and the regenerated lock land with the
+   2.0 split, when `lionhub` becomes its own distribution.
 3. ADR-0120's citations of moved files move with the package, per D6 item 6.
 
 No code for this amendment merges before it is accepted.
