@@ -1330,33 +1330,55 @@ def _refuse_anchor_outside_the_configured_roots(sender: str, anchor: str) -> Non
 # that hands its arguments to a shell has to quote them itself.
 _NOTIFY_TARGET_QUOTING = frozenset("'\"`\\")
 
+# The longest value that may fill {target} or {sender}. The delivery command is built after
+# the run has ended, so an argument too long for it fails where no caller sees the failure;
+# an actor name or seat address is far shorter than this.
+_NOTIFY_ARGUMENT_MAX_CHARS = 256
+
+
+def _notify_argument_refusal(value: str) -> str | None:
+    """Why *value* cannot fill ``{target}`` or ``{sender}`` as one plain argument, or None.
+
+    The one check for every such value, whatever its source: a submitted notify_seat, and at
+    delivery the run's own target and sender and the ``LIONAGI_MCP_NOTIFY_TARGET`` and
+    ``LIONAGI_MCP_NOTIFY_SENDER`` fallbacks. Whitespace, control (Cc) and format (Cf)
+    characters are judged by Unicode, so a non-breaking space or a zero-width space is
+    refused as a tab is. A leading '-' is refused because the delivery command would read
+    the value as an option.
+    """
+    if len(value) > _NOTIFY_ARGUMENT_MAX_CHARS:
+        return (
+            f"is {len(value)} characters long; a value in the delivery command's argv takes "
+            f"at most {_NOTIFY_ARGUMENT_MAX_CHARS}"
+        )
+    for ch in value:
+        if ch.isspace() or ch in _NOTIFY_TARGET_QUOTING or unicodedata.category(ch) in ("Cc", "Cf"):
+            return (
+                f"holds {ch!r}: a value in the delivery command's argv takes no whitespace, "
+                "control or format character, quote, backtick or backslash"
+            )
+    if value.startswith("-"):
+        return "starts with '-', which the delivery command would read as an option"
+    return None
+
 
 def _refuse_unsafe_notify_target(notify_target: str | None) -> None:
     """Refuse a notify_seat that cannot stand as one plain argument.
 
     Checked at submit, before anything is recorded, so the caller learns now
-    rather than from a notice that never arrives. Whitespace, control (Cc) and
-    format (Cf) characters are judged by Unicode, so a non-breaking space or a
-    zero-width space is refused as a tab is. A leading '-' is refused because the delivery
-    command would read the value as an option.
+    rather than from a notice that never arrives (:func:`_notify_argument_refusal`).
     """
     # An empty value names no target, as None does: it puts no text in the argv.
     if notify_target is None or notify_target == "":
         return
     if not isinstance(notify_target, str):
         raise SubmitInputError("notify_seat must be a string")
-    for ch in notify_target:
-        if ch.isspace() or ch in _NOTIFY_TARGET_QUOTING or unicodedata.category(ch) in ("Cc", "Cf"):
-            raise SubmitInputError(
-                f"notify_seat {notify_target!r} holds {ch!r}: it fills {{target}} in the "
-                "delivery command's argv, so it takes no whitespace, control or format "
-                "character, quote, backtick or backslash"
-            )
-    if notify_target.startswith("-"):
-        raise SubmitInputError(
-            f"notify_seat {notify_target!r} starts with '-', which the delivery command "
-            "would read as an option"
-        )
+    refusal = _notify_argument_refusal(notify_target)
+    if refusal is not None:
+        shown = notify_target
+        if len(shown) > _NOTIFY_ARGUMENT_MAX_CHARS:
+            shown = shown[:40] + "..."
+        raise SubmitInputError(f"notify_seat {shown!r} {refusal}")
 
 
 def _validate_notify_sender(
