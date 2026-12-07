@@ -118,7 +118,7 @@
       "__all__ = (\n    \"IssueFound\",\n    \"DimensionClean\",\n    \"VerifyResult\",\n    \"ProposedVerdict\",\n    \"StageServed\",\n    \"ReviewVerdict\",\n    \"ReviewEngine\",\n    \"ReviewRun\",\n    \"DEFAULT_DIMENSIONS\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/checkpoint.py": [
-      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"CHILD_FLOWS_FILENAME\",\n    \"ITEMS_KEY\",\n    \"ITEM_EVENTS_KEY\",\n    \"MANIFEST_REVISION_KEY\",\n    \"RUN_LEASE_FILENAME\",\n    \"SCOPE_WORKSPACES_KEY\",\n    \"CheckpointWriter\",\n    \"FlowResumeError\",\n    \"RunLeaseHeldError\",\n    \"UnsupportedFlowCheckpointVersionError\",\n    \"hold_run_lease\",\n    \"load_checkpoint\",\n    \"resolve_checkpoint_target\",\n    \"write_child_flows\",\n)"
+      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"CHILD_FLOWS_FILENAME\",\n    \"FILES_SHA256_KEY\",\n    \"ITEMS_KEY\",\n    \"ITEM_EVENTS_KEY\",\n    \"MANIFEST_REVISION_KEY\",\n    \"RESPONSE_SHA256_KEY\",\n    \"RUN_LEASE_FILENAME\",\n    \"SCOPE_WORKSPACES_KEY\",\n    \"CheckpointWriter\",\n    \"FlowResumeError\",\n    \"RunLeaseHeldError\",\n    \"UnsupportedFlowCheckpointVersionError\",\n    \"hold_run_lease\",\n    \"load_checkpoint\",\n    \"resolve_checkpoint_target\",\n    \"write_child_flows\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/checkpoint_codec.py": [
       "__all__ = (\n    \"CodecError\",\n    \"FrozenArray\",\n    \"FrozenObject\",\n    \"JournalRecord\",\n    \"PatchOp\",\n    \"apply_patch\",\n    \"capture_context\",\n    \"decode_json\",\n    \"decode_record\",\n    \"diff_context\",\n    \"encode_record\",\n    \"freeze_json\",\n    \"thaw_json\",\n    \"validate_entry\",\n)"
@@ -133,7 +133,7 @@
       "__all__ = (\n    \"COMMAND_ASSIGNEE\",\n    \"FLOW_ASSIGNEE\",\n    \"GRAPH_COPY_FILENAME\",\n    \"GRAPH_SOURCES_DIRNAME\",\n    \"LOOP_ASSIGNEE\",\n    \"MAX_GRAPH_BYTES\",\n    \"MAX_GRAPH_NODES\",\n    \"SELECTOR_ASSIGNEE\",\n    \"SINGLE_RUN_ITEM\",\n    \"FlowGraphError\",\n    \"GraphItem\",\n    \"GraphNode\",\n    \"GraphRepair\",\n    \"GraphSource\",\n    \"PlannedNode\",\n    \"check_graph\",\n    \"check_graph_commands\",\n    \"check_graph_models\",\n    \"check_graph_seeds\",\n    \"graph_flag_refusal\",\n    \"load_graph\",\n    \"load_graph_record\",\n    \"write_graph_copy\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/workspace_files.py": [
-      "__all__ = (\n    \"ARTIFACT_STORE_DIRNAME\",\n    \"MAX_ARTIFACT_BYTES\",\n    \"MAX_ARTIFACT_FILES\",\n    \"MAX_SEED_BYTES\",\n    \"MAX_SEED_FILES\",\n    \"SEED_LISTINGS_DIRNAME\",\n    \"Collection\",\n    \"WorkspaceFileError\",\n    \"collect_artifacts\",\n    \"copy_seed\",\n    \"list_seed\",\n    \"open_replacing\",\n    \"read_seed_listing\",\n    \"replace_file\",\n    \"replace_file_in\",\n    \"seed_listing_record\",\n    \"valid_artifact_records\",\n    \"valid_seed_listing\",\n    \"valid_seed_record\",\n    \"write_seed_listing\",\n)"
+      "__all__ = (\n    \"ARTIFACT_STORE_DIRNAME\",\n    \"MAX_ARTIFACT_BYTES\",\n    \"MAX_ARTIFACT_FILES\",\n    \"MAX_SEED_BYTES\",\n    \"MAX_SEED_FILES\",\n    \"SEED_LISTINGS_DIRNAME\",\n    \"Collection\",\n    \"WorkspaceFileError\",\n    \"artifact_dir_digest\",\n    \"collect_artifacts\",\n    \"copy_seed\",\n    \"file_digest\",\n    \"list_seed\",\n    \"open_replacing\",\n    \"read_seed_listing\",\n    \"replace_file\",\n    \"replace_file_in\",\n    \"seed_listing_record\",\n    \"valid_artifact_records\",\n    \"valid_seed_listing\",\n    \"valid_seed_record\",\n    \"write_seed_listing\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/json_file.py": [
       "__all__ = (\"JsonFile\", \"read_json_file\")"
@@ -407,8 +407,10 @@
     "lionhub/src/lionhub/orchestration/flow/workspace_files.py": [
       "Collection",
       "WorkspaceFileError",
+      "artifact_dir_digest",
       "collect_artifacts",
       "copy_seed",
+      "file_digest",
       "list_seed",
       "open_replacing",
       "read_seed_listing",
