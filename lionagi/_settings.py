@@ -276,12 +276,34 @@ def _refuse_link_out_of_search_root(candidate: Path) -> None:
     )
 
 
-def load_project_settings_layer(project_dir: str | Path | None = None) -> Any:
-    """Read the nearest project layer without merging it with global settings."""
+def _project_settings_file_to_read(project_dir: str | Path | None) -> Path | None:
+    """The nearest project settings file, once the refusals every reader shares have passed.
+
+    :func:`load_project_settings_layer` and :func:`load_settings` both take the project layer
+    through this, so neither reads it where the other refuses. A link out of
+    ``LIONAGI_PROJECT_SEARCH_ROOT`` raises ``ConfigurationError``. A run the MCP server started
+    takes the file only from a trusted ``.lionagi`` directory (ADR-0088 Amendment 2) and raises
+    ``UntrustedLionagiDirError`` otherwise; ungated, that check does nothing.
+    """
     candidate = find_project_settings_file(project_dir)
     if candidate is None:
-        return {}
+        return None
     _refuse_link_out_of_search_root(candidate)
+    from lionagi._lionagi_dir_trust import check_lionagi_dir
+
+    check_lionagi_dir("project settings", candidate, candidate.parent)
+    return candidate
+
+
+def load_project_settings_layer(project_dir: str | Path | None = None) -> Any:
+    """Read the nearest project layer without merging it with global settings.
+
+    The file is refused as :func:`load_settings` refuses it: in a run the MCP server started,
+    a project ``.lionagi`` directory that is not trusted raises ``UntrustedLionagiDirError``.
+    """
+    candidate = _project_settings_file_to_read(project_dir)
+    if candidate is None:
+        return {}
     return _read_layer(candidate)
 
 
@@ -316,14 +338,8 @@ def _settings_layers(
     layers: list[tuple[Path, Any]] = [(user_path, _read_layer(user_path) or {})]
     if not include_project:
         return layers
-    candidate = find_project_settings_file(project_dir)
+    candidate = _project_settings_file_to_read(project_dir)
     if candidate is not None:
-        _refuse_link_out_of_search_root(candidate)
-        # A run the MCP server started takes this layer only from a trusted
-        # directory (ADR-0088 Amendment 2); ungated, this does nothing.
-        from lionagi._lionagi_dir_trust import check_lionagi_dir
-
-        check_lionagi_dir("project settings", candidate, candidate.parent)
         with open(candidate) as f:
             layers.append((candidate, yaml.safe_load(f) or {}))
     return layers
