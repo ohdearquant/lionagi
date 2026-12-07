@@ -4,8 +4,8 @@
 """A CLI request's ``confinement`` sets its sandbox and ``workload`` only its admission class.
 
 Each builder renders a request with a confinement as it renders a request whose workload is
-that class, whatever its workload, and a request without one exactly as before: confined by
-its workload.
+that class, and a request without one exactly as before: confined by its workload. A request
+counted light that asks for the heavy sandbox is refused before anything starts.
 """
 
 from __future__ import annotations
@@ -21,7 +21,8 @@ from lionhub.providers.openai.codex import CodexCodeRequest
 from tests._provider_cli_fixtures import sandbox_on as sandbox_on
 
 _CLASSES = ("light", "heavy")
-_PAIRS = list(itertools.product(_CLASSES, _CLASSES))
+# Every pair a request may carry: a light workload confined heavy is refused.
+_PAIRS = [pair for pair in itertools.product(_CLASSES, _CLASSES) if pair != ("light", "heavy")]
 
 
 @pytest.fixture(autouse=True)
@@ -96,9 +97,14 @@ def test_light_confinement_is_a_different_command_line_from_heavy(tmp_path, buil
     assert build(tmp_path, workload="heavy", confinement="light") != build(
         tmp_path, workload="heavy"
     )
-    assert build(tmp_path, workload="light", confinement="heavy") != build(
-        tmp_path, workload="light"
-    )
+
+
+@_BUILDERS
+def test_a_light_workload_confined_heavy_is_refused(tmp_path, build):
+    with pytest.raises(
+        CLIInputRefusedError, match="confinement 'heavy' is refused at workload 'light'"
+    ):
+        build(tmp_path, workload="light", confinement="heavy")
 
 
 def test_a_light_codex_confinement_keeps_its_refusals_at_workload_heavy(tmp_path):
@@ -146,12 +152,33 @@ async def test_pi_refuses_light_confinement_whatever_the_workload(tmp_path, pi_l
     assert pi_launches == []
 
 
+def test_pi_refuses_a_light_workload_confined_heavy(tmp_path, pi_launches):
+    import lionhub.providers.pi.cli as pi_cli
+
+    with pytest.raises(
+        CLIInputRefusedError, match="confinement 'heavy' is refused at workload 'light'"
+    ):
+        pi_cli.PiCodeRequest(prompt="hi", repo=tmp_path, workload="light", confinement="heavy")
+    assert pi_launches == []
+
+
 @pytest.mark.asyncio
-async def test_pi_runs_a_light_workload_confined_heavy(tmp_path, pi_launches):
+async def test_pi_runs_a_heavy_workload_confined_heavy(tmp_path, pi_launches):
     import lionhub.providers.pi.cli as pi_cli
 
     request = pi_cli.PiCodeRequest(
-        prompt="hi", repo=tmp_path, workload="light", confinement="heavy"
+        prompt="hi", repo=tmp_path, workload="heavy", confinement="heavy"
     )
     await _drain_pi(pi_cli, request)
     assert len(pi_launches) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_agy_model_probe_refuses_a_light_workload_confined_heavy(monkeypatch):
+    import lionhub.providers.google.gemini_code as gemini_code
+
+    monkeypatch.setattr(gemini_code, "AGY_CLI", "/agy-must-not-run")
+    with pytest.raises(
+        CLIInputRefusedError, match="confinement 'heavy' is refused at workload 'light'"
+    ):
+        await gemini_code._probe_agy_model("m", {"workload": "light", "confinement": "heavy"})

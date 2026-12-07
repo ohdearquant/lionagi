@@ -43,6 +43,7 @@ from lionhub.providers._cli_subprocess import (
 from lionhub.providers._subagent_admission import (
     DEFAULT_WORKLOAD,
     SubagentWorkload,
+    refuse_heavy_confinement_at_light,
     without_account_names,
 )
 
@@ -209,6 +210,11 @@ class PiCodeRequest(BaseModel):
     )
 
     # ── validators ────────────────────────────────────────────────
+
+    @model_validator(mode="after")
+    def _refuse_heavy_confinement_at_light(self):
+        refuse_heavy_confinement_at_light(self.workload, self.confinement)
+        return self
 
     @field_validator("tools", mode="before")
     def _norm_tools(cls, v):
