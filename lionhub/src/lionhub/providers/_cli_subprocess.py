@@ -758,7 +758,13 @@ _SENTINEL_EXIT_SECONDS = 1.0
 
 
 async def _wait_group_empty(pgid: int) -> None:
-    """Poll until group *pgid* has no member or cannot be read; the caller bounds the wait."""
+    """Poll until group *pgid* has no member or cannot be read; the caller bounds the wait.
+
+    A number that is not a child's pid (not an int, or init's 1 and below) is never probed,
+    as everywhere else a group number reaches ``os.killpg``.
+    """
+    if type(pgid) is not int or pgid <= 1:
+        return
     while True:
         try:
             if not _group_has_members(pgid):
