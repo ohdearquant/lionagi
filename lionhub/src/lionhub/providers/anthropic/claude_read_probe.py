@@ -819,7 +819,9 @@ def _scratch_parent(scratch: Path | str | None) -> Path:
     chosen = (
         scratch
         if scratch is not None
-        else Path(_paths.LIONAGI_HOME) / "state" / "claude-read-probe"
+        else _paths.checked_lionagi_home("the claude read probe scratch directory")
+        / "state"
+        / "claude-read-probe"
     )
     parent = Path(os.path.realpath(os.path.expanduser(chosen)))
     for temp in _temp_roots():

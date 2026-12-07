@@ -329,7 +329,9 @@ def _scratch_parent(scratch: Path | str | None) -> Path:
     chosen = (
         scratch
         if scratch is not None
-        else Path(_paths.LIONAGI_HOME) / "state" / "claude-deny-probe"
+        else _paths.checked_lionagi_home("the claude deny probe scratch directory")
+        / "state"
+        / "claude-deny-probe"
     )
     parent = Path(os.path.realpath(os.path.expanduser(chosen)))
     parent.mkdir(parents=True, exist_ok=True)

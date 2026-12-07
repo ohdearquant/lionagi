@@ -266,10 +266,14 @@ def probe(
     ``scratch``, removed afterwards."""
     if not sys.executable:
         raise ConfigurationError("no Python interpreter to run the probe's children")
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
     parent = _scratch_parent(
-        scratch if scratch is not None else Path(LIONAGI_HOME) / "state" / "seatbelt-read-probe"
+        scratch
+        if scratch is not None
+        else checked_lionagi_home("the seatbelt read probe scratch directory")
+        / "state"
+        / "seatbelt-read-probe"
     )
     mount, uuid = volume_identity(parent)
     root = Path(os.path.realpath(tempfile.mkdtemp(prefix="p-", dir=parent)))
