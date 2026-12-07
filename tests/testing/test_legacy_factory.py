@@ -81,3 +81,40 @@ def test_error_response_mock():
     )
     assert api_call.execution.response["error"]["message"] == "Test error"
     assert api_call.execution.response["error"]["code"] == "test_code"
+
+
+def test_the_default_api_calling_mock_carries_no_request_options():
+    api_call = LionAGIMockFactory.create_api_calling_mock(response_data="canned")
+
+    assert api_call.endpoint.config.request_options is None
+    assert api_call.execution.response == "canned"
+
+
+def test_the_mock_factory_loads_no_chat_schema():
+    # The chat request schema is provider knowledge in lionhub; the mock factory never needed it.
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(root), env.get("PYTHONPATH"))))
+    script = (
+        "import sys\n"
+        "from lionagi.testing import LionAGIMockFactory\n"
+        "LionAGIMockFactory.create_api_calling_mock()\n"
+        "loaded = sorted(name for name in sys.modules if name.endswith('._chat_schemas'))\n"
+        "assert loaded == [], loaded\n"
+        "print('ok')\n"
+    )
+    proc = subprocess.run(  # noqa: S603 -- this interpreter, a fixed program
+        [sys.executable, "-c", script],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]
+    assert proc.stdout.strip().endswith("ok")

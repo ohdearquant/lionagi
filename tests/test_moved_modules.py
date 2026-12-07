@@ -659,7 +659,7 @@ def test_a_lazy_type_naming_the_old_chat_schema_module_resolves_to_the_same_clas
     from lionagi.service.connections.provider_config import LazyType
 
     old = "lionagi.providers.openai._chat_schemas"
-    new = "lionagi.service.connections._chat_schemas"
+    new = "lionhub.providers._chat_schemas"
     sys.modules.pop(old, None)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")

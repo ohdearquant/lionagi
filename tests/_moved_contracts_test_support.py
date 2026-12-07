@@ -222,6 +222,35 @@ assert legacy_writer.to_dict.__func__ is canonical.CheckpointWriter.to_dict
 """
 
 
+# The shared chat request schema has two old paths, one row each, and one module behind both.
+_CHAT_SCHEMA_NAMES = frozenset(
+    {
+        "AssistantMessage",
+        "ChatRole",
+        "DeveloperMessage",
+        "FunctionCall",
+        "FunctionDef",
+        "FunctionTool",
+        "ImageURLObject",
+        "ImageURLPart",
+        "JSONSchemaFormat",
+        "OpenAIChatCompletionsRequest",
+        "ResponseFormatJSONObject",
+        "ResponseFormatJSONSchema",
+        "ResponseFormatText",
+        "StreamOptions",
+        "SystemMessage",
+        "TextPart",
+        "ToolCall",
+        "ToolCallFunction",
+        "ToolChoiceFunction",
+        "ToolMessage",
+        "UserMessage",
+        "uses_developer_messages",
+    }
+)
+
+
 # One contract for each row of the move table, in the table's order. They are written out
 # here and never derived from it: assert_contracts_match_moved compares the two.
 CONTRACTS: tuple[MoveContract, ...] = (
@@ -315,34 +344,9 @@ CONTRACTS: tuple[MoveContract, ...] = (
     ),
     MoveContract(
         old="lionagi.providers.openai._chat_schemas",
-        new="lionagi.service.connections._chat_schemas",
+        new="lionhub.providers._chat_schemas",
         kind="module",
-        public_names=frozenset(
-            {
-                "AssistantMessage",
-                "ChatRole",
-                "DeveloperMessage",
-                "FunctionCall",
-                "FunctionDef",
-                "FunctionTool",
-                "ImageURLObject",
-                "ImageURLPart",
-                "JSONSchemaFormat",
-                "OpenAIChatCompletionsRequest",
-                "ResponseFormatJSONObject",
-                "ResponseFormatJSONSchema",
-                "ResponseFormatText",
-                "StreamOptions",
-                "SystemMessage",
-                "TextPart",
-                "ToolCall",
-                "ToolCallFunction",
-                "ToolChoiceFunction",
-                "ToolMessage",
-                "UserMessage",
-                "uses_developer_messages",
-            }
-        ),
+        public_names=_CHAT_SCHEMA_NAMES,
     ),
     MoveContract(
         old="lionagi.cli",
@@ -1492,6 +1496,12 @@ CONTRACTS: tuple[MoveContract, ...] = (
         kind="module",
         public_names=frozenset({"create_lionagi_async_postgres_adapter"}),
         shared_values=frozenset({"LionAGIAsyncPostgresAdapter"}),
+    ),
+    MoveContract(
+        old="lionagi.service.connections._chat_schemas",
+        new="lionhub.providers._chat_schemas",
+        kind="module",
+        public_names=_CHAT_SCHEMA_NAMES,
     ),
 )
 

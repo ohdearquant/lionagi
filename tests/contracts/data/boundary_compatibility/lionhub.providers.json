@@ -31,6 +31,9 @@
     "lionhub/src/lionhub/providers/_agentic_handlers.py": [
       "__all__ = (\"RUNTIME_STATE_NAMES\", \"AgenticHandlersMixin\")"
     ],
+    "lionhub/src/lionhub/providers/_chat_schemas.py": [
+      "__all__ = (\"OpenAIChatCompletionsRequest\", \"uses_developer_messages\")"
+    ],
     "lionhub/src/lionhub/providers/_empty_turn.py": [
       "__all__ = (\n    \"EMPTY_TURN_KEY\",\n    \"STDERR_TAIL_CHARS\",\n    \"empty_turn_chunk\",\n    \"empty_turn_error\",\n    \"is_empty_turn\",\n)"
     ],
@@ -353,6 +356,31 @@
   "public_definitions": {
     "lionhub/src/lionhub/providers/_agentic_handlers.py": [
       "AgenticHandlersMixin"
+    ],
+    "lionhub/src/lionhub/providers/_chat_schemas.py": [
+      "AssistantMessage",
+      "ChatRole",
+      "DeveloperMessage",
+      "FunctionCall",
+      "FunctionDef",
+      "FunctionTool",
+      "ImageURLObject",
+      "ImageURLPart",
+      "JSONSchemaFormat",
+      "OpenAIChatCompletionsRequest",
+      "ResponseFormatJSONObject",
+      "ResponseFormatJSONSchema",
+      "ResponseFormatText",
+      "StreamOptions",
+      "SystemMessage",
+      "TextPart",
+      "ToolCall",
+      "ToolCallFunction",
+      "ToolChoiceFunction",
+      "ToolMessage",
+      "UserMessage",
+      "classify_openai_chat_model",
+      "uses_developer_messages"
     ],
     "lionhub/src/lionhub/providers/_cli_subprocess.py": [
       "Redacted",

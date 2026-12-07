@@ -24,7 +24,7 @@ ENUMS = [
     ("lionhub.providers.tavily.search", "SearchDepth"),
     ("lionhub.providers.tavily.search", "SearchTopic"),
     ("lionagi.service.accounts._types", "RouterErrorCode"),
-    ("lionagi.service.connections._chat_schemas", "ChatRole"),
+    ("lionhub.providers._chat_schemas", "ChatRole"),
     ("lionagi.service.resilience", "CircuitState"),
     ("lionagi.session.control", "LoopDirective"),
     ("lionhub.state.health", "SessionHealth"),
