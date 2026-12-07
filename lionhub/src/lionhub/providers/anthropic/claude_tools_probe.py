@@ -458,9 +458,9 @@ def probe(
 
 def tools_record_dir() -> Path:
     """Where tools records live: ``LIONAGI_HOME/claude-tools-probes``."""
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
-    return Path(LIONAGI_HOME) / "claude-tools-probes"
+    return checked_lionagi_home("the claude tools probe records") / "claude-tools-probes"
 
 
 def tools_record_path(

@@ -672,9 +672,9 @@ def refuse_a_second_network_proxy_setting(
 
 def probe_record_dir() -> Path:
     """Where probe records live: ``LIONAGI_HOME/codex-sandbox-probes``."""
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
-    return Path(LIONAGI_HOME) / "codex-sandbox-probes"
+    return checked_lionagi_home("the codex sandbox probe records") / "codex-sandbox-probes"
 
 
 def codex_binary_version(binary: str) -> str | None:

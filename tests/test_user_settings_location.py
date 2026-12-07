@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from lionagi._errors import ConfigurationError
+from lionagi._paths import LionagiHomeRelativeError
 from lionagi._settings import (
     LionagiHomeNotAbsoluteError,
     SettingsLocationError,
@@ -206,6 +207,21 @@ def test_a_relative_lionagi_home_is_refused(homes, tmp_path, monkeypatch, value)
     assert isinstance(caught.value, ConfigurationError)
     assert caught.value.value == value
     assert repr(value) in str(caught.value)
+
+
+def test_the_settings_refusal_is_caught_as_the_relative_home_refusal(homes, tmp_path, monkeypatch):
+    # One handler for a relative home, whichever state refused it.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LIONAGI_HOME", "chosen")
+
+    with pytest.raises(LionagiHomeRelativeError) as caught:
+        user_settings_path()
+
+    assert isinstance(caught.value, LionagiHomeNotAbsoluteError)
+    assert isinstance(caught.value, SettingsLocationError)
+    assert caught.value.home == Path("chosen")
+    assert caught.value.what == "the user settings file"
+    assert caught.value.path == Path("chosen") / "settings.yaml"
 
 
 def test_a_relative_lionagi_home_is_refused_where_it_names_a_settings_file(relative_home):

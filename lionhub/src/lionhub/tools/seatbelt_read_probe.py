@@ -105,9 +105,9 @@ _RESULT = re.compile(r"^(read|stat|list)=(ok:\d+|E[A-Z0-9]+)$")
 
 def read_record_dir() -> Path:
     """Where read records live: ``LIONAGI_HOME/seatbelt-read-probes``."""
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
-    return Path(LIONAGI_HOME) / "seatbelt-read-probes"
+    return checked_lionagi_home("the seatbelt read probe records") / "seatbelt-read-probes"
 
 
 def policy_digest(policy: SeatbeltPolicy) -> str:

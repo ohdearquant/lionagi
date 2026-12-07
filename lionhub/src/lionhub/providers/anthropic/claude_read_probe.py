@@ -855,9 +855,9 @@ def probe(
 # ---------------------------------------------------------------------------------- the record
 def read_record_dir() -> Path:
     """Where read records live: ``LIONAGI_HOME/claude-read-probes``."""
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
-    return Path(LIONAGI_HOME) / "claude-read-probes"
+    return checked_lionagi_home("the claude read probe records") / "claude-read-probes"
 
 
 def read_record_path(resolved: str, version: str, sha256: str) -> Path:
