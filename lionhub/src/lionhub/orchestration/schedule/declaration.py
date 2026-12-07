@@ -173,8 +173,13 @@ class Policies(BaseModel):
 
     @model_validator(mode="after")
     def _positive_max_runs(self) -> Policies:
-        if self.maxRuns is not None and self.maxRuns < 1:
-            raise ValueError(f"policies.maxRuns must be a positive integer, got {self.maxRuns!r}")
+        from lionhub.orchestration.schedule.validation import SCHEDULE_INTEGER_MAX
+
+        if self.maxRuns is not None and not 1 <= self.maxRuns <= SCHEDULE_INTEGER_MAX:
+            raise ValueError(
+                f"policies.maxRuns must be a positive integer no greater than "
+                f"{SCHEDULE_INTEGER_MAX}, got {self.maxRuns!r}"
+            )
         return self
 
     @model_validator(mode="after")

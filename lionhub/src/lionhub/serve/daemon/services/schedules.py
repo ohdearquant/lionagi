@@ -29,6 +29,7 @@ from lionhub.orchestration.schedule.validation import (
     _GITHUB_FILTER_ALLOWED_KEYS as _GITHUB_FILTER_ALLOWED_KEYS,
 )
 from lionhub.orchestration.schedule.validation import (
+    SCHEDULE_INTEGER_MAX,
     _svc_validate_action_model,
     _svc_validate_identifier,
 )
@@ -279,12 +280,25 @@ def _svc_validate_cron_expr(expr: str | None, *, required: bool = False) -> None
         raise ValueError(f"Invalid cron expression: {expr!r}")
 
 
+def _svc_validate_bounded_count(field: str, value: Any) -> None:
+    """Reject *value* unless it is an integer from 1 to ``SCHEDULE_INTEGER_MAX``."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not 1 <= value <= SCHEDULE_INTEGER_MAX
+    ):
+        raise ValueError(
+            f"{field} must be a positive integer no greater than {SCHEDULE_INTEGER_MAX}, "
+            f"got {value!r}"
+        )
+
+
 def _svc_validate_max_runs(max_runs: Any) -> None:
-    """Service-boundary check: reject a non-positive max_runs. None (unlimited) is always accepted."""
+    """Service-boundary check: reject a max_runs outside 1..SCHEDULE_INTEGER_MAX.
+    None (unlimited) is always accepted."""
     if max_runs is None:
         return
-    if isinstance(max_runs, bool) or not isinstance(max_runs, int) or max_runs < 1:
-        raise ValueError(f"max_runs must be a positive integer, got {max_runs!r}")
+    _svc_validate_bounded_count("max_runs", max_runs)
 
 
 def _svc_validate_rate_limit(rate_limit: Any) -> None:
@@ -302,8 +316,15 @@ def _svc_validate_interval_sec(interval: Any, *, required: bool = False) -> None
         if required:
             raise ValueError("interval_sec is required when trigger_type is 'interval'")
         return
-    if isinstance(interval, bool) or not isinstance(interval, int) or interval <= 0:
-        raise ValueError(f"interval_sec must be a positive integer, got {interval!r}")
+    _svc_validate_bounded_count("interval_sec", interval)
+
+
+def _svc_validate_poll_interval_sec(poll_interval: Any) -> None:
+    """Service-boundary check: reject a poll_interval_sec outside 1..SCHEDULE_INTEGER_MAX.
+    None (the default cadence) is always accepted."""
+    if poll_interval is None:
+        return
+    _svc_validate_bounded_count("poll_interval_sec", poll_interval)
 
 
 async def _svc_recompute_next_fire_guarded(effective: dict[str, Any], context: str) -> None:
@@ -1270,13 +1291,12 @@ async def create_schedule(data: dict[str, Any]) -> dict[str, Any]:
     _svc_validate_threshold_config(data.get("threshold_config"))
     if data.get("trigger_type") == "cron":
         _svc_validate_cron_expr(data.get("cron_expr"), required=True)
-    if data.get("trigger_type") == "interval":
-        _svc_validate_interval_sec(data.get("interval_sec"), required=True)
+    _svc_validate_interval_sec(
+        data.get("interval_sec"), required=data.get("trigger_type") == "interval"
+    )
     if data.get("trigger_type") == "github_poll" and not data.get("github_repo"):
         raise ValueError("github_repo is required when trigger_type is 'github_poll'")
-    poll_interval_sec = data.get("poll_interval_sec")
-    if poll_interval_sec is not None and poll_interval_sec < 1:
-        raise ValueError("poll_interval_sec must be a positive integer")
+    _svc_validate_poll_interval_sec(data.get("poll_interval_sec"))
 
     if data.get("action_kind") == "flow_yaml":
         yaml_text = data.get("action_flow_yaml") or ""
@@ -1393,6 +1413,10 @@ async def update_schedule(schedule_id: str, fields: dict[str, Any]) -> bool:
             _svc_validate_github_cursor(fields["github_cursor"])
         if "max_runs" in fields:
             _svc_validate_max_runs(fields["max_runs"])
+        if "interval_sec" in fields:
+            _svc_validate_interval_sec(fields["interval_sec"])
+        if "poll_interval_sec" in fields:
+            _svc_validate_poll_interval_sec(fields["poll_interval_sec"])
         if "budget_usd" in fields:
             _svc_validate_budget_usd(fields["budget_usd"])
         if "budget_tokens" in fields:

@@ -18,6 +18,11 @@ from lionhub.orchestration.flow.spec import normalize_flow_spec_keys, validate_f
 # for longer than this is not a deadline any reader is waiting on.
 RESULT_WITHIN_MAX_SECONDS = 30 * 86400
 
+# The largest run cap, and the longest interval in seconds, a schedule accepts. These columns
+# are integer on both backends and PostgreSQL's integer is 32-bit, so a larger value that SQLite
+# would store is refused there. 2,147,483,647 seconds is over 68 years.
+SCHEDULE_INTEGER_MAX = 2**31 - 1
+
 
 def is_absolute_result_dir(value: Any) -> bool:
     """Whether *value* can name a ``github_filter.result_dir``: an absolute path, no NUL byte."""
