@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from lionagi._errors import HookRefusedError, _find_cause
-from lionagi._paths import RUNS_ROOT, ensure_lionagi_dir
+from lionagi._paths import RUNS_ROOT, checked_lionagi_home, ensure_lionagi_dir
 from lionagi._provider_errors import (
     ProviderAuthError,
     ProviderEmptyTurnError,
@@ -65,7 +65,11 @@ __all__ = (
     "teardown_orchestration_persist",
 )
 _LEGACY_AGENTS_ROOT = LIONAGI_HOME / "logs" / "agents"
+# A caller may set this name to another file; while it holds the value bound at import,
+# _last_branch_pointer() reads LIONAGI_HOME when it is called, so a relative home is refused
+# instead of letting the working directory choose which branch a resume loads.
 _LAST_BRANCH_POINTER = LIONAGI_HOME / "last_branch.json"
+_IMPORTED_LAST_BRANCH_POINTER = _LAST_BRANCH_POINTER
 _RUN_ID_ENV_VAR = "LIONAGI_RUN_ID"
 _MCP_JOB_RUN_ID_ENV_VAR = "LIONAGI_MCP_JOB_RUN_ID"
 _MCP_AGENT_RUN_ID = re.compile(r"[0-9]{8}T[0-9]{6}-[0-9a-f]{6}")
@@ -776,14 +780,32 @@ def find_branch(branch_id: str) -> tuple[str | None, Path]:
     raise FileNotFoundError(f"No branch log found for id {branch_id!r}")
 
 
+def _last_branch_pointer() -> Path:
+    """The last-branch pointer file: a value set on ``_LAST_BRANCH_POINTER`` as it is,
+    otherwise ``<LIONAGI_HOME>/last_branch.json`` with the home read now.
+
+    Raises:
+        LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path.
+    """
+    if _LAST_BRANCH_POINTER is not _IMPORTED_LAST_BRANCH_POINTER:
+        return _LAST_BRANCH_POINTER
+    return checked_lionagi_home("the last-branch pointer") / "last_branch.json"
+
+
 def load_last_branch() -> tuple[str | None, str]:
-    """Read the last-branch pointer; returns (run_id, branch_id), run_id=None for pre-run-scoped schema."""
-    if not _LAST_BRANCH_POINTER.exists():
+    """Read the last-branch pointer; returns (run_id, branch_id), run_id=None for pre-run-scoped schema.
+
+    Raises:
+        LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path.
+        FileNotFoundError: no run has recorded a pointer yet.
+    """
+    pointer = _last_branch_pointer()
+    if not pointer.exists():
         raise FileNotFoundError(
-            f"No last-branch pointer at {_LAST_BRANCH_POINTER}. "
+            f"No last-branch pointer at {pointer}. "
             "Run `li agent <model> <prompt>` at least once before using -c."
         )
-    data = json.loads(_LAST_BRANCH_POINTER.read_text())
+    data = json.loads(pointer.read_text())
     branch_id = data["branch_id"]
     run_id = data.get("run_id")  # None for legacy pointers
     return run_id, branch_id
@@ -805,8 +827,9 @@ def save_last_branch_pointer(run_id: str, branch_id: str) -> None:
     from lionhub.orchestration.console import warn
 
     try:
-        ensure_lionagi_dir(LIONAGI_HOME)
-        _LAST_BRANCH_POINTER.write_text(json.dumps({"run_id": run_id, "branch_id": branch_id}))
+        pointer = _last_branch_pointer()
+        ensure_lionagi_dir(pointer.parent)
+        pointer.write_text(json.dumps({"run_id": run_id, "branch_id": branch_id}))
     except Exception as exc:  # noqa: BLE001 — a convenience pointer never fails a run
         _log.warning("could not write the last-branch pointer: %r", exc, exc_info=exc)
         warn(
