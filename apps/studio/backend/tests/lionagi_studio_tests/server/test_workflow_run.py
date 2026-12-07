@@ -457,6 +457,91 @@ async def test_workflow_run_bare_chat_model_rejected_at_compile_defense_in_depth
     assert exc_info.value.node_id == "chat1"
     assert "chat1" in str(exc_info.value)
 
+    with pytest.raises(WorkflowCompileError) as checked:
+        await run_workflow_def(def_id, _check_only=True)
+    assert checked.value.node_id == "chat1"
+    assert str(checked.value) == str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "version",
+    [pytest.param("1", id="string"), pytest.param(3, id="three"), pytest.param(None, id="missing")],
+)
+async def test_a_direct_run_refuses_a_stored_spec_that_check_run_refuses(
+    patched_env, unstarted_workflow, version
+):
+    """A row written before the current save rules, or straight to the store, is refused by a
+    direct run with the reason check-run gives, before a session or its persistence starts."""
+    wf_svc, engine_defs_svc = patched_env
+    from lionagi_studio.services.workflow_compile import WorkflowCompileError
+    from lionagi_studio.services.workflow_run import run_workflow_def
+
+    engine_def = await engine_defs_svc.create_engine_def({"name": "eng-legacy", "kind": "research"})
+    spec = _spec()
+    spec["nodes"][2]["config"]["engine_def_id"] = engine_def["id"]
+    if version is None:
+        del spec["version"]
+    else:
+        spec["version"] = version
+
+    import time
+    import uuid
+
+    from lionhub.state.db import StateDB
+
+    def_id = uuid.uuid4().hex[:12]
+    now = time.time()
+    async with StateDB() as db:
+        await db.create_workflow_def(
+            {
+                "id": def_id,
+                "name": "legacy-version",
+                "description": None,
+                "spec_json": spec,
+                "created_at": now,
+                "updated_at": now,
+            }
+        )
+
+    with pytest.raises(WorkflowCompileError) as checked:
+        await run_workflow_def(def_id, _check_only=True)
+    with pytest.raises(WorkflowCompileError) as ran:
+        await run_workflow_def(def_id)
+    assert "spec_json.version must be 1 or 2" in str(checked.value)
+    assert str(ran.value) == str(checked.value)
+
+    constructor, setup = unstarted_workflow
+    constructor.assert_not_called()
+    setup.assert_not_awaited()
+
+
+async def test_a_direct_run_refuses_a_workflow_with_no_executable_node(
+    patched_env, unstarted_workflow
+):
+    wf_svc, _engine_defs_svc = patched_env
+    from lionagi_studio.services.workflow_compile import WorkflowCompileError
+    from lionagi_studio.services.workflow_run import run_workflow_def
+
+    spec = {
+        "version": 1,
+        "nodes": [{"id": "in", "kind": "input", "label": "Input", "pos": {"x": 0, "y": 0}}],
+        "edges": [],
+        "inputs": ["topic"],
+        "outputs": [],
+    }
+    created = await wf_svc.create_workflow_def({"name": "input-only", "spec_json": spec})
+
+    with pytest.raises(WorkflowCompileError) as checked:
+        await run_workflow_def(created["id"], _check_only=True)
+    with pytest.raises(WorkflowCompileError) as ran:
+        await run_workflow_def(created["id"], {"topic": "unused"})
+    assert str(checked.value) == "The workflow has no executable nodes."
+    assert str(ran.value) == str(checked.value)
+
+    constructor, setup = unstarted_workflow
+    constructor.assert_not_called()
+    setup.assert_not_awaited()
+
 
 # Per-node cwd end-to-end
 
