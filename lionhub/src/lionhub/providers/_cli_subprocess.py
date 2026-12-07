@@ -44,6 +44,7 @@ from lionagi.libs.path_safety import (
 from lionagi.libs.schema.as_readable import as_readable
 from lionagi.ln._proc import (
     _PROCESS_GROUP_MARKER,
+    GroupLaunch,
     SignalGate,
     _group_has_members,
     _pop_state_store_settings,
@@ -608,6 +609,13 @@ def redact_runtime_fields_in_place(data) -> None:
         ) from None
 
 
+def _close_group_launch(proc: Any) -> None:
+    """Close the lifeline of *proc*'s group sentinel once its group has been dealt with."""
+    launch = getattr(proc, "_lionagi_group_launch", None)
+    if isinstance(launch, GroupLaunch):
+        launch.close()
+
+
 def _kill_abandoned_spawn(task: asyncio.Future) -> _ChildGroupCleanup:
     """End the group of a child nobody is left to receive.
 
@@ -642,6 +650,7 @@ def _kill_abandoned_spawn(task: asyncio.Future) -> _ChildGroupCleanup:
             witnesses,
             expected_marker=spawned._group_marker,
         )
+    _close_group_launch(proc)
     return _group_cleanup_outcome(proc, spawned)
 
 
@@ -1058,6 +1067,9 @@ async def _bounded_cli_cleanup(
                 log.warning("CLI %s helper remains owned after cutoff (pid %s)", name, proc.pid)
             elif not task.cancelled():
                 task.exception()
+    # The group has been dealt with, so the sentinel's lifeline goes whatever the outcome: a
+    # sentinel the signal did not reach then ends by itself.
+    _close_group_launch(proc)
     if cancellations >= 2 or witness_error is not None or witness_unconfirmed:
         result.outcome = _ChildGroupCleanup.UNCONFIRMED
     if result.outcome is _ChildGroupCleanup.CONFIRMED_EMPTY:
@@ -1640,7 +1652,22 @@ async def ndjson_from_cli(
                 opaque_env = _opaque_env_values({**spawn_env, **withheld}, redaction_env)
                 bounded_env = _bounded_env_values({**spawn_env, **withheld}, redaction_env)
             attempted = True
-            child = await asyncio.create_subprocess_exec(*cmd, **kwargs)
+            # Started through the group launcher, so the group keeps a member teardown can
+            # read after the CLI itself has exited (GroupLaunch). The pid is the CLI's.
+            launch = GroupLaunch(cmd)
+            try:
+                child = await asyncio.create_subprocess_exec(
+                    *launch.argv, pass_fds=launch.pass_fds, **kwargs
+                )
+            except BaseException:
+                launch.close()
+                raise
+            launch.started()
+            # Held with the handle until the group has been ended (_close_group_launch).
+            child._lionagi_group_launch = launch
+            exec_error = await launch.exec_error()
+            if exec_error is not None:
+                raise exec_error
             try:
                 observed = observe_spawned(child.pid, expected_marker=spawn_marker)
                 if (lease.slots or admission is not None) and observed.create_time is None:
