@@ -72,9 +72,9 @@ class VolumeIdentityError(ConfigurationError):
 
 def link_record_dir() -> Path:
     """Where link records live: ``LIONAGI_HOME/seatbelt-link-probes``."""
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
-    return Path(LIONAGI_HOME) / "seatbelt-link-probes"
+    return checked_lionagi_home("the seatbelt link probe records") / "seatbelt-link-probes"
 
 
 def _mount_point(path: Path) -> str:
