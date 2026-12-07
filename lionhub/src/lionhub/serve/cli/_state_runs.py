@@ -5,10 +5,13 @@
 
 A run's directory under ``RUNS_ROOT`` holds its manifest, checkpoint and artifacts, and for
 a written graph its scope workspaces. Whether a run has finished is read from the store
-first: every session recorded against the run id must be in a terminal status. Only when
-the store has no session for it does the run's own ``run.json`` decide, and a run neither
-records a status for is unknown and refused. Store rows are never touched here; removing
-them is ``li state prune``'s job.
+and from the run's own ``run.json``: every session recorded against the run id must be in a
+terminal status, and a status the run.json records must be terminal too. A run that starts
+its sessions one after another and takes no execution lease has no open session between
+two of them, so ended sessions alone do not show that it finished. With no session in the
+store the run.json decides alone, with no readable run.json the store does, and a run
+neither records a status for is unknown and refused. Store rows are never touched here;
+removing them is ``li state prune``'s job.
 """
 
 from __future__ import annotations
@@ -38,6 +41,12 @@ __all__ = (
 _DAY_SECONDS = 86_400.0
 # The verb that settles a session whose process died before it recorded an end.
 _SETTLE_VERB = "li state doctor"
+# What a run.json left at a live status by a process that died has to settle it.
+_UNSETTLED_MANIFEST = (
+    "A run whose process died leaves its run.json at that status, and no command settles "
+    f"it: `{_SETTLE_VERB}` settles the store's sessions only, and `li kill` settles a "
+    "run.json only for a run that recorded its persistence as degraded."
+)
 
 
 class RunRemovalError(Exception):
@@ -46,16 +55,19 @@ class RunRemovalError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class RunStatus:
-    """What the store, or failing it the run's manifest, records about whether a run ended.
+    """What the store and the run's manifest record about whether a run ended.
 
-    ``source`` is ``"store"``, ``"manifest"`` or ``"none"``; with ``"none"`` nothing
-    records a status and ``status`` is ``None``.
+    ``source`` is ``"store"``, ``"manifest"``, ``"store+manifest"`` or ``"none"``. With
+    ``"store+manifest"`` every session in the store has ended (the last with
+    ``store_status``) while the manifest records ``status``, which has not; with ``"none"``
+    nothing records a status and ``status`` is ``None``.
     """
 
     status: str | None
     terminal: bool
     source: str
     ended_at: float | None
+    store_status: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,20 +113,30 @@ def _read_manifest(run_dir: Path, run_id: str) -> dict[str, Any] | None:
 
 
 async def run_status(db: Any | None, run_id: str, run_dir: Path) -> RunStatus:
-    """Whether run *run_id* has ended, by the store's sessions when it has any for the run,
-    otherwise by the manifest in *run_dir*. *db* is ``None`` when there is no store."""
+    """Whether run *run_id* has ended, by the store's sessions for the run and the manifest
+    in *run_dir*. A session that has not ended means the run has not. When every session has
+    ended, a status the manifest records must have ended too: a run that starts its sessions
+    one after another holds none open between two of them, and only its manifest still says
+    it is running. A missing or unreadable manifest leaves the store's answer, and with no
+    session in the store the manifest decides alone. *db* is ``None`` when there is no
+    store."""
     from lionhub.state.db import SESSION_TERMINAL_STATUSES
 
     rows = await db.get_sessions_for_run(run_id) if db is not None else []
+    manifest = _read_manifest(run_dir, run_id)
+    status = manifest.get("status") if manifest is not None else None
+    if not isinstance(status, str):
+        status = None
     if rows:
         open_rows = [row for row in rows if row.get("status") not in SESSION_TERMINAL_STATUSES]
         if open_rows:
             return RunStatus(open_rows[0].get("status"), False, "store", None)
+        store_status = rows[-1].get("status")
+        if status is not None and status not in SESSION_TERMINAL_STATUSES:
+            return RunStatus(status, False, "store+manifest", None, store_status)
         ends = [end for row in rows if (end := _finite_time(row.get("ended_at"))) is not None]
-        return RunStatus(rows[-1].get("status"), True, "store", max(ends) if ends else None)
-    manifest = _read_manifest(run_dir, run_id)
-    status = manifest.get("status") if manifest is not None else None
-    if not isinstance(status, str):
+        return RunStatus(store_status, True, "store", max(ends) if ends else None)
+    if status is None:
         return RunStatus(None, False, "none", None)
     terminal = status in SESSION_TERMINAL_STATUSES
     ended_at = _finite_time(manifest.get("ended_at")) if terminal else None
@@ -135,9 +157,18 @@ def _refusal(run_id: str, status: RunStatus) -> str | None:
             f"has not finished. A session whose process died stays at that status until "
             f"`{_SETTLE_VERB}` settles it. Nothing was removed."
         )
+    if status.source == "store+manifest":
+        return (
+            f"run {run_id}: every session the store records for it has ended (the last with "
+            f"status {status.store_status!r}), but its run.json records status "
+            f"{status.status!r}. A run that starts its sessions one after another has none "
+            "open between two of them, so the store alone does not show that it finished, "
+            f"and it is refused. {_UNSETTLED_MANIFEST} Nothing was removed."
+        )
     return (
         f"run {run_id} has no session in the store and its run.json records status "
-        f"{status.status!r}, so it has not finished. Nothing was removed."
+        f"{status.status!r}, so it has not finished. {_UNSETTLED_MANIFEST} Nothing was "
+        "removed."
     )
 
 
@@ -379,6 +410,8 @@ def run_runs_command(args: argparse.Namespace) -> int:
     print("run_id\tstatus\tsource\tage\tsize")
     for entry in entries:
         status = entry.status.status or "unknown"
+        if entry.status.store_status is not None:
+            status = f"{status} (store: {entry.status.store_status})"
         age = f"{entry.age_days:.1f}d {entry.age_basis}"
         print(
             f"{entry.run_id}\t{status}\t{entry.status.source}\t{age}\t"

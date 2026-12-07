@@ -162,6 +162,78 @@ def test_a_running_session_is_refused_with_its_status_and_the_verb_that_settles_
     assert "li state doctor" in err
 
 
+def test_a_run_between_two_sessions_is_refused(runs_root, monkeypatch, capsys):
+    """A run that takes no execution lease and starts its sessions one after another, stopped
+    after its first session ended and before its second was created.
+
+    Measured through the run's own allocation and the session persistence its legs use, with
+    no model call: at that point every session the store holds for the run has ended and the
+    run.json still records it running. Only the run.json shows the run is not over.
+    """
+    from lionagi import Branch
+    from lionhub.orchestration import runs
+    from lionhub.orchestration.runs import setup_agent_persist, teardown_agent_persist
+
+    monkeypatch.setattr(runs, "_ALLOCATED_RUN_ID", None)
+    monkeypatch.setattr(runs, "_ALLOCATED_ARTIFACT_ROOT", None)
+    monkeypatch.delenv("LIONAGI_RUN_ID", raising=False)
+    run = runs.allocate_run(run_id=f"run-{uuid.uuid4().hex[:12]}")
+
+    async def first_session_then_stop() -> list[dict]:
+        async with StateDB() as db:
+            ctx = await setup_agent_persist(
+                Branch(name="first"), agent_name="implementer", run_id=run.run_id
+            )
+            assert ctx is not None
+            await teardown_agent_persist(ctx, status="completed")
+            # The run stops here: its second session is not created yet.
+            return await db.get_sessions_for_run(run.run_id)
+
+    rows = run_async(first_session_then_stop())
+    manifest = json.loads((run.state_root / "run.json").read_text())
+
+    assert [row["status"] for row in rows] == ["completed"]
+    assert manifest["status"] == "running"
+    before = _tree(runs_root)
+
+    assert _remove(run.run_id) == 1
+
+    assert _tree(runs_root) == before
+    err = capsys.readouterr().err
+    assert "'completed'" in err and "'running'" in err
+    assert "no command settles it" in err
+
+
+@pytest.mark.parametrize("manifest_status", ["running", "pending", "waiting"])
+def test_ended_sessions_with_a_live_run_json_are_refused_naming_both(
+    runs_root, capsys, manifest_status
+):
+    run = _run_dir(runs_root, manifest={"status": manifest_status})
+    _seed_sessions(run.name, {"status": "failed", "ended_at": time.time() - DAY})
+    before = _tree(runs_root)
+
+    assert _remove(run.name) == 1
+
+    assert _tree(runs_root) == before
+    err = capsys.readouterr().err
+    assert "'failed'" in err and repr(manifest_status) in err
+    assert "li state doctor" in err and "li kill" in err
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [{"status": "completed", "ended_at": 1.0}, {"status": "cancelled"}, None],
+    ids=["ended", "ended-without-time", "absent"],
+)
+def test_ended_sessions_with_an_ended_or_missing_run_json_are_removed(runs_root, manifest):
+    run = _run_dir(runs_root, manifest=manifest)
+    _seed_sessions(run.name, {"status": "completed", "ended_at": time.time() - DAY})
+
+    assert _remove(run.name) == 0
+
+    assert not os.path.lexists(run)
+
+
 def test_the_manifest_decides_only_when_the_store_has_no_row(runs_root):
     finished = _run_dir(runs_root, manifest={"status": "failed", "ended_at": time.time()})
     running = _run_dir(runs_root, manifest={"status": "running"})
@@ -341,7 +413,7 @@ def test_the_listing_prints_its_population_first_and_only_older_runs(runs_root, 
     now = time.time()
     old = _run_dir(runs_root, manifest={"status": "completed", "ended_at": now - 10 * DAY})
     young = _run_dir(runs_root, manifest={"status": "completed", "ended_at": now - DAY})
-    stored = _run_dir(runs_root, manifest={"status": "running"})
+    stored = _run_dir(runs_root)
     _seed_sessions(stored.name, {"status": "failed", "ended_at": now - 20 * DAY})
     (runs_root / "stray-file").write_text("")
 
@@ -355,6 +427,42 @@ def test_the_listing_prints_its_population_first_and_only_older_runs(runs_root, 
     assert young.name not in body
     stored_line = next(line for line in lines if stored.name in line)
     assert "failed" in stored_line and "store" in stored_line
+
+
+def test_a_listed_run_reads_finished_exactly_when_remove_takes_it(runs_root, capsys):
+    from lionhub.state.db import SESSION_TERMINAL_STATUSES
+
+    now = time.time()
+    cases = [
+        (None, [{"status": "completed", "ended_at": now}]),
+        ({"status": "running"}, [{"status": "completed", "ended_at": now}]),
+        ({"status": "completed", "ended_at": now}, [{"status": "failed", "ended_at": now}]),
+        ({"status": "completed", "ended_at": now}, [{"status": "running"}]),
+        ({"status": "failed", "ended_at": now}, []),
+        ({"status": "running"}, []),
+        (None, []),
+    ]
+    names = []
+    for manifest, rows in cases:
+        run = _run_dir(runs_root, manifest=manifest)
+        if rows:
+            _seed_sessions(run.name, *rows)
+        names.append(run.name)
+
+    assert main(["state", "runs", "list"]) == 0
+    listed = {}
+    lines = capsys.readouterr().out.splitlines()[2:]
+    for line in lines:
+        run_id, status = line.split("\t")[:2]
+        listed[run_id] = status in SESSION_TERMINAL_STATUSES
+    assert sorted(listed) == sorted(names)
+    between = next(line for line in lines if line.startswith(names[1]))
+    assert "running (store: completed)\tstore+manifest" in between
+
+    removed = {name: _remove(name) == 0 for name in names}
+
+    assert removed == listed
+    assert sum(removed.values()) == 3
 
 
 def test_an_empty_listing_still_states_what_it_scanned(runs_root, capsys):

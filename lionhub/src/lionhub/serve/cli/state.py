@@ -2072,7 +2072,8 @@ def add_state_subparser(subparsers: argparse._SubParsersAction) -> None:
         description=(
             "Scan the runs directory and print, after a line saying how many run directories "
             "were scanned and how many passed the bound, each run's status, where that status "
-            "was read (the store, else the run's run.json), its age and its size. Age is "
+            "was read (the store, the run's run.json, or both when the store's sessions have "
+            "ended and the run.json has not), its age and its size. Age is "
             "measured from the recorded end, or from the directory's modification time when "
             "no end is recorded, and says which. Nothing is removed."
         ),
@@ -2090,11 +2091,13 @@ def add_state_subparser(subparsers: argparse._SubParsersAction) -> None:
         description=(
             "Remove the directory of the run with exactly this id. Refused, with nothing "
             "removed, when the id is not a real directory under the runs directory, when the "
-            "run has not finished (every session the store records for it must have ended; "
-            "with no session there, its run.json must record an end; with neither, it is "
-            "refused as unknown), or when its execution lease is held. Store rows stay.\n\n"
+            "run has not finished (every session the store records for it must have ended, "
+            "and a status its run.json records must be an end too; with no session there, "
+            "its run.json must record an end; with neither, it is refused as unknown), or "
+            "when its execution lease is held. Store rows stay.\n\n"
             "Only flow runs and resumes take the execution lease, so for any other run the "
-            "recorded status is the only guard."
+            "recorded status is the only guard. A run whose process died leaves its run.json "
+            "at a live status, and no command settles that today, so such a run is refused."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
