@@ -2150,8 +2150,10 @@ def _selector_operation(env: OrchestrationEnv):
     does when the check passed or rejected, and reads that command's result from the run's
     checkpoint. It runs as a gate: after a pass it rejects with reason code
     ``not_selected``, so repair R<k> and every later phase is skipped under that code; after
-    a rejection it lets R<k> start. It has no worker, no output directory and no artifacts,
-    and is never in an item's ``failed`` list.
+    a rejection under the loop's exit codes (*verdict*, the check output's) it lets R<k>
+    start. Any other recorded result, or none, raises: a repair changes the item's
+    workspace, so it starts only on a rejection the selector has read. It has no worker, no
+    output directory and no artifacts, and is never in an item's ``failed`` list.
     """
     from lionagi.operations.flow import (
         GATE_REASON_CODE_KEY,
@@ -2160,7 +2162,11 @@ def _selector_operation(env: OrchestrationEnv):
     )
 
     async def flow_selector(
-        *, selector_node: str, check: str, context: Any = None
+        *,
+        selector_node: str,
+        check: str,
+        verdict: dict[str, Any] | None,
+        context: Any = None,
     ) -> dict[str, Any]:
         writer: CheckpointWriter | None = getattr(env, "command_checkpoint", None)
         if writer is None:
@@ -2169,14 +2175,20 @@ def _selector_operation(env: OrchestrationEnv):
             )
         entry = writer.ops.get(check)
         result = entry.get("response") if isinstance(entry, dict) else None
-        if isinstance(result, dict) and result.get("status") == "completed":
+        status = result.get("status") if isinstance(result, dict) else None
+        if status == "completed":
             return {
                 GATE_VERDICT_KEY: GATE_VERDICT_REJECT,
                 GATE_REASON_CODE_KEY: "not_selected",
                 "check": check,
                 "verdict": "passed",
             }
-        return {GATE_VERDICT_KEY: "pass", "check": check, "verdict": "rejected"}
+        if status is not None and _rejects(result, verdict):
+            return {GATE_VERDICT_KEY: "pass", "check": check, "verdict": "rejected"}
+        raise RuntimeError(
+            f"selector {selector_node!r} read no pass and no rejection of check {check!r} in "
+            "the run's checkpoint, so it starts no repair"
+        )
 
     return flow_selector
 
@@ -2440,6 +2452,9 @@ async def _build_dag(
                     is_gate=True,
                     selector_node=agent_ids[i],
                     check=entry["selector"]["check"],
+                    verdict=(entries[agent_ids.index(entry["selector"]["check"])] or {}).get(
+                        "verdict"
+                    ),
                 )
             )
             worker_models.append(SELECTOR_ASSIGNEE)

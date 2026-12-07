@@ -1326,8 +1326,10 @@ The run is the check G0, then at most N pairs of a repair run R1..RN and a check
 reserved at submit. G0 passing starts no repair. A check that rejects starts the next repair, which
 must complete before its check starts; a repair that fails ends the loop as a failure. A check that
 passes ends the loop as completed and marks every later phase `not_selected`. A check error leaves
-every later phase `pending`. When GN rejects, the item fails with reason `loop.exhausted`,
-`max_attempts`, `repairs_started` and every check's result.
+every later phase `pending`: its nodes are skipped with reason code `upstream_failed` (H2), and
+`pending` is the phase's state in the trace, so both words describe the same phases. When GN
+rejects, the item fails with reason `loop.exhausted`, `max_attempts`, `repairs_started` and every
+check's result.
 With N = 2 and every check rejecting, exactly two repairs run and the result reports exhaustion,
 which is how this amendment reads L12's first check ("a gate failing twice" cannot also show that
 two repairs were used up: the second repair still needs its check). A rejected check that a later
@@ -1350,8 +1352,10 @@ Two nodes of the item's own carry the loop beside its phases:
 
 - Selector `select-R<k>` needs the output node of check G(k-1) and reads that check's result from
   the checkpoint. It is a gate: after a pass it rejects with reason code `not_selected`, so Rk and
-  every later phase are skipped under that code; after a rejection it lets Rk start. The nodes of
-  Rk that need nothing in their file need it.
+  every later phase are skipped under that code; after a rejection under the loop's codes it lets
+  Rk start. On any other recorded result, or none, it fails, so Rk and every later phase are
+  skipped and read `pending`: a repair changes the workspace, so it starts only on a rejection the
+  selector read. The nodes of Rk that need nothing in their file need it.
 - The loop node `loop` needs what the item waits for and every node of the loop, and runs once
   each of them has ended, whatever it ended with (operation metadata `runs_on_any_outcome`, read
   by `lionagi/operations/flow.py::DependencyAwareExecutor._check_edge_conditions`). It is the

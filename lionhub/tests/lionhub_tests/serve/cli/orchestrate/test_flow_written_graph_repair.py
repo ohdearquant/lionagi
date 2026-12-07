@@ -21,6 +21,7 @@ import re
 import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -478,6 +479,32 @@ def test_a_plan_entry_listing_an_exit_status_no_process_has_is_not_resumed(
     assert [
         flow_module._valid_expansion(each) for each in (check, loop, broken_check, broken_loop)
     ] == [True, True, False, False]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("entry", "verdict"),
+    [
+        (None, {"reject_exit_codes": [1]}),
+        ({"status": "completed", "response": "unreadable"}, {"reject_exit_codes": [1]}),
+        ({"status": "completed", "response": {"exit_code": 1}}, {"reject_exit_codes": [1]}),
+        (
+            {"status": "completed", "response": {"status": "failed", "exit_code": 2}},
+            {"reject_exit_codes": [1]},
+        ),
+        ({"status": "completed", "response": {"status": "failed", "exit_code": 1}}, None),
+    ],
+    ids=["no-entry", "not-a-result", "no-status", "unlisted-exit", "no-verdict"],
+)
+async def test_a_selector_that_reads_no_rejection_starts_no_repair(entry, verdict):
+    """A repair changes the item's workspace, so its selector lets it start only on a
+    rejection it read under the loop's codes; on anything else it raises."""
+    ops = {} if entry is None else {"F/x/G0/t": entry}
+    env = SimpleNamespace(command_checkpoint=SimpleNamespace(ops=ops))
+    selector = flow_module._selector_operation(env)
+
+    with pytest.raises(RuntimeError, match="so it starts no repair"):
+        await selector(selector_node="F/x/select-R1", check="F/x/G0/t", verdict=verdict)
 
 
 async def _first_run(tmp_path, monkeypatch, source, *, fail: str | None = None):
