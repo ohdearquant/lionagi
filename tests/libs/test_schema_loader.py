@@ -525,3 +525,36 @@ def test_the_chat_json_schema_format_rebuilds_from_its_own_schema():
     payload = {"name": "out", "schema": {"type": "object"}, "strict": True}
 
     assert cls.model_validate(payload).model_dump(by_alias=True) == payload
+
+
+@pytest.mark.parametrize("serialize_by_alias", [False, True])
+def test_an_endpoint_payload_keeps_a_renamed_property_under_its_own_name(serialize_by_alias):
+    from lionagi.service.connections.endpoint import Endpoint
+    from lionagi.service.connections.endpoint_config import EndpointConfig
+
+    config = EndpointConfig(
+        name="schema_options",
+        endpoint="chat",
+        provider="openai",
+        base_url="https://api.openai.com/v1",
+        endpoint_params=["chat", "completions"],
+        openai_compatible=True,
+        api_key="test-key",
+        serialize_by_alias=serialize_by_alias,
+        request_options={
+            "title": "Request",
+            "type": "object",
+            "properties": {
+                "model": {"type": "string"},
+                "schema": {"type": "object"},
+                "json": {"type": "boolean"},
+            },
+            "required": ["model", "schema"],
+        },
+    )
+
+    payload, _ = Endpoint(config=config).create_payload(
+        {"model": "m", "schema": {"type": "object"}, "json": True, "unknown": 1}
+    )
+
+    assert payload == {"model": "m", "schema": {"type": "object"}, "json": True}
