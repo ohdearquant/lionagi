@@ -1,6 +1,6 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Path constants and directory helpers — stdlib only, no lionagi deps."""
+"""Path constants and directory helpers — stdlib and lionagi's error types only."""
 
 from __future__ import annotations
 
@@ -8,10 +8,14 @@ import os
 import subprocess
 from pathlib import Path
 
+from lionagi._errors import ConfigurationError
+
 __all__ = (
     "AmbiguousProfileNameError",
     "LIONAGI_HOME",
+    "LionagiHomeRelativeError",
     "RUNS_ROOT",
+    "checked_lionagi_home",
     "ensure_lionagi_dir",
     "find_lionagi_dirs",
     "is_account_home",
@@ -21,6 +25,39 @@ __all__ = (
 
 LIONAGI_HOME: Path = Path(os.environ.get("LIONAGI_HOME", Path.home() / ".lionagi")).expanduser()
 RUNS_ROOT: Path = LIONAGI_HOME / "runs"
+
+
+class LionagiHomeRelativeError(ConfigurationError):
+    """``LIONAGI_HOME`` is a relative path where state is trusted by where it sits.
+
+    A relative home resolves against the directory of whichever process reads it, so from a
+    project checkout a directory inside the project would stand in for the user's own.
+    """
+
+    def __init__(self, home: Path, what: str) -> None:
+        self.home = home
+        self.what = what
+        super().__init__(
+            f"LIONAGI_HOME is {str(home)!r}, a relative path, so {what} would be read from "
+            "whichever directory a process starts in. lionagi refuses rather than take trusted "
+            "state from the working directory. Set LIONAGI_HOME to an absolute path, or unset it."
+        )
+
+
+def checked_lionagi_home(what: str) -> Path:
+    """``LIONAGI_HOME`` for state lionagi trusts by where it sits, refused when relative.
+
+    The value is this module's ``LIONAGI_HOME`` as it stands at the call, after a leading ``~``
+    was expanded. Refusing here rather than at import keeps a relative home from taking down
+    tools that never read such state. ``what`` names that state in the refusal.
+
+    Raises:
+        LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path.
+    """
+    home = Path(LIONAGI_HOME)
+    if not home.is_absolute():
+        raise LionagiHomeRelativeError(home, what)
+    return home
 
 
 def _account_home() -> Path | None:
