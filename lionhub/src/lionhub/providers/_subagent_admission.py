@@ -294,7 +294,7 @@ def engine_cap_env(engine: str) -> str:
 def _pools_root() -> Path:
     from lionagi import _paths
 
-    return _paths.LIONAGI_HOME / "leases" / "subagents"
+    return _paths.checked_lionagi_home("the subagent admission leases") / "leases" / "subagents"
 
 
 def _read_whole_number(environ: Mapping[str, str], name: str) -> int:

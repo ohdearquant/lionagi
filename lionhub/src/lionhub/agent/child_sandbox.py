@@ -391,10 +391,14 @@ def run_state_paths() -> tuple[str, ...]:
     run. So is the server snapshot the MCP server writes for a submitted job, which an agent
     resume reads through the branch record and a flow resume through its checkpoint. A run's
     ``artifacts`` directory, where flow and fanout workers run, is not among them.
-    """
-    from lionagi._paths import LIONAGI_HOME
 
-    home = str(LIONAGI_HOME)
+    Raises:
+        LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path, so the files would be
+            named relative to the working directory.
+    """
+    from lionagi._paths import checked_lionagi_home
+
+    home = str(checked_lionagi_home("the run files"))
     return (
         *(
             f"{home}/runs/*/{name}"
@@ -494,11 +498,15 @@ def lionagi_home_config_paths() -> tuple[str, ...]:
     hook, playbook and skill directories is named by its target too, so a child cannot rewrite
     loaded configuration through a link target. A link whose target is missing names that target,
     so the child cannot create it either.
+
+    Raises:
+        LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path, so the entries would be
+            named relative to the working directory.
     """
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
     from lionagi._settings import user_settings_path
 
-    home = str(LIONAGI_HOME)
+    home = str(checked_lionagi_home("the configuration later runs load"))
     paths: list[str] = []
     for name in (*_HOME_CONFIG_FILES, *_HOME_CONFIG_DIRS):
         written = f"{home}/{name}"
@@ -514,9 +522,9 @@ def lionagi_home_config_paths() -> tuple[str, ...]:
 
 def _lionagi_home_credentials() -> tuple[str, ...]:
     """Credential files lionagi itself reads from ``LIONAGI_HOME``: its user-wide ``.env``."""
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
-    env = LIONAGI_HOME / ".env"
+    env = checked_lionagi_home("lionagi's own .env") / ".env"
     try:
         # Written the way a user writes it in ``allow_read`` when it sits under the home.
         return (f"~/{env.relative_to(Path.home()).as_posix()}",)

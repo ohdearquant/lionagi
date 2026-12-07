@@ -171,10 +171,14 @@ def _temp_roots() -> list[Path]:
 def _scratch_parent(scratch: str | os.PathLike[str] | None) -> Path:
     """The directory the probe works in, created when absent; refused inside a temp directory,
     which the policy makes writable, so a file placed there would not lie outside the roots."""
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
     chosen = (
-        scratch if scratch is not None else Path(LIONAGI_HOME) / "state" / "seatbelt-link-probe"
+        scratch
+        if scratch is not None
+        else checked_lionagi_home("the seatbelt link probe scratch directory")
+        / "state"
+        / "seatbelt-link-probe"
     )
     parent = Path(os.path.realpath(os.path.expanduser(chosen)))
     for temp in _temp_roots():
