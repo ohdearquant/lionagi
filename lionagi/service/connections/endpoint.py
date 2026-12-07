@@ -568,7 +568,12 @@ class Endpoint:
             payload.update(kwargs)
 
         if self.config.request_options is not None:
-            valid_fields = set(self.config.request_options.model_fields.keys())
+            # A field's alias is the key it takes on the wire: a schema property named like
+            # a BaseModel attribute is loaded under another field name, aliased to its own.
+            model_fields = self.config.request_options.model_fields
+            valid_fields = set(model_fields) | {
+                info.alias for info in model_fields.values() if isinstance(info.alias, str)
+            }
             filtered_payload = {k: v for k, v in payload.items() if k in valid_fields}
             payload = self.config.validate_payload(filtered_payload)
         else:

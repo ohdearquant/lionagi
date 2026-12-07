@@ -14,7 +14,7 @@ from enum import Enum as StdEnum
 from pathlib import Path
 from typing import Any, Optional, TypeVar, Union
 
-from pydantic import BaseModel, Field, PydanticUserError, create_model
+from pydantic import BaseModel, ConfigDict, Field, PydanticUserError, create_model
 
 from lionagi.libs.nested import deep_merge as _deep_merge
 from lionagi.ln import compute_hash, is_pydantic_model_class
@@ -246,6 +246,7 @@ def _build_model_from_object(
     required_fields = set(schema_dict.get("required", []))
 
     field_definitions: dict[str, Any] = {}
+    aliased = False
 
     for field_name, field_schema in properties.items():
         try:
@@ -261,32 +262,48 @@ def _build_model_from_object(
         if description:
             field_kwargs["description"] = description
 
+        # A property named like a BaseModel attribute (``schema``, ``json``, ``copy``)
+        # would shadow it, so the field takes a free name ending in '_' and keeps
+        # the property's name as its alias, which validation and a by-alias dump use.
+        py_name = field_name
+        if hasattr(BaseModel, field_name):
+            py_name = f"{field_name}_"
+            while py_name in properties or hasattr(BaseModel, py_name):
+                py_name += "_"
+            field_kwargs["alias"] = field_name
+            aliased = True
+
         if field_name in required_fields:
             if default is not None:
                 field_kwargs["default"] = default
-                field_definitions[field_name] = (py_type, Field(**field_kwargs))
+                field_definitions[py_name] = (py_type, Field(**field_kwargs))
             elif field_kwargs:
-                field_definitions[field_name] = (
+                field_definitions[py_name] = (
                     py_type,
                     Field(..., **field_kwargs),
                 )
             else:
-                field_definitions[field_name] = (py_type, ...)
+                field_definitions[py_name] = (py_type, ...)
         else:
             # Optional field
             if default is not None:
                 field_kwargs["default"] = default
-                field_definitions[field_name] = (
+                field_definitions[py_name] = (
                     Optional[py_type],  # noqa: UP045  # type: ignore[valid-type]
                     Field(**field_kwargs),
                 )
             else:
-                field_definitions[field_name] = (
+                field_definitions[py_name] = (
                     Optional[py_type],  # noqa: UP045  # type: ignore[valid-type]
                     Field(default=None, **field_kwargs),
                 )
 
-    model_cls = create_model(safe_name, **field_definitions)  # type: ignore[call-overload]
+    if aliased:
+        model_cls = create_model(  # type: ignore[call-overload]
+            safe_name, __config__=ConfigDict(populate_by_name=True), **field_definitions
+        )
+    else:
+        model_cls = create_model(safe_name, **field_definitions)  # type: ignore[call-overload]
     # Keep the node itself beside its identity key. Besides documenting the
     # authority, that strong reference prevents id reuse from aliasing two
     # distinct nodes during this load.
