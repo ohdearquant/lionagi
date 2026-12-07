@@ -162,7 +162,8 @@ class GroupLaunch:
     the lifeline's write end, held here, is closed: by :meth:`close`, or by this process ending.
 
     Where ``sys.executable`` is itself a platform binary the sentinel's environment does not
-    read either, and the group is judged as it was without one.
+    read either. Teardown then closes the lifeline itself and gives the sentinel a moment to
+    leave before it reads the group, so the group is judged as it was without one.
     """
 
     def __init__(self, command: Sequence[str]) -> None:

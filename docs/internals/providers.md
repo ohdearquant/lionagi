@@ -585,8 +585,10 @@ as the group lives, so teardown can still end the group, sentinel included.
 It also exits by itself once this process closes the lifeline. A failed exec
 is reported back through a status pipe as the same `OSError` a direct spawn
 raises, after the launcher has ended its group. Where `sys.executable` is
-itself a platform binary the sentinel's environment does not read either,
-and the group is judged as it was without one.
+itself a platform binary the sentinel's environment does not read either.
+Teardown then closes the lifeline itself and waits briefly for the sentinel
+to leave before it reads the group, so the group is judged as it was
+without one.
 
 The retained spawn task keeps ownership across caller cancellation while
 creation and registration finish. An attempted spawn that returns no process

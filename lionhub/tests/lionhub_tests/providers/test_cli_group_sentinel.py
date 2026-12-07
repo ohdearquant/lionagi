@@ -26,7 +26,8 @@ import psutil
 import pytest
 
 from lionagi._provider_errors import _WorkerSpawnAdmissionError
-from lionagi.ln import _proc
+from lionagi.ln import _group_launcher, _proc
+from lionhub.providers import _cli_subprocess
 from lionhub.providers._cli_subprocess import ndjson_from_cli
 
 darwin_only = pytest.mark.skipif(
@@ -150,6 +151,34 @@ async def test_closing_the_lifeline_ends_the_sentinel() -> None:
         assert _gone_within(sentinels[0], 5.0), "the sentinel outlived its lifeline"
     finally:
         _end(launch, proc)
+
+
+async def test_a_clean_run_whose_sentinel_cannot_be_read_releases_its_slots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read_marker = _proc.process_marker
+
+    def no_environment_for_the_sentinel(pid: int, marker_var: str) -> tuple[str, str | None]:
+        # As where sys.executable is a platform binary: the sentinel discloses no environment,
+        # so after the CLI exits no member of its group carries the marker.
+        with contextlib.suppress(psutil.Error):
+            if _group_launcher._SENTINEL in psutil.Process(pid).cmdline():
+                return "found", None
+        return read_marker(pid, marker_var)
+
+    outcomes: list[object] = []
+    finish = _cli_subprocess._finish_child_lease
+
+    def record(lease, outcome, **kwargs) -> None:
+        outcomes.append(outcome)
+        finish(lease, outcome, **kwargs)
+
+    monkeypatch.setattr(_proc, "process_marker", no_environment_for_the_sentinel)
+    monkeypatch.setattr(_cli_subprocess, "_finish_child_lease", record)
+    assert await _run(["/bin/sh", "-c", 'echo \'{"type": "hello"}\'']) == [{"type": "hello"}]
+    # Confirmed empty is the outcome that releases the run's admission slots; any other keeps
+    # them held until this process exits.
+    assert outcomes == [_cli_subprocess._ChildGroupCleanup.CONFIRMED_EMPTY]
 
 
 async def test_the_stream_ends_as_soon_as_the_cli_exits_cleanly() -> None:

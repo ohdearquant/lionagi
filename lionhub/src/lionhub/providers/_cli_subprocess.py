@@ -609,11 +609,13 @@ def redact_runtime_fields_in_place(data) -> None:
         ) from None
 
 
-def _close_group_launch(proc: Any) -> None:
-    """Close the lifeline of *proc*'s group sentinel once its group has been dealt with."""
+def _close_group_launch(proc: Any) -> bool:
+    """Close the lifeline of *proc*'s group sentinel; whether *proc* was started with one."""
     launch = getattr(proc, "_lionagi_group_launch", None)
-    if isinstance(launch, GroupLaunch):
-        launch.close()
+    if not isinstance(launch, GroupLaunch):
+        return False
+    launch.close()
+    return True
 
 
 def _kill_abandoned_spawn(task: asyncio.Future) -> _ChildGroupCleanup:
@@ -673,6 +675,9 @@ async def _cleanup_abandoned_spawn(
                 # backstop. Reuse the bounded child-exit poll, not a pipe wait.
                 with move_on_after(5.0):
                     await _wait_owned_child_exit(proc)
+                    # A member the kill reached, and the sentinel whose lifeline it closed,
+                    # leave the group a moment later; the group is read once they have.
+                    await _wait_group_empty(proc.pid)
                 outcome = _group_cleanup_outcome(proc, spawned)
         if outcome is _ChildGroupCleanup.CONFIRMED_EMPTY:
             _finish_child_lease(lease, outcome)
@@ -747,6 +752,20 @@ def _end_group_with_evidence(
 
 
 _GROUP_EXIT_POLL_SECONDS = 0.02
+# How long teardown waits for a group's sentinel to leave once its lifeline is closed. The
+# sentinel is already blocked reading the lifeline, so it exits as soon as it sees end of file.
+_SENTINEL_EXIT_SECONDS = 1.0
+
+
+async def _wait_group_empty(pgid: int) -> None:
+    """Poll until group *pgid* has no member or cannot be read; the caller bounds the wait."""
+    while True:
+        try:
+            if not _group_has_members(pgid):
+                return
+        except Exception:
+            return
+        await asyncio.sleep(_GROUP_EXIT_POLL_SECONDS)
 
 
 async def end_child_group(
@@ -858,6 +877,16 @@ async def end_child_group(
                     expected_marker=expected_marker,
                     **sync_kwargs,
                 )
+    if (
+        not witnesses
+        and getattr(proc, "returncode", None) is not None
+        and _close_group_launch(proc)
+    ):
+        # No member could be signalled, so nothing has ended the group's sentinel, which
+        # leaves only when its lifeline closes. Close it here and give it a moment to go, so
+        # the group is read as it would be with no sentinel in it.
+        with move_on_after(min(grace, _SENTINEL_EXIT_SECONDS)):
+            await _wait_group_empty(proc.pid)
     return _group_cleanup_outcome(proc, spawned)
 
 
