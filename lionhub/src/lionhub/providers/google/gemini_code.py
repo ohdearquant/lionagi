@@ -505,6 +505,15 @@ class GeminiCodeRequest(BaseModel):
             "caps; 'heavy' (the default) also counts against the heavy cap."
         ),
     )
+    confinement: SubagentWorkload | None = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "The sandbox class when it is set apart from the admission class: 'light' runs "
+            "agy confined as that workload would, and `workload` then sets only the caps the "
+            "agent counts against. None (the default) follows `workload`."
+        ),
+    )
     profile_deny_read: list[str] = Field(
         default_factory=list,
         exclude=True,
@@ -599,7 +608,7 @@ class GeminiCodeRequest(BaseModel):
         ]
         for directory in self.include_directories:
             args += ["--add-dir", str(directory)]
-        if native_sandbox and (self.sandbox or self.workload == "light"):
+        if native_sandbox and (self.sandbox or (self.confinement or self.workload) == "light"):
             args.append("--sandbox")
         if self.yolo:
             args.append("--dangerously-skip-permissions")
@@ -686,6 +695,7 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> str:
                 with_profile_deny_read(resolve_child_sandbox(None), reads)
             workspace = Path.cwd()
             workload = profile.get("workload", DEFAULT_WORKLOAD)
+            confinement = profile.get("confinement") or workload
             command = _confined_agy_argv(
                 AGY_CLI,
                 workspace=workspace,
@@ -694,7 +704,7 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> str:
                 read_only=bool(profile.get("read_only")),
                 argv=lambda native: [
                     "--output-format=json",
-                    *(["--sandbox"] if native and workload == "light" else []),
+                    *(["--sandbox"] if native and confinement == "light" else []),
                     "models",
                 ],
             )

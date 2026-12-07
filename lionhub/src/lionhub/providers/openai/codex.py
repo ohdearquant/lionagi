@@ -782,6 +782,8 @@ class _PlainRequest:
     add_dir: list[str]
     env: dict[str, str] | None
     workload: str
+    # The sandbox class: the request's ``confinement``, else its workload.
+    confinement: str
     profile_deny_read: tuple[str, ...] = ()
     scratch_dir: str | None = None
     containment_profile: str | None = None
@@ -789,7 +791,7 @@ class _PlainRequest:
     def contains_account_integrations(self) -> bool:
         # A light request is contained whatever it set: its sandbox keeps the network out,
         # and the account's apps and plugins reach past it.
-        contained = self.contain_account_integrations or self.workload == "light"
+        contained = self.contain_account_integrations or self.confinement == "light"
         return contained and not self.account_connectors
 
     def updates(self) -> dict[str, Any]:
@@ -878,6 +880,7 @@ def _plain_request(
     pairs = (
         _override_pairs(request.config_overrides) if overrides is None else _plain_pairs(overrides)
     )
+    workload = text("workload") or DEFAULT_WORKLOAD
     return _PlainRequest(
         prompt=text("prompt") or "",
         system_prompt=text("system_prompt"),
@@ -907,7 +910,8 @@ def _plain_request(
         images=paths["images"],
         add_dir=paths["add_dir"],
         env=None if env is None else env_as_the_spawn_encodes_it(env),
-        workload=text("workload") or DEFAULT_WORKLOAD,
+        workload=workload,
+        confinement=text("confinement") or workload,
         profile_deny_read=tuple(texts("profile_deny_read")),
         scratch_dir=text("scratch_dir"),
         containment_profile=text("containment_profile"),
@@ -936,7 +940,7 @@ def _refuse_light_escape(plain: _PlainRequest) -> None:
     needs to be declared ``heavy`` instead of getting a sandbox it did not ask for.
     Run at construction and again where the process would start.
     """
-    if plain.workload != "light":
+    if plain.confinement != "light":
         return
     reasons = []
     if plain.bypass_approvals:
@@ -1521,7 +1525,7 @@ def _profile_write_roots(
     directory or lies inside it is refused: a child that could write there could forge the
     record the launch rests on.
     """
-    if plain.workload == "light":
+    if plain.confinement == "light":
         return []
 
     def expand(entry: str) -> str:
@@ -1692,7 +1696,7 @@ def _permission_profile_launch_table(
     location, and when it lies inside ``/tmp`` or ``$TMPDIR`` where the table makes that
     directory read-only.
     """
-    light = plain.workload == "light"
+    light = plain.confinement == "light"
     exclude_slash_tmp = exclude_tmpdir = network = False
     if light:
         mode: str | None = "read-only" if plain.sandbox == "read-only" else "workspace-write"
@@ -2257,6 +2261,15 @@ class CodexCodeRequest(BaseModel):
             "sandbox and also counts against the heavy cap."
         ),
     )
+    confinement: SubagentWorkload | None = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "The sandbox class when it is set apart from the admission class: 'light' or "
+            "'heavy' sets the sandbox as that workload would, and `workload` then sets only "
+            "the caps the agent counts against. None (the default) follows `workload`."
+        ),
+    )
 
     # ── validators ────────────────────────────────────────────────
 
@@ -2524,7 +2537,7 @@ class CodexCodeRequest(BaseModel):
         _refuse_a_home_workspace(cwd, plain.env)
         _refuse_ambiguous_approval(plain)
         _refuse_light_escape(plain)
-        light = plain.workload == "light"
+        light = plain.confinement == "light"
         if light:
             self._refuse_a_config_profile_for_light(plain, cwd)
         else:

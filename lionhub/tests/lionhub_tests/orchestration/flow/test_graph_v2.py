@@ -55,9 +55,10 @@ def project(tmp_path: Path, monkeypatch) -> Path:
         (agents / f"{workload}.md").write_text(
             f"---\nmodel: claude_code/sonnet\nworkload: {workload}\n---\nWork.\n"
         )
-    (agents / "codex-light.md").write_text(
-        "---\nmodel: codex/gpt-5.4\nworkload: light\n---\nWork.\n"
-    )
+    for workload in ("light", "heavy"):
+        (agents / f"codex-{workload}.md").write_text(
+            f"---\nmodel: codex/gpt-5.4\nworkload: {workload}\n---\nWork.\n"
+        )
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
@@ -207,6 +208,26 @@ def test_a_file_without_a_version_reads_as_before(tmp_path, project):
         (_v2(_node("a", model="")), "schema", "'model' to be a non-empty string when given"),
         (_v2(_node("a", effort=None)), "schema", "'effort' to be a non-empty string"),
         (_v2(_node("a", workload=3)), "schema", "'workload' to be a non-empty string"),
+        # The sandbox is the profile's: a node naming one is refused by that key, whatever
+        # the class it names, and before its other keys are read.
+        *(
+            (
+                _v2(_node("a", **settings)),
+                "confinement",
+                "node 'a' sets 'confinement', which a node does not take",
+            )
+            for settings in (
+                {"confinement": "heavy"},
+                {"confinement": "light"},
+                {"workload": "light", "confinement": "heavy"},
+                {"confinement": "heavy", "color": "red"},
+            )
+        ),
+        (
+            _v2({"id": "c", "needs": [], "command": {"argv": ["true"]}, "confinement": "heavy"}),
+            "confinement",
+            "node 'c' sets 'confinement'",
+        ),
     ],
 )
 def test_the_version_2_shape_is_refused_at_load(tmp_path, document, rule, needle):
@@ -214,6 +235,15 @@ def test_the_version_2_shape_is_refused_at_load(tmp_path, document, rule, needle
         load_graph(_write(tmp_path / "g.json", document))
     assert caught.value.rule == rule
     assert needle in str(caught.value)
+
+
+@pytest.mark.parametrize("confinement", ["heavy", "light"])
+def test_a_version_1_file_refuses_confinement_by_name(tmp_path, confinement):
+    with pytest.raises(FlowGraphError) as caught:
+        load_graph(_write(tmp_path / "g.json", {"nodes": [_node("a", confinement=confinement)]}))
+    assert caught.value.rule == "confinement"
+    assert "node 'a' sets 'confinement', which a node does not take" in str(caught.value)
+    assert "follows its agent profile's workload" in str(caught.value)
 
 
 def test_a_version_1_file_still_refuses_settings_as_unknown_keys(tmp_path):
@@ -259,25 +289,23 @@ def test_a_version_1_file_still_refuses_settings_as_unknown_keys(tmp_path):
             "workload",
             "is served by 'gemini', which starts no agent process and takes no workload",
         ),
-        (
-            _v2(_node("a", agent="light", workload="heavy")),
-            "workload-widens",
-            "node 'a' sets workload 'heavy', and agent 'light' names a profile whose workload "
-            "is light, which also sets that worker's sandbox",
-        ),
         # A node works in its scope's workspace and writes its output directory outside it,
-        # so a worker that can write only its working directory is refused (H6).
-        (
-            _v2(_node("a", model="codex/gpt-5.4", workload="light")),
-            "cwd-only-worker",
-            "node 'a' names agent 'worker', whose worker ('codex/gpt-5.4' at workload light) "
-            "can write only its working directory",
+        # so a worker that can write only its working directory is refused (H6). The class
+        # that confines it is its profile's, so a node raising the workload does not lift it.
+        *(
+            (
+                _v2(_node("a", agent="codex-light", **settings)),
+                "cwd-only-worker",
+                "node 'a' names agent 'codex-light', whose worker ('codex/gpt-5.4' confined "
+                "light by its profile) can write only its working directory",
+            )
+            for settings in ({}, {"workload": "heavy"}, {"workload": "light"})
         ),
         (
-            _v2(_node("a", agent="codex-light")),
+            _v2(_node("a", agent="light", model="codex/gpt-5.4", workload="heavy")),
             "cwd-only-worker",
-            "node 'a' names agent 'codex-light', whose worker ('codex/gpt-5.4' at workload "
-            "light) can write only its working directory",
+            "node 'a' names agent 'light', whose worker ('codex/gpt-5.4' confined light by "
+            "its profile) can write only its working directory",
         ),
         (
             _v2(_node("a"), _node("a")),
@@ -317,6 +345,11 @@ def test_a_node_model_on_another_provider_lets_its_effort_through(tmp_path, proj
         # Without a model of the node's own, routing or a pack may outrank the profile's.
         _node("a", agent="api", effort="high"),
         _node("a", agent="api", workload="light"),
+        # A node's workload is its admission class only, so it may raise a light profile's.
+        _node("a", agent="light", workload="heavy"),
+        # A codex worker the profile leaves heavy keeps its sandbox when a node lowers it.
+        _node("a", model="codex/gpt-5.4", workload="light"),
+        _node("a", agent="codex-heavy", workload="light"),
     ],
     ids=[
         "effort-in-the-model-name",
@@ -327,6 +360,9 @@ def test_a_node_model_on_another_provider_lets_its_effort_through(tmp_path, proj
         "no-workload-on-a-light-profile",
         "effort-beside-a-profile-api-model",
         "workload-beside-a-profile-api-model",
+        "raising-a-light-profile",
+        "lowering-a-codex-worker-without-a-class",
+        "lowering-a-heavy-codex-profile",
     ],
 )
 def test_a_setting_its_provider_takes_is_let_through(tmp_path, project, node):
@@ -552,8 +588,15 @@ def test_the_question_carries_the_nodes_workload_and_the_profiles_limits(
 
     check_graph_models(source, cwd=project)
 
+    # The node lowers the admission class only: the probe is confined as the profile is.
     assert [call["profile"] for call in calls] == [
-        {"deny_read": (), "workload": "light", "yolo": False, "bypass": False},
+        {
+            "confinement": "heavy",
+            "deny_read": (),
+            "workload": "light",
+            "yolo": False,
+            "bypass": False,
+        },
         {"deny_read": (), "workload": "heavy", "yolo": False, "bypass": False},
     ]
     assert [call["env"] for call in calls] == [None, None]

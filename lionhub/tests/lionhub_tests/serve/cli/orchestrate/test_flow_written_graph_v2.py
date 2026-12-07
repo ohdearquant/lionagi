@@ -685,13 +685,97 @@ async def test_a_node_that_lowers_a_heavy_profile_builds_a_light_request(tmp_pat
         node_settings={"workload": "light"},
     )
 
-    assert branch.chat_model.endpoint.config.kwargs["workload"] == "light"
+    kwargs = branch.chat_model.endpoint.config.kwargs
+    assert kwargs["workload"] == "light"
+    # The admission class is lowered; the sandbox stays the profile's.
+    assert kwargs["confinement"] == "heavy"
     assert env.worker_settings["a"]["workload"] == {
         "requested": "light",
         "resolved": "light",
         "layer": "node",
         "sent": "light",
     }
+    # Recorded as the workload is: a profile at the default class gives the default layer.
+    assert env.worker_settings["a"]["confinement"] == {
+        "requested": None,
+        "resolved": "heavy",
+        "layer": "default",
+        "sent": "heavy",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "model", ["claude_code/sonnet", "codex/gpt-5.4", "gemini-cli/gemini-2.5-flash"]
+)
+async def test_a_node_that_raises_a_light_profile_moves_only_its_admission_class(
+    tmp_path, monkeypatch, model
+):
+    from lionhub.orchestration.spawn import AgentProfile
+    from lionhub.serve.cli.orchestrate._orchestration import build_worker_branch
+
+    profile = AgentProfile(
+        name="worker",
+        model=model,
+        workload="light",
+        system_prompt="profile-authored prompt",
+        raw_body="profile-authored prompt",
+    )
+    monkeypatch.setattr(
+        "lionhub.serve.cli.orchestrate._orchestration.load_agent_profile", lambda _name: profile
+    )
+    env = _l17_env(tmp_path)
+
+    branch, *_ = await build_worker_branch(
+        env,
+        agent_id="a",
+        role="worker",
+        model_override=None,
+        explicit_name="a",
+        node_settings={"model": model, "workload": "heavy"},
+    )
+
+    kwargs = branch.chat_model.endpoint.config.kwargs
+    assert kwargs.get("workload", "heavy") == "heavy"
+    assert kwargs["confinement"] == "light"
+    assert env.worker_settings["a"]["workload"]["sent"] == "heavy"
+    assert env.worker_settings["a"]["confinement"] == {
+        "requested": None,
+        "resolved": "light",
+        "layer": "profile",
+        "sent": "light",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("workload", ["light", "heavy"])
+async def test_a_node_at_its_profiles_class_sends_no_confinement(tmp_path, monkeypatch, workload):
+    from lionhub.orchestration.spawn import AgentProfile
+    from lionhub.serve.cli.orchestrate._orchestration import build_worker_branch
+
+    profile = AgentProfile(
+        name="worker",
+        model="claude_code/sonnet",
+        workload=workload,
+        system_prompt="profile-authored prompt",
+        raw_body="profile-authored prompt",
+    )
+    monkeypatch.setattr(
+        "lionhub.serve.cli.orchestrate._orchestration.load_agent_profile", lambda _name: profile
+    )
+    env = _l17_env(tmp_path)
+
+    branch, *_ = await build_worker_branch(
+        env,
+        agent_id="a",
+        role="worker",
+        model_override=None,
+        explicit_name="a",
+        node_settings={},
+    )
+
+    assert "confinement" not in branch.chat_model.endpoint.config.kwargs
+    assert env.worker_settings["a"]["confinement"]["sent"] == workload
 
 
 @pytest.mark.asyncio
@@ -750,9 +834,10 @@ async def test_a_worker_with_no_node_settings_records_the_layer_that_gave_each(
         "model": "worker override",
         "effort": "orchestration override",
         "workload": "profile",
+        "confinement": "profile",
     }
     assert {key: value["requested"] for key, value in record.items()} == dict.fromkeys(
-        ("model", "effort", "workload")
+        ("model", "effort", "workload", "confinement")
     )
     assert record["model"]["resolved"] == "claude_code/haiku"
     assert record["effort"]["resolved"] == "medium"

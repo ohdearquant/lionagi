@@ -132,7 +132,7 @@ async def check_model_availability(
 
     *model* is the name the CLI is handed. *env* is the whole environment the run's child gets,
     or None for this process's own. *profile* is what the Antigravity probe reads (``account``,
-    ``codex_home``, ``deny_read``, ``workload``, ``yolo``, ``bypass``). *codex_request* holds the
+    ``codex_home``, ``deny_read``, ``workload``, ``confinement``, ``yolo``, ``bypass``). *codex_request* holds the
     codex request settings that choose a model provider (``config_overrides``, ``profile``,
     ``oss``), as the run's endpoint carries them; ``_codex_check_request`` takes them from a
     request's settings. None for a provider that is not a CLI with a signed-in account. A

@@ -198,6 +198,15 @@ class PiCodeRequest(BaseModel):
             "child sandbox is enabled."
         ),
     )
+    confinement: SubagentWorkload | None = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "The sandbox class when it is set apart from the admission class. Pi has no "
+            "sandbox, so 'light' is refused here as the light workload is. None (the default) "
+            "follows `workload`."
+        ),
+    )
 
     # ── validators ────────────────────────────────────────────────
 
@@ -346,9 +355,10 @@ def _refuse_while_the_child_sandbox_is_enabled() -> None:
 async def _ndjson_from_cli(request: PiCodeRequest):
     if PI_CLI is None:
         raise RuntimeError("Pi CLI not found. Install with: npm i -g @mariozechner/pi-coding-agent")
-    if request.workload != "heavy":
+    confinement = request.confinement or request.workload
+    if confinement != "heavy":
         raise CLIInputRefusedError(
-            f"workload {request.workload!r} needs a sandbox, and Pi has none lionagi can "
+            f"workload {confinement!r} needs a sandbox, and Pi has none lionagi can "
             "pin; declare the agent's workload 'heavy'"
         )
     _refuse_while_the_child_sandbox_is_enabled()

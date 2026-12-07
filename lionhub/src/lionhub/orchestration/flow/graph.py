@@ -684,6 +684,22 @@ def _node_name(node: dict[str, Any], index: int) -> str:
     return f"node at position {index}"
 
 
+def _refuse_confinement(raw: dict[str, Any], name: str, where: str) -> None:
+    """Refuse a node that names ``confinement``.
+
+    A worker's sandbox is the class its agent profile declares (or ``li agent --workload``
+    for a single agent), and nothing a graph writes moves it: a node's ``workload`` sets only
+    the admission class its worker counts against.
+    """
+    if "confinement" in raw:
+        raise FlowGraphError(
+            "confinement",
+            f"{where}: {name} sets 'confinement', which a node does not take: a worker's "
+            "sandbox follows its agent profile's workload (or li agent --workload), and a "
+            "node's 'workload' sets only the admission class it counts against",
+        )
+
+
 def _nodes_from(document: dict[str, Any], path: str) -> tuple[GraphNode, ...]:
     where = _label(path)
     extra = sorted(set(document) - {"nodes"})
@@ -701,6 +717,7 @@ def _nodes_from(document: dict[str, Any], path: str) -> tuple[GraphNode, ...]:
         if not isinstance(raw, dict):
             raise FlowGraphError("schema", f"{where}: node at position {index} is not an object")
         name = _node_name(raw, index)
+        _refuse_confinement(raw, name, where)
         unknown = sorted(set(raw) - _NODE_KEYS)
         if unknown:
             raise FlowGraphError(
@@ -821,6 +838,7 @@ def _v2_node(raw: Any, index: int, where: str) -> GraphNode:
             f"and holds {held}",
         )
     kind = kinds[0]
+    _refuse_confinement(raw, name, where)
     foreign = sorted(set(raw) - _V2_COMMON_KEYS - {kind} - _V2_KIND_KEYS[kind])
     for key in foreign:
         owner = next((other for other in _V2_KINDS if key in _V2_KIND_KEYS[other]), None)
@@ -1372,9 +1390,9 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
     must be a level lionagi knows and its ``workload`` a class lionagi knows, and when the
     node sets its own model each must be one that model's provider takes. A node that sets
     no model is not checked against one, since the run's worker routing, a pack or the
-    profile then chooses it; the node's record shows what its worker sent. A node may lower
-    its profile's workload and may not raise a profile whose workload is light, since light
-    also sets that worker's sandbox.
+    profile then chooses it; the node's record shows what its worker sent. A node's workload
+    sets only the admission class its worker counts against, so a node may raise or lower
+    it: the worker's sandbox is the class the profile declares.
     """
     from lionagi.service.connections.registry import EndpointRegistry
     from lionagi.service.providers import EFFORT_LEVELS, normalize_effort
@@ -1399,20 +1417,21 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
             )
     # A node works in its scope's workspace and writes its output directory outside it (H6),
     # so a worker that can write only its working directory cannot be a node. A codex worker
-    # at workload light is one: its builder refuses it every other writable root. When
-    # neither the node nor the profile names a model, building the worker refuses it.
+    # confined light is one: its builder refuses it every other writable root. The class
+    # that confines it is the profile's; the node's own workload does not reach the sandbox.
+    # When neither the node nor the profile names a model, building the worker refuses it.
     worker_model = node.model or getattr(profile, "model", None)
-    worker_workload = node.workload or getattr(profile, "workload", None)
+    worker_confinement = getattr(profile, "workload", None)
     worker_raw = worker_model.split("/", 1)[0] if worker_model and "/" in worker_model else ""
     if (
-        worker_workload == "light"
+        worker_confinement == "light"
         and worker_raw
         and EndpointRegistry.canonical_provider(worker_raw) == "codex"
     ):
         raise FlowGraphError(
             "cwd-only-worker",
-            f"{where}: {name} names agent {node.agent!r}, whose worker ({worker_model!r} at "
-            "workload light) can write only its working directory; a node works in its "
+            f"{where}: {name} names agent {node.agent!r}, whose worker ({worker_model!r} "
+            "confined light by its profile) can write only its working directory; a node works in its "
             "scope's workspace and writes its output directory outside it",
         )
     if node.model is not None:
@@ -1434,15 +1453,6 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
             "workload",
             f"{where}: {name} sets workload {node.workload!r}, which is not one of "
             f"{', '.join(WORKLOADS)}",
-        )
-    # The codex and agy builders read light as a sandbox too, so a node that raised a light
-    # profile would widen that profile's sandbox. Separating the two is #5423.
-    if node.workload not in (None, "light") and getattr(profile, "workload", None) == "light":
-        raise FlowGraphError(
-            "workload-widens",
-            f"{where}: {name} sets workload {node.workload!r}, and agent {node.agent!r} names a "
-            "profile whose workload is light, which also sets that worker's sandbox; a node may "
-            "lower a profile's workload, never raise it",
         )
     # Without a model of the node's own, the run's worker routing, a pack (the packaged
     # default included) or the profile chooses one, so no model here is known to serve it.
@@ -1644,7 +1654,8 @@ def check_graph_models(source: GraphSource, *, cwd: str | os.PathLike | None) ->
     profile chooses when the worker is built, and its entry records that it was not checked. A
     model served through a provider's CLI is asked of that CLI for the account the node's
     profile names (``lionhub.providers.model_availability.check_model_availability``), once
-    per model, account and node workload. ``unavailable`` is refused; any other answer is
+    per model, account, node workload and profile workload, the probe confined as the worker
+    will be. ``unavailable`` is refused; any other answer is
     returned in the source's ``availability`` under the node's id, so the run records it (H7).
     A model served over an API has no account list and gets no entry. The agent nodes of
     every file a flow node runs are asked about the same way. A file without ``version`` is
@@ -1684,7 +1695,7 @@ async def _model_answers(
             continue
         profile = load_agent_profile(node.agent, cwd=profile_cwd)
         account, codex_home = profile.account, profile.codex_home
-        key = (model, account, codex_home, node.workload)
+        key = (model, account, codex_home, node.workload, profile.workload)
         if key not in asked:
             try:
                 asked[key] = await _ask_model(model, profile, workload=node.workload)
@@ -1726,6 +1737,7 @@ async def _ask_model(model: str, profile: Any, *, workload: str | None) -> Any:
     from lionagi.service.connections.registry import EndpointRegistry
     from lionhub.agent.subscription_accounts import account_provider, resolve_leg_account
     from lionhub.orchestration.spawn import build_imodel_from_spec
+    from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD
     from lionhub.providers.model_availability import (
         _codex_check_request,
         check_model_availability,
@@ -1746,6 +1758,12 @@ async def _ask_model(model: str, profile: Any, *, workload: str | None) -> Any:
         requested = {"codex_home": codex_home}
     else:
         requested = {}
+    # The sandbox is the profile's class, whatever the node's workload; it is named only
+    # where it differs from the workload, which confines the probe otherwise.
+    asked_workload = workload or profile.workload
+    confinement = profile.workload or DEFAULT_WORKLOAD
+    if confinement != (asked_workload or DEFAULT_WORKLOAD):
+        requested["confinement"] = confinement
     return await check_model_availability(
         provider,
         built.model_name,
@@ -1754,7 +1772,7 @@ async def _ask_model(model: str, profile: Any, *, workload: str | None) -> Any:
             **requested,
             # check_graph has refused a read_only profile, so the probe runs as a writer.
             "deny_read": tuple(profile.deny_read),
-            "workload": workload or profile.workload,
+            "workload": asked_workload,
             "yolo": profile.yolo,
             "bypass": False,
         },
