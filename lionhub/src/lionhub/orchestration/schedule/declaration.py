@@ -1714,13 +1714,13 @@ _SCOPE_WORDS = {"global": "global", "project": "project-scoped"}
 
 
 def _stored_scope(row: dict[str, Any], project: str) -> tuple[str | None, str]:
-    """The scope that declared *row*, a row held by a set of *project*, or None and why.
+    """The scope that declared *row*, a row held by a set of *project*, and why if unclear.
 
     A row name is the scope's prefix (``global`` or the project) joined to the member
     name with '/'. A row that records its member name gives the prefix exactly; a row
     written before that column existed gives only the start of its name. Where both
-    prefixes fit, as when the project is itself named ``global``, the scope cannot be
-    read and None is returned rather than a guess.
+    prefixes fit, as when the project is itself named ``global``, ``"either"`` is
+    returned rather than a guess; where neither does, None.
     """
     name = row["name"]
     declared_name = row.get("declared_name")
@@ -1735,28 +1735,42 @@ def _stored_scope(row: dict[str, Any], project: str) -> tuple[str | None, str]:
             return None, f"its name does not end with its member name {declared_name!r}"
         stored_prefix = name[: -len(declared_name) - 1]
         scopes = [scope for scope, prefix in prefixes if stored_prefix == prefix]
-    if len(scopes) == 1:
-        return scopes[0], ""
-    if scopes:
-        return None, (
+    if len(scopes) == 2:
+        return "either", (
             f"a global and a project-scoped schedule of project {project!r} take the same "
-            f"name here, so {name} could have been declared by either"
+            f"name, so {name} could have been declared by either"
         )
+    if scopes:
+        return scopes[0], ""
     return None, f"its name starts with neither 'global/' nor {f'{project}/'!r}"
 
 
 def _other_scope_refusal(
-    row: dict[str, Any], project: str, owner_key: str, scope: str
+    row: dict[str, Any], project: str, owner_key: str, scope: str, *, declared: bool
 ) -> str | None:
     """Why a set of *scope* refuses *row*, a row held under its owner value, or None.
 
     A global set and a project-scoped set with the same metadata project and name share
     one owner value, so the rows either one wrote are listed for the other. Planning
     over a row of the other scope would change or disable that set's schedule.
+
+    Where the row's scope cannot be told apart (a project named ``global``), a row a
+    member of this set declares (*declared*) plans as it always did, and only a row the
+    plan would disable is refused: the two scopes of such a project write the same row
+    for the same member, but disabling a row no member names could stop the other set's.
     """
     stored, why = _stored_scope(row, project)
     if stored == scope:
         return None
+    if stored == "either":
+        if declared:
+            return None
+        return (
+            f"{row['name']} is held under {owner_key!r} and no member of this set declares "
+            f"it, so the plan would disable it; but {why}, so the plan will not disable it. "
+            "To stop it, declare it in this set with enabled: false, or rename the project "
+            "so the two scopes give different names"
+        )
     if stored is None:
         return (
             f"{row['name']} is held under {owner_key!r}, but the scope that declared it "
@@ -1892,7 +1906,9 @@ async def build_plan(
     scope = "global" if is_global else "project"
     refused: set[str] = set()
     for name, row in existing_owned.items():
-        detail = _other_scope_refusal(row, doc.metadata.project, owner_key, scope)
+        detail = _other_scope_refusal(
+            row, doc.metadata.project, owner_key, scope, declared=name in seen_qualified
+        )
         if detail is None:
             continue
         refused.add(name)

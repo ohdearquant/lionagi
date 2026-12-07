@@ -35,6 +35,7 @@ def _set(
     scope_global: bool,
     name: str = "automation",
     project: str = "demo",
+    every: str = "1h",
 ):
     scope = "\n  scope: global" if scope_global else ""
     return parse_schedule_set(
@@ -47,7 +48,7 @@ metadata:
 schedules:
   {member}:
     trigger:
-      every: 1h
+      every: {every}
     target:
       kind: command
       executable: refresh-index
@@ -144,29 +145,79 @@ async def test_a_row_recording_no_declared_name_is_placed_by_its_prefix(
     assert [(e.qualified_name, e.action) for e in replan] == [(first_row, "UPDATE")]
 
 
+# Both scopes of a project named 'global' name their rows 'global/<member>', so a held
+# row's scope cannot be read from its name.
+_GLOBAL_PROJECT = [
+    pytest.mark.parametrize("scope_global", [False, True], ids=["project-scoped", "global"]),
+    pytest.mark.parametrize("recorded", [True, False], ids=["recorded", "no-declared-name"]),
+]
+
+
+def _global_project(member: str, cwd: Path, scope_global: bool, every: str = "1h"):
+    return _set(member, cwd, scope_global=scope_global, project="global", every=every)
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("recorded", [True, False], ids=["recorded", "no-declared-name"])
-async def test_a_project_named_global_cannot_read_its_rows_scope_and_refuses(
-    temp_db_path, tmp_path, recorded
+@_GLOBAL_PROJECT[0]
+@_GLOBAL_PROJECT[1]
+async def test_a_set_of_a_project_named_global_reapplies_and_updates_its_members(
+    temp_db_path, tmp_path, recorded, scope_global
 ):
-    """Both scopes of a project named 'global' name their rows 'global/<member>'."""
-    doc = _set("nightly", tmp_path, scope_global=False, project="global")
+    doc = _global_project("nightly", tmp_path, scope_global)
+    edited = _global_project("nightly", tmp_path, scope_global, every="2h")
     async with StateDB() as db:
         assert (await apply_schedule_set(db, doc, tmp_path)).created == 1
     if not recorded:
         _clear_declared_names(temp_db_path)
 
     async with StateDB() as db:
-        before = await db.get_schedule_by_name("global/nightly")
-        plan, _ = await build_plan(db, doc, tmp_path)
-        with pytest.raises(ScheduleSetError):
-            await apply_schedule_set(db, doc, tmp_path)
-        after = await db.get_schedule_by_name("global/nightly")
+        replan, _ = await build_plan(db, doc, tmp_path)
+        reapplied = await apply_schedule_set(db, doc, tmp_path)
+        settled, _ = await build_plan(db, doc, tmp_path)
+        changed = await apply_schedule_set(db, edited, tmp_path)
+        row = await db.get_schedule_by_name("global/nightly")
 
-    assert [(e.qualified_name, e.action) for e in plan] == [("global/nightly", "ERROR")]
-    assert "cannot be read" in plan[0].detail
-    assert "could have been declared by either" in plan[0].detail
+    # A row written before member names were recorded is updated once to record its name.
+    assert [(e.qualified_name, e.action) for e in replan] == [
+        ("global/nightly", "UNCHANGED" if recorded else "UPDATE")
+    ]
+    assert reapplied.disabled == 0
+    assert [(e.qualified_name, e.action) for e in settled] == [("global/nightly", "UNCHANGED")]
+    assert [(e.qualified_name, e.action) for e in changed.plan] == [("global/nightly", "UPDATE")]
+    assert changed.updated == 1
+    assert row["enabled"]
+
+
+@pytest.mark.asyncio
+@_GLOBAL_PROJECT[0]
+@_GLOBAL_PROJECT[1]
+async def test_a_set_of_a_project_named_global_disables_no_member_by_omission(
+    temp_db_path, tmp_path, recorded, scope_global
+):
+    async with StateDB() as db:
+        await apply_schedule_set(db, _global_project("nightly", tmp_path, scope_global), tmp_path)
+    if not recorded:
+        _clear_declared_names(temp_db_path)
+
+    dropped = _global_project("daily", tmp_path, scope_global)
+    async with StateDB() as db:
+        before = await db.get_schedule_by_name("global/nightly")
+        plan, _ = await build_plan(db, dropped, tmp_path)
+        with pytest.raises(ScheduleSetError):
+            await apply_schedule_set(db, dropped, tmp_path)
+        after = await db.get_schedule_by_name("global/nightly")
+        written = await db.get_schedule_by_name("global/daily")
+
+    assert [(e.qualified_name, e.action) for e in plan] == [
+        ("global/daily", "CREATE"),
+        ("global/nightly", "ERROR"),
+    ]
+    assert "could have been declared by either" in plan[1].detail
+    assert "enabled: false" in plan[1].detail
+    assert "rename the project" in plan[1].detail
     assert after == before
+    assert after["enabled"]
+    assert written is None
 
 
 @pytest.mark.asyncio
