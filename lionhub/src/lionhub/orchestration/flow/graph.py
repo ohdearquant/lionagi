@@ -15,8 +15,9 @@ each node names its kind (``agent``, ``command`` or ``flow``), an agent node may
 and the file may name its ``output`` node. :func:`check_graph_commands` matches each command
 node to the host's approval (H3). A flow node's files are read with the file that names them,
 and :meth:`GraphSource.expand` gives the expanded plan the run executes (H4).
-:func:`check_graph_seeds` lists each directory a flow node names as its ``seed`` (H6). This
-release refuses a flow node's ``remediate`` at submit as not built (H13).
+:func:`check_graph_seeds` lists each directory a flow node names as its ``seed`` (H6). A flow
+node's ``remediate`` runs its file as a check and, while the check rejects, a repair file and
+the check again, at most ``max_attempts`` times (H5).
 
 ``flow.submit`` and ``li o flow --graph`` both call these functions, so one file gets one
 answer on both paths.
@@ -45,12 +46,15 @@ __all__ = (
     "FLOW_ASSIGNEE",
     "GRAPH_COPY_FILENAME",
     "GRAPH_SOURCES_DIRNAME",
+    "LOOP_ASSIGNEE",
     "MAX_GRAPH_BYTES",
     "MAX_GRAPH_NODES",
+    "SELECTOR_ASSIGNEE",
     "SINGLE_RUN_ITEM",
     "FlowGraphError",
     "GraphItem",
     "GraphNode",
+    "GraphRepair",
     "GraphSource",
     "PlannedNode",
     "check_graph",
@@ -88,9 +92,10 @@ _V2_KIND_KEYS = {
 _V2_KIND_NAMES = {"agent": "an agent node", "command": "a command node", "flow": "a flow node"}
 # The kinds this release runs; a node of any other kind is refused at submit (H13).
 _V2_BUILT_KINDS = frozenset({"agent", "command", "flow"})
-# The keys of a flow node this release does not run, refused at submit (H13): a repair loop
-# (H5).
-_FLOW_KEYS_NOT_BUILT = ("remediate",)
+# The keys of a flow node's ``remediate`` (H5), and the exit status that rejects when it
+# names none.
+_REMEDIATE_KEYS = frozenset({"flow", "max_attempts", "reject_exit_codes"})
+_DEFAULT_REJECT_EXIT_CODES = (1,)
 # The host setting that bounds a seed's bytes times the item workspaces it seeds (H6).
 MAX_SEED_TOTAL_BYTES_KEY = "max_seed_total_bytes"
 DEFAULT_MAX_SEED_TOTAL_BYTES = 8 * 1024**3
@@ -112,6 +117,12 @@ _COMMAND_KEYS = ("argv", "deadline_seconds")
 _MAX_COMMAND_DEADLINE_SECONDS = 3600
 # The assignee a command node's plan entry names; no profile or worker stands behind it.
 COMMAND_ASSIGNEE = "command"
+# The assignees a repaired item's selectors and loop node name; no profile or worker stands
+# behind either (H5).
+SELECTOR_ASSIGNEE = "select"
+LOOP_ASSIGNEE = "loop"
+# The last id segment of a repaired item's loop node, which sits directly below the item.
+_LOOP_NODE = "loop"
 _V2_RECORD_KEYS = frozenset({"version", "sources"})
 _HEX = frozenset("0123456789abcdef")
 
@@ -134,6 +145,17 @@ class GraphItem:
 
 
 @dataclass(frozen=True)
+class GraphRepair:
+    """A flow node's ``remediate`` (H5): the absolute path of the file each repair runs, how
+    many repairs one item may start, and the exit statuses of the check's output command
+    that reject rather than fail."""
+
+    flow: str
+    max_attempts: int
+    reject_exit_codes: tuple[int, ...] = _DEFAULT_REJECT_EXIT_CODES
+
+
+@dataclass(frozen=True)
 class GraphNode:
     """One node of a written graph.
 
@@ -142,7 +164,9 @@ class GraphNode:
     ``flow``, the absolute path of the file it runs, and either ``inputs`` for one run or
     ``items`` for one run per item; with neither it runs once with empty inputs. Its
     ``seed``, when it names one, is the absolute path of the directory copied into each of
-    its item workspaces.
+    its item workspaces. Its ``remediate``, when it names one, makes each run a bounded
+    repair loop: ``flow`` runs as the check and, while the check rejects, the repair file
+    runs and the check again, at most ``max_attempts`` times (H5).
     """
 
     id: str
@@ -160,6 +184,15 @@ class GraphNode:
     inputs: dict[str, Any] | None = None
     items: tuple[GraphItem, ...] | None = None
     seed: str | None = None
+    remediate: GraphRepair | None = None
+
+    def files(self) -> tuple[str, ...]:
+        """The files a flow node runs: its own, then its repair file when that is another."""
+        if self.flow is None:
+            return ()
+        if self.remediate is None:
+            return (self.flow,)
+        return tuple(dict.fromkeys((self.flow, self.remediate.flow)))
 
     def runs(self) -> tuple[GraphItem, ...]:
         """A flow node's runs: its items, or one run with id ``_`` and its inputs (H4)."""
@@ -253,7 +286,12 @@ class GraphSource:
 
     def node_availability(self) -> list[dict[str, str] | None]:
         """What :func:`check_graph_models` recorded for each node, or None, in plan order."""
-        return [planned.source.availability.get(planned.node.id) for planned in self.expand()]
+        return [
+            planned.source.availability.get(planned.node.id)
+            if planned.node.kind == "agent"
+            else None
+            for planned in self.expand()
+        ]
 
     def node_entries(self) -> list[dict[str, Any] | None]:
         """Each node's expansion record for its plan entry, in plan order, or None for every
@@ -286,6 +324,14 @@ class GraphSource:
                     FLOW_ASSIGNEE,
                     None,
                 )
+            elif node.kind == "select":
+                check = (planned.extra or {})["selector"]["check"]
+                task = f"start {planned.identity['phase']} when {check} rejects"
+                assignee, exit_criteria = SELECTOR_ASSIGNEE, None
+            elif node.kind == "loop":
+                attempts = (planned.extra or {})["loop"]["max_attempts"]
+                task = f"report the repair loop of {planned.scope} ({attempts} attempt(s))"
+                assignee, exit_criteria = LOOP_ASSIGNEE, None
             else:
                 task, assignee, exit_criteria = node.prompt, node.agent, node.exit_criteria
             fields.append({"task": task, "assignee": assignee, "exit_criteria": exit_criteria})
@@ -302,11 +348,14 @@ class PlannedNode:
     ``id`` is the node's qualified id and ``scope`` the qualified prefix of the scope it
     runs in (empty for the graph file's own nodes). ``identity`` is the node's stable
     identity: the scope holding the flow node that runs it, that flow node's id, the item
-    id, the phase (none before repair is built) and its id in its file. ``receives`` are
+    id, the phase of a repaired item (``G<k>`` or ``R<k>``, else none) and its id in its
+    file (none for a selector or a loop node). ``receives`` are
     the nodes it names, whose results it receives, and ``after`` the nodes it only waits
     for. ``inputs`` are its scope's inputs. A flow node's ``controller`` holds what its
     controller reports on: the file it runs, what the flow node waits for, and each item's
-    needs, nodes and output node.
+    needs, nodes and output node. ``extra`` holds what a node of a repaired item adds to
+    its entry (H5): ``verdict`` on a check's output command, ``repair`` on a repair's
+    nodes, ``selector`` on a selector and ``loop`` on the item's loop node.
     """
 
     id: str
@@ -318,6 +367,7 @@ class PlannedNode:
     after: tuple[str, ...]
     inputs: dict[str, Any] | None = None
     controller: dict[str, Any] | None = None
+    extra: dict[str, Any] | None = None
 
     def entry(self) -> dict[str, Any]:
         """The record a run's plan entry carries for this node, which a resume replays."""
@@ -335,6 +385,8 @@ class PlannedNode:
         }
         if self.controller is not None:
             entry["controller"] = self.controller
+        if self.extra:
+            entry.update(self.extra)
         return entry
 
 
@@ -355,13 +407,19 @@ def _expand_into(
     inputs: dict[str, Any] | None,
     scope_waits: tuple[str, ...],
     out: list[PlannedNode],
+    scope: str | None = None,
+    phase: str | None = None,
+    extra: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, str]:
-    """Append *source*'s nodes, run in the scope *prefix*, to *out*; return their qualified
-    ids by local id. *scope_waits* is what the scope's entry nodes wait for."""
+    """Append *source*'s nodes, named below *prefix*, to *out*; return their qualified ids
+    by local id. *scope_waits* is what the scope's entry nodes wait for. A phase of a
+    repaired item (H5) passes the item's *scope*, whose workspace its nodes share, its
+    *phase*, and the *extra* entry fields of its file's nodes by local id."""
     qids = {node.id: _qualified_id(prefix, node.id) for node in source.nodes}
+    workspace = prefix if scope is None else scope
     identity_base = parent or {"parent_scope": None, "flow_node": None, "item": None}
     for node in source.nodes:
-        identity = {**identity_base, "phase": None, "local_id": node.id}
+        identity = {**identity_base, "phase": phase, "local_id": node.id}
         receives = tuple(dict.fromkeys(qids[need] for need in node.needs))
         waits = receives or scope_waits
         if node.kind != "flow":
@@ -370,39 +428,68 @@ def _expand_into(
                     id=qids[node.id],
                     node=node,
                     source=source,
-                    scope=prefix,
+                    scope=workspace,
                     identity=identity,
                     receives=receives,
                     after=() if receives else scope_waits,
                     inputs=inputs,
+                    extra=(extra or {}).get(node.id),
                 )
             )
             continue
         child = source.children[node.flow]
         flow_qid = qids[node.id]
         assert child.output is not None  # a file a flow node runs declares its output (H1)
+        # An item that needs a repaired item waits for its loop node, which completes only
+        # when the loop did (H4, H5).
         outputs = {
-            item.id: _qualified_id(f"{flow_qid}/{item.id}", child.output) for item in node.runs()
+            item.id: (
+                f"{flow_qid}/{item.id}/{_LOOP_NODE}"
+                if node.remediate is not None
+                else _qualified_id(f"{flow_qid}/{item.id}", child.output)
+            )
+            for item in node.runs()
         }
         items: dict[str, dict[str, Any]] = {}
         for item in node.runs():
             item_prefix = f"{flow_qid}/{item.id}"
-            item_waits = tuple(dict.fromkeys((*waits, *(outputs[n] for n in item.needs))))
-            child_qids = _expand_into(
-                child,
-                prefix=item_prefix,
-                parent={"parent_scope": prefix, "flow_node": node.id, "item": item.id},
-                inputs=dict(item.inputs),
-                scope_waits=item_waits,
-                out=out,
+            # A scope names pairs of flow node and item (H6). A flow node of a phase runs
+            # once per phase, so its items' scopes name the phase with the flow node.
+            item_scope = (
+                item_prefix if phase is None else f"{workspace}/{phase}.{node.id}/{item.id}"
             )
-            items[item.id] = {
-                "scope": item_prefix,
+            item_waits = tuple(dict.fromkeys((*waits, *(outputs[n] for n in item.needs))))
+            item_parent = {"parent_scope": prefix, "flow_node": node.id, "item": item.id}
+            record: dict[str, Any] = {
+                "scope": item_scope,
                 "needs": list(item.needs),
                 "waits": list(item_waits),
-                "nodes": list(child_qids.values()),
-                "output": outputs[item.id],
             }
+            if node.remediate is not None:
+                record.update(
+                    _expand_loop(
+                        node,
+                        source,
+                        item=item,
+                        item_prefix=item_prefix,
+                        item_scope=item_scope,
+                        parent=item_parent,
+                        item_waits=item_waits,
+                        out=out,
+                    )
+                )
+            else:
+                child_qids = _expand_into(
+                    child,
+                    prefix=item_prefix,
+                    parent=item_parent,
+                    inputs=dict(item.inputs),
+                    scope_waits=item_waits,
+                    out=out,
+                    scope=item_scope,
+                )
+                record.update(nodes=list(child_qids.values()), output=outputs[item.id])
+            items[item.id] = record
         item_nodes = [qid for item in items.values() for qid in item["nodes"]]
         controller: dict[str, Any] = {"flow": node.flow, "waits": list(waits), "items": items}
         if node.id in source.seeds:
@@ -417,7 +504,7 @@ def _expand_into(
                 id=flow_qid,
                 node=node,
                 source=source,
-                scope=prefix,
+                scope=workspace,
                 identity=identity,
                 receives=(),
                 after=tuple(dict.fromkeys((*waits, *item_nodes))),
@@ -426,6 +513,124 @@ def _expand_into(
             )
         )
     return qids
+
+
+def _expand_loop(
+    node: GraphNode,
+    source: GraphSource,
+    *,
+    item: GraphItem,
+    item_prefix: str,
+    item_scope: str,
+    parent: dict[str, Any],
+    item_waits: tuple[str, ...],
+    out: list[PlannedNode],
+) -> dict[str, Any]:
+    """Append the repair loop of one item of the flow node *node* to *out* (H5), and return
+    the item record's ``nodes``, ``output`` and ``loop``.
+
+    The check G0 waits for what the item waits for. For k from 1 to N, the selector
+    ``select-R<k>`` waits for G(k-1)'s output and rejects as ``not_selected`` when that
+    check passed, so nothing after it runs; R<k> waits for the selector and G<k> for R<k>'s
+    output. A phase's nodes are named ``<item>/<phase>/<id>`` and share the workspace of
+    the item's scope *item_scope*. The selectors and the loop node sit directly below the
+    item, where no node of a file can, since each of those sits below a phase segment, and
+    no phase segment is a selector's or the loop node's id. The loop node waits for all of
+    them on any outcome; it is the item's output, and what an item that needs this one
+    waits for.
+    """
+    repair = node.remediate
+    assert repair is not None and node.flow is not None
+    check_file = source.children[node.flow]
+    repair_file = source.children[repair.flow]
+    assert check_file.output is not None and repair_file.output is not None
+    attempts = repair.max_attempts
+    codes = list(repair.reject_exit_codes)
+    check_extra = {check_file.output: {"verdict": {"reject_exit_codes": codes}}}
+    nodes: list[str] = []
+    phases: list[dict[str, Any]] = []
+
+    def run_phase(
+        file: GraphSource,
+        phase: str,
+        waits: tuple[str, ...],
+        inputs: dict[str, Any],
+        extra: dict[str, dict[str, Any]],
+    ) -> dict[str, Any]:
+        qids = _expand_into(
+            file,
+            prefix=f"{item_prefix}/{phase}",
+            parent=parent,
+            inputs=inputs,
+            scope_waits=waits,
+            out=out,
+            scope=item_scope,
+            phase=phase,
+            extra=extra,
+        )
+        nodes.extend(qids.values())
+        assert file.output is not None
+        record = {"phase": phase, "nodes": list(qids.values()), "output": qids[file.output]}
+        phases.append(record)
+        return record
+
+    check = run_phase(check_file, "G0", item_waits, dict(item.inputs), check_extra)
+    for attempt in range(1, attempts + 1):
+        selector = f"{item_prefix}/select-R{attempt}"
+        out.append(
+            PlannedNode(
+                id=selector,
+                node=GraphNode(
+                    id=f"select-R{attempt}", agent="", prompt="", needs=(), kind="select"
+                ),
+                source=source,
+                scope=item_scope,
+                identity={**parent, "phase": f"R{attempt}", "local_id": None},
+                receives=(),
+                after=(check["output"],),
+                extra={"selector": {"check": check["output"]}},
+            )
+        )
+        nodes.append(selector)
+        mark = {"attempt": attempt, "max_attempts": attempts, "check": check["output"]}
+        repaired = run_phase(
+            repair_file,
+            f"R{attempt}",
+            (selector,),
+            {
+                "item": dict(item.inputs),
+                "attempt": attempt,
+                "max_attempts": attempts,
+                "check": None,
+            },
+            {each.id: {"repair": dict(mark)} for each in repair_file.nodes if each.kind != "flow"},
+        )
+        repaired.update(attempt=attempt, selector=selector)
+        check = run_phase(
+            check_file, f"G{attempt}", (repaired["output"],), dict(item.inputs), check_extra
+        )
+        check["attempt"] = attempt
+    loop = f"{item_prefix}/{_LOOP_NODE}"
+    out.append(
+        PlannedNode(
+            id=loop,
+            node=GraphNode(id=_LOOP_NODE, agent="", prompt="", needs=(), kind="loop"),
+            source=source,
+            scope=item_scope,
+            identity={**parent, "phase": None, "local_id": None},
+            receives=(),
+            after=tuple(dict.fromkeys((*item_waits, *nodes))),
+            extra={
+                "loop": {
+                    "max_attempts": attempts,
+                    "reject_exit_codes": codes,
+                    "waits": list(item_waits),
+                    "phases": phases,
+                }
+            },
+        )
+    )
+    return {"nodes": [*nodes, loop], "output": loop, "loop": loop}
 
 
 def _ordered(planned: list[PlannedNode]) -> tuple[PlannedNode, ...]:
@@ -446,13 +651,26 @@ def _ordered(planned: list[PlannedNode]) -> tuple[PlannedNode, ...]:
 
 def _expanded_count(source: GraphSource) -> int:
     """How many nodes *source* expands to: each node once, and each flow node as its
-    controller plus, for each of its runs, the nodes its file expands to (H10 group 5)."""
+    controller plus, for each of its runs, what :func:`_run_count` counts (H10 group 5)."""
     total = 0
     for node in source.nodes:
         total += 1
         if node.kind == "flow":
-            total += len(node.runs()) * _expanded_count(source.children[node.flow])
+            total += len(node.runs()) * _run_count(node, source)
     return total
+
+
+def _run_count(node: GraphNode, source: GraphSource) -> int:
+    """How many nodes one run of the flow node *node* of *source* expands to: the nodes its
+    file expands to, or, with ``remediate`` and N attempts, N + 1 checks, N repairs, N
+    selectors and one loop node (H5, H10 group 5)."""
+    assert node.flow is not None
+    check = _expanded_count(source.children[node.flow])
+    if node.remediate is None:
+        return check
+    attempts = node.remediate.max_attempts
+    repair = _expanded_count(source.children[node.remediate.flow])
+    return (attempts + 1) * check + attempts * repair + attempts + 1
 
 
 def _label(path: str) -> str:
@@ -630,11 +848,6 @@ def _v2_node(raw: Any, index: int, where: str) -> GraphNode:
 
 def _flow_node(raw: dict[str, Any], name: str, where: str) -> GraphNode:
     """The flow node *raw* holds, once its keys are known to be ones it may hold (H4)."""
-    for key in _FLOW_KEYS_NOT_BUILT:
-        if key in raw:
-            raise FlowGraphError(
-                "not-built", f"{where}: {name} holds {key!r}, which this release does not run"
-            )
     _check_strings_and_needs(
         raw, name, where, required=("id", "flow", "needs"), strings=("id", "flow")
     )
@@ -658,6 +871,7 @@ def _flow_node(raw: dict[str, Any], name: str, where: str) -> GraphNode:
         raise FlowGraphError(
             "seed", f"{where}: {name} needs 'seed' to be the absolute path of a directory"
         )
+    remediate = _remediate(raw["remediate"], name, where) if "remediate" in raw else None
     return GraphNode(
         id=raw["id"],
         agent="",
@@ -668,7 +882,48 @@ def _flow_node(raw: dict[str, Any], name: str, where: str) -> GraphNode:
         inputs=inputs,
         items=items,
         seed=seed,
+        remediate=remediate,
     )
+
+
+def _remediate(raw: Any, name: str, where: str) -> GraphRepair:
+    """A flow node's ``remediate``: its shape (H10 group 2), then ``max_attempts`` and
+    ``reject_exit_codes`` (group 8)."""
+    if not isinstance(raw, dict):
+        raise FlowGraphError(
+            "remediate",
+            f"{where}: {name} needs 'remediate' to be an object with flow and max_attempts",
+        )
+    unknown = sorted(str(key) for key in raw if key not in _REMEDIATE_KEYS)
+    if unknown:
+        raise FlowGraphError(
+            "remediate",
+            f"{where}: {name}: 'remediate' has key(s) it does not take: {', '.join(unknown)}",
+        )
+    flow = raw.get("flow")
+    if not isinstance(flow, str) or not os.path.isabs(flow):
+        raise FlowGraphError(
+            "remediate",
+            f"{where}: {name} needs 'remediate.flow' to be the absolute path of a version 2 file",
+        )
+    attempts = raw.get("max_attempts")
+    if type(attempts) is not int or attempts < 1:
+        raise FlowGraphError(
+            "repair-attempts",
+            f"{where}: {name} needs 'remediate.max_attempts' to be a positive integer",
+        )
+    codes = raw.get("reject_exit_codes", list(_DEFAULT_REJECT_EXIT_CODES))
+    if (
+        not isinstance(codes, list)
+        or not codes
+        or not all(type(code) is int and 1 <= code <= 255 for code in codes)
+    ):
+        raise FlowGraphError(
+            "repair-exit-codes",
+            f"{where}: {name} needs 'remediate.reject_exit_codes' to be a non-empty list of "
+            "integers from 1 to 255",
+        )
+    return GraphRepair(flow, attempts, tuple(dict.fromkeys(codes)))
 
 
 _ID_RULE = (
@@ -825,19 +1080,19 @@ def _with_children(
     """
     where = _label(source.path)
     children: dict[str, GraphSource] = {}
-    for node in source.nodes:
-        if node.kind != "flow" or node.flow is None or node.flow in children:
+    for node_id, flow in ((each.id, path) for each in source.nodes for path in each.files()):
+        if flow in children:
             continue
-        name = f"node {node.id!r} runs {node.flow!r}"
-        child = loaded.get(node.flow)
+        name = f"node {node_id!r} runs {flow!r}"
+        child = loaded.get(flow)
         if child is None:
-            child = reader(node.flow)
+            child = reader(flow)
         if child.resolved in stack:
             chain = " -> ".join([*stack, child.resolved])
             raise FlowGraphError(
                 "include-cycle", f"{where}: {name}, which includes itself: {chain}"
             )
-        if node.flow not in loaded:
+        if flow not in loaded:
             if child.version != 2:
                 raise FlowGraphError(
                     "child-version", f"{where}: {name}, which does not declare version 2"
@@ -872,14 +1127,14 @@ def _with_children(
             child = _with_children(
                 child, reader, stack=[*stack, child.resolved], files=files, loaded=loaded
             )
-            loaded[node.flow] = child
+            loaded[flow] = child
         if len(stack) + _height(child) > MAX_FLOW_NESTING:
             raise FlowGraphError(
                 "nesting",
                 f"{where}: {name}, which nests {_height(child)} more level(s) at depth "
                 f"{len(stack)}; flow nodes nest at most {MAX_FLOW_NESTING} deep",
             )
-        children[node.flow] = child
+        children[flow] = child
     return replace(source, children=children)
 
 
@@ -944,12 +1199,18 @@ def _check_expanded_size(source: GraphSource, max_ops: int) -> None:
     if plain:
         terms.append(f"{plain} node(s)")
     for node in source.nodes:
-        if node.kind == "flow":
-            child = _expanded_count(source.children[node.flow])
-            terms.append(
-                f"flow node {node.id!r}: 1 controller + {len(node.runs())} run(s) * {child} "
-                f"node(s) of {node.flow!r}"
+        if node.kind != "flow":
+            continue
+        check = _expanded_count(source.children[node.flow])
+        each = f"{check} node(s) of {node.flow!r}"
+        if node.remediate is not None:
+            attempts = node.remediate.max_attempts
+            repair = _expanded_count(source.children[node.remediate.flow])
+            each = (
+                f"(({attempts} + 1) * {each} + {attempts} * {repair} node(s) of "
+                f"{node.remediate.flow!r} + {attempts} selector(s) + 1 loop node)"
             )
+        terms.append(f"flow node {node.id!r}: 1 controller + {len(node.runs())} run(s) * {each}")
     shown = " + ".join(terms)
     where = _label(source.path)
     if total > MAX_GRAPH_NODES:
@@ -1022,6 +1283,7 @@ def _check_file(
     for node in nodes:
         if node.kind == "flow":
             _check_items(node, where)
+            _check_repair(node, source, where)
     if invoked and source.output is not None:
         by_id = {node.id: node for node in nodes}
         reached = {source.output}
@@ -1082,6 +1344,24 @@ def _check_items(node: GraphNode, where: str) -> None:
         raise FlowGraphError(
             "cycle", f"{where}: node {node.id!r}: its items have a cycle: {' -> '.join(cycle)}"
         )
+
+
+def _check_repair(node: GraphNode, source: GraphSource, where: str) -> None:
+    """Refuse a flow node whose ``remediate`` checks a file whose output node is not a
+    command node, whose exit status is the verdict (H10 group 8). An output that names no
+    node is refused by that file's own check (group 4)."""
+    if node.remediate is None or node.flow is None:
+        return
+    checked = source.children[node.flow]
+    output = next((each for each in checked.nodes if each.id == checked.output), None)
+    if output is None or output.kind == "command":
+        return
+    raise FlowGraphError(
+        "repair-check-output",
+        f"{where}: node {node.id!r} repairs {node.flow!r}, whose output node {output.id!r} is "
+        f"{_V2_KIND_NAMES[output.kind]}; the file a repair loop checks names a command node as "
+        "its output, whose exit status is the verdict",
+    )
 
 
 def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:

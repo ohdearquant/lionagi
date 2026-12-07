@@ -166,6 +166,103 @@ async def test_gate_reject_is_case_insensitive():
     assert ids["dep1"] in result["skipped_operations"]
 
 
+@pytest.mark.parametrize(
+    ("reason", "code"),
+    [
+        ("not_selected", "not_selected"),
+        ("  not_selected ", "not_selected"),
+        ("", "upstream_gate_reject"),
+        ("   ", "upstream_gate_reject"),
+        (7, "upstream_gate_reject"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_rejecting_gate_names_the_reason_code_its_dependents_carry(reason, code):
+    """A gate's ``gate_reason_code`` replaces ``upstream_gate_reject`` on every skip it
+    causes; a blank or non-string one leaves the default."""
+    executed: list[str] = []
+    ops = _make_ops(executed)
+
+    async def gate(**kw):
+        executed.append("gate")
+        return {"gate_verdict": "reject", "gate_reason_code": reason}
+
+    session = _session_with_ops(**{**ops, "gate": gate})
+    builder = OperationGraphBuilder()
+    ids = _build_gate_graph(builder)
+    graph = builder.get_graph()
+
+    result = await flow(session, graph, parallel=False, verbose=False)
+
+    assert "dep1" not in executed and "dep2" not in executed
+    for dep_key in ("dep1", "dep2"):
+        node = graph.internal_nodes[ids[dep_key]]
+        assert node.metadata["skip_reason_code"] == code
+        assert node.metadata["skip_reason_gate_id"] == str(ids["gate"])
+        assert result["operation_results"][ids[dep_key]]["reason_code"] == code
+    assert result["gate_rejected_operations"] == [str(ids["gate"])]
+
+
+@pytest.mark.asyncio
+async def test_a_node_restored_skipped_by_a_gate_keeps_the_code_it_recorded():
+    """A resumed flow restores a gate's dependent already SKIPPED; the dependent after it
+    carries the code the first run recorded, the default included."""
+    from lionagi.protocols.types import EventStatus
+
+    for recorded in ("not_selected", "upstream_gate_reject"):
+        executed: list[str] = []
+        session = _session_with_ops(**_make_ops(executed))
+        builder = OperationGraphBuilder()
+        ids = _build_gate_graph(builder)
+        graph = builder.get_graph()
+        for key, response in (
+            ("producer", {"baseline": "v1"}),
+            ("gate", {"gate_verdict": "reject", "gate_reason_code": recorded}),
+        ):
+            node = graph.internal_nodes[ids[key]]
+            node.execution.status = EventStatus.COMPLETED
+            node.execution.response = response
+        dep1 = graph.internal_nodes[ids["dep1"]]
+        dep1.execution.status = EventStatus.SKIPPED
+        dep1.metadata.update(
+            skip_reason_code=recorded,
+            skip_reason_gate_id=str(ids["gate"]),
+            skip_reason_gate_name="gate",
+        )
+
+        result = await flow(session, graph, parallel=False, verbose=False)
+
+        assert "dep2" not in executed
+        dep2 = graph.internal_nodes[ids["dep2"]]
+        assert dep2.metadata["skip_reason_code"] == recorded
+        assert result["operation_results"][ids["dep2"]]["reason_code"] == recorded
+
+
+@pytest.mark.asyncio
+async def test_a_node_restored_skipped_for_a_failure_names_no_gate():
+    """A node skipped because a predecessor failed carries no gate id, so a resume
+    never reads its skip as a gate's."""
+    from lionagi.protocols.types import EventStatus
+
+    executed: list[str] = []
+    session = _session_with_ops(**_make_ops(executed, verdict="approve"))
+    builder = OperationGraphBuilder()
+    ids = _build_gate_graph(builder)
+    graph = builder.get_graph()
+    for key, response in (("producer", {"baseline": "v1"}), ("gate", {"gate_verdict": "ok"})):
+        node = graph.internal_nodes[ids[key]]
+        node.execution.status = EventStatus.COMPLETED
+        node.execution.response = response
+    dep1 = graph.internal_nodes[ids["dep1"]]
+    dep1.execution.status = EventStatus.SKIPPED
+    dep1.metadata.update(skip_reason_code="upstream_failed", skip_reason_failed_operations=[])
+
+    result = await flow(session, graph, parallel=False, verbose=False)
+
+    assert "skip_reason_gate_id" not in graph.internal_nodes[ids["dep2"]].metadata
+    assert result["gate_short_circuited_operations"] == []
+
+
 @pytest.mark.asyncio
 async def test_non_reject_gate_verdict_changes_nothing():
     """A gate that approves (or any verdict != 'reject') must not skip anything."""

@@ -158,10 +158,50 @@ def test_a_file_without_a_version_reads_as_before(tmp_path, project):
             "seed",
             "needs 'seed' to be the absolute path of a directory",
         ),
-        (
-            _v2({"id": "f", "needs": [], "flow": "/child.json", "remediate": {}}),
-            "not-built",
-            "node 'f' holds 'remediate', which this release does not run",
+        *(
+            (
+                _v2({"id": "f", "needs": [], "flow": "/child.json", "remediate": remediate}),
+                rule,
+                needle,
+            )
+            for remediate, rule, needle in (
+                ("/repair.json", "remediate", "needs 'remediate' to be an object"),
+                ({}, "remediate", "needs 'remediate.flow' to be the absolute path"),
+                (
+                    {"flow": "repair.json", "max_attempts": 1},
+                    "remediate",
+                    "needs 'remediate.flow' to be the absolute path",
+                ),
+                (
+                    {"flow": "/repair.json", "max_attempts": 1, "tries": 2},
+                    "remediate",
+                    "'remediate' has key(s) it does not take: tries",
+                ),
+                *(
+                    (
+                        {"flow": "/repair.json", **attempts},
+                        "repair-attempts",
+                        "node 'f' needs 'remediate.max_attempts' to be a positive integer",
+                    )
+                    for attempts in (
+                        {},
+                        {"max_attempts": 0},
+                        {"max_attempts": -1},
+                        {"max_attempts": True},
+                        {"max_attempts": 1.0},
+                        {"max_attempts": "2"},
+                    )
+                ),
+                *(
+                    (
+                        {"flow": "/repair.json", "max_attempts": 1, "reject_exit_codes": codes},
+                        "repair-exit-codes",
+                        "'remediate.reject_exit_codes' to be a non-empty list of integers from 1 "
+                        "to 255",
+                    )
+                    for codes in ([], [0], [256], [1, "2"], [True], 1)
+                ),
+            )
         ),
         (_v2({"id": "a", "needs": [], "agent": "w"}), "schema", "node 'a' has no prompt"),
         (_v2(_node("a", model="")), "schema", "'model' to be a non-empty string when given"),

@@ -127,7 +127,7 @@
       "__all__ = (\n    \"END_GRACE_SECONDS\",\n    \"FLOW_COMMANDS_KEY\",\n    \"KEPT_STREAM_BYTES\",\n    \"MAX_DEADLINE_SECONDS\",\n    \"PIPE_GRACE_SECONDS\",\n    \"RESERVED_ENV_NAMES\",\n    \"CommandApprovalError\",\n    \"approve_command\",\n    \"build_command_env\",\n    \"check_before_launch\",\n    \"end_recorded_group\",\n    \"make_execution_dirs\",\n    \"make_private_dirs\",\n    \"make_scope_workspace\",\n    \"make_workspace\",\n    \"not_run_result\",\n    \"open_private_dirs\",\n    \"read_flow_commands\",\n    \"recorded_group_gone\",\n    \"resolve_executable\",\n    \"run_command\",\n    \"run_command_node\",\n    \"scope_workspace_path\",\n    \"settings_label\",\n    \"uncertain_result\",\n    \"valid_command_record\",\n    \"workspace_replaced\",\n    \"write_input_file\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/graph.py": [
-      "__all__ = (\n    \"COMMAND_ASSIGNEE\",\n    \"FLOW_ASSIGNEE\",\n    \"GRAPH_COPY_FILENAME\",\n    \"GRAPH_SOURCES_DIRNAME\",\n    \"MAX_GRAPH_BYTES\",\n    \"MAX_GRAPH_NODES\",\n    \"SINGLE_RUN_ITEM\",\n    \"FlowGraphError\",\n    \"GraphItem\",\n    \"GraphNode\",\n    \"GraphSource\",\n    \"PlannedNode\",\n    \"check_graph\",\n    \"check_graph_commands\",\n    \"check_graph_models\",\n    \"check_graph_seeds\",\n    \"graph_flag_refusal\",\n    \"load_graph\",\n    \"load_graph_record\",\n    \"write_graph_copy\",\n)"
+      "__all__ = (\n    \"COMMAND_ASSIGNEE\",\n    \"FLOW_ASSIGNEE\",\n    \"GRAPH_COPY_FILENAME\",\n    \"GRAPH_SOURCES_DIRNAME\",\n    \"LOOP_ASSIGNEE\",\n    \"MAX_GRAPH_BYTES\",\n    \"MAX_GRAPH_NODES\",\n    \"SELECTOR_ASSIGNEE\",\n    \"SINGLE_RUN_ITEM\",\n    \"FlowGraphError\",\n    \"GraphItem\",\n    \"GraphNode\",\n    \"GraphRepair\",\n    \"GraphSource\",\n    \"PlannedNode\",\n    \"check_graph\",\n    \"check_graph_commands\",\n    \"check_graph_models\",\n    \"check_graph_seeds\",\n    \"graph_flag_refusal\",\n    \"load_graph\",\n    \"load_graph_record\",\n    \"write_graph_copy\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/workspace_files.py": [
       "__all__ = (\n    \"ARTIFACT_STORE_DIRNAME\",\n    \"MAX_ARTIFACT_BYTES\",\n    \"MAX_ARTIFACT_FILES\",\n    \"MAX_SEED_BYTES\",\n    \"MAX_SEED_FILES\",\n    \"SEED_LISTINGS_DIRNAME\",\n    \"Collection\",\n    \"WorkspaceFileError\",\n    \"collect_artifacts\",\n    \"copy_seed\",\n    \"list_seed\",\n    \"open_replacing\",\n    \"read_seed_listing\",\n    \"replace_file\",\n    \"replace_file_in\",\n    \"seed_listing_record\",\n    \"valid_artifact_records\",\n    \"valid_seed_listing\",\n    \"valid_seed_record\",\n    \"write_seed_listing\",\n)"
@@ -373,6 +373,7 @@
       "FlowGraphError",
       "GraphItem",
       "GraphNode",
+      "GraphRepair",
       "GraphSource",
       "PlannedNode",
       "check_graph",

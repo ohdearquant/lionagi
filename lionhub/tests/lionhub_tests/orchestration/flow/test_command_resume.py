@@ -318,3 +318,75 @@ def test_valid_command_record_takes_what_approval_gives_and_nothing_else():
     ]
     for candidate in bad:
         assert not valid_command_record(candidate), candidate
+
+
+def test_a_repair_command_a_copy_of_which_may_still_run_holds_its_loop_with_one_warning(
+    monkeypatch,
+):
+    """H5, H9: --retry-failed leaves an `uncertain` repair as it ended, whatever its group
+    shows, keeps what it recorded spawning, and says so once, for its loop."""
+    ids = ["F/x/G0/t", "F/x/R1/fix", "F/x/loop"]
+    nodes = {f"n-{i}": _Node() for i in range(3)}
+    env = SimpleNamespace(
+        builder=SimpleNamespace(get_graph=lambda: SimpleNamespace(internal_nodes=nodes))
+    )
+    loop = {
+        "max_attempts": 1,
+        "reject_exit_codes": [1],
+        "waits": [],
+        "phases": [
+            {"phase": "G0", "nodes": [ids[0]], "output": ids[0]},
+            {"phase": "R1", "nodes": [ids[1]], "output": ids[1], "attempt": 1},
+        ],
+    }
+    plan_result = _PlanResult(
+        assignments=[TaskAssignment(task="", assignee=role) for role in ("c", "c", "loop")],
+        agent_ids=ids,
+        dep_indices=[[], [0], [0, 1]],
+        pool=[],
+        budget_preambles={},
+        node_commands=[_record(), _record(), None],
+        node_entries=[None, None, {"scope": "F/x", "loop": loop}],
+    )
+    dag_state = _DagState(
+        node_ids=list(nodes),
+        known_nodes=set(nodes),
+        deps_by_node={},
+        reactive=False,
+        spawn_roles=None,
+        role_base={},
+        worker_models=[],
+    )
+    held = {**uncertain_result(30, None), "group_gone": None}
+    ops = {
+        ids[0]: {"agent_id": ids[0], "status": "completed", "response": {"exit_code": 1}},
+        ids[1]: {"agent_id": ids[1], "status": "uncertain", "response": held, "execution": 1},
+    }
+    warnings: list[str] = []
+    monkeypatch.setattr(flow_module, "_warn", warnings.append)
+    spawned = [{"node_id": "s-1", "parent_id": "n-1", "status": "completed"}]
+    kept: list[list[dict]] = []
+    monkeypatch.setattr(
+        flow_module,
+        "_reconstruct_spawned_nodes",
+        lambda env, plan, dag, ops, records, **kwargs: kept.append(records),
+    )
+
+    _apply_checkpoint_precompletion(
+        env,
+        plan_result,
+        dag_state,
+        ops,
+        allow_degraded_context=False,
+        retry_failed=True,
+        checkpoint_spawned=spawned,
+    )
+
+    assert nodes["n-1"].execution.response == held, "the repair was reopened"
+    # A repair that is not run again keeps the spawns it recorded.
+    assert kept == [spawned]
+    assert warnings == [
+        "--retry-failed does not reopen the repair loop of item 'F/x': a repair of it ended "
+        "without completing. A loop that ended so is final and a repair that ended is never "
+        "run again; start a fresh run to repair it again."
+    ]
