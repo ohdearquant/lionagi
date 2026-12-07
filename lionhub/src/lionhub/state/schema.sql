@@ -320,6 +320,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_interactive_sessions_live_terminal
   ON interactive_sessions(terminal) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_interactive_sessions_name
   ON interactive_sessions(name, started_at);
+-- One Codex thread per row. The statement that claims a thread checks that no other row
+-- holds it; this refuses the second of two claims that both passed that check (PostgreSQL).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_interactive_sessions_codex_thread
+  ON interactive_sessions(provider_session_id) WHERE provider = 'codex';
 
 -- ── Branches ──────────────────────────────────────────────────────────────
 -- A progression with identity.  Branch config (provider, model,

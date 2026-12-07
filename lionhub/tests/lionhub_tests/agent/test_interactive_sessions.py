@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import re
 import signal
 import sqlite3
 import subprocess
@@ -1059,6 +1061,163 @@ def test_two_sessions_that_find_the_same_rollout_leave_it_on_one_row(env, monkey
     assert claimed == ["0199-shared", None]
     rows = {row["name"]: row["provider_session_id"] for row in _run(_rows(env))}
     assert rows == {"a": "0199-shared", "b": None}
+
+
+_THREAD_INDEX = "idx_interactive_sessions_codex_thread"
+
+
+def _thread_index_present(env) -> bool:
+    """Read the store's indexes without StateDB, whose open would build the one asked about."""
+    conn = sqlite3.connect(env.db_path)
+    try:
+        rows = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' "
+            "AND tbl_name = 'interactive_sessions'"
+        ).fetchall()
+    finally:
+        conn.close()
+    names = {row[0] for row in rows}
+    # Control: the table's other indexes are there, so an absence below is the index's own.
+    assert "idx_interactive_sessions_live_name" in names, names
+    return _THREAD_INDEX in names
+
+
+def test_the_store_holds_a_codex_thread_on_one_row(env):
+    from sqlalchemy.exc import IntegrityError
+
+    _run(_insert(env, name="a", terminal="/dev/ttys001", provider="codex", provider_session_id="t"))
+    with pytest.raises(IntegrityError):
+        _run(
+            _insert(
+                env, name="b", terminal="/dev/ttys002", provider="codex", provider_session_id="t"
+            )
+        )
+    # Only Codex threads are held to one row, and a row that has no thread yet holds none.
+    _run(
+        _insert(
+            env, name="c", terminal="/dev/ttys003", provider="claude_code", provider_session_id="t"
+        )
+    )
+    _run(_insert(env, name="d", terminal="/dev/ttys004", provider="codex"))
+    _run(_insert(env, name="e", terminal="/dev/ttys005", provider="codex"))
+    assert sorted(row["name"] for row in _run(_rows(env))) == ["a", "c", "d", "e"]
+
+
+def test_a_claim_the_store_refuses_as_a_second_holder_is_read_as_taken(env, monkeypatch):
+    """Two launchers can both pass the claim's NOT EXISTS before either commits where the
+    store lets writes overlap (PostgreSQL); the later one then meets the unique index. SQLite
+    serializes the writes, so the guard is cut from the statement here to send the second
+    claim to the index, as that race would."""
+    since = time.time() - 1
+    first = _run(_insert(env, name="a", terminal="/dev/ttys001", provider="codex"))
+    second = _run(_insert(env, name="b", terminal="/dev/ttys002", provider="codex"))
+    _rollout(env.codex["one"], "0199-shared", env.work, started=time.time())
+
+    async def nothing_taken(db):
+        return set()
+
+    monkeypatch.setattr(sessions, "_codex_threads_taken", nothing_taken)
+    unguarded = sessions._CLAIM_CODEX_THREAD.split(" AND NOT EXISTS (")[0]
+    assert unguarded != sessions._CLAIM_CODEX_THREAD
+    monkeypatch.setattr(sessions, "_CLAIM_CODEX_THREAD", unguarded)
+    refused = []
+    write = sessions._write
+
+    async def watched(db, sql, params):
+        try:
+            return await write(db, sql, params)
+        except Exception as exc:
+            refused.append(type(exc).__name__)
+            raise
+
+    monkeypatch.setattr(sessions, "_write", watched)
+    home, cwd = str(env.codex["one"]), str(env.work)
+    claimed = [
+        _run(sessions._record_codex_thread(env.store, row, home, cwd, since))
+        for row in (first, second)
+    ]
+
+    assert claimed == ["0199-shared", None]
+    assert refused == ["IntegrityError"]
+    rows = {row["name"]: row["provider_session_id"] for row in _run(_rows(env))}
+    assert rows == {"a": "0199-shared", "b": None}
+
+
+def test_a_store_already_holding_a_thread_on_two_rows_opens_and_names_them(env, caplog):
+    _run(sessions_ensure_table(env))
+    assert _thread_index_present(env)
+    # A store from before the index, on which two launchers both took one thread.
+    now = time.time()
+    conn = sqlite3.connect(env.db_path)
+    try:
+        conn.execute(f"DROP INDEX {_THREAD_INDEX}")
+        for row_id, name in (("row-a", "a"), ("row-b", "b"), ("row-c", "c")):
+            conn.execute(
+                "INSERT INTO interactive_sessions (id, name, provider, provider_session_id, cwd, "
+                "terminal, started_at, updated_at) VALUES (?, ?, 'codex', ?, ?, ?, ?, ?)",
+                (row_id, name, "t-2" if name == "c" else "t-1", str(env.work), name, now, now),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    caplog.set_level(logging.WARNING, logger="lionagi.state.db")
+    assert sorted(row["id"] for row in _run(_rows(env))) == ["row-a", "row-b", "row-c"]
+    assert not _thread_index_present(env)
+    (logged,) = [r.getMessage() for r in caplog.records if _THREAD_INDEX in r.getMessage()]
+    assert "row-a" in logged and "row-b" in logged and "t-1" in logged
+    assert "row-c" not in logged and "t-2" not in logged
+
+    # Once all but one of the rows let the thread go, the next open builds the index.
+    conn = sqlite3.connect(env.db_path)
+    try:
+        conn.execute(
+            "UPDATE interactive_sessions SET provider_session_id = NULL WHERE id = 'row-b'"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    _run(sessions_ensure_table(env))
+    assert _thread_index_present(env)
+
+
+def test_the_thread_index_is_declared_alike_in_every_schema_path():
+    """The reference schema, the metadata new stores are built from, and the migration
+    existing stores are opened with, for both dialects."""
+    import sqlalchemy as sa
+
+    from lionhub.state.db import _SCHEMA_PATH
+    from lionhub.state.schema_meta import metadata
+    from lionhub.state.schema_migrations import MIGRATION_INDEXES
+
+    def flat(sql: str) -> str:
+        return re.sub(r"\s+", "", sql).lower().replace("ifnotexists", "").rstrip(";")
+
+    expected = flat(
+        f"CREATE UNIQUE INDEX {_THREAD_INDEX} "
+        "ON interactive_sessions(provider_session_id) WHERE provider = 'codex'"
+    )
+    found = {}
+    raw = sqlite3.connect(":memory:")
+    try:
+        lines = _SCHEMA_PATH.read_text().splitlines()
+        raw.executescript(
+            "\n".join(ln for ln in lines if not ln.strip().upper().startswith("PRAGMA"))
+        )
+        (found["schema.sql"],) = raw.execute(
+            "SELECT sql FROM sqlite_master WHERE name = ?", (_THREAD_INDEX,)
+        ).fetchone()
+    finally:
+        raw.close()
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as conn:
+        metadata.create_all(conn)
+        found["metadata"] = conn.execute(
+            sa.text("SELECT sql FROM sqlite_master WHERE name = :name"), {"name": _THREAD_INDEX}
+        ).scalar_one()
+    for dialect in ("sqlite", "postgresql"):
+        (found[dialect],) = (sql for sql in MIGRATION_INDEXES[dialect] if _THREAD_INDEX in sql)
+    assert {source: flat(sql) for source, sql in found.items()} == dict.fromkeys(found, expected)
 
 
 # ---- a start time that could not be read -------------------------------------------------

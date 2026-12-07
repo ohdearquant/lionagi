@@ -622,6 +622,18 @@ async def _run_launch(
             signal.signal(signum, handler)
 
 
+# Writes a Codex thread onto one row only while no other row holds it, so two sessions that
+# found the same rollout leave it on one of them. Where two claims can both pass the NOT
+# EXISTS before either commits (PostgreSQL), the store's unique index on Codex threads
+# refuses the later one.
+_CLAIM_CODEX_THREAD = (
+    f"UPDATE {_TABLE} SET provider_session_id = :thread, updated_at = :now "  # noqa: S608
+    "WHERE id = :id AND provider_session_id IS NULL AND NOT EXISTS ("
+    f"SELECT 1 FROM {_TABLE} AS other WHERE other.provider = 'codex' "
+    "AND other.provider_session_id = :thread)"
+)
+
+
 async def _record_codex_thread(
     store: Callable[[], Any], row_id: str, home: str, cwd: str, since: float
 ) -> str | None:
@@ -629,16 +641,13 @@ async def _record_codex_thread(
         thread = _codex_thread(home, cwd, since, await _codex_threads_taken(db))
         if thread is None:
             return None
-        # One statement writes the id only while no other row holds it, so two sessions that
-        # found the same rollout leave it on one of them.
-        changed = await _write(
-            db,
-            f"UPDATE {_TABLE} SET provider_session_id = :thread, updated_at = :now "  # noqa: S608
-            "WHERE id = :id AND provider_session_id IS NULL AND NOT EXISTS ("
-            f"SELECT 1 FROM {_TABLE} AS other WHERE other.provider = 'codex' "
-            "AND other.provider_session_id = :thread)",
-            {"thread": thread, "now": time.time(), "id": row_id},
-        )
+        try:
+            changed = await _write(
+                db, _CLAIM_CODEX_THREAD, {"thread": thread, "now": time.time(), "id": row_id}
+            )
+        except _integrity_error():
+            # The unique index refused it: another row took the thread first.
+            changed = 0
     return thread if changed == 1 else None
 
 
