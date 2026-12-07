@@ -114,8 +114,8 @@ def test_a_witnessed_child_is_signalled_only_while_its_pid_still_names_it(
     proc = subprocess.Popen([sys.executable, "-c", _SLEEPER], start_new_session=True)
     created = 1000.0
     answers = {
-        "same": ("found", (proc.pid, created)),
-        "other": ("found", (proc.pid, created + 5.0)),
+        "same": ("found", created),
+        "other": ("found", created + 5.0),
         "gone": ("gone", None),
         "unknown": ("unknown", None),
     }
@@ -124,9 +124,7 @@ def test_a_witnessed_child_is_signalled_only_while_its_pid_still_names_it(
     try:
         monkeypatch.setattr(_proc, "signal_group_if_witnessed", lambda *a, **k: False)
         monkeypatch.setattr(
-            _proc,
-            "_pinned_group_identity",
-            lambda pid, pgid: asked.append((pid, pgid)) or answers[identity],
+            _proc, "process_create_time", lambda pid: asked.append(pid) or answers[identity]
         )
         monkeypatch.setattr(_proc.os, "kill", kills)
         terminate_process_group(proc, grace=None, group_witnesses=((proc.pid, created),))
@@ -134,8 +132,43 @@ def test_a_witnessed_child_is_signalled_only_while_its_pid_still_names_it(
         monkeypatch.undo()
         proc.kill()
         proc.wait(timeout=5)
-    assert asked == [(proc.pid, proc.pid)]
+    assert asked == [proc.pid]
     assert kills.calls == ([(proc.pid, signal.SIGKILL)] if signalled else [])
+
+
+@pytest.mark.parametrize(("grace", "expected"), [(None, -signal.SIGKILL), (1.0, -signal.SIGTERM)])
+def test_a_witnessed_child_outside_its_own_group_is_still_reached(grace, expected):
+    # Started without a session of its own, the child stays in this process's group, so
+    # no group of its pid exists and only the direct signal can end it.
+    proc = subprocess.Popen([sys.executable, "-c", _SLEEPER])
+    try:
+        assert os.getpgid(proc.pid) != proc.pid
+        state, created = _proc.process_create_time(proc.pid)
+        assert state == "found"
+        terminate_process_group(proc, grace=grace, group_witnesses=((proc.pid, created),))
+        code = proc.wait(timeout=10)
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            proc.wait(timeout=5)
+    assert code == expected
+
+
+@pytest.mark.parametrize(("grace", "expected"), [(None, -signal.SIGKILL), (5.0, -signal.SIGTERM)])
+@pytest.mark.asyncio
+async def test_a_witnessed_asyncio_child_outside_its_own_group_is_still_reached(grace, expected):
+    proc = await asyncio.create_subprocess_exec(sys.executable, "-c", _SLEEPER)
+    try:
+        assert os.getpgid(proc.pid) != proc.pid
+        state, created = _proc.process_create_time(proc.pid)
+        assert state == "found"
+        await aterminate_process_group(proc, grace=grace, group_witnesses=((proc.pid, created),))
+        code = await asyncio.wait_for(proc.wait(), timeout=10.0)
+    finally:
+        if proc.returncode is None:
+            os.kill(proc.pid, signal.SIGKILL)
+            await proc.wait()
+    assert code == expected
 
 
 def test_a_child_without_a_witness_is_signalled_while_it_has_no_return_code(monkeypatch):
@@ -145,7 +178,7 @@ def test_a_child_without_a_witness_is_signalled_while_it_has_no_return_code(monk
     try:
         monkeypatch.setattr(_proc, "signal_group_if_witnessed", lambda *a, **k: False)
         monkeypatch.setattr(
-            _proc, "_pinned_group_identity", lambda pid, pgid: asked.append(pid) or ("gone", None)
+            _proc, "process_create_time", lambda pid: asked.append(pid) or ("gone", None)
         )
         monkeypatch.setattr(_proc.os, "kill", kills)
         terminate_process_group(proc, grace=1.0, group_witnesses=((proc.pid + 1, 1000.0),))

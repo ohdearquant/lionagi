@@ -1217,8 +1217,9 @@ def _signal_child(
     child:
 
     - When *witnesses* record the child's start time, the process at the pid
-      must still be that child, read by the same identity check the group
-      signal uses. A zombie of the child reads as gone and is left alone: it
+      must still have that start time. Only the start time is read, never the
+      process group, so a child that does not lead its own group is reached
+      too. A zombie of the child reads as gone and is left alone: it
       has already exited, so a signal would change nothing. A probe that could
       not be read is not a mismatch and falls back to the guard below.
     - Otherwise the guard is that ``returncode`` is still None. A watcher that
@@ -1239,8 +1240,8 @@ def _signal_child(
     pid = proc.pid
     recorded = next((created for member, created in witnesses if member == pid), None)
     if recorded is not None:
-        state, member = _pinned_group_identity(pid, pid)
-        if state == "gone" or (state == "found" and member != (pid, recorded)):
+        state, created = process_create_time(pid)
+        if state == "gone" or (state == "found" and created != recorded):
             return
     os.kill(pid, getattr(signal, _CHILD_SIGNALS[action]))
 
