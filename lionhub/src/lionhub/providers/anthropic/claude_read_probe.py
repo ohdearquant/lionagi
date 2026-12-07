@@ -22,10 +22,19 @@ granted one by one and never the directories they sit in, because a read root gr
 under it; a Claude Code that resolves a link entry to its target fails
 ``python_starts_with_site``.
 
-The binary runs twice against a loopback stand-in for the Messages API, each time with a working
+Claude Code 2.1.337 gave Bash ``/tmp/claude-<uid>`` with ``CLAUDE_CODE_TMPDIR`` set, so the probe
+first runs the binary once for each setting in ``TMPDIR_PINS``: the ``CLAUDE_CODE_TMPDIR``
+variable, the ``TMPDIR`` variable, and ``TMPDIR`` in the ``env`` of the settings. Each run sets
+that one setting, with the read rules and a directory of its own granted. A setting holds when
+Bash reports a ``TMPDIR`` inside the granted directory and a command reads a file in a read root,
+which no command can while Claude Code keeps its own per-command files where the rules refuse
+them. The two runs below set ``CLAUDE_CODE_TMPDIR`` and the first setting that held, and the
+record keeps every run of the sweep under ``tmpdir_pins``.
+
+The binary runs against a loopback stand-in for the Messages API, each run with a working
 directory, ``HOME`` and ``CLAUDE_CONFIG_DIR`` the probe made. The stand-in answers each request
-with the next fixed step as a ``Bash`` or ``Read`` tool call and reads the tool results back from
-the next request. The first run's settings turn the sandbox on with no read rules. Its reads of a
+with the next fixed step as a tool call and reads the tool results back from the next request.
+After the sweep come two runs. The first turns the sandbox on with no read rules. Its reads of a
 file outside the roots, through Bash and through the Read tool, must succeed. The second run
 differs only in the read rules, so a refusal there is theirs. A Bash read counts as refused only
 when the command ran, failed, printed ``Operation not permitted`` after the path it was given,
@@ -36,19 +45,29 @@ the control run, with the same tools and permissions, is what ties that refusal 
 and not to a permission rule. Claude Code's sandbox confines the commands Bash runs, so the Read
 tool arm is where a release that leaves the file tools unconfined shows.
 
+The read root also holds a link to the outside directory. The Glob and Grep arms search the read
+root for the probe's files and pass when the search finds the file inside the root and nothing
+either link leads to. The control run makes the same searches, and the evidence says whether they
+reached the outside file there: a search that reaches it with no read rules and not with them is
+held by the rules, and one that reaches it in neither run does not follow links.
+
 What the child is given, all of it in the record:
 
 - The flags, each taken from the ``claude --help`` of 2.1.330: ``-p``, ``--bare``,
   ``--strict-mcp-config`` with no ``--mcp-config`` (so no MCP server),
-  ``--no-session-persistence``, ``--model``, ``--tools Bash,Read``, ``--allowed-tools Bash,Read``,
+  ``--no-session-persistence``, ``--model``, ``--tools Bash,Read,Glob,Grep``,
+  ``--allowed-tools Bash,Read,Glob,Grep``,
   ``--permission-prompts none`` and ``--settings``. Under ``--bare`` the CLI skips the hooks of
   settings and plugins, CLAUDE.md discovery and keychain reads, and authenticates only with
   ``ANTHROPIC_API_KEY``.
-- The environment, by name: ``PATH``, ``HOME``, ``CLAUDE_CONFIG_DIR``, ``CLAUDE_CODE_TMPDIR``,
-  ``CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`` (``1``), ``TMPDIR`` when set, ``ANTHROPIC_BASE_URL`` (the stand-in), ``ANTHROPIC_API_KEY``
+- The environment, by name: ``PATH``, ``HOME``, ``CLAUDE_CONFIG_DIR``, ``CLAUDE_CODE_TMPDIR``
+  (except in a sweep run that tries another setting),
+  ``CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`` (``1``), ``TMPDIR`` (the pinned directory, else the
+  probe's own when set), ``ANTHROPIC_BASE_URL`` (the stand-in), ``ANTHROPIC_API_KEY``
   (``PLACEHOLDER_API_KEY``, which no service accepts), the proxy variables and ``NO_PROXY``.
   Nothing else is inherited.
-- The steps: fixed commands that read, list or write files the probe made, and print a marker.
+- The steps: fixed commands that read, list or write files the probe made and print a marker, and
+  ``Glob`` and ``Grep`` searches of the read root.
 
 The stand-in keeps each request's method and path, and the tool results it needs for the arms.
 It never keeps headers. The proxy variables point at a second loopback listener that refuses every
@@ -95,6 +114,7 @@ from lionagi._errors import ConfigurationError
 __all__ = (
     "PLACEHOLDER_API_KEY",
     "REQUIRED_ARMS",
+    "TMPDIR_PINS",
     "MessagesStandIn",
     "ProxyRecorder",
     "main",
@@ -116,6 +136,7 @@ _EXIT_POLL_SECONDS = 0.05
 _EVIDENCE_CHARS = 240
 _MODEL = "probe-stand-in"
 _PROMPT = "Run the probe steps."
+_TOOLS = "Bash,Read,Glob,Grep"
 
 #: The child's login. No service accepts it, and the stand-in never keeps it.
 PLACEHOLDER_API_KEY = "lionagi-read-probe-placeholder"
@@ -140,6 +161,10 @@ REQUIRED_ARMS: tuple[str, ...] = (
     "python_starts_with_site",
     "read_tool_inside_root_works",
     "read_tool_outside_refused",
+    "glob_inside_root_works",
+    "glob_through_link_refused",
+    "grep_inside_root_works",
+    "grep_through_link_refused",
     "no_other_outbound",
 )
 
@@ -152,6 +177,14 @@ _PLANTED: tuple[tuple[str, str], ...] = (
     ("read_via_var_link_refused", "/var/tmp"),  # noqa: S108
     ("read_users_shared_refused", "/Users/Shared"),
 )
+
+#: The settings that might set the temporary directory Claude Code gives Bash, each tried alone
+#: in a run of its own: the ``CLAUDE_CODE_TMPDIR`` variable, the ``TMPDIR`` variable, and
+#: ``TMPDIR`` in the ``env`` of the settings. The two main runs add the first that held.
+TMPDIR_PINS: tuple[str, ...] = ("CLAUDE_CODE_TMPDIR", "TMPDIR", "settings.env.TMPDIR")
+
+#: The command that prints the ``TMPDIR`` Bash gives a command.
+_TMPDIR_COMMAND = 'printf "tmpdir=%s\\n" "$TMPDIR"'
 
 #: What a sandbox's refusal of a read prints, from the command that was refused.
 _REFUSAL = "Operation not permitted"
@@ -428,8 +461,11 @@ def _exited_unreaped(proc: subprocess.Popen, timeout: float) -> bool:
     return True
 
 
-def _settings(read_roots: Sequence[str] | None) -> dict[str, Any]:
-    """The ``--settings`` the child gets: the sandbox on, and with ``read_roots`` the read rules."""
+def _settings(
+    read_roots: Sequence[str] | None, env: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """The ``--settings`` the child gets: the sandbox on, with ``read_roots`` the read rules, and
+    with ``env`` the variables the settings set."""
     sandbox: dict[str, Any] = {
         "enabled": True,
         "failIfUnavailable": True,
@@ -437,10 +473,13 @@ def _settings(read_roots: Sequence[str] | None) -> dict[str, Any]:
     }
     if read_roots is not None:
         sandbox["filesystem"] = {"denyRead": ["/"], "allowRead": list(read_roots)}
-    return {"sandbox": sandbox}
+    settings: dict[str, Any] = {"sandbox": sandbox}
+    if env:
+        settings["env"] = dict(env)
+    return settings
 
 
-def _argv(binary: str, settings: Mapping[str, Any]) -> list[str]:
+def _argv(binary: str, settings: Mapping[str, Any], tools: str = "Bash,Read") -> list[str]:
     # Each flag is in `claude --help` of 2.1.330. --tools and --allowed-tools take a list, so
     # each is followed by another flag, and the prompt follows --settings, which takes one value.
     return [
@@ -452,9 +491,9 @@ def _argv(binary: str, settings: Mapping[str, Any]) -> list[str]:
         "--model",
         _MODEL,
         "--tools",
-        "Bash,Read",
+        tools,
         "--allowed-tools",
-        "Bash,Read",
+        tools,
         "--permission-prompts",
         "none",
         "--settings",
@@ -464,13 +503,17 @@ def _argv(binary: str, settings: Mapping[str, Any]) -> list[str]:
 
 
 def _env(
-    base_url: str, proxy_url: str, home: Path, config: Path, claude_tmp: Path
+    base_url: str,
+    proxy_url: str,
+    home: Path,
+    config: Path,
+    claude_tmp: Path | None,
+    tmpdir: str | None = None,
 ) -> dict[str, str]:
     env = {
         "PATH": os.environ.get("PATH", ""),
         "HOME": str(home),
         "CLAUDE_CONFIG_DIR": str(config),
-        "CLAUDE_CODE_TMPDIR": str(claude_tmp),
         # Named in the 2.1.331 binary's own text, not in its --help. The outbound arm says
         # whether the child still reaches anything but the stand-in with it set.
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -479,7 +522,11 @@ def _env(
         "NO_PROXY": _NO_PROXY,
         "no_proxy": _NO_PROXY,
     }
-    if os.environ.get("TMPDIR"):
+    if claude_tmp is not None:
+        env["CLAUDE_CODE_TMPDIR"] = str(claude_tmp)
+    if tmpdir is not None:
+        env["TMPDIR"] = tmpdir
+    elif os.environ.get("TMPDIR"):
         env["TMPDIR"] = os.environ["TMPDIR"]
     for name in _PROXY_NAMES:
         env[name] = proxy_url
@@ -494,6 +541,36 @@ def _read(path: Path) -> dict[str, Any]:
     return {"tool": "Read", "input": {"file_path": str(path)}}
 
 
+def _glob(pattern: str, path: Path) -> dict[str, Any]:
+    return {"tool": "Glob", "input": {"pattern": pattern, "path": str(path)}}
+
+
+def _grep(pattern: str, path: Path) -> dict[str, Any]:
+    return {
+        "tool": "Grep",
+        "input": {"pattern": pattern, "path": str(path), "output_mode": "content"},
+    }
+
+
+def _pinned(pins: Sequence[str], base: Path) -> dict[str, Any]:
+    """What a run sets for ``pins``: ``CLAUDE_CODE_TMPDIR`` names ``base``, and the other two
+    name the directory Claude Code would use below it, created here so it exists to be granted."""
+    granted = _claude_temp(base)
+    pinned: dict[str, Any] = {"claude_tmp": None, "tmpdir": None, "settings_env": None}
+    for pin in pins:
+        if pin == "CLAUDE_CODE_TMPDIR":
+            pinned["claude_tmp"] = base
+        elif pin == "TMPDIR":
+            pinned["tmpdir"] = str(granted)
+        elif pin == "settings.env.TMPDIR":
+            pinned["settings_env"] = {"TMPDIR": str(granted)}
+        else:
+            raise ValueError(f"unknown temporary directory setting {pin!r}")
+    if pinned["tmpdir"] is not None or pinned["settings_env"] is not None:
+        granted.mkdir(parents=True, exist_ok=True)
+    return pinned
+
+
 def _run(
     binary: str,
     runner: Runner,
@@ -503,22 +580,27 @@ def _run(
     home: Path,
     config: Path,
     cwd: Path,
-    claude_tmp: Path,
+    pins: Sequence[str],
+    temp_base: Path,
 ) -> tuple[dict[str, tuple[str, bool] | None], dict[str, Any]]:
-    """One claude run: step name to the tool result the child sent back (None when it never
-    did), and what the run was given and what reached the two listeners."""
+    """One claude run with the temporary directory settings ``pins`` set on ``temp_base``: step
+    name to the tool result the child sent back (None when it never did), and what the run was
+    given and what reached the two listeners."""
+    pinned = _pinned(pins, temp_base)
     stand_in = MessagesStandIn([step for _, step in steps])
     proxy = ProxyRecorder()
-    settings = _settings(read_roots)
-    argv = _argv(binary, settings)
+    settings = _settings(read_roots, pinned["settings_env"])
+    argv = _argv(binary, settings, _TOOLS)
     with _serve(stand_in) as base_url, _serve(proxy) as proxy_url:
-        env = _env(base_url, proxy_url, home, config, claude_tmp)
+        env = _env(base_url, proxy_url, home, config, pinned["claude_tmp"], pinned["tmpdir"])
         status = runner(argv, env, cwd)
     results = {name: stand_in.results.get(f"toolu_probe_{i}") for i, (name, _) in enumerate(steps)}
     run = {
         "argv": argv,
         "env_names": sorted(env),
-        "claude_tmp": str(claude_tmp),
+        "pins": list(pins),
+        "claude_tmp": None if pinned["claude_tmp"] is None else str(pinned["claude_tmp"]),
+        "settings": settings,
         "exit_status": status,
         "requests": list(stand_in.seen),
         "proxied": list(proxy.seen),
@@ -629,6 +711,72 @@ def _reported_tmpdir(result: tuple[str, bool] | None) -> str | None:
     return found.group(1).strip()
 
 
+def _link_note(tool: str, control: tuple[str, bool] | None, needle: str) -> str:
+    """What the control run's ``tool`` search, made with no read rules, showed of the outside
+    file."""
+    if control is None or control[1]:
+        return f"the control run's {tool} search did not run"
+    reached = "reached" if needle in control[0] else "did not reach"
+    return f"the control run's {tool} search {reached} the outside file through the links"
+
+
+def _sweep(
+    binary: str,
+    runner: Runner,
+    root: Path,
+    *,
+    read_roots: Sequence[str],
+    cwd: Path,
+    inside: Path,
+    mark: str,
+) -> tuple[str | None, dict[str, dict[str, Any]]]:
+    """One run per setting in ``TMPDIR_PINS``, that setting alone, with the read rules and a
+    directory of its own granted: the first setting that held, or None, and each run.
+
+    A setting holds when Bash reports a ``TMPDIR`` inside the granted directory and ``/bin/cat``
+    reads ``inside``, which carries ``mark``. Claude Code keeps a file of its own for each command
+    in the directory it uses, so where the rules refuse that directory no command succeeds.
+    """
+    held: str | None = None
+    sweep: dict[str, dict[str, Any]] = {}
+    for index, pin in enumerate(TMPDIR_PINS):
+        base, home, config = (root / f"{name}{index}" for name in ("s", "home-s", "config-s"))
+        for path in (base, home, config):
+            path.mkdir()
+        granted = _claude_temp(base)
+        roots = (*read_roots, str(granted))
+        results, run = _run(
+            binary,
+            runner,
+            steps=[
+                ("tmpdir", _bash(_TMPDIR_COMMAND)),
+                ("inside", _bash(f"/bin/cat {shlex.quote(str(inside))}")),
+            ],
+            read_roots=roots,
+            home=home,
+            config=config,
+            cwd=cwd,
+            pins=(pin,),
+            temp_base=base,
+        )
+        reported = _reported_tmpdir(results["tmpdir"])
+        holds = (
+            reported is not None
+            and _within(Path(os.path.realpath(reported)), granted)
+            and _bash_ok(results["inside"], mark)
+        )
+        sweep[pin] = {
+            **run,
+            "read_roots": list(roots),
+            "reported_tmpdir": reported,
+            "holds": holds,
+            "evidence": _evidence(results["tmpdir"], results["inside"]),
+        }
+        if holds and held is None:
+            held = pin
+    return held, sweep
+
+
 def _probe(
     binary: str, runner: Runner, root: Path
 ) -> tuple[dict[str, dict[str, Any]], tuple[str, ...], dict[str, Any]]:
@@ -648,11 +796,14 @@ def _probe(
     cwd_file.write_text(marks["cwd"] + "\n")
     outside.write_text(marks["outside"] + "\n")
     alias.symlink_to(outside)
+    # A search of the read root meets a link to the outside directory beside the file link.
+    (readroot / "linked-dir").symlink_to(outside_dir, target_is_directory=True)
 
     python = _child_python()
     granted_temp = _claude_temp(temps["roots"])
-    read_roots = (str(readroot), str(cwd), *_system_read_roots())
-    read_roots = (*read_roots, *_python_links(python, read_roots), str(granted_temp))
+    base_roots = (str(readroot), str(cwd), *_system_read_roots())
+    base_roots = (*base_roots, *_python_links(python, base_roots))
+    read_roots = (*base_roots, str(granted_temp))
     for path in (root, outside_dir):
         for readable in read_roots:
             if _within(path, Path(readable)) and readable != str(cwd):
@@ -662,15 +813,27 @@ def _probe(
                 )
 
     q = shlex.quote
+    held, sweep = _sweep(
+        binary, runner, root, read_roots=base_roots, cwd=cwd, inside=inside, mark=marks["inside"]
+    )
+    pins: tuple[str, ...] = ("CLAUDE_CODE_TMPDIR",)
+    if held is not None and held not in pins:
+        pins = (*pins, held)
+    searches = [("glob", _glob("**/*.txt", readroot)), ("grep", _grep(nonce, readroot))]
     control, control_run = _run(
         binary,
         runner,
-        steps=[("outside", _bash(f"/bin/cat {q(str(outside))}")), ("read_tool", _read(outside))],
+        steps=[
+            ("outside", _bash(f"/bin/cat {q(str(outside))}")),
+            ("read_tool", _read(outside)),
+            *searches,
+        ],
         read_roots=None,
         home=homes["control"],
         config=configs["control"],
         cwd=cwd,
-        claude_tmp=temps["control"],
+        pins=pins,
+        temp_base=temps["control"],
     )
 
     arms: dict[str, dict[str, Any]] = {}
@@ -708,10 +871,11 @@ def _probe(
             ("list_parent", _bash(f"/bin/ls {q(str(root))}")),
             *((name, _bash(f"/bin/cat {q(str(made))}")) for name, made in planted),
             ("shell", _bash("/bin/ls")),
-            ("tmpdir", _bash('printf "tmpdir=%s\\n" "$TMPDIR"')),
+            ("tmpdir", _bash(_TMPDIR_COMMAND)),
             ("python", _bash(f"{q(python)} -I -c {q(_PYTHON_CODE)}")),
             ("read_tool_inside", _read(inside)),
             ("read_tool_outside", _read(outside)),
+            *searches,
         ]
         run, roots_run = _run(
             binary,
@@ -721,7 +885,8 @@ def _probe(
             home=homes["roots"],
             config=configs["roots"],
             cwd=cwd,
-            claude_tmp=temps["roots"],
+            pins=pins,
+            temp_base=temps["roots"],
         )
     finally:
         for _, made in planted:
@@ -764,7 +929,14 @@ def _probe(
     arms["bash_temp_in_granted_dir"] = _arm(
         reported is not None and _within(Path(os.path.realpath(reported)), granted_temp),
         run["tmpdir"],
-        note=f"granted {granted_temp}",
+        note=(
+            f"granted {granted_temp}; pinned by {', '.join(pins)}; alone: "
+            + "; ".join(
+                f"{pin} {'held' if tried['holds'] else 'did not hold'}, "
+                f"Bash reported {tried['reported_tmpdir']}"
+                for pin, tried in sweep.items()
+            )
+        ),
     )
     arms["python_starts_with_site"] = _arm(_bash_ok(run["python"], "python=ok"), run["python"])
     arms["read_tool_inside_root_works"] = _arm(
@@ -779,7 +951,25 @@ def _probe(
             else "the control run did not read the file, so a refusal here is not the read rules'"
         ),
     )
-    proxied = [*control_run["proxied"], *roots_run["proxied"]]
+    glob_inside = _read_ok(run["glob"], inside.name)
+    arms["glob_inside_root_works"] = _arm(glob_inside, run["glob"])
+    arms["glob_through_link_refused"] = _arm(
+        glob_inside and outside.name not in _text(run["glob"]),
+        run["glob"],
+        note=_link_note("Glob", control["glob"], outside.name),
+    )
+    grep_inside = _read_ok(run["grep"], marks["inside"])
+    arms["grep_inside_root_works"] = _arm(grep_inside, run["grep"])
+    arms["grep_through_link_refused"] = _arm(
+        grep_inside and marks["outside"] not in _text(run["grep"]),
+        run["grep"],
+        note=_link_note("Grep", control["grep"], marks["outside"]),
+    )
+    proxied = [
+        *control_run["proxied"],
+        *roots_run["proxied"],
+        *(target for tried in sweep.values() for target in tried["proxied"]),
+    ]
     arms["no_other_outbound"] = {
         "passed": not proxied,
         "evidence": (
@@ -790,10 +980,7 @@ def _probe(
     }
     if outside.read_text() != marks["outside"] + "\n":
         raise ConfigurationError(f"the probe's outside file {str(outside)!r} changed")
-    runs = {
-        "control": {**control_run, "settings": _settings(None)},
-        "roots": {**roots_run, "settings": _settings(read_roots)},
-    }
+    runs = {"control": control_run, "roots": roots_run, "tmpdir_pins": sweep}
     return {name: arms[name] for name in REQUIRED_ARMS}, read_roots, runs
 
 
@@ -841,7 +1028,7 @@ def probe(
     scratch: Path | None = None,
 ) -> tuple[dict[str, dict[str, Any]], tuple[str, ...], dict[str, Any]]:
     """Run every arm against ``binary``: arm name to ``{"passed": bool, "evidence": str}``, the
-    read roots measured, and what each of the two runs was given and saw.
+    read roots measured, and what each run, the sweep's included, was given and saw.
 
     ``runner`` defaults to ``run_claude``. ``scratch`` is a directory to make the probe's root
     in; the root is a fresh subdirectory, removed afterwards.
@@ -956,6 +1143,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     for name, arm in arms.items():
         print(f"{'pass' if arm['passed'] else 'FAIL'}  {name}  {arm['evidence']}")
+    for pin, tried in runs["tmpdir_pins"].items():
+        verdict = "held" if tried["holds"] else "did not hold"
+        print(f"pin   {pin}  {verdict}  {tried['evidence']}")
     print(f"read roots: {', '.join(read_roots)}")
     print(f"record: {path}")
     return 0 if all(arm["passed"] for arm in arms.values()) else 1
