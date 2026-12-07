@@ -570,8 +570,36 @@ cancellation cannot turn a stale number into authority. A process group is
 also not a containment boundary — a descendant that calls `setsid()` leaves
 it, and cleanup then says nothing about that descendant.
 
+A CLI can also exit cleanly and leave a descendant in its group. Once the
+leader is reaped, the group is signalled only if some member's environment
+carries the marker, and macOS discloses no environment for a platform binary
+such as `/bin/sleep`. A group left holding only such descendants would have
+no readable member, so nothing would be signalled. The spawn therefore goes
+through a small launcher (`lionagi/ln/_group_launcher.py`, described by
+`GroupLaunch`): it forks a sentinel into the new group, closes its own copy
+of a lifeline pipe, and execs the CLI in its own pid. The returned pid,
+start time and exit status are the CLI's, and the CLI holds neither pipe.
+The sentinel inherits the marker and keeps its standard streams on
+`/dev/null`, so it never delays stdout EOF. It stays readable for as long
+as the group lives, so teardown can still end the group, sentinel included.
+It also exits by itself once this process closes the lifeline. A failed exec
+is reported back through a status pipe as the same `OSError` a direct spawn
+raises, after the launcher has ended its group. Where `sys.executable` is
+itself a platform binary the sentinel's environment does not read either.
+Teardown then closes the lifeline itself and waits briefly for the sentinel
+to leave before it reads the group, so the group is judged as it was
+without one.
+
 The retained spawn task keeps ownership across caller cancellation while
-creation and registration finish. An attempted spawn that returns no process
+creation and registration finish. A caller that unwinds after the create call
+has returned the child, while that task still waits, does not leave the end to
+a callback the event loop may never run (the loop can be closed, or the process
+can leave through `os._exit`): it ends the child in its own frame. It reads the
+group's identity there the way the spawn task does and, when that read holds,
+ends the whole group by it, so a member the CLI has already started goes too;
+when it does not, only the child is signalled. Whatever identity the spawn task
+reads afterwards, the late cleanup ends the rest of the group by it before the
+slot is released, as for any abandoned spawn. An attempted spawn that returns no process
 handle is an unconfirmed launch, even when it raises. The spawn path preserves
 the original exception or cancellation and adds a safe `launch outcome unconfirmed`
 diagnostic naming the admission pools still held. Their locks remain with the
