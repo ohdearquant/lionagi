@@ -598,7 +598,13 @@ def _scratch_parent(scratch: Path | str | None) -> Path:
     """
     from lionagi import _paths
 
-    chosen = scratch if scratch is not None else Path(_paths.LIONAGI_HOME) / "state" / "codex-probe"
+    chosen = (
+        scratch
+        if scratch is not None
+        else _paths.checked_lionagi_home("the codex sandbox probe scratch directory")
+        / "state"
+        / "codex-probe"
+    )
     parent = Path(os.path.realpath(os.path.expanduser(chosen)))
     for temp in _temp_roots():
         if parent == temp or temp in parent.parents:
