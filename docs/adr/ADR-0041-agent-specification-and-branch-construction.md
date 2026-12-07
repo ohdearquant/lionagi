@@ -5,7 +5,7 @@
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
   Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
-  (2026-12-06) Accepted; Amendment 16 (2026-12-07) Proposed
+  (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
@@ -13,7 +13,7 @@
 
 ## Amendment 16 (2026-12-07): what a Claude Code binary must pass before a read-confined profile runs on it
 
-**Status: Proposed.**
+**Status: Accepted (2026-12-07).**
 
 Amendment 14 refused `read_roots` on Claude Code and left a binary that later passes its probe to
 a later amendment. This amendment says what the Claude Code read probe
@@ -132,6 +132,10 @@ Limits:
   declaration is required.
 - A release that passes still hands its child Bash alone, so a profile whose work needs the file
   tools runs without them.
+- On Claude Code 2.1.337 the Read tool fails its arm, so the record's verdict does not hold and no
+  read-confined profile launches on that release. The same holds for any release whose Read tool
+  is present and unconfined, until an arm that holds Read by a hook exists and passes on that
+  release.
 - The probe runs the binary with `--bare` and a placeholder login; a launch runs it signed in,
   without `--bare`. The read rules reach both through `--settings`, and the record says nothing
   about what `--bare` turns off: the hooks of settings and plugins, CLAUDE.md discovery and
