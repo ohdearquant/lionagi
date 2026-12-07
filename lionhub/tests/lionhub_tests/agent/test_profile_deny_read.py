@@ -193,6 +193,18 @@ def test_a_misplaced_block_that_sets_a_read_limit_in_any_shape_refuses(home, blo
         spawn.load_agent_profile("late")
 
 
+@pytest.mark.parametrize(("block", "key"), READ_LIMIT_SHAPES)
+def test_a_block_after_the_frontmatter_that_sets_a_read_limit_in_any_shape_names_it(
+    home, block, key
+):
+    """A block after the leading frontmatter is prompt text, so a read limit set there in any
+    shape is refused, and the refusal names the key it found."""
+    text = "---\nname: late\n---\nReview.\n\n---\n" + block + "---\n"
+    (home / ".lionagi" / "agents" / "late.md").write_text(text)
+    with pytest.raises(ConfigurationError, match=f"sets {key} outside the leading"):
+        spawn.load_agent_profile("late")
+
+
 def test_a_hidden_block_of_prose_naming_deny_read_is_prompt_text(home):
     text = "\u3164---\nSay which paths deny_read should hold.\n---\n\nReview.\n"
     (home / ".lionagi" / "agents" / "prose.md").write_text(text)

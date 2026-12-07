@@ -2455,12 +2455,12 @@ def _check_readable_profile_settings(
     for opening_line, block in _profile_body_blocks(
         name, text[closing.end() :].splitlines(), line_offset=body_line_offset
     ):
-        if found := _READ_LIMIT_KEY_LINE.search(_with_unescaped_scalars(block)):
+        if keys := _read_limit_keys(_with_unescaped_scalars(block)):
             # Read as prompt text, a deny_read here would deny nothing, read_roots would leave
             # reads unrestricted, and read_only would leave the working directory writable.
             raise ConfigurationError(
                 f"agent profile {name!r}: the --- block on line "
-                f"{body_line_offset + opening_line + 1} sets {found.group(1)} outside the "
+                f"{body_line_offset + opening_line + 1} sets {keys[0]} outside the "
                 "leading frontmatter, where it would be ignored; move it to the top of the file"
             )
         reads, document = _read_profile_settings(name, block)
