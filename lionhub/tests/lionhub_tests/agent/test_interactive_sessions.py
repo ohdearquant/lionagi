@@ -570,6 +570,179 @@ def test_the_slot_is_freed_and_the_session_found_dead_when_its_processes_are_gon
             holder.wait()
 
 
+# ---- the launch file ---------------------------------------------------------------------
+
+
+def _launch_dir(env, row_id: str) -> Path:
+    return env.tmp / "home" / ".lionagi" / "sessions" / row_id
+
+
+def _gone(pid: int, timeout: float = 10.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+# The store's third open in a start is the write of the program's pid. It waits, as a store
+# held by another writer would, until the test kills this launcher.
+_STALLED_HOLDER = textwrap.dedent(
+    """
+    import sys, time
+    from lionagi.ln.concurrency import run_async
+    from lionhub.agent.interactive_sessions import start_session
+    from lionhub.state.db import StateDB
+
+    opened = []
+
+    def store():
+        opened.append(1)
+        if len(opened) == 3:
+            time.sleep(600)
+        return StateDB(sys.argv[1])
+
+    sys.exit(run_async(start_session(
+        "held", profile="worker", terminal="/dev/ttys009", cwd=sys.argv[2], store=store,
+    )))
+    """
+)
+
+
+def test_a_launcher_killed_before_it_records_its_program_leaves_the_program_to_end(
+    env, monkeypatch
+):
+    env.profile("worker", model="claude_code/sonnet")
+    monkeypatch.setenv("FAKE_SLEEP", "60")
+    holder = subprocess.Popen(
+        [sys.executable, "-c", _STALLED_HOLDER, str(env.db_path), str(env.work)],
+        start_new_session=True,
+    )
+    try:
+        sessions_dir = env.tmp / "home" / ".lionagi" / "sessions"
+        deadline = time.monotonic() + 20
+        files = []
+        while not files and time.monotonic() < deadline:
+            files = list(sessions_dir.glob("*/launch.json"))
+            time.sleep(0.05)
+        (launch_file,) = files
+        record = json.loads(launch_file.read_text())
+        os.kill(holder.pid, signal.SIGKILL)
+        holder.wait()
+        child = record["pid"]
+        assert (record["launch"], record["group"]) == (1, holder.pid)
+        (row,) = _run(_rows(env))
+        # The store never learned the program's pid, and the launcher is gone.
+        assert row["pid"] is None and row["ended_at"] is None
+        assert row["id"] == launch_file.parent.name
+        os.kill(child, 0)
+
+        result = _run(sessions.end_session("held", store=env.store, grace=5.0))
+
+        assert (result["ended"], result["outcome"], result["signalled"]) == (True, "ended", True)
+        assert result["session"]["pid"] == child
+        assert _gone(child)
+        assert not launch_file.parent.exists()
+    finally:
+        if holder.poll() is None:
+            holder.kill()
+            holder.wait()
+        try:
+            os.killpg(holder.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "adopted",
+        "dead_pid",
+        "another_start",
+        "another_group",
+        "started_before_its_launcher",
+        "row_recorded_after_the_program_started",
+        "another_launch",
+    ],
+)
+def test_a_launch_file_is_adopted_only_for_the_program_of_that_launch(env, case):
+    """A row whose launcher is gone with no pid recorded takes the pid from its launch file
+    only when that pid is alive with the start time the launcher read, in the launcher's
+    group, started after the launcher, and was written for the row's current launch.
+    Otherwise it is closed as found dead, and nothing named in the file is touched.
+
+    The row's wall-clock ``started_at`` does not decide it: on Linux the process table's
+    start times can read up to a second earlier than the wall clock, so a program started
+    just after its row was recorded can show a start time before it, and is still adopted."""
+    holder, holder_started = _dead_process()
+    sleeper = _sleeper_in(0) if case == "another_group" else _sleeper()
+    try:
+        from lionagi.ln._proc import process_create_time
+
+        _, sleeper_started = process_create_time(sleeper.pid)
+        pid, started = sleeper.pid, sleeper_started
+        if case == "dead_pid":
+            pid, started = _dead_process()
+        if case == "another_start":
+            # The pid as another process held it before: alive now, as something else.
+            started = sleeper_started - 5
+        if case == "started_before_its_launcher":
+            holder_started = sleeper_started + 1
+        created = time.time() - 60
+        if case == "row_recorded_after_the_program_started":
+            created = sleeper_started + 0.5
+        row_id = _run(
+            _insert(env, holder_pid=holder, holder_started=holder_started, started_at=created)
+        )
+        directory = sessions._make_launch_dir(row_id)
+        assert directory == _launch_dir(env, row_id)
+        sessions._write_launch_file(
+            directory,
+            launch=2 if case == "another_launch" else 1,
+            group=os.getpgrp(),
+            pid=pid,
+            started=started,
+        )
+
+        row = _run(_judged(env))
+
+        if case in ("adopted", "row_recorded_after_the_program_started"):
+            assert (row["state"], row["pid"], row["ended_at"]) == ("live", sleeper.pid, None)
+            assert row["pid_started"] == pytest.approx(sleeper_started, abs=0.1)
+        else:
+            assert (row["state"], row["end_reason"], row["pid"]) == ("ended", "found_dead", None)
+        assert not directory.exists()
+        assert sleeper.poll() is None
+    finally:
+        sleeper.kill()
+        sleeper.wait()
+
+
+def test_the_launch_file_lives_while_the_launcher_runs_and_goes_with_its_end(env, monkeypatch):
+    env.profile("worker", model="claude_code/sonnet")
+    monkeypatch.setenv("FAKE_SLEEP", "30")
+
+    async def scenario():
+        running = asyncio.ensure_future(_start(env))
+        pid = await _wait_for_pid(env)
+        (row,) = await _rows(env)
+        directory = _launch_dir(env, row["id"])
+        record = json.loads((directory / "launch.json").read_text())
+        assert (record["launch"], record["group"], record["pid"]) == (1, os.getpgrp(), pid)
+        assert record["pid_started"] == pytest.approx(row["pid_started"], abs=0.1)
+        assert os.lstat(directory).st_mode & 0o777 == 0o700
+        await sessions.end_session("work", store=env.store, grace=5.0)
+        assert await running == 128 + signal.SIGTERM
+        return directory
+
+    directory = _run(scenario())
+    assert not directory.exists()
+    assert directory.parent.is_dir()
+
+
 # ---- end ---------------------------------------------------------------------------------
 
 
