@@ -406,9 +406,12 @@ def _expand_into(
         item_nodes = [qid for item in items.values() for qid in item["nodes"]]
         controller: dict[str, Any] = {"flow": node.flow, "waits": list(waits), "items": items}
         if node.id in source.seeds:
-            # The listing check_graph_seeds took: each item workspace is checked against it,
-            # and the seed is never walked again (H6).
-            controller["seed"] = source.seeds[node.id]
+            from lionhub.orchestration.flow.workspace_files import seed_listing_record
+
+            # The seed's path and the digest of the listing check_graph_seeds took, which the
+            # run directory keeps: each item workspace is checked against that listing, and
+            # the seed is never walked again (H6).
+            controller["seed"] = seed_listing_record(source.seeds[node.id])
         out.append(
             PlannedNode(
                 id=flow_qid,
@@ -1265,8 +1268,8 @@ def check_graph_seeds(source: GraphSource) -> GraphSource:
     its flow node counted, may not exceed ``max_seed_total_bytes`` in the global settings
     file (default 8 GiB), since a run removes no workspace; the refusal shows the
     multiplication. The returned source holds, in ``seeds``, each seeding node's listing,
-    which its plan entry carries: every item workspace is checked against it, and the seed
-    is not walked again. The flow nodes of every file a flow node runs are listed the same
+    which the run keeps in its directory under the digest its plan entry carries: every item
+    workspace is checked against it, and the seed is not walked again. The flow nodes of every file a flow node runs are listed the same
     way. A graph without a seed is returned unchanged.
     """
     seeded = [

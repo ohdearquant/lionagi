@@ -16,7 +16,7 @@ from lionhub.orchestration.flow.graph import (
     check_graph_seeds,
     load_graph,
 )
-from lionhub.orchestration.flow.workspace_files import list_seed
+from lionhub.orchestration.flow.workspace_files import list_seed, seed_listing_record
 
 from .test_graph_v2_commands import _Host
 from .test_graph_v2_commands import host as host  # noqa: F401 -- fixture
@@ -63,7 +63,7 @@ def _limit(host: _Host, value) -> None:
     host.settings.write_text(json.dumps({"max_seed_total_bytes": value}))
 
 
-def test_a_seed_is_listed_once_and_its_listing_rides_the_flow_nodes_plan_entry(tmp_path, host):
+def test_a_seed_is_listed_once_and_its_digest_rides_the_flow_nodes_plan_entry(tmp_path, host):
     seed = _seed(tmp_path)
     walks: list[str] = []
     real = workspace_files.list_seed
@@ -83,7 +83,9 @@ def test_a_seed_is_listed_once_and_its_listing_rides_the_flow_nodes_plan_entry(t
     assert walks == [str(seed)]
     assert checked.seeds == {"F": list_seed(str(seed))}
     entries = dict(zip(checked.plan()[1], checked.node_entries(), strict=True))
-    assert entries["F"]["controller"]["seed"] == list_seed(str(seed))
+    # The plan entry names the listing by its path and digest; the run keeps the listing.
+    assert entries["F"]["controller"]["seed"] == seed_listing_record(list_seed(str(seed)))
+    assert "files" not in json.dumps(entries["F"])
     # A file without the seed's node has no listing, and the plan entry of a node of an item
     # carries none.
     assert "seed" not in json.dumps(entries["F/i0/w"])

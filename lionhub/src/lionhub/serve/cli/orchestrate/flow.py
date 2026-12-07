@@ -73,10 +73,13 @@ from lionhub.orchestration.flow.workspace_files import (
     WorkspaceFileError,
     collect_artifacts,
     copy_seed,
+    read_seed_listing,
     replace_file,
     replace_file_in,
+    seed_listing_record,
     valid_artifact_records,
-    valid_seed_listing,
+    valid_seed_record,
+    write_seed_listing,
 )
 from lionhub.orchestration.job import classify_exception
 from lionhub.orchestration.runs import RunDir
@@ -98,6 +101,7 @@ from ._common import (
     _post_results_to_team,
     retarget_artifact_section,
 )
+from ._item_notify import ITEM_DELIVERY_WAIT_SECONDS, ItemSender
 from ._notify import (
     notice_context_for_run,
     register_flow_notify_scope,
@@ -1223,7 +1227,7 @@ def _valid_expansion(record: Any) -> bool:
     return (
         isinstance(controller, dict)
         and set(controller) in (keys, keys | {"seed"})
-        and ("seed" not in controller or valid_seed_listing(controller["seed"]))
+        and ("seed" not in controller or valid_seed_record(controller["seed"]))
         and isinstance(controller["flow"], str)
         and _valid_strings(controller["waits"])
         and isinstance(controller["items"], dict)
@@ -1238,6 +1242,48 @@ def _valid_expansion(record: Any) -> bool:
             for item in controller["items"].values()
         )
     )
+
+
+def _seed_listings(
+    env: OrchestrationEnv,
+    node_entries: list[dict[str, Any] | None],
+    fresh: GraphSource | None,
+    source_run: RunDir | None,
+) -> dict[str, Any]:
+    """Each seed listing the flow nodes of *node_entries* name, by its sha256 (H6).
+
+    A new run (*fresh* is its checked graph) keeps each listing its graph's flow nodes took
+    in the run directory, under the digest the plan entry carries. A resume reads each back
+    from the directory of the run it resumes, checked against that digest and the seed's
+    path, and is refused when one is missing or differs.
+    """
+    records = [
+        entry["controller"]["seed"]
+        for entry in node_entries
+        if entry is not None and "seed" in entry.get("controller", {})
+    ]
+    if not records:
+        return {}
+    root = (source_run or env.run).state_root
+    listings: dict[str, Any] = {}
+    if fresh is not None:
+        for source in fresh.all_sources():
+            for listing in source.seeds.values():
+                try:
+                    write_seed_listing(root, listing)
+                except (OSError, WorkspaceFileError) as exc:
+                    raise FlowPlanError(
+                        f"the listing of the seed {listing['path']!r} cannot be kept in the "
+                        f"run directory: {exc}"
+                    ) from None
+                listings[seed_listing_record(listing)["sha256"]] = listing
+        return listings
+    for record in records:
+        try:
+            listings[record["sha256"]] = read_seed_listing(root, record)
+        except WorkspaceFileError as exc:
+            raise FlowResumeError(f"Cannot resume this written-graph run: {exc}") from None
+    return listings
 
 
 # The checkpoint config key holding a written graph's top-level workspace record (H6).
@@ -1381,12 +1427,69 @@ def _checkpoint_items(checkpoint: dict[str, Any] | None) -> dict[str, Any] | Non
     return {"items": dict(items), "item_events": list(events), "manifest_revision": revision}
 
 
-def _item_event(env: OrchestrationEnv, row: dict[str, Any]) -> dict[str, Any]:
+def _item_execution(
+    writer: CheckpointWriter, scope: str, nodes: list[str]
+) -> tuple[int, dict[str, int]]:
+    """The execution of the item *scope* as the executions its *nodes* recorded stand now,
+    and those executions by node (ADR-0069 Amendment 6 H8).
+
+    An item's first execution is its nodes' latest. After that, an item whose nodes are at
+    the executions its latest event recorded is still in that event's execution, and one with
+    a node run since is in the next, or in its nodes' latest when that is higher: a node run
+    again can leave the item's latest node unchanged, and the new execution still gets its
+    own event. An item whose latest event records no node executions is in its nodes' latest.
+    """
+    executions: dict[str, int] = {}
+    for node_id in nodes:
+        entry = writer.ops.get(node_id)
+        number = entry.get("execution") if isinstance(entry, dict) else None
+        if type(number) is int:
+            executions[node_id] = number
+    latest = max(executions.values(), default=0)
+    prior = next(
+        (event for event in reversed(writer.item_events) if event.get("scope") == scope), None
+    )
+    if prior is None or "node_executions" not in prior:
+        return latest, executions
+    if prior["node_executions"] == executions:
+        return prior["execution"], executions
+    return max(latest, prior["execution"] + 1), executions
+
+
+def _item_leftovers(
+    env: OrchestrationEnv, writer: CheckpointWriter, scope: str, nodes: list[str]
+) -> dict[str, Any]:
+    """What the item *scope* left (H6): the artifacts its *nodes* left, whether no limit cut
+    them, and its workspace's state, ``retained`` once it was made, even when seeding it
+    failed."""
+    workspace = env.scope_workspaces.get(scope)
+    made = workspace is not None and ("error" not in workspace or "workspace" in workspace)
+    artifacts: list[dict[str, Any]] = []
+    complete = True
+    for node_id in nodes:
+        left, whole = _node_artifacts(env, writer, node_id)
+        artifacts.extend(left)
+        complete = complete and whole
+    return {
+        "artifacts": artifacts,
+        "artifacts_complete": complete,
+        "workspace": {
+            "state": "retained" if made else "not_created",
+            "cleanup": "not_requested",
+        },
+    }
+
+
+def _item_event(
+    env: OrchestrationEnv, row: dict[str, Any], node_executions: dict[str, int]
+) -> dict[str, Any]:
     """An item's terminal event for the execution its manifest *row* records (ADR-0069
     Amendment 6 H8): the run's terminal notice payload with an ``item`` member, under an id
-    every resume of that execution gives it again, and its delivery. Item delivery is not
-    built (H13 step 3.3), so with a notifier the event is recorded ``not_sent`` and none is
-    sent; without one it is ``not_configured``."""
+    every resume of that execution gives it again, the executions of the item's nodes it was
+    made at, and its delivery. An event for the run's notifier is ``pending`` until its send
+    ends; one for a python adapter, which is never called for an item event, is ``not_sent``,
+    reason ``item_delivery_needs_exec_adapter``; without a notifier it is ``not_configured``.
+    """
     from lionhub.state.lifecycle.notify_settings import (
         TerminalNoticeContext,
         build_terminal_notice_payload,
@@ -1411,18 +1514,134 @@ def _item_event(env: OrchestrationEnv, row: dict[str, Any]) -> dict[str, Any]:
         correlation_id=context.correlation_id,
         extensions={"item": item},
     )
-    delivery = (
-        {"state": "not_sent", "reason": "item_delivery_not_built"}
-        if env.item_notifier
-        else {"state": "not_configured"}
-    )
+    sender: ItemSender | None = getattr(env, "item_sender", None)
+    if sender is None:
+        delivery = {"state": "not_configured"}
+    elif sender.sends:
+        delivery = {"state": "pending"}
+    else:
+        delivery = {"state": "not_sent", "reason": "item_delivery_needs_exec_adapter"}
     return {
         "event_id": event_id,
         "scope": row["scope"],
         "execution": row["execution"],
+        "node_executions": dict(node_executions),
         "payload": payload,
         "delivery": delivery,
     }
+
+
+def _start_item_sends(env: OrchestrationEnv, writer: CheckpointWriter, event_ids: set[str]) -> None:
+    """Start sending each item event of *event_ids* through the run's notifier, when it has
+    one that sends (H8). Each send records its delivery when it ends; the run waits for them
+    before its own terminal notice (:func:`_settle_item_sends`)."""
+    sender: ItemSender | None = getattr(env, "item_sender", None)
+    if sender is None or not sender.sends:
+        return
+    for event in writer.item_events:
+        if event["event_id"] in event_ids:
+            task = _asyncio.ensure_future(_deliver_item_event(sender, writer, event))
+            env.item_sends.add(task)
+            task.add_done_callback(env.item_sends.discard)
+
+
+async def _deliver_item_event(
+    sender: ItemSender, writer: CheckpointWriter, event: dict[str, Any]
+) -> None:
+    """Send one item event and record its delivery. A send or a record that fails is logged
+    and changes no item's or run's status (H8)."""
+    try:
+        delivery = await sender.send(event)
+        await writer.record_delivery(event["event_id"], delivery)
+    except Exception:
+        logger.warning("item event %s: delivery not recorded", event["event_id"], exc_info=True)
+
+
+async def _settle_item_sends(env: OrchestrationEnv, *, wait: float) -> None:
+    """Wait up to *wait* seconds for the item events being sent, then end every send still
+    running, each ending its adapter's process group. The record of an event whose send was
+    ended stays as it was last written, never ``delivered`` (H8)."""
+    sends = set(getattr(env, "item_sends", None) or ())
+    if not sends:
+        return
+    try:
+        await _asyncio.wait(sends, timeout=wait)
+    finally:
+        for task in sends:
+            task.cancel()
+        with CancelScope(shield=True):
+            await _asyncio.wait(sends, timeout=_DRAIN_GRACE_SECONDS)
+
+
+async def _resend_item_events(env: OrchestrationEnv, writer: CheckpointWriter) -> None:
+    """Before any node of the run starts, send through the run's notifier every item event
+    an earlier run recorded and did not deliver, whatever it was recorded as, and wait for
+    those sends up to :data:`ITEM_DELIVERY_WAIT_SECONDS` (H8): an item's event goes out before
+    its next execution starts. A run whose notifier is a python adapter is told once that its
+    item events are not sent. A run with no notifier, or a python adapter, changes no record.
+    """
+    sender: ItemSender | None = getattr(env, "item_sender", None)
+    if sender is None:
+        return
+    if not sender.sends:
+        _warn(
+            "the run's notifier is a python adapter, which is not called for an item event; "
+            "each item event is recorded not_sent (item_delivery_needs_exec_adapter)"
+        )
+        return
+    undelivered = {
+        event["event_id"]
+        for event in writer.item_events
+        if event.get("delivery", {}).get("state") != "delivered"
+    }
+    _start_item_sends(env, writer, undelivered)
+    await _settle_item_sends(env, wait=ITEM_DELIVERY_WAIT_SECONDS)
+
+
+async def _record_cancelled_items(env: OrchestrationEnv, writer: CheckpointWriter) -> None:
+    """Write each item a cancellation cut, one with a node started and not ended, as
+    ``cancelled``, with its terminal event under that execution's own number, which a resume
+    sends before the item runs again (H8). An item none of whose nodes started is left as it
+    was."""
+    rows: dict[str, dict[str, Any]] = {}
+    events: list[dict[str, Any]] = []
+    made_events = {event["event_id"] for event in writer.item_events}
+    for scope, item_id in getattr(env, "flow_items", {}).items():
+        nodes = env.scope_nodes.get(scope, [])
+        if not any((writer.ops.get(node) or {}).get("status") == "started" for node in nodes):
+            continue
+        execution, executions = _item_execution(writer, scope, nodes)
+        row = {
+            "scope": scope,
+            "item": item_id,
+            "execution": execution,
+            "status": "cancelled",
+            "reason": None,
+            "output": None,
+            "failed": [],
+            **_item_leftovers(env, writer, scope, nodes),
+        }
+        rows[scope] = row
+        event = _item_event(env, row, executions)
+        if event["event_id"] not in made_events:
+            events.append(event)
+    if rows:
+        await writer.record_items(rows, events)
+        _write_manifest(env, writer)
+
+
+async def _cut_item_delivery(env: OrchestrationEnv, *, cancelled: bool) -> None:
+    """A run cut short ends its item events' sends at once, and a cancelled one writes the
+    items it cut as ``cancelled`` (:func:`_record_cancelled_items`), shielded from the
+    cancellation in flight. A failure here is logged and never replaces the run's own."""
+    with CancelScope(shield=True):
+        await _settle_item_sends(env, wait=0)
+        writer: CheckpointWriter | None = getattr(env, "command_checkpoint", None)
+        if cancelled and writer is not None:
+            try:
+                await _record_cancelled_items(env, writer)
+            except Exception:
+                logger.warning("the items a cancellation cut were not recorded", exc_info=True)
 
 
 def _write_manifest(env: OrchestrationEnv, writer: CheckpointWriter) -> None:
@@ -1744,46 +1963,35 @@ def _controller_operation(env: OrchestrationEnv):
             else:
                 status, reason = "skipped", "upstream_failed"
                 traced = [n for n in item["waits"] if ended(n).get("status") != "completed"]
-            workspace = env.scope_workspaces.get(item["scope"])
-            made = workspace is not None and ("error" not in workspace or "workspace" in workspace)
-            artifacts: list[dict[str, Any]] = []
-            complete = True
-            for node_id in item["nodes"]:
-                left, whole = _node_artifacts(env, writer, node_id)
-                artifacts.extend(left)
-                complete = complete and whole
             report[item_id] = {
                 "status": status,
                 "reason": reason,
                 "output": output.get("response") if status == "completed" else None,
                 "failed": traced,
-                "artifacts": artifacts,
-                "artifacts_complete": complete,
-                "workspace": {
-                    "state": "retained" if made else "not_created",
-                    "cleanup": "not_requested",
-                },
+                **_item_leftovers(env, writer, item["scope"], item["nodes"]),
             }
         # Each item's manifest row, and its terminal event unless this execution of the item
-        # already has one, written before the node ends (H8). An item's execution is its
-        # nodes' latest; one none of whose nodes ran is execution 0.
+        # already has one, written before the node ends (H8); one none of whose nodes ran is
+        # execution 0. Each new event is then sent through the run's notifier, if it has one,
+        # without holding the node.
         rows: dict[str, dict[str, Any]] = {}
         events: list[dict[str, Any]] = []
         made_events = {event["event_id"] for event in writer.item_events}
         for item_id, item in controller["items"].items():
-            executions = [ended(node_id).get("execution") for node_id in item["nodes"]]
+            execution, executions = _item_execution(writer, item["scope"], item["nodes"])
             row = {
                 "scope": item["scope"],
                 "item": item_id,
-                "execution": max((n for n in executions if n is not None), default=0),
+                "execution": execution,
                 **report[item_id],
             }
             rows[item["scope"]] = row
-            event = _item_event(env, row)
+            event = _item_event(env, row, executions)
             if event["event_id"] not in made_events:
                 events.append(event)
         await writer.record_items(rows, events)
         _write_manifest(env, writer)
+        _start_item_sends(env, writer, {event["event_id"] for event in events})
         blocked = [n for n in controller["waits"] if ended(n).get("status") != "completed"]
         if blocked or any(row["status"] != "completed" for row in report.values()):
             raise _ResultKeptError(f"flow node {flow_node!r} did not complete every item", report)
@@ -1874,7 +2082,7 @@ async def _build_dag(
             env.flow_items[item["scope"]] = item_id
             env.scope_nodes[item["scope"]] = list(item["nodes"])
             if "seed" in controller:
-                env.scope_seeds[item["scope"]] = controller["seed"]
+                env.scope_seeds[item["scope"]] = env.seed_listings[controller["seed"]["sha256"]]
 
     for i, ta in enumerate(assignments):
         entry = entries[i]
@@ -2921,6 +3129,7 @@ async def _execute_dag(
             }
         )
         _write_manifest(env, _checkpoint_writer)
+        await _resend_item_events(env, _checkpoint_writer)
 
     await _persist_session_phase(env, "executing")
     if reactive:
@@ -3792,10 +4001,19 @@ async def _execute_dag(
             raise
         finally:
             # Drained whatever the teardown above raised, so a failure there cannot skip it.
-            await _drain_observer_writes(
-                cancellation_in_flight=_cancelled,
-                in_flight_exc=_unwinding,
-            )
+            try:
+                await _drain_observer_writes(
+                    cancellation_in_flight=_cancelled,
+                    in_flight_exc=_unwinding,
+                )
+            finally:
+                # A run cut short ends its item events' sends, and a cancelled one writes the
+                # items it cut (H8).
+                if _unwinding is not None:
+                    await _cut_item_delivery(env, cancelled=_cancelled)
+    # The run's item events go out before its own terminal notice: it waits for their sends
+    # up to ITEM_DELIVERY_WAIT_SECONDS and ends any still running (H8).
+    await _settle_item_sends(env, wait=ITEM_DELIVERY_WAIT_SECONDS)
     t_exec_elapsed = time.monotonic() - t_exec
 
     _surface_dropped_spawns(env, list(dag_result.get("dropped_spawns") or []))
@@ -4649,6 +4867,16 @@ async def _run_flow(
         notice_context = notice_context_for_run(
             env.run, cwd=cwd, sender=notify_sender, correlation_id=correlation_id
         )
+        # An item's terminal event carries the run's notice facts and goes to the run's own
+        # notifier, built again from the spec its terminal notice is registered with (H8).
+        env.item_notice_context = notice_context
+
+        def _item_sender(legacy: bool) -> Callable[[Any], None]:
+            def bind(resolved: Any) -> None:
+                env.item_sender = ItemSender(resolved, legacy=legacy, invocation_id=invocation_id)
+
+            return bind
+
         if notify:
             from lionhub.state.lifecycle.notify_settings import (
                 record_notify_rejection_to_run,
@@ -4674,6 +4902,7 @@ async def _run_flow(
                 run=env.run,
                 final_response=lambda: getattr(env, "_notify_final_response", None),
                 notice_context=notice_context,
+                on_resolved=_item_sender(legacy=True),
             )
             env._capture_notify_response = _notify_scope_name is not None
 
@@ -4695,12 +4924,9 @@ async def _run_flow(
                 entity_id=_notify_entity_id,
                 project_dir=cwd,
                 notice_context=notice_context,
+                on_resolved=_item_sender(legacy=False),
             )
         )
-        # An item's terminal event carries the run's notice facts, and is for the run's
-        # notifier when it has one (H8).
-        env.item_notice_context = notice_context
-        env.item_notifier = _notify_scope_name is not None or _notify_outcome_scope_name is not None
 
         _orc_model, _orc_provider = parse_orchestrator_provider(env.default_model_spec)
 
@@ -5392,6 +5618,12 @@ async def _run_flow_inner(
         len(assignments),
         max_concurrent,
         env.budget_deadline_epoch,
+    )
+
+    # Each flow node's seed listing, by the digest its plan entry carries (H6): a new run
+    # keeps it in the run directory, and a resume reads it back from there and checks it.
+    env.seed_listings = _seed_listings(
+        env, node_entries, graph_source if resume_checkpoint is None else None, resume_source_run
     )
 
     plan_result = _PlanResult(

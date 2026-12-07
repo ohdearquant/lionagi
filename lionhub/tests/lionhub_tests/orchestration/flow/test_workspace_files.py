@@ -10,6 +10,7 @@ regular files with one link are taken.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import stat
 from pathlib import Path
@@ -18,14 +19,19 @@ import pytest
 
 from lionhub.orchestration.flow import workspace_files
 from lionhub.orchestration.flow.workspace_files import (
+    SEED_LISTINGS_DIRNAME,
     WorkspaceFileError,
     collect_artifacts,
     copy_seed,
     list_seed,
     open_replacing,
+    read_seed_listing,
     replace_file,
+    seed_listing_record,
     valid_artifact_records,
     valid_seed_listing,
+    valid_seed_record,
+    write_seed_listing,
 )
 
 
@@ -195,6 +201,118 @@ def test_a_seed_listing_with_a_path_outside_the_seed_or_a_bad_field_is_not_valid
     listing = {**list_seed(str(_seed(tmp_path))), **broken}
 
     assert not valid_seed_listing(listing)
+
+
+def _kept(tmp_path: Path) -> tuple[dict, Path, dict, Path]:
+    """A seed's listing kept in a run directory: the listing, the run directory, the plan
+    entry's record of it and the file it is kept in."""
+    listing = list_seed(str(_seed(tmp_path)))
+    run = tmp_path / "run"
+    run.mkdir()
+    return listing, run, seed_listing_record(listing), write_seed_listing(run, listing)
+
+
+def test_a_seed_listing_is_kept_owner_only_under_its_digest_and_read_back(tmp_path):
+    listing, run, record, kept = _kept(tmp_path)
+
+    data = json.dumps(listing, sort_keys=True, separators=(",", ":")).encode()
+    assert record == {"path": listing["path"], "sha256": _sha(data)}
+    assert valid_seed_record(record)
+    assert kept == run / SEED_LISTINGS_DIRNAME / f"{record['sha256']}.json"
+    assert kept.read_bytes() == data
+    assert (_mode(kept), _mode(kept.parent)) == (0o600, 0o700)
+    assert read_seed_listing(run, record) == listing
+    # The same listing written again, as by a second flow node with that seed, is kept.
+    assert write_seed_listing(run, listing) == kept
+    assert kept.read_bytes() == data
+
+
+@pytest.mark.parametrize("standing", ["other bytes", "symlink"])
+def test_a_seed_listing_is_never_written_over_what_stands_under_its_name(tmp_path, standing):
+    listing, run, record, kept = _kept(tmp_path)
+    kept.unlink()
+    if standing == "other bytes":
+        kept.write_bytes(b"{}")
+    else:
+        (tmp_path / "elsewhere.json").write_bytes(b"{}")
+        kept.symlink_to(tmp_path / "elsewhere.json")
+
+    with pytest.raises(WorkspaceFileError) as caught:
+        write_seed_listing(run, listing)
+
+    assert caught.value.rule == "seed-listing"
+    assert ("already exists" if standing == "other bytes" else "cannot be read") in str(
+        caught.value
+    )
+    if standing == "symlink":
+        assert (tmp_path / "elsewhere.json").read_bytes() == b"{}"
+
+
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [
+        ("no directory", "cannot be opened"),
+        ("no file", "cannot be read"),
+        ("symlink", "cannot be read"),
+        ("tampered", "does not match the digest"),
+        ("not json", "is not a listing of the seed"),
+        ("not a listing", "is not a listing of the seed"),
+        ("another seed", "is not a listing of the seed"),
+    ],
+)
+def test_a_seed_listing_that_is_not_the_one_its_record_names_is_refused(tmp_path, change, says):
+    listing, run, record, kept = _kept(tmp_path)
+    if change == "no directory":
+        kept.unlink()
+        kept.parent.rmdir()
+    elif change == "no file":
+        kept.unlink()
+    elif change == "symlink":
+        copy = tmp_path / "copy.json"
+        copy.write_bytes(kept.read_bytes())
+        kept.unlink()
+        kept.symlink_to(copy)
+    elif change == "tampered":
+        kept.write_bytes(kept.read_bytes().replace(b"a.txt", b"A.txt"))
+    elif change in ("not json", "not a listing"):
+        # Bytes that match the digest the record names, so only their content is wrong.
+        data = b"not json" if change == "not json" else b'{"path": "/seed"}'
+        record = {**record, "sha256": _sha(data)}
+        (kept.parent / f"{record['sha256']}.json").write_bytes(data)
+    else:
+        record = {**record, "path": str(tmp_path / "another")}
+
+    with pytest.raises(WorkspaceFileError) as caught:
+        read_seed_listing(run, record)
+
+    assert caught.value.rule == "seed-listing"
+    assert says in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        None,
+        {"path": "/seed"},
+        {"path": "seed", "sha256": "0" * 64},
+        {"path": "/seed", "sha256": "0" * 63},
+        {"path": "/seed", "sha256": "Z" * 64},
+        {"path": "/seed", "sha256": "0" * 64, "bytes": 1},
+        {"path": "/seed", "bytes": 0, "dirs": [], "files": []},
+    ],
+    ids=[
+        "none",
+        "no-digest",
+        "relative-path",
+        "short-digest",
+        "not-hex",
+        "extra-field",
+        "a-whole-listing",
+    ],
+)
+def test_a_seed_record_of_another_shape_is_not_valid(record):
+    assert not valid_seed_record(record)
+    assert valid_seed_record({"path": "/seed", "sha256": "0" * 64})
 
 
 def _output(tmp_path: Path) -> Path:

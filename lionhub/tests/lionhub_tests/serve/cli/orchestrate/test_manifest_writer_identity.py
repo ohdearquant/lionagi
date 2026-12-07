@@ -134,26 +134,38 @@ async def test_orchestration_entrypoints_keep_manifest_directory_identity(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("notify", "settings_scope", "notifier"),
-    [(None, None, False), (None, "settings-scope", True), ("notify-command", None, True)],
+    ("notify", "settings_notifier", "legacy"),
+    [(None, False, None), (None, True, False), ("notify-command", False, True)],
     ids=["no-notifier", "settings-notifier", "notify-option"],
 )
-async def test_a_flow_run_tells_its_item_events_whether_it_has_a_notifier(
-    tmp_path, monkeypatch, notify, settings_scope, notifier
+async def test_a_flow_runs_item_events_go_to_the_notifier_its_own_notice_has(
+    tmp_path, monkeypatch, notify, settings_notifier, legacy
 ):
-    """ADR-0069 Amendment 6 H8: an item event is for the run's notifier, from --notify or
-    from the settings, and carries the run's notice facts."""
+    """ADR-0069 Amendment 6 H8: an item event goes to the run's own notifier, from --notify
+    or from the settings, built from the spec the run's notice was registered with, and
+    carries the run's notice facts."""
     _offline(tmp_path, monkeypatch)
-    monkeypatch.setattr(
-        notify_settings, "register_run_notify_outcome_scope", lambda *_a, **_k: settings_scope
-    )
+    spec = notify_settings.ResolvedNotifyHandler(argv=("adapter",))
+
+    def settings_scope(*_a, on_resolved, **_k):
+        if not settings_notifier:
+            return None
+        on_resolved(spec)
+        return "settings-scope"
+
+    def notify_scope(*, on_resolved, invocation_id, **_k):
+        seen["invocation_id"] = invocation_id
+        on_resolved(spec)
+        return "notify-scope"
+
+    monkeypatch.setattr(notify_settings, "register_run_notify_outcome_scope", settings_scope)
     monkeypatch.setattr(notify_settings, "unregister_run_notify_outcome_scope", lambda *_a: None)
-    monkeypatch.setattr(flow, "register_flow_notify_scope", lambda **_k: "notify-scope")
+    monkeypatch.setattr(flow, "register_flow_notify_scope", notify_scope)
     monkeypatch.setattr(flow, "unregister_flow_notify_scope", lambda *_a: None)
     seen = {}
 
     async def fake_inner(_model, _prompt, *, env, **_kwargs):
-        seen["notifier"] = env.item_notifier
+        seen["sender"] = env.item_sender
         seen["context"] = env.item_notice_context
         seen["run_id"] = env.run.run_id
         return "offline result"
@@ -168,5 +180,12 @@ async def test_a_flow_run_tells_its_item_events_whether_it_has_a_notifier(
         correlation_id="corr-1",
     )
 
-    assert seen["notifier"] is notifier
+    sender = seen["sender"]
+    if legacy is None:
+        assert sender is None
+    else:
+        assert (sender.resolved, sender.legacy) == (spec, legacy)
+    if legacy:
+        # A --notify adapter's environment names the run's invocation, as its notice's does.
+        assert sender.invocation_id == seen["invocation_id"]
     assert (seen["context"].run_id, seen["context"].correlation_id) == (seen["run_id"], "corr-1")
