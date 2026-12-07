@@ -133,6 +133,8 @@ from lionhub.state.schema_meta import definitions as _definitions_table
 from lionhub.state.schema_meta import schedules as _schedules_table
 from lionhub.state.schema_meta import workflow_defs as _workflow_defs
 from lionhub.state.schema_meta import workflow_revisions as _workflow_revisions
+from lionhub.state.schema_migrations import CODEX_THREAD_DUPLICATES as _CODEX_THREAD_DUPLICATES
+from lionhub.state.schema_migrations import CODEX_THREAD_INDEX as _CODEX_THREAD_INDEX
 from lionhub.state.schema_migrations import MIGRATION_COLUMN_TYPES as _MIGRATION_COLUMN_TYPES
 from lionhub.state.schema_migrations import MIGRATION_COLUMNS as _MIGRATION_COLUMNS
 from lionhub.state.schema_migrations import MIGRATION_CONSTRAINTS as _MIGRATION_CONSTRAINTS
@@ -2307,6 +2309,8 @@ class StateDB:
     async def _reconcile_indexes(self, conn) -> None:
         """Create indexes that ``metadata.create_all`` cannot add to existing tables."""
         for statement in self._MIGRATION_INDEXES.get(self.dialect, ()):
+            if _CODEX_THREAD_INDEX in statement and await self._codex_threads_held_twice(conn):
+                continue
             await conn.execute(text(statement))
         if self.dialect == "sqlite":
             indexes = (await conn.exec_driver_sql("PRAGMA index_list('sessions')")).all()
@@ -2328,6 +2332,27 @@ class StateDB:
             # reverse row order when the listing scans in descending order.
             direction = "DESC" if keys[0][3] else "ASC"
             await conn.execute(text(_RECENT_VISIBLE_INDEXES[direction]))
+
+    async def _codex_threads_held_twice(self, conn) -> bool:
+        """Whether the unique index on Codex threads cannot be built here; logs the rows.
+
+        A store written before the index can hold one thread on two rows, left by two
+        launchers that claimed it at once. Such a store still opens: the index stays off, and
+        each open names the rows, until all but one row of each thread has let it go.
+        """
+        rows = (await conn.execute(text(_CODEX_THREAD_DUPLICATES))).all()
+        if not rows:
+            return False
+        held: dict[str, list[str]] = {}
+        for row_id, thread in rows:
+            held.setdefault(thread, []).append(row_id)
+        _log.warning(
+            "%s not created: interactive_sessions holds a Codex thread on more than one row "
+            "(%s); clear provider_session_id on all but one row of each thread",
+            _CODEX_THREAD_INDEX,
+            "; ".join(f"thread {thread}: rows {', '.join(ids)}" for thread, ids in held.items()),
+        )
+        return True
 
     async def _classify_terminal_delivery_history_once(self, conn) -> None:
         """Freeze v5 replay eligibility, the unknown count and marker in one transaction."""
