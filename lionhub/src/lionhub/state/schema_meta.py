@@ -406,6 +406,15 @@ Index(
     interactive_sessions.c.name,
     interactive_sessions.c.started_at,
 )
+# One Codex thread per row: schema_migrations.CODEX_THREAD_INDEX says why the claiming
+# statement's own check is not enough.
+Index(
+    "idx_interactive_sessions_codex_thread",
+    interactive_sessions.c.provider_session_id,
+    unique=True,
+    sqlite_where=text("provider = 'codex'"),
+    postgresql_where=text("provider = 'codex'"),
+)
 
 # branches
 
