@@ -1080,6 +1080,92 @@ def test_each_worker_profile_with_a_marker_is_named(monkeypatch, orchestration_w
     ]
 
 
+# completion_status is checked by `li agent` alone too, and is named the same way
+
+
+def _unused_status(name: str, command: str) -> str:
+    return (
+        f"agent profile {name!r} sets completion_status, which has no effect on "
+        f"`li {command}`; only `li agent` checks it."
+    )
+
+
+def test_a_worker_profile_with_completion_status_is_named_once_per_run(
+    monkeypatch, orchestration_warnings
+):
+    import lionhub.serve.cli.orchestrate._orchestration as orch
+
+    _serve_profiles(
+        monkeypatch,
+        {
+            "writer": AgentProfile(name="writer", model="codex/gpt-5.5", completion_status=True),
+            "critic": AgentProfile(
+                name="critic",
+                model="codex/gpt-5.5",
+                completion_marker=_MARKER_PROFILE,
+                completion_status=True,
+            ),
+            "plain": AgentProfile(name="plain"),
+        },
+    )
+    env = _worker_env("orchestrate flow")
+
+    for role in ("writer", "plain", "critic", "writer", "critic"):
+        orch._resolve_worker_model_spec(env, role)
+
+    # Each key a profile sets is named once, and a profile setting both is told of both.
+    assert orchestration_warnings == [
+        _unused_status("writer", "orchestrate flow"),
+        _unused("critic", "orchestrate flow"),
+        _unused_status("critic", "orchestrate flow"),
+    ]
+    assert env.reported_completion_status == {"writer", "critic"}
+    assert env.reported_completion_markers == {"critic"}
+
+    # A second run is told again.
+    orch._resolve_worker_model_spec(_worker_env("play"), "writer")
+    assert orchestration_warnings[-1] == _unused_status("writer", "play")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("pattern", "command"),
+    [("Flow", "orchestrate flow"), ("Fanout", "orchestrate fanout"), ("Flow", "play")],
+)
+async def test_an_orchestrator_profile_with_completion_status_is_named_before_its_run(
+    monkeypatch, tmp_path, orchestration_warnings, pattern, command
+):
+    import lionhub.serve.cli.orchestrate._orchestration as orch
+
+    class _Allocated(Exception):
+        pass
+
+    def allocate(*args, **kwargs):
+        raise _Allocated
+
+    status = AgentProfile(name="orc", model="codex/gpt-5.5", completion_status=True)
+    _serve_profiles(monkeypatch, {"orc": status})
+    monkeypatch.setattr(orch, "allocate_run", allocate)
+
+    with pytest.raises(_Allocated):
+        await orch.setup_orchestration(
+            pattern_name=pattern,
+            model_spec=None,
+            agent_name="orc",
+            save_dir=tmp_path / "runs",
+            cwd=str(tmp_path),
+            yolo=False,
+            verbose=False,
+            effort=None,
+            theme=None,
+            no_mcp_config=True,
+            command=command,
+        )
+
+    told = [w for w in orchestration_warnings if "completion_" in w]
+    assert told == [_unused_status("orc", command)]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("pattern", "command"),

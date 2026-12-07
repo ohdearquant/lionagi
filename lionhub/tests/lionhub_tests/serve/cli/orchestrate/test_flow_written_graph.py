@@ -302,6 +302,40 @@ async def test_a_failed_node_skips_the_nodes_that_need_it(
 
 
 @pytest.mark.asyncio
+async def test_a_node_that_reports_itself_incomplete_still_ends_completed(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, runtime
+):
+    # Only `li agent` reads a final `Completion:` line (a profile's completion_status); a
+    # flow warns that the key has no effect, and completes the node as it would any other.
+    env, _, flow_result = _engine_env(tmp_path, monkeypatch)
+
+    async def operate(self, *, instruction=None, context=None, **kwargs):
+        return f"{self.name} stopped early.\nCompletion: incomplete"
+
+    monkeypatch.setattr(Branch, "operate", operate)
+    env.run.checkpoint_path = tmp_path / "checkpoint.json"
+    source = _source(tmp_path, [_node("a"), _node("b", ["a"])])
+
+    await _run_flow_inner(
+        "codex/gpt-5.5",
+        "",
+        env=env,
+        reactive_spec="off",
+        graph_source=source,
+        checkpoint_config={"graph": source.record(), "with_synthesis": False},
+    )
+
+    checkpoint = json.loads(env.run.checkpoint_path.read_text())
+    assert {key: entry["status"] for key, entry in checkpoint["ops"].items()} == {
+        "a": "completed",
+        "b": "completed",
+    }
+    assert "Completion: incomplete" in str(flow_result["operation_results"])
+    assert not flow_result["failed_operations"]
+    assert not getattr(env, "_failed_operation_evidence", [])
+
+
+@pytest.mark.asyncio
 async def test_a_written_graph_with_a_failed_node_ends_failed(
     temp_db_path: Path, tmp_path, monkeypatch: pytest.MonkeyPatch, runtime
 ):

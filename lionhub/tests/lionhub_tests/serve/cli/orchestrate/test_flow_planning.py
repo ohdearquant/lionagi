@@ -65,6 +65,7 @@ def _env(tmp_path, orc) -> SimpleNamespace:
         assign_name=_assign_name,
         command="orchestrate flow",
         reported_completion_markers=set(),
+        reported_completion_status=set(),
     )
 
 

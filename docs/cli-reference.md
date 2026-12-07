@@ -232,6 +232,10 @@ message reads `Completion: incomplete`, the run ends `failed` with the reason
 `run.failed.ended_incomplete` and exits 1. A final message without the line reads as
 done. The key is off by default, and a profile without it gets neither the request nor
 the check. A run whose completion marker ends it `completed_empty` keeps that end.
+Only `li agent` checks the key. A flow, fan-out, play or engine stage whose worker
+profile sets it warns once per run that it has no effect there, and ends that worker
+as it would any other, whatever its last line reads; a saved workflow refuses the
+profile.
 
 `--context-from` resolves the ref in order — session id, branch id, run id, then file path — erroring loudly on an unresolvable or ambiguous (2+ match) ref rather than spawning with silently-missing context. Distillation is mechanical (no LLM): a saved artifact/summary verbatim if it fits, else the initial instruction plus final assistant message, else a loudly-marked head/tail truncation.
 
