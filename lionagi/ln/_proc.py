@@ -6,12 +6,14 @@ from __future__ import annotations
 import asyncio
 import builtins
 import contextlib
+import errno
 import logging
 import math
 import os
 import secrets
 import signal
 import socket
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -130,6 +132,115 @@ def prepare_process_group_env(
     prepared = dict(os.environ if env is None else env)
     prepared[_PROCESS_GROUP_MARKER] = marker
     return prepared, marker
+
+
+def _settle(future: asyncio.Future) -> None:
+    if not future.done():
+        future.set_result(None)
+
+
+# Run by path, in isolated mode, by the interpreter running this process; see GroupLaunch.
+_GROUP_LAUNCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_group_launcher.py")
+
+
+class GroupLaunch:
+    """The command line and pipes that start a command through the group launcher.
+
+    A child started in a session of its own can exit and leave a descendant in its group, and
+    teardown signals that group only on evidence that its number is still this spawn's: once
+    the leader is reaped, a member whose environment carries the spawn marker. macOS discloses
+    no environment for a platform binary such as ``/bin/sleep``, so a group left holding only
+    such a descendant has no such member, nothing is signalled and the descendant outlives the
+    teardown.
+
+    Spawned as :attr:`argv` with ``start_new_session=True`` and ``pass_fds=pass_fds``, the
+    launcher forks a sentinel into the new group and then execs the command in its own pid. The
+    pid the spawn returns is the command's, with the command's start time and exit status, and
+    the command holds neither pipe. The sentinel inherits the environment, so it is a member
+    teardown can read for as long as the group lives, and a group whose other members are all
+    platform binaries is still ended, the sentinel with it. The sentinel also ends by itself once
+    the lifeline's write end, held here, is closed: by :meth:`close`, or by this process ending.
+
+    Where ``sys.executable`` is itself a platform binary the sentinel's environment does not
+    read either. Teardown then closes the lifeline itself and gives the sentinel a moment to
+    leave before it reads the group, so the group is judged as it was without one.
+    """
+
+    def __init__(self, command: Sequence[str]) -> None:
+        self._fds: dict[str, int] = {}
+        self._program = command[0] if command else ""
+        try:
+            self._fds["lifeline_end"], self._fds["lifeline"] = os.pipe()
+            self._fds["status"], self._fds["status_end"] = os.pipe()
+        except BaseException:
+            self.close()
+            raise
+        self.pass_fds = (self._fds["lifeline_end"], self._fds["status_end"])
+        self.argv = [
+            sys.executable,
+            "-I",
+            _GROUP_LAUNCHER,
+            *(str(fd) for fd in self.pass_fds),
+            "--",
+            *command,
+        ]
+
+    def started(self) -> None:
+        """Close this process's copies of the ends the launcher was handed."""
+        self._close("lifeline_end", "status_end")
+
+    async def exec_error(self) -> OSError | None:
+        """Wait until the launcher has exec'd the command: the error that stopped it, or None.
+
+        A failed exec is reported as ``subprocess`` reports one, an :class:`OSError` with the
+        errno and the program; the launcher has then ended its group. Call after
+        :meth:`started`, which leaves the launcher holding the only write end.
+        """
+        fd = self._fds.get("status")
+        if fd is None:
+            return None
+        loop = asyncio.get_running_loop()
+        data = b""
+        try:
+            os.set_blocking(fd, False)
+            while True:
+                try:
+                    chunk = os.read(fd, 64)
+                except BlockingIOError:
+                    ready = loop.create_future()
+                    loop.add_reader(fd, _settle, ready)
+                    try:
+                        await ready
+                    finally:
+                        loop.remove_reader(fd)
+                    continue
+                if not chunk:
+                    break
+                data += chunk
+        finally:
+            self._close("status")
+        if not data:
+            return None
+        try:
+            number = int(data)
+        except ValueError:
+            number = errno.EINVAL
+        return OSError(number, os.strerror(number), self._program)
+
+    def close(self) -> None:
+        """Close every end still open here, the lifeline with them. Safe to call again."""
+        self._close(*self._fds)
+
+    def _close(self, *names: str) -> None:
+        for name in names:
+            fd = self._fds.pop(name, None)
+            if fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+
+    def __del__(self) -> None:
+        with contextlib.suppress(Exception):
+            self.close()
 
 
 def _select_raw_create_time_reader():

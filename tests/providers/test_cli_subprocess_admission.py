@@ -15,6 +15,7 @@ import contextlib
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -345,8 +346,9 @@ def _reread_without_a_start_time(monkeypatch, module, observations, ended, rerea
 async def test_a_caller_cancelled_while_the_start_time_is_reread_keeps_the_slot_until_the_child_ends(
     capped, monkeypatch
 ):
-    """The caller unwinds at once; the spawn keeps re-reading, then refuses and ends the
-    child, and the slot is held until the child is gone."""
+    """The caller unwinds at once and ends the child in its own frame, since create has
+    returned it; the spawn keeps re-reading, then refuses without signalling it again, and
+    the slot is held until the child is gone."""
     from lionhub.providers import _cli_subprocess
 
     monkeypatch.setattr(_cli_subprocess, "_SPAWN_OBSERVATION_BUDGET", 1.5)
@@ -359,12 +361,11 @@ async def test_a_caller_cancelled_while_the_start_time_is_reread_keeps_the_slot_
     with pytest.raises(asyncio.CancelledError):
         await first
     pid = observations[0]
-    assert _is_alive(pid)
     assert _held()["held"] == 1
-    assert ended == []
 
     await _join_owned_cli_tasks(_cli_subprocess)
-    assert ended == [(pid, 1)]
+    # The refusal's cleanup found the child already ended and signalled no group.
+    assert ended == []
     assert _await_death(pid)
     assert _held()["held"] == 0
     await stream.aclose()
@@ -687,6 +688,8 @@ async def test_a_cancel_as_the_spawn_finishes_ends_the_child_before_the_slot_fre
         ended.append((proc.pid, _held()["held"], asyncio.current_task() is first[0]))
         return real_end(proc, *args, **kwargs)
 
+    # Create returns the child and the spawn task goes on to wait for its exec status, so the
+    # caller unwinds over a spawn that has a child and has not finished.
     _cancel_the_caller_as_the_spawn_finishes(monkeypatch, first, pids)
     monkeypatch.setattr(_cli_subprocess, "_end_group_with_evidence", _record_end)
     stream = ndjson_from_cli([sys.executable, "-c", _SLEEPER], engine="codex")
@@ -695,11 +698,205 @@ async def test_a_cancel_as_the_spawn_finishes_ends_the_child_before_the_slot_fre
         await first[0]
     await _join_owned_cli_tasks(_cli_subprocess)
     [pid] = pids
-    # Retained cleanup owns the late child while the capacity is still held.
+    # The unwinding caller ended the child while the capacity was still held; the late
+    # cleanup then ended what was left of its group, also before the slot was freed.
+    assert ended == [(pid, 1, True), (pid, 1, False)]
+    assert _held()["held"] == 0
+    assert _await_death(pid)
+    await stream.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_as_the_spawn_task_returns_ends_the_child_before_the_slot_frees(
+    capped, monkeypatch
+):
+    """The caller is cancelled in the step the spawn task returns its child, so it unwinds
+    over a spawn that is already done and hands the child to cleanup itself."""
+    from lionagi.ln import _proc
+    from lionhub.providers import _cli_subprocess
+
+    real_create = asyncio.create_subprocess_exec
+    real_exec_error = _proc.GroupLaunch.exec_error
+    real_end = _cli_subprocess._end_group_with_evidence
+    first: list[asyncio.Future] = []
+    pids: list[int] = []
+    ended = []
+
+    async def _create(*args, **kwargs):
+        child = await real_create(*args, **kwargs)
+        pids.append(child.pid)
+        return child
+
+    async def _cancel_once_launched(self):
+        error = await real_exec_error(self)
+        first[0].cancel()
+        return error
+
+    def _record_end(proc, *args, **kwargs):
+        ended.append((proc.pid, _held()["held"], asyncio.current_task() is first[0]))
+        return real_end(proc, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _create)
+    monkeypatch.setattr(_proc.GroupLaunch, "exec_error", _cancel_once_launched)
+    monkeypatch.setattr(_cli_subprocess, "_end_group_with_evidence", _record_end)
+    stream = ndjson_from_cli([sys.executable, "-c", _SLEEPER], engine="codex")
+    first.append(asyncio.ensure_future(stream.__anext__()))
+    with pytest.raises(asyncio.CancelledError):
+        await first[0]
+    await _join_owned_cli_tasks(_cli_subprocess)
+    [pid] = pids
     assert ended == [(pid, 1, False)]
     assert _held()["held"] == 0
     assert _await_death(pid)
     await stream.aclose()
+
+
+# Starts a member of its own group, writes the member's pid to the file named by argv[1], and
+# then blocks until killed.
+_STARTS_A_MEMBER = (
+    "import os, subprocess, sys, time\n"
+    "member = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+    "with open(sys.argv[1] + '.tmp', 'w') as f:\n"
+    "    f.write(str(member.pid))\n"
+    "os.replace(sys.argv[1] + '.tmp', sys.argv[1])\n"
+    "time.sleep(60)\n"
+)
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_during_the_spawn_ends_the_member_the_cli_already_started(
+    capped, monkeypatch
+):
+    """The CLI has started a member of its group when its caller is cancelled, after create
+    returned the CLI and while the spawn task still waits. The caller signals the CLI alone,
+    having read no identity for its group; the member goes with the rest of the group once the
+    spawn has read that identity, and the slot is released."""
+    from lionagi.ln import _proc
+    from lionhub.providers import _cli_subprocess
+
+    real_exec_error = _proc.GroupLaunch.exec_error
+    real_end = _cli_subprocess._end_group_with_evidence
+    pid_file = capped / "member.pid"
+    first: list[asyncio.Future] = []
+    ended = []
+
+    async def _cancel_once_the_member_runs(self):
+        error = await real_exec_error(self)
+        deadline = time.monotonic() + 10.0
+        while not pid_file.exists() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        first[0].cancel()
+        # The caller unwinds during this wait, over a spawn that has not finished.
+        await asyncio.sleep(0.2)
+        return error
+
+    def _record_end(proc, *args, **kwargs):
+        ended.append(asyncio.current_task() is first[0])
+        return real_end(proc, *args, **kwargs)
+
+    monkeypatch.setattr(_proc.GroupLaunch, "exec_error", _cancel_once_the_member_runs)
+    monkeypatch.setattr(_cli_subprocess, "_end_group_with_evidence", _record_end)
+    stream = ndjson_from_cli(
+        [sys.executable, "-c", _STARTS_A_MEMBER, str(pid_file)], engine="codex"
+    )
+    first.append(asyncio.ensure_future(stream.__anext__()))
+    with pytest.raises(asyncio.CancelledError):
+        await first[0]
+    member = int(pid_file.read_text())
+    try:
+        await _join_owned_cli_tasks(_cli_subprocess)
+        # The first signal was the unwinding caller's own, to the CLI alone.
+        assert ended[:1] == [True]
+        assert _await_death(member), "the member the CLI started outlived the cancel"
+        assert _held()["held"] == 0
+    finally:
+        with contextlib.suppress(OSError):
+            os.kill(member, signal.SIGKILL)
+    await stream.aclose()
+
+
+# Run in a child interpreter. The caller is cancelled while its spawn task waits for the exec
+# status, so create has returned the CLI and the spawn task has not finished; then nothing runs
+# the loop again: it is closed, or the process leaves through os._exit. Prints the CLI's pid,
+# and for the closed loop whether the CLI was gone before the process left.
+_UNWIND_THEN_LEAVE = """
+import asyncio, os, sys, time
+import psutil
+from lionagi.ln import _proc
+from lionhub.providers._cli_subprocess import ndjson_from_cli
+
+arm = sys.argv[1]
+real_create = asyncio.create_subprocess_exec
+real_exec_error = _proc.GroupLaunch.exec_error
+pids = []
+
+async def create(*args, **kwargs):
+    child = await real_create(*args, **kwargs)
+    pids.append(child.pid)
+    return child
+
+async def exec_then_wait(self):
+    error = await real_exec_error(self)
+    launched.set()
+    await asyncio.Event().wait()
+    return error
+
+asyncio.create_subprocess_exec = create
+_proc.GroupLaunch.exec_error = exec_then_wait
+loop = asyncio.new_event_loop()
+asyncio.set_event_loop(loop)
+launched = asyncio.Event()
+stream = ndjson_from_cli([sys.executable, "-c", "import time; time.sleep(60)"], engine="codex")
+first = loop.create_task(stream.__anext__())
+loop.run_until_complete(launched.wait())
+print(pids[0], flush=True)
+first.cancel()
+loop.run_until_complete(asyncio.wait([first]))
+if arm == "os-exit":
+    os._exit(0)
+loop.close()
+state, stop = "alive", time.monotonic() + 5.0
+while time.monotonic() < stop:
+    try:
+        if psutil.Process(pids[0]).status() == psutil.STATUS_ZOMBIE:
+            state = "gone"
+            break
+    except psutil.NoSuchProcess:
+        state = "gone"
+        break
+    time.sleep(0.05)
+print(state, flush=True)
+# Leave without interpreter shutdown, whose collection of the transport would signal the CLI
+# on its own and hide whether the unwind did.
+os._exit(0)
+"""
+
+
+@pytest.mark.parametrize("arm", ["loop-close", "os-exit"])
+def test_a_caller_unwinding_during_its_spawn_ends_the_cli_without_the_loop(tmp_path, arm):
+    """A caller that unwinds after create returned its CLI, while the spawn task still waits,
+    ends the CLI in its own frame: no callback runs once the loop is closed or the process
+    has left through os._exit."""
+    env = {**os.environ, "LIONAGI_HOME": str(tmp_path / "home")}
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _UNWIND_THEN_LEAVE, arm],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+    )
+    lines = done.stdout.split()
+    pid = int(lines[0]) if lines and lines[0].isdigit() else None
+    try:
+        assert done.returncode == 0, done.stderr
+        assert pid is not None, done.stdout
+        if arm == "loop-close":
+            assert lines[1:] == ["gone"], "the CLI was alive after the loop closed"
+        assert _await_death(pid), "the CLI outlived the process that spawned it"
+    finally:
+        if pid is not None:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
 
 
 @pytest.mark.asyncio
@@ -736,7 +933,8 @@ async def test_an_abandoned_child_whose_group_end_raises_keeps_its_slot(
     [pid] = pids
     [lease] = leases
     try:
-        assert ends == [False]
+        # The unwinding caller's attempt raises, and so does the late cleanup's after it.
+        assert ends == [True, False]
         _exit_the_holder(lease)
         assert _is_alive(pid)
         assert _held()["held"] == 1
@@ -748,12 +946,21 @@ async def test_an_abandoned_child_whose_group_end_raises_keeps_its_slot(
     await stream.aclose()
 
 
-async def _join_owned_cli_tasks(module) -> None:
+async def _join_owned_cli_tasks(module, *, rounds: int = 10) -> None:
     # Late cleanup is retained asynchronous work; give it the loop before any
     # blocking death probe or simulated holder exit in these tests.
-    tasks = tuple(module._RETAINED_CLI_TASKS)
-    if tasks:
+    # A joined task can retain another: a spawn that finishes after its caller unwound hands
+    # its child to a cleanup task from its done-callback. So join until nothing is retained.
+    for _ in range(rounds):
+        tasks = tuple(module._RETAINED_CLI_TASKS)
+        if not tasks:
+            return
         await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=10.0)
+        # From Python 3.12, gathering tasks that are all done completes without yielding to
+        # the loop, so a done task's callbacks (the one that forgets it, and the one that
+        # retains its cleanup) would never run between rounds. Let them run.
+        await asyncio.sleep(0)
+    raise AssertionError(f"CLI tasks were still retained after {rounds} joins")
 
 
 def _exit_the_holder(lease) -> None:
@@ -906,8 +1113,12 @@ async def test_an_abandoned_child_without_a_start_time_keeps_the_lock_when_its_e
     async def _end_raises(proc, *args, **kwargs):
         raise RuntimeError("the group could not be signalled")
 
+    def _caller_end_raises(proc, *args, **kwargs):
+        raise RuntimeError("the child could not be signalled")
+
     _cancel_the_caller_as_the_spawn_finishes(monkeypatch, first, pids)
     monkeypatch.setattr(_cli_subprocess, "admit_subagent", _keep_lease)
+    monkeypatch.setattr(_cli_subprocess, "_end_group_with_evidence", _caller_end_raises)
     monkeypatch.setattr(_cli_subprocess, "observe_spawned", _no_start_time)
     monkeypatch.setattr(_cli_subprocess, "_SPAWN_OBSERVATION_BUDGET", 0.05)
     monkeypatch.setattr(_cli_subprocess, "end_child_group", _end_raises)
