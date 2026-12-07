@@ -664,9 +664,9 @@ async def start_session(
     """Start session *name* in *terminal* and run it until its program exits; its exit status
     (128 + N when signal N ended the program).
 
-    Refused, with nothing recorded: a live session already holds the name or the terminal;
-    the profile does not run Claude Code or Codex; the account does not resolve; the
-    account's slot is taken.
+    Refused, with nothing recorded: the store has no sessions table; a live session already
+    holds the name or the terminal; the profile does not run Claude Code or Codex; the account
+    does not resolve; the account's slot is taken.
     """
     validate_session_name(name)
     store = _store_factory(store)
@@ -683,6 +683,13 @@ async def start_session(
         parent_env=parent_env,
     )
     async with store() as db:
+        if not await _present(db):
+            # Checked before the slot is taken: nothing could record the session.
+            raise InteractiveSessionError(
+                "unavailable",
+                f"the state store has no {_TABLE} table (it was opened without applying the "
+                "schema), so the session cannot be recorded; nothing was started.",
+            )
         _refuse_held(name, terminal, await _clear_dead(db, name=name, terminal=terminal))
     lease = await _take_slot(launch)
     try:
