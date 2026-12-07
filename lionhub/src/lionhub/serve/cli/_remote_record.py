@@ -173,11 +173,12 @@ async def close_row(
 ) -> bool:
     """Move remote *row* to *status*, read from the remote, unless it has already left running.
 
-    The row's run.json is closed the same way, with *outputs* and *error* when they are
-    given, whether or not the row moved: a row another path already closed still has its
-    run.json closed here if it reads running. A run.json that cannot be written is named in a
-    warning when it was to carry *outputs* or *error*, which the row does not hold. Returns
-    whether the row moved.
+    The row's run.json is closed with the status the row ends up holding, and with *outputs*
+    and *error* when they are given: *status* when the row moved, and the row's own status,
+    read back, when another path had already closed it. A row that did not move and still
+    reads running leaves its run.json running too. A run.json left open or not written is
+    named in a warning when it was to carry *outputs* or *error*, which the row does not hold.
+    Returns whether the row moved.
     """
     metadata = row.get("node_metadata") if isinstance(row.get("node_metadata"), dict) else {}
     remote_id = metadata.get("remote_invocation_id")
@@ -195,14 +196,23 @@ async def close_row(
         extra_fields={"ended_at": time.time()},
     )
     run_id = metadata.get("run_id")
-    if isinstance(run_id, str):
-        try:
-            close_manifest(run_id, status, outputs=outputs, error=error)
-        except (OSError, ValueError) as exc:
-            # The row holds the outcome; a run directory that is gone or unreadable
-            # costs the listing only, unless the run.json was to carry what the row does not.
+    if not isinstance(run_id, str):
+        return bool(moved)
+    held = status
+    if not moved:
+        current = await db.get_invocation(row["id"])
+        held = current.get("status") if current else None
+        if not isinstance(held, str) or held == "running":
             if outputs is not None or error is not None:
-                warn(f"run {run_id}: run.json was not closed ({exc})")
+                warn(f"run {run_id}: run.json was not closed (the row reads {held!r})")
+            return False
+    try:
+        close_manifest(run_id, held, outputs=outputs, error=error)
+    except (OSError, ValueError) as exc:
+        # The row holds the outcome; a run directory that is gone or unreadable
+        # costs the listing only, unless the run.json was to carry what the row does not.
+        if outputs is not None or error is not None:
+            warn(f"run {run_id}: run.json was not closed ({exc})")
     return bool(moved)
 
 
