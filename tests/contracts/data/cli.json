@@ -3440,6 +3440,7 @@
                 "migrate",
                 "null-content",
                 "prune",
+                "runs",
                 "stats",
                 "terminal-consumer",
                 "vacuum",
@@ -3670,6 +3671,60 @@
                 }
               ],
               "subparsers": {}
+            },
+            "runs": {
+              "prog": "li state runs",
+              "actions": [
+                "@fixture/help-option",
+                {
+                  "option_strings": [],
+                  "dest": "runs_command",
+                  "required": true,
+                  "nargs": "A...",
+                  "default": null,
+                  "choices": [
+                    "list",
+                    "remove"
+                  ],
+                  "help": null
+                }
+              ],
+              "subparsers": {
+                "list": {
+                  "prog": "li state runs list",
+                  "actions": [
+                    "@fixture/help-option",
+                    {
+                      "option_strings": [
+                        "--older-than"
+                      ],
+                      "dest": "older_than",
+                      "required": false,
+                      "nargs": null,
+                      "default": null,
+                      "choices": null,
+                      "help": "List only runs older than N days. Omit to list every run."
+                    }
+                  ],
+                  "subparsers": {}
+                },
+                "remove": {
+                  "prog": "li state runs remove",
+                  "actions": [
+                    "@fixture/help-option",
+                    {
+                      "option_strings": [],
+                      "dest": "run_id",
+                      "required": true,
+                      "nargs": null,
+                      "default": null,
+                      "choices": null,
+                      "help": "The run's full id; a prefix is refused."
+                    }
+                  ],
+                  "subparsers": {}
+                }
+              }
             },
             "doctor": {
               "prog": "li state doctor",

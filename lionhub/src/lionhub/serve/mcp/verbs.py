@@ -916,6 +916,14 @@ _IRREVERSIBLE_LOSS = (
 )
 
 
+# A removed run directory takes the run's checkpoint, artifacts and workspaces with it, and
+# no later call can bring them back for the caller that asked for the removal.
+_RUN_FILES_LOSS = (
+    "it deletes a run's directory, with its checkpoint, artifacts and workspaces, and "
+    "nothing a machine result could say would give a caller back what its own call removed"
+)
+
+
 ABSENT: tuple[AbsentVerb, ...] = (
     AbsentVerb(
         name="schedule.run",
@@ -968,6 +976,17 @@ ABSENT: tuple[AbsentVerb, ...] = (
         ("null-content",),
         "Reclaiming the space held by old message bodies.",
         _IRREVERSIBLE_LOSS,
+    ),
+    *_absent(
+        "state.runs",
+        ("list",),
+        "Run directories by age, with each one's status and size.",
+    ),
+    *_absent(
+        "state.runs",
+        ("remove",),
+        "Removing one finished run's directory.",
+        _RUN_FILES_LOSS,
     ),
     *_absent(
         "studio",
