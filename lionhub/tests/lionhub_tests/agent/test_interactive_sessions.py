@@ -432,6 +432,39 @@ def test_a_compatibility_open_without_the_table_reads_as_no_sessions(env):
     assert "interactive_sessions" not in tables
 
 
+def test_a_start_on_a_store_without_the_table_is_refused_before_the_slot(env, monkeypatch):
+    """A store that holds no sessions table (opened without applying the schema) refuses a
+    start as unavailable, naming the table, before the account's slot is taken and before
+    anything is launched."""
+    env.profile("worker", model="claude_code/sonnet", account="alpha")
+    _cap(env, "alpha", 1)
+    _run(sessions_ensure_table(env))
+    with sqlite3.connect(env.db_path) as conn:
+        conn.execute("DROP TABLE interactive_sessions")
+    taken = []
+    take_slot = sessions._take_slot
+
+    async def counting(launch):
+        taken.append(launch)
+        return await take_slot(launch)
+
+    monkeypatch.setattr(sessions, "_take_slot", counting)
+    with pytest.raises(InteractiveSessionError) as caught:
+        _run(
+            sessions.start_session(
+                "work",
+                profile="worker",
+                terminal="/dev/ttys001",
+                cwd=env.work,
+                store=lambda: StateDB(env.db_path, readonly=True),
+            )
+        )
+    assert caught.value.kind == "unavailable"
+    assert "interactive_sessions" in str(caught.value)
+    assert taken == []
+    assert not (env.tmp / "launches.jsonl").exists()
+
+
 # ---- the account's slot -----------------------------------------------------------------
 
 
