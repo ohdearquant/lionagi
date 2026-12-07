@@ -13,6 +13,7 @@ import os
 import secrets
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -1194,6 +1195,56 @@ def _safe_pgid(proc: Any) -> int | None:
     return pid
 
 
+_CHILD_SIGNALS = {"terminate": "SIGTERM", "kill": "SIGKILL"}
+# The handles signalled by pid, bound once: a name patched later (a test that forbids
+# process creation replaces ``subprocess.Popen``) leaves the check below working.
+_PID_SIGNALLED_HANDLES = (subprocess.Popen, asyncio.subprocess.Process)
+
+
+def _signal_child(
+    proc: Any,
+    action: Literal["terminate", "kill"],
+    witnesses: tuple[tuple[int, float], ...] = (),
+) -> None:
+    """Terminate or kill the direct child without collecting its exit status.
+
+    ``subprocess.Popen.send_signal`` polls the child before it signals, and
+    asyncio's ``Process.terminate`` and ``kill`` go through it. A poll that
+    finds the child already exited reaps it, so the event loop's child watcher
+    then finds no status and reports 255 for a child that may have exited 0. A
+    ``Popen`` or an asyncio ``Process`` is therefore signalled by pid with
+    ``os.kill`` and never polled here, and only while the pid still names the
+    child:
+
+    - When *witnesses* record the child's start time, the process at the pid
+      must still be that child, read by the same identity check the group
+      signal uses. A zombie of the child reads as gone and is left alone: it
+      has already exited, so a signal would change nothing. A probe that could
+      not be read is not a mismatch and falls back to the guard below.
+    - Otherwise the guard is that ``returncode`` is still None. A watcher that
+      reaps on its own thread sets ``returncode`` a moment after it collects
+      the status, and the pid is free in between. Signalling another process
+      through it would need the kernel to issue that pid again within that
+      moment; Linux and macOS issue pids in increasing order, so that takes a
+      wrap of the whole pid space.
+
+    Any other handle, and every handle on Windows, is signalled through its own
+    ``terminate`` or ``kill`` as before.
+    """
+    if os.name == "nt" or not isinstance(proc, _PID_SIGNALLED_HANDLES):
+        getattr(proc, action)()
+        return
+    if proc.returncode is not None:
+        return
+    pid = proc.pid
+    recorded = next((created for member, created in witnesses if member == pid), None)
+    if recorded is not None:
+        state, member = _pinned_group_identity(pid, pid)
+        if state == "gone" or (state == "found" and member != (pid, recorded)):
+            return
+    os.kill(pid, getattr(signal, _CHILD_SIGNALS[action]))
+
+
 def terminate_process_group(
     proc: Any,
     *,
@@ -1225,14 +1276,14 @@ def terminate_process_group(
                 signal_group_if_witnessed(pgid, witnesses, signal.SIGKILL)
         finally:
             with contextlib.suppress(ProcessLookupError, OSError):
-                proc.kill()
+                _signal_child(proc, "kill", witnesses)
         return
     # sig_first only; caller drives the wait + SIGKILL escalation.
     try:
         signal_group_if_witnessed(pgid, witnesses, sig_first)
     finally:
         with contextlib.suppress(ProcessLookupError):
-            proc.terminate()
+            _signal_child(proc, "terminate", witnesses)
 
 
 # How often the polls below re-read state. The first look is fast, so
@@ -1390,7 +1441,9 @@ async def aterminate_process_group(
                 )
         finally:
             with contextlib.suppress(ProcessLookupError, OSError):
-                _guard_signal(signal_gate, proc.kill, skipped=None)
+                _guard_signal(
+                    signal_gate, lambda: _signal_child(proc, "kill", witnesses), skipped=None
+                )
         return
     # A failed initial group signal does not remove the spawn-bound witnesses.
     # Keep the child cleanup independent and retry an unexpected failure only
@@ -1409,7 +1462,9 @@ async def aterminate_process_group(
         # A terminate that fails leaves the forced kill below to end the child.
         try:
             with contextlib.suppress(ProcessLookupError, OSError):
-                _guard_signal(signal_gate, proc.terminate, skipped=None)
+                _guard_signal(
+                    signal_gate, lambda: _signal_child(proc, "terminate", witnesses), skipped=None
+                )
         except BaseException as exc:
             if group_error is not None:
                 _attach_prior_group_error(exc, group_error)
@@ -1445,7 +1500,9 @@ async def aterminate_process_group(
                 group_error = exc
             finally:
                 with contextlib.suppress(ProcessLookupError, OSError):
-                    _guard_signal(signal_gate, proc.kill, skipped=None)
+                    _guard_signal(
+                        signal_gate, lambda: _signal_child(proc, "kill", witnesses), skipped=None
+                    )
             with move_on_after(grace), contextlib.suppress(Exception):
                 await _await_child_exit(proc)
     except BaseException as exc:
