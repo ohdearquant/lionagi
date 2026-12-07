@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,6 +26,7 @@ from lionhub.orchestration.flow.checkpoint import (
     load_checkpoint,
     resolve_checkpoint_target,
 )
+from lionhub.orchestration.flow.workspace_files import artifact_dir_digest
 from lionhub.serve.cli.orchestrate._orchestration import (
     OrchestrationEnv,
     start_live_persist,
@@ -1346,6 +1348,15 @@ async def test_checkpoint_spawned_node_name_collision_does_not_overwrite_planned
         )
 
     data = load_checkpoint(env.run.checkpoint_path)
+    # The completed op's directory was digested when it completed, its response file left
+    # out, and that file, written once the graph ended, has a digest of its own.
+    critic_dir = env.run.agent_artifact_dir("critic")
+    critic = data["ops"]["critic"]
+    assert critic.pop("files_sha256") == artifact_dir_digest(critic_dir, skip="critic.md")
+    assert (
+        critic.pop("response_sha256")
+        == hashlib.sha256((critic_dir / "critic.md").read_bytes()).hexdigest()
+    )
     # The planned entry must still read "completed" -- not clobbered to
     # "failed" by the same-named spawned child that completed after it.
     assert data["ops"] == {

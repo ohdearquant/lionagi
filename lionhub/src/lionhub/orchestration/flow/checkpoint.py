@@ -36,9 +36,11 @@ except ImportError:  # pragma: no cover - Windows
 __all__ = (
     "CHECKPOINT_VERSION",
     "CHILD_FLOWS_FILENAME",
+    "FILES_SHA256_KEY",
     "ITEMS_KEY",
     "ITEM_EVENTS_KEY",
     "MANIFEST_REVISION_KEY",
+    "RESPONSE_SHA256_KEY",
     "RUN_LEASE_FILENAME",
     "SCOPE_WORKSPACES_KEY",
     "CheckpointWriter",
@@ -66,6 +68,10 @@ ITEM_EVENTS_KEY = "item_events"
 MANIFEST_REVISION_KEY = "manifest_revision"
 # The run directory's view of those rows, rewritten after each change.
 CHILD_FLOWS_FILENAME = "child-flows.json"
+# The op entry keys holding the digest of the op's artifact directory, taken when it
+# completed, and of the response file the run wrote there once the graph ended.
+FILES_SHA256_KEY = "files_sha256"
+RESPONSE_SHA256_KEY = "response_sha256"
 _CHILD_FLOWS_SCHEMA_VERSION = 1
 
 # Every checkpoint read uses this limit with run_sync, including future
@@ -197,6 +203,7 @@ class CheckpointWriter:
         artifact_dir: str | None = None,
         artifacts: list[dict[str, Any]] | None = None,
         artifacts_complete: bool = True,
+        files_sha256: str | None = None,
     ) -> None:
         """Record one planned op's outcome and persist the whole checkpoint atomically.
 
@@ -212,12 +219,20 @@ class CheckpointWriter:
         *artifacts*, when given, is what the op left in the run's artifact store, and
         *artifacts_complete* is False when a limit stopped its collection (ADR-0069
         Amendment 6 H6); both are written on the entry.
+
+        *files_sha256* is the digest of the op's artifact directory, taken when the op
+        completed in the run that ran it (:func:`~lionhub.orchestration.flow.workspace_files.artifact_dir_digest`);
+        a resume compares it before a worker reads that directory. A call that passes none
+        keeps the digest the entry holds and the response file's beside it, so an op an
+        earlier run completed is never digested again.
         """
         async with self._lock:
             entry: dict[str, Any] = {"agent_id": agent_id, "status": status, "response": response}
             if artifacts is not None:
                 entry["artifacts"] = list(artifacts)
                 entry["artifacts_complete"] = artifacts_complete
+            if files_sha256 is not None:
+                entry[FILES_SHA256_KEY] = files_sha256
             prior = self.ops.get(agent_id)
             if isinstance(prior, dict):
                 if artifact_dir is None:
@@ -225,9 +240,31 @@ class CheckpointWriter:
                 for key in ("execution", "settings", "group", "inputs"):
                     if key in prior:
                         entry[key] = prior[key]
+                if files_sha256 is None:
+                    for key in (FILES_SHA256_KEY, RESPONSE_SHA256_KEY):
+                        if key in prior:
+                            entry[key] = prior[key]
             if artifact_dir is not None:
                 entry["artifact_dir"] = artifact_dir
             await self._write_locked(ops={**self.ops, agent_id: entry}, flow_context=flow_context)
+
+    async def record_response_digests(self, digests: dict[str, str]) -> None:
+        """Write each sha256 in *digests* on its op's entry as the digest of the response
+        file the run wrote into that op's artifact directory once the graph ended, and persist
+        the checkpoint. An entry that is not completed, or holds no digest of its directory, is
+        left as it is.
+        """
+        async with self._lock:
+            ops = dict(self.ops)
+            for agent_id, digest in digests.items():
+                entry = ops.get(agent_id)
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("status") == "completed"
+                    and FILES_SHA256_KEY in entry
+                ):
+                    ops[agent_id] = {**entry, RESPONSE_SHA256_KEY: digest}
+            await self._write_locked(ops=ops)
 
     async def record_spawned(
         self,
