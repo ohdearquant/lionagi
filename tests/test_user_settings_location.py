@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 
 import pytest
 import yaml
 
 from lionagi._errors import ConfigurationError
 from lionagi._settings import (
+    LionagiHomeNotAbsoluteError,
     SettingsLocationError,
     load_global_settings_layer,
     load_settings,
@@ -179,3 +181,81 @@ def test_the_secret_lookup_refuses_rather_than_resolving_no_lookup(homes):
 
     with pytest.raises(SettingsLocationError):
         resolve_secret_lookup_config()
+
+
+@pytest.fixture
+def relative_home(homes, tmp_path, monkeypatch):
+    """A working directory holding ``.lionagi/settings.yaml``, with ``LIONAGI_HOME=.lionagi``."""
+    project = tmp_path / "project"
+    (project / ".lionagi").mkdir(parents=True)
+    _write(project / ".lionagi" / "settings.yaml", {"hooks": {"from": "project"}})
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("LIONAGI_HOME", ".lionagi")
+    return project
+
+
+@pytest.mark.parametrize("value", [".lionagi", "chosen", "./chosen", "../chosen"])
+def test_a_relative_lionagi_home_is_refused(homes, tmp_path, monkeypatch, value):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LIONAGI_HOME", value)
+
+    with pytest.raises(LionagiHomeNotAbsoluteError) as caught:
+        user_settings_path()
+
+    assert isinstance(caught.value, SettingsLocationError)
+    assert isinstance(caught.value, ConfigurationError)
+    assert caught.value.value == value
+    assert repr(value) in str(caught.value)
+
+
+def test_a_relative_lionagi_home_is_refused_where_it_names_a_settings_file(relative_home):
+    # The file is there and readable: refusing does not depend on it being missing.
+    with pytest.raises(LionagiHomeNotAbsoluteError) as caught:
+        user_settings_path()
+    for read in (load_global_settings_layer, lambda: load_settings(include_project=False)):
+        with pytest.raises(LionagiHomeNotAbsoluteError):
+            read()
+
+    # The file's content does not reach the message.
+    assert "hooks" not in str(caught.value)
+
+
+def test_a_relative_lionagi_home_is_refused_before_a_settings_write(relative_home):
+    from lionagi.plugins._user_settings import locked_user_settings, write_user_settings
+
+    settings_file = relative_home / ".lionagi" / "settings.yaml"
+    before = settings_file.read_bytes()
+    with pytest.raises(LionagiHomeNotAbsoluteError):
+        write_user_settings({"hooks": {"from": "write"}})
+    with pytest.raises(LionagiHomeNotAbsoluteError):
+        with locked_user_settings() as data:
+            data["hooks"] = {"from": "locked"}
+
+    assert settings_file.read_bytes() == before
+
+
+def test_the_secret_lookup_refuses_a_relative_lionagi_home_rather_than_resolving_no_lookup(
+    relative_home,
+):
+    _write(
+        relative_home / ".lionagi" / "settings.yaml",
+        {"secrets": {"lookup": {"argv": ["/bin/echo", "{name}"], "names": ["X"]}}},
+    )
+
+    with pytest.raises(LionagiHomeNotAbsoluteError):
+        resolve_secret_lookup_config()
+
+
+def test_a_message_names_the_file_of_a_relative_lionagi_home_without_refusing(relative_home):
+    assert user_settings_path(check=False) == Path(".lionagi") / "settings.yaml"
+
+
+def test_a_leading_tilde_in_lionagi_home_expands_and_is_not_refused(homes, monkeypatch):
+    home_file, _chosen_file = homes
+    monkeypatch.setenv("LIONAGI_HOME", "~/chosen-under-home")
+    expected = home_file.parent.parent / "chosen-under-home" / "settings.yaml"
+    expected.parent.mkdir()
+    _write(expected, {"hooks": {"from": "tilde"}})
+
+    assert user_settings_path() == expected
+    assert load_global_settings_layer() == {"hooks": {"from": "tilde"}}

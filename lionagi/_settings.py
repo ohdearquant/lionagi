@@ -17,6 +17,7 @@ from lionagi._paths import is_account_lionagi_dir
 from lionagi.libs.nested import deep_merge as _deep_merge_impl
 
 __all__ = (
+    "LionagiHomeNotAbsoluteError",
     "SettingsLocationError",
     "find_project_settings_file",
     "load_global_settings_layer",
@@ -45,6 +46,29 @@ class SettingsLocationError(ConfigurationError):
         )
 
 
+class LionagiHomeNotAbsoluteError(SettingsLocationError):
+    """``LIONAGI_HOME`` is a relative path, so the settings file would follow the working directory.
+
+    A relative value resolves against the directory of whichever process reads it, and from a
+    project checkout that makes a file inside the project the user-level settings layer, the
+    layer that holds trusted hook commands, plugin trust records and ``secrets.lookup``. It is a
+    :class:`SettingsLocationError`, so every reader that refuses rather than run on no settings
+    refuses here too.
+    """
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+        self.path = Path(value).expanduser() / "settings.yaml"
+        self.home_path = Path.home() / ".lionagi" / "settings.yaml"
+        ConfigurationError.__init__(
+            self,
+            f"LIONAGI_HOME is set to {value!r}, a relative path, so the user settings file "
+            f"{self.path} would be read from whichever directory a process starts in. lionagi "
+            "refuses rather than take trusted settings from the working directory. Set "
+            "LIONAGI_HOME to an absolute path, or unset it.",
+        )
+
+
 def user_settings_path(*, check: bool = True) -> Path:
     """The user-level settings file: ``settings.yaml`` in ``LIONAGI_HOME``.
 
@@ -54,6 +78,8 @@ def user_settings_path(*, check: bool = True) -> Path:
     this path, read with ``check=False`` so that naming it never raises.
 
     Raises:
+        LionagiHomeNotAbsoluteError: ``check`` is true and ``LIONAGI_HOME`` is a relative path
+            after a leading ``~`` is expanded.
         SettingsLocationError: ``check`` is true, ``LIONAGI_HOME`` is set, its ``settings.yaml``
             does not exist and ``~/.lionagi/settings.yaml`` does.
     """
@@ -62,6 +88,8 @@ def user_settings_path(*, check: bool = True) -> Path:
     if not configured:
         return home_path
     path = Path(configured).expanduser() / "settings.yaml"
+    if check and not path.is_absolute():
+        raise LionagiHomeNotAbsoluteError(configured)
     if (
         check
         and not os.path.lexists(path)

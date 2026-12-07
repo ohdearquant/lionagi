@@ -141,21 +141,22 @@ async def _compile_revision(
                     f"sensitive input {name!r} requires a reference resolver"
                 )
 
-    validate_for_launch = check_only or expected_spec is not None
-    if validate_for_launch:
-        from .workflow_defs import _validate_spec
+    # Every route validates the stored spec before compiling, so a direct run refuses what
+    # check-run refuses. ``expected_spec`` only adds the stale-revision comparison.
+    from .workflow_defs import _validate_spec
 
-        try:
-            if (
-                expected_spec is not None
-                and canonical_workflow_json(expected_spec) != revision.canonical_spec
-            ):
-                raise WorkflowCompileError(
-                    "The saved workflow has changed. Reopen it before running."
-                )
-            _validate_spec(spec)
-        except (TypeError, ValueError) as exc:
-            raise WorkflowCompileError(str(exc)) from exc
+    try:
+        if (
+            expected_spec is not None
+            and canonical_workflow_json(expected_spec) != revision.canonical_spec
+        ):
+            raise WorkflowCompileError("The saved workflow has changed. Reopen it before running.")
+        _validate_spec(spec)
+    except (TypeError, ValueError) as exc:
+        # A refusal that names a node keeps it, so the caller can mark that node.
+        if isinstance(exc.__cause__, WorkflowCompileError):
+            raise exc.__cause__ from None
+        raise WorkflowCompileError(str(exc)) from exc
 
     async def resolve_engine(ref: str) -> dict[str, Any] | None:
         return await engine_defs.get_engine_def(ref) or await engine_defs.get_engine_def_by_name(
@@ -171,7 +172,7 @@ async def _compile_revision(
         check_only=check_only,
         record_profiles=record_profiles,
     )
-    if validate_for_launch and not graph.internal_nodes:
+    if not graph.internal_nodes:
         raise WorkflowCompileError("The workflow has no executable nodes.")
     return graph, node_ids, build_early_graph(spec), spec
 
