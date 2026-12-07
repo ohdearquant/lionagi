@@ -78,7 +78,11 @@ from lionhub.providers._cli_subprocess import (
     make_cli_flag as make_cli_flag,
 )
 from lionhub.providers._empty_turn import empty_turn_chunk, empty_turn_error, is_empty_turn
-from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, SubagentWorkload
+from lionhub.providers._subagent_admission import (
+    DEFAULT_WORKLOAD,
+    SubagentWorkload,
+    refuse_heavy_confinement_at_light,
+)
 
 from ._codex_permissions import (
     NETWORK_PROXY_FEATURE,
@@ -2272,6 +2276,11 @@ class CodexCodeRequest(BaseModel):
     )
 
     # ── validators ────────────────────────────────────────────────
+
+    @model_validator(mode="after")
+    def _refuse_heavy_confinement_at_light(self):
+        refuse_heavy_confinement_at_light(self.workload, self.confinement)
+        return self
 
     @field_validator("reasoning_effort", "plan_mode_reasoning_effort", mode="before")
     @classmethod

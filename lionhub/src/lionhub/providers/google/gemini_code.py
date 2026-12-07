@@ -49,7 +49,11 @@ from lionhub.providers._cli_subprocess import (
     resolve_cli_workspace,
     validate_message_prompt,
 )
-from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, SubagentWorkload
+from lionhub.providers._subagent_admission import (
+    DEFAULT_WORKLOAD,
+    SubagentWorkload,
+    refuse_heavy_confinement_at_light,
+)
 
 # CONTEXT_WINDOWS is defined in ._config and re-exported here.
 from ._agy_models import resolve_agy_model
@@ -514,6 +518,12 @@ class GeminiCodeRequest(BaseModel):
             "agent counts against. None (the default) follows `workload`."
         ),
     )
+
+    @model_validator(mode="after")
+    def _refuse_heavy_confinement_at_light(self):
+        refuse_heavy_confinement_at_light(self.workload, self.confinement)
+        return self
+
     profile_deny_read: list[str] = Field(
         default_factory=list,
         exclude=True,
@@ -685,6 +695,9 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> str:
         if stderr or incomplete:
             raise ValueError("Model listing reported a diagnostic or incomplete output")
 
+    refuse_heavy_confinement_at_light(
+        profile.get("workload", DEFAULT_WORKLOAD), profile.get("confinement")
+    )
     try:
         async with asyncio.timeout(_MODEL_LIST_TIMEOUT):
             leg = resolve_leg_account(
