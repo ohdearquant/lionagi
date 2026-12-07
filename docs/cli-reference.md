@@ -225,6 +225,14 @@ it, and the `final_state`; a `--notify` notice carries that state as
 `completion_marker: {file, text, max_continuations}`, and each flag wins over its
 field. `li o flow` and `li o fanout` do not take these flags.
 
+A profile that sets `completion_status: true` asks the model, in its system prompt, to
+end its final message with a line of its own: `Completion: done` or
+`Completion: incomplete`. When the run ends normally and the last line of its final
+message reads `Completion: incomplete`, the run ends `failed` with the reason
+`run.failed.ended_incomplete` and exits 1. A final message without the line reads as
+done. The key is off by default, and a profile without it gets neither the request nor
+the check. A run whose completion marker ends it `completed_empty` keeps that end.
+
 `--context-from` resolves the ref in order — session id, branch id, run id, then file path — erroring loudly on an unresolvable or ambiguous (2+ match) ref rather than spawning with silently-missing context. Distillation is mechanical (no LLM): a saved artifact/summary verbatim if it fits, else the initial instruction plus final assistant message, else a loudly-marked head/tail truncation.
 
 ```bash

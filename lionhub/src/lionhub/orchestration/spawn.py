@@ -1027,6 +1027,10 @@ class AgentProfile:
     account_fallback: tuple[str, ...] = ()
     """Accounts a ``li agent`` run of this role moves to, in order, when ``account`` refuses its
     first turn for quota (profile ``account_fallback``; docs/internals/subscription-accounts.md)."""
+    completion_status: bool = False
+    """Ask a ``li agent`` run of this role to end its final message with ``Completion: done`` or
+    ``Completion: incomplete``, and end one that reports ``incomplete`` as failed
+    (``lionhub.orchestration.completion_status``, ADR-0064)."""
 
 
 def _refuse_orchestrated_scratch(profile: AgentProfile | None) -> None:
@@ -1201,6 +1205,8 @@ def profile_config(profile: AgentProfile) -> dict[str, Any]:
         config["require_hooks"] = True
     if profile.completion_marker is not None:
         config["completion_marker"] = profile.completion_marker
+    if profile.completion_status:
+        config["completion_status"] = True
     return config
 
 
@@ -1495,6 +1501,20 @@ def _parse_profile_require_hooks(name: str, frontmatter: dict) -> bool:
 
     warn(f"agent profile {name!r}: require_hooks {raw!r} is not true or false; requiring")
     return True
+
+
+def _parse_profile_completion_status(name: str, frontmatter: dict) -> bool:
+    """Validate the profile flag. Absent, it is off; a value other than true or false, an
+    empty one included, warns and leaves it off, so the run ends as it would without the key."""
+    if "completion_status" not in frontmatter:
+        return False
+    raw = frontmatter["completion_status"]
+    if isinstance(raw, bool):
+        return raw
+    from lionhub.orchestration.console import warn
+
+    warn(f"agent profile {name!r}: completion_status {raw!r} is not true or false; leaving it off")
+    return False
 
 
 def _parse_profile_account_connectors(name: str, raw: Any) -> tuple[str, ...]:
@@ -2775,6 +2795,7 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
         require_hooks=_parse_profile_require_hooks(name, frontmatter),
         completion_marker=frontmatter.get("completion_marker"),
         account_fallback=_parse_profile_account_fallback(name, frontmatter, account),
+        completion_status=_parse_profile_completion_status(name, frontmatter),
         extra={
             k: v
             for k, v in frontmatter.items()
@@ -2805,6 +2826,7 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
                 "require_hooks",
                 "completion_marker",
                 "account_fallback",
+                "completion_status",
             )
         },
     )

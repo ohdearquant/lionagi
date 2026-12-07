@@ -68,6 +68,9 @@
     "lionhub/src/lionhub/orchestration/completion_marker.py": [
       "__all__ = (\n    \"CLEARED\",\n    \"MARKER_READ_BYTES\",\n    \"MAX_CONTINUATIONS\",\n    \"MAX_MARKER_TEXT_CHARS\",\n    \"MISSING\",\n    \"OUTSIDE\",\n    \"PRESENT\",\n    \"CompletionMarker\",\n    \"CompletionMarkerPresentError\",\n    \"check_marker\",\n    \"continuation_prompt\",\n    \"resolve_completion_marker\",\n)"
     ],
+    "lionhub/src/lionhub/orchestration/completion_status.py": [
+      "__all__ = (\n    \"COMPLETION_STATUS_INSTRUCTION\",\n    \"DONE\",\n    \"INCOMPLETE\",\n    \"RunEndedIncompleteError\",\n    \"read_completion_status\",\n    \"with_completion_status_instruction\",\n)"
+    ],
     "lionhub/src/lionhub/orchestration/console.py": [
       "__all__ = (\n    \"configure_cli_logging\",\n    \"progress\",\n    \"hint\",\n    \"warn\",\n    \"log_error\",\n)"
     ],
@@ -216,6 +219,11 @@
       "check_marker",
       "continuation_prompt",
       "resolve_completion_marker"
+    ],
+    "lionhub/src/lionhub/orchestration/completion_status.py": [
+      "RunEndedIncompleteError",
+      "read_completion_status",
+      "with_completion_status_instruction"
     ],
     "lionhub/src/lionhub/orchestration/console.py": [
       "configure_cli_logging"
