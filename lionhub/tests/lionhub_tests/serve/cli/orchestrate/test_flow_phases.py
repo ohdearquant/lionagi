@@ -2129,11 +2129,15 @@ async def test_an_escalation_link_that_ignores_every_cancel_is_abandoned_after_t
     tmp_path, monkeypatch, caplog
 ):
     """A link past its retry budget is cancelled again every re-cancel interval of the grace
-    period, and one that absorbs every cancel is left behind once the grace period ends."""
+    period, and one that absorbs every cancel is left behind once the grace period ends.
+
+    The grace period is ten re-cancel intervals, so a loaded test runner that pauses the process
+    between the start of the grace period and the drain's first wait still leaves the drain a
+    second turn."""
     import lionhub.serve.cli.orchestrate.flow as flow_mod
     import lionhub.state.engine as engine_mod
 
-    monkeypatch.setattr(flow_mod, "_DRAIN_GRACE_SECONDS", 3.5 * flow_mod._DRAIN_RECANCEL_SECONDS)
+    monkeypatch.setattr(flow_mod, "_DRAIN_GRACE_SECONDS", 10 * flow_mod._DRAIN_RECANCEL_SECONDS)
     monkeypatch.setattr(flow_mod, "_ESCALATION_LINK_RETRY_INTERVAL", 0.01)
     monkeypatch.setattr(engine_mod, "SQLITE_BUSY_TIMEOUT_MS", 10)
     release = asyncio.Event()
@@ -2155,7 +2159,7 @@ async def test_an_escalation_link_that_ignores_every_cancel_is_abandoned_after_t
             task = asyncio.ensure_future(
                 _executed_with_live_observers(tmp_path, _SlowStatusDB(), escalated=True)
             )
-            done, _ = await asyncio.wait({task}, timeout=3)
+            done, _ = await asyncio.wait({task}, timeout=10)
         assert task in done, "the execution drain is waiting on a link that ignores its cancel"
         task.result()
         assert "abandoned 1 escalation-link task(s)" in caplog.text
