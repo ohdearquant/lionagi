@@ -87,6 +87,17 @@ write closes a dead row at that read: `ended_at` is the read's time and the reas
 `found_dead`. A read that cannot write, the machine channel's read-only open among them, reports
 the row the same way and marks the end as not recorded.
 
+Before the store write that records the program's pid, which can wait on a lock, the launcher
+writes the pid, its start time and the launcher's process group to
+`LIONAGI_HOME/sessions/<row id>/launch.json`, in a directory only its user can open, as one
+write renamed into place. A read that finds the launcher gone and no pid recorded takes the pid
+from that file when it is the program of the row's current launch: alive with the start time in
+the file, started no earlier than the row, and in the launcher's process group. The row is then
+live, with that pid recorded, and `end` re-checks its start time as for any row; otherwise the
+row is closed as found dead. The file is removed when the launcher records the end, when a read
+takes its pid, and when the row is found dead. A launcher killed between the program's start and
+that rename still leaves a program no read can find.
+
 ### D5: Resume
 
 `li session resume NAME [--account ACCOUNT]` relaunches an ended session's conversation in the
@@ -158,6 +169,11 @@ run as they do in a session started by hand; lionagi gives them no path of its o
   launcher is killed and the program then exits, with the row found dead at the next read.
 - A read that can write closes a dead row with its own time; a read-only read reports it without
   writing.
+- A launcher killed after it wrote the launch file and before it recorded the pid leaves a
+  program that `end` stops. A launch file is not taken when its pid is dead, carries another
+  start time, started before the row, is in another process group, or was written for another
+  launch; the row is then found dead and the process is left alone. The file is gone once the
+  launcher records the end.
 - A store at version 11 without the table answers an empty list and not found, through a
   read-only open and through the compatibility open, and neither creates the table.
 - The account's token appears in the program's environment and nowhere in the stored row or the
