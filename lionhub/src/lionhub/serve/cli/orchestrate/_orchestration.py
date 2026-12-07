@@ -2067,7 +2067,7 @@ async def build_worker_branch(
         if (
             getattr(env, "team_data", None)
             and EndpointRegistry.canonical_provider(w_imodel.endpoint.config.provider) == "codex"
-            and (teams_dir := str(_team_module.TEAMS_DIR.resolve())) not in add_dir
+            and (teams_dir := str(_team_module.teams_root().resolve())) not in add_dir
         ):
             add_dir.append(teams_dir)
 
