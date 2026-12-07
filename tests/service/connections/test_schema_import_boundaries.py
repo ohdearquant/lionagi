@@ -100,3 +100,35 @@ assert EndpointRegistry._loaded is False
 assert EndpointRegistry._entries == []
 """
     _run_fresh(script)
+
+
+def test_importing_schema_only_modules_leaves_the_warning_filters_alone() -> None:
+    # A filter installed at import time would silence warnings for every module the
+    # process loads afterwards, not only the one that installed it.
+    modules = [_module_name(path) for path in _schema_files()]
+    script = f"""
+import importlib
+import warnings
+
+before = list(warnings.filters)
+for module in {json.dumps(modules)}:
+    importlib.import_module(module)
+    added = [entry for entry in warnings.filters if entry not in before]
+    assert added == [], (module, added)
+"""
+    _run_fresh(script)
+
+
+def test_importing_schema_only_modules_emits_no_warning() -> None:
+    modules = [_module_name(path) for path in _schema_files()]
+    script = f"""
+import importlib
+import warnings
+
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    for module in {json.dumps(modules)}:
+        importlib.import_module(module)
+assert caught == [], [(w.category.__name__, w.filename, w.lineno, str(w.message)) for w in caught]
+"""
+    _run_fresh(script)
