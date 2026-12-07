@@ -32,7 +32,7 @@ from lionagi.operations.flow import (
 )
 from lionagi.session.branch import Branch
 from lionhub.orchestration.flow import graph as graph_module
-from lionhub.orchestration.flow.checkpoint import FlowResumeError
+from lionhub.orchestration.flow.checkpoint import CHILD_FLOWS_FILENAME, FlowResumeError
 from lionhub.orchestration.flow.command import scope_workspace_path
 from lionhub.orchestration.flow.graph import check_graph_commands, check_graph_seeds
 from lionhub.serve.cli.orchestrate import flow as flow_module
@@ -447,6 +447,38 @@ async def test_an_item_needing_a_repaired_item_waits_for_how_its_loop_ended(
             ["F/x/loop"],
         )
         assert not scope_workspace_path(env.run.state_root, "F/y").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("codes", "status"),
+    [([1], "failed"), ([1, 0], "completed")],
+    ids=["loop-exhausted", "check-passes-after-a-repair"],
+)
+async def test_a_repaired_item_s_manifest_row_and_event_carry_its_loop_trace(
+    tmp_path, monkeypatch, runtime, approved, codes, status
+):
+    """H5, H8: the item's checkpoint row, its row in ``child-flows.json`` and its terminal
+    event each carry the loop node's trace."""
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch)
+    source = _source(tmp_path, approved, [_item("x", codes)])
+
+    await _run(env, source)
+
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    loop = _row_is_the_loop_result(checkpoint, "x")
+    assert loop["status"] == status
+    row = checkpoint["items"]["F/x"]
+    assert {key: row[key] for key in flow_module._LOOP_ROW_KEYS} == loop
+    manifest = json.loads((env.run.state_root / CHILD_FLOWS_FILENAME).read_text())
+    assert manifest["items"] == [row]
+    [event] = checkpoint["item_events"]
+    assert (event["payload"]["status"], event["payload"]["reason_code"]) == (
+        loop["status"],
+        loop["reason"],
+    )
+    assert event["payload"]["item"]["loop"] == loop["loop"]
 
 
 @pytest.mark.parametrize(
