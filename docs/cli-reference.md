@@ -225,6 +225,18 @@ it, and the `final_state`; a `--notify` notice carries that state as
 `completion_marker: {file, text, max_continuations}`, and each flag wins over its
 field. `li o flow` and `li o fanout` do not take these flags.
 
+A profile that sets `completion_status: true` asks the model, in its system prompt, to
+end its final message with a line of its own: `Completion: done` or
+`Completion: incomplete`. When the run ends normally and the last line of its final
+message reads `Completion: incomplete`, the run ends `failed` with the reason
+`run.failed.ended_incomplete` and exits 1. A final message without the line reads as
+done. The key is off by default, and a profile without it gets neither the request nor
+the check. A run whose completion marker ends it `completed_empty` keeps that end.
+Only `li agent` checks the key. A flow, fan-out, play or engine stage whose worker
+profile sets it warns once per run that it has no effect there, and ends that worker
+as it would any other, whatever its last line reads; a saved workflow refuses the
+profile.
+
 `--context-from` resolves the ref in order — session id, branch id, run id, then file path — erroring loudly on an unresolvable or ambiguous (2+ match) ref rather than spawning with silently-missing context. Distillation is mechanical (no LLM): a saved artifact/summary verbatim if it fits, else the initial instruction plus final assistant message, else a loudly-marked head/tail truncation.
 
 ```bash
@@ -1567,8 +1579,9 @@ A value other than `true` or `false` warns and contains: an empty one, `null`, `
 1.1 words `off`, `no`, `yes` and `on` included.
 
 An unreadable leading frontmatter block that names `model` or `effort` anywhere causes refusal,
-as does one that names `tools`, `deny_read` or `read_roots`. This keeps the worker from running
-on default model and effort, or with reads its profile limits, after losing those declarations.
+as does one that names `tools`, `deny_read`, `read_roots` or `read_only`. This keeps the worker
+from running on default model and effort, or with reads or writes its profile limits, after
+losing those declarations.
 
 An unreadable profile that can continue warns that every setting in its frontmatter is ignored.
 It contains when the block names `contain_user_settings` anywhere. A block with no closing
@@ -1578,7 +1591,7 @@ neither warns nor contains, even when a comment names the flag.
 A byte-order mark or another invisible format character ahead of the frontmatter does not hide
 it. Any other character on the delimiter's line hides the block and every setting in it. A line
 in the hidden block setting `model` or `effort` as a key causes refusal, as does a line setting
-`tools`, `deny_read` or `read_roots`. A profile that can continue warns when its hidden block reads as
+`tools`, `deny_read`, `read_roots` or `read_only`. A profile that can continue warns when its hidden block reads as
 settings, names the flag, or does not read and ends at a closing `---`. Such a block contains
 when it sets the flag, whatever value it gives, or names it
 anywhere while reading as a list or a line of text or not reading at all, as a frontmatter that

@@ -62,9 +62,6 @@
       "__all__ = (\n    \"AgenticEndpoint\",\n    \"APICalling\",\n    \"CLIEndpoint\",\n    \"Endpoint\",\n    \"EndpointConfig\",\n    \"HeaderFactory\",\n    \"match_endpoint\",\n    \"MCPConnectionPool\",\n    \"MCPSecurityConfig\",\n    \"create_mcp_tool\",\n    \"EndpointMeta\",\n    \"EndpointRegistry\",\n    \"EndpointType\",\n    \"LazyType\",\n    \"ProviderAliasCollisionError\",\n    \"ProviderConfig\",\n    \"ProviderNotFoundError\",\n    \"register_endpoint\",\n)",
       "def __getattr__(name: str):\n    if name == \"CLIEndpoint\":\n        warnings.warn(\n            \"CLIEndpoint is deprecated and will be removed in a future release. \"\n            \"Use AgenticEndpoint from lionagi.service.connections instead.\",\n            DeprecationWarning,\n            stacklevel=2,\n        )\n        # Cache to prevent double-fire from importlib _handle_fromlist.\n        import sys\n\n        sys.modules[__name__].__dict__[\"CLIEndpoint\"] = AgenticEndpoint\n        return AgenticEndpoint\n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")"
     ],
-    "lionagi/service/connections/_chat_schemas.py": [
-      "__all__ = (\"OpenAIChatCompletionsRequest\", \"uses_developer_messages\")"
-    ],
     "lionagi/service/connections/_provider_compat.py": [
       "__all__ = (\"default_provider_catalog\",)"
     ],
@@ -204,31 +201,6 @@
     ],
     "lionagi/service/broadcaster.py": [
       "Broadcaster"
-    ],
-    "lionagi/service/connections/_chat_schemas.py": [
-      "AssistantMessage",
-      "ChatRole",
-      "DeveloperMessage",
-      "FunctionCall",
-      "FunctionDef",
-      "FunctionTool",
-      "ImageURLObject",
-      "ImageURLPart",
-      "JSONSchemaFormat",
-      "OpenAIChatCompletionsRequest",
-      "ResponseFormatJSONObject",
-      "ResponseFormatJSONSchema",
-      "ResponseFormatText",
-      "StreamOptions",
-      "SystemMessage",
-      "TextPart",
-      "ToolCall",
-      "ToolCallFunction",
-      "ToolChoiceFunction",
-      "ToolMessage",
-      "UserMessage",
-      "classify_openai_chat_model",
-      "uses_developer_messages"
     ],
     "lionagi/service/connections/_provider_compat.py": [
       "default_provider_catalog"

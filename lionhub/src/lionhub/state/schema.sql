@@ -320,6 +320,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_interactive_sessions_live_terminal
   ON interactive_sessions(terminal) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_interactive_sessions_name
   ON interactive_sessions(name, started_at);
+-- One Codex thread per row. The statement that claims a thread checks that no other row
+-- holds it; this refuses the second of two claims that both passed that check (PostgreSQL).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_interactive_sessions_codex_thread
+  ON interactive_sessions(provider_session_id) WHERE provider = 'codex';
 
 -- ── Branches ──────────────────────────────────────────────────────────────
 -- A progression with identity.  Branch config (provider, model,
@@ -623,6 +627,11 @@ CREATE TABLE IF NOT EXISTS schedules (
   managed_by          TEXT
                       CHECK(managed_by IS NULL OR managed_by IN ('cli', 'declaration')),
   owner_key           TEXT,
+  -- The project and the member name a declaration or quick-create resolved the
+  -- row from; the row name joins them with '/', which a split cannot undo when
+  -- either part holds one. NULL on legacy rows and rows created over HTTP.
+  declared_project    TEXT,
+  declared_name       TEXT,
   authored_spec       JSON,
   resolved_target     JSON,
   resolved_digest     TEXT,

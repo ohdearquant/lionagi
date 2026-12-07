@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 import math
 import os
 import re
-from collections.abc import AsyncIterator, Callable, Mapping
+import tempfile
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
@@ -131,6 +133,10 @@ def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
         argv=lambda native: (
             request.as_cmd_args() if native else request._cmd_args(native_sandbox=False)
         ),
+        read_only=request.profile_read_only,
+        include_directories=request.include_directories,
+        repo=request.repo,
+        output_dir=request.output_dir,
     )
 
 
@@ -141,6 +147,10 @@ def _confined_agy_argv(
     profile_deny_read: tuple[str, ...],
     yolo: bool,
     argv: Callable[[bool], list[str]],
+    read_only: bool = False,
+    include_directories: Sequence[str | Path] = (),
+    repo: Path | None = None,
+    output_dir: str | None = None,
 ) -> list[str]:
     """The agy argv run under the macOS sandbox where the host has one.
 
@@ -157,14 +167,22 @@ def _confined_agy_argv(
     stays out of reach, and the login keychain folder as unreadable as the settings make it, unless
     the global settings set ``child_sandbox.agy_keychain`` (``agy_keychain_allowed``), since agy
     reads its sign-in from the login keychain.
+    ``read_only`` (the agent profile's key, ADR-0041 Amendment 15) takes the working directory out
+    of the writable roots, so the run writes only under the temporary directory and
+    ``_AGY_STATE_DIRS``; the include directories are not writable roots either.
+    ``output_dir``, a written graph node's output directory outside its working directory, is
+    one more writable root.
+    The roots are those ``_agy_read_only_roots`` returns, which refuses a nesting of the two kinds,
+    and the launch is refused when the policy's writable roots differ from them.
     On a host without the sandbox a ``yolo`` request is refused, and so is one carrying the
-    profile's ``deny_read`` entries, since nothing would hold them. Any other request is refused
-    there too while the child sandbox is enabled, since agy's headless print mode creates new
-    files and reads outside the working directory without asking; with
+    profile's ``deny_read`` entries or ``read_only``, since nothing would hold them. Any other
+    request is refused there too while the child sandbox is enabled, since agy's headless print
+    mode creates new files and reads outside the working directory without asking; with
     ``child_sandbox: {enabled: false}`` in the global settings it runs with agy's own flags.
     """
     from lionhub.agent.child_sandbox import (
         _GEMINI_NO_SEATBELT,
+        _output_dir_root,
         _path_list,
         agy_keychain_allowed,
         configured_deny_read,
@@ -174,6 +192,12 @@ def _confined_agy_argv(
 
     profile_reads = _path_list("profile deny_read", list(profile_deny_read))
     if not seatbelt_available():
+        if read_only:
+            raise ConfigurationError(
+                "the agent profile declares read_only, which this run cannot hold: the Antigravity "
+                "CLI is kept from writing its working directory only by the macOS sandbox "
+                "(/usr/bin/sandbox-exec), and this host has none; remove read_only from the profile"
+            )
         if profile_reads:
             raise ConfigurationError(
                 f"the agent profile declares deny_read, which this run cannot hold: "
@@ -197,11 +221,18 @@ def _confined_agy_argv(
                 f"{user_settings_path(check=False)}."
             )
         return [binary, *argv(True)]
+    roots = (
+        _agy_read_only_roots(workspace, include_directories, repo or workspace)
+        if read_only
+        else None
+    )
     state = []
     for directory in _AGY_STATE_DIRS:
         path = Path(os.path.expanduser(directory))
         path.mkdir(parents=True, exist_ok=True)
         state.append(path)
+    if output_dir:
+        state.append(Path(_output_dir_root(output_dir)))
     keychain = agy_keychain_allowed()
     keychain_dir = Path(os.path.expanduser(_AGY_KEYCHAIN_DIR))
     deny_read = [
@@ -223,8 +254,79 @@ def _confined_agy_argv(
         per_leg_uv_cache=True,
         keychain=keychain,
     )
+    if roots is not None:
+        policy = dataclasses.replace(
+            policy,
+            writable_roots=tuple(r for r in policy.writable_roots if r not in roots["read_only"]),
+        )
+        if set(policy.writable_roots) != set(roots["writable"]):
+            raise ConfigurationError(
+                f"read_only: the sandbox policy would let the run write under "
+                f"{list(policy.writable_roots)}, not only under {roots['writable']}, the roots a "
+                "read_only run records; the run is not started"
+            )
     env = [f"{name}={value}" for name, value in policy.child_env]
     return policy.wrap(["/usr/bin/env", *env, binary, *argv(False)])
+
+
+def _agy_read_only_roots(
+    workspace: Path, include_directories: Sequence[str | Path], repo: Path
+) -> dict[str, list[str]]:
+    """The roots of a ``read_only`` run (ADR-0041 Amendment 15), resolved: ``read_only``, the
+    working directory and each include directory, which the run may read and not write;
+    ``writable``, the temporary directory and ``_AGY_STATE_DIRS``, created here as the launch
+    creates them, the only places it may write. The CLI is handed an include directory as
+    written, so a relative one is resolved against both ``repo`` and the working directory and
+    each spelling is kept.
+
+    Raises:
+        ConfigurationError: a writable root is a read-only root or lies inside one, so part of
+            it could be written; or a read-only root lies inside a writable root, where a command
+            could move a directory above it and write the moved tree.
+    """
+    from lionhub.tools._seatbelt import _within
+
+    read_only = [str(_resolve_cli_path(workspace, "working directory"))]
+    for entry in include_directories:
+        for base in (repo, workspace):
+            resolved = str(_resolve_cli_path(base / entry, "include_directories"))
+            if resolved not in read_only:
+                read_only.append(resolved)
+    writable = [str(Path(tempfile.gettempdir()).expanduser().resolve())]
+    for directory in _AGY_STATE_DIRS:
+        path = Path(os.path.expanduser(directory))
+        path.mkdir(parents=True, exist_ok=True)
+        resolved = str(path.resolve())
+        if resolved not in writable:
+            writable.append(resolved)
+    for root in writable:
+        for locked in read_only:
+            if _within(Path(root), Path(locked)):
+                raise ConfigurationError(
+                    f"read_only: the writable directory {root!r} lies inside {locked!r}, which "
+                    "read_only keeps from being written, so part of it could be written; start "
+                    "the agent from a directory that holds neither the temporary directory nor "
+                    "the Antigravity CLI's state directory"
+                )
+            if _within(Path(locked), Path(root)):
+                raise ConfigurationError(
+                    f"read_only: {locked!r}, which read_only keeps from being written, lies "
+                    f"inside the writable directory {root!r}, where a command could move a "
+                    "directory above it and write the moved tree; start the agent from a "
+                    "directory outside it"
+                )
+    return {"read_only": read_only, "writable": writable}
+
+
+def _agy_read_only_record(endpoint: Any, repo: str | Path | None) -> dict[str, list[str]]:
+    """``_agy_read_only_roots`` for the request ``endpoint`` sends when it runs with ``repo`` as
+    its working directory (the current directory when None), as a run's ``run.json`` records
+    them before the run starts."""
+    payload, _ = endpoint.create_payload(
+        {"prompt": "read_only check", **({"repo": repo} if repo else {})}
+    )
+    request = payload["request"]
+    return _agy_read_only_roots(request.cwd(), request.include_directories, request.repo)
 
 
 log = logging.getLogger("antigravity-cli")
@@ -411,6 +513,23 @@ class GeminiCodeRequest(BaseModel):
             "unreadable. On a host without that sandbox a request that names any is refused."
         ),
     )
+    profile_read_only: bool = Field(
+        default=False,
+        exclude=True,
+        description=(
+            "The agent profile's read_only key: the macOS sandbox takes the working directory "
+            "out of the writable roots, so the run writes only under the temporary directory "
+            "and the CLI's state directory. On a host without that sandbox it is refused."
+        ),
+    )
+    output_dir: str | None = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "A written graph node's output directory, outside its working directory: one more "
+            "writable root of the macOS sandbox. None adds nothing."
+        ),
+    )
 
     # -- process (runtime-only, never rendered as CLI args) ------------------
     env: ChildEnvironment = None
@@ -572,6 +691,7 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> str:
                 workspace=workspace,
                 profile_deny_read=tuple(reads),
                 yolo=bool(profile.get("yolo") or profile.get("bypass")),
+                read_only=bool(profile.get("read_only")),
                 argv=lambda native: [
                     "--output-format=json",
                     *(["--sandbox"] if native and workload == "light" else []),
@@ -838,7 +958,7 @@ class GeminiCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     _handler_kwarg = "gemini_handlers"
     _request_model = GeminiCodeRequest
     _filter_model_fields = False
-    _runtime_state_fields = ("env",)
+    _runtime_state_fields = ("env", "output_dir")
     # --conversation <id> continues the conversation agy reported.
     continues_natively = True
     continuation_fields = ("resume", "continue_recent")

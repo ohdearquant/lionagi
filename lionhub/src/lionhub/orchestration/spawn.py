@@ -1012,6 +1012,10 @@ class AgentProfile:
     """Directories a child of this role may read beside the run's writable roots and the system
     set, all other reads denied; None when the profile does not name the key
     (``lionhub.agent.child_sandbox.profile_read_roots``, ADR-0041 Amendment 14)."""
+    read_only: bool = False
+    """Keep a child of this role from writing its working directory: held only by the
+    Antigravity CLI's macOS sandbox policy, and refused on every other route (ADR-0041
+    Amendment 15)."""
     require_hooks: bool = False
     """Refuse a leg of this role when a hook declared for it will not run: checked against the
     codex home's hook trust on codex, refused when any lionagi hook is declared on an API model
@@ -1020,6 +1024,13 @@ class AgentProfile:
     completion_marker: Any = None
     """The profile's ``completion_marker`` mapping as written; ``li agent`` validates it at
     launch (``lionhub.orchestration.completion_marker``, ADR-0108 Amendment 3)."""
+    account_fallback: tuple[str, ...] = ()
+    """Accounts a ``li agent`` run of this role moves to, in order, when ``account`` refuses its
+    first turn for quota (profile ``account_fallback``; docs/internals/subscription-accounts.md)."""
+    completion_status: bool = False
+    """Ask a ``li agent`` run of this role to end its final message with ``Completion: done`` or
+    ``Completion: incomplete``, and end one that reports ``incomplete`` as failed
+    (``lionhub.orchestration.completion_status``, ADR-0064)."""
 
 
 def _refuse_orchestrated_scratch(profile: AgentProfile | None) -> None:
@@ -1037,18 +1048,23 @@ def _refuse_orchestrated_scratch(profile: AgentProfile | None) -> None:
         )
 
 
-def _refuse_workflow_completion_marker(profile: AgentProfile) -> None:
-    """Refuse a profile that sets ``completion_marker`` as a saved workflow's worker.
+def _refuse_workflow_completion_keys(profile: AgentProfile) -> None:
+    """Refuse a profile that sets ``completion_marker`` or ``completion_status`` as a saved
+    workflow's worker.
 
-    Only ``li agent`` checks a completion marker (ADR-0108 Amendment 3), and a saved
+    Only ``li agent`` checks either (ADR-0108 Amendment 3, ADR-0064), and a saved
     workflow's caller reads only its compile errors, so the profile is refused there.
     """
-    if getattr(profile, "completion_marker", None) is not None:
-        raise ConfigurationError(
-            f"agent profile {profile.name!r} sets completion_marker, which a saved workflow "
-            "does not check; only `li agent` checks it. Remove completion_marker from the "
-            "profile to use it in a workflow."
-        )
+    for key, is_set in (
+        ("completion_marker", getattr(profile, "completion_marker", None) is not None),
+        ("completion_status", bool(getattr(profile, "completion_status", False))),
+    ):
+        if is_set:
+            raise ConfigurationError(
+                f"agent profile {profile.name!r} sets {key}, which a saved workflow does not "
+                f"check; only `li agent` checks it. Remove {key} from the profile to use it "
+                "in a workflow."
+            )
 
 
 @dataclass(frozen=True)
@@ -1061,7 +1077,7 @@ class _PreparedFixedWorkflowProfile:
 
 def _prepare_fixed_workflow_profile(profile: AgentProfile) -> _PreparedFixedWorkflowProfile:
     _refuse_orchestrated_scratch(profile)
-    _refuse_workflow_completion_marker(profile)
+    _refuse_workflow_completion_keys(profile)
     model = profile.model
     if not isinstance(model, str) or not model.strip():
         raise ConfigurationError("model must be a non-empty string")
@@ -1188,10 +1204,14 @@ def profile_config(profile: AgentProfile) -> dict[str, Any]:
         config["deny_read"] = list(profile.deny_read)
     if profile.read_roots is not None:
         config["read_roots"] = list(profile.read_roots)
+    if profile.read_only:
+        config["read_only"] = True
     if profile.require_hooks:
         config["require_hooks"] = True
     if profile.completion_marker is not None:
         config["completion_marker"] = profile.completion_marker
+    if profile.completion_status:
+        config["completion_status"] = True
     return config
 
 
@@ -1323,11 +1343,13 @@ def _load_agent_profile(
 
 
 def _profile_files_naming_deny_read(name: str, *, cwd: Path | None = None) -> tuple[str, ...]:
-    """The files ``load_agent_profile(name)`` would read that name ``deny_read`` or
-    ``read_roots``, or whose entries cannot be ruled out, one line each; empty when there are none.
+    """The files ``load_agent_profile(name)`` would read that name ``deny_read``, ``read_roots``
+    or ``read_only``, or whose entries cannot be ruled out, one line each; empty when there are
+    none.
 
     For a caller that runs a role on its other settings when the role's profile fails to load:
-    that caller must not drop the profile's ``deny_read`` or ``read_roots`` with the rest. The files are found the
+    that caller must not drop the profile's ``deny_read``, ``read_roots`` or ``read_only`` with
+    the rest. The files are found the
     way the loader finds them and searched for the key as text, whatever else in them is
     malformed. Where the loader refuses to choose (two spellings of the name in one agents
     directory), each file it refuses between is searched. A file that cannot be read is listed,
@@ -1457,6 +1479,21 @@ def _parse_profile_contain_user_settings(name: str, frontmatter: dict) -> bool:
     return True
 
 
+def _parse_profile_read_only(name: str, frontmatter: dict) -> bool:
+    """Validate the profile flag. Absent, it is off; a value other than true or false, an
+    empty one included, warns and reads as set, since dropping it would widen the child's
+    writes."""
+    if "read_only" not in frontmatter:
+        return False
+    raw = frontmatter["read_only"]
+    if isinstance(raw, bool):
+        return raw
+    from lionhub.orchestration.console import warn
+
+    warn(f"agent profile {name!r}: read_only {raw!r} is not true or false; keeping it set")
+    return True
+
+
 def _parse_profile_require_hooks(name: str, frontmatter: dict) -> bool:
     """Validate the profile flag. Absent, it is off; a value other than true or false, an
     empty one included, warns and defaults to requiring."""
@@ -1469,6 +1506,20 @@ def _parse_profile_require_hooks(name: str, frontmatter: dict) -> bool:
 
     warn(f"agent profile {name!r}: require_hooks {raw!r} is not true or false; requiring")
     return True
+
+
+def _parse_profile_completion_status(name: str, frontmatter: dict) -> bool:
+    """Validate the profile flag. Absent, it is off; a value other than true or false, an
+    empty one included, warns and leaves it off, so the run ends as it would without the key."""
+    if "completion_status" not in frontmatter:
+        return False
+    raw = frontmatter["completion_status"]
+    if isinstance(raw, bool):
+        return raw
+    from lionhub.orchestration.console import warn
+
+    warn(f"agent profile {name!r}: completion_status {raw!r} is not true or false; leaving it off")
+    return False
 
 
 def _parse_profile_account_connectors(name: str, raw: Any) -> tuple[str, ...]:
@@ -1658,6 +1709,46 @@ def _parse_profile_account(name: str, frontmatter: dict) -> tuple[str | None, st
             f"agent profile {name!r}: codex_home {codex_home!r} is not an absolute path."
         )
     return account, codex_home
+
+
+def _parse_profile_account_fallback(
+    name: str, frontmatter: dict, account: str | None
+) -> tuple[str, ...]:
+    """The profile's ``account_fallback``: the accounts a run moves to, in order.
+
+    Refused when it is not a list of account names, repeats a name or names ``account`` itself,
+    and when the profile names no ``account``: a run moves only off a named account, never off
+    this machine's own login or a Codex home named directly. Whether each name has an entry for
+    the run's provider is checked at launch, with ``account``, because the line's model can
+    change the provider.
+    """
+    if "account_fallback" not in frontmatter:
+        return ()
+    from lionhub.agent.subscription_accounts import (
+        SubscriptionAccountError,
+        validate_account_name,
+    )
+
+    where = f"agent profile {name!r}: account_fallback"
+    raw = frontmatter["account_fallback"]
+    if not isinstance(raw, list):
+        raise SubscriptionAccountError(
+            f"{where} must be a list of account names, got a {type(raw).__name__} value."
+        )
+    if account is None:
+        raise SubscriptionAccountError(
+            f"{where} needs `account` on the same profile: a run moves only off a named account."
+        )
+    names = tuple(validate_account_name(item, where=where) for item in raw)
+    repeated = sorted({n for n in names if names.count(n) > 1})
+    if repeated:
+        raise SubscriptionAccountError(f"{where} names {repeated} more than once.")
+    if account in names:
+        raise SubscriptionAccountError(
+            f"{where} names {account!r}, the profile's own account; list only the accounts a "
+            "run moves to."
+        )
+    return names
 
 
 _MCP_KEY = "mcp"
@@ -2077,13 +2168,9 @@ _CONTAINMENT_KEYS = (_CONTAIN_KEY, _CONTAIN_ACCOUNT_KEY)
 _FLAG_KEY_LINE = re.compile(
     rf"^[ \t]*(?:-[ \t]+)*[\"']?({'|'.join(_CONTAINMENT_KEYS)})[\"']?[ \t]*:", re.M
 )
-# The profile keys that limit what a child reads; a profile that names one and cannot be read
-# is refused, since running it without them would widen the child's reads.
-_READ_LIMIT_KEYS = ("deny_read", "read_roots")
-# A line that sets deny_read or read_roots as a key, in a mapping or a list item, quoted or not.
-_READ_LIMIT_KEY_LINE = re.compile(
-    rf"^[ \t]*(?:-[ \t]+)*[\"']?({'|'.join(_READ_LIMIT_KEYS)})[\"']?[ \t]*:", re.M
-)
+# The profile keys that limit what a child reads or writes; a profile that names one and cannot
+# be read is refused, since running it without them would widen the child's reads or writes.
+_READ_LIMIT_KEYS = ("deny_read", "read_roots", "read_only")
 _LIGHT_WORKLOAD_LINE = re.compile(
     r"""^(?:workload|"workload"|'workload')[ \t]*:[ \t]+(?:light|"light"|'light')"""
     r"(?:[ \t]+(?:#[^\r\n]*)?)?\r?$",
@@ -2114,6 +2201,23 @@ _MODEL_KEY_LINE = re.compile(
 def _model_keys(block: str) -> set[str]:
     """Return the model and effort keys that lines of ``block`` set."""
     return {key for match in _MODEL_KEY_LINE.finditer(block) for key in match.groups() if key}
+
+
+_READ_LIMIT_KEY = "(" + "|".join(_READ_LIMIT_KEYS) + ")"
+# A line that sets a read limit as a key, in the same shapes as a tool field: a mapping or a
+# list item, quoted or not, with an anchor or tag, as an explicit ``?`` key, or as a key of a
+# flow mapping opened on that line. Each alternative captures the key it found.
+_READ_LIMIT_KEY_LINE = re.compile(
+    rf"^[ \t]*(?:-[ \t]+)*{_KEY_PROPERTIES}[\"']?{_READ_LIMIT_KEY}[\"']?[ \t]*:"
+    rf"|^[ \t]*(?:-[ \t]+)*\?[ \t]+{_KEY_PROPERTIES}[\"']?{_READ_LIMIT_KEY}\b"
+    rf"|\{{(?:[^{{}}\n]*,)?[ \t]*(?:\?[ \t]+)?{_KEY_PROPERTIES}[\"']?{_READ_LIMIT_KEY}[\"']?[ \t]*:",
+    re.M,
+)
+
+
+def _read_limit_keys(block: str) -> list[str]:
+    """Return the read-limit keys that lines of ``block`` set, in the order they appear."""
+    return [key for match in _READ_LIMIT_KEY_LINE.finditer(block) for key in match.groups() if key]
 
 
 def _contain_flag_values(block: str, *, root: Any = None) -> list[Any]:
@@ -2376,12 +2480,12 @@ def _check_readable_profile_settings(
     for opening_line, block in _profile_body_blocks(
         name, text[closing.end() :].splitlines(), line_offset=body_line_offset
     ):
-        if found := _READ_LIMIT_KEY_LINE.search(_with_unescaped_scalars(block)):
-            # Read as prompt text, a deny_read here would deny nothing, and read_roots would
-            # leave reads unrestricted.
+        if keys := _read_limit_keys(_with_unescaped_scalars(block)):
+            # Read as prompt text, a deny_read here would deny nothing, read_roots would leave
+            # reads unrestricted, and read_only would leave the working directory writable.
             raise ConfigurationError(
                 f"agent profile {name!r}: the --- block on line "
-                f"{body_line_offset + opening_line + 1} sets {found.group(1)} outside the "
+                f"{body_line_offset + opening_line + 1} sets {keys[0]} outside the "
                 "leading frontmatter, where it would be ignored; move it to the top of the file"
             )
         reads, document = _read_profile_settings(name, block)
@@ -2460,14 +2564,18 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         """
         block = _with_unescaped_scalars(block)
         if key_lines_only:
-            found = _READ_LIMIT_KEY_LINE.search(block)
-            key = found.group(1) if found else None
+            key = next(iter(_read_limit_keys(block)), None)
         else:
             key = next((k for k in _READ_LIMIT_KEYS if k in block), None)
         if key == "deny_read":
             raise ConfigurationError(
                 f"agent profile {name!r}: deny_read could not be read, and the child would "
                 "read what it denies; fix the frontmatter to proceed"
+            )
+        if key == "read_only":
+            raise ConfigurationError(
+                f"agent profile {name!r}: read_only could not be read, and the child would "
+                "write its working directory; fix the frontmatter to proceed"
             )
         if key is not None:
             raise ConfigurationError(
@@ -2516,7 +2624,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         unescaped = _with_unescaped_scalars(block)
         declared = (
             set(_FLAG_KEY_LINE.findall(unescaped))
-            | set(_READ_LIMIT_KEY_LINE.findall(unescaped))
+            | set(_read_limit_keys(unescaped))
             | _model_keys(unescaped)
         )
         refuse_misplaced_tools(block, reads, document, opening)
@@ -2700,8 +2808,11 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
             if "read_roots" in frontmatter
             else None
         ),
+        read_only=_parse_profile_read_only(name, frontmatter),
         require_hooks=_parse_profile_require_hooks(name, frontmatter),
         completion_marker=frontmatter.get("completion_marker"),
+        account_fallback=_parse_profile_account_fallback(name, frontmatter, account),
+        completion_status=_parse_profile_completion_status(name, frontmatter),
         extra={
             k: v
             for k, v in frontmatter.items()
@@ -2728,8 +2839,11 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
                 "scratch",
                 "deny_read",
                 "read_roots",
+                "read_only",
                 "require_hooks",
                 "completion_marker",
+                "account_fallback",
+                "completion_status",
             )
         },
     )

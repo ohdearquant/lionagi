@@ -12,7 +12,7 @@ class NvidiaNimConfigs(ProviderConfig, Enum):
         "chat/completions",
         ["chat"],
         EndpointType.API,
-        LazyType("lionagi.service.connections._chat_schemas:OpenAIChatCompletionsRequest"),
+        LazyType("lionhub.providers._chat_schemas:OpenAIChatCompletionsRequest"),
         "https://integrate.api.nvidia.com/v1",
         "bearer",
     )

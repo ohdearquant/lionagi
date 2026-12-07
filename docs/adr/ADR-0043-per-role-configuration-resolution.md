@@ -242,8 +242,8 @@ The target precedence table is normative:
 
 | Concern | Highest to lowest precedence |
 |---|---|
-| Model | task or CLI override → external profile → selected pack → runtime default |
-| Effort | task or CLI override → external profile → selected pack → runtime/model default |
+| Model | task, CLI or engine-wide override → selected pack → external profile → runtime default |
+| Effort | task, CLI or engine-wide override → selected pack → external profile → runtime/model default |
 | Modes | explicit task value, including empty → selected-pack defaults → none |
 | Tools | explicit task value, including empty → runtime default |
 | Permissions | explicit task policy → runtime default |
@@ -257,6 +257,23 @@ The target precedence table is normative:
 For model and effort, “external profile” participates only when a profile was explicitly selected
 or supplied by the discovery layer. The resolver never searches by name and never lets a file win
 because its name matches a Role.
+
+Model and effort resolve in the same order: an explicit override, then the selected pack's value
+for the Role, then the external profile's. The pack is the choice made for this run and the profile
+is the Role's default, so the pack's model and effort travel together as the pack wrote them, and
+the profile fills only what the pack leaves unset. An effort suffix on a model spec
+(`provider/model-low`) belongs to the source that supplied the model and ranks at that source's
+level. A pack model `A-low` gives pack effort `low`. An explicit effort still outranks it, and a
+profile effort never does. The suffix on a model that a higher source displaced is not used. Within
+one source, its `effort` value outranks the suffix on its own model. The CLI worker builder applies
+this order in
+`lionhub/src/lionhub/serve/cli/orchestrate/_orchestration.py::_resolve_worker_model_spec` and
+`lionhub/src/lionhub/serve/cli/orchestrate/_orchestration.py::build_worker_branch`, and an engine
+given a pack applies it in
+`lionhub/src/lionhub/orchestration/engines/engine.py::EngineRun.make_agent`. The engine-wide
+override is the `model` or `effort` an `Engine` is built with, used for every agent it builds
+whose call names none. When a worker's Role is named by both a pack and a profile, the warning
+names, for model and for effort, the source that supplied the value and the source it outranked.
 
 Mode resolution distinguishes absence from emptiness:
 

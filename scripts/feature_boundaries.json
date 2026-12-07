@@ -765,10 +765,6 @@
       "layer": "adapter",
       "owner": "provider_connections"
     },
-    "lionagi.service.connections._chat_schemas": {
-      "layer": "adapter",
-      "owner": "provider_connections"
-    },
     "lionagi.service.connections._provider_compat": {
       "layer": "sdk",
       "owner": "provider_registry"

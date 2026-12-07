@@ -229,6 +229,7 @@ def test_collision_notice_names_resolved_sources(
         env,
         role,
         model_override=model_override,
+        model=model_override or profile.model,
         system_prompt_override=prompt_override,
         modes=resolved_modes,
         profile=profile,
@@ -264,6 +265,7 @@ def test_collision_notice_is_emitted_once_per_environment(monkeypatch):
                 env,
                 role,
                 model_override=None,
+                model=profile.model,
                 system_prompt_override=None,
                 modes=None,
                 profile=profile,
@@ -308,6 +310,7 @@ async def test_selected_pack_reaches_worker_prompt(tmp_path, monkeypatch):
         cwd=str(tmp_path),
         command=None,
         reported_completion_markers=set(),
+        reported_completion_status=set(),
         team_data=None,
         exchange=None,
         messenger=None,
@@ -383,6 +386,7 @@ async def test_pack_profile_collision_discloses_each_setting_source(tmp_path, mo
         cwd=str(tmp_path),
         command=None,
         reported_completion_markers=set(),
+        reported_completion_status=set(),
         team_data=None,
         exchange=None,
         messenger=None,
@@ -419,8 +423,8 @@ async def test_pack_profile_collision_discloses_each_setting_source(tmp_path, mo
     notice = notices[0]
     assert "pack 'selected'" in notice
     assert "profile 'researcher'" in notice
-    assert "model=pack" in notice
-    assert "effort=profile" in notice
+    assert "model=pack (over profile)" in notice
+    assert "effort=pack (over profile)" in notice
     assert "modes=pack" in notice
     assert "prompt=profile" in notice
 
@@ -478,6 +482,7 @@ async def test_pack_profile_collision_model_source_is_profile_when_profile_has_n
         cwd=str(tmp_path),
         command=None,
         reported_completion_markers=set(),
+        reported_completion_status=set(),
         team_data=None,
         exchange=None,
         messenger=None,
@@ -510,6 +515,180 @@ async def test_pack_profile_collision_model_source_is_profile_when_profile_has_n
     # resolve_worker_spec), never the orchestration default -- pin that.
     assert "model=orchestration default" not in notice
     assert "model=profile (no effective model; role name used as spec)" in notice
+
+
+def _worker_env(tmp_path, pack, *, effort=None):
+    from types import SimpleNamespace
+
+    class _Session:
+        def include_branches(self, _branch):
+            pass
+
+    return SimpleNamespace(
+        mcp_disabled_by_profile=False,
+        run=SimpleNamespace(agent_artifact_dir=lambda name: tmp_path / name),
+        worker_artifact_dirs={},
+        session=_Session(),
+        default_model_spec="openai/default-model",
+        bare=False,
+        effort=effort,
+        theme=None,
+        yolo=False,
+        bypass=False,
+        verbose=False,
+        fast=False,
+        cwd=str(tmp_path),
+        command=None,
+        reported_completion_markers=set(),
+        reported_completion_status=set(),
+        team_data=None,
+        exchange=None,
+        messenger=None,
+        roster=None,
+        messenger_names=None,
+        pack=pack,
+        _live_persist=None,
+        register_name=lambda _name: None,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("pack_config", "profile_route", "run_effort", "override", "expected", "notice"),
+    [
+        pytest.param(
+            {"model": "codex/pack-model", "effort": "low"},
+            ("codex/profile-model", "high"),
+            None,
+            None,
+            ("codex/pack-model", "low"),
+            "effort=pack (over profile)",
+            id="the pack's model and effort over the profile's",
+        ),
+        pytest.param(
+            {"model": "codex/pack-model"},
+            ("codex/profile-model", "high"),
+            None,
+            None,
+            ("codex/pack-model", "high"),
+            "effort=profile, modes=",
+            id="the pack's model at the profile's effort",
+        ),
+        pytest.param(
+            {"model": "codex/pack-model", "effort": "low"},
+            ("codex/profile-model", "high"),
+            "medium",
+            None,
+            ("codex/pack-model", "medium"),
+            "effort=orchestration override (over pack, profile)",
+            id="a run-wide effort over both",
+        ),
+        pytest.param(
+            {"model": "codex/pack-model-low"},
+            ("codex/profile-model", "high"),
+            None,
+            None,
+            ("codex/pack-model-low", "low"),
+            "effort=pack model (over profile)",
+            id="the pack model's suffix over the profile's effort",
+        ),
+        pytest.param(
+            {"model": "codex/pack-model-low", "effort": "high"},
+            ("codex/profile-model", None),
+            None,
+            None,
+            ("codex/pack-model-low", "high"),
+            "effort=pack (over pack model)",
+            id="the pack's effort over its own model's suffix",
+        ),
+        pytest.param(
+            {"model": "codex/pack-model"},
+            ("codex/profile-model-high", None),
+            None,
+            None,
+            ("codex/pack-model", None),
+            "effort=provider default",
+            id="a displaced model's suffix is not used",
+        ),
+        pytest.param(
+            {"effort": "low"},
+            ("codex/profile-model", "medium"),
+            None,
+            "codex/task-model-high",
+            ("codex/task-model-high", "high"),
+            "effort=worker override model (over pack, profile)",
+            id="an override model's suffix over both role efforts",
+        ),
+        pytest.param(
+            {"effort": "low"},
+            ("codex/profile-model-high", None),
+            None,
+            None,
+            ("codex/profile-model-high", "low"),
+            "effort=pack (over profile model)",
+            id="the pack's effort over the profile model's suffix",
+        ),
+        pytest.param(
+            {},
+            ("codex/profile-model-low", "high"),
+            None,
+            None,
+            ("codex/profile-model-low", "high"),
+            "effort=profile (over profile model)",
+            id="the profile's effort over its own model's suffix",
+        ),
+    ],
+)
+async def test_a_worker_takes_model_and_effort_in_one_order(
+    tmp_path, monkeypatch, pack_config, profile_route, run_effort, override, expected, notice
+):
+    from lionagi import iModel
+    from lionhub.agent.casts.pack import Pack, RoleConfig
+    from lionhub.orchestration.spawn import AgentProfile
+
+    profile_model, profile_effort = profile_route
+    profile = AgentProfile(
+        name="researcher",
+        model=profile_model,
+        effort=profile_effort,
+        system_prompt="profile-authored prompt",
+        raw_body="profile-authored prompt",
+    )
+    pack = Pack(name="selected", configs={"researcher": RoleConfig(**pack_config)})
+    built: list[tuple[str, str | None]] = []
+
+    def build(spec, **kwargs):
+        built.append((spec, kwargs["effort_override"]))
+        return iModel(provider="openai", model="gpt-4o-mini", api_key="dummy-key")
+
+    monkeypatch.setattr(
+        "lionhub.serve.cli.orchestrate._orchestration.build_imodel_from_spec", build
+    )
+    monkeypatch.setattr(
+        "lionhub.serve.cli.orchestrate._orchestration.load_agent_profile", lambda _name: profile
+    )
+    notices: list[str] = []
+    monkeypatch.setattr("lionhub.serve.cli.orchestrate._orchestration.warn", notices.append)
+
+    await build_worker_branch(
+        _worker_env(tmp_path, pack, effort=run_effort),
+        agent_id="researcher",
+        role="researcher",
+        model_override=override,
+        explicit_name="researcher",
+    )
+
+    assert built == [expected]
+    assert len(notices) == 1
+    assert notice in notices[0]
+
+
+def test_a_spec_that_does_not_parse_lends_no_effort():
+    from lionhub.serve.cli.orchestrate._orchestration import _spec_effort
+
+    assert _spec_effort("codex/gpt-5.6-luna-high") == "high"
+    # This provider takes no effort, so the spec is refused when its model is built.
+    assert _spec_effort("gemini/gemini-2.5-pro-high") is None
 
 
 @pytest.mark.asyncio

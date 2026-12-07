@@ -173,8 +173,13 @@ class Policies(BaseModel):
 
     @model_validator(mode="after")
     def _positive_max_runs(self) -> Policies:
-        if self.maxRuns is not None and self.maxRuns < 1:
-            raise ValueError(f"policies.maxRuns must be a positive integer, got {self.maxRuns!r}")
+        from lionhub.orchestration.schedule.validation import SCHEDULE_INTEGER_MAX
+
+        if self.maxRuns is not None and not 1 <= self.maxRuns <= SCHEDULE_INTEGER_MAX:
+            raise ValueError(
+                f"policies.maxRuns must be a positive integer no greater than "
+                f"{SCHEDULE_INTEGER_MAX}, got {self.maxRuns!r}"
+            )
         return self
 
     @model_validator(mode="after")
@@ -739,6 +744,11 @@ def resolve_member(
     # row's stored action_project before it validates the member.
     authored["execution"] = member.execution.model_dump(mode="json", exclude_unset=True)
     db_fields = _to_db_fields(resolved_trigger, resolved_target, member, cwd, resolved_project)
+    # The two parts the row name joins, kept apart: a '/' inside either part makes the
+    # joined name ambiguous. A global set records its metadata project here, though its
+    # row name starts with 'global/'.
+    db_fields["declared_project"] = project
+    db_fields["declared_name"] = name
 
     return ResolvedMember(
         qualified_name=qualified_name,
@@ -790,12 +800,14 @@ async def create_quick_schedule(
 
     existing = await db.get_schedule_by_name(qualified_name)
     if existing is not None:
+        conflict = _declared_pair_conflict(existing, resolved)
         raise ScheduleSetError(
             [
                 (
                     qualified_name,
                     f"a schedule named {qualified_name!r} already exists "
-                    f"(id={existing['id']}, managed_by={existing.get('managed_by')!r})",
+                    f"(id={existing['id']}, managed_by={existing.get('managed_by')!r})"
+                    + (f"; {conflict}" if conflict else ""),
                 )
             ]
         )
@@ -864,8 +876,11 @@ class PlanEntry:
     model_change: tuple[str | None, str | None] | None = None
 
 
+# The columns that record the parts of a declared row's name. Every write of a member
+# sets them, so a row written before they existed is planned for one UPDATE.
+_DECLARED_NAME_COLUMNS = ("declared_project", "declared_name")
 _ADOPT_DECLARATION_FIELDS = frozenset(
-    {"spec_version", "authored_spec", "resolved_target", "resolved_digest"}
+    {"spec_version", "authored_spec", "resolved_target", "resolved_digest", *_DECLARED_NAME_COLUMNS}
 )
 # Columns the scheduler reads that a declaration never writes. A row setting one
 # keeps that behavior after adoption and through every later apply while the
@@ -1670,6 +1685,112 @@ def _refuse_shared_rows(plan: list[PlanEntry]) -> None:
             )
 
 
+def _declared_pair(project: str | None, name: str | None) -> str:
+    return f"project {project!r}, name {name!r}"
+
+
+def _declared_pair_conflict(row: dict[str, Any], resolved: ResolvedMember) -> str | None:
+    """Why *resolved* cannot take the row stored under its name, or None.
+
+    A row name joins a project (or ``global``) and a member name with '/', and a '/'
+    inside either part makes two different pairs join to one name. The row records
+    the pair it was declared from; a member whose pair differs is a different
+    schedule. A row written before those columns existed records no name and is
+    not compared.
+    """
+    recorded_name = row.get("declared_name")
+    if recorded_name is None:
+        return None
+    recorded = (row.get("declared_project"), recorded_name)
+    declared = (
+        resolved.db_fields.get("declared_project"),
+        resolved.db_fields.get("declared_name"),
+    )
+    if recorded == declared:
+        return None
+    return (
+        f"{row['name']} is stored for the schedule declared as {_declared_pair(*recorded)}; "
+        f"this member is {_declared_pair(*declared)}, which joins to the same name. "
+        "Rename the member or the project so the two names differ"
+    )
+
+
+_SCOPE_WORDS = {"global": "global", "project": "project-scoped"}
+
+
+def _stored_scope(row: dict[str, Any], project: str) -> tuple[str | None, str]:
+    """The scope that declared *row*, a row held by a set of *project*, and why if unclear.
+
+    A row name is the scope's prefix (``global`` or the project) joined to the member
+    name with '/'. A row that records its member name gives the prefix exactly; a row
+    written before that column existed gives only the start of its name. Where both
+    prefixes fit, as when the project is itself named ``global``, ``"either"`` is
+    returned rather than a guess; where neither does, None.
+    """
+    name = row["name"]
+    declared_name = row.get("declared_name")
+    prefixes = (("global", "global"), ("project", project))
+    if declared_name is None:
+        scopes = [scope for scope, prefix in prefixes if name.startswith(f"{prefix}/")]
+    else:
+        declared_project = row.get("declared_project")
+        if declared_project != project:
+            return None, f"it was declared for project {declared_project!r}, not {project!r}"
+        if not name.endswith(f"/{declared_name}"):
+            return None, f"its name does not end with its member name {declared_name!r}"
+        stored_prefix = name[: -len(declared_name) - 1]
+        scopes = [scope for scope, prefix in prefixes if stored_prefix == prefix]
+    if len(scopes) == 2:
+        return "either", (
+            f"a global and a project-scoped schedule of project {project!r} take the same "
+            f"name, so {name} could have been declared by either"
+        )
+    if scopes:
+        return scopes[0], ""
+    return None, f"its name starts with neither 'global/' nor {f'{project}/'!r}"
+
+
+def _other_scope_refusal(
+    row: dict[str, Any], project: str, owner_key: str, scope: str, *, declared: bool
+) -> str | None:
+    """Why a set of *scope* refuses *row*, a row held under its owner value, or None.
+
+    A global set and a project-scoped set with the same metadata project and name share
+    one owner value, so the rows either one wrote are listed for the other. Planning
+    over a row of the other scope would change or disable that set's schedule.
+
+    Where the row's scope cannot be told apart (a project named ``global``), a row a
+    member of this set declares (*declared*) and a row already disabled plan as they always
+    did, and only an enabled row the plan would disable is refused: the two scopes of such a project write the same row
+    for the same member, but disabling a row no member names could stop the other set's.
+    """
+    stored, why = _stored_scope(row, project)
+    if stored == scope:
+        return None
+    if stored == "either":
+        # Only an enabled row would be stopped; one already disabled plans as it always did.
+        if declared or not row.get("enabled"):
+            return None
+        return (
+            f"{row['name']} is held under {owner_key!r} and no member of this set declares "
+            f"it, so the plan would disable it; but {why}, so the plan will not disable it. "
+            "To stop it, declare it in this set with enabled: false, or rename the project "
+            "so the two scopes give different names"
+        )
+    if stored is None:
+        return (
+            f"{row['name']} is held under {owner_key!r}, but the scope that declared it "
+            f"cannot be read: {why}. The plan refuses rather than guess, because a row of "
+            "the other scope must not be changed or disabled"
+        )
+    return (
+        f"{row['name']} was declared by the {_SCOPE_WORDS[stored]} set {owner_key!r} and "
+        f"this is the {_SCOPE_WORDS[scope]} set {owner_key!r}. The two sets share that "
+        "owner value, so applying this one would change or disable the other's "
+        "schedules. Give one of the two sets its own metadata.name"
+    )
+
+
 async def build_plan(
     db: StateDB,
     doc: ScheduleSetDocument,
@@ -1710,6 +1831,10 @@ async def build_plan(
                 )
             )
             continue
+        conflict = _declared_pair_conflict(existing_row, resolved)
+        if conflict is not None:
+            plan.append(PlanEntry(qualified, "ERROR", detail=conflict))
+            continue
         if existing_row.get("owner_key") != owner_key:
             if adopt:
                 plan.append(
@@ -1744,7 +1869,14 @@ async def build_plan(
         # Digest alone is not enough: a member disabled by omission keeps its
         # old digest, so re-adding identical content must UPDATE to re-enable.
         enabled_matches = existing_row.get("enabled") == resolved.db_fields.get("enabled")
-        if existing_row.get("resolved_digest") == resolved.digest and enabled_matches:
+        unchanged = existing_row.get("resolved_digest") == resolved.digest and enabled_matches
+        # A row written before the declared-name columns existed holds NULL there;
+        # the plan writes it once and says why, so the dry run shows the write.
+        names_recorded = all(
+            existing_row.get(column) == resolved.db_fields.get(column)
+            for column in _DECLARED_NAME_COLUMNS
+        )
+        if unchanged and names_recorded:
             plan.append(
                 PlanEntry(
                     qualified,
@@ -1763,6 +1895,7 @@ async def build_plan(
                 PlanEntry(
                     qualified,
                     "UPDATE",
+                    detail="records its declared name" if unchanged else None,
                     resolved=resolved,
                     existing_id=existing_row["id"],
                     claimed_owner_key=existing_row.get("owner_key"),
@@ -1775,8 +1908,25 @@ async def build_plan(
 
     _refuse_shared_rows(plan)
 
+    # The owner value leaves out the scope, so it can hold rows of the other scope too.
+    scope = "global" if is_global else "project"
+    refused: set[str] = set()
     for name, row in existing_owned.items():
-        if name not in seen_qualified:
+        detail = _other_scope_refusal(
+            row, doc.metadata.project, owner_key, scope, declared=name in seen_qualified
+        )
+        if detail is None:
+            continue
+        refused.add(name)
+        entry = PlanEntry(name, "ERROR", detail=detail)
+        index = next((i for i, e in enumerate(plan) if e.qualified_name == name), None)
+        if index is None:
+            plan.append(entry)
+        else:
+            plan[index] = entry
+
+    for name, row in existing_owned.items():
+        if name not in seen_qualified and name not in refused:
             plan.append(
                 PlanEntry(
                     name,

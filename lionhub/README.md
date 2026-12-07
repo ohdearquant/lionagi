@@ -45,7 +45,7 @@ Old paths are deprecated in 0.37.0 and are scheduled for removal in 2.0.0. The a
 | `lionagi.providers._provider_errors` | `lionagi._provider_errors` |
 | `lionagi.providers._secret_resolution` | `lionagi.service.accounts._secret_resolution` |
 | `lionagi.providers._subagent_admission` | `lionhub.providers._subagent_admission` |
-| `lionagi.providers.openai._chat_schemas` | `lionagi.service.connections._chat_schemas` |
+| `lionagi.providers.openai._chat_schemas` | `lionhub.providers._chat_schemas` |
 
 The CLI package and the shared CLI leaf modules below are deprecated at their old
 paths in 0.38.0 and are scheduled for removal in 2.0.0. Each leaf module row takes
@@ -140,6 +140,14 @@ first time that key is requested.
 | Old import | Current import |
 | --- | --- |
 | `lionagi.adapters.async_postgres_adapter` | `lionhub.integrations.postgres_adapter` |
+
+The chat request schema the OpenAI-compatible chat endpoints share is deprecated at its old
+path below in 1.5.0 and is scheduled for removal in 2.0.0. The older
+`lionagi.providers.openai._chat_schemas` path above reaches the same module.
+
+| Old import | Current import |
+| --- | --- |
+| `lionagi.service.connections._chat_schemas` | `lionhub.providers._chat_schemas` |
 
 The prompt size bound below is deprecated at its old path in 1.0.0 and is scheduled for
 removal in 2.0.0.

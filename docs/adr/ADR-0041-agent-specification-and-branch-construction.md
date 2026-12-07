@@ -4,11 +4,78 @@
   Amendments 1 to 5); Amendment 6 (2026-11-22) accepted 2026-11-23; Amendment 7 (2026-11-23)
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
-  Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted
+  Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
+  (2026-12-06) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 15 (2026-12-06): an agent profile keeps its child from writing its working directory
+
+**Status: Accepted (2026-12-06).**
+
+Every route lets its child write its working directory. A profile for reading or reviewing has
+no way to say that its child should change nothing there. One route runs under a policy whose
+writable roots lionagi sets whole: the Antigravity CLI on a host with `/usr/bin/sandbox-exec`,
+confined by lionagi's own macOS sandbox policy (ADR-0133 D5). Claude Code and codex keep the
+working directory writable in their own sandboxes, and an API model's write tool set is built to
+write there.
+
+Decision:
+
+- **The profile key.** `read_only: true` goes in an agent profile's frontmatter
+  (`AgentProfile.read_only`). Left out or `false`, it is off. Any other value, an empty one
+  included, warns and reads as set, since reading it as off would widen the child's writes. A
+  frontmatter that names the key and cannot be parsed, a hidden leading block that sets it, and the
+  key in a later `---` block refuse the profile, as for `deny_read` (Amendment 7).
+- **What it holds.** Under the macOS sandbox policy the Antigravity CLI runs in, the writable roots
+  leave out the working directory and each include directory. The run writes only under the
+  temporary directory and the CLI's state directory (`~/.gemini/antigravity-cli`). Reads are
+  unchanged. The CLI is handed an include directory as written, so a relative one is resolved
+  against both the request's repository and the working directory, and each spelling is kept.
+- **The roots are checked before the launch.** The launch is refused when:
+  - the temporary directory or the state directory is a read-only root or lies inside one, since
+    part of that root could then be written;
+  - a read-only root lies inside the temporary directory or the state directory, since a command
+    could move a directory above it and write the moved tree;
+  - the policy's writable roots, once the read-only roots are taken out, differ from the writable
+    roots the run records.
+- **The record.** `li agent` writes the roots into the run's `run.json` under `read_only`, as
+  `{"read_only": [...], "writable": [...]}`, computed the way the launch computes them, before the
+  run starts. The model-list check for the run runs under the same policy.
+- **The sandbox switch.** With the child sandbox switched off in settings, a run whose profile
+  declares the key is refused.
+- **Where it applies.** A refusal "at launch" comes before the run directory exists. A CLI parse
+  model is checked as the chat model is; an API parse model runs no tools and is left alone.
+
+| Launch surface | Provider | What holds it | Reason given when refused |
+| --- | --- | --- | --- |
+| `li agent`, and `agent.submit`, an agent schedule and a leg host's launch, which start `li agent` | Gemini CLI, on a host with `/usr/bin/sandbox-exec` | the writable roots of lionagi's macOS sandbox policy | |
+| the same | Gemini CLI, on a host without it | refused at launch | the CLI is kept from writing its working directory only by the macOS sandbox, and this host has none |
+| the same | Claude Code CLI, codex, any other CLI | refused at launch | the provider keeps its working directory writable |
+| the same | an API model | refused at launch | an API model keeps its working directory writable |
+| `li o flow`, `li o fanout` and `li play`, the orchestrator's role | any | refused at launch | a flow runs its orchestrator and workers without it |
+| a worker's role in a flow, fan-out or play | any | refused when the worker is built | a worker writes its artifacts in its working directory |
+| an orchestration engine stage | any | refused when the stage's agent is built, under the Amendment 7 rule with `read_only` beside `deny_read` and `read_roots` | a stage takes only the model and effort from its role's profile |
+
+Required checks:
+
+- The key's values: `true`, `false`, left out, and a value that is neither, which warns and reads
+  as set. An unreadable frontmatter naming the key and the key in a later block refuse.
+- Under the policy, the working directory and an include directory are not writable roots, with a
+  control in which the working directory is one; a relative include directory is resolved against
+  the repository and the working directory.
+- Each nesting refuses: a working directory inside the temporary directory, a temporary directory
+  inside the working directory, the state directory inside an include directory. A policy that
+  differs from the recorded roots refuses.
+- The run's `run.json` holds the roots; the model-list check takes the key.
+- Each refusing route refuses with its reason. `li agent` refuses before the run directory exists.
+  A worker refuses when built, with a control that builds the same worker without the key. An
+  engine stage refuses when built. The sandbox switched off refuses. A host without the sandbox
+  refuses even with the child sandbox switched off.
+- On a macOS host where the sandbox applies, one gemini-cli run with the key fails to write a file
+  in its working directory and writes one under the temporary directory.
 
 ## Amendment 14 (2026-12-05): an agent profile limits what its child may read
 
@@ -718,10 +785,13 @@ Required checks:
 
 Limits:
 
-- Measured on codex 0.162.1 with the network on, a unix socket under a denied path accepted a
-  connection. A `heavy` codex run therefore holds file reads under an entry but not a connection
-  to a socket there. Which profiled codex launches may run on such a binary is decided in an
-  ADR-0133 amendment, which measures the socket check once per network state.
+- Measured on codex 0.162.1 and 0.173.0 with the network on and without codex's network proxy, a
+  unix socket under a denied path accepted a connection. A network-on profiled codex launch
+  therefore runs under that proxy, which refuses every unix-socket connect its table does not
+  list, and the table lists none (ADR-0133, "a network-on codex child runs under codex's network
+  proxy" and "the network-on socket rule under the proxy"). What the proxy does is measured on
+  codex 0.162.1 and 0.173.0 only: a binary that ignores the feature fails the network-on socket
+  arm, one that rejects it fails the network-on run, and both are refused.
 - An engine stage is refused rather than given a role's entries, as the table says. Carrying the
   entries to a stage's model is a later change with its own row here.
 - A macOS sandbox deny rule was measured, on a case-insensitive volume, to refuse a read by a
@@ -1098,7 +1168,11 @@ Limits:
   command. The Studio daemon's reconnect socket is not one of them, since its directory is on the
   list. That holds for the write set and the gemini-cli policy. A Claude Code child gets the same
   directory on its deny list, but its sandbox has its own unix-socket rule, which this amendment
-  does not change or measure. A Codex child is not denied it. The list names the socket's
+  does not change or measure. A Codex child's permission profile denies the directory as well,
+  since it takes every `deny_read` entry of the policy; whether a connect there is refused is what
+  ADR-0133's socket arms measure for each network state, and with the network on codex's network
+  proxy refuses every unix-socket connect (ADR-0133, "a network-on codex child runs under codex's
+  network proxy" and "the network-on socket rule under the proxy"). The list names the socket's
   directory as the launching process resolves it: beside that process's own store file, or in its
   LionAGI home when its store is not a file. A daemon started with another store path or home
   keeps its socket outside the list of a leg launched by a process configured differently.

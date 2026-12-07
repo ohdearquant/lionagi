@@ -403,6 +403,42 @@ def test_background_validates_invocation_before_spawn_and_prints_full_session(
         assert not any(hint.startswith("Session:") for hint in hints)
 
 
+def test_background_log_replaces_a_link_left_under_its_name(db_path, tmp_path, monkeypatch):
+    """A --save directory reused from an earlier run may hold a link a worker left under
+    flow.log; the new log replaces it, and what it points at is kept."""
+    import lionhub.serve.cli.orchestrate as orchestrate
+
+    async def create_invocation():
+        async with StateDB(db_path) as db:
+            await db.create_invocation({"id": "registered", "skill": "flow", "started_at": 1.0})
+
+    asyncio.run(create_invocation())
+    monkeypatch.chdir(tmp_path)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("kept")
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "flow.log").symlink_to(victim)
+
+    def spawn(argv, **kwargs):
+        kwargs["stdout"].write("child output\n")
+        return SimpleNamespace(pid=12345)
+
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    monkeypatch.setattr(orchestrate, "hint", lambda message: None)
+    parser = argparse.ArgumentParser()
+    orchestrate.add_orchestrate_subparser(parser.add_subparsers(dest="command"))
+    args = parser.parse_args(
+        ["o", "flow", "--background", "--save", str(out), "--invocation", "registered"]
+        + ["fake/model", "work"]
+    )
+
+    assert orchestrate.run_orchestrate(args) == 0
+    assert victim.read_text() == "kept"
+    assert not (out / "flow.log").is_symlink()
+    assert (out / "flow.log").read_text() == "child output\n"
+
+
 @pytest.mark.parametrize("fail_stopped_write", [False, True])
 async def test_dag_poller_marker_lifecycle_and_failed_stop_write(
     db_path, tmp_path, monkeypatch, fail_stopped_write

@@ -2,6 +2,7 @@
 """Tests for load_pydantic_model_from_schema using pydantic.create_model."""
 
 import json
+import warnings
 
 import pytest
 from pydantic import BaseModel
@@ -478,3 +479,73 @@ def test_invalid_definition_names_falling_back_to_dynamic_model_do_not_cross_wir
     assert numeric is not punctuation
     assert set(numeric.model_fields) == {"numeric"}
     assert set(punctuation.model_fields) == {"punctuation"}
+
+
+def _load_without_warnings(schema, name):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        return load_pydantic_model_from_schema(schema, name)
+
+
+def test_a_property_named_like_a_base_model_attribute_keeps_its_name_on_the_wire():
+    schema = {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "schema": {"type": "object"},
+            "json": {"type": "string"},
+        },
+        "required": ["name", "schema"],
+    }
+    cls = _load_without_warnings(schema, "Format")
+    payload = {"name": "out", "schema": {"type": "object"}, "json": "x"}
+
+    assert cls.model_validate(payload).model_dump(by_alias=True) == payload
+    assert cls.model_json_schema()["required"] == ["name", "schema"]
+    by_name = cls(name="out", schema_={"type": "object"}, json_="x")
+    assert by_name.model_dump(by_alias=True) == payload
+
+
+def test_a_renamed_property_does_not_take_another_property_name():
+    schema = {
+        "type": "object",
+        "properties": {"schema": {"type": "string"}, "schema_": {"type": "integer"}},
+        "required": ["schema", "schema_"],
+    }
+    cls = _load_without_warnings(schema, "Both")
+    payload = {"schema": "s", "schema_": 1}
+
+    assert cls.model_validate(payload).model_dump(by_alias=True) == payload
+
+
+@pytest.mark.parametrize("serialize_by_alias", [False, True])
+def test_an_endpoint_payload_keeps_a_renamed_property_under_its_own_name(serialize_by_alias):
+    from lionagi.service.connections.endpoint import Endpoint
+    from lionagi.service.connections.endpoint_config import EndpointConfig
+
+    config = EndpointConfig(
+        name="schema_options",
+        endpoint="chat",
+        provider="openai",
+        base_url="https://api.openai.com/v1",
+        endpoint_params=["chat", "completions"],
+        openai_compatible=True,
+        api_key="test-key",
+        serialize_by_alias=serialize_by_alias,
+        request_options={
+            "title": "Request",
+            "type": "object",
+            "properties": {
+                "model": {"type": "string"},
+                "schema": {"type": "object"},
+                "json": {"type": "boolean"},
+            },
+            "required": ["model", "schema"],
+        },
+    )
+
+    payload, _ = Endpoint(config=config).create_payload(
+        {"model": "m", "schema": {"type": "object"}, "json": True, "unknown": 1}
+    )
+
+    assert payload == {"model": "m", "schema": {"type": "object"}, "json": True}

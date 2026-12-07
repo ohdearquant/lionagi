@@ -96,9 +96,9 @@ _PYTHON_CODE = "print('python=ok')"
 
 def read_record_dir() -> Path:
     """Where read records live: ``LIONAGI_HOME/codex-read-probes``."""
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
-    return Path(LIONAGI_HOME) / "codex-read-probes"
+    return checked_lionagi_home("the codex read probe records") / "codex-read-probes"
 
 
 def read_record_path(resolved: str, version: str, sha256: str) -> Path:
@@ -284,7 +284,11 @@ def probe(
     from lionagi import _paths
 
     parent = sandbox_probe._scratch_parent(
-        scratch if scratch is not None else Path(_paths.LIONAGI_HOME) / "state" / "codex-read-probe"
+        scratch
+        if scratch is not None
+        else _paths.checked_lionagi_home("the codex read probe scratch directory")
+        / "state"
+        / "codex-read-probe"
     )
     root = Path(os.path.realpath(tempfile.mkdtemp(prefix="p-", dir=parent)))
     try:

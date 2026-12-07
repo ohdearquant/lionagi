@@ -3,7 +3,8 @@
 - **Status**: Accepted (2026-10-25), amended 2026-10-25 (see Amendments 1 and 2); Amendment 3
   (2026-10-31), Amendment 4 (2026-11-10) and Amendment 5 (2026-11-13) accepted 2026-11-23;
   Amendment 6 (2026-11-26), Amendment 7 (2026-11-26), Amendment 8 (2026-11-26) and Amendment 9
-  (2026-11-26) accepted 2026-11-26; Amendment 10 (2026-11-27) accepted 2026-11-27
+  (2026-11-26) accepted 2026-11-26; Amendment 10 (2026-11-27) accepted 2026-11-27; Amendment 11
+  (2026-12-07) accepted 2026-12-07
 - **Kind**: Aspirational
 - **Implementation-status**: partial. Wave 1 (D6) moved `lionagi.orchestration`, `lionagi.engines`,
   `lionagi.dispatch` and `lionagi.work` (#3752–#3754), with the `lionhub` root and the moved-module
@@ -26,7 +27,7 @@
   application moved to `lionagi_studio` (#4694, Amendment 5), with three kept old parents under
   `lionagi/studio/`. Amendment 5 G4's frozen inventory of old Studio paths is
   `tests/test_studio_frozen_inventory.py`; G4's fresh-install tests from the built wheel outside the
-  checkout are not yet written. Later package moves and
+  checkout are `tests/packaging/test_studio_backend_boundary.py`. Later package moves and
   the removal release (D4) remain. See `lionhub/tests` and `lionhub/README.md`.
 - **Area**: governance
 - **Date**: 2026-10-25
@@ -49,7 +50,94 @@
   CLI declaration types out of `lionagi._auto` into `lionhub.serve.cli`, which ADR-0139 had kept in the core;
   Amendment 10 moves the async PostgreSQL Node adapter into `lionhub.integrations`, lists the
   `protocols` edge it leaves as interim, and replaces ADR-0050's statement that a failure to load that
-  adapter is swallowed
+  adapter is swallowed; Amendment 11 moves the shared chat request schema into `lionhub.providers`,
+  replacing Amendment 3 C1 item 1's core home for that one module
+
+## Amendment 11 (2026-12-07): the shared chat request schema moves into lionhub
+
+**Status**: Accepted (2026-12-07).
+
+`lionagi.service.connections._chat_schemas` holds `OpenAIChatCompletionsRequest`, the request model
+shared by the OpenAI-compatible chat endpoints, together with the OpenAI model lists,
+`classify_openai_chat_model` and `uses_developer_messages`. Amendment 3 C1 item 1 put it in the core
+so the providers package could move without it, and C3 kept its model-dependent validation there as
+"a bounded compatibility choice, not proof of a pure contract". No core module uses it. Its callers
+are the hub's provider packages, the hub's agent factory, the MCP dispatch module list and the mock
+endpoint in `lionagi.testing`. It is provider knowledge, so it leaves the core rather than being
+cleaned up in place.
+
+### M1. What moves, and where
+
+| Old path | New path |
+|---|---|
+| `lionagi.service.connections._chat_schemas` | `lionhub.providers._chat_schemas` |
+
+The row is a D3 table row, deprecated in the first release that carries the move and removed in
+2.0.0. No module exists at the old path, and the module's content moves unchanged. The existing row
+for `lionagi.providers.openai._chat_schemas` is retargeted to `lionhub.providers._chat_schemas`, so
+both old paths resolve to the new module in one step.
+
+Repository callers are rewritten to the new path (C3 item 3): the chat modules of the deepseek,
+google, lattice, ollama, openai and openrouter providers; the `LazyType` strings in the `_config`
+modules of the google, groq, nvidia_nim, ollama and openai providers; the lazy import in
+`lionhub/src/lionhub/agent/factory.py`; and the module list in
+`lionhub/src/lionhub/serve/mcp/dispatch.py`.
+
+### M2. The mock endpoint in `lionagi.testing`
+
+`lionagi/testing/_legacy.py` imports the schema only to pass it as `request_options` to the endpoint
+config that `LionAGIMockFactory.create_api_calling_mock` builds when it is given none. The move
+removes that import, and the default config is built without request options. The core does not
+name the hub for it.
+
+This was measured on the development head before the amendment was written. The test directories
+that use the mock factory (`tests/fixtures`, `tests/docs`, `tests/hooks` and `tests/operations`,
+with the three `lionhub` test files that use it) ran 2526 tests with 0 failures and 6 skipped both
+with the import and without it. Without it, `import lionagi.testing` no longer loads the schema
+module. The mock gives its `APICalling` a fixed payload and a canned response, so the request
+options never shaped what a test received. A caller that reads `endpoint.config.request_options` on
+that default mock now gets `None`. `oai_chat_endpoint_config` keeps its `request_options` parameter.
+
+### M3. What a caller sees
+
+An unchanged 0.x caller that imports `lionagi.service.connections._chat_schemas`, or the older
+`lionagi.providers.openai._chat_schemas`, keeps working through 1.x without a new install or
+registration step. The import returns the module registered under the new path, so
+`OpenAIChatCompletionsRequest` and the classification functions are the same objects, and
+`isinstance` checks and `unittest.mock.patch` on the old path keep working. Each old path emits one
+`DeprecationWarning`, the first time a process imports it, naming the new path and 2.0.0. Python's
+default filters show it when the import is written in `__main__`, and test runners show it. The
+module's `__name__` is the new path. This is D3's behaviour for every row. It was checked on an
+existing row of the same kind, a core module moved into the hub: the old and new names give one
+module object whichever is imported first, and importing the old name again adds no second warning.
+
+An endpoint config is serialized with `request_options` as a JSON schema, not as a class path, and
+`OpenAIChatCompletionsRequest` is not an `Element`, so no stored data names the module and D5 has
+nothing to rewrite. The old paths are removed in 2.0.0.
+
+### M4. What it changes in the record
+
+- Amendment 3 C1 item 1, and its note of 2026-11-26, name
+  `lionagi.service.connections._chat_schemas` as the shared chat schema's home. For that module
+  only, this amendment replaces it with `lionhub.providers._chat_schemas`. Provider errors and
+  secret resolution keep their core homes.
+- C3's sentence on the shared schema's model-dependent validation and warning filter is closed for
+  this module. The import-time warning filter was removed in #5438, and the validation leaves the
+  core with the module.
+- The move adds no import of the hub to the core, so `LIONHUB_USERS_UNDER_LIONAGI` and C2's
+  inventory do not change.
+
+### M5. Evidence the move carries
+
+- Identity tests: in a fresh process, each old path gives the same module object as the new path,
+  whichever is imported first, with one `DeprecationWarning` per old path.
+- The moved-module table tests and the boundary-compatibility record, updated for the new row and
+  the retargeted one.
+- A fresh-process import, with `DeprecationWarning` raised as an error, of every provider chat
+  module and every `_config` module whose `LazyType` names the schema, so no repository caller is
+  left on an old path.
+- A test that no module under `lionagi/` names `_chat_schemas` outside `_moved.py`.
+- The mock factory's tests from M2, and a CHANGELOG line under Deprecated.
 
 ## Amendment 10 (2026-11-27): the async PostgreSQL Node adapter moves into lionhub
 
@@ -374,6 +462,10 @@ do not wait for this amendment. This move starts after it is accepted.
    imports, and moves the tests that exercise only the moved code into `lionhub/tests` (D6 item 7).
 2. A separate change moves `sqlalchemy[asyncio]` and `aiosqlite` out of the core dependency list and
    regenerates the lock. Through 1.x the one distribution still installs them (D1).
+   In 1.x the distribution has one dependency list, so this step is a comment in `pyproject.toml`
+   naming both as the state store's packages and a test that no module under `lionagi/` imports
+   either (`tests/test_moved_modules.py`); the list change and the regenerated lock land with the
+   2.0 split, when `lionhub` becomes its own distribution.
 3. ADR-0120's citations of moved files move with the package, per D6 item 6.
 
 No code for this amendment merges before it is accepted.

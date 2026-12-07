@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
+from dataclasses import fields as dataclass_fields
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,9 @@ from lionagi.session.session import Session
 from lionagi.session.signal import Signal
 from lionhub._request_refusals import _GATED_REFUSALS, _JUDGE_REFUSALS, _AgentSettingError
 from lionhub.agent import AgentSpec, create_agent
+from lionhub.agent.casts.pack import Pack
+
+from .checkpoint import check_inputs
 
 if TYPE_CHECKING:
     from lionagi.protocols.generic.pile import Pile
@@ -317,8 +321,9 @@ def role_profile_injection(role: str) -> Any:
 
 def _refuse_unloaded_stage_profile(role: str, failure: Exception | None) -> None:
     """Refuse a stage whose role's profile did not load when the profile's file names
-    ``deny_read`` or ``read_roots``, or cannot be read; return otherwise, leaving the stage on
-    its other settings. ``failure`` is the load error, or None when no profile was found."""
+    ``deny_read``, ``read_roots`` or ``read_only``, or cannot be read; return otherwise,
+    leaving the stage on its other settings. ``failure`` is the load error, or None when no
+    profile was found."""
     from lionhub.orchestration.spawn import _profile_files_naming_deny_read  # noqa: PLC0415
 
     named = _profile_files_naming_deny_read(role)
@@ -329,8 +334,8 @@ def _refuse_unloaded_stage_profile(role: str, failure: Exception | None) -> None
     raise ConfigurationError(
         f"agent profile {role!r} did not load{why}, and " + "; ".join(named) + ": an engine "
         "stage whose profile does not load runs on its other settings, so the profile's "
-        "deny_read or read_roots entries could not be shown to hold. Fix the profile so it "
-        "loads, or remove deny_read and read_roots from it."
+        "deny_read, read_roots or read_only could not be shown to hold. Fix the profile so it "
+        "loads, or remove deny_read, read_roots and read_only from it."
     )
 
 
@@ -364,7 +369,7 @@ def _refuse_stage_deny_read(role: str) -> None:
         return
     except ConfigurationError as exc:
         # Every loader refusal about either key names it; read as absent, the entries would drop.
-        if "deny_read" in str(exc) or "read_roots" in str(exc):
+        if any(key in str(exc) for key in ("deny_read", "read_roots", "read_only")):
             raise
         _refuse_unloaded_stage_profile(role, exc)
         return
@@ -386,23 +391,36 @@ def _refuse_stage_deny_read(role: str) -> None:
             "an engine stage takes only the model and effort from its role's profile, so "
             "nothing carries the roots to the stage's child, as `li agent` does",
         )
+    if getattr(profile, "read_only", False):
+        raise ConfigurationError(
+            f"agent profile {role!r} declares read_only, which this run cannot hold: an engine "
+            "stage takes only the model and effort from its role's profile, so nothing keeps "
+            "the stage's child from writing its working directory. Run the profile with "
+            "`li agent`, or remove read_only from it."
+        )
 
 
-def _role_sets_completion_marker(role: str) -> bool:
-    """Whether the role's agent profile sets ``completion_marker``.
+def _role_completion_keys(role: str) -> tuple[str, ...]:
+    """The completion keys (``completion_marker``, ``completion_status``) the role's agent
+    profile sets.
 
-    False when there is no profile or it does not load: :func:`role_profile_route` logs a
+    Empty when there is no profile or it does not load: :func:`role_profile_route` logs a
     load failure, and the stage runs on its other settings.
     """
     if not isinstance(role, str) or not role:
-        return False
+        return ()
     from lionhub.orchestration.spawn import load_agent_profile  # noqa: PLC0415
 
     try:
         profile = load_agent_profile(role)
     except Exception:
-        return False
-    return getattr(profile, "completion_marker", None) is not None
+        return ()
+    keys: list[str] = []
+    if getattr(profile, "completion_marker", None) is not None:
+        keys.append("completion_marker")
+    if bool(getattr(profile, "completion_status", False)):
+        keys.append("completion_status")
+    return tuple(keys)
 
 
 def _event_dict(event: Any) -> dict[str, Any]:
@@ -734,9 +752,9 @@ class EngineRun:
         # Terminal sub-agent failures (e.g. missing API key), so a run where
         # every agent errored can be surfaced as failed instead of green.
         self._agent_errors: list[str] = []
-        # Roles whose profile has been checked for a completion_marker in this run, so a
-        # role with one is named once however many stages it runs.
-        self._completion_marker_roles_checked: set[str] = set()
+        # Roles whose profile has been checked for a completion_marker or completion_status
+        # in this run, so a role with either is named once however many stages it runs.
+        self._completion_keys_roles_checked: set[str] = set()
 
     @property
     def events(self) -> Pile:
@@ -829,21 +847,23 @@ class EngineRun:
         if self.on_event:
             self.on_event({"type": kind, "engine_instance_id": self.run_id, **data})
 
-    def _warn_unused_completion_marker(self, role: str) -> None:
-        """Log once per run that *role*'s ``completion_marker`` has no effect on a stage.
+    def _warn_unused_completion_keys(self, role: str) -> None:
+        """Log once per run, per key, that *role*'s ``completion_marker`` or
+        ``completion_status`` has no effect on a stage.
 
-        Only ``li agent`` checks a completion marker (ADR-0108 Amendment 3). A stage takes
-        only the model and effort from its role's profile, so without this line the run
-        reads as if the marker were in force.
+        Only ``li agent`` checks either (ADR-0108 Amendment 3, ADR-0064). A stage takes only
+        the model and effort from its role's profile, so without this line the run reads as
+        if the key were in force.
         """
-        if role in self._completion_marker_roles_checked:
+        if role in self._completion_keys_roles_checked:
             return
-        self._completion_marker_roles_checked.add(role)
-        if _role_sets_completion_marker(role):
+        self._completion_keys_roles_checked.add(role)
+        for key in _role_completion_keys(role):
             logger.warning(
-                "agent profile %r sets completion_marker, which has no effect on an engine "
-                "stage; only `li agent` checks it.",
+                "agent profile %r sets %s, which has no effect on an engine stage; only "
+                "`li agent` checks it.",
                 role,
+                key,
             )
 
     def seen(self, key: str) -> bool:
@@ -878,8 +898,21 @@ class EngineRun:
         _effort_origin: str | None = None,
         _model_origin: str | None = None,
     ) -> Branch:
+        # A checkpointed run whose saved settings changed since it opened saves no more
+        # units; the first agent built after the change reports it.
+        check_inputs(self)
         # Before the budget is spent: a stage that cannot hold its role's deny_read never builds.
         _refuse_stage_deny_read(role)
+        # Likewise a role the engine's pack does not name: its agent would carry no policy.
+        pack = self.engine.pack
+        pack_cfg = None
+        if pack is not None:
+            if pack.policy(role) is None:
+                raise ConfigurationError(
+                    f"role {role!r} has no entry in pack {pack.name!r}; add one under "
+                    "`roles:` (an empty entry runs the role with no policy text)"
+                )
+            pack_cfg = pack.config(role)
         # exempt = terminal stages (synthesis/verdict) that must run even when
         # the expansion budget is gone — degrade, don't lose the run.
         if not exempt and not self.budget_left():
@@ -888,7 +921,7 @@ class EngineRun:
                 f"agent budget exhausted ({self.agents_made}/{self.engine.max_agents})"
             )
         self.agents_made += 1
-        self._warn_unused_completion_marker(role)
+        self._warn_unused_completion_keys(role)
         # One reading of the engine's agent settings, taken before any await: the
         # build below and the record run_dag checks both use it, so a setting
         # changed while create_agent awaits cannot be recorded as the build's.
@@ -904,10 +937,15 @@ class EngineRun:
             mcp_config_path = self.engine.agent_mcp_config_path
         if env is None:
             env = built_under[0]
-        # Resolution order: explicit call > engine-wide > role profile. An
-        # effort suffix baked into the model spec outranks prof_effort too.
+        # Resolution order, the one a flow worker uses (ADR-0043 D2): the model and the
+        # effort are each explicit call > engine-wide > pack > role profile. An effort
+        # suffix on the model ranks with the source that supplied the model, below that
+        # source's own effort; a model a higher source displaced lends no effort. A pack
+        # setting is a role default like the profile's, so it takes the profile origin.
         prof_model, prof_effort = role_profile_route(role)
-        resolved_model = model or self.engine.model or prof_model
+        pack_model = pack_cfg.model if pack_cfg is not None else None
+        pack_effort = pack_cfg.effort if pack_cfg is not None else None
+        resolved_model = model or self.engine.model or pack_model or prof_model
         model_origin = (
             (_model_origin or "explicit")
             if model
@@ -921,8 +959,16 @@ class EngineRun:
         if not resolved_effort and resolved_model:
             from lionhub.agent.factory import _parse_agent_model_spec  # noqa: PLC0415
 
-            if not _parse_agent_model_spec(resolved_model, origin=model_origin).effort:
-                resolved_effort = prof_effort
+            suffix = _parse_agent_model_spec(resolved_model, origin=model_origin).effort
+            if suffix and (model or self.engine.model):
+                role_efforts: tuple[str | None, ...] = ()
+            elif suffix and pack_model:
+                role_efforts = (pack_effort,)
+            else:
+                role_efforts = (pack_effort, prof_effort)
+            role_effort = next((value for value in role_efforts if value), None)
+            if role_effort or not suffix:
+                resolved_effort = role_effort
                 effort_origin = "profile"
         # Same precedence for khive injection; explicit False stops the profile fallback.
         injection = khive_injection
@@ -933,9 +979,14 @@ class EngineRun:
         if injection is not None and injection is not False:
             namespace = f"{type(self.engine).__name__.lower()}:{self.run_id}"
             injection = _namespaced_injection(injection, namespace)
+        if modes is None and pack_cfg is not None and pack_cfg.default_modes:
+            # A stage that names its own modes (the review verifier's adversarial
+            # pass) keeps them; the pack's default modes apply to every other stage.
+            modes = list(pack_cfg.default_modes)
         spec = AgentSpec.compose(
             role,
             modes=modes,
+            pack=pack if pack is not None else "default",
             model=resolved_model,
             effort=resolved_effort,
             tools=tuple(tools),
@@ -1659,11 +1710,18 @@ class EngineRun:
         spawn_branch_setup: Any = None,
         on_op_complete: Any = None,
         skip_signal_ops: set[Any] | None = None,
+        needs_all_success: bool = False,
+        merge_response_context: bool = True,
+        on_operation_starting: Any = None,
+        on_operation_ended: Any = None,
     ) -> dict[str, Any]:
         """Execute a prebuilt operation DAG on the run's session and return operation results.
 
         ``skip_signal_ops`` names ops that already ran in an earlier pass, so this
         pass does not signal them a second time. Default signals every node.
+        ``needs_all_success``, ``merge_response_context``, ``on_operation_starting`` and
+        ``on_operation_ended`` are passed to the executor
+        (``lionagi.operations.flow.DependencyAwareExecutor``).
 
         With the engine's ``agent_env`` or ``contain_account_integrations`` set,
         every node must name a branch ``make_agent`` built while the engine's
@@ -1902,6 +1960,10 @@ class EngineRun:
                 on_branch_created=on_branch_created,
                 spawn_branch_setup=spawn_branch_setup,
                 on_op_complete=on_op_complete,
+                needs_all_success=needs_all_success,
+                merge_response_context=merge_response_context,
+                on_operation_starting=on_operation_starting,
+                on_operation_ended=on_operation_ended,
             )
         return result
 
@@ -2093,6 +2155,55 @@ def check_max_tokens(name: str, value: Any) -> int:
     return value
 
 
+def _engine_pack(pack: Pack | str | os.PathLike[str] | None) -> Pack | None:
+    """The pack an engine applies to the agents it builds, read and checked once, or raise.
+
+    A path is read with ``Pack.from_file``. Each role's model and effort must be text, and
+    its default modes must be known modes, each named once, that do not conflict with each
+    other, so a bad setting stops the engine when it is built rather than at the first
+    agent that would carry it.
+    """
+    if pack is None:
+        return None
+    if isinstance(pack, (str, os.PathLike)):
+        import yaml  # noqa: PLC0415
+
+        source = os.fspath(pack)
+        try:
+            pack = Pack.from_file(source)
+        except (OSError, ValueError, AttributeError, TypeError, yaml.YAMLError) as exc:
+            raise ConfigurationError(f"pack file {source!r} could not be read: {exc}") from exc
+    if not isinstance(pack, Pack):
+        raise ConfigurationError(
+            f"pack must be a Pack or the path of a pack file, got {type(pack).__name__}"
+        )
+    from lionhub.agent.casts.pattern import Mode  # noqa: PLC0415
+
+    for role, cfg in pack.configs.items():
+        where = f"pack {pack.name!r}, role {role!r}"
+        for setting in ("model", "effort"):
+            value = getattr(cfg, setting)
+            if value is not None and not isinstance(value, str):
+                raise ConfigurationError(f"{where}: {setting} must be text, got {value!r}")
+        modes = []
+        for name in cfg.default_modes:
+            if not isinstance(name, str):
+                raise ConfigurationError(f"{where}: default mode {name!r} is not a mode name")
+            try:
+                mode = Mode.load(name)
+            except ValueError as exc:
+                raise ConfigurationError(f"{where}: default mode {name!r} is unknown") from exc
+            if any(other.name == mode.name for other in modes):
+                raise ConfigurationError(f"{where}: default mode {mode.name!r} is named twice")
+            for other in modes:
+                if mode.name in other.conflicts_with or other.name in mode.conflicts_with:
+                    raise ConfigurationError(
+                        f"{where}: default modes {other.name!r} and {mode.name!r} conflict"
+                    )
+            modes.append(mode)
+    return pack
+
+
 class Engine:
     """Stateless event-driven engine base; subclasses implement ``_run()``. See docs/reference/engines.md for parameter details."""
 
@@ -2105,6 +2216,7 @@ class Engine:
         models: dict[str, str] | None = None,
         effort: str | None = None,
         efforts: dict[str, str] | None = None,
+        pack: Pack | str | os.PathLike[str] | None = None,
         max_depth: int = 3,
         max_concurrent: int = 5,
         max_agents: int = 50,
@@ -2194,6 +2306,11 @@ class Engine:
         self.models = dict(models) if models else {}
         self.effort = effort
         self.efforts = dict(efforts) if efforts else {}
+        # Per-role settings and policy text for every agent make_agent builds
+        # (ADR-0043): each role entry may name a model, an effort and default modes.
+        # None keeps the packaged default pack's policy text and applies no role
+        # settings. Checked here, and again whenever the attribute is set.
+        self.pack = pack
         self.max_depth = max_depth
         self.max_concurrent = max_concurrent
         self.max_agents = max_agents
@@ -2203,6 +2320,43 @@ class Engine:
         self.cancel_timeout_s = cancel_timeout_s
         # Set from each run (see run()); empty until one has run.
         self._emission_failures: list[str] = []
+
+    @property
+    def pack(self) -> Pack | None:
+        """The pack whose role settings and policy text this engine's agents carry, or None."""
+        return self._pack
+
+    @pack.setter
+    def pack(self, value: Pack | str | os.PathLike[str] | None) -> None:
+        self._pack = _engine_pack(value)
+
+    def _pack_digest(self, roles: tuple[str, ...]) -> dict[str, Any]:
+        """The pack's settings for *roles*, for a stage checkpoint's input digest.
+
+        Empty without a pack, so a checkpoint written by an engine with no pack keeps
+        the digest it was written under.
+        """
+        if self._pack is None:
+            return {}
+        settings: dict[str, Any] = {}
+        for role in roles:
+            cfg = self._pack.config(role)
+            policy = self._pack.policy(role)
+            # Every field of the policy, so a field added to RolePolicy is in the digest
+            # without an edit here.
+            policy_text = None
+            if policy is not None:
+                policy_text = {}
+                for item in dataclass_fields(policy):
+                    value = getattr(policy, item.name)
+                    policy_text[item.name] = list(value) if isinstance(value, tuple) else value
+            settings[role] = {
+                "model": cfg.model if cfg is not None else None,
+                "effort": cfg.effort if cfg is not None else None,
+                "default_modes": list(cfg.default_modes) if cfg is not None else [],
+                "policy": policy_text,
+            }
+        return {"pack": settings}
 
     def model_for(self, stage: str) -> str | None:
         return self.models.get(stage) or self.model

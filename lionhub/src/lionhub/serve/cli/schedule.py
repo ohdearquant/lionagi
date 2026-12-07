@@ -425,6 +425,8 @@ def _fmt_plan_line(entry, set_ref: str) -> str:
         if e.model_change is not None:
             stored, declared = e.model_change
             return f"UPDATE     {e.qualified_name}  model={stored} -> {declared}"
+        if e.detail:
+            return f"UPDATE     {e.qualified_name}  {e.detail}"
         return f"UPDATE     {e.qualified_name}"
     if e.action == "ADOPT":
         origin = (

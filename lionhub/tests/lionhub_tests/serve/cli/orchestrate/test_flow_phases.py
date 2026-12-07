@@ -17,6 +17,7 @@ import pytest
 from lionagi.protocols.messages import MessageManager
 from lionhub.agent.casts.emission import TaskAssignment
 from lionhub.serve.cli.orchestrate._common import _build_worker_operate_node, bare_worker_system
+from lionhub.serve.cli.orchestrate._orchestration import EFFORT_MAP
 from lionhub.serve.cli.orchestrate.flow import (
     _build_dag,
     _DagState,
@@ -61,6 +62,7 @@ def _make_env(
 
     return SimpleNamespace(
         run=SimpleNamespace(
+            run_id="run-test",
             artifact_root=tmp_path,
             dag_image_path=tmp_path / "dag.png",
             synthesis_path=tmp_path / "synthesis.md",
@@ -90,6 +92,18 @@ def _make_env(
         worker_artifact_dirs={},
         expected_worker_ids=expected_worker_ids,
         expect_worker=expect_worker,
+        command_workspace=None,
+        scope_workspaces={},
+        scope_locks={},
+        graph_workers={},
+        scope_seeds={},
+        scope_nodes={},
+        node_artifacts={},
+        flow_items={},
+        item_notice_context=None,
+        item_sender=None,
+        item_sends=set(),
+        seed_listings={},
     )
 
 
@@ -351,6 +365,68 @@ async def test_build_dag_forwards_assignment_exit_criteria_to_worker_instruction
         "Exit criteria (must be satisfied before completion):\n"
         "The regression test and focused suite pass."
     )
+
+
+@pytest.mark.parametrize(
+    ("bare", "pool", "pack_effort", "profile_effort", "expected"),
+    [
+        # The pack's effort outranks the profile's.
+        (False, [], "low", "high", "low"),
+        # The suffix of a model given for the worker outranks both.
+        (False, ["codex/gpt-5.5-medium"], "low", "high", "medium"),
+        # With no pack effort the profile's applies.
+        (False, [], None, "high", "high"),
+        # A bare worker reads no pack and no profile, so nothing sets its effort.
+        (True, [], "low", None, None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_build_dag_effort_guidance_names_the_effort_the_worker_runs_at(
+    tmp_path, bare, pool, pack_effort, profile_effort, expected
+):
+    """The worker's effort guidance follows the order its model and effort are built in,
+    so it never names an effort other than the one the worker runs at."""
+    env = _make_env(tmp_path, bare=bare)
+    profile = (
+        None
+        if bare
+        else SimpleNamespace(
+            name="implementer", effort=profile_effort, mcp=None, artifact_defaults=None
+        )
+    )
+    plan_result = _PlanResult(
+        assignments=[TaskAssignment(task="implement the fix", assignee="implementer")],
+        agent_ids=["implementer"],
+        dep_indices=[[]],
+        pool=pool,
+        budget_preambles={},
+    )
+
+    with (
+        patch(
+            "lionhub.serve.cli.orchestrate.flow.build_worker_branch",
+            return_value=(
+                _FakeBranch("implementer"),
+                pool[0] if pool else "codex/gpt-5.5",
+                profile,
+                False,
+            ),
+        ),
+        patch(
+            "lionhub.serve.cli.orchestrate.flow.role_config",
+            return_value=SimpleNamespace(model=None, effort=pack_effort),
+        ),
+        patch(
+            "lionhub.serve.cli.orchestrate.flow._build_worker_operate_node",
+            wraps=_build_worker_operate_node,
+        ) as build_node,
+    ):
+        await _build_dag(env, "ship safely", plan_result, reactive_spec="off", max_spawn=20)
+
+    guidance = [
+        entry for entry in build_node.call_args.kwargs["context"] if "effort_guidance" in entry
+    ]
+    assert guidance == ([{"effort_guidance": EFFORT_MAP[expected]}] if expected else [])
 
 
 @pytest.mark.asyncio
@@ -3036,6 +3112,65 @@ def test_finalize_flow_writes_synthesis_artifact(tmp_path):
     assert env.run.synthesis_path.read_text() == "the synthesized answer"
 
 
+def test_finalize_flow_replaces_a_link_under_the_synthesis_and_graph_image_names(tmp_path):
+    """The artifact directory may be one a node can write: a link it left under the
+    synthesis or the graph image's name is replaced, and what it points at is kept."""
+    env = _make_env(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    for victim in ("synthesis-victim", "image-victim"):
+        (outside / victim).write_text("kept")
+    env.run.synthesis_path.symlink_to(outside / "synthesis-victim")
+    env.run.dag_image_path.symlink_to(outside / "image-victim")
+    assignments = [TaskAssignment(task="x", assignee="researcher")]
+    plan_result = _PlanResult(
+        assignments=assignments,
+        agent_ids=["researcher"],
+        dep_indices=[[]],
+        pool=[],
+        budget_preambles={},
+    )
+    dag_state = _DagState(
+        node_ids=["node-0"],
+        known_nodes={"node-0"},
+        deps_by_node={"node-0": []},
+        reactive=False,
+        spawn_roles=None,
+        role_base={},
+        worker_models=["codex/gpt-5.5"],
+    )
+    exec_result = _ExecResult(agent_results=[], n_spawned=0, t_exec_elapsed=1.0)
+    synthesis_result = {"model": "codex/gpt-5.5", "response": "the answer", "time_ms": 5}
+
+    def draw(builder, *, title, save_path):
+        Path(save_path).write_bytes(b"an image")
+
+    with (
+        patch("lionhub.serve.cli.orchestrate.flow.finalize_orchestration"),
+        patch("lionagi.operations._visualize_graph.visualize_graph", draw),
+    ):
+        _finalize_flow(
+            env,
+            "task",
+            plan_result,
+            dag_state,
+            exec_result,
+            synthesis_result,
+            output_format="text",
+            show_graph=True,
+        )
+
+    assert getattr(env, "_finalize_error", None) is None
+    assert not env.run.synthesis_path.is_symlink()
+    assert env.run.synthesis_path.read_text() == "the answer"
+    assert not env.run.dag_image_path.is_symlink()
+    assert env.run.dag_image_path.read_bytes() == b"an image"
+    assert sorted(p.name for p in outside.iterdir()) == ["image-victim", "synthesis-victim"]
+    assert all(
+        (outside / name).read_text() == "kept" for name in ("image-victim", "synthesis-victim")
+    )
+
+
 def test_finalize_flow_agents_includes_spawned_node(tmp_path):
     """extras['agents'] must include an entry for a reactively spawned node —
     it otherwise resolves to nothing in extras['operations'], which is built
@@ -3206,9 +3341,6 @@ def test_finalize_flow_artifact_write_failure_is_split_from_finalize_error(tmp_p
         finalize_calls.append(extras)
 
     env = _make_env(tmp_path, team_data={"id": "team-x", "name": "team-x"})
-    bad_synthesis_path = MagicMock()
-    bad_synthesis_path.write_text.side_effect = OSError("disk full")
-    env.run.synthesis_path = bad_synthesis_path
 
     assignments = [TaskAssignment(task="x", assignee="researcher")]
     plan_result = _PlanResult(
@@ -3254,6 +3386,7 @@ def test_finalize_flow_artifact_write_failure_is_split_from_finalize_error(tmp_p
         patch(
             "lionhub.serve.cli.orchestrate.flow.finalize_orchestration", side_effect=_fake_finalize
         ),
+        patch("lionhub.serve.cli.orchestrate.flow.replace_file", side_effect=OSError("disk full")),
     ):
         output = _finalize_flow(
             env,

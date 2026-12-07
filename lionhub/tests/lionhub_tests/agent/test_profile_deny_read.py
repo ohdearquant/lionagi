@@ -161,6 +161,62 @@ def test_deny_read_after_the_leading_frontmatter_refuses(home):
         spawn.load_agent_profile("late")
 
 
+#: Each shape a block can set a read limit in besides a plain ``key:`` line, with the key set.
+READ_LIMIT_SHAPES = [
+    pytest.param(f"{{deny_read: [{KEYS}]}}\n", "deny_read", id="flow"),
+    pytest.param(f"{{notes: x, deny_read: [{KEYS}]}}\n", "deny_read", id="flow-later-key"),
+    pytest.param(f"{{deny_read: [{KEYS}], notes: [unclosed\n", "deny_read", id="flow-unread"),
+    pytest.param(f"? deny_read\n: [{KEYS}]\n", "deny_read", id="explicit-key"),
+    pytest.param(f"!!str deny_read: [{KEYS}]\n", "deny_read", id="tagged"),
+    pytest.param("{read_only: true}\n", "read_only", id="flow-read-only"),
+    pytest.param(f"? read_roots\n: [{KEYS}]\n", "read_roots", id="explicit-read-roots"),
+]
+
+
+@pytest.mark.parametrize(("block", "key"), READ_LIMIT_SHAPES)
+def test_a_hidden_block_that_sets_a_read_limit_in_any_shape_refuses(home, block, key):
+    """Text on the opening delimiter's line hides the block, so its read limit would be
+    ignored; a flow mapping or an explicit key sets it as surely as a ``key:`` line."""
+    text = "\u3164---\n" + block + "---\n\nReview.\n"
+    (home / ".lionagi" / "agents" / "hidden.md").write_text(text)
+    with pytest.raises(ConfigurationError, match=f"{key} could not be read"):
+        spawn.load_agent_profile("hidden")
+
+
+@pytest.mark.parametrize(("block", "key"), READ_LIMIT_SHAPES)
+def test_a_misplaced_block_that_sets_a_read_limit_in_any_shape_refuses(home, block, key):
+    """A block after prompt text sets nothing, so a read limit set there in any shape would
+    be ignored and is refused."""
+    text = "Review.\n---\n" + block + "---\nMore.\n"
+    (home / ".lionagi" / "agents" / "late.md").write_text(text)
+    with pytest.raises(ConfigurationError, match=f"its {key} declaration would be ignored"):
+        spawn.load_agent_profile("late")
+
+
+@pytest.mark.parametrize(("block", "key"), READ_LIMIT_SHAPES)
+def test_a_block_after_the_frontmatter_that_sets_a_read_limit_in_any_shape_names_it(
+    home, block, key
+):
+    """A block after the leading frontmatter is prompt text, so a read limit set there in any
+    shape is refused, and the refusal names the key it found."""
+    text = "---\nname: late\n---\nReview.\n\n---\n" + block + "---\n"
+    (home / ".lionagi" / "agents" / "late.md").write_text(text)
+    with pytest.raises(ConfigurationError, match=f"sets {key} outside the leading"):
+        spawn.load_agent_profile("late")
+
+
+def test_a_hidden_block_of_prose_naming_deny_read_is_prompt_text(home):
+    text = "\u3164---\nSay which paths deny_read should hold.\n---\n\nReview.\n"
+    (home / ".lionagi" / "agents" / "prose.md").write_text(text)
+    assert spawn.load_agent_profile("prose").deny_read == ()
+
+
+def test_an_opening_flow_mapping_that_reads_sets_deny_read(home):
+    text = f"---\n{{name: flowing, deny_read: [{KEYS}]}}\n---\nReview.\n"
+    (home / ".lionagi" / "agents" / "flowing.md").write_text(text)
+    assert spawn.load_agent_profile("flowing").deny_read == (KEYS,)
+
+
 def test_a_project_profile_may_add_entries(tmp_path, monkeypatch):
     project = tmp_path.resolve() / "project"
     (project / ".lionagi" / "agents").mkdir(parents=True)

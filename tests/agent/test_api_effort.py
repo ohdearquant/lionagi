@@ -9,9 +9,9 @@ import pytest
 import yaml
 
 from lionagi._errors import ConfigurationError
-from lionagi.service.connections._chat_schemas import CHAT_MODELS
 from lionhub.agent.factory import create_agent
 from lionhub.agent.spec import AgentSpec
+from lionhub.providers._chat_schemas import CHAT_MODELS
 
 
 @pytest.mark.asyncio
@@ -56,7 +56,7 @@ async def test_unknown_effort_provider_is_refused():
 
 
 def test_known_reasoning_model_remains_reasoning_across_repeated_requests():
-    from lionagi.service.connections._chat_schemas import OpenAIChatCompletionsRequest
+    from lionhub.providers._chat_schemas import OpenAIChatCompletionsRequest
 
     for model in ("gpt-5", "o3", "gpt-5"):
         payload = OpenAIChatCompletionsRequest(
@@ -66,7 +66,7 @@ def test_known_reasoning_model_remains_reasoning_across_repeated_requests():
 
 
 def test_chat_request_drops_effort_only_for_listed_non_reasoning_models():
-    from lionagi.service.connections._chat_schemas import OpenAIChatCompletionsRequest
+    from lionhub.providers._chat_schemas import OpenAIChatCompletionsRequest
 
     def dumped(model):
         return OpenAIChatCompletionsRequest(
@@ -400,7 +400,7 @@ def _openai_model_names_to_walk():
 
 
 def _request_keeps_effort(model):
-    from lionagi.service.connections._chat_schemas import OpenAIChatCompletionsRequest
+    from lionhub.providers._chat_schemas import OpenAIChatCompletionsRequest
 
     request = OpenAIChatCompletionsRequest(
         model=model, messages=[{"role": "user", "content": "hi"}], reasoning_effort="low"
@@ -433,7 +433,7 @@ def test_request_validator_and_agent_factory_agree_on_every_openai_model_name():
     [("reasoning", True), ("non_reasoning", False), ("unlisted", True)],
 )
 def test_both_effort_call_sites_follow_one_classifier(monkeypatch, model, verdict, carries):
-    from lionagi.service.connections import _chat_schemas
+    from lionhub.providers import _chat_schemas
 
     monkeypatch.setattr(_chat_schemas, "classify_openai_chat_model", lambda _name: verdict)
     assert _request_keeps_effort(model) is carries
@@ -441,7 +441,7 @@ def test_both_effort_call_sites_follow_one_classifier(monkeypatch, model, verdic
 
 
 def test_classifier_separates_reasoning_non_reasoning_and_unlisted_names():
-    from lionagi.service.connections._chat_schemas import classify_openai_chat_model
+    from lionhub.providers._chat_schemas import classify_openai_chat_model
 
     assert classify_openai_chat_model("gpt-5") == "reasoning"
     assert classify_openai_chat_model("o3") == "reasoning"
@@ -461,7 +461,7 @@ def _spellings(model: str) -> tuple[str, ...]:
 
 @pytest.mark.parametrize("model", CHAT_MODELS)
 def test_developer_messages_and_the_classifier_agree_on_every_spelling_of_a_listed_model(model):
-    from lionagi.service.connections._chat_schemas import (
+    from lionhub.providers._chat_schemas import (
         classify_openai_chat_model,
         uses_developer_messages,
     )
@@ -474,7 +474,7 @@ def test_developer_messages_and_the_classifier_agree_on_every_spelling_of_a_list
 
 @pytest.mark.parametrize("model", ["openrouter/openai/o3-mini", "ft:o3-mini:acme:custom:abc123"])
 def test_a_routed_or_fine_tuned_reasoning_model_drops_sampling_parameters(model):
-    from lionagi.service.connections._chat_schemas import OpenAIChatCompletionsRequest
+    from lionhub.providers._chat_schemas import OpenAIChatCompletionsRequest
 
     payload = OpenAIChatCompletionsRequest(
         model=model,
@@ -488,7 +488,7 @@ def test_a_routed_or_fine_tuned_reasoning_model_drops_sampling_parameters(model)
 
 
 def test_a_fine_tuned_non_reasoning_model_drops_reasoning_effort():
-    from lionagi.service.connections._chat_schemas import OpenAIChatCompletionsRequest
+    from lionhub.providers._chat_schemas import OpenAIChatCompletionsRequest
 
     payload = OpenAIChatCompletionsRequest(
         model="ft:gpt-4o:acme:custom:abc123",

@@ -14,7 +14,7 @@ import logging
 import math
 import os
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -53,6 +53,8 @@ UNLIMITED_CONCURRENCY = int(os.environ.get("LIONAGI_MAX_CONCURRENCY", "10000"))
 # Gate-reject contract: see docs/internals/core.md (operations/flow.py).
 GATE_VERDICT_KEY = "gate_verdict"
 GATE_VERDICT_REJECT = "reject"
+# A rejecting gate's result may name the reason code its dependents' skips carry.
+GATE_REASON_CODE_KEY = "gate_reason_code"
 SKIP_REASON_UPSTREAM_GATE_REJECT = "upstream_gate_reject"
 SKIP_REASON_UPSTREAM_FAILED = "upstream_failed"
 
@@ -67,6 +69,20 @@ _PRETERMINAL_ANNOUNCE_STATUS = {
     EventStatus.SKIPPED: "skipped",
     EventStatus.CANCELLED: "cancelled",
 }
+
+
+class _ResultKeptError(Exception):
+    """An operation failed with a result worth keeping (ADR-0069 Amendment 6 H2).
+
+    The executor records ``result`` as the failed operation's result in place of the
+    ``{"error": ...}`` mapping it records for any other failure, so a command's result is
+    kept whole when it fails.
+    """
+
+    def __init__(self, message: str, result: Any) -> None:
+        super().__init__(message)
+        self.result = result
+
 
 # Tracks which Operation a reactive task is running (per-task contextvar).
 _CURRENT_OP: contextvars.ContextVar = contextvars.ContextVar("reactive_current_op", default=None)
@@ -141,6 +157,26 @@ def _refusal(error: BaseException) -> BaseException | None:
     return refusal
 
 
+class _HookError(Exception):
+    """What an operation hook raised, carried past the operation's own failure handling.
+
+    A hook's failure is the flow's, not the operation's: the operation is left unsettled, so
+    nothing that depends on it is released, and the flow raises the hook's own exception.
+    """
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
+def _stopping_error(error: BaseException) -> BaseException | None:
+    """The failure a flow raises as itself: the store's refusal, else what a hook raised."""
+    refusal = _refusal(error)
+    if refusal is not None:
+        return refusal
+    return next((leaf.error for leaf in _leaf_errors(error) if isinstance(leaf, _HookError)), None)
+
+
 @dataclass(slots=True)
 class FlowEvent:
     """One operation's completion event."""
@@ -170,7 +206,21 @@ class DependencyAwareExecutor:
         alcall_params: AlcallParams | None = None,
         executor_ref: dict[str, Any] | None = None,
         on_branch_created: Callable[[Any], None] | None = None,
+        needs_all_success: bool = False,
+        merge_response_context: bool = True,
+        on_operation_starting: Callable[[Operation], Awaitable[None]] | None = None,
+        on_operation_ended: Callable[[Operation], Awaitable[None]] | None = None,
     ):
+        """*needs_all_success* starts an operation only when every operation it depends on
+        completed; one whose dependency failed, was cancelled or was skipped is skipped with
+        reason ``upstream_failed``. Without it an operation runs on any open incoming path.
+        *merge_response_context* False keeps a completed operation's ``response["context"]``
+        out of the shared context. *on_operation_starting* is awaited for each operation
+        about to be invoked, and *on_operation_ended* for each operation this executor ran or
+        skipped, after its outcome is set and before any dependent is released. An exception
+        from either stops the flow: the flow raises it as itself, and the operation is left
+        unsettled, so no operation that depends on it is released.
+        """
         self.session = session
         self.graph = graph
         self.context: Note = Note(**(context or {}))
@@ -186,6 +236,13 @@ class DependencyAwareExecutor:
         # pre-allocation, so a caller can wire persistence onto branches that
         # didn't exist when it set up the session's initial ones.
         self._on_branch_created = on_branch_created
+        self._needs_all_success = needs_all_success
+        self._merge_response_context = merge_response_context
+        self._on_operation_starting = on_operation_starting
+        self._on_operation_ended = on_operation_ended
+        # Operations whose on_operation_ended hook has been awaited, so a failure in the
+        # hook itself never awaits it a second time.
+        self._ended_hooked: set[Any] = set()
         self.results = {}
         self.completion_events = {}
         self.operation_branches = {}
@@ -278,15 +335,16 @@ class DependencyAwareExecutor:
             self._cancel_announced_unfinished()
             raise
         except BaseExceptionGroup as group:
-            # A refused write is the one operation failure a flow raises (ADR-0128 D6), and
-            # it is raised as itself, with its own cause, rather than inside the task groups'
-            # wrapping. This path also sweeps: a sibling held behind the limiter never reaches its
-            # own terminal, so without the sweep it keeps "queued" as its last signal.
-            refusal = _refusal(group)
-            if refusal is None:
+            # A refused write is the one operation failure a flow raises (ADR-0128 D6), and a
+            # hook's failure stops it too; either is raised as itself, with its own cause,
+            # rather than inside the task groups' wrapping. This path also sweeps: a sibling
+            # held behind the limiter never reaches its own terminal, so without the sweep it
+            # keeps "queued" as its last signal.
+            stopping = _stopping_error(group)
+            if stopping is None:
                 raise
             self._cancel_announced_unfinished()
-            raise refusal from refusal.__cause__
+            raise stopping from stopping.__cause__
 
         completed_ops = self._completed_operation_ids()
 
@@ -649,14 +707,14 @@ class DependencyAwareExecutor:
     def _restored_gate_reason(self, operation: Operation) -> dict[str, Any] | None:
         """The gate veto a node restored already ``SKIPPED`` carried.
 
-        Read from the ``skip_reason_*`` keys its skip left in its metadata; None for a node
-        skipped for any other reason.
+        Read from the ``skip_reason_*`` keys its skip left in its metadata, the reason code
+        it recorded kept; None for a node skipped for any other reason, which names no gate.
         """
         metadata = operation.metadata
-        if metadata.get("skip_reason_code") != SKIP_REASON_UPSTREAM_GATE_REJECT:
+        if "skip_reason_gate_id" not in metadata:
             return None
         return {
-            "reason_code": SKIP_REASON_UPSTREAM_GATE_REJECT,
+            "reason_code": metadata.get("skip_reason_code") or SKIP_REASON_UPSTREAM_GATE_REJECT,
             "gate_id": metadata.get("skip_reason_gate_id"),
             "gate_name": metadata.get("skip_reason_gate_name"),
         }
@@ -711,6 +769,7 @@ class DependencyAwareExecutor:
             self._finish_operation(operation)
             return
 
+        settle = True
         try:
             should_execute = await self._check_edge_conditions(operation)
 
@@ -753,6 +812,7 @@ class DependencyAwareExecutor:
                 branch = self.operation_branches.get(operation.id, self.session.default_branch)
                 branch_name, name_is_fallback = self._branch_display_name(operation, branch)
                 self._emit_terminal_once(operation, branch_name, "skipped", 0.0, name_is_fallback)
+                await self._operation_ended(operation)
 
                 return
 
@@ -784,6 +844,11 @@ class DependencyAwareExecutor:
 
                 operation._branch = branch
                 self._render_pending_operator_steers(operation)
+                if self._on_operation_starting is not None:
+                    try:
+                        await self._on_operation_starting(operation)
+                    except Exception as exc:
+                        raise _HookError(exc) from exc
                 await operation.invoke()
 
                 elapsed = _time.monotonic() - self._op_start_times.get(
@@ -794,7 +859,11 @@ class DependencyAwareExecutor:
                     self.results[operation.id] = operation.response
 
                     # Deep-merge operation context into flow workspace to preserve nested keys.
-                    if isinstance(operation.response, dict) and "context" in operation.response:
+                    if (
+                        self._merge_response_context
+                        and isinstance(operation.response, dict)
+                        and "context" in operation.response
+                    ):
                         from lionagi.libs.nested import deep_update
 
                         response_context = operation.response["context"]
@@ -817,6 +886,7 @@ class DependencyAwareExecutor:
                                     elapsed,
                                     error,
                                 )
+                            await self._operation_ended(operation)
                             return
 
                         deep_update(self.context.content, dict(response_context))
@@ -831,7 +901,11 @@ class DependencyAwareExecutor:
                         self._record_gate_verdict(operation)
 
                 elif operation.execution.status == EventStatus.FAILED:
-                    self.results[operation.id] = {"error": str(operation.execution.error)}
+                    error = operation.execution.error
+                    if isinstance(error, _ResultKeptError):
+                        self.results[operation.id] = error.result
+                    else:
+                        self.results[operation.id] = {"error": str(error)}
                     self.failed_operations.add(operation.id)
                     self._emit_terminal_once(
                         operation, branch_name, "failed", elapsed, name_is_fallback
@@ -857,6 +931,8 @@ class DependencyAwareExecutor:
                         operation, branch_name, "cancelled", elapsed, name_is_fallback
                     )
 
+                await self._operation_ended(operation)
+
         except (get_cancelled_exc_class(), KeyboardInterrupt, SystemExit):
             # Cancellation (task-group teardown, timeout, abandonment) skips
             # the normal completed/failed paths above; emit the terminal
@@ -865,6 +941,10 @@ class DependencyAwareExecutor:
             if operation.execution.status not in Event._TERMINAL_STATUSES:
                 operation.execution.status = EventStatus.CANCELLED
             self._emit_abandoned_terminal(operation, "cancelled", require_started=False)
+            raise
+
+        except _HookError:
+            settle = False
             raise
 
         except Exception as e:
@@ -882,9 +962,27 @@ class DependencyAwareExecutor:
                 logger.error("Operation %s failed: %s", str(operation.id)[:8], e)
 
             self._emit_abandoned_terminal(operation)
+            try:
+                await self._operation_ended(operation)
+            except _HookError:
+                settle = False
+                raise
 
         finally:
-            self._finish_operation(operation)
+            # A hook's failure stops the flow, and its operation is not settled: settling it
+            # would release the operations that depend on it.
+            if settle:
+                self._finish_operation(operation)
+
+    async def _operation_ended(self, operation: Operation) -> None:
+        """Await ``on_operation_ended`` for *operation*, once, before its dependents wake."""
+        if self._on_operation_ended is None or operation.id in self._ended_hooked:
+            return
+        self._ended_hooked.add(operation.id)
+        try:
+            await self._on_operation_ended(operation)
+        except Exception as exc:
+            raise _HookError(exc) from exc
 
     def _finish_operation(self, operation: Operation) -> None:
         # Publish the veto before waking dependents on another incoming path.
@@ -909,12 +1007,18 @@ class DependencyAwareExecutor:
         if not isinstance(verdict, str) or verdict.strip().lower() != GATE_VERDICT_REJECT:
             return
 
-        self._record_gate_rejection(operation)
+        reason_code = result.get(GATE_REASON_CODE_KEY)
+        if isinstance(reason_code, str) and reason_code.strip():
+            self._record_gate_rejection(operation, reason_code=reason_code.strip())
+        else:
+            self._record_gate_rejection(operation)
 
-    def _record_gate_rejection(self, operation: Operation) -> None:
+    def _record_gate_rejection(
+        self, operation: Operation, *, reason_code: str = SKIP_REASON_UPSTREAM_GATE_REJECT
+    ) -> None:
         display_name, _ = self._display_name(operation)
         self._gate_rejections[operation.id] = {
-            "reason_code": SKIP_REASON_UPSTREAM_GATE_REJECT,
+            "reason_code": reason_code,
             "gate_id": str(operation.id),
             "gate_name": display_name,
         }
@@ -928,6 +1032,10 @@ class DependencyAwareExecutor:
         in this run or restored already FAILED, opens no path; when that
         leaves the node with none, the failed operations are recorded in
         ``self._failure_skip_origins`` and inherited by its dependents.
+
+        With ``needs_all_success`` every predecessor must have succeeded: one that failed,
+        was cancelled or was skipped skips the node, naming the failed (or cancelled)
+        operations it traces back to.
         """
         # Snapshot before awaiting: iterating the live adjacency dict across
         # an await would raise RuntimeError if reactive injection attaches an
@@ -944,7 +1052,19 @@ class DependencyAwareExecutor:
         if not incoming_edges:
             return True
 
+        if operation.metadata.get("runs_on_any_outcome"):
+            # A node marked so (a written graph's scope controller or a repaired item's loop
+            # node, ADR-0069 Amendment 6 H4 and H5) waits for every predecessor to end and then
+            # runs whatever each ended with, so it can report on them; no operation is marked
+            # so unless its builder marks it.
+            for edge in incoming_edges:
+                if edge.head in self.completion_events:
+                    await self.completion_events[edge.head].wait()
+            return True
+
         has_valid_path = False
+        # needs_all_success: set by a predecessor that failed, was cancelled or was skipped.
+        blocked = False
         gate_reason: dict[str, Any] | None = None
         failed_origins: list[dict[str, str]] = []
 
@@ -983,21 +1103,23 @@ class DependencyAwareExecutor:
                 gate_reason = gate_reason or upstream_reason
                 continue
 
-            if head_id in self.failed_operations:
+            head = self.graph.internal_nodes[head_id]
+            if head_id in self.failed_operations or (
+                self._needs_all_success and head.execution.status == EventStatus.CANCELLED
+            ):
                 # A failed operation opens no path, whether it failed in this
                 # run or was restored already FAILED.
-                origin = {
-                    "id": str(head_id),
-                    "name": self._display_name(self.graph.internal_nodes[head_id])[0],
-                }
+                origin = {"id": str(head_id), "name": self._display_name(head)[0]}
                 if origin not in failed_origins:
                     failed_origins.append(origin)
+                blocked = True
                 continue
 
             if head_id in self.skipped_operations:
                 for origin in self._failure_skip_origins.get(head_id, ()):
                     if origin not in failed_origins:
                         failed_origins.append(origin)
+                blocked = True
                 continue
 
             if has_valid_path:
@@ -1018,6 +1140,10 @@ class DependencyAwareExecutor:
 
         if gate_reason is not None:
             self._skip_reasons[operation.id] = gate_reason
+            return False
+
+        if self._needs_all_success and blocked:
+            self._failure_skip_origins[operation.id] = failed_origins
             return False
 
         if not has_valid_path and failed_origins:
@@ -1316,13 +1442,13 @@ class ReactiveExecutor(DependencyAwareExecutor):
             self._cancel_announced_unfinished()
             raise
         except BaseExceptionGroup as group:
-            refusal = _refusal(group)
-            if refusal is None:
+            stopping = _stopping_error(group)
+            if stopping is None:
                 raise
             # Sweep, as the cancellation path above does -- a sibling held behind the limiter
             # never reaches its own terminal, so without the sweep it keeps "queued".
             self._cancel_announced_unfinished()
-            raise refusal from refusal.__cause__
+            raise stopping from stopping.__cause__
         finally:
             self._running = False
             self._tg = None
@@ -1822,21 +1948,34 @@ async def flow(
     on_branch_created: Callable[[Any], None] | None = None,
     spawn_branch_setup: Callable[[Operation, Any], None] | None = None,
     on_op_complete: Callable[[Operation], None] | None = None,
+    needs_all_success: bool = False,
+    merge_response_context: bool = True,
+    on_operation_starting: Callable[[Operation], Awaitable[None]] | None = None,
+    on_operation_ended: Callable[[Operation], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Execute a graph with dependency management and optional reactive
     self-expansion. Returns ``{completed_operations, operation_results,
     final_context, skipped_operations}``, plus ``spawned_operations``/
     ``escalated_operations``/``dropped_spawns`` when ``reactive=True`` — see
     docs/internals/core.md for the full return-shape and hook contracts.
+    ``needs_all_success``, ``merge_response_context``, ``on_operation_starting``
+    and ``on_operation_ended`` are the executor's (``DependencyAwareExecutor``).
 
     Raises ``StateCompatibilityRefused`` when the store refuses a write one of
     the operations made: that refusal is raised as itself, and no result is
     returned, so a refused write never reads as a flow that succeeded without
-    persistence."""
+    persistence. An exception from ``on_operation_starting`` or ``on_operation_ended``
+    is raised the same way."""
 
     if not parallel:
         max_concurrent = 1
 
+    options = {
+        "needs_all_success": needs_all_success,
+        "merge_response_context": merge_response_context,
+        "on_operation_starting": on_operation_starting,
+        "on_operation_ended": on_operation_ended,
+    }
     if reactive:
         executor = ReactiveExecutor(
             session=session,
@@ -1853,6 +1992,7 @@ async def flow(
             on_branch_created=on_branch_created,
             spawn_branch_setup=spawn_branch_setup,
             on_op_complete=on_op_complete,
+            **options,
         )
     else:
         executor = DependencyAwareExecutor(
@@ -1865,6 +2005,7 @@ async def flow(
             alcall_params=alcall_params,
             executor_ref=executor_ref,
             on_branch_created=on_branch_created,
+            **options,
         )
     if on_progress is not None:
         executor.on_progress = on_progress

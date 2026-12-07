@@ -43,7 +43,12 @@ value other than `"reject"`), changes nothing — flows with no gate nodes
 stay byte-identical to before. The veto is transitive and absolute: if any
 incoming edge traces back to a rejecting gate, the dependent is skipped
 regardless of any other otherwise-valid incoming path, and the skip reason
-propagates to that node's own dependents in turn.
+propagates to that node's own dependents in turn. A rejecting result may also
+carry a top-level `"gate_reason_code"` string, which the skips then carry as
+their reason code; without one the code is `upstream_gate_reject`. A node
+skipped so has `{"skipped": True, "reason_code", "gate_id", "gate_name"}` as its
+result and `skip_reason_code`, `skip_reason_gate_id` and `skip_reason_gate_name`
+in its metadata; restored already SKIPPED, it keeps the code it recorded.
 
 A gate that fails, times out, or is cancelled also vetoes its direct and
 transitive dependents with `upstream_gate_reject`, including a dependent with

@@ -187,13 +187,21 @@ def logins_dir(environ: Mapping[str, str] | None = None) -> Path:
     cannot point a leg at another accounts directory. A profile it carries cannot pick an account
     either: ``load_agent_profile`` honours ``account`` and ``codex_home`` only under
     ``~/.lionagi/agents``.
+
+    Raises:
+        LionagiHomeRelativeError: the process environment does not name the directory and
+            ``LIONAGI_HOME`` is a relative path, so the home's ``.env`` and ``logins`` would be
+            the working directory's.
+        SubscriptionAccountError: the home's ``.env`` cannot be read, or the setting is not an
+            absolute path.
     """
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
     source = os.environ if environ is None else environ
     raw = source.get(LOGINS_DIR_ENV)
     if not raw:
-        home_env = LIONAGI_HOME / ".env"
+        home = checked_lionagi_home("the accounts directory")
+        home_env = home / ".env"
         if home_env.is_file():
             from dotenv import dotenv_values
 
@@ -203,8 +211,8 @@ def logins_dir(environ: Mapping[str, str] | None = None) -> Path:
                 raise SubscriptionAccountError(
                     f"{LOGINS_DIR_ENV}: cannot read {str(home_env)!r} ({type(exc).__name__})."
                 ) from None
-    if not raw:
-        return LIONAGI_HOME / "logins"
+        if not raw:
+            return home / "logins"
     path = Path(raw).expanduser()
     if not path.is_absolute():
         raise SubscriptionAccountError(f"{LOGINS_DIR_ENV}: {raw!r} is not an absolute path.")
@@ -316,6 +324,14 @@ def credential_paths(environ: Mapping[str, str] | None = None) -> tuple[str, ...
     if directory.is_dir():
         paths += sorted(str(path) for path in directory.glob("claude-*"))
     for name, row in sorted(data.get("claude_code", {}).items()):
+        # A table holding only max_concurrent beside the token file of its name is that file's
+        # cap (resolve_account) and names no file of its own; the token file is listed above.
+        if (
+            isinstance(row, dict)
+            and set(row) == {"max_concurrent"}
+            and os.path.lexists(directory / f"claude-{name}")
+        ):
+            continue
         account = _table_entry(accounts_file, "claude_code", name, row)
         if account.source == "dotenv":
             paths.append(account.location[0])

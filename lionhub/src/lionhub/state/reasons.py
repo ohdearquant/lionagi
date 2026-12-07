@@ -61,6 +61,9 @@ class RunReasons:
     FAILED_EMPTY_TURN = "run.failed.empty_turn"
     # a blocking hook refused the prompt before any provider was started
     FAILED_HOOK_REFUSED = "run.failed.hook_refused"
+    # the run's final message reported its task unfinished (profile `completion_status`,
+    # ADR-0064)
+    FAILED_ENDED_INCOMPLETE = "run.failed.ended_incomplete"
     FAILED_MISSING_ARTIFACT = "run.failed.missing_artifact"  # ADR-0029
     FAILED_MISSING_CWD = (
         "run.failed.missing_cwd"  # legacy; superseded by FAILED_CWD_INHERIT_REFUSED

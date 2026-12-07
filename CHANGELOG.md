@@ -6,7 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
-## [1.4.0] - 2026-12-05
+## [1.4.0] - 2026-12-07
 
 ### Added
 
@@ -27,6 +27,114 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   A launch with read roots needs a passing read probe record for each volume it reads, and
   refuses a temporary directory that other users can write to (`/tmp` among them) or that is or
   holds the home directory. See ADR-0041 Amendment 14.
+
+- `Engine` takes a `pack` (a `Pack` or the path of a pack file) and applies each role's model,
+  effort, default modes and policy text from it to the agents the engine makes. A call's or the
+  engine's own model and effort still win; a stage that names its own modes keeps them.
+
+- An engine given a pack refuses a role the pack has no entry for before any agent is made, and
+  refuses a pack whose settings are not text, name an unknown mode or pair conflicting modes.
+
+- Review and coding checkpoints record the pack's settings for their roles, so resuming under a
+  changed pack is refused; a checkpoint written without a pack keeps its digest.
+
+- `KhiveInjectionPolicy.graph` (`GraphPolicy`, off by default) adds to the injected khive
+  context the notes that annotate named anchor entities, that no other note supersedes and whose
+  record is active, newest first among the notes read and at most `graph.limit` of them.
+  Candidates are taken from the anchors in turn, the block's header names the anchors whose
+  notes are shown, and the block sits inside the same untrusted-context wrapper as recall. A
+  refused or unreadable answer renders `# khive graph unavailable` and sets
+  `degradation_reason`; a transport failure of the graph read does the same and keeps the recall
+  and compose blocks. A profile turns the read on with
+  `khive_injection: {graph: {enabled: true, anchors: [...]}}`.
+
+- An agent profile takes `read_only: true`, which keeps its child from writing its working
+  directory. A Gemini CLI run under lionagi's macOS sandbox gets writable roots without the
+  working directory and the include directories, and `run.json` records both lists under
+  `read_only`. A route that cannot hold the key refuses the profile and says why: `li agent` on
+  another provider, on a host without `/usr/bin/sandbox-exec` or with the child sandbox
+  switched off, before the run directory exists; the orchestrator of a flow, fan-out or play at
+  launch and its workers when they are built; and an engine stage when its agent is built.
+
+- `MessageManager.remove_messages()` removes the named messages from a branch's history, all
+  of them or none. The system message and a message not in the history are refused and leave
+  it unchanged; a branch's curated view drops the removed messages too.
+
+- An agent profile can list `account_fallback: [name, ...]` beside `account`. When the first
+  turn of a new `li agent` run is refused for quota before any reply, the run moves to the next
+  account in that list with a fresh provider session, prints one line per move and a last line
+  naming every account tried. An `account` given by flag or MCP argument pins the run; a resumed
+  run, a worker and the orchestrator do not move.
+
+- The run record lists each attempt under `account_attempts` and names the account the run ended
+  on, and the MCP `account.list` verb credits each refused attempt's limit to its account.
+
+- A profile whose provider cannot move between accounts, or whose fallback list names an account
+  that does not resolve, is refused at launch with the profile file, the key and the reason.
+
+- A written flow graph can run a host-approved command as a node. Its argv must equal an
+  entry of `flow_commands` in the user settings file; the plan records that entry with the
+  executable's resolved path and digest, and every launch checks both again and refuses a
+  command that changed or was withdrawn. A graph with an unapproved command is refused at
+  submit, from the command line and over MCP alike. The command runs under its resolved path,
+  never the name of a link.
+
+- A command node runs under a Seatbelt policy (other hosts refuse command nodes) that lets it
+  write only its workspace, its own output directory and a scratch directory, with no network
+  unless its entry allows it, a fresh `HOME` and `TMPDIR`, and an input file holding its
+  predecessors' results. Its result keeps the exit code or signal and the last 65,536 bytes of
+  each stream, and counts the bytes it cut.
+
+- A command past its deadline, or cancelled with its run, has its whole process group ended. A
+  resume ends the recorded group of a command it finds still running when the leader can be
+  identified and records the command `uncertain`; `--retry-failed` reopens it only once no live
+  process holds that group. A resume without `--retry-failed` names each node that did not
+  complete under the status it ended with.
+
+- Version 2 written graphs run flow nodes: a flow node runs another graph file once with its
+  `inputs` or once per item, items may need other items, and a report node gives each item's
+  outcome. Each item works in its own owner-only workspace, kept across a resume. A graph that
+  expands past the size limit is refused with the multiplication shown.
+
+- Version 2 written graph flow nodes take a `seed`: a directory listed once when the graph is
+  checked and copied into each item's workspace before the item's first node runs. A seed that
+  holds anything but directories and single-link regular files, or whose size times its item
+  workspaces passes `max_seed_total_bytes` in the global settings, is refused at submit. A seed
+  that changed since it was listed fails its items with `seed.changed`.
+
+- What a version 2 node leaves in its output directory is copied into the run's artifact store
+  when the node ends, up to 1,024 files and 256 MiB per item, or per node outside any item. A
+  directory holding a subdirectory, a link or a special file ends the node with
+  `artifact.collection`; files past a limit end it with `artifact.limit` and an incomplete list.
+
+- Each item of a flow node has a row in the checkpoint and in `child-flows.json` from the start
+  of the run, and one terminal event per execution in the run's outbox. Events are not delivered
+  yet: each records whether the run has a notifier. A resume adds no event for an item that had
+  already finished.
+
+- The item events of a version 2 written graph's flow nodes are sent through the run's notifier
+  when it is an exec adapter: one adapter process per event, the events of one node at the same
+  time, up to three attempts each. Each item's checkpoint row records whether its event was
+  delivered, failed, not sent (the notifier is a python adapter) or is still pending, and a
+  failed delivery changes no item or node status. A resume sends every event not yet delivered
+  before any node runs.
+
+- A version 2 flow node can carry `remediate` (`flow`, `max_attempts`, optional
+  `reject_exit_codes`): for each item it runs the checked file, and while the check's output
+  command exits with a listed code and attempts remain, the repair file and the check again, in
+  the item's workspace. Each repair receives its attempt and the rejecting check's result. The
+  item's row reports how the loop ended (`loop.exhausted` when every check rejected) with a
+  trace of every phase. `--retry-failed` reruns a check that ended in error and does not reopen
+  a loop that is final.
+
+- A gate operation can name the reason code its dependents are skipped under
+  (`gate_reason_code`); a node restored skipped by a gate keeps the code it recorded.
+
+- Agent profiles take `completion_status: true` (off by default). The run's system prompt then
+  asks the model to end its final message with `Completion: done` or `Completion: incomplete`.
+  When the last line reads `Completion: incomplete`, `li agent` ends the run `failed` with the
+  reason `run.failed.ended_incomplete` and exits 1; a final message without the line counts as
+  done. Profiles without the key are neither asked nor checked.
 
 ### Changed
 
@@ -101,6 +209,43 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   refuses while the child sandbox is switched off. An engine stage refuses such a profile
   whatever the sandbox setting.
 
+- A role's effort now resolves in the same order as its model, for flow workers and for
+  engine agents given a pack: an explicit override, then the selected pack's value for the
+  role, then the agent profile's. A profile's effort no longer outranks the pack's. An
+  effort suffix on a model (`provider/model-low`) ranks with the source that supplied that
+  model, below that source's own `effort`, and the suffix on a model that a higher source
+  replaced is not used. The warning for a role set by both a pack and a profile names, for
+  model and for effort, the source used and each source it outranked, and a flow worker's
+  effort guidance names the effort it runs at.
+
+- An agent node of a version 2 graph now works in its scope's workspace with its `output_dir`
+  writable beside it, so a file written by relative path stays in the workspace. A worker that
+  can write only its working directory is refused at submit.
+
+- A flow node's seed listing is kept in each run's directory, a resume included, as
+  `seed-listings/<sha256>.json`, and the checkpoint carries only the seed's path and digest. A
+  resume reads the listing from the run it resumes and is refused when it is missing or differs.
+
+- A profile's `completion_status` is checked by `li agent` alone, and the other runners now say
+  so. A flow, fan-out or play warns once per run per profile that the key has no effect there, as
+  it does for `completion_marker`; an engine stage logs the same once per role; and a saved
+  workflow refuses a worker profile that sets it. A flow still completes a node whose final
+  message ends with `Completion: incomplete`.
+
+- `LionAGIMockFactory.create_api_calling_mock` builds its default endpoint config without request
+  options, so `endpoint.config.request_options` is `None` on that default mock. Its payload and
+  canned response are unchanged.
+
+### Deprecated
+
+- `lionagi.service.connections._chat_schemas` moved to `lionhub.providers._chat_schemas`, so the
+  request model the OpenAI-compatible chat endpoints share, and the OpenAI model lists, live with
+  the providers that use them. The old path keeps working, with a `DeprecationWarning`, until it
+  is removed in 2.0.0.
+
+- `lionagi.providers.openai._chat_schemas`, the older path of the same module, now resolves to
+  `lionhub.providers._chat_schemas` in one step. It is also removed in 2.0.0.
+
 ### Fixed
 
 - A leg host no longer lists its whole blob store to check for room before each upload and
@@ -149,6 +294,126 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   overlay that sets `HOME` is refused for gemini-cli, since the sandbox opens the CLI's state
   directories under this process's home.
 
+- A hook whose trust hash, as recorded in the codex home, differs from the hash lionagi
+  computes for it now reads `modified` rather than `unconfirmed`: the computation has been
+  checked against hashes the CLI wrote. `CodexCodeRequest.require_hooks` and a profile's
+  `require_hooks: true` refuse such a hook as modified.
+
+- A review or coding engine run with a checkpoint no longer saves a stage unit after a
+  setting the checkpoint records (the engine's model, effort, pack and the rest) changes
+  during the run. The run reports `checkpoint_inputs_changed` naming each changed setting,
+  goes on, and saves no further unit.
+
+- A declared or quick-created schedule records the project and member name it was declared
+  under, the schedule listing serves both, and `?project=` now lists the declared schedules of
+  that project.
+
+- A `[claude_code.<name>]` table in `accounts.toml` that holds only `max_concurrent` (the cap
+  for the token file of the same name) no longer refuses every sandboxed Claude Code launch. The
+  list of sign-in files a sandboxed child may not read now skips that table and keeps the token
+  file; a cap table with no token file, and a full table beside a token file, are read as
+  before.
+
+- A flow that exits cleanly while one of its child sessions is still running resolves its
+  invocation `completed_empty` (`run.completed_empty.no_evidence`), as the scheduler does for
+  its leader, instead of `completed`. A failing exit still resolves `failed`.
+
+- A resume no longer requires an artifact directory for an operation that keeps none.
+
+- Loading the chat request schemas no longer installs a process-wide
+  warnings filter that hid every `UserWarning` raised from pydantic for the rest of the program.
+
+- `load_pydantic_model_from_schema` gives a property named like a `BaseModel` attribute (such as
+  `schema` or `json`) a field name ending in `_` and keeps the property name as its alias, so the
+  rebuilt model no longer shadows the attribute and validation and by-alias dumps keep the
+  property name. An endpoint whose `request_options` is such a schema keeps the property in
+  the request payload under its own name.
+
+- A `ScheduleSet` member whose project and member name join to the stored name of a row
+  declared from a different project and name (project `a/b` with member `c` and project `a` with
+  member `b/c`, or a project named `global` and a global set) is refused before any write, and
+  the error names both. `--adopt` no longer takes such a row, and `li schedule create` names both
+  in its refusal.
+
+- A relative `LIONAGI_HOME` is refused with `LionagiHomeNotAbsoluteError` (a
+  `SettingsLocationError`) instead of reading the user settings file from whichever directory a
+  process starts in. Settings reads and writes, the secret lookup, the plugin trust gate and the
+  command environment all refuse; a leading `~` still expands.
+
+- An agent profile block that is hidden by text on its opening `---` line, or that follows
+  prompt text, is refused when it sets `deny_read`, `read_roots` or `read_only` as a flow
+  mapping key, an explicit `?` key or a tagged key, as it already was for a plain `key:` line.
+  Such a profile used to launch with the limit ignored.
+
+- Studio's workflow run route now validates a stored workflow spec before compiling it, as
+  check-run does, whether or not the request carries `expected_spec`. A stored definition with a
+  string, missing or unknown `version`, or with no executable node, is refused with a 422 instead
+  of running. A per-node validation refusal names its node on both routes.
+
+- Studio's run detail no longer shows a run's `RunEnd` event in the success tone. `RunEnd` means
+  the model call returned, and a run can still end failed after it. The `session.end` hook row now
+  takes the tone of the status the run ended with.
+
+- A relative `LIONAGI_HOME` is refused with `LionagiHomeRelativeError` (a `ConfigurationError`)
+  wherever a launch reads a sandbox probe record, instead of reading the records from a directory
+  under whichever directory the process starts in. The claude, codex and seatbelt probe records
+  are covered; a leading `~` still expands. `lionagi._paths.checked_lionagi_home` is the check.
+  The settings refusal for a relative home, `LionagiHomeNotAbsoluteError`, is now also a
+  `LionagiHomeRelativeError`, so one `except` catches a relative home whichever state refused it.
+
+- A relative `LIONAGI_HOME` is now also refused with `LionagiHomeRelativeError` by the
+  subscription accounts directory (`<LIONAGI_HOME>/logins` and a `LIONAGI_LOGINS_DIR` line in
+  `<LIONAGI_HOME>/.env`), the subagent admission leases, each claude, codex and seatbelt probe's
+  default scratch directory, and the run files, loaded configuration and `.env` the child sandbox
+  protects. These paths resolved against the working directory before, so a checkout could supply
+  login accounts or split the subagent caps. An accounts directory named by `LIONAGI_LOGINS_DIR` in
+  the process environment does not read the home; an absolute home or a leading `~` behaves as
+  before.
+
+- Applying a global ScheduleSet and a project-scoped ScheduleSet that carry the same metadata
+  `project` and `name` no longer disables the other set's schedules. The two share one owner value,
+  so the plan now reads the scope that declared each row under it and refuses, with an `ERROR`
+  naming both sets and zero writes, when a row of the other scope is there. A row written before
+  member names were recorded is placed by the start of its name. Give one of the two sets its own
+  `metadata.name` to apply both.
+
+- For a project named `global`, whose two scopes give the same row names, a member the set declares
+  plans as before, and an enabled member left out of the set is refused instead of disabled, because
+  the row could belong to the other scope's set. Declare it with `enabled: false` to stop it. A
+  member left out that is already disabled plans as before.
+
+- A relative `LIONAGI_HOME` is refused with `LionagiHomeRelativeError` where the default state
+  store, the last-branch pointer and the teams directory are used, instead of resolving them
+  against whichever directory the process starts in. Each is read from the home when it is used:
+  `lionhub.state.db.default_db_path()` and `lionhub.serve.cli.team.teams_root()` are the new
+  accessors, and a codex team worker is granted the teams directory of the home read at launch.
+  A value set on `DEFAULT_DB_PATH` or `TEAMS_DIR` is still used as it is.
+
+- `load_project_settings_layer` now refuses an untrusted project `.lionagi` directory in a run the
+  MCP server started, as `load_settings` already did: both readers take the project settings file
+  through one check, and either raises `UntrustedLionagiDirError` there. Outside such a run nothing
+  changes. The `child_sandbox` warning in a project settings file leaves a refused file to the
+  settings loader and never raises.
+
+- A terminal notice checks every value it puts into the delivery command's argv. A target or
+  sender taken from the environment fallbacks gets the same check as a submitted `notify_seat`,
+  and the check now bounds the length at 256 characters. When a value the template names is not one
+  plain argument, nothing runs and the result names the placeholder.
+
+- `li session start` on a state store that has no interactive sessions table is refused with an
+  `unavailable` error naming the table, before any terminal slot is taken or anything is launched.
+  It used to fail with a raw database error.
+
+- `li o flow --resume` refuses, before any worker starts, when the artifact directory of an operation an earlier run completed was changed since: a file there changed, added or removed, the response file the run wrote changed or removed, or a response file there that the run did not record writing. The refusal names the operation and the directory. Checkpoints written before this record no digest; their operations are not checked and the resume names them once.
+
+- Two Codex interactive sessions can no longer record the same thread on a PostgreSQL store: a partial unique index on Codex threads refuses the later claim, and a store that already holds such rows still opens and names them in a warning.
+
+- `li session end` can now stop a session's program when its launcher was killed after starting the program but before recording its pid; such a session was previously closed as found dead while its program kept running.
+
+- A remote run's `run.json` now carries the status its invocation row holds: a row another path had already closed no longer leaves a `run.json` reading `completed`, and a row that holds no terminal status leaves its `run.json` open.
+
+- A schedule's `max_runs`, `interval_sec` and `poll_interval_sec` are refused above 2**31-1, the largest value their columns hold on PostgreSQL, instead of failing at the store; update now validates `poll_interval_sec` too.
+
 ### Security
 
 - Model availability checks share a codex model list only through a `LIONAGI_HOME/model-lists`
@@ -170,6 +435,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   read or write. Otherwise, and where files cannot be opened relative to an open directory, each
   check lists on its own, so a lock that already has group or other permissions stops sharing
   until it is removed.
+
+- Files a flow or fanout run writes into a directory its workers can write (each node's
+  response file, the worker and synthesis files, the graph image and the background log) are
+  now created as new owner-only files and renamed over their names. A link or a FIFO a worker
+  left under the name is replaced, never written through or opened. A response file that cannot
+  be put in place is logged and the run goes on.
+
+- A flow or fanout run is refused at setup when its project directory or its `--save`
+  directory is the directory every run's state is kept in, or holds it, since the run's
+  workers can write both. A `LIONAGI_HOME` inside the project directory must now sit outside
+  it.
+
+- A flow node's output directory is made and opened one segment of its id at a time without
+  following a link, and each segment is owner-only. A segment replaced with a link or a file
+  is refused, and the node's response file is written through the open directory, never by
+  path.
 
 ## [1.3.0] - 2026-12-04
 

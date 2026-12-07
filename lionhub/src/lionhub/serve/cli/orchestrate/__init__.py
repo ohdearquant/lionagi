@@ -529,9 +529,13 @@ def _load_checked_graph(args: argparse.Namespace):
     reads the copy the server accepted (``--graph-submit-snapshot``) and records the path
     the caller named and where it resolved, never the copy's own path.
     """
+    from lionhub.orchestration.console import progress
     from lionhub.orchestration.flow.graph import (
         FlowGraphError,
         check_graph,
+        check_graph_commands,
+        check_graph_models,
+        check_graph_seeds,
         graph_flag_refusal,
         load_graph,
     )
@@ -558,9 +562,19 @@ def _load_checked_graph(args: argparse.Namespace):
         else:
             source = load_graph(args.graph)
         check_graph(source, cwd=getattr(args, "cwd", None), max_ops=args.max_ops or 0)
+        source = check_graph_models(source, cwd=getattr(args, "cwd", None))
+        source = check_graph_commands(source)
+        source = check_graph_seeds(source)
     except FlowGraphError as exc:
         log_error(str(exc))
         return None
+    for node_id, answer in source.availability.items():
+        # A node that names no model has no model to name here; its plan entry says why.
+        if answer["availability"] not in ("available", "not_checked"):
+            progress(
+                f"node {node_id!r}: model {answer['model']!r} availability not verified "
+                f"({answer['reason']})."
+            )
     return source
 
 
@@ -856,13 +870,17 @@ def run_orchestrate(args: argparse.Namespace) -> int:
             import uuid as _uuid
             from pathlib import Path as _Path
 
+            from lionhub.orchestration.flow.workspace_files import open_replacing
+
             bg_session_id = str(_uuid.uuid4())
             bg_args = [a for a in sys.argv[1:] if a != "--background"]
             log_root = _Path(args.save).expanduser()
             log_root.mkdir(parents=True, exist_ok=True)
             log_path = log_root / "flow.log"
             bg_env = {**_os.environ, "LIONAGI_SESSION_ID": bg_session_id}
-            with open(log_path, "w") as log_f:
+            # The --save directory may be one an earlier run's worker could write: the log
+            # replaces what stands under its name rather than writing through it.
+            with open(open_replacing(log_path), "w") as log_f:
                 proc = subprocess.Popen(  # noqa: S603
                     [sys.executable, "-m", "lionhub.serve.cli", *bg_args],
                     stdout=log_f,

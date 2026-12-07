@@ -58,7 +58,9 @@ __all__ = (
     "profile_deny_read_refusal",
     "profile_read_roots",
     "profile_read_roots_refusal",
+    "profile_read_only_refusal",
     "read_roots_refusal",
+    "refuse_unheld_read_only",
     "refuse_unheld_read_roots",
     "resolve_child_sandbox",
     "run_state_paths",
@@ -299,6 +301,50 @@ def _refuse_a_home_workspace(
         )
 
 
+def _output_dir_root(value: str | Path) -> str:
+    """A written graph node's output directory, resolved, as one more write root for its child.
+
+    The directory lies outside the child's working directory (ADR-0069 Amendment 6 H6), so a
+    launch adds it to the writable roots of the child's sandbox, and for Claude Code to the
+    roots its file-tool hook allows too. A path that does not exist, is a symbolic link or is
+    not a directory is refused: the sandbox would grant writes wherever it points. The root
+    widens the child past what the host settings allow, so it is taken only from below the
+    directory of the run this process records under, the owner of the run's scratch directory
+    too, or from below the artifact root this process allocated for that run, which ``--save``
+    puts outside the run's directory; anywhere else, or with no run, it is refused. A run id
+    inherited from a parent brings no artifact root, so such a run keeps the first rule only.
+    A process records under one run at a time: once it allocates a second run, the first run's
+    directory and artifact root are refused.
+    """
+    from lionhub.orchestration import runs
+
+    path = os.path.abspath(os.path.expanduser(os.fspath(value)))
+    if os.path.islink(path) or not os.path.isdir(path):
+        raise ConfigurationError(
+            f"the node's output directory {path} does not exist, is a symbolic link or is not a "
+            "directory; the child is not started"
+        )
+    resolved = os.path.realpath(path)
+    run_id = runs.active_run_id()
+    run_dir = os.path.realpath(runs.RUNS_ROOT / run_id) if run_id else None
+    # Resolved when it was allocated, so a link put in its path since then is not followed.
+    allocated = runs._ALLOCATED_ARTIFACT_ROOT
+    artifact_root = os.fspath(allocated) if allocated is not None else None
+    roots = [root for root in (run_dir, artifact_root) if root is not None]
+    if not any(_lies_under(resolved, root) for root in roots):
+        if run_dir is None:
+            where = "a run's directory: no run is active"
+        elif artifact_root is None:
+            where = f"this run's directory {run_dir}"
+        else:
+            where = f"this run's directory {run_dir} or its artifact root {artifact_root}"
+        raise ConfigurationError(
+            f"the node's output directory {resolved} is not inside {where}; the child is not "
+            "started"
+        )
+    return resolved
+
+
 @dataclass(frozen=True)
 class ChildSandboxPolicy:
     """Resolved sandbox policy: whether it applies, what stays unreadable, what stays writable,
@@ -345,10 +391,14 @@ def run_state_paths() -> tuple[str, ...]:
     run. So is the server snapshot the MCP server writes for a submitted job, which an agent
     resume reads through the branch record and a flow resume through its checkpoint. A run's
     ``artifacts`` directory, where flow and fanout workers run, is not among them.
-    """
-    from lionagi._paths import LIONAGI_HOME
 
-    home = str(LIONAGI_HOME)
+    Raises:
+        LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path, so the files would be
+            named relative to the working directory.
+    """
+    from lionagi._paths import checked_lionagi_home
+
+    home = str(checked_lionagi_home("the run files"))
     return (
         *(
             f"{home}/runs/*/{name}"
@@ -448,11 +498,15 @@ def lionagi_home_config_paths() -> tuple[str, ...]:
     hook, playbook and skill directories is named by its target too, so a child cannot rewrite
     loaded configuration through a link target. A link whose target is missing names that target,
     so the child cannot create it either.
+
+    Raises:
+        LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path, so the entries would be
+            named relative to the working directory.
     """
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
     from lionagi._settings import user_settings_path
 
-    home = str(LIONAGI_HOME)
+    home = str(checked_lionagi_home("the configuration later runs load"))
     paths: list[str] = []
     for name in (*_HOME_CONFIG_FILES, *_HOME_CONFIG_DIRS):
         written = f"{home}/{name}"
@@ -468,9 +522,9 @@ def lionagi_home_config_paths() -> tuple[str, ...]:
 
 def _lionagi_home_credentials() -> tuple[str, ...]:
     """Credential files lionagi itself reads from ``LIONAGI_HOME``: its user-wide ``.env``."""
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
-    env = LIONAGI_HOME / ".env"
+    env = checked_lionagi_home("lionagi's own .env") / ".env"
     try:
         # Written the way a user writes it in ``allow_read`` when it sits under the home.
         return (f"~/{env.relative_to(Path.home()).as_posix()}",)
@@ -769,6 +823,19 @@ def _declared_deny_read(profile: str | None) -> tuple[str, ...]:
         return ()
 
 
+def _declared_read_only(profile: str | None) -> bool:
+    """Whether the agent profile named ``profile`` sets ``read_only``, loaded the way a launch
+    loads it; False for ``None`` and for a name no profile file declares."""
+    if not profile:
+        return False
+    from lionhub.orchestration.spawn import AgentProfileNotFoundError, load_agent_profile
+
+    try:
+        return load_agent_profile(profile).read_only
+    except AgentProfileNotFoundError:
+        return False
+
+
 def _declared_read_roots(profile: str | None) -> tuple[str, ...] | None:
     """The ``read_roots`` the agent profile named ``profile`` declares, loaded the way a launch
     loads it; None for ``None``, for a name no profile file declares, and for a profile that
@@ -953,6 +1020,50 @@ def refuse_unheld_read_roots(
         raise read_roots_refusal(profile, reason)
 
 
+def profile_read_only_refusal(provider: str, *, is_cli: bool) -> str | None:
+    """Why a run on ``provider`` cannot hold an agent profile's ``read_only``, else None.
+
+    ``read_only`` is held only by the Antigravity CLI's macOS sandbox policy, whose writable
+    roots then leave the working directory out (ADR-0041 Amendment 15). Every other route keeps
+    its working directory writable: an API model's write tool set, and the Claude Code and codex
+    sandboxes.
+    """
+    if is_cli and provider == "gemini_code":
+        from lionhub.tools._seatbelt import seatbelt_available
+
+        if seatbelt_available():
+            return None
+        return (
+            "the Antigravity CLI is kept from writing its working directory only by the macOS "
+            "sandbox (/usr/bin/sandbox-exec), and this host has none"
+        )
+    route = f"the {provider or 'unknown'} provider" if is_cli else "an API model"
+    return (
+        f"{route} keeps its working directory writable; read_only is held only by the "
+        "Antigravity CLI's macOS sandbox policy"
+    )
+
+
+def refuse_unheld_read_only(profile: str | None, provider: str, *, is_cli: bool) -> None:
+    """Refuse a run on ``provider`` that cannot hold the ``read_only`` of the agent profile
+    named ``profile`` (None when the caller has no name for it): the child sandbox is switched
+    off, or :func:`profile_read_only_refusal` names a reason.
+
+    Raises:
+        ConfigurationError: the run cannot hold ``read_only``.
+    """
+    if not resolve_child_sandbox(None).enabled:
+        raise _sandbox_off_refusal(profile, "read_only")
+    reason = profile_read_only_refusal(provider, is_cli=is_cli)
+    if reason is not None:
+        named = f"agent profile {profile!r}" if profile else "the agent profile"
+        raise ConfigurationError(
+            f"{named} declares read_only, which this run cannot hold: {reason}. Run the "
+            "profile on gemini-cli on a host with /usr/bin/sandbox-exec, or remove read_only "
+            "from it."
+        )
+
+
 def _global_settings() -> dict:
     """The global lionagi settings layer; the project layer is never read here.
 
@@ -972,9 +1083,11 @@ def warn_project_child_sandbox(project_dir: str | Path | None = None) -> None:
     The block is ignored by design: a child can write files in its own worktree, so a project
     file must not be able to relax the policy. The file is located the way the settings loader
     locates it, from ``project_dir`` (the current directory by default). Each file is reported
-    once per process. A project file that cannot be read is left to the settings loader to
+    once per process. A project file that cannot be read, or that a run the MCP server started
+    refuses because its ``.lionagi`` directory is not trusted, is left to the settings loader to
     report; this check never raises.
     """
+    from lionagi._lionagi_dir_trust import UntrustedLionagiDirError
     from lionagi._settings import find_project_settings_file, load_project_settings_layer
 
     try:
@@ -982,7 +1095,7 @@ def warn_project_child_sandbox(project_dir: str | Path | None = None) -> None:
         if path is None or str(path) in _warned_project_files:
             return
         layer = load_project_settings_layer(project_dir)
-    except (OSError, ValueError, yaml.YAMLError):
+    except (OSError, ValueError, yaml.YAMLError, UntrustedLionagiDirError):
         return
     if isinstance(layer, dict) and "child_sandbox" in layer:
         _warned_project_files.add(str(path))

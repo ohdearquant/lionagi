@@ -36,9 +36,11 @@ __all__ = ("COMPLETED_WINDOW_HOURS", "account_list")
 #: How far back ``completed_24h`` counts, in hours.
 COMPLETED_WINDOW_HOURS = 24
 
-#: How a Codex usage-limit refusal reaches a run record: the provider error layer types it
-#: ``ProviderQuotaError`` and the run's ``error`` field starts with that class name.
-_CODEX_LIMIT_PREFIX = "ProviderQuotaError:"
+#: How a usage-limit refusal reaches a run record: the provider error layer types it
+#: ``ProviderQuotaError``, or ``ProviderQuotaExhaustedError`` for an exhausted allocation; the
+#: run's ``error`` field starts with that class name, and an ``account_attempts`` row names it.
+_LIMIT_CLASSES = ("ProviderQuotaError", "ProviderQuotaExhaustedError")
+_LIMIT_PREFIXES = tuple(f"{name}:" for name in _LIMIT_CLASSES)
 #: The reset time Codex states, in its own words; the text carries no time zone.
 _CODEX_RESET = re.compile(r"try again at (?P<at>.+?)\.?\s*$")
 
@@ -73,7 +75,7 @@ def _job_account(st: dict[str, Any]) -> tuple[Any, Any]:
 def _codex_limit(st: dict[str, Any]) -> dict[str, Any] | None:
     run = st.get("run") if isinstance(st.get("run"), dict) else {}
     error = run.get("error")
-    if not isinstance(error, str) or not error.startswith(_CODEX_LIMIT_PREFIX):
+    if not isinstance(error, str) or not error.startswith(_LIMIT_PREFIXES):
         return None
     reset = _CODEX_RESET.search(error)
     return {
@@ -81,6 +83,26 @@ def _codex_limit(st: dict[str, Any]) -> dict[str, Any] | None:
         "at": st.get("finished_at"),
         "reset_text": reset.group("at") if reset else None,
     }
+
+
+def _attempt_limits(st: dict[str, Any]) -> list[tuple[tuple[str, str], dict[str, Any]]] | None:
+    """Each account that refused an attempt of the job's run for quota, keyed
+    ``(provider, name)``, with the job's limit record; None when the run kept no
+    ``account_attempts`` list. A run that moved to another account ends on that one, so its
+    final error does not name the account that refused it."""
+    run = st.get("run") if isinstance(st.get("run"), dict) else {}
+    attempts = run.get("account_attempts")
+    if not isinstance(attempts, list):
+        return None
+    found = []
+    for row in attempts:
+        if not isinstance(row, dict) or row.get("error_class") not in _LIMIT_CLASSES:
+            continue
+        name, provider = row.get("account"), row.get("account_provider")
+        if isinstance(name, str) and isinstance(provider, str):
+            limit = {"run_id": st.get("run_id"), "at": st.get("finished_at"), "reset_text": None}
+            found.append(((provider, name), limit))
+    return found
 
 
 def _slots(status: dict[str, Any], provider: str, name: str) -> tuple[int | None, int | None]:
@@ -131,12 +153,16 @@ def account_list() -> dict[str, Any]:
         finished = _parse_instant(st.get("finished_at"))
         if finished is not None and finished >= since:
             completed[key] = completed.get(key, 0) + 1
-        if provider == "codex":
-            limit = _codex_limit(st)
-            if limit is not None and finished is not None:
-                newest = limits.get(key)
-                if newest is None or finished > _parse_instant(newest["at"]):
-                    limits[key] = limit
+        refused = _attempt_limits(st)
+        if refused is None:
+            limit = _codex_limit(st) if provider == "codex" else None
+            refused = [] if limit is None else [(key, limit)]
+        if finished is None:
+            continue
+        for refused_key, limit in refused:
+            newest = limits.get(refused_key)
+            if newest is None or finished > _parse_instant(newest["at"]):
+                limits[refused_key] = limit
 
     rows = []
     for account in accounts:
@@ -145,10 +171,13 @@ def account_list() -> dict[str, Any]:
             (None, None) if slots_error else _slots(admission, account.provider, account.name)
         )
         limit = limits.get(key)
-        if account.provider == "codex":
-            reason = None if limit is not None else LIMIT_NONE_IN_JOB_RECORDS
+        if limit is not None:
+            reason = None
+        elif account.provider == "codex":
+            reason = LIMIT_NONE_IN_JOB_RECORDS
         else:
-            # No refusal of this provider has been captured, so none is classified.
+            # A Claude Code refusal is recorded only as an attempt of a run that moved
+            # (account_fallback), so no refusal found here does not mean none happened.
             reason = LIMIT_NOT_RECORDED
         rows.append(
             {

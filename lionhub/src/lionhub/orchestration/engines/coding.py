@@ -31,7 +31,6 @@ from lionhub.tools.command_env_metadata import command_environment
 from .checkpoint import (
     CheckpointError,
     StageCheckpoint,
-    input_digest,
     path_digest,
     record_unit,
     workspace_moves,
@@ -688,8 +687,11 @@ class CodingEngine(Engine):
             )
         run._checkpoint_top = Path(os.fsdecode(top.rstrip(b"\n")))
         stages = ("plan", "implement")
-        digest = input_digest(
-            {
+
+        def inputs() -> dict[str, Any]:
+            # Read again before each save and each agent build, so a setting changed
+            # during the run stops the saves rather than being saved under this digest.
+            return {
                 "task": run.task_text,
                 "experiment_ref": run.experiment_ref,
                 "workspace": os.path.realpath(run.workspace),
@@ -702,12 +704,13 @@ class CodingEngine(Engine):
                     "mcp_servers": self.worker_mcp_servers,
                     "extra_prompt": self.worker_extra_prompt,
                 },
+                **self._pack_digest((self.plan_role, self.implement_role)),
             }
-        )
+
         store = StageCheckpoint(
             checkpoint,
             engine="coding",
-            digest=digest,
+            inputs=inputs,
             event_types=(WorkPlanned, ChangeProposed),
         ).open()
         try:

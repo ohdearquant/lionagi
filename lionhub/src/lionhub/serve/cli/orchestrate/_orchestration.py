@@ -575,6 +575,8 @@ class OrchestrationEnv:
     # Profiles already told that their ``completion_marker`` has no effect in this run, so
     # each is told once however many workers run it.
     reported_completion_markers: set[str] = field(default_factory=set, repr=False)
+    # The same for ``completion_status``.
+    reported_completion_status: set[str] = field(default_factory=set, repr=False)
 
     # None = no budget configured; workers skip the BUDGET preamble.
     total_budget: int | None = None
@@ -601,6 +603,10 @@ class OrchestrationEnv:
     # directories happen to be non-empty.
     worker_artifact_dirs: dict[str, Path] = field(default_factory=dict)
 
+    # agent_id -> the model, effort and workload that worker asked for, resolved and sent,
+    # and the layer that gave each (ADR-0069 Amendment 6 H7), recorded when it is built.
+    worker_settings: dict[str, dict[str, dict[str, str | None]]] = field(default_factory=dict)
+
     # Every agent_id the run intends to have a worker for, recorded where the
     # work is decided — from the plan before any branch is built, and from a
     # spawn request before its branch is set up. This is deliberately a second
@@ -620,6 +626,30 @@ class OrchestrationEnv:
     # and a named file's snapshot marker keys: what a copy of a named set is written from.
     mcp_servers_as_read: dict | None = None
     mcp_snapshot_keys: dict[str, str] | None = None
+    # A written graph with a command node: the scope workspace record its commands run in, and
+    # the checkpoint writer that records each command's process group (ADR-0069 Amendment 6).
+    command_workspace: dict[str, Any] | None = None
+    command_checkpoint: Any = None
+    # A written graph with a flow node (Amendment 6 H4, H6): each item workspace made or
+    # failed so far by scope, the lock the first node of an item takes to make it, and each
+    # agent node's worker branch by node id, which the node's operation runs on.
+    scope_workspaces: dict[str, dict[str, Any]] = field(default_factory=dict)
+    scope_locks: dict[str, Any] = field(default_factory=dict)
+    graph_workers: dict[str, Any] = field(default_factory=dict)
+    # The seed listing each item workspace is made from and the nodes of each item, by scope,
+    # and what each node of this process left in the artifact store, by node id (H6).
+    scope_seeds: dict[str, dict[str, Any]] = field(default_factory=dict)
+    scope_nodes: dict[str, list[str]] = field(default_factory=dict)
+    node_artifacts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Each item's id by scope, which the run's manifest lists from the start; the run's notice
+    # facts an item's terminal event carries; the run's notifier for its item events, if it
+    # has one, and those events' sends in flight (H8).
+    flow_items: dict[str, str] = field(default_factory=dict)
+    item_notice_context: Any = None
+    item_sender: Any = None
+    item_sends: set[Any] = field(default_factory=set)
+    # Each seed listing a flow node's plan entry names, by its sha256 (H6).
+    seed_listings: dict[str, Any] = field(default_factory=dict)
 
     def expect_worker(self, agent_id: str) -> None:
         """Declare that this run intends to run a worker under *agent_id*."""
@@ -1075,6 +1105,59 @@ def _worker_mcp_hand_off(servers: dict | None, *, contained: bool) -> tuple[dict
     return servers, servers is not None
 
 
+def _is_or_holds(root: str | os.PathLike[str], target: Path) -> bool:
+    """Whether the directory *root* is *target* or one of its ancestors.
+
+    Compared by identity (device and inode) with *target* and each of its ancestors, as written
+    and as resolved, since a spelling is not an identity: on a case-insensitive volume two
+    spellings name one directory. The resolved spelling covers a *target* that does not exist
+    yet.
+    """
+    real_root = os.path.realpath(os.path.expanduser(os.fspath(root)))
+    real_target = Path(os.path.realpath(target))
+    try:
+        found = os.stat(real_root)
+    except OSError:
+        found = None
+    if found is not None:
+        candidates = (target, *target.parents, real_target, *real_target.parents)
+        for directory in dict.fromkeys(candidates):
+            try:
+                info = os.stat(directory)
+            except OSError:
+                continue
+            if (info.st_dev, info.st_ino) == (found.st_dev, found.st_ino):
+                return True
+    return str(real_target) == real_root or str(real_target).startswith(
+        real_root.rstrip(os.sep) + os.sep
+    )
+
+
+def _refuse_roots_holding_run_state(cwd: str | None, save_dir: str | None) -> None:
+    """Refuse a run whose workers could write the directory every run's state is kept in.
+
+    Every CLI worker but a light codex one may write the project directory, and the ``--save``
+    directory holds each worker's output directory. The runs directory holds what this process
+    and later ones read back to decide what a run does next: each run's record, checkpoint,
+    item records and child flows. A project or ``--save`` directory that is the runs directory
+    or holds it is therefore refused, before any model is built or run directory made. A
+    directory inside the runs directory is a run's own and is not refused here.
+    """
+    from lionhub.orchestration import runs
+
+    runs_root = Path(runs.RUNS_ROOT)
+    roots = [("the project directory", cwd if cwd is not None else os.getcwd())]
+    if save_dir is not None:
+        roots.append(("the --save directory", save_dir))
+    for what, root in roots:
+        if _is_or_holds(root, runs_root):
+            raise ConfigurationError(
+                f"{what} {os.fspath(root)!r} is or holds the runs directory {str(runs_root)!r}, "
+                "which the run's workers could then write; start the run from a project "
+                "directory that does not hold it, and save outside it."
+            )
+
+
 async def setup_orchestration(
     *,
     pattern_name: str,
@@ -1111,6 +1194,7 @@ async def setup_orchestration(
     # Fail fast: a nonexistent --cwd must never silently spawn into a
     # provider-created directory. Forward the tilde-expanded path (providers never expand `~`).
     cwd = validate_cwd_exists(cwd)
+    _refuse_roots_holding_run_state(cwd, save_dir)
 
     cache_cancelled_exc_class()
 
@@ -1120,6 +1204,7 @@ async def setup_orchestration(
     agent_name, defaulted_agent = _select_orchestrator_agent(agent_name, model_spec)
 
     reported_completion_markers: set[str] = set()
+    reported_completion_status: set[str] = set()
     orc_profile: AgentProfile | None = None
     if agent_name:
         try:
@@ -1137,7 +1222,9 @@ async def setup_orchestration(
             ) from exc
         # Before the run is allocated, so the refusal leaves no run directory behind.
         _refuse_orchestrated_scratch(orc_profile)
-        _warn_unused_completion_marker(orc_profile, command, reported_completion_markers)
+        _warn_unused_completion_keys(
+            orc_profile, command, reported_completion_markers, reported_completion_status
+        )
         if orc_profile.model and not model_spec:
             model_spec = orc_profile.model
         if orc_profile.effort and not effort:
@@ -1208,6 +1295,11 @@ async def setup_orchestration(
             account=orc_account_name,
             codex_home=orc_codex_home,
         )
+        if getattr(orc_profile, "account_fallback", ()):
+            warn(
+                "orchestrator: account_fallback moves only an `li agent` run; the "
+                f"orchestrator runs on {orc_account_name} and does not move."
+            )
     orc_imodel = build_imodel_from_spec(
         model_spec,
         yolo=yolo,
@@ -1282,6 +1374,14 @@ async def setup_orchestration(
         # the run exists.
         _hold_profile_read_roots(
             [orc_imodel], None, orc_profile.name, entries=tuple(orc_profile.read_roots)
+        )
+    if orc_profile and getattr(orc_profile, "read_only", False):
+        # A flow carries no profile's read_only to its orchestrator or workers (ADR-0041
+        # Amendment 15): refused here, before the run exists.
+        raise ConfigurationError(
+            f"agent profile {orc_profile.name!r} declares read_only, which this run cannot "
+            "hold: a flow runs its orchestrator and workers without it. Run the profile with "
+            "`li agent`, or remove read_only from it."
         )
     run = allocate_run(save_dir=save_dir)
     if isinstance(run, RunDir):
@@ -1379,31 +1479,45 @@ async def setup_orchestration(
         mcp_snapshot_keys=mcp_resolution.snapshot_keys,
         command=command,
         reported_completion_markers=reported_completion_markers,
+        reported_completion_status=reported_completion_status,
     )
     env.khive_actors[str(orc_branch.id)] = orc_khive_actor
     return env
 
 
-def _warn_unused_completion_marker(
-    profile: AgentProfile | None, command: str | None, reported: set[str]
+def _warn_unused_completion_keys(
+    profile: AgentProfile | None,
+    command: str | None,
+    reported_markers: set[str],
+    reported_status: set[str],
 ) -> None:
-    """Say once per run that a profile's ``completion_marker`` is not checked here.
+    """Say once per run that a profile's ``completion_marker`` or ``completion_status`` is
+    not checked here.
 
-    Only ``li agent`` checks a completion marker (ADR-0108 Amendment 3). A flow, fan-out or
-    play runs the rest of such a profile, so without this line the run reads as if the marker
-    were in force. *command* is the run's command as typed after ``li``, and *reported* holds
-    the profile names already told in this run.
+    Only ``li agent`` checks either (ADR-0108 Amendment 3, ADR-0064). A flow, fan-out or play
+    runs the rest of such a profile, so without this line the run reads as if the key were in
+    force: a worker that reports itself unfinished still ends completed. *command* is the
+    run's command as typed after ``li``; *reported_markers* and *reported_status* hold the
+    profile names already told about each key in this run.
     """
-    if profile is None or getattr(profile, "completion_marker", None) is None:
+    if profile is None:
         return
-    if profile.name in reported:
-        return
-    reported.add(profile.name)
     where = f"`li {command}`" if command else "a flow, fan-out or play"
-    warn(
-        f"agent profile {profile.name!r} sets completion_marker, which has no effect on "
-        f"{where}; only `li agent` checks it."
-    )
+    for key, is_set, reported in (
+        (
+            "completion_marker",
+            getattr(profile, "completion_marker", None) is not None,
+            reported_markers,
+        ),
+        ("completion_status", bool(getattr(profile, "completion_status", False)), reported_status),
+    ):
+        if not is_set or profile.name in reported:
+            continue
+        reported.add(profile.name)
+        warn(
+            f"agent profile {profile.name!r} sets {key}, which has no effect on "
+            f"{where}; only `li agent` checks it."
+        )
 
 
 def _resolve_worker_model_spec(
@@ -1429,7 +1543,12 @@ def _resolve_worker_model_spec(
         w_model = model_override or env.default_model_spec
     else:
         resolved_model, w_profile = resolve_worker_spec(role)
-        _warn_unused_completion_marker(w_profile, env.command, env.reported_completion_markers)
+        _warn_unused_completion_keys(
+            w_profile,
+            env.command,
+            env.reported_completion_markers,
+            env.reported_completion_status,
+        )
         if model_override:
             w_model = model_override
         elif w_cfg and w_cfg.model:
@@ -1442,26 +1561,117 @@ def _resolve_worker_model_spec(
     return w_model, w_profile, w_cfg
 
 
+def _spec_effort(spec: str) -> str | None:
+    """The effort suffix on a model spec, or None. A spec that does not parse carries none
+    here; building its model refuses it."""
+    try:
+        return parse_model_spec(spec).effort
+    except ValueError:
+        return None
+
+
+def _worker_effort_sources(
+    env: OrchestrationEnv,
+    *,
+    model_override: str | None,
+    model: str,
+    profile: AgentProfile | None,
+    pack_config: Any,
+    node: dict[str, str] | None = None,
+) -> list[tuple[str, str]]:
+    """Each source that sets a worker's effort, with its value, highest rank first.
+
+    The model and the effort resolve in one order (ADR-0043 D2): an explicit override,
+    then the selected pack's value for the role, then the agent profile's. An effort
+    suffix on ``model``, the spec `_resolve_worker_model_spec` chose, ranks with the
+    source that supplied it, below that source's own ``effort``; a model a higher source
+    displaced lends no effort. The first entry is the effort the worker runs at.
+
+    *node* is a written graph node's own ``model``, ``effort`` and ``workload``, which
+    come before every other source (ADR-0069 Amendment 6 H7); ``model`` is then the
+    node's model, and its suffix is the node's effort unless the node sets ``effort``.
+    """
+    node = node or {}
+    if node.get("model"):
+        model_source = "node"
+    elif model_override:
+        model_source = "worker override"
+    elif pack_config is not None and pack_config.model:
+        model_source = "pack"
+    else:
+        # The profile's model, or with no profile the orchestration default. Either way its
+        # suffix ranks last, where it is the effort building that model would read anyway.
+        model_source = "profile"
+    suffix = _spec_effort(model)
+    ranked = (
+        ("node", node.get("effort")),
+        ("node model", suffix if model_source == "node" else None),
+        ("orchestration override", env.effort),
+        ("worker override model", suffix if model_source == "worker override" else None),
+        ("pack", pack_config.effort if pack_config is not None else None),
+        ("pack model", suffix if model_source == "pack" else None),
+        ("profile", profile.effort if profile is not None else None),
+        ("profile model", suffix if model_source == "profile" else None),
+    )
+    return [(source, value) for source, value in ranked if value]
+
+
+def _sent_worker_settings(model: Any) -> dict[str, str | None]:
+    """The model, effort and workload a built worker model's request carries.
+
+    Read off the request settings after the provider's own clamps. The effort is None when
+    the request carries no effort setting: a provider with none, or one that folds the
+    effort into the model name, which the model then shows. The workload is None for a
+    model that starts no agent process; a CLI request without one runs the default class.
+    """
+    from lionagi.service.connections.registry import EndpointRegistry
+    from lionhub.providers.model_spec import PROVIDER_EFFORT_KWARG
+
+    config = model.endpoint.config
+    is_cli = bool(getattr(model, "is_cli", False))
+    provider = EndpointRegistry.canonical_provider(config.provider)
+    effort_key = PROVIDER_EFFORT_KWARG.get(provider) if is_cli else None
+    effort = config.kwargs.get(effort_key) if effort_key else None
+    return {
+        "model": f"{provider}/{config.kwargs.get('model', '')}",
+        "effort": effort if isinstance(effort, str) else None,
+        "workload": config.kwargs.get("workload", DEFAULT_WORKLOAD) if is_cli else None,
+    }
+
+
+def _ranked_source(sources: list[tuple[str, Any]]) -> str:
+    """The first source, then the ones it outranked: ``pack (over profile)``."""
+    winner, *losers = (source for source, _ in sources)
+    return f"{winner} (over {', '.join(losers)})" if losers else winner
+
+
 def _warn_worker_config_collision(
     env: OrchestrationEnv,
     role: str,
     *,
     model_override: str | None,
+    model: str,
     system_prompt_override: str | None,
     modes: list[str] | None,
     profile: AgentProfile | None,
     pack_config: Any,
 ) -> None:
-    """Disclose the setting-by-setting precedence for a split worker config."""
+    """Disclose the setting-by-setting precedence for a split worker config: for the model
+    and the effort, the source that supplied the value and each source it outranked."""
     if env.bare or profile is None or pack_config is None:
         return
 
-    if model_override:
-        model_source = "worker override"
-    elif pack_config.model:
-        model_source = "pack"
-    elif profile.model:
-        model_source = "profile"
+    model_sources = [
+        (source, value)
+        for source, value in (
+            ("worker override", model_override),
+            ("pack", pack_config.model),
+            ("profile", profile.model),
+        )
+        if value
+    ]
+    if model_sources:
+        model_source = _ranked_source(model_sources)
     else:
         # `profile` is never None here (guarded above), so the profile branch
         # of `_resolve_worker_model_spec` always matches when neither an
@@ -1472,14 +1682,14 @@ def _warn_worker_config_collision(
         # the field can be present and still contribute nothing.
         model_source = "profile (no effective model; role name used as spec)"
 
-    if env.effort:
-        effort_source = "orchestration override"
-    elif profile.effort:
-        effort_source = "profile"
-    elif pack_config.effort:
-        effort_source = "pack"
-    else:
-        effort_source = "provider default"
+    effort_sources = _worker_effort_sources(
+        env,
+        model_override=model_override,
+        model=model,
+        profile=profile,
+        pack_config=pack_config,
+    )
+    effort_source = _ranked_source(effort_sources) if effort_sources else "provider default"
 
     if modes:
         modes_source = (
@@ -1589,22 +1799,47 @@ async def build_worker_branch(
     spawn_assignees: list[str] | tuple[str, ...] | set[str] | None = None,
     modes: list[str] | None = None,
     recorded_profile_mcp_source: str | None = None,
+    node_settings: dict[str, str] | None = None,
+    workspace: Path | None = None,
     _fixed_profile: _PreparedFixedWorkflowProfile | None = None,
 ) -> tuple[Branch, str, AgentProfile | None, bool]:
     """Resolve model/profile/system and build a worker Branch. The fourth
     return value, ``messenger_bound``, is True when this worker got the
-    in-process messenger tool registered — see docs/internals/cli.md."""
+    in-process messenger tool registered — see docs/internals/cli.md.
+
+    *node_settings* is the ``model``, ``effort`` and ``workload`` a written graph's node
+    sets, each ahead of every other source (ADR-0069 Amendment 6 H7). What the worker
+    asked for, resolved and sent is put in ``env.worker_settings`` under *agent_id*.
+
+    *workspace* is a written graph node's scope workspace (H6): a CLI worker then works
+    there, with its artifact directory, its output directory, writable beside it. A light
+    codex worker writes its working directory only, so it is refused such a node."""
     from ._common import (
         bare_worker_system,
         retarget_artifact_section,
         worker_artifact_section,
     )
 
+    node_settings = node_settings or {}
     if _fixed_profile is None:
         w_model, w_profile, w_cfg = _resolve_worker_model_spec(env, role, model_override)
     else:
         # A saved workflow names the already resolved profile as the whole route.
         w_model, w_profile, w_cfg = _fixed_profile.raw_model, _fixed_profile.profile, None
+    if node_settings.get("model"):
+        model_layer = "node"
+        w_model = node_settings["model"]
+    elif model_override:
+        model_layer = "worker override"
+    elif w_cfg is not None and w_cfg.model:
+        model_layer = "pack"
+    elif w_profile is not None and getattr(w_profile, "model", None):
+        model_layer = "profile"
+    elif w_profile is not None:
+        # resolve_worker_spec hands back the role name for a profile without a model.
+        model_layer = "profile (no effective model; role name used as spec)"
+    else:
+        model_layer = "orchestration default"
     live_profile_disables_mcp = (
         not env.bare and getattr(w_profile, "mcp", None) == _profile_mcp.MCP_NONE
     )
@@ -1622,12 +1857,23 @@ async def build_worker_branch(
             recorded=not live_profile_disables_mcp,
         )
 
-    w_effort = env.effort
-    if not env.bare and not env.effort:
-        if w_profile and w_profile.effort:
-            w_effort = w_profile.effort
-        elif w_cfg and w_cfg.effort:
-            w_effort = w_cfg.effort
+    effort_sources = _worker_effort_sources(
+        env,
+        model_override=model_override,
+        model=w_model,
+        profile=w_profile,
+        pack_config=w_cfg,
+        node=node_settings,
+    )
+    w_effort = effort_sources[0][1] if effort_sources else None
+    if node_settings.get("workload"):
+        w_workload, workload_layer = node_settings["workload"], "node"
+    elif not env.bare and getattr(w_profile, "workload", None) not in (None, DEFAULT_WORKLOAD):
+        # A profile that sets no workload reads as the default class, so only another
+        # class is the profile's own.
+        w_workload, workload_layer = w_profile.workload, "profile"
+    else:
+        w_workload, workload_layer = DEFAULT_WORKLOAD, "default"
     w_yolo = env.yolo
     if not env.bare and w_profile and w_profile.yolo:
         w_yolo = True
@@ -1639,6 +1885,7 @@ async def build_worker_branch(
         env,
         role,
         model_override=model_override,
+        model=w_model,
         system_prompt_override=system_prompt_override,
         modes=modes,
         profile=w_profile,
@@ -1666,6 +1913,11 @@ async def build_worker_branch(
                 account=worker_account_name,
                 codex_home=worker_codex_home,
             )
+            if getattr(w_profile, "account_fallback", ()):
+                warn(
+                    f"worker {agent_id} ({role}): account_fallback moves only an `li agent` "
+                    f"run; this worker runs on {worker_account_name} and does not move."
+                )
     if _fixed_profile is not None:
         tool_settings = {
             name: list(values) for name, values in _fixed_profile.tool_settings.items()
@@ -1686,11 +1938,7 @@ async def build_worker_branch(
         account_connectors=account_connectors,
         contain_account_integrations=contain_account_integrations,
         containment_profile=None if env.bare else getattr(w_profile, "name", None),
-        workload=(
-            getattr(w_profile, "workload", None) or DEFAULT_WORKLOAD
-            if not env.bare
-            else DEFAULT_WORKLOAD
-        ),
+        workload=w_workload,
         # Isolated below, so no effort is derived from the user config either.
         ignore_user_config=True,
         tool_settings=tool_settings,
@@ -1703,6 +1951,23 @@ async def build_worker_branch(
     )
     if not env.bare:
         refuse_require_hooks(role, w_profile, w_imodel)
+    worker_settings = getattr(env, "worker_settings", None)
+    if worker_settings is not None:
+        sent = _sent_worker_settings(w_imodel)
+        effort_layer = effort_sources[0][0] if effort_sources else "provider default"
+        worker_settings[agent_id] = {
+            key: {
+                "requested": node_settings.get(key),
+                "resolved": value,
+                "layer": layer,
+                "sent": sent[key],
+            }
+            for key, value, layer in (
+                ("model", w_model, model_layer),
+                ("effort", w_effort, effort_layer),
+                ("workload", w_workload, workload_layer),
+            )
+        }
     if worker_account is not None:
         from lionhub.agent.subscription_accounts import leg_account_reached
 
@@ -1724,7 +1989,8 @@ async def build_worker_branch(
         else attribute_khive_servers(
             getattr(env, "mcp_servers", None),
             worker_khive_actor,
-            cwd=artifact_dir if is_cli else None,
+            # The directory the worker's CLI runs in (set below).
+            cwd=(artifact_dir if workspace is None else workspace) if is_cli else None,
         )
     )
     _isolate_worker_cli_config(
@@ -1739,8 +2005,30 @@ async def build_worker_branch(
         worker_mcp_servers, contained=_claude_worker_contained(w_imodel)
     )
     _hand_mcp_servers(w_imodel, servers, label=agent_id, exclusive=exclusive)
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    if is_cli:
+    from lionhub.orchestration.flow.command import make_private_dirs
+
+    # One owner-only directory per segment of a qualified id (Amendment 6 H4), and one for a
+    # plain id, each made from the one above without following a link.
+    segments = agent_id.split("/")
+    output_root = artifact_dir.parents[len(segments) - 1]
+    output_root.mkdir(parents=True, exist_ok=True)
+    make_private_dirs(output_root, segments)
+    if is_cli and workspace is not None:
+        if _is_light_codex(w_imodel):
+            raise ConfigurationError(
+                f"{agent_id}: a light codex worker can write only its working directory, "
+                "and a graph node works in its scope's workspace with its output directory "
+                "beside it; give the node a workload other than light."
+            )
+        w_imodel.endpoint.config.kwargs["repo"] = workspace
+        w_imodel.endpoint.config.kwargs.setdefault("add_dir", []).append(str(artifact_dir))
+        if "output_dir" in getattr(w_imodel.endpoint, "_runtime_state_fields", ()):
+            # add_dir does not widen every CLI's limits: Claude Code's file-tool hook and the
+            # Antigravity CLI's sandbox take the output directory as a write root of its own.
+            # Runtime state, as a run's scratch directory is: no saved branch carries it.
+            w_imodel.endpoint._runtime_state["output_dir"] = str(artifact_dir)
+        _confine_claude_worker(w_imodel, None if env.bare else getattr(w_profile, "name", None))
+    elif is_cli:
         w_imodel.endpoint.config.kwargs["repo"] = artifact_dir
         _confine_claude_worker(w_imodel, None if env.bare else getattr(w_profile, "name", None))
     if not env.bare and getattr(w_profile, "deny_read", ()):
@@ -1759,6 +2047,14 @@ async def build_worker_branch(
         _hold_profile_read_roots(
             [w_imodel], None, w_profile.name, entries=tuple(w_profile.read_roots)
         )
+    if not env.bare and getattr(w_profile, "read_only", False):
+        # A worker writes its artifacts in its working directory, which read_only would keep it
+        # from writing, so the worker is refused when built (ADR-0041 Amendment 15).
+        raise ConfigurationError(
+            f"agent profile {w_profile.name!r} declares read_only, which this run cannot "
+            "hold: a flow's worker writes its artifacts in its working directory. Run the "
+            "profile with `li agent`, or remove read_only from it."
+        )
     env.worker_artifact_dirs[agent_id] = artifact_dir
     if is_cli:
         project_root = str(Path(env.cwd).resolve()) if env.cwd else str(Path.cwd().resolve())
@@ -1771,7 +2067,7 @@ async def build_worker_branch(
         if (
             getattr(env, "team_data", None)
             and EndpointRegistry.canonical_provider(w_imodel.endpoint.config.provider) == "codex"
-            and (teams_dir := str(_team_module.TEAMS_DIR.resolve())) not in add_dir
+            and (teams_dir := str(_team_module.teams_root().resolve())) not in add_dir
         ):
             add_dir.append(teams_dir)
 

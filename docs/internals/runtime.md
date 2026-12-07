@@ -1505,7 +1505,7 @@ compat even though the underlying binary is `agy`.
   call looks identical to a dead/hung worker to a first-chunk watchdog — the endpoint can't opt
   into the early-first-output fast path other CLI providers use.
 
-### `openai/_chat_schemas.py`
+### `_chat_schemas.py`
 
 `uses_developer_messages` — the `system`-vs-`developer` message-role gate is deliberately
 conservative and prefix-based: only o1/o3/o4/gpt-5 families (including dated variants, matched
@@ -1785,12 +1785,31 @@ the `operate()` Middle (not `provide()`), and it is NOT the nudge plane. Both
 turn's `ProviderReport.degraded` list and increments the durable `degraded_turns` aggregate.
 Thus a transport failure remains distinct from a successful recall that found no context.
 
+With `graph.enabled`, `provide()` also reads the khive graph. `GraphPolicy.anchors` names
+entities by id or by name, and the block lists the notes that annotate them and that no other
+note supersedes, newest first among the notes read, at most `graph.limit` of them. A
+superseded note keeps `status: active` in its own record and still annotates the anchor, so
+each candidate is checked for an incoming `supersedes` edge before it is rendered, and a note
+whose own record is not `status: active` is skipped. The candidates are up to twice
+`graph.limit` annotating notes, taken from the anchors in turn (each anchor's first note in
+khive's neighbor order, then each one's second, and so on), so one anchor with many notes does
+not leave the others unread. The header names the anchors the rendered notes annotate and,
+after `none shown for`, the anchors they do not. Two batched requests carry the read:
+one `neighbors` op per anchor, then one `neighbors` op and one `get` op per candidate. A refused
+op or an answer of the wrong shape renders `# khive graph unavailable` with the reason and sets
+`degradation_reason`, and no note that could not be checked is rendered. A transport failure
+of the graph read renders the graph block unavailable with `transport_failure:<error type>` and
+leaves the recall and compose blocks in place. `graph.max_tokens` is added to the injected
+block's token cap, and the graph block sits inside the same `<untrusted-context>` wrapper as
+the recall and compose blocks. A profile turns the read on with
+`khive_injection: {graph: {enabled: true, anchors: [...]}}`.
+
 `KhiveInjectionPolicy.namespace`, when set, is threaded onto every khive verb the provider
-emits (recall, compose, auto_feedback, remember) to isolate its writes to a named store.
-`auto_feedback` WRITES to the live brain store, so an unpinned "read-only" caller still mutates
-posteriors — pinning a namespace is required, not optional, wherever writes must stay isolated.
-Currently only the write verb honors namespace (read verbs reject unknown params); this is
-forward-wired for when reads grow namespace scoping too.
+emits (recall, compose, the graph's neighbors and get, auto_feedback, remember). The read verbs
+take it as the exact namespace they read, and an anchor named by prefix or by name resolves in
+it. `auto_feedback` WRITES to the live brain store, so an unpinned "read-only" caller still
+mutates posteriors — pinning a namespace is required, not optional, wherever writes must stay
+isolated.
 
 An agent profile names the khive store the provider uses with
 `khive_injection: {mcp_config: <path>}`. The path is absolute (a leading `~` expands) and names

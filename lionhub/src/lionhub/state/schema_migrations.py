@@ -149,6 +149,9 @@ MIGRATION_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("spec_version", "TEXT"),
         ("managed_by", "TEXT"),
         ("owner_key", "TEXT"),
+        # The project and member name a declared row was resolved from.
+        ("declared_project", "TEXT"),
+        ("declared_name", "TEXT"),
         ("authored_spec", "JSON"),
         ("resolved_target", "JSON"),
         ("resolved_digest", "TEXT"),
@@ -345,6 +348,25 @@ RECENT_VISIBLE_INDEXES = {
     for direction in ("ASC", "DESC")
 }
 
+# One Codex thread belongs to one interactive session. The statement that claims a thread
+# checks that no other row holds it, which is enough where writes are serialized (SQLite); on
+# PostgreSQL two claims can both pass that check before either commits, and this index refuses
+# the second. A store that already holds one thread on two rows cannot build it, so StateDB
+# reads CODEX_THREAD_DUPLICATES first and, while any exist, leaves the index off and logs them.
+CODEX_THREAD_INDEX = "idx_interactive_sessions_codex_thread"
+_CODEX_THREAD_INDEXES = (
+    f"CREATE UNIQUE INDEX IF NOT EXISTS {CODEX_THREAD_INDEX} "
+    "ON interactive_sessions(provider_session_id) WHERE provider = 'codex'",
+)
+CODEX_THREAD_DUPLICATES = (
+    "SELECT id, provider_session_id FROM interactive_sessions "
+    "WHERE provider = 'codex' AND provider_session_id IN ("
+    "SELECT provider_session_id FROM interactive_sessions "
+    "WHERE provider = 'codex' AND provider_session_id IS NOT NULL "
+    "GROUP BY provider_session_id HAVING COUNT(*) > 1) "
+    "ORDER BY provider_session_id, id"
+)
+
 MIGRATION_INDEXES: dict[str, tuple[str, ...]] = {
     "sqlite": (
         "CREATE INDEX IF NOT EXISTS idx_sessions_status_updated "
@@ -381,6 +403,7 @@ MIGRATION_INDEXES: dict[str, tuple[str, ...]] = {
         "ON status_transitions(created_at, id) WHERE delivery_eligible IS TRUE",
         *_PRUNE_REFERENCE_INDEXES,
         *_DISPATCH_LIST_ORDER_INDEX,
+        *_CODEX_THREAD_INDEXES,
     ),
     "postgresql": (
         "CREATE INDEX IF NOT EXISTS idx_sessions_status_updated "
@@ -417,6 +440,7 @@ MIGRATION_INDEXES: dict[str, tuple[str, ...]] = {
         "ON status_transitions(created_at, id) WHERE delivery_eligible IS TRUE",
         *_PRUNE_REFERENCE_INDEXES,
         *_DISPATCH_LIST_ORDER_INDEX,
+        *_CODEX_THREAD_INDEXES,
     ),
 }
 

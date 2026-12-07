@@ -659,7 +659,7 @@ def test_a_lazy_type_naming_the_old_chat_schema_module_resolves_to_the_same_clas
     from lionagi.service.connections.provider_config import LazyType
 
     old = "lionagi.providers.openai._chat_schemas"
-    new = "lionagi.service.connections._chat_schemas"
+    new = "lionhub.providers._chat_schemas"
     sys.modules.pop(old, None)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -1678,6 +1678,30 @@ def test_the_studio_check_sees_each_form_of_reference():
     )
     hits = _module_names(_STUDIO_NAME, probe, source)
     assert [int(hit.split(":")[1]) for hit in hits] == [1, 2, 3], hits
+
+
+# The state store's database packages. The store moved into lionhub, so no module under
+# lionagi/ imports them, and the core can drop them from its dependencies when lionhub
+# becomes its own distribution. The one string allowed is the name the postgres
+# availability check hands to ``is_import_installed``, which loads nothing.
+_STORE_DEPENDENCY = re.compile(r"(sqlalchemy|aiosqlite)(\.[A-Za-z_][A-Za-z0-9_]*)*")
+_STORE_DEPENDENCY_NAMED_IN_THE_CORE = {"lionagi/adapters/_utils.py": ["sqlalchemy"]}
+
+
+def test_the_core_imports_none_of_the_state_store_s_database_packages():
+    lionagi = SOURCE_ROOTS[0]
+    paths = sorted(lionagi.rglob("*.py"))
+    assert len(paths) > 100, "the core tree was not found, so this checks nothing"
+    named = {}
+    for path in paths:
+        if hits := _module_names(_STORE_DEPENDENCY, path):
+            named[path.relative_to(ROOT).as_posix()] = [hit.rsplit(": ", 1)[1] for hit in hits]
+    assert named == _STORE_DEPENDENCY_NAMED_IN_THE_CORE, named
+    engine = SOURCE_ROOTS[1] / "state" / "engine.py"
+    store = {
+        hit.rsplit(": ", 1)[1].split(".")[0] for hit in _module_names(_STORE_DEPENDENCY, engine)
+    }
+    assert store == {"aiosqlite", "sqlalchemy"}, "the state store does not name both packages"
 
 
 # The hub's provider modules, as dotted names. A reference is an import, a from-import or a

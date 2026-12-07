@@ -63,8 +63,8 @@ def test_the_hash_is_the_sha256_of_the_sorted_compact_identity():
 
 def test_a_field_with_no_value_is_left_out_of_the_hashed_text():
     """Codex turns the identity into a TOML value, which holds no null. The other reading,
-    with the empty fields kept as null, gives a different hash; a hash codex wrote decides
-    between them, and until one is matched the module says so."""
+    with the empty fields kept as null, gives a different hash; the hashes codex wrote that
+    the module was matched against decide between them."""
     with_nulls = (
         '{"event_name":"pre_tool_use","hooks":[{"async":false,"command":"echo hi",'
         '"statusMessage":null,"timeout":600,"type":"command"}],"matcher":null}'
@@ -76,7 +76,6 @@ def test_a_field_with_no_value_is_left_out_of_the_hashed_text():
     computed = _hash("PreToolUse", None, _COMMAND)
     assert computed == _sha(without)
     assert computed != _sha(with_nulls)
-    assert trust.HASH_CONFIRMED is False
 
 
 @pytest.mark.parametrize("event", ["UserPromptSubmit", "Stop", "Interrupt"])
@@ -148,6 +147,39 @@ def test_a_context_limit_is_hashed_only_off_its_default_and_where_it_applies(eve
     assert ("additionalContextLimit" in normalized) is kept
 
 
+# Hooks as declared in a hooks.json, each with the hash the codex CLI computed for it: the value
+# it compares a hook's ``trusted_hash`` against. The file's header names the CLI version.
+_RECORDED = json.loads(
+    (Path(__file__).parent / "fixtures" / "hook_trust_recorded.json").read_text(encoding="utf-8")
+)
+_ENTRIES = _RECORDED["entries"]
+
+
+def test_the_recorded_hooks_cover_every_event_and_both_handler_shapes():
+    """Without this the hash test below could pass over a sample that leaves an event, a
+    matcher or a handler with its optional fields left out untested."""
+    assert _RECORDED["cli_version"].startswith("codex-cli ")
+    assert {entry["event"] for entry in _ENTRIES} == set(trust.EVENT_LABELS)
+    assert any(entry["matcher"] is not None for entry in _ENTRIES)
+    assert any(set(entry["handler"]) == {"type", "command"} for entry in _ENTRIES)
+    assert any("statusMessage" in entry["handler"] for entry in _ENTRIES)
+
+
+@pytest.mark.parametrize("entry", _ENTRIES, ids=[entry["key_tail"] for entry in _ENTRIES])
+def test_the_hash_equals_the_one_the_cli_computed(entry):
+    computed = _hash(entry["event"], entry["matcher"], entry["handler"])
+    assert computed == entry["hash"], (
+        f"{entry['key_tail']}: computed {computed}, the CLI computed {entry['hash']}"
+    )
+
+
+@pytest.mark.parametrize("entry", _ENTRIES, ids=[entry["key_tail"] for entry in _ENTRIES])
+def test_the_entry_label_and_matcher_are_the_ones_the_cli_reported(entry):
+    identity = trust.hook_identity(entry["event"], entry["matcher"], entry["handler"])
+    assert entry["key_tail"].split(":")[0] == trust.EVENT_LABELS[entry["event"]]
+    assert identity["matcher"] == entry["cli_matcher"]
+
+
 def test_an_mcp_tool_handler_hashes_its_server_tool_input_and_timeout():
     handler = {"type": "mcp_tool", "server": "s", "tool": "t", "input": {"a": 1}}
     assert _normalized("PreToolUse", handler) == {
@@ -205,17 +237,22 @@ def test_a_hook_reads_trusted_untrusted_and_disabled_from_the_state(tmp_path):
     assert [hook.status for hook in trust.hook_trust_report(home).refused()] == [trust.UNTRUSTED]
 
 
-def test_a_different_recorded_hash_is_unconfirmed_until_the_hash_is_confirmed(
+def test_the_hash_is_confirmed_against_hashes_codex_wrote():
+    """Set from a measurement on a real codex home; the docstring names its sample."""
+    assert trust.HASH_CONFIRMED is True
+
+
+def test_a_different_recorded_hash_reads_modified_and_unconfirmed_only_while_unchecked(
     tmp_path, monkeypatch
 ):
     home = _home(tmp_path)
     path = _write_hooks(home, {"PreToolUse": [{"matcher": "Bash", "hooks": [_COMMAND]}]})
     _write_state(home, {f"{path}:pre_tool_use:0:0": {"trusted_hash": _sha("edited")}})
     (hook,) = trust.hook_trust_report(home).hooks
-    assert hook.status == trust.UNCONFIRMED
+    assert hook.status == trust.MODIFIED
     assert hook.recorded_hash == _sha("edited")
-    monkeypatch.setattr(trust, "HASH_CONFIRMED", True)
-    assert trust.hook_trust_report(home).hooks[0].status == trust.MODIFIED
+    monkeypatch.setattr(trust, "HASH_CONFIRMED", False)
+    assert trust.hook_trust_report(home).hooks[0].status == trust.UNCONFIRMED
 
 
 def test_a_hook_trusted_under_one_home_is_untrusted_under_another(tmp_path):
@@ -361,7 +398,17 @@ def test_require_hooks_reads_the_trust_the_overrides_write(tmp_path):
     assert _request(tmp_path, home, require_hooks=True, config_overrides=overrides).as_cmd_args()
 
 
-def test_require_hooks_refuses_an_unconfirmed_hash_and_says_why(tmp_path):
+def test_require_hooks_refuses_a_modified_hash_without_the_unchecked_sentence(tmp_path):
+    home = _home(tmp_path)
+    path = _write_hooks(home, {"PreToolUse": [{"matcher": "Bash", "hooks": [_COMMAND]}]})
+    _write_state(home, {f"{path}:pre_tool_use:0:0": {"trusted_hash": _sha("edited")}})
+    with pytest.raises(ConfigurationError, match=r"pre_tool_use:0:0 \(modified\)") as refused:
+        _request(tmp_path, home, require_hooks=True).as_cmd_args()
+    assert "not yet been checked" not in str(refused.value)
+
+
+def test_require_hooks_refuses_an_unconfirmed_hash_and_says_why(tmp_path, monkeypatch):
+    monkeypatch.setattr(trust, "HASH_CONFIRMED", False)
     home = _home(tmp_path)
     path = _write_hooks(home, {"PreToolUse": [{"matcher": "Bash", "hooks": [_COMMAND]}]})
     _write_state(home, {f"{path}:pre_tool_use:0:0": {"trusted_hash": _sha("edited")}})

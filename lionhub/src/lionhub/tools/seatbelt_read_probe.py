@@ -105,9 +105,9 @@ _RESULT = re.compile(r"^(read|stat|list)=(ok:\d+|E[A-Z0-9]+)$")
 
 def read_record_dir() -> Path:
     """Where read records live: ``LIONAGI_HOME/seatbelt-read-probes``."""
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
-    return Path(LIONAGI_HOME) / "seatbelt-read-probes"
+    return checked_lionagi_home("the seatbelt read probe records") / "seatbelt-read-probes"
 
 
 def policy_digest(policy: SeatbeltPolicy) -> str:
@@ -266,10 +266,14 @@ def probe(
     ``scratch``, removed afterwards."""
     if not sys.executable:
         raise ConfigurationError("no Python interpreter to run the probe's children")
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
     parent = _scratch_parent(
-        scratch if scratch is not None else Path(LIONAGI_HOME) / "state" / "seatbelt-read-probe"
+        scratch
+        if scratch is not None
+        else checked_lionagi_home("the seatbelt read probe scratch directory")
+        / "state"
+        / "seatbelt-read-probe"
     )
     mount, uuid = volume_identity(parent)
     root = Path(os.path.realpath(tempfile.mkdtemp(prefix="p-", dir=parent)))

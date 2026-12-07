@@ -162,6 +162,9 @@
     "lionhub/src/lionhub/serve/cli/orchestrate/_harvest.py": [
       "__all__ = (\n    \"MAX_FILES_PER_LEG\",\n    \"MAX_BYTES_PER_LEG\",\n    \"COPY_CHUNK_BYTES\",\n    \"STATE_ABSENT\",\n    \"STATE_EMPTY\",\n    \"STATE_FAILED\",\n    \"SKIP_SYMLINK\",\n    \"SKIP_HARDLINK\",\n    \"SKIP_SWAPPED\",\n    \"SKIP_SPECIAL\",\n    \"SKIP_UNREADABLE\",\n    \"HarvestResult\",\n    \"harvest_leg_artifacts\",\n)"
     ],
+    "lionhub/src/lionhub/serve/cli/orchestrate/_item_notify.py": [
+      "__all__ = (\n    \"ITEM_DELIVERY_ATTEMPTS\",\n    \"ITEM_DELIVERY_PAUSES\",\n    \"ITEM_DELIVERY_WAIT_SECONDS\",\n    \"ItemSender\",\n)"
+    ],
     "lionhub/src/lionhub/serve/cli/orchestrate/_manifest.py": [
       "__all__ = (\n    \"MANIFEST_VERSION\",\n    \"MIN_LEGS\",\n    \"MAX_LEGS\",\n    \"MAX_TIMEOUT_SECONDS\",\n    \"LABEL_PATTERN\",\n    \"ENV_KEY_PATTERN\",\n    \"RESERVED_ENV_KEYS\",\n    \"ManifestError\",\n    \"Leg\",\n    \"Manifest\",\n    \"load_manifest\",\n)"
     ],
@@ -464,6 +467,9 @@
       "HarvestResult",
       "harvest_leg_artifacts"
     ],
+    "lionhub/src/lionhub/serve/cli/orchestrate/_item_notify.py": [
+      "ItemSender"
+    ],
     "lionhub/src/lionhub/serve/cli/orchestrate/_manifest.py": [
       "Leg",
       "Manifest",
@@ -626,7 +632,8 @@
       "post_done_signal",
       "post_finished_signal",
       "post_wakeup_signal",
-      "run_team"
+      "run_team",
+      "teams_root"
     ],
     "lionhub/src/lionhub/serve/cli/wait.py": [
       "format_wait_line",

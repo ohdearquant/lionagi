@@ -9,9 +9,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from lionagi.service.connections._chat_schemas import OpenAIChatCompletionsRequest
 from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.connections.endpoint_config import EndpointConfig
+from lionhub.providers._chat_schemas import OpenAIChatCompletionsRequest
 
 # CONTEXT_WINDOWS is defined in ._config and re-exported here.
 from ._config import CONTEXT_WINDOWS, OpenRouterConfigs  # noqa: F401

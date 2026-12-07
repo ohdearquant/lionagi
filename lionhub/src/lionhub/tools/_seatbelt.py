@@ -264,6 +264,46 @@ def _within(path: Path, root: Path) -> bool:
     return False
 
 
+def _unreadable_paths(
+    deny_read: Sequence[str | Path],
+    roots: Sequence[str],
+    *,
+    exempt: str | None,
+    holds_root: str,
+    inside_root: str,
+) -> tuple[str, ...]:
+    """The paths a policy with writable *roots* denies for *deny_read*, each once.
+
+    Each entry is named as written, where it sits once its parent directory is resolved (a
+    link under a linked directory is judged by Seatbelt at that path), at every link it passes
+    through and at the path it resolves to; one that resolves under ``/dev`` is left out. An
+    entry that is a root or holds one is refused, and so is one inside a root other than
+    *exempt*. *holds_root* and *inside_root* end the two refusals with what the caller can do.
+    """
+    from lionhub.agent.child_sandbox import _written_and_resolved
+
+    unreadable: list[str] = []
+    for path in deny_read:
+        written = str(Path(path).expanduser())
+        placed = os.path.join(os.path.realpath(os.path.dirname(written)), os.path.basename(written))
+        for entry in dict.fromkeys([placed, *_written_and_resolved(written)]):
+            if entry == "/dev" or entry.startswith("/dev/") or entry in unreadable:
+                continue
+            for root in roots:
+                if _within(Path(root), Path(entry)):
+                    raise ConfigurationError(
+                        f"the writable root {root!r} is inside {entry!r}, which the "
+                        f"sandbox denies reading; {holds_root}"
+                    )
+                if root != exempt and _within(Path(entry), Path(root)):
+                    raise ConfigurationError(
+                        f"{entry!r}, which the sandbox denies reading, is inside the "
+                        f"writable root {root!r}; {inside_root}"
+                    )
+            unreadable.append(entry)
+    return tuple(unreadable)
+
+
 @dataclass(frozen=True)
 class SeatbeltPolicy:
     """The resolved writable roots, the read-only paths inside them, the network switch, the
@@ -328,7 +368,7 @@ class SeatbeltPolicy:
         read would then pass. ``keychain`` allows the lookup of the keychain service, so a
         command can read any keychain item whose access list admits the program asking; the
         caller decides it, and only the Antigravity CLI's policy passes it."""
-        from lionhub.agent.child_sandbox import _refuse_a_home_workspace, _written_and_resolved
+        from lionhub.agent.child_sandbox import _refuse_a_home_workspace
 
         _refuse_a_home_workspace(workspace_root)
         workspace = Path(workspace_root).expanduser().resolve()
@@ -351,36 +391,17 @@ class SeatbeltPolicy:
             if resolved not in roots:
                 roots.append(resolved)
         # The temporary directory, unless it is the workspace, is exempt from the inside-a-root
-        # refusal below: it is shared scratch, and test harnesses keep a home there. A
-        # credential location the user keeps under it stays unreadable to commands but could
-        # be moved and then read.
+        # refusal: it is shared scratch, and test harnesses keep a home there. A credential
+        # location the user keeps under it stays unreadable to commands but could be moved and
+        # then read.
         temp = str(Path(tempfile.gettempdir()).expanduser().resolve())
-        unreadable: list[str] = []
-        for path in deny_read:
-            written = str(Path(path).expanduser())
-            # Where the entry itself sits once its parent directory is resolved: a link under a
-            # linked directory is judged by Seatbelt at that path, not at the one written.
-            placed = os.path.join(
-                os.path.realpath(os.path.dirname(written)), os.path.basename(written)
-            )
-            for entry in dict.fromkeys([placed, *_written_and_resolved(written)]):
-                if entry == "/dev" or entry.startswith("/dev/") or entry in unreadable:
-                    continue
-                for root in roots:
-                    if _within(Path(root), Path(entry)):
-                        raise ConfigurationError(
-                            f"the writable root {root!r} is inside {entry!r}, which the "
-                            "sandbox denies reading; start the agent from a project directory"
-                        )
-                    if (root == str(workspace) or root != temp) and _within(
-                        Path(entry), Path(root)
-                    ):
-                        raise ConfigurationError(
-                            f"{entry!r}, which the sandbox denies reading, is inside the "
-                            f"writable root {root!r}; start the agent from a directory "
-                            "that holds no credentials"
-                        )
-                unreadable.append(entry)
+        unreadable = _unreadable_paths(
+            deny_read,
+            roots,
+            exempt=temp if temp != str(workspace) else None,
+            holds_root="start the agent from a project directory",
+            inside_root="start the agent from a directory that holds no credentials",
+        )
         readable: tuple[str, ...] | None = None
         metadata: tuple[str, ...] = ()
         if read_roots is not None:
@@ -408,6 +429,38 @@ class SeatbeltPolicy:
             metadata,
             keychain,
         )
+
+    @classmethod
+    def for_command(
+        cls,
+        workspace: str | Path,
+        output_dir: str | Path,
+        temp_dir: str | Path,
+        *,
+        network: bool = False,
+        deny_read: Sequence[str | Path] = (),
+    ) -> SeatbeltPolicy:
+        """The policy a flow's command node runs under (ADR-0069 Amendment 6 H3).
+
+        Writes only under its scope's ``workspace``, its own ``output_dir`` and its private
+        ``temp_dir``, each resolved; no uv cache and no shared temporary directory are
+        writable. Network only with ``network``. ``deny_read`` is resolved as
+        :meth:`for_workspace` resolves it, and an entry inside any of the three roots, or one
+        that holds a root, is refused. Reads are otherwise unrestricted.
+        """
+        roots: list[str] = []
+        for root in (workspace, output_dir, temp_dir):
+            resolved = str(Path(root).expanduser().resolve())
+            if resolved not in roots:
+                roots.append(resolved)
+        unreadable = _unreadable_paths(
+            deny_read,
+            roots,
+            exempt=None,
+            holds_root="the command's directories cannot be made inside it",
+            inside_root="the command could then read it",
+        )
+        return cls(tuple(roots), network=network, deny_read=unreadable)
 
     def _read_parents(self) -> tuple[str, ...]:
         """Every directory above a writable or a read root, then ``read_metadata``, each once.

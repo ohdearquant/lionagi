@@ -13,10 +13,11 @@ from typing import Any
 import yaml
 
 from lionagi._errors import ConfigurationError
-from lionagi._paths import is_account_lionagi_dir
+from lionagi._paths import LionagiHomeRelativeError, is_account_lionagi_dir
 from lionagi.libs.nested import deep_merge as _deep_merge_impl
 
 __all__ = (
+    "LionagiHomeNotAbsoluteError",
     "SettingsLocationError",
     "find_project_settings_file",
     "load_global_settings_layer",
@@ -45,6 +46,32 @@ class SettingsLocationError(ConfigurationError):
         )
 
 
+class LionagiHomeNotAbsoluteError(LionagiHomeRelativeError, SettingsLocationError):
+    """``LIONAGI_HOME`` is a relative path, so the settings file would follow the working directory.
+
+    A relative value resolves against the directory of whichever process reads it, and from a
+    project checkout that makes a file inside the project the user-level settings layer, the
+    layer that holds trusted hook commands, plugin trust records and ``secrets.lookup``. It is a
+    :class:`SettingsLocationError`, so every reader that refuses rather than run on no settings
+    refuses here too, and a :class:`~lionagi._paths.LionagiHomeRelativeError`, so one handler
+    catches a relative home whichever state refused it.
+    """
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+        self.home = Path(value).expanduser()
+        self.what = "the user settings file"
+        self.path = self.home / "settings.yaml"
+        self.home_path = Path.home() / ".lionagi" / "settings.yaml"
+        ConfigurationError.__init__(
+            self,
+            f"LIONAGI_HOME is set to {value!r}, a relative path, so the user settings file "
+            f"{self.path} would be read from whichever directory a process starts in. lionagi "
+            "refuses rather than take trusted settings from the working directory. Set "
+            "LIONAGI_HOME to an absolute path, or unset it.",
+        )
+
+
 def user_settings_path(*, check: bool = True) -> Path:
     """The user-level settings file: ``settings.yaml`` in ``LIONAGI_HOME``.
 
@@ -54,6 +81,8 @@ def user_settings_path(*, check: bool = True) -> Path:
     this path, read with ``check=False`` so that naming it never raises.
 
     Raises:
+        LionagiHomeNotAbsoluteError: ``check`` is true and ``LIONAGI_HOME`` is a relative path
+            after a leading ``~`` is expanded.
         SettingsLocationError: ``check`` is true, ``LIONAGI_HOME`` is set, its ``settings.yaml``
             does not exist and ``~/.lionagi/settings.yaml`` does.
     """
@@ -62,6 +91,8 @@ def user_settings_path(*, check: bool = True) -> Path:
     if not configured:
         return home_path
     path = Path(configured).expanduser() / "settings.yaml"
+    if check and not path.is_absolute():
+        raise LionagiHomeNotAbsoluteError(configured)
     if (
         check
         and not os.path.lexists(path)
@@ -245,12 +276,34 @@ def _refuse_link_out_of_search_root(candidate: Path) -> None:
     )
 
 
-def load_project_settings_layer(project_dir: str | Path | None = None) -> Any:
-    """Read the nearest project layer without merging it with global settings."""
+def _project_settings_file_to_read(project_dir: str | Path | None) -> Path | None:
+    """The nearest project settings file, once the refusals every reader shares have passed.
+
+    :func:`load_project_settings_layer` and :func:`load_settings` both take the project layer
+    through this, so neither reads it where the other refuses. A link out of
+    ``LIONAGI_PROJECT_SEARCH_ROOT`` raises ``ConfigurationError``. A run the MCP server started
+    takes the file only from a trusted ``.lionagi`` directory (ADR-0088 Amendment 2) and raises
+    ``UntrustedLionagiDirError`` otherwise; ungated, that check does nothing.
+    """
     candidate = find_project_settings_file(project_dir)
     if candidate is None:
-        return {}
+        return None
     _refuse_link_out_of_search_root(candidate)
+    from lionagi._lionagi_dir_trust import check_lionagi_dir
+
+    check_lionagi_dir("project settings", candidate, candidate.parent)
+    return candidate
+
+
+def load_project_settings_layer(project_dir: str | Path | None = None) -> Any:
+    """Read the nearest project layer without merging it with global settings.
+
+    The file is refused as :func:`load_settings` refuses it: in a run the MCP server started,
+    a project ``.lionagi`` directory that is not trusted raises ``UntrustedLionagiDirError``.
+    """
+    candidate = _project_settings_file_to_read(project_dir)
+    if candidate is None:
+        return {}
     return _read_layer(candidate)
 
 
@@ -285,14 +338,8 @@ def _settings_layers(
     layers: list[tuple[Path, Any]] = [(user_path, _read_layer(user_path) or {})]
     if not include_project:
         return layers
-    candidate = find_project_settings_file(project_dir)
+    candidate = _project_settings_file_to_read(project_dir)
     if candidate is not None:
-        _refuse_link_out_of_search_root(candidate)
-        # A run the MCP server started takes this layer only from a trusted
-        # directory (ADR-0088 Amendment 2); ungated, this does nothing.
-        from lionagi._lionagi_dir_trust import check_lionagi_dir
-
-        check_lionagi_dir("project settings", candidate, candidate.parent)
         with open(candidate) as f:
             layers.append((candidate, yaml.safe_load(f) or {}))
     return layers

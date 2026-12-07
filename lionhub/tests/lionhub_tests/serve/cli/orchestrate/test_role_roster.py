@@ -166,6 +166,7 @@ def worker_env(tmp_path, monkeypatch):
         cwd=str(tmp_path),
         command=None,
         reported_completion_markers=set(),
+        reported_completion_status=set(),
         team_data=None,
         exchange=None,
         messenger=None,

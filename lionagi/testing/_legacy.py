@@ -9,7 +9,6 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 from lionagi.protocols.generic.event import EventStatus
-from lionagi.service.connections._chat_schemas import OpenAIChatCompletionsRequest
 from lionagi.service.connections.api_calling import APICalling
 from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.connections.endpoint_config import EndpointConfig
@@ -118,7 +117,6 @@ class LionAGIMockFactory:
             endpoint_config = oai_chat_endpoint_config(
                 name="oai_chat",
                 endpoint="chat/completions",
-                request_options=OpenAIChatCompletionsRequest,
                 kwargs={"model": model},
             )
         endpoint = Endpoint(config=endpoint_config)

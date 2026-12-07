@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import re
 import shutil
@@ -37,7 +38,7 @@ class _Workers:
     Each call records the earlier-run directories its instructions pointed it at and
     what each held at that moment, then writes one file in its own run's directory.
     A call for an operation named in ``park`` waits forever instead, so the test can
-    interrupt the run there.
+    interrupt the run there, and one named in ``fail`` raises once its file is written.
     """
 
     def __init__(self) -> None:
@@ -46,6 +47,7 @@ class _Workers:
         self.instructions: dict[str, str] = {}
         self.upstream: dict[str, dict[str, tuple[str, list[str]]]] = {}
         self.park: set[str] = set()
+        self.fail: set[str] = set()
         self.parked = asyncio.Event()
 
     async def operate(self, branch: Branch, context) -> str:
@@ -64,6 +66,8 @@ class _Workers:
         own = self.envs[-1].run.agent_artifact_dir(name)
         own.mkdir(parents=True, exist_ok=True)
         (own / f"{name}.txt").write_text(f"{name} wrote this")
+        if name in self.fail:
+            raise RuntimeError(f"{name} failed")
         await branch.msgs.a_add_message(assistant_response=f"{name} output")
         return f"{name} output"
 
@@ -127,10 +131,10 @@ async def _interrupted(workers: _Workers, run, park: set[str]) -> RunDir:
     return workers.envs[-1].run
 
 
-async def _finish(workers: _Workers, run_id: str) -> RunDir:
+async def _finish(workers: _Workers, run_id: str, **kwargs) -> RunDir:
     workers.park = set()
     workers.calls.clear()
-    await asyncio.wait_for(flow_module._resume_flow(run_id), timeout=60)
+    await asyncio.wait_for(flow_module._resume_flow(run_id, **kwargs), timeout=60)
     return workers.envs[-1].run
 
 
@@ -298,6 +302,19 @@ def test_an_upstream_op_of_this_run_keeps_its_own_directory_and_no_read_only_not
     assert note == f" Upstream deps: step 1 (a): {run.agent_artifact_dir('a')}/."
 
 
+def test_an_upstream_op_that_keeps_no_files_is_neither_named_nor_required(tmp_path: Path):
+    run = _run_dir(tmp_path, "run-4")
+    gone = {"s": tmp_path / "run-1" / "artifacts" / "s", "a": tmp_path / "run-1" / "a"}
+    (tmp_path / "run-1" / "a").mkdir(parents=True)
+    ids = ["a", "s", "b"]
+
+    note = flow_module._upstream_note(run, ids, [0, 1], gone, will_run=True, without_dir={"s"})
+
+    assert note.startswith(f" Upstream deps: step 1 (a): {gone['a']}/ (earlier run, read-only).")
+    assert "(s)" not in note
+    assert flow_module._upstream_note(run, ids, [1], gone, will_run=True, without_dir={"s"}) == ""
+
+
 class _Store:
     """Stands in for the state store the resume check reads one session row from."""
 
@@ -378,3 +395,141 @@ async def test_a_recorded_checkpoint_asks_no_store(tmp_path: Path, monkeypatch: 
     recorded = {"ops": {"a": {"status": "completed", "artifact_dir": str(tmp_path / "a")}}}
 
     await flow_module._refuse_an_unrecorded_resume_chain(recorded, _run_dir(tmp_path, "run-6"))
+
+
+# An op's directory is digested when it completes, and its response file once the run writes
+# it; a resume compares both before a worker reads that directory.
+
+
+def _checkpoint_ops(run: RunDir) -> dict:
+    return json.loads((Path(run.state_root) / "checkpoint.json").read_text())["ops"]
+
+
+def _link_in_place_of(path: Path) -> None:
+    """Put a link to a copy of the file *path*, same bytes, where the file was."""
+    copy = path.parent.parent / f"{path.name}.copy"
+    copy.write_bytes(path.read_bytes())
+    path.unlink()
+    path.symlink_to(copy)
+
+
+_CHANGES = {
+    "changed": lambda d: (d / "a.txt").write_text("a wrote something else"),
+    "deleted": lambda d: (d / "a.txt").unlink(),
+    "added": lambda d: (d / "extra.txt").write_text("not a's"),
+    "link": lambda d: _link_in_place_of(d / "a.txt"),
+}
+
+
+async def _refusal(workers: _Workers, run_id: str, **kwargs) -> str:
+    workers.park = set()
+    workers.calls.clear()
+    with pytest.raises(FlowResumeError) as refused:
+        await asyncio.wait_for(flow_module._resume_flow(run_id, **kwargs), timeout=60)
+    assert workers.calls == []
+    return str(refused.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", sorted(_CHANGES))
+async def test_a_resume_refuses_when_an_earlier_runs_directory_changed(
+    tmp_path: Path, workers: _Workers, change: str
+):
+    first = await _interrupted(workers, _start(tmp_path), park={"c"})
+    _CHANGES[change](first.agent_artifact_dir("a"))
+
+    message = await _refusal(workers, first.run_id)
+
+    assert "operation a completed in an earlier run, but its artifact directory " in message
+    assert str(first.agent_artifact_dir("a")) in message
+    assert "changed, added or removed" in message
+
+
+async def _failed_at_c(workers: _Workers, tmp_path: Path) -> RunDir:
+    """Run the graph with c failing, so the run ends and writes each op's response file."""
+    workers.fail = {"c"}
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(_start(tmp_path), timeout=60)
+    workers.fail = set()
+    return workers.envs[-1].run
+
+
+@pytest.mark.asyncio
+async def test_a_changed_response_file_refuses_the_resume_until_it_is_restored(
+    tmp_path: Path, workers: _Workers
+):
+    first = await _failed_at_c(workers, tmp_path)
+    response = first.agent_artifact_dir("a") / "a.md"
+    written = response.read_bytes()
+    assert _checkpoint_ops(first)["a"]["response_sha256"] == hashlib.sha256(written).hexdigest()
+    response.write_text("a said something else")
+
+    message = await _refusal(workers, first.run_id, retry_failed=True)
+
+    assert "operation a completed in an earlier run, but the response file a.md" in message
+    assert str(first.agent_artifact_dir("a")) in message
+
+    response.write_bytes(written)
+    await _finish(workers, first.run_id, retry_failed=True)
+    assert workers.calls == ["c"]
+
+
+@pytest.mark.asyncio
+async def test_a_response_file_the_run_did_not_record_writing_refuses_the_resume(
+    tmp_path: Path, workers: _Workers
+):
+    # An interrupted run writes no response files: its graph never ended.
+    first = await _interrupted(workers, _start(tmp_path), park={"c"})
+    assert "response_sha256" not in _checkpoint_ops(first)["a"]
+    (first.agent_artifact_dir("a") / "a.md").write_text("a's output, as a worker put it there")
+
+    message = await _refusal(workers, first.run_id)
+
+    assert "operation a completed in an earlier run, and its artifact directory" in message
+    assert str(first.agent_artifact_dir("a")) in message
+    assert "response file a.md that the run did not record writing" in message
+
+
+@pytest.mark.asyncio
+async def test_a_carried_over_entry_keeps_its_digest_so_the_next_resume_still_refuses(
+    tmp_path: Path, workers: _Workers
+):
+    first = await _interrupted(workers, _start(tmp_path), park={"b"})
+    second = await _interrupted(workers, flow_module._resume_flow(first.run_id), park={"c"})
+    assert (
+        _checkpoint_ops(second)["a"]["files_sha256"] == _checkpoint_ops(first)["a"]["files_sha256"]
+    )
+    (first.agent_artifact_dir("a") / "a.txt").write_text("changed after the first resume")
+
+    message = await _refusal(workers, second.run_id)
+
+    assert "operation a completed in an earlier run" in message
+    assert str(first.agent_artifact_dir("a")) in message
+
+
+@pytest.mark.asyncio
+async def test_an_entry_without_a_digest_is_not_checked_and_the_resume_says_so_once(
+    tmp_path: Path, workers: _Workers, monkeypatch: pytest.MonkeyPatch
+):
+    first = await _interrupted(workers, _start(tmp_path), park={"c"})
+    path = Path(first.state_root) / "checkpoint.json"
+    checkpoint = json.loads(path.read_text())
+    for entry in checkpoint["ops"].values():
+        entry.pop("files_sha256", None)
+    path.write_text(json.dumps(checkpoint))
+    (first.agent_artifact_dir("a") / "a.txt").write_text("changed, with nothing to compare")
+    warned: list[str] = []
+    monkeypatch.setattr(flow_module, "_warn", warned.append)
+
+    resumed = await _finish(workers, first.run_id)
+
+    assert workers.calls == ["c"]
+    notices = [message for message in warned if "no digest" in message]
+    assert len(notices) == 1
+    assert "operation(s) a, b," in notices[0]
+    # The resume gives an entry it could not check no digest of what its directory holds
+    # now, so a change made before this resume is never taken in as recorded.
+    ops = _checkpoint_ops(resumed)
+    assert "files_sha256" not in ops["a"]
+    assert "files_sha256" not in ops["b"]
+    assert ops["c"]["files_sha256"]

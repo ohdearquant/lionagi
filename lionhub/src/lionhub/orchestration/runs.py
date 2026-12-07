@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from lionagi._errors import HookRefusedError, _find_cause
-from lionagi._paths import RUNS_ROOT, ensure_lionagi_dir
+from lionagi._paths import RUNS_ROOT, checked_lionagi_home, ensure_lionagi_dir
 from lionagi._provider_errors import (
     ProviderAuthError,
     ProviderEmptyTurnError,
@@ -65,7 +65,11 @@ __all__ = (
     "teardown_orchestration_persist",
 )
 _LEGACY_AGENTS_ROOT = LIONAGI_HOME / "logs" / "agents"
+# A caller may set this name to another file; while it holds the value bound at import,
+# _last_branch_pointer() reads LIONAGI_HOME when it is called, so a relative home is refused
+# instead of letting the working directory choose which branch a resume loads.
 _LAST_BRANCH_POINTER = LIONAGI_HOME / "last_branch.json"
+_IMPORTED_LAST_BRANCH_POINTER = _LAST_BRANCH_POINTER
 _RUN_ID_ENV_VAR = "LIONAGI_RUN_ID"
 _MCP_JOB_RUN_ID_ENV_VAR = "LIONAGI_MCP_JOB_RUN_ID"
 _MCP_AGENT_RUN_ID = re.compile(r"[0-9]{8}T[0-9]{6}-[0-9a-f]{6}")
@@ -109,6 +113,11 @@ def current_run_id() -> str | None:
 # so exporting one would make a second allocation in the same process silently
 # reuse the first run's directory.
 _ALLOCATED_RUN_ID: str | None = None
+
+# The artifact root of the run this process most recently allocated, its save directory
+# when it was given one. Set only by allocate_run(), never from the environment: a run id
+# inherited from a parent brings no artifact root with it.
+_ALLOCATED_ARTIFACT_ROOT: Path | None = None
 
 
 def active_run_id() -> str | None:
@@ -229,12 +238,19 @@ class RunDir:
         return self.stream_dir / f"{branch_id}.buffer.jsonl"
 
     def agent_artifact_dir(self, agent_id: str) -> Path:
-        """Return artifact dir for agent_id, rejecting any id that resolves outside artifact_root (path-traversal guard)."""
+        """Return artifact dir for agent_id, rejecting any id that resolves outside artifact_root (path-traversal guard).
+
+        A written graph's node id may be qualified, ``<flow node>/<item>/<node>`` (ADR-0069
+        Amendment 6 H4): each ``/``-separated segment must be a safe path component, and the
+        directory is those segments in turn under artifact_root.
+        """
+        segments = agent_id.split("/") if isinstance(agent_id, str) else [agent_id]
         try:
-            validate_path_component(agent_id, label="agent_id")
+            for segment in segments:
+                validate_path_component(segment, label="agent_id")
         except ValueError as exc:
             raise ValueError(f"agent_id {agent_id!r} is not a safe path component") from exc
-        candidate = (self.artifact_root / agent_id).resolve()
+        candidate = self.artifact_root.joinpath(*segments).resolve()
         root = self.artifact_root.resolve()
         try:
             candidate.relative_to(root)
@@ -242,7 +258,7 @@ class RunDir:
             raise ValueError(
                 f"agent_id {agent_id!r} resolves outside artifact_root {root}"
             ) from exc
-        return self.artifact_root / agent_id
+        return self.artifact_root.joinpath(*segments)
 
     @property
     def synthesis_path(self) -> Path:
@@ -656,7 +672,7 @@ def allocate_run(
 ) -> RunDir:
     """Allocate a run dir whose provenance is a placeholder (the current directory,
     MCP reason ``not_resolved``) until :meth:`RunDir.with_execution_provenance` binds it."""
-    global _ALLOCATED_RUN_ID
+    global _ALLOCATED_RUN_ID, _ALLOCATED_ARTIFACT_ROOT
 
     inherited_run_id = os.environ.pop(_RUN_ID_ENV_VAR, None) or None
     if run_id:
@@ -672,12 +688,16 @@ def allocate_run(
     if resolved_dir is None:
         raise ValueError(f"invalid run id {rid!r} from {source}")
     _ALLOCATED_RUN_ID = rid
+    # The root of the run allocated before this one is no longer this process's, even when
+    # this allocation fails before it has a root of its own.
+    _ALLOCATED_ARTIFACT_ROOT = None
     state_root = RUNS_ROOT / rid
 
     if save_dir is not None:
         artifact_root = Path(save_dir).expanduser().resolve()
     else:
         artifact_root = state_root / "artifacts"
+    _ALLOCATED_ARTIFACT_ROOT = artifact_root
 
     run = RunDir(
         run_id=rid,
@@ -760,14 +780,32 @@ def find_branch(branch_id: str) -> tuple[str | None, Path]:
     raise FileNotFoundError(f"No branch log found for id {branch_id!r}")
 
 
+def _last_branch_pointer() -> Path:
+    """The last-branch pointer file: a value set on ``_LAST_BRANCH_POINTER`` as it is,
+    otherwise ``<LIONAGI_HOME>/last_branch.json`` with the home read now.
+
+    Raises:
+        LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path.
+    """
+    if _LAST_BRANCH_POINTER is not _IMPORTED_LAST_BRANCH_POINTER:
+        return _LAST_BRANCH_POINTER
+    return checked_lionagi_home("the last-branch pointer") / "last_branch.json"
+
+
 def load_last_branch() -> tuple[str | None, str]:
-    """Read the last-branch pointer; returns (run_id, branch_id), run_id=None for pre-run-scoped schema."""
-    if not _LAST_BRANCH_POINTER.exists():
+    """Read the last-branch pointer; returns (run_id, branch_id), run_id=None for pre-run-scoped schema.
+
+    Raises:
+        LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path.
+        FileNotFoundError: no run has recorded a pointer yet.
+    """
+    pointer = _last_branch_pointer()
+    if not pointer.exists():
         raise FileNotFoundError(
-            f"No last-branch pointer at {_LAST_BRANCH_POINTER}. "
+            f"No last-branch pointer at {pointer}. "
             "Run `li agent <model> <prompt>` at least once before using -c."
         )
-    data = json.loads(_LAST_BRANCH_POINTER.read_text())
+    data = json.loads(pointer.read_text())
     branch_id = data["branch_id"]
     run_id = data.get("run_id")  # None for legacy pointers
     return run_id, branch_id
@@ -789,8 +827,9 @@ def save_last_branch_pointer(run_id: str, branch_id: str) -> None:
     from lionhub.orchestration.console import warn
 
     try:
-        ensure_lionagi_dir(LIONAGI_HOME)
-        _LAST_BRANCH_POINTER.write_text(json.dumps({"run_id": run_id, "branch_id": branch_id}))
+        pointer = _last_branch_pointer()
+        ensure_lionagi_dir(pointer.parent)
+        pointer.write_text(json.dumps({"run_id": run_id, "branch_id": branch_id}))
     except Exception as exc:  # noqa: BLE001 — a convenience pointer never fails a run
         _log.warning("could not write the last-branch pointer: %r", exc, exc_info=exc)
         warn(
@@ -900,6 +939,10 @@ def resolve_run_reason(
             None,
         )
     if exception is not None:
+        from lionhub.orchestration.completion_status import RunEndedIncompleteError
+
+        if isinstance(exception, RunEndedIncompleteError):
+            return RunReasons.FAILED_ENDED_INCOMPLETE, str(exception), None
         # Its message is lionagi's own sentence, never the hook's output (see HookRefusedError).
         refusal = _find_cause(exception, HookRefusedError)
         if refusal is not None:

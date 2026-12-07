@@ -1,8 +1,8 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-from lionagi.service.connections._chat_schemas import OpenAIChatCompletionsRequest
 from lionagi.service.connections.endpoint import Endpoint
+from lionhub.providers._chat_schemas import OpenAIChatCompletionsRequest
 
 # CONTEXT_WINDOWS is defined in ._config and re-exported here.
 from ._config import GEMINI_CONTEXT_WINDOWS as CONTEXT_WINDOWS  # noqa: F401

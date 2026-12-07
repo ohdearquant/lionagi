@@ -5,8 +5,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import errno
 import json
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,21 +20,59 @@ from lionagi.ln._json_dump import raise_if_non_finite
 from lionagi.ln.concurrency import CapacityLimiter, run_sync
 from lionhub.orchestration.flow.checkpoint_version import (
     CHECKPOINT_VERSION,
-    GRAPH_CHECKPOINT_VERSION,
+    GRAPH_V2_CHECKPOINT_VERSION,
     UnsupportedCheckpointVersionError,
+    checkpoint_version_for,
     load_legacy_checkpoint_json,
 )
 from lionhub.orchestration.job import AmbiguousIdError
 from lionhub.orchestration.runs import PERSISTENCE_DEGRADED_REASON_FIELD, RunDir
 
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - Windows
+    _fcntl = None
+
 __all__ = (
     "CHECKPOINT_VERSION",
+    "CHILD_FLOWS_FILENAME",
+    "FILES_SHA256_KEY",
+    "ITEMS_KEY",
+    "ITEM_EVENTS_KEY",
+    "MANIFEST_REVISION_KEY",
+    "RESPONSE_SHA256_KEY",
+    "RUN_LEASE_FILENAME",
+    "SCOPE_WORKSPACES_KEY",
     "CheckpointWriter",
     "FlowResumeError",
+    "RunLeaseHeldError",
     "UnsupportedFlowCheckpointVersionError",
+    "hold_run_lease",
     "load_checkpoint",
     "resolve_checkpoint_target",
+    "write_child_flows",
 )
+
+# The lock file in a run directory whose flock is the run's execution lease.
+RUN_LEASE_FILENAME = "run.lease"
+
+# The checkpoint config key holding, by scope, each item workspace a written graph's run
+# made or failed to make (ADR-0069 Amendment 6 H6).
+SCOPE_WORKSPACES_KEY = "scope_workspaces"
+
+# The checkpoint keys holding, for a run whose flow nodes have items, each item's manifest
+# row by scope, the item events written so far, and the manifest's revision (ADR-0069
+# Amendment 6 H8). A checkpoint of a run without items has none of them.
+ITEMS_KEY = "items"
+ITEM_EVENTS_KEY = "item_events"
+MANIFEST_REVISION_KEY = "manifest_revision"
+# The run directory's view of those rows, rewritten after each change.
+CHILD_FLOWS_FILENAME = "child-flows.json"
+# The op entry keys holding the digest of the op's artifact directory, taken when it
+# completed, and of the response file the run wrote there once the graph ended.
+FILES_SHA256_KEY = "files_sha256"
+RESPONSE_SHA256_KEY = "response_sha256"
+_CHILD_FLOWS_SCHEMA_VERSION = 1
 
 # Every checkpoint read uses this limit with run_sync, including future
 # coherent base and journal capture and decoding.
@@ -44,6 +85,64 @@ class FlowResumeError(LionError):
 
 class UnsupportedFlowCheckpointVersionError(FlowResumeError):
     """A checkpoint has a version this reader cannot safely resume."""
+
+
+class RunLeaseHeldError(FlowResumeError):
+    """Another process holds a run's execution lease, so this one may not run it."""
+
+
+@contextlib.contextmanager
+def hold_run_lease(state_root: Path) -> Iterator[None]:
+    """Hold the execution lease of the run whose directory is *state_root*.
+
+    The lease is an exclusive, non-blocking ``flock`` on :data:`RUN_LEASE_FILENAME` in
+    that directory (ADR-0069 Amendment 6 H9), taken as an engine checkpoint takes its
+    lock (``lionhub.orchestration.engines.checkpoint.StageCheckpoint._take_lock``). A
+    second holder is refused with :class:`RunLeaseHeldError`. The lease is released when
+    the block ends, and by the operating system when the holding process ends however it
+    ends, so a run that crashed leaves nothing to clear before its resume. The descriptor
+    is not inherited by a child process.
+    """
+    state_root.mkdir(parents=True, exist_ok=True)
+    lock_path = state_root / RUN_LEASE_FILENAME
+    try:
+        # A link planted at the lock path is refused, never followed.
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        raise FlowResumeError(
+            f"Cannot take the execution lease {lock_path}: {exc.strerror or type(exc).__name__}."
+        ) from exc
+    try:
+        try:
+            if _fcntl is not None:
+                _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+            else:  # pragma: no cover - Windows
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
+            if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):
+                raise RunLeaseHeldError(
+                    f"Run {state_root.name!r} is running in another process, which holds its "
+                    f"execution lease {lock_path}; a second run or resume of it is refused "
+                    "until that process ends."
+                ) from None
+            raise FlowResumeError(
+                f"Cannot take the execution lease {lock_path}: "
+                f"{exc.strerror or type(exc).__name__}."
+            ) from exc
+        yield
+    finally:
+        os.close(fd)
+
+
+def _fsync_directory(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 @dataclass
@@ -64,13 +163,18 @@ class CheckpointWriter:
     flow_context: dict[str, Any] = field(default_factory=dict)
     ops: dict[str, dict[str, Any]] = field(default_factory=dict)
     spawned: list[dict] = field(default_factory=list)
+    items: dict[str, dict[str, Any]] = field(default_factory=dict)
+    item_events: list[dict[str, Any]] = field(default_factory=list)
+    manifest_revision: int = 0
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
     _seq: int = field(default=0, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
-        # A written graph's run is the only writer of version 4 (ADR-0069 Amendment 4 G4);
-        # its config's ``graph`` record is what a resume checks the run's copy against.
-        version = GRAPH_CHECKPOINT_VERSION if "graph" in self.config else CHECKPOINT_VERSION
+        # A written graph's run is the only writer of version 4 (ADR-0069 Amendment 4 G4),
+        # and a version 2 graph's of version 5 (Amendment 6 H9); the config's ``graph``
+        # record is what a resume checks the run's copies against. A run without one writes
+        # this module's CHECKPOINT_VERSION as it reads now, under either import path.
+        version = checkpoint_version_for(self.config, plain=CHECKPOINT_VERSION)
         checkpoint = {
             "version": version,
             "session_id": self.session_id,
@@ -83,6 +187,10 @@ class CheckpointWriter:
         }
         if self.max_spawn is not None:
             checkpoint["max_spawn"] = self.max_spawn
+        if self.items or self.item_events:
+            checkpoint[ITEMS_KEY] = self.items
+            checkpoint[ITEM_EVENTS_KEY] = self.item_events
+            checkpoint[MANIFEST_REVISION_KEY] = self.manifest_revision
         return checkpoint
 
     async def record(
@@ -93,6 +201,9 @@ class CheckpointWriter:
         response: Any,
         flow_context: dict[str, Any] | None = None,
         artifact_dir: str | None = None,
+        artifacts: list[dict[str, Any]] | None = None,
+        artifacts_complete: bool = True,
+        files_sha256: str | None = None,
     ) -> None:
         """Record one planned op's outcome and persist the whole checkpoint atomically.
 
@@ -103,20 +214,57 @@ class CheckpointWriter:
         the entry over unchanged, so a resume of a resume still names the run
         that holds the files. A call that passes no artifact_dir keeps the one
         the op's earlier entry recorded, so re-recording an op never drops the
-        name of the run that holds its files.
+        name of the run that holds its files. The execution number, settings and inputs a
+        :meth:`started` call wrote, and the group :meth:`record_group` wrote, stay on the entry.
+        *artifacts*, when given, is what the op left in the run's artifact store, and
+        *artifacts_complete* is False when a limit stopped its collection (ADR-0069
+        Amendment 6 H6); both are written on the entry.
+
+        *files_sha256* is the digest of the op's artifact directory, taken when the op
+        completed in the run that ran it (:func:`~lionhub.orchestration.flow.workspace_files.artifact_dir_digest`);
+        a resume compares it before a worker reads that directory. A call that passes none
+        keeps the digest the entry holds and the response file's beside it, so an op an
+        earlier run completed is never digested again.
         """
         async with self._lock:
             entry: dict[str, Any] = {"agent_id": agent_id, "status": status, "response": response}
-            if artifact_dir is None:
-                prior = self.ops.get(agent_id)
-                if isinstance(prior, dict):
+            if artifacts is not None:
+                entry["artifacts"] = list(artifacts)
+                entry["artifacts_complete"] = artifacts_complete
+            if files_sha256 is not None:
+                entry[FILES_SHA256_KEY] = files_sha256
+            prior = self.ops.get(agent_id)
+            if isinstance(prior, dict):
+                if artifact_dir is None:
                     artifact_dir = prior.get("artifact_dir")
+                for key in ("execution", "settings", "group", "inputs"):
+                    if key in prior:
+                        entry[key] = prior[key]
+                if files_sha256 is None:
+                    for key in (FILES_SHA256_KEY, RESPONSE_SHA256_KEY):
+                        if key in prior:
+                            entry[key] = prior[key]
             if artifact_dir is not None:
                 entry["artifact_dir"] = artifact_dir
-            self.ops[agent_id] = entry
-            if flow_context is not None:
-                self.flow_context = flow_context
-            await self._write_locked()
+            await self._write_locked(ops={**self.ops, agent_id: entry}, flow_context=flow_context)
+
+    async def record_response_digests(self, digests: dict[str, str]) -> None:
+        """Write each sha256 in *digests* on its op's entry as the digest of the response
+        file the run wrote into that op's artifact directory once the graph ended, and persist
+        the checkpoint. An entry that is not completed, or holds no digest of its directory, is
+        left as it is.
+        """
+        async with self._lock:
+            ops = dict(self.ops)
+            for agent_id, digest in digests.items():
+                entry = ops.get(agent_id)
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("status") == "completed"
+                    and FILES_SHA256_KEY in entry
+                ):
+                    ops[agent_id] = {**entry, RESPONSE_SHA256_KEY: digest}
+            await self._write_locked(ops=ops)
 
     async def record_spawned(
         self,
@@ -171,32 +319,201 @@ class CheckpointWriter:
                 entry["emitter_contains_user_settings"] = True
             if profile_mcp_disabled:
                 entry["profile_mcp_disabled"] = True
-            for i, existing in enumerate(self.spawned):
+            spawned = list(self.spawned)
+            for i, existing in enumerate(spawned):
                 if existing.get("node_id") == node_id:
-                    self.spawned[i] = entry
+                    spawned[i] = entry
                     break
             else:
-                self.spawned.append(entry)
-            if flow_context is not None:
-                self.flow_context = flow_context
-            await self._write_locked()
+                spawned.append(entry)
+            await self._write_locked(spawned=spawned, flow_context=flow_context)
+
+    async def started(
+        self,
+        agent_id: str,
+        *,
+        settings: dict[str, Any] | None = None,
+        inputs: dict[str, Any] | None = None,
+    ) -> int:
+        """Record that one planned op is starting and persist it before the op runs.
+
+        The op's entry becomes ``started`` with an execution number one past the number
+        its entry held, or 1 when it held none, so an op a resume finds started and not
+        ended runs again under a new number (ADR-0069 Amendment 6 H9). *settings* is the
+        model, effort and workload its worker resolved (H7). *inputs* are the inputs filled
+        for a repair when it starts (H5); an entry that already holds inputs keeps them, so
+        a repair run again receives the bytes its first start received. :meth:`record`
+        writes the op's end over this entry and keeps all three. Returns the execution
+        number.
+        """
+        async with self._lock:
+            prior = self.ops.get(agent_id)
+            execution = 1
+            if isinstance(prior, dict) and type(prior.get("execution")) is int:
+                execution = prior["execution"] + 1
+            entry: dict[str, Any] = {
+                "agent_id": agent_id,
+                "status": "started",
+                "response": None,
+                "execution": execution,
+            }
+            if settings is not None:
+                entry["settings"] = settings
+            if isinstance(prior, dict) and isinstance(prior.get("inputs"), dict):
+                entry["inputs"] = prior["inputs"]
+            elif inputs is not None:
+                entry["inputs"] = inputs
+            await self._write_locked(ops={**self.ops, agent_id: entry})
+            return execution
+
+    async def record_group(self, agent_id: str, group: dict[str, Any]) -> None:
+        """Record the process group of a command op that has started, and persist it.
+
+        *group* is the group id, the leader's pid and the leader's start time (ADR-0069
+        Amendment 6 H3); a resume that finds the op started and not ended ends that group only
+        when a live process still has that pid and start time. The entry stays ``started``.
+        """
+        async with self._lock:
+            prior = self.ops.get(agent_id)
+            if not isinstance(prior, dict) or prior.get("status") != "started":
+                raise RuntimeError(f"op {agent_id!r} is not started, so it has no group to record")
+            await self._write_locked(ops={**self.ops, agent_id: {**prior, "group": dict(group)}})
+
+    async def record_workspace(self, scope: str, record: dict[str, Any]) -> None:
+        """Record what the first node of the item *scope* to start found when it made the
+        item's workspace, and persist it before that node runs (ADR-0069 Amendment 6 H6).
+
+        *record* is the workspace's record, or the failure every node of the item then ends
+        with; it is kept in the config's ``scope_workspaces`` by scope, so a resume finds
+        the workspace it made and never makes a second one for the same item.
+        """
+        async with self._lock:
+            workspaces = {**self.config.get(SCOPE_WORKSPACES_KEY, {}), scope: dict(record)}
+            await self._write_locked(config={**self.config, SCOPE_WORKSPACES_KEY: workspaces})
+
+    async def record_items(
+        self, rows: dict[str, dict[str, Any]], events: list[dict[str, Any]] | None = None
+    ) -> int:
+        """Write each row of *rows* over its item's manifest row, keyed by scope, add
+        *events* to the item event outbox, and persist both under the next manifest
+        revision (ADR-0069 Amendment 6 H8).
+
+        Each event's ``manifest_revision``, and its payload's ``item`` member's, is set to
+        that revision. Returns the revision.
+        """
+        async with self._lock:
+            revision = self.manifest_revision + 1
+            stamped = []
+            for event in events or ():
+                payload = dict(event["payload"])
+                payload["item"] = {**payload["item"], "manifest_revision": revision}
+                stamped.append({**event, "manifest_revision": revision, "payload": payload})
+            await self._write_locked(
+                items={**self.items, **rows},
+                item_events=[*self.item_events, *stamped],
+                manifest_revision=revision,
+            )
+            return revision
+
+    async def record_delivery(self, event_id: str, delivery: dict[str, Any]) -> None:
+        """Write *delivery* over the delivery of the item event *event_id* in the outbox, and
+        persist it (ADR-0069 Amendment 6 H8). The item rows and the manifest revision stay as
+        they are.
+        """
+        async with self._lock:
+            events = [
+                {**event, "delivery": dict(delivery)} if event["event_id"] == event_id else event
+                for event in self.item_events
+            ]
+            await self._write_locked(
+                items=self.items, item_events=events, manifest_revision=self.manifest_revision
+            )
 
     async def flush(self) -> None:
         """Persist the current state without changing any op entry."""
         async with self._lock:
             await self._write_locked()
 
-    async def _write_locked(self) -> None:
+    async def _write_locked(
+        self,
+        *,
+        ops: dict[str, dict[str, Any]] | None = None,
+        spawned: list[dict] | None = None,
+        flow_context: dict[str, Any] | None = None,
+        config: dict[str, Any] | None = None,
+        items: dict[str, dict[str, Any]] | None = None,
+        item_events: list[dict[str, Any]] | None = None,
+        manifest_revision: int | None = None,
+    ) -> None:
+        """Write the whole checkpoint with each given part in place of the writer's own, and
+        take each part only once the write has succeeded: a write that raises leaves the
+        writer as it was, so no later write carries a transition whose own write failed
+        (ADR-0069 Amendment 6 H9)."""
         self._seq += 1
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(f"checkpoint.{self._seq}.tmp")
         state = self.to_dict()
+        parts = (
+            ("ops", ops),
+            ("spawned", spawned),
+            ("flow_context", flow_context),
+            ("config", config),
+        )
+        for key, part in parts:
+            if part is not None:
+                state[key] = part
+        # The item rows, their events and the manifest revision are written together.
+        if items is not None:
+            state[ITEMS_KEY] = items
+            state[ITEM_EVENTS_KEY] = item_events
+            state[MANIFEST_REVISION_KEY] = manifest_revision
         # A non-finite float would be written as the token NaN/Infinity, which
         # Python reads back and strict readers reject; refuse it at the write.
         raise_if_non_finite(state, default=str)
         payload = json.dumps(state, default=str)
-        tmp.write_text(payload)
-        os.replace(tmp, self.path)
+        if state["version"] != GRAPH_V2_CHECKPOINT_VERSION:
+            tmp.write_text(payload)
+            os.replace(tmp, self.path)
+        else:
+            # A version 5 transition is on disk before the op or its dependent is released
+            # (H9): the file's bytes, then the rename in its directory.
+            with open(tmp, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, self.path)
+            _fsync_directory(self.path.parent)
+        self.ops = state["ops"]
+        self.spawned = state["spawned"]
+        self.flow_context = state["flow_context"]
+        self.config = state["config"]
+        self.items = state.get(ITEMS_KEY, {})
+        self.item_events = state.get(ITEM_EVENTS_KEY, [])
+        self.manifest_revision = state.get(MANIFEST_REVISION_KEY, 0)
+
+
+def write_child_flows(state_root: Path, items: dict[str, dict[str, Any]], revision: int) -> None:
+    """Write the run's ``child-flows.json``, the view of its item rows (ADR-0069 Amendment
+    6 H8): ``schema_version`` 1, the manifest *revision*, and each item's row in plan order.
+
+    The file is written owner-only under a temporary name and renamed into place, so a
+    reader sees a whole revision or the one before. It is a view of the checkpoint: a
+    write that fails raises, and the next write rebuilds the whole file from the rows.
+    """
+    path = state_root / CHILD_FLOWS_FILENAME
+    tmp = path.with_name(f".{CHILD_FLOWS_FILENAME}.{revision}.tmp")
+    payload = json.dumps(
+        {
+            "schema_version": _CHILD_FLOWS_SCHEMA_VERSION,
+            "revision": revision,
+            "items": list(items.values()),
+        },
+        default=str,
+    )
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(payload)
+    os.replace(tmp, path)
 
 
 def load_checkpoint(path: Path) -> dict[str, Any]:

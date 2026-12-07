@@ -57,14 +57,23 @@ __all__ = (
     "hook_trust_report",
 )
 
-HASH_CONFIRMED = False
+HASH_CONFIRMED = True
 """Whether the hash computed here has been checked against one Codex wrote.
 
-The Codex source's own tests assert only the ``sha256:`` prefix, so the computation is read
-from the source and not yet matched against a ``trusted_hash`` from a real Codex config. Until
-it is, a recorded hash that differs from the computed one reads ``unconfirmed`` rather than
-``modified``: equal hashes still show the hook is trusted, but a difference may be this
-computation's and not the hook's. Set it with a test that holds a hash Codex wrote.
+The Codex source's own tests assert only the ``sha256:`` prefix, so the computation was read
+from the source. On 2026-12-06 it was matched against a real Codex home written by codex-cli
+0.173.0: for each of its 12 hook entries, five trusted and seven disabled, the hash computed
+here equalled the ``trusted_hash`` Codex recorded. Those entries covered seven of the twelve
+events. The same CLI then listed 26 hooks declared under a scratch Codex home, at least two for
+every event, each with the hash it computes for the hook: the value it compares a
+``trusted_hash`` against. No hook was trusted in that home, so these are the hashes the CLI
+computes rather than ones it recorded. The hash computed here equals the CLI's for all 26, and
+the codex hook trust tests hold those hashes as a fixture, so a change to this computation
+fails a test. A later CLI that hashes differently shows only when the fixture is measured again.
+
+With it set, a recorded hash that differs from the computed one reads ``modified``. Set to
+False, such a hash reads ``unconfirmed`` instead, since the difference may then be this
+computation's and not the hook's; equal hashes read ``trusted`` either way.
 """
 
 TRUSTED = "trusted"

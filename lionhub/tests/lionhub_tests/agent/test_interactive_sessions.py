@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import re
 import signal
 import sqlite3
 import subprocess
@@ -430,6 +432,39 @@ def test_a_compatibility_open_without_the_table_reads_as_no_sessions(env):
     assert "interactive_sessions" not in tables
 
 
+def test_a_start_on_a_store_without_the_table_is_refused_before_the_slot(env, monkeypatch):
+    """A store that holds no sessions table (opened without applying the schema) refuses a
+    start as unavailable, naming the table, before the account's slot is taken and before
+    anything is launched."""
+    env.profile("worker", model="claude_code/sonnet", account="alpha")
+    _cap(env, "alpha", 1)
+    _run(sessions_ensure_table(env))
+    with sqlite3.connect(env.db_path) as conn:
+        conn.execute("DROP TABLE interactive_sessions")
+    taken = []
+    take_slot = sessions._take_slot
+
+    async def counting(launch):
+        taken.append(launch)
+        return await take_slot(launch)
+
+    monkeypatch.setattr(sessions, "_take_slot", counting)
+    with pytest.raises(InteractiveSessionError) as caught:
+        _run(
+            sessions.start_session(
+                "work",
+                profile="worker",
+                terminal="/dev/ttys001",
+                cwd=env.work,
+                store=lambda: StateDB(env.db_path, readonly=True),
+            )
+        )
+    assert caught.value.kind == "unavailable"
+    assert "interactive_sessions" in str(caught.value)
+    assert taken == []
+    assert not (env.tmp / "launches.jsonl").exists()
+
+
 # ---- the account's slot -----------------------------------------------------------------
 
 
@@ -533,6 +568,179 @@ def test_the_slot_is_freed_and_the_session_found_dead_when_its_processes_are_gon
         if holder.poll() is None:
             os.killpg(holder.pid, signal.SIGKILL)
             holder.wait()
+
+
+# ---- the launch file ---------------------------------------------------------------------
+
+
+def _launch_dir(env, row_id: str) -> Path:
+    return env.tmp / "home" / ".lionagi" / "sessions" / row_id
+
+
+def _gone(pid: int, timeout: float = 10.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+# The store's third open in a start is the write of the program's pid. It waits, as a store
+# held by another writer would, until the test kills this launcher.
+_STALLED_HOLDER = textwrap.dedent(
+    """
+    import sys, time
+    from lionagi.ln.concurrency import run_async
+    from lionhub.agent.interactive_sessions import start_session
+    from lionhub.state.db import StateDB
+
+    opened = []
+
+    def store():
+        opened.append(1)
+        if len(opened) == 3:
+            time.sleep(600)
+        return StateDB(sys.argv[1])
+
+    sys.exit(run_async(start_session(
+        "held", profile="worker", terminal="/dev/ttys009", cwd=sys.argv[2], store=store,
+    )))
+    """
+)
+
+
+def test_a_launcher_killed_before_it_records_its_program_leaves_the_program_to_end(
+    env, monkeypatch
+):
+    env.profile("worker", model="claude_code/sonnet")
+    monkeypatch.setenv("FAKE_SLEEP", "60")
+    holder = subprocess.Popen(
+        [sys.executable, "-c", _STALLED_HOLDER, str(env.db_path), str(env.work)],
+        start_new_session=True,
+    )
+    try:
+        sessions_dir = env.tmp / "home" / ".lionagi" / "sessions"
+        deadline = time.monotonic() + 20
+        files = []
+        while not files and time.monotonic() < deadline:
+            files = list(sessions_dir.glob("*/launch.json"))
+            time.sleep(0.05)
+        (launch_file,) = files
+        record = json.loads(launch_file.read_text())
+        os.kill(holder.pid, signal.SIGKILL)
+        holder.wait()
+        child = record["pid"]
+        assert (record["launch"], record["group"]) == (1, holder.pid)
+        (row,) = _run(_rows(env))
+        # The store never learned the program's pid, and the launcher is gone.
+        assert row["pid"] is None and row["ended_at"] is None
+        assert row["id"] == launch_file.parent.name
+        os.kill(child, 0)
+
+        result = _run(sessions.end_session("held", store=env.store, grace=5.0))
+
+        assert (result["ended"], result["outcome"], result["signalled"]) == (True, "ended", True)
+        assert result["session"]["pid"] == child
+        assert _gone(child)
+        assert not launch_file.parent.exists()
+    finally:
+        if holder.poll() is None:
+            holder.kill()
+            holder.wait()
+        try:
+            os.killpg(holder.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "adopted",
+        "dead_pid",
+        "another_start",
+        "another_group",
+        "started_before_its_launcher",
+        "row_recorded_after_the_program_started",
+        "another_launch",
+    ],
+)
+def test_a_launch_file_is_adopted_only_for_the_program_of_that_launch(env, case):
+    """A row whose launcher is gone with no pid recorded takes the pid from its launch file
+    only when that pid is alive with the start time the launcher read, in the launcher's
+    group, started after the launcher, and was written for the row's current launch.
+    Otherwise it is closed as found dead, and nothing named in the file is touched.
+
+    The row's wall-clock ``started_at`` does not decide it: on Linux the process table's
+    start times can read up to a second earlier than the wall clock, so a program started
+    just after its row was recorded can show a start time before it, and is still adopted."""
+    holder, holder_started = _dead_process()
+    sleeper = _sleeper_in(0) if case == "another_group" else _sleeper()
+    try:
+        from lionagi.ln._proc import process_create_time
+
+        _, sleeper_started = process_create_time(sleeper.pid)
+        pid, started = sleeper.pid, sleeper_started
+        if case == "dead_pid":
+            pid, started = _dead_process()
+        if case == "another_start":
+            # The pid as another process held it before: alive now, as something else.
+            started = sleeper_started - 5
+        if case == "started_before_its_launcher":
+            holder_started = sleeper_started + 1
+        created = time.time() - 60
+        if case == "row_recorded_after_the_program_started":
+            created = sleeper_started + 0.5
+        row_id = _run(
+            _insert(env, holder_pid=holder, holder_started=holder_started, started_at=created)
+        )
+        directory = sessions._make_launch_dir(row_id)
+        assert directory == _launch_dir(env, row_id)
+        sessions._write_launch_file(
+            directory,
+            launch=2 if case == "another_launch" else 1,
+            group=os.getpgrp(),
+            pid=pid,
+            started=started,
+        )
+
+        row = _run(_judged(env))
+
+        if case in ("adopted", "row_recorded_after_the_program_started"):
+            assert (row["state"], row["pid"], row["ended_at"]) == ("live", sleeper.pid, None)
+            assert row["pid_started"] == pytest.approx(sleeper_started, abs=0.1)
+        else:
+            assert (row["state"], row["end_reason"], row["pid"]) == ("ended", "found_dead", None)
+        assert not directory.exists()
+        assert sleeper.poll() is None
+    finally:
+        sleeper.kill()
+        sleeper.wait()
+
+
+def test_the_launch_file_lives_while_the_launcher_runs_and_goes_with_its_end(env, monkeypatch):
+    env.profile("worker", model="claude_code/sonnet")
+    monkeypatch.setenv("FAKE_SLEEP", "30")
+
+    async def scenario():
+        running = asyncio.ensure_future(_start(env))
+        pid = await _wait_for_pid(env)
+        (row,) = await _rows(env)
+        directory = _launch_dir(env, row["id"])
+        record = json.loads((directory / "launch.json").read_text())
+        assert (record["launch"], record["group"], record["pid"]) == (1, os.getpgrp(), pid)
+        assert record["pid_started"] == pytest.approx(row["pid_started"], abs=0.1)
+        assert os.lstat(directory).st_mode & 0o777 == 0o700
+        await sessions.end_session("work", store=env.store, grace=5.0)
+        assert await running == 128 + signal.SIGTERM
+        return directory
+
+    directory = _run(scenario())
+    assert not directory.exists()
+    assert directory.parent.is_dir()
 
 
 # ---- end ---------------------------------------------------------------------------------
@@ -1059,6 +1267,163 @@ def test_two_sessions_that_find_the_same_rollout_leave_it_on_one_row(env, monkey
     assert claimed == ["0199-shared", None]
     rows = {row["name"]: row["provider_session_id"] for row in _run(_rows(env))}
     assert rows == {"a": "0199-shared", "b": None}
+
+
+_THREAD_INDEX = "idx_interactive_sessions_codex_thread"
+
+
+def _thread_index_present(env) -> bool:
+    """Read the store's indexes without StateDB, whose open would build the one asked about."""
+    conn = sqlite3.connect(env.db_path)
+    try:
+        rows = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' "
+            "AND tbl_name = 'interactive_sessions'"
+        ).fetchall()
+    finally:
+        conn.close()
+    names = {row[0] for row in rows}
+    # Control: the table's other indexes are there, so an absence below is the index's own.
+    assert "idx_interactive_sessions_live_name" in names, names
+    return _THREAD_INDEX in names
+
+
+def test_the_store_holds_a_codex_thread_on_one_row(env):
+    from sqlalchemy.exc import IntegrityError
+
+    _run(_insert(env, name="a", terminal="/dev/ttys001", provider="codex", provider_session_id="t"))
+    with pytest.raises(IntegrityError):
+        _run(
+            _insert(
+                env, name="b", terminal="/dev/ttys002", provider="codex", provider_session_id="t"
+            )
+        )
+    # Only Codex threads are held to one row, and a row that has no thread yet holds none.
+    _run(
+        _insert(
+            env, name="c", terminal="/dev/ttys003", provider="claude_code", provider_session_id="t"
+        )
+    )
+    _run(_insert(env, name="d", terminal="/dev/ttys004", provider="codex"))
+    _run(_insert(env, name="e", terminal="/dev/ttys005", provider="codex"))
+    assert sorted(row["name"] for row in _run(_rows(env))) == ["a", "c", "d", "e"]
+
+
+def test_a_claim_the_store_refuses_as_a_second_holder_is_read_as_taken(env, monkeypatch):
+    """Two launchers can both pass the claim's NOT EXISTS before either commits where the
+    store lets writes overlap (PostgreSQL); the later one then meets the unique index. SQLite
+    serializes the writes, so the guard is cut from the statement here to send the second
+    claim to the index, as that race would."""
+    since = time.time() - 1
+    first = _run(_insert(env, name="a", terminal="/dev/ttys001", provider="codex"))
+    second = _run(_insert(env, name="b", terminal="/dev/ttys002", provider="codex"))
+    _rollout(env.codex["one"], "0199-shared", env.work, started=time.time())
+
+    async def nothing_taken(db):
+        return set()
+
+    monkeypatch.setattr(sessions, "_codex_threads_taken", nothing_taken)
+    unguarded = sessions._CLAIM_CODEX_THREAD.split(" AND NOT EXISTS (")[0]
+    assert unguarded != sessions._CLAIM_CODEX_THREAD
+    monkeypatch.setattr(sessions, "_CLAIM_CODEX_THREAD", unguarded)
+    refused = []
+    write = sessions._write
+
+    async def watched(db, sql, params):
+        try:
+            return await write(db, sql, params)
+        except Exception as exc:
+            refused.append(type(exc).__name__)
+            raise
+
+    monkeypatch.setattr(sessions, "_write", watched)
+    home, cwd = str(env.codex["one"]), str(env.work)
+    claimed = [
+        _run(sessions._record_codex_thread(env.store, row, home, cwd, since))
+        for row in (first, second)
+    ]
+
+    assert claimed == ["0199-shared", None]
+    assert refused == ["IntegrityError"]
+    rows = {row["name"]: row["provider_session_id"] for row in _run(_rows(env))}
+    assert rows == {"a": "0199-shared", "b": None}
+
+
+def test_a_store_already_holding_a_thread_on_two_rows_opens_and_names_them(env, caplog):
+    _run(sessions_ensure_table(env))
+    assert _thread_index_present(env)
+    # A store from before the index, on which two launchers both took one thread.
+    now = time.time()
+    conn = sqlite3.connect(env.db_path)
+    try:
+        conn.execute(f"DROP INDEX {_THREAD_INDEX}")
+        for row_id, name in (("row-a", "a"), ("row-b", "b"), ("row-c", "c")):
+            conn.execute(
+                "INSERT INTO interactive_sessions (id, name, provider, provider_session_id, cwd, "
+                "terminal, started_at, updated_at) VALUES (?, ?, 'codex', ?, ?, ?, ?, ?)",
+                (row_id, name, "t-2" if name == "c" else "t-1", str(env.work), name, now, now),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    caplog.set_level(logging.WARNING, logger="lionagi.state.db")
+    assert sorted(row["id"] for row in _run(_rows(env))) == ["row-a", "row-b", "row-c"]
+    assert not _thread_index_present(env)
+    (logged,) = [r.getMessage() for r in caplog.records if _THREAD_INDEX in r.getMessage()]
+    assert "row-a" in logged and "row-b" in logged and "t-1" in logged
+    assert "row-c" not in logged and "t-2" not in logged
+
+    # Once all but one of the rows let the thread go, the next open builds the index.
+    conn = sqlite3.connect(env.db_path)
+    try:
+        conn.execute(
+            "UPDATE interactive_sessions SET provider_session_id = NULL WHERE id = 'row-b'"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    _run(sessions_ensure_table(env))
+    assert _thread_index_present(env)
+
+
+def test_the_thread_index_is_declared_alike_in_every_schema_path():
+    """The reference schema, the metadata new stores are built from, and the migration
+    existing stores are opened with, for both dialects."""
+    import sqlalchemy as sa
+
+    from lionhub.state.db import _SCHEMA_PATH
+    from lionhub.state.schema_meta import metadata
+    from lionhub.state.schema_migrations import MIGRATION_INDEXES
+
+    def flat(sql: str) -> str:
+        return re.sub(r"\s+", "", sql).lower().replace("ifnotexists", "").rstrip(";")
+
+    expected = flat(
+        f"CREATE UNIQUE INDEX {_THREAD_INDEX} "
+        "ON interactive_sessions(provider_session_id) WHERE provider = 'codex'"
+    )
+    found = {}
+    raw = sqlite3.connect(":memory:")
+    try:
+        lines = _SCHEMA_PATH.read_text().splitlines()
+        raw.executescript(
+            "\n".join(ln for ln in lines if not ln.strip().upper().startswith("PRAGMA"))
+        )
+        (found["schema.sql"],) = raw.execute(
+            "SELECT sql FROM sqlite_master WHERE name = ?", (_THREAD_INDEX,)
+        ).fetchone()
+    finally:
+        raw.close()
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as conn:
+        metadata.create_all(conn)
+        found["metadata"] = conn.execute(
+            sa.text("SELECT sql FROM sqlite_master WHERE name = :name"), {"name": _THREAD_INDEX}
+        ).scalar_one()
+    for dialect in ("sqlite", "postgresql"):
+        (found[dialect],) = (sql for sql in MIGRATION_INDEXES[dialect] if _THREAD_INDEX in sql)
+    assert {source: flat(sql) for source, sql in found.items()} == dict.fromkeys(found, expected)
 
 
 # ---- a start time that could not be read -------------------------------------------------

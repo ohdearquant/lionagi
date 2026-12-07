@@ -429,6 +429,13 @@ export interface ScheduleSummary {
   missed_fire_policy: string;
   overlap_policy: string;
   project: string | null;
+  /**
+   * The project and member name a declared or quick-created schedule was
+   * resolved from. Null on legacy and HTTP-created rows; absent on daemons
+   * that predate the fields.
+   */
+  declared_project?: string | null;
+  declared_name?: string | null;
   github_filter?: { event?: string; base?: string; state?: string } | null;
   consecutive_failures?: number;
   last_status?: string | null;

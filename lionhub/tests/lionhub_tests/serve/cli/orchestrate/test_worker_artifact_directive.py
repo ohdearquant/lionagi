@@ -278,6 +278,30 @@ def test_codex_team_worker_grants_only_the_teams_directory(tmp_path, monkeypatch
     assert _add_dir_values(args) == [str(tmp_path.resolve()), str(teams_dir.resolve())]
 
 
+def test_codex_team_worker_grants_the_teams_directory_of_the_home_read_at_launch(
+    tmp_path, monkeypatch
+):
+    from lionagi import _paths
+
+    home = tmp_path / "home"
+    monkeypatch.setattr(_paths, "LIONAGI_HOME", home)
+
+    args = _codex_worker_args(tmp_path, team_data={"id": "team-1"})
+
+    assert _add_dir_values(args) == [str(tmp_path.resolve()), str((home / "teams").resolve())]
+
+
+def test_codex_team_worker_is_refused_a_relative_home(tmp_path, monkeypatch):
+    from lionagi import _paths
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(_paths, "LIONAGI_HOME", Path("relative-home"))
+
+    with pytest.raises(_paths.LionagiHomeRelativeError, match="the teams directory"):
+        _codex_worker_args(tmp_path, team_data={"id": "team-1"})
+    assert not (tmp_path / "relative-home").exists()
+
+
 def test_codex_worker_without_team_does_not_grant_the_teams_directory(tmp_path, monkeypatch):
     from lionhub.serve.cli import team as team_module
 
@@ -1554,6 +1578,22 @@ async def test_a_spawned_light_codex_team_worker_is_refused_before_it_starts(tmp
     assert kwargs["add_dir"] == [str(teams_dir.resolve())]
     with pytest.raises(CLIInputRefusedError, match="add_dir"):
         CodexCodeRequest(prompt="work", **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_a_spawned_codex_team_worker_is_granted_the_teams_directory_of_the_home_read_at_spawn(
+    tmp_path, monkeypatch
+):
+    from lionagi import _paths
+
+    home = tmp_path / "home"
+    monkeypatch.setattr(_paths, "LIONAGI_HOME", home)
+
+    kwargs = await _spawned_branch_kwargs(
+        tmp_path, monkeypatch, DEFAULT_WORKLOAD, team_data={"id": "team-1"}
+    )
+
+    assert str((home / "teams").resolve()) in kwargs["add_dir"]
 
 
 def test_a_cast_worker_runs_its_pre_turn_khive_client_as_its_profile_actor(tmp_path):

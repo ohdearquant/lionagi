@@ -54,7 +54,7 @@ import type {
 } from "@/lib/signalProjection";
 import { formatTokenCount } from "@/lib/usageFormat";
 import { deriveDisplayStatus, isEffectivelyActive, isUnsuccessfulTerminal } from "@/lib/runStatus";
-import type { Verdict } from "@/lib/runStatus";
+import type { DisplayStatus, Verdict } from "@/lib/runStatus";
 import type {
   OperatorCommandProposal,
   RunMessage,
@@ -1386,7 +1386,9 @@ const KIND_BADGE: Record<string, { label: string; tone: string }> = {
   NodeEscalated: { label: "escalated", tone: "bg-status-warning-bg text-status-warning" },
   GateDenied: { label: "gate-denied", tone: "bg-status-error-bg text-status-error" },
   RunStart: { label: "run-start", tone: "bg-status-running-bg text-status-running" },
-  RunEnd: { label: "run-end", tone: "bg-status-success-bg text-status-success" },
+  // Muted: RunEnd says the model call returned, and a run can still end failed
+  // after it. The run's outcome tone is on its session.end hook row.
+  RunEnd: { label: "run-end", tone: "bg-surface-overlay text-content-muted" },
   RunFailed: { label: "run-failed", tone: "bg-status-error-bg text-status-error" },
   MessageAdded: { label: "message", tone: "bg-surface-overlay text-content-muted" },
   HookSignal: { label: "hook", tone: "bg-surface-overlay text-content-muted" },
@@ -1396,9 +1398,26 @@ const KIND_BADGE: Record<string, { label: string; tone: string }> = {
 // A NodeEscalated with route="notify" is a soft ("fyi") help signal rather
 // than a terminal escalation. Both use the attention tone, while the soft
 // route keeps its distinct label because the node itself continues working.
+// The session.end hook carries the status the run ended with, so its row takes
+// the run's outcome tone. A status that does not display as one of these keeps
+// the muted hook tone rather than a guessed one.
+const SESSION_END_TONE: Partial<Record<DisplayStatus, string>> = {
+  completed: "bg-status-success-bg text-status-success",
+  failed: "bg-status-error-bg text-status-error",
+  cancelled: "bg-status-warning-bg text-status-warning",
+};
+
 export function badgeForEvent(ev: SignalEvent): { label: string; tone: string } {
   if (ev.kind === "NodeEscalated" && ev.payload?.route === "notify") {
     return { label: "notify", tone: "bg-status-warning-bg text-status-warning" };
+  }
+  if (ev.kind === "HookSignal" && ev.payload?.point === "session.end") {
+    const kwargs = ev.payload.kwargs;
+    const status =
+      kwargs && typeof kwargs === "object" ? (kwargs as Record<string, unknown>).status : undefined;
+    const tone =
+      typeof status === "string" ? SESSION_END_TONE[deriveDisplayStatus({ status })] : undefined;
+    if (tone) return { label: KIND_BADGE.HookSignal.label, tone };
   }
   return KIND_BADGE[ev.kind] ?? { label: ev.kind, tone: "bg-surface-overlay text-content-muted" };
 }

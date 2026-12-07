@@ -470,7 +470,9 @@ def _scratch_parent(scratch: Path | str | None) -> Path:
     chosen = (
         scratch
         if scratch is not None
-        else Path(_paths.LIONAGI_HOME) / "state" / "codex-tools-probe"
+        else _paths.checked_lionagi_home("the codex tools probe scratch directory")
+        / "state"
+        / "codex-tools-probe"
     )
     parent = Path(os.path.realpath(os.path.expanduser(chosen)))
     parent.mkdir(parents=True, exist_ok=True)
@@ -505,9 +507,9 @@ def probe(
 
 def tools_record_dir() -> Path:
     """Where codex tools records live: ``LIONAGI_HOME/codex-tools-probes``."""
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
-    return Path(LIONAGI_HOME) / "codex-tools-probes"
+    return checked_lionagi_home("the codex tools probe records") / "codex-tools-probes"
 
 
 def tools_record_path(resolved: str, version: str, sha256: str) -> Path:

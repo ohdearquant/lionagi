@@ -5,11 +5,11 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from lionagi.service.connections._chat_schemas import (
+from lionagi.service.connections.endpoint import Endpoint
+from lionhub.providers._chat_schemas import (
     OpenAIChatCompletionsRequest,
     uses_developer_messages,
 )
-from lionagi.service.connections.endpoint import Endpoint
 
 from ._config import OpenAIConfigs
 

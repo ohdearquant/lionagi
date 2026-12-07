@@ -95,9 +95,10 @@ _PRELOAD_MODULES = (
     "lionagi.protocols.action.gate",
     "lionhub.providers.anthropic.accounts._router",
     "lionagi.service.accounts._scope",
-    "lionagi.service.connections._chat_schemas",
+    "lionhub.providers._chat_schemas",
     "lionagi.service.connections.registry",
     "lionagi.service.providers",
+    "lionhub.providers.model_availability",
     "lionhub.providers.model_spec",
     "lionagi.service.token_calculator",
     "lionagi.session.prompts",
@@ -1023,6 +1024,9 @@ def _refuse_invalid_graph(verb: Verb, args: dict[str, Any], cwd: str | None) -> 
     from lionhub.orchestration.flow.graph import (
         FlowGraphError,
         check_graph,
+        check_graph_commands,
+        check_graph_models,
+        check_graph_seeds,
         graph_flag_refusal,
         load_graph,
     )
@@ -1040,6 +1044,9 @@ def _refuse_invalid_graph(verb: Verb, args: dict[str, Any], cwd: str | None) -> 
     try:
         source = load_graph(args["graph"])
         check_graph(source, cwd=cwd, max_ops=args.get("max_ops") or 0)
+        source = check_graph_models(source, cwd=cwd)
+        source = check_graph_commands(source)
+        source = check_graph_seeds(source)
     except FlowGraphError as exc:
         raise OpError("invalid_input", str(exc)) from None
     return source

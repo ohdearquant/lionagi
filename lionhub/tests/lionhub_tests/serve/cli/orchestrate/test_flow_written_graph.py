@@ -181,6 +181,9 @@ def _engine_env(tmp_path, monkeypatch, fail: str | None = None) -> tuple[object,
     monkeypatch.setattr(Branch, "operate", operate)
     monkeypatch.setattr(EngineRun, "run_dag", run_dag)
     env = _make_env(tmp_path)
+    # A version 2 node's artifacts are collected into the run's state directory.
+    env.run.state_root = tmp_path / "engine-state"
+    env.run.state_root.mkdir(exist_ok=True)
     env.builder = OperationGraphBuilder()
     env.orc_branch = Branch(name="orchestrator")
     env.session = Session(default_branch=env.orc_branch)
@@ -296,6 +299,40 @@ async def test_a_failed_node_skips_the_nodes_that_need_it(
     assert skipped["reason_code"] == "upstream_failed"
     assert [origin["id"] for origin in skipped["failed_operations"]] == [str(nodes[0].id)]
     assert [entry["id"] for entry in env._failed_operation_evidence] == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_a_node_that_reports_itself_incomplete_still_ends_completed(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, runtime
+):
+    # Only `li agent` reads a final `Completion:` line (a profile's completion_status); a
+    # flow warns that the key has no effect, and completes the node as it would any other.
+    env, _, flow_result = _engine_env(tmp_path, monkeypatch)
+
+    async def operate(self, *, instruction=None, context=None, **kwargs):
+        return f"{self.name} stopped early.\nCompletion: incomplete"
+
+    monkeypatch.setattr(Branch, "operate", operate)
+    env.run.checkpoint_path = tmp_path / "checkpoint.json"
+    source = _source(tmp_path, [_node("a"), _node("b", ["a"])])
+
+    await _run_flow_inner(
+        "codex/gpt-5.5",
+        "",
+        env=env,
+        reactive_spec="off",
+        graph_source=source,
+        checkpoint_config={"graph": source.record(), "with_synthesis": False},
+    )
+
+    checkpoint = json.loads(env.run.checkpoint_path.read_text())
+    assert {key: entry["status"] for key, entry in checkpoint["ops"].items()} == {
+        "a": "completed",
+        "b": "completed",
+    }
+    assert "Completion: incomplete" in str(flow_result["operation_results"])
+    assert not flow_result["failed_operations"]
+    assert not getattr(env, "_failed_operation_evidence", [])
 
 
 @pytest.mark.asyncio

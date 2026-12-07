@@ -1359,6 +1359,60 @@ describe("history/RunDetail.tsx — cancellation presentation", () => {
   });
 });
 
+// RunEnd says the model call returned. A run can still end failed after it,
+// for one when its final message reports the task unfinished, so the run's
+// outcome tone comes from the session.end hook's status, never from RunEnd.
+describe("history/RunDetail.tsx — run outcome presentation", () => {
+  const row = (kind: string, payload: Record<string, unknown>) => ({
+    id: `${kind}-row`,
+    session_id: "s1",
+    seq: 0,
+    kind,
+    op_id: "",
+    ts: 1,
+    payload,
+  });
+
+  it("gives RunEnd no outcome tone", async () => {
+    const { badgeForEvent } = await import("./RunDetail");
+    const badge = badgeForEvent(row("RunEnd", { data: "The change is not made." }));
+    expect(badge.label).toBe("run-end");
+    expect(badge.tone).not.toMatch(/status-(success|error|warning)/);
+  });
+
+  it("tones the session.end hook by the status the run ended with", async () => {
+    const { badgeForEvent } = await import("./RunDetail");
+    const cases = [
+      ["completed", "status-success"],
+      ["failed", "status-error"],
+      ["cancelled", "status-warning"],
+      ["timed_out", "status-warning"],
+    ] as const;
+    for (const [status, tone] of cases) {
+      const badge = badgeForEvent(
+        row("HookSignal", { point: "session.end", kwargs: { session_id: "s1", status } }),
+      );
+      expect(badge.label).toBe("hook");
+      expect(badge.tone).toContain(tone);
+    }
+  });
+
+  it("keeps other hook rows, and a session.end without a known status, muted", async () => {
+    const { badgeForEvent } = await import("./RunDetail");
+    const muted = [
+      row("HookSignal", { point: "branch.end", kwargs: { branch_id: "b1", status: "failed" } }),
+      row("HookSignal", { point: "session.end", kwargs: { status: "completed_empty" } }),
+      row("HookSignal", { point: "session.end", kwargs: {} }),
+      row("HookSignal", { point: "session.end" }),
+    ];
+    for (const ev of muted) {
+      const badge = badgeForEvent(ev);
+      expect(badge.label).toBe("hook");
+      expect(badge.tone).not.toMatch(/status-(success|error|warning)/);
+    }
+  });
+});
+
 describe("history/RunDetail.tsx — operation lane escalation presentation", () => {
   it("does not scan raw events when full-history lane projections are supplied", async () => {
     const { EventsSection } = await import("./RunDetail");

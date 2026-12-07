@@ -68,6 +68,9 @@
     "lionhub/src/lionhub/orchestration/completion_marker.py": [
       "__all__ = (\n    \"CLEARED\",\n    \"MARKER_READ_BYTES\",\n    \"MAX_CONTINUATIONS\",\n    \"MAX_MARKER_TEXT_CHARS\",\n    \"MISSING\",\n    \"OUTSIDE\",\n    \"PRESENT\",\n    \"CompletionMarker\",\n    \"CompletionMarkerPresentError\",\n    \"check_marker\",\n    \"continuation_prompt\",\n    \"resolve_completion_marker\",\n)"
     ],
+    "lionhub/src/lionhub/orchestration/completion_status.py": [
+      "__all__ = (\n    \"COMPLETION_STATUS_INSTRUCTION\",\n    \"DONE\",\n    \"INCOMPLETE\",\n    \"RunEndedIncompleteError\",\n    \"read_completion_status\",\n    \"with_completion_status_instruction\",\n)"
+    ],
     "lionhub/src/lionhub/orchestration/console.py": [
       "__all__ = (\n    \"configure_cli_logging\",\n    \"progress\",\n    \"hint\",\n    \"warn\",\n    \"log_error\",\n)"
     ],
@@ -94,7 +97,7 @@
       "__all__ = (\n    \"Engine\",\n    \"EngineRun\",\n    \"CancellationRecord\",\n    \"ChainRun\",\n    \"EngineEvent\",\n    \"EngineBudgetError\",\n    \"EngineResult\",\n    \"JudgeVerdict\",\n    # planning (Planned-DAG shape \u2014 li o flow as an engine)\n    \"PlanningEngine\",\n    \"PlanError\",\n    # research (Tree shape)\n    \"ResearchEngine\",\n    \"FindingEmitted\",\n    \"DepthRequested\",\n    \"ContradictionFound\",\n    # review (Dimensional shape)\n    \"ReviewEngine\",\n    \"IssueFound\",\n    \"DimensionClean\",\n    \"VerifyResult\",\n    \"ReviewVerdict\",\n    \"DEFAULT_DIMENSIONS\",\n    # hypothesis (Chain shape \u2014 evidence chains for decisions)\n    \"HypothesisEngine\",\n    \"HypothesisRun\",\n    \"ChainEvent\",\n    \"FindingPosted\",\n    \"QuestionRaised\",\n    \"EvidenceCollected\",\n    \"HypothesisFormed\",\n    \"ExperimentDesigned\",\n    \"ResultRecorded\",\n    \"ConclusionDrawn\",\n    \"ApplicationMapped\",\n    \"trace_chains\",\n    \"render_evidence\",\n    # coding (Gated-Loop shape); CodeVerifyResult disambiguates the review\n    # engine's VerifyResult at the package level\n    \"CodingEngine\",\n    \"CodingRun\",\n    \"CodingChainEvent\",\n    \"WorkPlanned\",\n    \"ChangeProposed\",\n    \"TestsRan\",\n    \"CodeVerifyResult\",\n    \"CodeResultRecorded\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/engines/checkpoint.py": [
-      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"CheckpointError\",\n    \"StageCheckpoint\",\n    \"input_digest\",\n    \"path_digest\",\n    \"record_unit\",\n    \"workspace_moves\",\n)"
+      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"CheckpointError\",\n    \"StageCheckpoint\",\n    \"check_inputs\",\n    \"input_digest\",\n    \"path_digest\",\n    \"record_unit\",\n    \"workspace_moves\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/engines/coding.py": [
       "__all__ = (\n    \"CodingChainEvent\",\n    \"WorkPlanned\",\n    \"ChangeProposed\",\n    \"TestsRan\",\n    \"VerifyResult\",\n    \"CodeResultRecorded\",\n    \"AutoRepairApplied\",\n    \"WorkAborted\",\n    \"WorkerHeartbeat\",\n    \"WorkerActivity\",\n    \"CodingRun\",\n    \"CodingEngine\",\n    \"_lint_spec\",\n)"
@@ -115,16 +118,22 @@
       "__all__ = (\n    \"IssueFound\",\n    \"DimensionClean\",\n    \"VerifyResult\",\n    \"ProposedVerdict\",\n    \"StageServed\",\n    \"ReviewVerdict\",\n    \"ReviewEngine\",\n    \"ReviewRun\",\n    \"DEFAULT_DIMENSIONS\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/checkpoint.py": [
-      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"CheckpointWriter\",\n    \"FlowResumeError\",\n    \"UnsupportedFlowCheckpointVersionError\",\n    \"load_checkpoint\",\n    \"resolve_checkpoint_target\",\n)"
+      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"CHILD_FLOWS_FILENAME\",\n    \"FILES_SHA256_KEY\",\n    \"ITEMS_KEY\",\n    \"ITEM_EVENTS_KEY\",\n    \"MANIFEST_REVISION_KEY\",\n    \"RESPONSE_SHA256_KEY\",\n    \"RUN_LEASE_FILENAME\",\n    \"SCOPE_WORKSPACES_KEY\",\n    \"CheckpointWriter\",\n    \"FlowResumeError\",\n    \"RunLeaseHeldError\",\n    \"UnsupportedFlowCheckpointVersionError\",\n    \"hold_run_lease\",\n    \"load_checkpoint\",\n    \"resolve_checkpoint_target\",\n    \"write_child_flows\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/checkpoint_codec.py": [
       "__all__ = (\n    \"CodecError\",\n    \"FrozenArray\",\n    \"FrozenObject\",\n    \"JournalRecord\",\n    \"PatchOp\",\n    \"apply_patch\",\n    \"capture_context\",\n    \"decode_json\",\n    \"decode_record\",\n    \"diff_context\",\n    \"encode_record\",\n    \"freeze_json\",\n    \"thaw_json\",\n    \"validate_entry\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/checkpoint_version.py": [
-      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"GRAPH_CHECKPOINT_VERSION\",\n    \"UnsupportedCheckpointVersionError\",\n    \"load_legacy_checkpoint_json\",\n)"
+      "__all__ = (\n    \"CHECKPOINT_VERSION\",\n    \"GRAPH_CHECKPOINT_VERSION\",\n    \"GRAPH_V2_CHECKPOINT_VERSION\",\n    \"UnsupportedCheckpointVersionError\",\n    \"checkpoint_version_for\",\n    \"load_legacy_checkpoint_json\",\n)"
+    ],
+    "lionhub/src/lionhub/orchestration/flow/command.py": [
+      "__all__ = (\n    \"END_GRACE_SECONDS\",\n    \"FLOW_COMMANDS_KEY\",\n    \"KEPT_STREAM_BYTES\",\n    \"MAX_DEADLINE_SECONDS\",\n    \"PIPE_GRACE_SECONDS\",\n    \"RESERVED_ENV_NAMES\",\n    \"CommandApprovalError\",\n    \"approve_command\",\n    \"build_command_env\",\n    \"check_before_launch\",\n    \"end_recorded_group\",\n    \"make_execution_dirs\",\n    \"make_private_dirs\",\n    \"make_scope_workspace\",\n    \"make_workspace\",\n    \"not_run_result\",\n    \"open_private_dirs\",\n    \"read_flow_commands\",\n    \"recorded_group_gone\",\n    \"resolve_executable\",\n    \"run_command\",\n    \"run_command_node\",\n    \"scope_workspace_path\",\n    \"settings_label\",\n    \"uncertain_result\",\n    \"valid_command_record\",\n    \"workspace_replaced\",\n    \"write_input_file\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/flow/graph.py": [
-      "__all__ = (\n    \"GRAPH_COPY_FILENAME\",\n    \"MAX_GRAPH_BYTES\",\n    \"MAX_GRAPH_NODES\",\n    \"FlowGraphError\",\n    \"GraphNode\",\n    \"GraphSource\",\n    \"check_graph\",\n    \"graph_flag_refusal\",\n    \"load_graph\",\n    \"load_graph_record\",\n    \"write_graph_copy\",\n)"
+      "__all__ = (\n    \"COMMAND_ASSIGNEE\",\n    \"FLOW_ASSIGNEE\",\n    \"GRAPH_COPY_FILENAME\",\n    \"GRAPH_SOURCES_DIRNAME\",\n    \"LOOP_ASSIGNEE\",\n    \"MAX_GRAPH_BYTES\",\n    \"MAX_GRAPH_NODES\",\n    \"SELECTOR_ASSIGNEE\",\n    \"SINGLE_RUN_ITEM\",\n    \"FlowGraphError\",\n    \"GraphItem\",\n    \"GraphNode\",\n    \"GraphRepair\",\n    \"GraphSource\",\n    \"PlannedNode\",\n    \"check_graph\",\n    \"check_graph_commands\",\n    \"check_graph_models\",\n    \"check_graph_seeds\",\n    \"graph_flag_refusal\",\n    \"load_graph\",\n    \"load_graph_record\",\n    \"write_graph_copy\",\n)"
+    ],
+    "lionhub/src/lionhub/orchestration/flow/workspace_files.py": [
+      "__all__ = (\n    \"ARTIFACT_STORE_DIRNAME\",\n    \"MAX_ARTIFACT_BYTES\",\n    \"MAX_ARTIFACT_FILES\",\n    \"MAX_SEED_BYTES\",\n    \"MAX_SEED_FILES\",\n    \"SEED_LISTINGS_DIRNAME\",\n    \"Collection\",\n    \"WorkspaceFileError\",\n    \"artifact_dir_digest\",\n    \"collect_artifacts\",\n    \"copy_seed\",\n    \"file_digest\",\n    \"list_seed\",\n    \"open_replacing\",\n    \"read_seed_listing\",\n    \"replace_file\",\n    \"replace_file_in\",\n    \"seed_listing_record\",\n    \"valid_artifact_records\",\n    \"valid_seed_listing\",\n    \"valid_seed_record\",\n    \"write_seed_listing\",\n)"
     ],
     "lionhub/src/lionhub/orchestration/json_file.py": [
       "__all__ = (\"JsonFile\", \"read_json_file\")"
@@ -211,6 +220,11 @@
       "continuation_prompt",
       "resolve_completion_marker"
     ],
+    "lionhub/src/lionhub/orchestration/completion_status.py": [
+      "RunEndedIncompleteError",
+      "read_completion_status",
+      "with_completion_status_instruction"
+    ],
     "lionhub/src/lionhub/orchestration/console.py": [
       "configure_cli_logging"
     ],
@@ -235,6 +249,7 @@
     "lionhub/src/lionhub/orchestration/engines/checkpoint.py": [
       "CheckpointError",
       "StageCheckpoint",
+      "check_inputs",
       "input_digest",
       "path_digest",
       "record_unit",
@@ -310,9 +325,12 @@
     "lionhub/src/lionhub/orchestration/flow/checkpoint.py": [
       "CheckpointWriter",
       "FlowResumeError",
+      "RunLeaseHeldError",
       "UnsupportedFlowCheckpointVersionError",
+      "hold_run_lease",
       "load_checkpoint",
-      "resolve_checkpoint_target"
+      "resolve_checkpoint_target",
+      "write_child_flows"
     ],
     "lionhub/src/lionhub/orchestration/flow/checkpoint_codec.py": [
       "CodecError",
@@ -332,13 +350,44 @@
     ],
     "lionhub/src/lionhub/orchestration/flow/checkpoint_version.py": [
       "UnsupportedCheckpointVersionError",
+      "checkpoint_version_for",
       "load_legacy_checkpoint_json"
+    ],
+    "lionhub/src/lionhub/orchestration/flow/command.py": [
+      "CommandApprovalError",
+      "approve_command",
+      "build_command_env",
+      "check_before_launch",
+      "end_recorded_group",
+      "make_execution_dirs",
+      "make_private_dirs",
+      "make_scope_workspace",
+      "make_workspace",
+      "not_run_result",
+      "open_private_dirs",
+      "read_flow_commands",
+      "recorded_group_gone",
+      "resolve_executable",
+      "run_command",
+      "run_command_node",
+      "scope_workspace_path",
+      "settings_label",
+      "uncertain_result",
+      "valid_command_record",
+      "workspace_replaced",
+      "write_input_file"
     ],
     "lionhub/src/lionhub/orchestration/flow/graph.py": [
       "FlowGraphError",
+      "GraphItem",
       "GraphNode",
+      "GraphRepair",
       "GraphSource",
+      "PlannedNode",
       "check_graph",
+      "check_graph_commands",
+      "check_graph_models",
+      "check_graph_seeds",
       "graph_flag_refusal",
       "load_graph",
       "load_graph_record",
@@ -354,6 +403,24 @@
       "validate_flow_args_schema",
       "validate_flow_spec",
       "validate_flow_spec_fields"
+    ],
+    "lionhub/src/lionhub/orchestration/flow/workspace_files.py": [
+      "Collection",
+      "WorkspaceFileError",
+      "artifact_dir_digest",
+      "collect_artifacts",
+      "copy_seed",
+      "file_digest",
+      "list_seed",
+      "open_replacing",
+      "read_seed_listing",
+      "replace_file",
+      "replace_file_in",
+      "seed_listing_record",
+      "valid_artifact_records",
+      "valid_seed_listing",
+      "valid_seed_record",
+      "write_seed_listing"
     ],
     "lionhub/src/lionhub/orchestration/frontmatter.py": [
       "parse_frontmatter",

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from lionagi._paths import ensure_lionagi_dir
+from lionagi._paths import checked_lionagi_home, ensure_lionagi_dir
 from lionagi.ln import short_id
 from lionagi.ln._json_dump import raise_if_non_finite
 from lionagi.ln._utils import now_utc
@@ -24,7 +24,11 @@ from lionhub.orchestration.job import AmbiguousIdError
 from lionhub.orchestration.team import read_team_json
 from lionhub.serve.cli.registration import CliDeclaration, auto_register
 
+# A caller may set this name to another directory; while it holds the value bound at import,
+# teams_root() reads LIONAGI_HOME when it is called, so a relative home is refused instead of
+# placing team files, and a codex worker's writable team directory, under the working directory.
 TEAMS_DIR = LIONAGI_HOME / "teams"
+_IMPORTED_TEAMS_DIR = TEAMS_DIR
 
 # ── Message kinds ────────────────────────────────────────────────────────
 # "message" is ordinary content; the other three are lifecycle SIGNALS a
@@ -35,8 +39,20 @@ FINISHED_KIND = "finished"
 WAKEUP_KIND = "wakeup"
 
 
+def teams_root() -> Path:
+    """The directory team files live in, without creating it: a value set on ``TEAMS_DIR``
+    as it is, otherwise ``<LIONAGI_HOME>/teams`` with the home read now.
+
+    Raises:
+        LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path.
+    """
+    if TEAMS_DIR is not _IMPORTED_TEAMS_DIR:
+        return TEAMS_DIR
+    return checked_lionagi_home("the teams directory") / "teams"
+
+
 def _teams_dir() -> Path:
-    return ensure_lionagi_dir(TEAMS_DIR)
+    return ensure_lionagi_dir(teams_root())
 
 
 def _team_file(team_id: str) -> Path:
@@ -642,13 +658,14 @@ def _machine_list_data() -> dict[str, Any]:
     # side effect of being about to write to it, and a listing has nothing to
     # write. A directory that was never created is a definitive zero teams,
     # which is what the human path also reports once it has made one.
-    listing = list_directory(TEAMS_DIR, missing_is_empty=True)
+    root = teams_root()
+    listing = list_directory(root, missing_is_empty=True)
     if not listing["available"]:
         return {"teams": listing, "unreadable": []}
 
     teams: list[dict[str, Any]] = []
     unreadable: list[dict[str, Any]] = []
-    for path in sorted(TEAMS_DIR.glob("*.json")):
+    for path in sorted(root.glob("*.json")):
         data = read_team_json(path)
         if data is None:
             # The printed listing skips these silently. A machine caller is told,

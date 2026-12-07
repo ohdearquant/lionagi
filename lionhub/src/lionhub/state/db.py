@@ -35,7 +35,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.schema import CreateTable
 
-from lionagi._paths import LIONAGI_HOME, ensure_lionagi_dir
+from lionagi._paths import LIONAGI_HOME, checked_lionagi_home, ensure_lionagi_dir
 from lionagi.config import settings
 from lionagi.libs.path_safety import check_path_safe as _check_path_safe
 from lionagi.ln import json_dumps as _json_dumps
@@ -133,6 +133,8 @@ from lionhub.state.schema_meta import definitions as _definitions_table
 from lionhub.state.schema_meta import schedules as _schedules_table
 from lionhub.state.schema_meta import workflow_defs as _workflow_defs
 from lionhub.state.schema_meta import workflow_revisions as _workflow_revisions
+from lionhub.state.schema_migrations import CODEX_THREAD_DUPLICATES as _CODEX_THREAD_DUPLICATES
+from lionhub.state.schema_migrations import CODEX_THREAD_INDEX as _CODEX_THREAD_INDEX
 from lionhub.state.schema_migrations import MIGRATION_COLUMN_TYPES as _MIGRATION_COLUMN_TYPES
 from lionhub.state.schema_migrations import MIGRATION_COLUMNS as _MIGRATION_COLUMNS
 from lionhub.state.schema_migrations import MIGRATION_CONSTRAINTS as _MIGRATION_CONSTRAINTS
@@ -194,7 +196,25 @@ def _default_reason_code_for_entity_status(entity_type: str, status: str) -> str
 
 
 _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
+# The default store file. A caller may set this name to another store; while it holds the value
+# bound at import, default_db_path() reads LIONAGI_HOME when it is called, so a relative home is
+# refused when a store is opened instead of resolving against the working directory.
 DEFAULT_DB_PATH = LIONAGI_HOME / "state.db"
+_IMPORTED_DEFAULT_DB_PATH = DEFAULT_DB_PATH
+
+
+def default_db_path() -> str | Path:
+    """The store a default ``StateDB()`` opens when ``LIONAGI_STATE_DB_URL`` is not set.
+
+    A value set on ``DEFAULT_DB_PATH`` is returned as it is; otherwise the file is
+    ``<LIONAGI_HOME>/state.db``, with the home read now.
+
+    Raises:
+        LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path.
+    """
+    if DEFAULT_DB_PATH is not _IMPORTED_DEFAULT_DB_PATH:
+        return DEFAULT_DB_PATH
+    return checked_lionagi_home("the state store") / "state.db"
 
 
 class NoCursorClaim(SingletonType):
@@ -339,7 +359,7 @@ def state_db_file() -> Path | None:
     """The local file a default ``StateDB()`` would open, or None if the store is not a file."""
     raw = settings.LIONAGI_STATE_DB_URL
     if raw is None:
-        raw = DEFAULT_DB_PATH
+        raw = default_db_path()
     url = normalize_state_db_url(raw)
     if dialect_of(url) != "sqlite":
         return None
@@ -1087,7 +1107,7 @@ class StateDB:
         if raw is None:
             raw = settings.LIONAGI_STATE_DB_URL  # may be None
         if raw is None:
-            raw = DEFAULT_DB_PATH  # module-level; tests can monkeypatch db_mod.DEFAULT_DB_PATH
+            raw = default_db_path()  # honours a value set on db_mod.DEFAULT_DB_PATH
         self.url = normalize_state_db_url(raw)
         self.dialect = dialect_of(self.url)  # "sqlite" | "postgresql"
         # Read-only mode skips schema application, the BEGIN IMMEDIATE write-lock event and every
@@ -2289,6 +2309,8 @@ class StateDB:
     async def _reconcile_indexes(self, conn) -> None:
         """Create indexes that ``metadata.create_all`` cannot add to existing tables."""
         for statement in self._MIGRATION_INDEXES.get(self.dialect, ()):
+            if _CODEX_THREAD_INDEX in statement and await self._codex_threads_held_twice(conn):
+                continue
             await conn.execute(text(statement))
         if self.dialect == "sqlite":
             indexes = (await conn.exec_driver_sql("PRAGMA index_list('sessions')")).all()
@@ -2310,6 +2332,27 @@ class StateDB:
             # reverse row order when the listing scans in descending order.
             direction = "DESC" if keys[0][3] else "ASC"
             await conn.execute(text(_RECENT_VISIBLE_INDEXES[direction]))
+
+    async def _codex_threads_held_twice(self, conn) -> bool:
+        """Whether the unique index on Codex threads cannot be built here; logs the rows.
+
+        A store written before the index can hold one thread on two rows, left by two
+        launchers that claimed it at once. Such a store still opens: the index stays off, and
+        each open names the rows, until all but one row of each thread has let it go.
+        """
+        rows = (await conn.execute(text(_CODEX_THREAD_DUPLICATES))).all()
+        if not rows:
+            return False
+        held: dict[str, list[str]] = {}
+        for row_id, thread in rows:
+            held.setdefault(thread, []).append(row_id)
+        _log.warning(
+            "%s not created: interactive_sessions holds a Codex thread on more than one row "
+            "(%s); clear provider_session_id on all but one row of each thread",
+            _CODEX_THREAD_INDEX,
+            "; ".join(f"thread {thread}: rows {', '.join(ids)}" for thread, ids in held.items()),
+        )
+        return True
 
     async def _classify_terminal_delivery_history_once(self, conn) -> None:
         """Freeze v5 replay eligibility, the unknown count and marker in one transaction."""
@@ -5819,8 +5862,8 @@ class StateDB:
                 missed_fire_policy, overlap_policy, max_runs, budget_usd, budget_tokens,
                 rate_limit,
                 project, threshold_config, last_alert_at,
-                spec_version, managed_by, owner_key, authored_spec,
-                resolved_target, resolved_digest, resolved_timezone,
+                spec_version, managed_by, owner_key, declared_project, declared_name,
+                authored_spec, resolved_target, resolved_digest, resolved_timezone,
                 effective_timezone, effective_timezone_source,
                 notify_on, notify_command,
                 created_at, updated_at)
@@ -5834,8 +5877,8 @@ class StateDB:
                        :missed_fire_policy, :overlap_policy, :max_runs, :budget_usd, :budget_tokens,
                        :rate_limit,
                        :project, :threshold_config, :last_alert_at,
-                       :spec_version, :managed_by, :owner_key, :authored_spec,
-                       :resolved_target, :resolved_digest, :resolved_timezone,
+                       :spec_version, :managed_by, :owner_key, :declared_project,
+                       :declared_name, :authored_spec, :resolved_target, :resolved_digest, :resolved_timezone,
                        :effective_timezone, :effective_timezone_source,
                        :notify_on, :notify_command,
                        :created_at, :updated_at)"""
@@ -5890,6 +5933,8 @@ class StateDB:
             "spec_version": schedule.get("spec_version"),
             "managed_by": schedule.get("managed_by"),
             "owner_key": schedule.get("owner_key"),
+            "declared_project": schedule.get("declared_project"),
+            "declared_name": schedule.get("declared_name"),
             "authored_spec": schedule.get("authored_spec"),
             "resolved_target": schedule.get("resolved_target"),
             "resolved_digest": schedule.get("resolved_digest"),
@@ -6121,17 +6166,26 @@ class StateDB:
         if trigger_type:
             conds.append("trigger_type = :trigger_type")
             params["trigger_type"] = trigger_type
-        if project:
-            conds.append("project = :project")
-            params["project"] = project
-        if conds:
-            query += " WHERE " + " AND ".join(conds)
-        query += " ORDER BY updated_at DESC"
-        if limit is not None:
-            query += " LIMIT :limit OFFSET :offset"
-            params["limit"] = limit
-            params["offset"] = offset
-        return await self._read_rows(query, params)
+        async with self._read() as conn:
+            if project:
+                # Only HTTP requests write project; a declared or quick-created row records
+                # its project in declared_project. A store opened read-only before any
+                # writable open of this release added that column matches on project alone.
+                columns = (await conn.execute(text("SELECT * FROM schedules LIMIT 0"))).keys()
+                if "declared_project" in columns:
+                    conds.append("(project = :project OR declared_project = :project)")
+                else:
+                    conds.append("project = :project")
+                params["project"] = project
+            if conds:
+                query += " WHERE " + " AND ".join(conds)
+            query += " ORDER BY updated_at DESC"
+            if limit is not None:
+                query += " LIMIT :limit OFFSET :offset"
+                params["limit"] = limit
+                params["offset"] = offset
+            rows = (await conn.execute(text(query), params)).mappings().all()
+        return [self._row_to_dict(row) for row in rows]
 
     # Fields update_schedule(), and create_schedule_run_and_advance()'s folded-in schedule update,
     # may write. A single choke point so the two write paths cannot drift on what is allowed.
@@ -6179,6 +6233,8 @@ class StateDB:
             "spec_version",
             "managed_by",
             "owner_key",
+            "declared_project",
+            "declared_name",
             "authored_spec",
             "resolved_target",
             "resolved_digest",
