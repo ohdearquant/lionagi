@@ -347,12 +347,14 @@ async def test_same_caller_loop_future_keeps_existing_behavior(tmp_path, adapter
     async with StateDB(tmp_path / "same-loop.db") as db:
         event_id = await _seed(db)
         await register_consumer(db, "same-loop", start="all")
-        reconciler = TerminalReconciler("same-loop", prepare, batch_size=1, timeout=0.5)
+        # The timeout bounds the whole attempt, database reads and the acknowledgement
+        # included, and is not what this test checks; keep it well above a slow runner's.
+        reconciler = TerminalReconciler("same-loop", prepare, batch_size=1, timeout=5)
         attempt = asyncio.create_task(getattr(reconciler, adapter)(db, event_id))
         try:
             await asyncio.sleep(0.01)
             future.set_result(DeliveryOutcome.SUCCESS)
-            result = await asyncio.wait_for(attempt, 2)
+            result = await asyncio.wait_for(attempt, 10)
             assert result.status == "acknowledged" and result.attempted is True
             assert await is_acknowledged(db, event_id, "same-loop")
         finally:

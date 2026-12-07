@@ -505,9 +505,9 @@ def probe(
 
 def tools_record_dir() -> Path:
     """Where codex tools records live: ``LIONAGI_HOME/codex-tools-probes``."""
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
-    return Path(LIONAGI_HOME) / "codex-tools-probes"
+    return checked_lionagi_home("the codex tools probe records") / "codex-tools-probes"
 
 
 def tools_record_path(resolved: str, version: str, sha256: str) -> Path:

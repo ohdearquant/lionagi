@@ -359,9 +359,9 @@ def probe(
 
 def deny_record_dir() -> Path:
     """Where deny records live: ``LIONAGI_HOME/claude-deny-probes``."""
-    from lionagi._paths import LIONAGI_HOME
+    from lionagi._paths import checked_lionagi_home
 
-    return Path(LIONAGI_HOME) / "claude-deny-probes"
+    return checked_lionagi_home("the claude deny probe records") / "claude-deny-probes"
 
 
 def deny_record_path(resolved: str, version: str, sha256: str) -> Path:
