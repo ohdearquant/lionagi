@@ -687,20 +687,20 @@ async def test_a_node_that_lowers_a_heavy_profile_builds_a_light_request(tmp_pat
 
     kwargs = branch.chat_model.endpoint.config.kwargs
     assert kwargs["workload"] == "light"
-    # The admission class is lowered; the sandbox stays the profile's.
-    assert kwargs["confinement"] == "heavy"
+    # A node's light narrows the sandbox as well, so the request is the light one, with no
+    # separate class named.
+    assert "confinement" not in kwargs
     assert env.worker_settings["a"]["workload"] == {
         "requested": "light",
         "resolved": "light",
         "layer": "node",
         "sent": "light",
     }
-    # Recorded as the workload is: a profile at the default class gives the default layer.
     assert env.worker_settings["a"]["confinement"] == {
         "requested": None,
-        "resolved": "heavy",
-        "layer": "default",
-        "sent": "heavy",
+        "resolved": "light",
+        "layer": "node",
+        "sent": "light",
     }
 
 

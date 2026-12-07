@@ -1877,11 +1877,14 @@ async def build_worker_branch(
         w_workload, workload_layer = w_profile.workload, "profile"
     else:
         w_workload, workload_layer = DEFAULT_WORKLOAD, "default"
-    # The sandbox is the class the agent's profile declares, whatever the node sets: a node's
-    # workload moves only the admission class, so nothing below the profile loosens or
-    # narrows what the worker may write or reach.
-    if not env.bare and getattr(w_profile, "workload", None) not in (None, DEFAULT_WORKLOAD):
-        w_confinement, confinement_layer = w_profile.workload, "profile"
+    # The sandbox is light when the agent's profile or the node says light, and heavy
+    # otherwise: a node can narrow its worker's sandbox as before, and a node that raises a
+    # light profile's class moves only the admission class, so nothing below the profile
+    # loosens what the worker may write or reach.
+    if not env.bare and getattr(w_profile, "workload", None) == "light":
+        w_confinement, confinement_layer = "light", "profile"
+    elif node_settings.get("workload") == "light":
+        w_confinement, confinement_layer = "light", "node"
     else:
         w_confinement, confinement_layer = DEFAULT_WORKLOAD, "default"
     w_yolo = env.yolo

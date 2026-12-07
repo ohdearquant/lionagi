@@ -1452,11 +1452,10 @@ order that #5412 set
 `_worker_effort_sources`): node, then the run's worker routing, the pack role, the profile and the
 orchestration default. An effort suffix on the node's model counts as the node's effort unless the
 node also sets `effort`. A node value never widens the profile's account, tool or sandbox limits,
-and a profile cannot refuse one (H11). A node's `workload` sets only the admission class its
-worker counts against: the worker's sandbox follows its profile's workload (heavy for a worker
-with none), so a node that raises a light profile to heavy counts as heavy and stays confined
-light, and a node that lowers a heavy profile to light counts as light and keeps the heavy
-confinement. A node that sets `confinement` is refused.
+and a profile cannot refuse one (H11). A worker is confined light when its profile's workload
+or its node's is light, and heavy otherwise: a node that lowers a heavy profile to light counts
+as light and is confined light, and a node that raises a light profile to heavy counts as heavy
+and stays confined light. A node that sets `confinement` is refused.
 A model the node names and the account is known not to serve is refused at submit; one whose
 availability is unknown is recorded as unknown, and a node that names no model records that its
 model was not checked. The checkpoint and the node's status record the requested, resolved and sent
@@ -1640,9 +1639,9 @@ node; they cannot be refused before the record exists.
   approved name; approve a wrapper script instead.
 - Items are kept apart by their working directories. An agent node whose profile runs without a
   filesystem sandbox can write outside its workspace, into another item's included.
-- A profile cannot refuse a node's `model`, `effort` or `workload` (H7). A node's workload moves
-  only the admission class, so the profile's workload still sets the worker's sandbox. A profile
-  that holds its model against a node is a separate decision.
+- A profile cannot refuse a node's `model`, `effort` or `workload` (H7). A node at light also
+  confines its worker light; a node at heavy moves only the admission class, so a light profile's
+  sandbox stays. A profile that holds its model against a node is a separate decision.
 
 ### H12. Tests the implementation carries
 

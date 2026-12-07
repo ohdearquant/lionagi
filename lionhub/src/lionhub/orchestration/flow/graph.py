@@ -687,16 +687,16 @@ def _node_name(node: dict[str, Any], index: int) -> str:
 def _refuse_confinement(raw: dict[str, Any], name: str, where: str) -> None:
     """Refuse a node that names ``confinement``.
 
-    A worker's sandbox is the class its agent profile declares (or ``li agent --workload``
-    for a single agent), and nothing a graph writes moves it: a node's ``workload`` sets only
-    the admission class its worker counts against.
+    A worker is confined light when its agent profile's workload or its node's is light,
+    and heavy otherwise, so a node narrows its worker's sandbox through ``workload`` and
+    never widens the profile's.
     """
     if "confinement" in raw:
         raise FlowGraphError(
             "confinement",
-            f"{where}: {name} sets 'confinement', which a node does not take: a worker's "
-            "sandbox follows its agent profile's workload (or li agent --workload), and a "
-            "node's 'workload' sets only the admission class it counts against",
+            f"{where}: {name} sets 'confinement', which a node does not take: a worker is "
+            "confined light when its agent profile's workload or the node's is light, and "
+            "heavy otherwise",
         )
 
 
@@ -1417,21 +1417,25 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
             )
     # A node works in its scope's workspace and writes its output directory outside it (H6),
     # so a worker that can write only its working directory cannot be a node. A codex worker
-    # confined light is one: its builder refuses it every other writable root. The class
-    # that confines it is the profile's; the node's own workload does not reach the sandbox.
-    # When neither the node nor the profile names a model, building the worker refuses it.
+    # confined light is one: its builder refuses it every other writable root. It is confined
+    # light when its workload is light or its profile's is: a node that raises a light
+    # profile's workload moves only the admission class. When neither the node nor the
+    # profile names a model, building the worker refuses it.
     worker_model = node.model or getattr(profile, "model", None)
-    worker_confinement = getattr(profile, "workload", None)
+    worker_workload = node.workload or getattr(profile, "workload", None)
     worker_raw = worker_model.split("/", 1)[0] if worker_model and "/" in worker_model else ""
     if (
-        worker_confinement == "light"
+        "light" in (worker_workload, getattr(profile, "workload", None))
         and worker_raw
         and EndpointRegistry.canonical_provider(worker_raw) == "codex"
     ):
+        held = (
+            "at workload light" if worker_workload == "light" else "confined light by its profile"
+        )
         raise FlowGraphError(
             "cwd-only-worker",
             f"{where}: {name} names agent {node.agent!r}, whose worker ({worker_model!r} "
-            "confined light by its profile) can write only its working directory; a node works in its "
+            f"{held}) can write only its working directory; a node works in its "
             "scope's workspace and writes its output directory outside it",
         )
     if node.model is not None:
@@ -1758,10 +1762,10 @@ async def _ask_model(model: str, profile: Any, *, workload: str | None) -> Any:
         requested = {"codex_home": codex_home}
     else:
         requested = {}
-    # The sandbox is the profile's class, whatever the node's workload; it is named only
-    # where it differs from the workload, which confines the probe otherwise.
+    # The sandbox is light when the profile or the node says light; it is named only where
+    # it differs from the workload, which confines the probe otherwise.
     asked_workload = workload or profile.workload
-    confinement = profile.workload or DEFAULT_WORKLOAD
+    confinement = "light" if "light" in (workload, profile.workload) else DEFAULT_WORKLOAD
     if confinement != (asked_workload or DEFAULT_WORKLOAD):
         requested["confinement"] = confinement
     return await check_model_availability(
