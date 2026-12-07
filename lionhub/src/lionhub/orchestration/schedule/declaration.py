@@ -1755,15 +1755,16 @@ def _other_scope_refusal(
     over a row of the other scope would change or disable that set's schedule.
 
     Where the row's scope cannot be told apart (a project named ``global``), a row a
-    member of this set declares (*declared*) plans as it always did, and only a row the
-    plan would disable is refused: the two scopes of such a project write the same row
+    member of this set declares (*declared*) and a row already disabled plan as they always
+    did, and only an enabled row the plan would disable is refused: the two scopes of such a project write the same row
     for the same member, but disabling a row no member names could stop the other set's.
     """
     stored, why = _stored_scope(row, project)
     if stored == scope:
         return None
     if stored == "either":
-        if declared:
+        # Only an enabled row would be stopped; one already disabled plans as it always did.
+        if declared or not row.get("enabled"):
             return None
         return (
             f"{row['name']} is held under {owner_key!r} and no member of this set declares "

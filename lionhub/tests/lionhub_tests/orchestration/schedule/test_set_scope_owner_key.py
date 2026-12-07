@@ -58,6 +58,13 @@ schedules:
     )
 
 
+def _disable(path: Path, name: str) -> None:
+    """Leave *name* disabled, as an earlier apply that dropped its member left it."""
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("UPDATE schedules SET enabled = 0 WHERE name = ?", (name,))
+        conn.commit()
+
+
 def _clear_declared_names(path: Path) -> None:
     """Leave every row as a release before the declared-name columns wrote it."""
     with closing(sqlite3.connect(path)) as conn:
@@ -218,6 +225,32 @@ async def test_a_set_of_a_project_named_global_disables_no_member_by_omission(
     assert after == before
     assert after["enabled"]
     assert written is None
+
+
+@pytest.mark.asyncio
+@_GLOBAL_PROJECT[0]
+@_GLOBAL_PROJECT[1]
+async def test_a_set_of_a_project_named_global_applies_beside_a_member_already_disabled(
+    temp_db_path, tmp_path, recorded, scope_global
+):
+    # An earlier release disabled the member the set left out; nothing is stopped now.
+    async with StateDB() as db:
+        await apply_schedule_set(db, _global_project("nightly", tmp_path, scope_global), tmp_path)
+    _disable(temp_db_path, "global/nightly")
+    if not recorded:
+        _clear_declared_names(temp_db_path)
+
+    async with StateDB() as db:
+        result = await apply_schedule_set(
+            db, _global_project("daily", tmp_path, scope_global), tmp_path
+        )
+        dropped = await db.get_schedule_by_name("global/nightly")
+        written = await db.get_schedule_by_name("global/daily")
+
+    assert "ERROR" not in [e.action for e in result.plan]
+    assert result.created == 1
+    assert not dropped["enabled"]
+    assert written["enabled"]
 
 
 @pytest.mark.asyncio
