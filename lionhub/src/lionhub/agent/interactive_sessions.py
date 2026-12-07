@@ -14,6 +14,13 @@ A session is live while its recorded process runs, that process named by its pid
 time. Liveness is judged on every read: a row whose process has gone, and whose launching
 ``li`` process has gone too, is closed as found dead at the time of the read that found it.
 
+The launcher also writes the program's pid to a file in the session's own directory under
+``LIONAGI_HOME/sessions``, before the store write that records it, since a store write can
+wait on a lock and a file write does not. A read that finds the launcher gone and no pid
+recorded takes the pid from that file when it is provably the program's (see ``_adoptable``),
+so a launcher killed in between does not leave a running program that ``end`` cannot reach.
+A launcher killed between the program's start and that file's rename still leaves one.
+
 The account's credential reaches the child's environment only. The row holds the account's
 name, never its token. An account with ``max_concurrent`` has its slot (ADR-0133) held for
 the session's life: taken before anything is recorded, and freed when the session ends or its
@@ -26,6 +33,7 @@ import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import time
 import uuid
@@ -60,6 +68,9 @@ _TABLE = "interactive_sessions"
 # How often the launching process looks at its child, and at the Codex home for the thread.
 _POLL_SECONDS = 0.5
 _CODEX_LOOK_SECONDS = 2.0
+# The file a launcher writes the program's pid to, in the session's own directory.
+_LAUNCH_FILE = "launch.json"
+_ROW_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
 class InteractiveSessionError(RuntimeError):
@@ -281,6 +292,129 @@ def _process_alive(pid: object, started: object) -> bool | None:
     return start_time_matches(observed, float(started))
 
 
+# ── the launch file ─────────────────────────────────────────────────────────────────────────
+
+
+def _launch_dir(row_id: object) -> Path | None:
+    """``LIONAGI_HOME/sessions/<row id>``; None for an id that cannot name a directory."""
+    from lionagi._paths import checked_lionagi_home
+
+    if not isinstance(row_id, str) or not _ROW_ID_RE.fullmatch(row_id):
+        return None
+    return checked_lionagi_home("interactive session launch files") / "sessions" / row_id
+
+
+def _private_dir(directory: Path) -> bool:
+    """Whether *directory* is a directory, not a link, owned by this user and closed to others."""
+    info = os.lstat(directory)
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
+
+
+def _make_launch_dir(row_id: str) -> Path | None:
+    """The session's own directory (0700), made before its program starts; None when it
+    cannot be made, and the launch then goes on without the file."""
+    from lionagi._errors import ConfigurationError
+
+    try:
+        directory = _launch_dir(row_id)
+        if directory is None:
+            return None
+        directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory.mkdir(mode=0o700, exist_ok=True)
+        return directory if _private_dir(directory) else None
+    except (OSError, ConfigurationError):
+        return None
+
+
+def _write_launch_file(
+    directory: Path, *, launch: int, group: int, pid: int, started: float | None
+) -> None:
+    """Write the launcher's process group and the program's pid and start time, in one write
+    to a temporary name renamed into place, so a reader sees all of it or none of it."""
+    body = json.dumps({"launch": launch, "group": group, "pid": pid, "pid_started": started})
+    temp = directory / f".{_LAUNCH_FILE}.{os.getpid()}"
+    try:
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(fd, body.encode())
+        finally:
+            os.close(fd)
+        os.replace(temp, directory / _LAUNCH_FILE)
+    except OSError:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+
+
+def _drop_launch_dir(row_id: object) -> None:
+    """Remove the session's directory and the files in it; a directory not there is fine."""
+    from lionagi._errors import ConfigurationError
+
+    try:
+        directory = _launch_dir(row_id)
+        if directory is None or not _private_dir(directory):
+            return
+        for entry in os.listdir(directory):
+            os.unlink(directory / entry)
+        os.rmdir(directory)
+    except (OSError, ConfigurationError):
+        pass
+
+
+def _read_launch_file(row_id: object) -> dict[str, Any] | None:
+    from lionagi._errors import ConfigurationError
+
+    try:
+        directory = _launch_dir(row_id)
+        if directory is None or not _private_dir(directory):
+            return None
+        fd = os.open(directory / _LAUNCH_FILE, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            data = os.read(fd, 4096)
+        finally:
+            os.close(fd)
+        record = json.loads(data)
+    except (OSError, ValueError, ConfigurationError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def _adoptable(row: Mapping[str, Any]) -> tuple[int, float] | None:
+    """The program's pid and start time from the session's launch file, when that pid is
+    provably the program this launch started; else None.
+
+    It is, when the file was written for this launch, the pid is alive with the start time
+    the launcher read (where it read one), that start is not before the row was recorded,
+    and the pid is in the process group the launcher ran in, which its program shares.
+    """
+    from lionagi.ln._proc import CREATE_TIME_TOLERANCE, process_create_time, start_time_matches
+
+    record = _read_launch_file(row.get("id"))
+    if record is None or record.get("launch") != row.get("launch"):
+        return None
+    pid, group, recorded = record.get("pid"), record.get("group"), record.get("pid_started")
+    if not (_is_pid(pid) and _is_pid(group)):
+        return None
+    state, observed = process_create_time(pid)
+    if state != "found" or observed is None:
+        return None
+    created = row.get("started_at")
+    if not isinstance(created, (int, float)) or observed < float(created) - CREATE_TIME_TOLERANCE:
+        return None
+    if isinstance(recorded, (int, float)) and not isinstance(recorded, bool):
+        if not start_time_matches(observed, float(recorded)):
+            return None
+    elif recorded is not None:
+        return None
+    try:
+        if os.getpgid(pid) != group:
+            return None
+    except OSError:
+        return None
+    return pid, observed
+
+
 def _state(row: Mapping[str, Any]) -> str:
     """``ended``, ``live``, ``starting`` (launched, child not yet recorded), ``ending`` (the
     child has gone and its launching process is recording it) or ``dead`` (both have gone
@@ -304,6 +438,32 @@ async def _judge(db: Any, row: dict[str, Any], *, persist: bool) -> dict[str, An
     """
     state = _state(row)
     row = dict(row)
+    if state == "dead" and row.get("pid") is None:
+        # The launcher is gone before it recorded its program: the program may still run,
+        # named in the launch file the launcher wrote first.
+        adopted = _adoptable(row)
+        if adopted is not None:
+            pid, started = adopted
+            if not persist:
+                row.update(pid=pid, pid_started=started)
+                row.update(state=_state(row), recorded=False)
+                return row
+            await db.execute(
+                f"UPDATE {_TABLE} SET pid = :pid, pid_started = :started, "  # noqa: S608
+                "updated_at = :now WHERE id = :id AND launch = :launch AND pid IS NULL "
+                "AND ended_at IS NULL",
+                {
+                    "pid": pid,
+                    "started": started,
+                    "now": time.time(),
+                    "id": row["id"],
+                    "launch": row["launch"],
+                },
+            )
+            _drop_launch_dir(row["id"])
+            fresh = await _row_by_id(db, row["id"])
+            if fresh is not None:
+                return await _judge(db, fresh, persist=persist)
     if state != "dead":
         row["state"] = state
         return row
@@ -315,6 +475,7 @@ async def _judge(db: Any, row: dict[str, Any], *, persist: bool) -> dict[str, An
             "WHERE id = :id AND launch = :launch AND ended_at IS NULL",
             {"now": now, "id": row["id"], "launch": row["launch"]},
         )
+        _drop_launch_dir(row["id"])
         fresh = await _row_by_id(db, row["id"])
         if fresh is not None:
             fresh["state"] = "ended" if fresh.get("ended_at") is not None else _state(fresh)
@@ -548,9 +709,11 @@ async def _run_launch(
     from lionagi.ln.concurrency import sleep
 
     started_at = time.time()
+    launch_dir = _make_launch_dir(row_id)
     try:
         child = popen(argv, cwd=cwd, env=launch.env)
     except OSError as exc:
+        _drop_launch_dir(row_id)
         try:
             async with store() as db:
                 await db.execute(
@@ -575,6 +738,16 @@ async def _run_launch(
     try:
         state, child_started = process_create_time(child.pid)
         child_started = child_started if state == "found" else None
+        if launch_dir is not None:
+            # Before the store write, which can wait on a lock: a launcher killed meanwhile
+            # leaves its program findable through this file.
+            _write_launch_file(
+                launch_dir,
+                launch=launch_no,
+                group=os.getpgrp(),
+                pid=child.pid,
+                started=child_started,
+            )
         lease.record_child(child.pid, child_started)
         async with store() as db:
             await db.execute(
@@ -609,6 +782,7 @@ async def _run_launch(
                 "WHERE id = :id AND launch = :launch",
                 {"now": time.time(), "code": code, "id": row_id, "launch": launch_no},
             )
+        _drop_launch_dir(row_id)
         # The row keeps the child's own return code, -N for signal N, which no exit code can
         # be; the caller exits with the shell's 128 + N, which a status of -N would wrap to.
         return 128 - code if code < 0 else code
