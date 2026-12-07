@@ -2525,6 +2525,39 @@ async def test_all_legs_completed_resolves_invocation_completed(
     assert inv_status == "completed"
 
 
+async def test_unfinished_child_session_does_not_resolve_flow_completed_ok(
+    temp_db_path: Path,
+):
+    """A flow that exits cleanly while one of its sessions is still running
+    has no evidence that session's work finished. The invocation resolves
+    completed_empty, as the scheduler's resolver does, never run.completed.ok;
+    a failing exit still resolves failed.
+    """
+    from lionhub.serve.cli.orchestrate.flow import _resolve_invocation_terminal_flow
+    from lionhub.state.reasons import RunReasons
+
+    invocation_id = "inv-unfinished-child"
+    async with StateDB() as db:
+        await db.create_invocation({"id": invocation_id, "skill": "flow", "started_at": 0.0})
+
+    env = _minimal_env()
+    await start_live_persist(env, invocation_kind="flow", invocation_id=invocation_id)
+    ctx = env._live_persist
+    assert ctx is not None
+    try:
+        clean = await _resolve_invocation_terminal_flow(invocation_id, fallback_status="completed")
+        failing = await _resolve_invocation_terminal_flow(invocation_id, fallback_status="failed")
+    finally:
+        await stop_live_persist(env, status="completed")
+
+    status, reason_code, _summary, evidence, metadata = clean
+    assert metadata["child_statuses"] == ["running"]
+    assert status == "completed_empty"
+    assert reason_code == RunReasons.COMPLETED_EMPTY_NO_EVIDENCE
+    assert evidence == [{"kind": "session", "id": ctx["session_id"]}]
+    assert failing[:2] == ("failed", RunReasons.FAILED_EXCEPTION)
+
+
 async def test_child_finalize_error_surfaces_at_invocation_not_flattened_to_ok(
     temp_db_path: Path,
 ):
