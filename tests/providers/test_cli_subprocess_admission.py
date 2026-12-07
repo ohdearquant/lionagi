@@ -956,6 +956,10 @@ async def _join_owned_cli_tasks(module, *, rounds: int = 10) -> None:
         if not tasks:
             return
         await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=10.0)
+        # From Python 3.12, gathering tasks that are all done completes without yielding to
+        # the loop, so a done task's callbacks (the one that forgets it, and the one that
+        # retains its cleanup) would never run between rounds. Let them run.
+        await asyncio.sleep(0)
     raise AssertionError(f"CLI tasks were still retained after {rounds} joins")
 
 
