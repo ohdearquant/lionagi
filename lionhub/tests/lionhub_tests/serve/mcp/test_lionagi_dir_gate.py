@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -348,3 +349,59 @@ def test_gate_on_the_catalog_marks_project_profiles_by_trust(world):
     assert roster.profile_show("worker", cwd=str(world.project))["source"]["trusted"] is True
     listed = {e["name"]: e for e in roster.profile_list(cwd=str(world.project))["profiles"]}
     assert listed["worker"]["source"]["trusted"] is True
+
+
+# Every reader of the project settings layer refuses it alike.
+
+
+def _project_settings(world) -> None:
+    (world.lionagi / "settings.yaml").write_text("child_sandbox:\n  network: true\n")
+
+
+def test_in_a_gated_process_the_project_layer_reader_refuses_an_untrusted_directory(
+    world, monkeypatch
+):
+    from lionagi._settings import load_project_settings_layer
+
+    _project_settings(world)
+    _gate(world)
+    monkeypatch.setenv(GATE_ENV_VAR, "1")
+    with pytest.raises(UntrustedLionagiDirError):
+        load_project_settings_layer(world.project)
+
+
+def test_in_a_gated_process_the_project_layer_reader_reads_a_trusted_directory(world, monkeypatch):
+    from lionagi._settings import load_project_settings_layer
+
+    _project_settings(world)
+    _gate(world, world.lionagi)
+    monkeypatch.setenv(GATE_ENV_VAR, "1")
+    assert load_project_settings_layer(world.project) == {"child_sandbox": {"network": True}}
+
+
+def test_without_the_variable_the_project_layer_reader_is_unchanged(world):
+    from lionagi._settings import load_project_settings_layer
+
+    _project_settings(world)
+    _gate(world)
+    assert load_project_settings_layer(world.project) == {"child_sandbox": {"network": True}}
+
+
+def test_in_a_gated_process_the_child_sandbox_warning_leaves_an_untrusted_file_to_the_loader(
+    world, monkeypatch, caplog
+):
+    from lionhub.agent import child_sandbox
+
+    _project_settings(world)
+    _gate(world)
+    monkeypatch.setattr(child_sandbox, "_warned_project_files", set())
+    monkeypatch.setenv(GATE_ENV_VAR, "1")
+    with caplog.at_level(logging.WARNING, logger=child_sandbox.logger.name):
+        child_sandbox.warn_project_child_sandbox(world.project)
+    assert "child_sandbox in" not in caplog.text
+
+    # Ungated, the same file is read and warned about.
+    monkeypatch.delenv(GATE_ENV_VAR)
+    with caplog.at_level(logging.WARNING, logger=child_sandbox.logger.name):
+        child_sandbox.warn_project_child_sandbox(world.project)
+    assert "child_sandbox in" in caplog.text
