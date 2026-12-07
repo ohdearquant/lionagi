@@ -8,9 +8,9 @@ import logging
 from pydantic import BaseModel
 
 from lionagi.ln.concurrency import run_sync
-from lionagi.service.connections._chat_schemas import OpenAIChatCompletionsRequest
 from lionagi.service.connections.endpoint import Endpoint
 from lionagi.utils import is_import_installed
+from lionhub.providers._chat_schemas import OpenAIChatCompletionsRequest
 
 from ._config import OllamaConfigs, _setup_ollama_endpoint
 

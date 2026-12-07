@@ -1505,7 +1505,7 @@ compat even though the underlying binary is `agy`.
   call looks identical to a dead/hung worker to a first-chunk watchdog — the endpoint can't opt
   into the early-first-output fast path other CLI providers use.
 
-### `openai/_chat_schemas.py`
+### `_chat_schemas.py`
 
 `uses_developer_messages` — the `system`-vs-`developer` message-role gate is deliberately
 conservative and prefix-based: only o1/o3/o4/gpt-5 families (including dated variants, matched

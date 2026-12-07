@@ -12,7 +12,7 @@ class GeminiChatConfigs(ProviderConfig, Enum):
         "chat/completions",
         ["chat"],
         EndpointType.API,
-        LazyType("lionagi.service.connections._chat_schemas:OpenAIChatCompletionsRequest"),
+        LazyType("lionhub.providers._chat_schemas:OpenAIChatCompletionsRequest"),
         "https://generativelanguage.googleapis.com/v1beta/openai",
         "bearer",
     )

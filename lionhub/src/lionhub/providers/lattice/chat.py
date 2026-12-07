@@ -7,9 +7,9 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from lionagi.service.connections._chat_schemas import OpenAIChatCompletionsRequest
 from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.types.stream_chunk import StreamChunk
+from lionhub.providers._chat_schemas import OpenAIChatCompletionsRequest
 
 from ._config import LatticeConfigs, LatticeRedirectsRefused, _setup_lattice_endpoint
 

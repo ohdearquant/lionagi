@@ -83,7 +83,7 @@ MOVED: tuple[Moved, ...] = (
         ("lionagi.providers._provider_errors", "lionagi._provider_errors"),
         ("lionagi.providers._secret_resolution", "lionagi.service.accounts._secret_resolution"),
         ("lionagi.providers._subagent_admission", "lionhub.providers._subagent_admission"),
-        ("lionagi.providers.openai._chat_schemas", "lionagi.service.connections._chat_schemas"),
+        ("lionagi.providers.openai._chat_schemas", "lionhub.providers._chat_schemas"),
     ),
     *_moves(
         "0.38.0",
@@ -233,6 +233,12 @@ MOVED: tuple[Moved, ...] = (
         "2.0.0",
         # The async PostgreSQL Node adapter, registered by the core on first use of its key.
         ("lionagi.adapters.async_postgres_adapter", "lionhub.integrations.postgres_adapter"),
+    ),
+    *_moves(
+        "1.5.0",
+        "2.0.0",
+        # The request model the OpenAI-compatible chat endpoints share, with the OpenAI model lists.
+        ("lionagi.service.connections._chat_schemas", "lionhub.providers._chat_schemas"),
     ),
 )
 

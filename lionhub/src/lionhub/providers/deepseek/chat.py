@@ -10,8 +10,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from lionagi.ln.types import Undefined
-from lionagi.service.connections._chat_schemas import OpenAIChatCompletionsRequest
 from lionagi.service.connections.endpoint import Endpoint
+from lionhub.providers._chat_schemas import OpenAIChatCompletionsRequest
 
 # CONTEXT_WINDOWS is defined in ._config and re-exported here.
 from ._config import CONTEXT_WINDOWS, DeepSeekConfigs  # noqa: F401

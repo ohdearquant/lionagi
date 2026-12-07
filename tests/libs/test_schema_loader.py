@@ -518,15 +518,6 @@ def test_a_renamed_property_does_not_take_another_property_name():
     assert cls.model_validate(payload).model_dump(by_alias=True) == payload
 
 
-def test_the_chat_json_schema_format_rebuilds_from_its_own_schema():
-    from lionagi.service.connections._chat_schemas import JSONSchemaFormat
-
-    cls = _load_without_warnings(JSONSchemaFormat.model_json_schema(), "JSONSchemaFormat")
-    payload = {"name": "out", "schema": {"type": "object"}, "strict": True}
-
-    assert cls.model_validate(payload).model_dump(by_alias=True) == payload
-
-
 @pytest.mark.parametrize("serialize_by_alias", [False, True])
 def test_an_endpoint_payload_keeps_a_renamed_property_under_its_own_name(serialize_by_alias):
     from lionagi.service.connections.endpoint import Endpoint

@@ -52,7 +52,7 @@ def test_schema_only_modules_have_no_registration_decorators() -> None:
     files = _schema_files()
     observed = {path.relative_to(REPO_ROOT).as_posix() for path in files}
     expected = {
-        "lionagi/service/connections/_chat_schemas.py",
+        "lionhub/src/lionhub/providers/_chat_schemas.py",
         "lionhub/src/lionhub/providers/openai/_audio_schemas.py",
         "lionhub/src/lionhub/providers/exa/_schemas.py",
         "lionhub/src/lionhub/providers/firecrawl/_schemas.py",

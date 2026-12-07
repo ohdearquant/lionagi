@@ -186,7 +186,7 @@
             "implementation": "lionhub.providers.openai.chat:OpenaiChatEndpoint",
             "kind": "api",
             "member": "CHAT",
-            "request_options": "lionagi.service.connections._chat_schemas:OpenAIChatCompletionsRequest",
+            "request_options": "lionhub.providers._chat_schemas:OpenAIChatCompletionsRequest",
             "requirements": [],
             "settings": {
               "api_key_env": "OPENAI_API_KEY",
@@ -573,7 +573,7 @@
             "implementation": "lionhub.providers.ollama.chat:OllamaChatEndpoint",
             "kind": "api",
             "member": "CHAT",
-            "request_options": "lionagi.service.connections._chat_schemas:OpenAIChatCompletionsRequest",
+            "request_options": "lionhub.providers._chat_schemas:OpenAIChatCompletionsRequest",
             "requirements": [
               {
                 "distribution": "ollama",
@@ -927,7 +927,7 @@
             "implementation": "lionhub.providers.nvidia_nim.chat:NvidiaNimChatEndpoint",
             "kind": "api",
             "member": "CHAT",
-            "request_options": "lionagi.service.connections._chat_schemas:OpenAIChatCompletionsRequest",
+            "request_options": "lionhub.providers._chat_schemas:OpenAIChatCompletionsRequest",
             "requirements": [],
             "settings": {
               "api_key_env": "NVIDIA_NIM_API_KEY",
@@ -1050,7 +1050,7 @@
             "implementation": "lionhub.providers.google.chat:GeminiChatEndpoint",
             "kind": "api",
             "member": "CHAT",
-            "request_options": "lionagi.service.connections._chat_schemas:OpenAIChatCompletionsRequest",
+            "request_options": "lionhub.providers._chat_schemas:OpenAIChatCompletionsRequest",
             "requirements": [],
             "settings": {
               "api_key_env": "GEMINI_API_KEY",
@@ -1170,7 +1170,7 @@
             "implementation": "lionhub.providers.groq.chat:GroqChatEndpoint",
             "kind": "api",
             "member": "CHAT",
-            "request_options": "lionagi.service.connections._chat_schemas:OpenAIChatCompletionsRequest",
+            "request_options": "lionhub.providers._chat_schemas:OpenAIChatCompletionsRequest",
             "requirements": [],
             "settings": {
               "api_key_env": "GROQ_API_KEY",
