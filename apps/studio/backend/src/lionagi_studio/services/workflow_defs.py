@@ -85,19 +85,25 @@ def _validate_graph_shape(spec: dict[str, Any]) -> None:
         if node_id in node_ids:
             raise ValueError(f"duplicate node id {node_id!r}")
         node_ids.add(node_id)
-        kind = node.get("kind")
-        if not isinstance(kind, str) or kind not in valid_kinds:
-            raise ValueError(
-                f"node {node_id!r} has invalid kind {kind!r}. Valid kinds: {sorted(valid_kinds)}"
-            )
-        if kind == "chat":
-            _validate_chat_config(node_id, node.get("config"))
-        pos = node.get("pos")
-        if not isinstance(pos, dict) or not all(
-            isinstance(pos.get(axis), int | float) and not isinstance(pos.get(axis), bool)
-            for axis in ("x", "y")
-        ):
-            raise ValueError(f"node {node_id!r} requires numeric pos.x and pos.y")
+        try:
+            kind = node.get("kind")
+            if not isinstance(kind, str) or kind not in valid_kinds:
+                raise ValueError(
+                    f"node {node_id!r} has invalid kind {kind!r}. Valid kinds: {sorted(valid_kinds)}"
+                )
+            if kind == "chat":
+                _validate_chat_config(node_id, node.get("config"))
+            pos = node.get("pos")
+            if not isinstance(pos, dict) or not all(
+                isinstance(pos.get(axis), int | float) and not isinstance(pos.get(axis), bool)
+                for axis in ("x", "y")
+            ):
+                raise ValueError(f"node {node_id!r} requires numeric pos.x and pos.y")
+        except ValueError as exc:
+            # The cause carries the node so a run or check-run refusal can point at it.
+            from .workflow_compile import WorkflowCompileError
+
+            raise ValueError(str(exc)) from WorkflowCompileError(str(exc), node_id=node_id)
 
     edge_ids: set[str] = set()
     for edge in edges:

@@ -2166,10 +2166,6 @@ _FLAG_KEY_LINE = re.compile(
 # The profile keys that limit what a child reads or writes; a profile that names one and cannot
 # be read is refused, since running it without them would widen the child's reads or writes.
 _READ_LIMIT_KEYS = ("deny_read", "read_roots", "read_only")
-# A line that sets one of those keys, in a mapping or a list item, quoted or not.
-_READ_LIMIT_KEY_LINE = re.compile(
-    rf"^[ \t]*(?:-[ \t]+)*[\"']?({'|'.join(_READ_LIMIT_KEYS)})[\"']?[ \t]*:", re.M
-)
 _LIGHT_WORKLOAD_LINE = re.compile(
     r"""^(?:workload|"workload"|'workload')[ \t]*:[ \t]+(?:light|"light"|'light')"""
     r"(?:[ \t]+(?:#[^\r\n]*)?)?\r?$",
@@ -2200,6 +2196,23 @@ _MODEL_KEY_LINE = re.compile(
 def _model_keys(block: str) -> set[str]:
     """Return the model and effort keys that lines of ``block`` set."""
     return {key for match in _MODEL_KEY_LINE.finditer(block) for key in match.groups() if key}
+
+
+_READ_LIMIT_KEY = "(" + "|".join(_READ_LIMIT_KEYS) + ")"
+# A line that sets a read limit as a key, in the same shapes as a tool field: a mapping or a
+# list item, quoted or not, with an anchor or tag, as an explicit ``?`` key, or as a key of a
+# flow mapping opened on that line. Each alternative captures the key it found.
+_READ_LIMIT_KEY_LINE = re.compile(
+    rf"^[ \t]*(?:-[ \t]+)*{_KEY_PROPERTIES}[\"']?{_READ_LIMIT_KEY}[\"']?[ \t]*:"
+    rf"|^[ \t]*(?:-[ \t]+)*\?[ \t]+{_KEY_PROPERTIES}[\"']?{_READ_LIMIT_KEY}\b"
+    rf"|\{{(?:[^{{}}\n]*,)?[ \t]*(?:\?[ \t]+)?{_KEY_PROPERTIES}[\"']?{_READ_LIMIT_KEY}[\"']?[ \t]*:",
+    re.M,
+)
+
+
+def _read_limit_keys(block: str) -> list[str]:
+    """Return the read-limit keys that lines of ``block`` set, in the order they appear."""
+    return [key for match in _READ_LIMIT_KEY_LINE.finditer(block) for key in match.groups() if key]
 
 
 def _contain_flag_values(block: str, *, root: Any = None) -> list[Any]:
@@ -2462,12 +2475,12 @@ def _check_readable_profile_settings(
     for opening_line, block in _profile_body_blocks(
         name, text[closing.end() :].splitlines(), line_offset=body_line_offset
     ):
-        if found := _READ_LIMIT_KEY_LINE.search(_with_unescaped_scalars(block)):
+        if keys := _read_limit_keys(_with_unescaped_scalars(block)):
             # Read as prompt text, a deny_read here would deny nothing, read_roots would leave
             # reads unrestricted, and read_only would leave the working directory writable.
             raise ConfigurationError(
                 f"agent profile {name!r}: the --- block on line "
-                f"{body_line_offset + opening_line + 1} sets {found.group(1)} outside the "
+                f"{body_line_offset + opening_line + 1} sets {keys[0]} outside the "
                 "leading frontmatter, where it would be ignored; move it to the top of the file"
             )
         reads, document = _read_profile_settings(name, block)
@@ -2546,8 +2559,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         """
         block = _with_unescaped_scalars(block)
         if key_lines_only:
-            found = _READ_LIMIT_KEY_LINE.search(block)
-            key = found.group(1) if found else None
+            key = next(iter(_read_limit_keys(block)), None)
         else:
             key = next((k for k in _READ_LIMIT_KEYS if k in block), None)
         if key == "deny_read":
@@ -2607,7 +2619,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         unescaped = _with_unescaped_scalars(block)
         declared = (
             set(_FLAG_KEY_LINE.findall(unescaped))
-            | set(_READ_LIMIT_KEY_LINE.findall(unescaped))
+            | set(_read_limit_keys(unescaped))
             | _model_keys(unescaped)
         )
         refuse_misplaced_tools(block, reads, document, opening)
