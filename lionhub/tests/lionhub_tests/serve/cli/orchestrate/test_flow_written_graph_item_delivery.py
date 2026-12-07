@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from types import SimpleNamespace
 
@@ -198,6 +199,28 @@ async def test_a_send_still_running_after_the_wait_is_ended_and_its_record_stays
 
     assert time.monotonic() - began < 20
     assert sorted(recorder.ended) == sorted(recorder.ids) == _IDS[:2] + ["item:run-test:F/c:1"]
+    assert _deliveries(_checkpoint(env.run.checkpoint_path)) == [{"state": "pending"}] * 3
+
+
+@pytest.mark.asyncio
+async def test_an_adapter_still_running_after_the_wait_is_ended_with_its_process(
+    tmp_path, monkeypatch, runtime
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    argv, _ = adapter(tmp_path, fail=-1)
+    env.item_sender = ItemSender(ResolvedNotifyHandler(argv=argv))
+    monkeypatch.setattr(flow_module, "ITEM_DELIVERY_WAIT_SECONDS", 2.0)
+
+    began = time.monotonic()
+    await _run(env, _source(tmp_path))
+
+    assert time.monotonic() - began < 20
+    # One adapter process per event, all started together, and none outlives the wait.
+    pids = sorted(int(path.name.split("-")[1]) for path in tmp_path.glob("pid-*"))
+    assert len(pids) == 3, pids
+    for pid in pids:
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
     assert _deliveries(_checkpoint(env.run.checkpoint_path)) == [{"state": "pending"}] * 3
 
 

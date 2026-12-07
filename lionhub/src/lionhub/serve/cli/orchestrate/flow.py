@@ -1255,7 +1255,8 @@ def _seed_listings(
     A new run (*fresh* is its checked graph) keeps each listing its graph's flow nodes took
     in the run directory, under the digest the plan entry carries. A resume reads each back
     from the directory of the run it resumes, checked against that digest and the seed's
-    path, and is refused when one is missing or differs.
+    path, and is refused when one is missing or differs; it then keeps the listing in its
+    own run directory, which a resume of it reads.
     """
     records = [
         entry["controller"]["seed"]
@@ -1280,9 +1281,19 @@ def _seed_listings(
         return listings
     for record in records:
         try:
-            listings[record["sha256"]] = read_seed_listing(root, record)
+            listing = read_seed_listing(root, record)
         except WorkspaceFileError as exc:
             raise FlowResumeError(f"Cannot resume this written-graph run: {exc}") from None
+        # A resume is a run of its own: it keeps the listing in its own directory, so a
+        # resume of it reads the listing from there.
+        try:
+            write_seed_listing(env.run.state_root, listing)
+        except (OSError, WorkspaceFileError) as exc:
+            raise FlowResumeError(
+                f"Cannot resume this written-graph run: the listing of the seed "
+                f"{listing['path']!r} cannot be kept in the run directory: {exc}"
+            ) from None
+        listings[record["sha256"]] = listing
     return listings
 
 

@@ -1268,8 +1268,9 @@ def check_graph_seeds(source: GraphSource) -> GraphSource:
     its flow node counted, may not exceed ``max_seed_total_bytes`` in the global settings
     file (default 8 GiB), since a run removes no workspace; the refusal shows the
     multiplication. The returned source holds, in ``seeds``, each seeding node's listing,
-    which the run keeps in its directory under the digest its plan entry carries: every item
-    workspace is checked against it, and the seed is not walked again. The flow nodes of every file a flow node runs are listed the same
+    which every run of the graph, a resume included, keeps in its own directory under the
+    digest its plan entry carries: every item workspace is checked against it, and the seed
+    is not walked again. The flow nodes of every file a flow node runs are listed the same
     way. A graph without a seed is returned unchanged.
     """
     seeded = [

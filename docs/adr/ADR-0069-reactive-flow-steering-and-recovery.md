@@ -1359,10 +1359,11 @@ descriptor opened without following links and checks it
 against that list; a difference fails the item with reason `seed.changed`. A seed is chosen over
 a first node that copies files in because the checked child runs again for every check, so such a
 node would overwrite each repair's change unless every setup were written to be idempotent.
-The listing is kept in the run directory as `seed-listings/<sha256>.json`, named by the sha256 of
-its bytes and created exclusively with owner-only mode, and the flow node's plan entry carries the
-seed's path and that sha256 instead of the listing. A resume reads the listing from the run
-directory and is refused when it is missing, does not match that sha256 or lists another seed.
+Every run of the graph, a resume included, keeps the listing in its own run directory as
+`seed-listings/<sha256>.json`, named by the sha256 of its bytes and created exclusively with
+owner-only mode, and the flow node's plan entry carries the seed's path and that sha256 instead of
+the listing. A resume reads the listing from the directory of the run it resumes and is refused
+when it is missing, does not match that sha256 or lists another seed.
 
 Workspaces are
 never deleted by the run: every item reports `workspace: retained, cleanup: not_requested`, and an
@@ -1438,15 +1439,16 @@ adapter as the run's own terminal notice and kept out of the run's terminal-call
 an item is not a terminal entity of the run. An exec adapter gets the event's payload on stdin,
 which carries the event id as `item.event_id`; a `--notify` adapter also finds the id in its
 environment as `LIONAGI_NOTIFY_EVENT_ID`, beside the payload, status and invocation id the run's own
-notice gives it. An event is recorded `pending` and sent without holding its flow node. A send is
-tried at most 3 times, pausing 1 s after the first failed attempt and 4 s after the second, every
-attempt under the same event id; a receiver that must not act twice deduplicates on it. An attempt
-is delivered when the adapter exits 0, and fails when it exits otherwise, outlives its 10 s budget
-or cannot be started. The checkpoint records `delivered` with the attempts it took, or `failed`
-with the attempts and the last attempt's reason and exit code. A failed delivery changes no item's
-or run's status. A python adapter is never called for an item event: each event is recorded
-`not_sent`, reason `item_delivery_needs_exec_adapter`, and a run with items and a python adapter
-is warned once when it starts.
+notice gives it. An event is recorded `pending` and sent without holding its flow node. The events
+a flow node's controller writes, or a resume sends again, are sent at the same time, one adapter
+process per event. A send is tried at most 3 times, pausing 1 s after the first failed attempt and
+4 s after the second, every attempt under the same event id; a receiver that must not act twice
+deduplicates on it. An attempt is delivered when the adapter exits 0, and fails when it exits
+otherwise, outlives its 10 s budget or cannot be started. The checkpoint records `delivered` with
+the attempts it took, or `failed` with the attempts and the last attempt's reason and exit code. A
+failed delivery changes no item's or run's status. A python adapter is never called for an item
+event: each event is recorded `not_sent`, reason `item_delivery_needs_exec_adapter`, and a run
+with items and a python adapter is warned once when it starts.
 
 Before its own terminal notice the run waits for its item events' sends for at most 35 s, the 3
 attempts' 10 s budgets and the two pauses

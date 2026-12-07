@@ -27,12 +27,13 @@ from lionhub.state.lifecycle import notify_settings
 from lionhub.state.lifecycle.callbacks import HANDLER_BUDGET_SECONDS
 from lionhub.state.lifecycle.notify_settings import ResolvedNotifyHandler
 
-# Logs each call it gets, as one JSON line, and exits 7 for its first *fail* calls; a
-# negative *fail* sleeps past any budget.
+# Leaves a pid-<pid> file beside its log, logs each call it gets, as one JSON line, and exits 7
+# for its first *fail* calls; a negative *fail* sleeps past any budget.
 _ADAPTER = """
 import json, os, sys, time
 from pathlib import Path
 log, fail = Path(sys.argv[1]), int(sys.argv[2])
+(log.parent / f"pid-{os.getpid()}").write_text("")
 if fail < 0:
     time.sleep(60)
 keys = ("LIONAGI_NOTIFY_EVENT_ID", "LIONAGI_NOTIFY_STATUS", "LIONAGI_NOTIFY_PAYLOAD",
