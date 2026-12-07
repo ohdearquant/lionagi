@@ -232,15 +232,41 @@ async def test_the_command_holds_only_its_input_and_two_pipes(tmp_path):
 @pytest.mark.asyncio
 async def test_the_start_is_reported_with_the_group_before_the_deadline_runs(tmp_path):
     seen: list[dict] = []
+    reported = tmp_path / "reported"
 
     async def on_started(group: dict) -> None:
         seen.append(dict(group))
+        reported.write_text("")
 
-    await _run(tmp_path, [PY, "-c", "pass"], on_started=on_started)
+    # The leader runs until the report is made, so its start time is read while it lives: a
+    # leader that has exited and been collected before the read has no start time to report.
+    script = f"import os, time\nwhile not os.path.exists({str(reported)!r}): time.sleep(0.01)\n"
+    await _run(tmp_path, [PY, "-c", script], on_started=on_started)
     assert len(seen) == 1
     group = seen[0]
     assert group["pgid"] == group["pid"]
     assert isinstance(group["start_time"], float)
+
+
+@pytest.mark.asyncio
+async def test_a_leader_gone_before_its_start_is_read_is_reported_without_one(
+    tmp_path, monkeypatch
+):
+    # The start time cannot be read once the leader has been collected, which the event
+    # loop's child watcher may do before the runner reads it. The report says so, and the
+    # command still runs to its result.
+    monkeypatch.setattr(command_module, "observe_process_group_leader", lambda *a, **k: None)
+    seen: list[dict] = []
+
+    async def on_started(group: dict) -> None:
+        seen.append(dict(group))
+
+    result = await _run(tmp_path, [PY, "-c", "print('ran')"], on_started=on_started)
+    assert [group["start_time"] for group in seen] == [None]
+    assert seen[0]["pgid"] == seen[0]["pid"]
+    assert result["status"] == "completed"
+    assert _text(result, "stdout") == "ran\n"
+    assert result["group_gone"] is True
 
 
 @pytest.mark.asyncio
