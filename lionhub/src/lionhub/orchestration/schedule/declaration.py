@@ -795,12 +795,14 @@ async def create_quick_schedule(
 
     existing = await db.get_schedule_by_name(qualified_name)
     if existing is not None:
+        conflict = _declared_pair_conflict(existing, resolved)
         raise ScheduleSetError(
             [
                 (
                     qualified_name,
                     f"a schedule named {qualified_name!r} already exists "
-                    f"(id={existing['id']}, managed_by={existing.get('managed_by')!r})",
+                    f"(id={existing['id']}, managed_by={existing.get('managed_by')!r})"
+                    + (f"; {conflict}" if conflict else ""),
                 )
             ]
         )
@@ -1678,6 +1680,36 @@ def _refuse_shared_rows(plan: list[PlanEntry]) -> None:
             )
 
 
+def _declared_pair(project: str | None, name: str | None) -> str:
+    return f"project {project!r}, name {name!r}"
+
+
+def _declared_pair_conflict(row: dict[str, Any], resolved: ResolvedMember) -> str | None:
+    """Why *resolved* cannot take the row stored under its name, or None.
+
+    A row name joins a project (or ``global``) and a member name with '/', and a '/'
+    inside either part makes two different pairs join to one name. The row records
+    the pair it was declared from; a member whose pair differs is a different
+    schedule. A row written before those columns existed records no name and is
+    not compared.
+    """
+    recorded_name = row.get("declared_name")
+    if recorded_name is None:
+        return None
+    recorded = (row.get("declared_project"), recorded_name)
+    declared = (
+        resolved.db_fields.get("declared_project"),
+        resolved.db_fields.get("declared_name"),
+    )
+    if recorded == declared:
+        return None
+    return (
+        f"{row['name']} is stored for the schedule declared as {_declared_pair(*recorded)}; "
+        f"this member is {_declared_pair(*declared)}, which joins to the same name. "
+        "Rename the member or the project so the two names differ"
+    )
+
+
 async def build_plan(
     db: StateDB,
     doc: ScheduleSetDocument,
@@ -1717,6 +1749,10 @@ async def build_plan(
                     candidate, resolved, qualified, owner_key, is_global=is_global
                 )
             )
+            continue
+        conflict = _declared_pair_conflict(existing_row, resolved)
+        if conflict is not None:
+            plan.append(PlanEntry(qualified, "ERROR", detail=conflict))
             continue
         if existing_row.get("owner_key") != owner_key:
             if adopt:
