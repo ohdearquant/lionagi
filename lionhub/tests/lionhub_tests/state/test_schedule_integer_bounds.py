@@ -21,6 +21,10 @@ pytest.importorskip("fastapi", reason="studio extra not installed")
 pytest.importorskip("croniter", reason="studio extra not installed")
 
 from lionhub.orchestration.schedule.declaration import Policies  # noqa: E402
+from lionhub.orchestration.scheduler.engine import scheduler  # noqa: E402
+from lionhub.orchestration.scheduler.scheduler_state import (  # noqa: E402
+    _DBSchedulerStateService,
+)
 from lionhub.serve.daemon.services.schedules import create_schedule, update_schedule  # noqa: E402
 from lionhub.state.db import StateDB  # noqa: E402
 
@@ -64,6 +68,12 @@ async def _store(backend: str, tmp_path, request, monkeypatch):
         monkeypatch.setattr(
             "lionhub.state.db.settings", SimpleNamespace(LIONAGI_STATE_DB_URL=target)
         )
+        # Updating a cron row recomputes its next fire through the scheduler, whose service
+        # keeps one store open for the daemon's life. The test gives it a service of its own
+        # and closes it before the database is dropped.
+        service = _DBSchedulerStateService(persistent=True)
+        monkeypatch.setattr(scheduler, "_svc", service)
+        cleanup.push_async_callback(service.close)
         yield target
 
 
