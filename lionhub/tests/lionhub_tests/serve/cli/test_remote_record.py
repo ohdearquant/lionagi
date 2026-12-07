@@ -349,22 +349,29 @@ def test_a_row_another_path_closed_has_its_run_json_closed_with_the_rows_status(
 
 
 class _UnmovedDB:
-    """A store whose status update moves nothing, as when a transition is refused, while
-    every read goes to the real store."""
+    """A store whose status update moves nothing, as when a transition is refused, and whose
+    row reads *reads* when that is given; every other call goes to the real store."""
 
-    def __init__(self, db: Any) -> None:
+    def __init__(self, db: Any, reads: str | None = None) -> None:
         self._db = db
+        self._reads = reads
 
     async def update_status(self, *args: Any, **kwargs: Any) -> bool:
         return False
+
+    async def get_invocation(self, row_id: str) -> dict[str, Any]:
+        found = await self._db.get_invocation(row_id)
+        return found if self._reads is None else {**found, "status": self._reads}
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._db, name)
 
 
+# None reads the real row, which runs; "pending" stands for any other status that is not terminal.
+@pytest.mark.parametrize("reads", [None, "pending"])
 @pytest.mark.parametrize("given", [{"outputs": [{"path": "a.md"}]}, {}])
-def test_a_row_that_did_not_move_and_still_runs_leaves_its_run_json_running(
-    home: Path, caplog: pytest.LogCaptureFixture, given: dict[str, Any]
+def test_a_row_that_did_not_move_and_is_not_terminal_leaves_its_run_json_running(
+    home: Path, caplog: pytest.LogCaptureFixture, given: dict[str, Any], reads: str | None
 ) -> None:
     rec = record.start_run({"remote": "legbox", "remote_invocation_id": INV})
     _remote_row("aaaa0001aaaa0001", INV, caller=current_pid_markers())
@@ -373,7 +380,9 @@ def test_a_row_that_did_not_move_and_still_runs_leaves_its_run_json_running(
 
     async def _close() -> bool:
         async with StateDB() as db:
-            return await record.close_row(_UnmovedDB(db), row, "completed", actor="test", **given)
+            return await record.close_row(
+                _UnmovedDB(db, reads), row, "completed", actor="test", **given
+            )
 
     assert asyncio.run(_close()) is False
     assert _row("aaaa0001aaaa0001")["status"] == "running"

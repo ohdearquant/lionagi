@@ -175,8 +175,8 @@ async def close_row(
 
     The row's run.json is closed with the status the row ends up holding, and with *outputs*
     and *error* when they are given: *status* when the row moved, and the row's own status,
-    read back, when another path had already closed it. A row that did not move and still
-    reads running leaves its run.json running too. A run.json left open or not written is
+    read back, when another path had already closed it. A row that did not move and holds no
+    terminal status leaves its run.json open. A run.json left open or not written is
     named in a warning when it was to carry *outputs* or *error*, which the row does not hold.
     Returns whether the row moved.
     """
@@ -200,9 +200,11 @@ async def close_row(
         return bool(moved)
     held = status
     if not moved:
+        from lionhub.state.db import INVOCATION_TERMINAL_STATUSES
+
         current = await db.get_invocation(row["id"])
         held = current.get("status") if current else None
-        if not isinstance(held, str) or held == "running":
+        if held not in INVOCATION_TERMINAL_STATUSES:
             if outputs is not None or error is not None:
                 warn(f"run {run_id}: run.json was not closed (the row reads {held!r})")
             return False
