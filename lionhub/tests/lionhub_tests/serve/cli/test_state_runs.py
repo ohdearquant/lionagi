@@ -204,6 +204,64 @@ def test_a_run_between_two_sessions_is_refused(runs_root, monkeypatch, capsys):
     assert "no command settles it" in err
 
 
+@pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
+def test_a_run_ended_by_its_own_finalize_is_listed_finished_and_removed(
+    runs_root, monkeypatch, capsys, status
+):
+    """The word the orchestration finalize writes into run.json is one this command reads as
+    an end: a run allocated, persisted and ended through start_live_persist and
+    stop_live_persist, with no run.json written by hand."""
+    from unittest.mock import MagicMock
+
+    from lionagi import Branch
+    from lionagi.session.session import Session
+    from lionhub.orchestration import runs
+    from lionhub.serve.cli.orchestrate._orchestration import (
+        OrchestrationEnv,
+        start_live_persist,
+        stop_live_persist,
+    )
+
+    monkeypatch.setattr(runs, "_ALLOCATED_RUN_ID", None)
+    monkeypatch.setattr(runs, "_ALLOCATED_ARTIFACT_ROOT", None)
+    monkeypatch.delenv("LIONAGI_RUN_ID", raising=False)
+    run = runs.allocate_run()
+    orc_branch = Branch(name="orchestrator")
+    env = OrchestrationEnv(
+        run=run,
+        session=Session(default_branch=orc_branch),
+        orc_branch=orc_branch,
+        builder=MagicMock(),
+        orc_profile=None,
+        orc_profile_name=None,
+        default_model_spec="claude",
+        bare=False,
+        effort=None,
+        theme=None,
+        yolo=False,
+        bypass=False,
+        verbose=False,
+        fast=False,
+        cwd=None,
+    )
+
+    async def start_then_end() -> str:
+        await start_live_persist(env, invocation_kind="fanout")
+        return await stop_live_persist(env, status=status)
+
+    final = run_async(start_then_end())
+    written = json.loads((run.state_root / "run.json").read_text())["status"]
+
+    assert written == final == status
+    assert main(["state", "runs", "list"]) == 0
+    line = next(
+        line for line in capsys.readouterr().out.splitlines() if line.startswith(run.run_id)
+    )
+    assert line.split("\t")[1:3] == [status, "store"]
+    assert _remove(run.run_id) == 0
+    assert not os.path.lexists(run.state_root)
+
+
 @pytest.mark.parametrize("manifest_status", ["running", "pending", "waiting"])
 def test_ended_sessions_with_a_live_run_json_are_refused_naming_both(
     runs_root, capsys, manifest_status
