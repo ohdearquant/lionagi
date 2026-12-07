@@ -365,6 +365,20 @@ class CheckpointWriter:
             )
             return revision
 
+    async def record_delivery(self, event_id: str, delivery: dict[str, Any]) -> None:
+        """Write *delivery* over the delivery of the item event *event_id* in the outbox, and
+        persist it (ADR-0069 Amendment 6 H8). The item rows and the manifest revision stay as
+        they are.
+        """
+        async with self._lock:
+            events = [
+                {**event, "delivery": dict(delivery)} if event["event_id"] == event_id else event
+                for event in self.item_events
+            ]
+            await self._write_locked(
+                items=self.items, item_events=events, manifest_revision=self.manifest_revision
+            )
+
     async def flush(self) -> None:
         """Persist the current state without changing any op entry."""
         async with self._lock:

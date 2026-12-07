@@ -1359,6 +1359,11 @@ descriptor opened without following links and checks it
 against that list; a difference fails the item with reason `seed.changed`. A seed is chosen over
 a first node that copies files in because the checked child runs again for every check, so such a
 node would overwrite each repair's change unless every setup were written to be idempotent.
+Every run of the graph, a resume included, keeps the listing in its own run directory as
+`seed-listings/<sha256>.json`, named by the sha256 of its bytes and created exclusively with
+owner-only mode, and the flow node's plan entry carries the seed's path and that sha256 instead of
+the listing. A resume reads the listing from the directory of the run it resumes and is refused
+when it is missing, does not match that sha256 or lists another seed.
 
 Workspaces are
 never deleted by the run: every item reports `workspace: retained, cleanup: not_requested`, and an
@@ -1425,14 +1430,44 @@ skipped items included, written to the checkpoint with the item's terminal state
 the run's terminal notice payload
 (`lionhub/src/lionhub/state/lifecycle/notify_settings.py::build_terminal_notice_payload`) with an
 `item` member: the scope path, the item id, the execution number, the manifest revision and a stable
-event id. The caller's `correlation_id` is kept as given. The event is sent through the run's own
-notifier, if one is configured, with retries under the same event id; a receiver that must not act
-twice deduplicates on it. Each event's delivery is recorded in the checkpoint; a resume sends
-again only the events not recorded as delivered, under their own ids, and makes no new event for a
-finished item. Nothing in a graph names a recipient or a notifier command. A `li o flow --graph`
-run has no notifier: its events are written to the checkpoint's event outbox as `not_configured`
-and none is sent. Until item delivery is built (H13 step 3.3), a run with a notifier records each
-event `not_sent`, reason `item_delivery_not_built`, and sends none.
+event id. The caller's `correlation_id` is kept as given. Nothing in a graph names a recipient or a
+notifier command. A `li o flow --graph` run has no notifier: its events are written to the
+checkpoint's event outbox as `not_configured` and none is sent.
+
+A run with a notifier sends each event through it, by a second sender built from the same resolved
+adapter as the run's own terminal notice and kept out of the run's terminal-callback registry, since
+an item is not a terminal entity of the run. An exec adapter gets the event's payload on stdin,
+which carries the event id as `item.event_id`; a `--notify` adapter also finds the id in its
+environment as `LIONAGI_NOTIFY_EVENT_ID`, beside the payload, status and invocation id the run's own
+notice gives it. An event is recorded `pending` and sent without holding its flow node. The events
+a flow node's controller writes, or a resume sends again, are sent at the same time, one adapter
+process per event. A send is tried at most 3 times, pausing 1 s after the first failed attempt and
+4 s after the second, every attempt under the same event id; a receiver that must not act twice
+deduplicates on it. An attempt is delivered when the adapter exits 0, and fails when it exits
+otherwise, outlives its 10 s budget or cannot be started. The checkpoint records `delivered` with
+the attempts it took, or `failed` with the attempts and the last attempt's reason and exit code. A
+failed delivery changes no item's or run's status. A python adapter is never called for an item
+event: each event is recorded `not_sent`, reason `item_delivery_needs_exec_adapter`, and a run
+with items and a python adapter is warned once when it starts.
+
+Before its own terminal notice the run waits for its item events' sends for at most 35 s, the 3
+attempts' 10 s budgets and the two pauses
+(`lionhub/src/lionhub/serve/cli/orchestrate/_item_notify.py::ITEM_DELIVERY_WAIT_SECONDS`). A send
+still running then is ended with its adapter's process group, and a run cut short ends its sends
+at once. An event whose send was ended this way, or by a cancellation during the wait, keeps the
+record last written, never `delivered`. A cancelled run writes each item it cut, one with a node
+started and not ended, as `cancelled`, with its event under that execution's own number; an item
+none of whose nodes started is left as it was.
+
+A resume whose notifier sends, before any node starts, sends every event in the outbox not
+recorded `delivered`, whatever it was recorded as (`not_configured`, `not_sent`, `pending` or
+`failed`), each under its own id, and waits for those sends as above, so a cancelled item's event
+goes out before the item's next execution starts. A resume with no notifier, or a python adapter,
+changes no record. A resume makes no new event for an execution that has one. An item's first
+execution is its nodes' latest execution. After that, an item whose nodes are at the executions its
+latest event recorded is still in that execution, and one with a node run since is in the next, or
+in its nodes' latest when that is higher, so each run of an item gets its own event even when a
+node run again leaves the item's latest node number where it was.
 
 The run directory holds `child-flows.json` (`schema_version` 1), rewritten atomically after each
 item's state changes, with every item listed from the start as `pending`. Each row has the scope
@@ -1542,7 +1577,8 @@ node; they cannot be refused before the record exists.
 - A command may read any file the user can read apart from the sign-in paths H3 denies; the policy
   bounds its writes, its network and those reads only.
 - Items and topology are fixed at submit. A runtime list of items is a separate decision.
-- A notice is written once per item execution; delivery to a receiver is at least once.
+- A notice is written once per item execution. Delivery to a receiver is at least once for an
+  event recorded `delivered`; one left `pending` or `failed` is sent again only by a resume.
 - A command's own side effects are not undone or deduplicated by a resume.
 - Workspaces are kept; deleting them is not part of this amendment.
 - The executable is checked by path and digest before each launch, and the resolved path that
@@ -1595,7 +1631,9 @@ node; they cannot be refused before the record exists.
   status shows what each sent.
 - L19: every item, a failed and a skipped one included, has one event and one manifest row; a
   resume makes no new event for a finished item.
-- L19 delivery: a resume sends again, under the same id, only an event not recorded as delivered.
+- L19 delivery: a resume sends again, under the same id, only an event not recorded as delivered;
+  a failed delivery changes no status; an item a cancellation cut is written `cancelled`, and its
+  event is sent before the item runs again.
 - Commands at the edges: a run killed while a command runs is resumed with that group ended and
   the command `uncertain`, its dependents skipped and its item's event written; a recorded group
   id that now belongs to another live process is not signalled, and the command is recorded

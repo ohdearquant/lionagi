@@ -5,8 +5,9 @@
 Every item of a flow node is listed pending in the run's ``child-flows.json`` from the start.
 Once its flow node's controller has run, each item has one manifest row and one terminal event
 per execution, a failed and a skipped item included, and a resume makes no new event for an
-execution that has one. Item delivery is not built: with a notifier an event is recorded
-``not_sent``, without one ``not_configured``.
+execution that has one. Without a notifier an event is recorded ``not_configured``, and with
+a python adapter, which is never called for an item event, ``not_sent``; sending through an
+exec adapter is in ``test_flow_written_graph_item_delivery``.
 """
 
 from __future__ import annotations
@@ -21,8 +22,13 @@ import pytest
 from lionhub.orchestration.flow.checkpoint import CHILD_FLOWS_FILENAME
 from lionhub.orchestration.flow.graph import load_graph
 from lionhub.serve.cli.orchestrate import flow as flow_module
+from lionhub.serve.cli.orchestrate._item_notify import ItemSender
 from lionhub.serve.cli.orchestrate.flow import FlowResumeError, _checkpoint_items
-from lionhub.state.lifecycle.notify_settings import SCHEMA_VERSION, TerminalNoticeContext
+from lionhub.state.lifecycle.notify_settings import (
+    SCHEMA_VERSION,
+    ResolvedNotifyHandler,
+    TerminalNoticeContext,
+)
 
 from .test_flow_written_graph import runtime as runtime  # noqa: F401 -- fixture
 from .test_flow_written_graph_flow_nodes import (
@@ -223,11 +229,13 @@ async def test_a_resume_makes_an_event_only_for_an_items_new_execution(
 
 
 @pytest.mark.asyncio
-async def test_with_a_notifier_each_event_is_recorded_not_sent_with_the_runs_notice_facts(
+async def test_with_a_python_adapter_each_event_is_recorded_not_sent_and_the_run_is_told_once(
     tmp_path, monkeypatch, runtime
 ):
     env, _, _ = _env(tmp_path, monkeypatch)
-    env.item_notifier = True
+    env.item_sender = ItemSender(ResolvedNotifyHandler(python_ref="adapters:notify"))
+    warned: list[str] = []
+    monkeypatch.setattr(flow_module, "_warn", warned.append)
     env.item_notice_context = TerminalNoticeContext(
         run_id="run-9",
         label="nightly",
@@ -245,8 +253,12 @@ async def test_with_a_notifier_each_event_is_recorded_not_sent_with_the_runs_not
         "item:run-9:F/b:1",
         "item:run-9:F/c:1",
     ]
+    assert len(warned) == 1 and "python adapter" in warned[0], warned
     for event in events:
-        assert event["delivery"] == {"state": "not_sent", "reason": "item_delivery_not_built"}
+        assert event["delivery"] == {
+            "state": "not_sent",
+            "reason": "item_delivery_needs_exec_adapter",
+        }
         payload = event["payload"]
         facts = ("run_id", "label", "sender", "cwd", "output_dir", "correlation_id")
         assert tuple(payload[key] for key in facts) == (

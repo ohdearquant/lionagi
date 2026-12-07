@@ -312,6 +312,7 @@ def register_flow_notify_scope(
     run: RunDir | None = None,
     final_response: Callable[[], str | None] | None = None,
     notice_context: TerminalNoticeContext | None = None,
+    on_resolved: Callable[[ResolvedNotifyHandler], None] | None = None,
 ) -> str | None:
     """Register the `--notify` legacy-payload adapter scoped to this run's
     own terminal entity. Returns the registration name (pass to
@@ -326,6 +327,9 @@ def register_flow_notify_scope(
     handler could not be built from it. A caller bound to a run passes this to
     record the refusal; without it, asking for a notifier and being refused
     looks exactly like never having asked, since both return ``None``.
+
+    *on_resolved*, if given, is called with the resolved spec once the adapter is
+    registered, so the run can send its other notices through the same adapter.
     """
 
     def _report(reason: str) -> None:
@@ -369,6 +373,8 @@ def register_flow_notify_scope(
         ids=[entity_id],
         override=True,
     )
+    if on_resolved is not None:
+        on_resolved(resolved)
     return name
 
 

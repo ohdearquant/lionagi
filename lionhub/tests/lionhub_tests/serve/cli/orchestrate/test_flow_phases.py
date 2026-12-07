@@ -101,7 +101,9 @@ def _make_env(
         node_artifacts={},
         flow_items={},
         item_notice_context=None,
-        item_notifier=False,
+        item_sender=None,
+        item_sends=set(),
+        seed_listings={},
     )
 
 

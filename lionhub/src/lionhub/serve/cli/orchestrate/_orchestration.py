@@ -640,10 +640,14 @@ class OrchestrationEnv:
     scope_nodes: dict[str, list[str]] = field(default_factory=dict)
     node_artifacts: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Each item's id by scope, which the run's manifest lists from the start; the run's notice
-    # facts an item's terminal event carries; and whether the run has a notifier (H8).
+    # facts an item's terminal event carries; the run's notifier for its item events, if it
+    # has one, and those events' sends in flight (H8).
     flow_items: dict[str, str] = field(default_factory=dict)
     item_notice_context: Any = None
-    item_notifier: bool = False
+    item_sender: Any = None
+    item_sends: set[Any] = field(default_factory=set)
+    # Each seed listing a flow node's plan entry names, by its sha256 (H6).
+    seed_listings: dict[str, Any] = field(default_factory=dict)
 
     def expect_worker(self, agent_id: str) -> None:
         """Declare that this run intends to run a worker under *agent_id*."""

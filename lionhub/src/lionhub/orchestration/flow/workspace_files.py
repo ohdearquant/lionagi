@@ -12,7 +12,9 @@ that descriptor, so a link or a special file put in place of a listed file is ne
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import json
 import os
 import secrets
 import stat
@@ -29,16 +31,21 @@ __all__ = (
     "MAX_ARTIFACT_FILES",
     "MAX_SEED_BYTES",
     "MAX_SEED_FILES",
+    "SEED_LISTINGS_DIRNAME",
     "Collection",
     "WorkspaceFileError",
     "collect_artifacts",
     "copy_seed",
     "list_seed",
     "open_replacing",
+    "read_seed_listing",
     "replace_file",
     "replace_file_in",
+    "seed_listing_record",
     "valid_artifact_records",
     "valid_seed_listing",
+    "valid_seed_record",
+    "write_seed_listing",
 )
 
 # What one seed may hold (H6, H10 group 10).
@@ -49,6 +56,8 @@ MAX_ARTIFACT_FILES = 1024
 MAX_ARTIFACT_BYTES = 256 * 1024**2
 # The directory of a run's state root that holds its artifacts, out of every child's reach.
 ARTIFACT_STORE_DIRNAME = "artifact-store"
+# The directory of a run's state root that keeps each seed listing, named by its sha256.
+SEED_LISTINGS_DIRNAME = "seed-listings"
 
 _CHUNK = 1024 * 1024
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
@@ -64,6 +73,7 @@ class WorkspaceFileError(ValueError):
     """A seed holds what a run does not copy, or changed since it was listed.
 
     ``rule`` names why: ``seed``, ``seed-entry`` or ``seed-too-large`` when it is listed,
+    ``seed-listing`` when the run directory's copy of its listing is not the one recorded,
     ``seed.changed`` when it is copied.
     """
 
@@ -261,6 +271,134 @@ def valid_seed_listing(record: Any) -> bool:
         and set(entry["sha256"]) <= _HEX
         for entry in record["files"]
     )
+
+
+def _seed_listing_bytes(listing: Mapping[str, Any]) -> bytes:
+    """The bytes a run keeps of a seed *listing*: its JSON, keys sorted, without spaces."""
+    return json.dumps(listing, sort_keys=True, separators=(",", ":")).encode()
+
+
+def seed_listing_record(listing: Mapping[str, Any]) -> dict[str, str]:
+    """What a flow node's plan entry carries of its seed *listing* (H6): the seed's path and
+    the sha256 of the listing's bytes, the name the run directory keeps the listing under
+    (:func:`write_seed_listing`)."""
+    digest = hashlib.sha256(_seed_listing_bytes(listing)).hexdigest()
+    return {"path": listing["path"], "sha256": digest}
+
+
+def valid_seed_record(record: Any) -> bool:
+    """Whether *record* has the shape :func:`seed_listing_record` gives."""
+    return (
+        isinstance(record, dict)
+        and set(record) == {"path", "sha256"}
+        and isinstance(record["path"], str)
+        and os.path.isabs(record["path"])
+        and isinstance(record["sha256"], str)
+        and len(record["sha256"]) == 64
+        and set(record["sha256"]) <= _HEX
+    )
+
+
+def _read_listing(dir_fd: int, name: str, where: Path) -> bytes:
+    """The bytes of the listing *name* in the directory *dir_fd* (which is *where*), read
+    through a descriptor checked to be a regular file with one link."""
+    try:
+        fd, _ = _open_regular(dir_fd, name)
+    except _RefusedError as refused:
+        raise WorkspaceFileError(
+            "seed-listing",
+            f"the seed listing {str(where / name)!r} cannot be read: {refused.what}",
+        ) from None
+    chunks: list[bytes] = []
+    try:
+        while chunk := os.read(fd, _CHUNK):
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    return b"".join(chunks)
+
+
+def write_seed_listing(directory: str | os.PathLike[str], listing: Mapping[str, Any]) -> Path:
+    """Keep the seed *listing* in the run directory *directory* as
+    ``seed-listings/<sha256>.json``, named by the digest :func:`seed_listing_record` gives
+    (H6), so a checkpoint carries the digest and never the listing.
+
+    The file is created owner-only and exclusively, without following a link. One already
+    there holding the same bytes (two flow nodes with one seed, or the same run's directory
+    written twice) is kept. Returns the file's path.
+
+    Raises:
+        WorkspaceFileError: ``seed-listing`` when a file of that name holds other bytes or
+            is not a regular file with one link.
+        OSError: when the directory or the file cannot be made or written.
+    """
+    data = _seed_listing_bytes(listing)
+    where = Path(directory) / SEED_LISTINGS_DIRNAME
+    name = f"{hashlib.sha256(data).hexdigest()}.json"
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(where, 0o700)
+    dir_fd = os.open(where, _DIR_FLAGS)
+    try:
+        try:
+            fd = os.open(name, _CREATE_FLAGS, 0o600, dir_fd=dir_fd)
+        except FileExistsError:
+            if _read_listing(dir_fd, name, where) == data:
+                return where / name
+            raise WorkspaceFileError(
+                "seed-listing",
+                f"{str(where / name)!r} already exists and does not hold this seed listing",
+            ) from None
+        try:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view) :]
+        finally:
+            os.close(fd)
+    finally:
+        os.close(dir_fd)
+    return where / name
+
+
+def read_seed_listing(directory: str | os.PathLike[str], record: Mapping[str, Any]) -> Any:
+    """The seed listing a plan entry's *record* names, read from the run directory
+    *directory* (H6): ``seed-listings/<sha256>.json``, opened without following a link and
+    checked against the record's sha256, the shape :func:`list_seed` gives and the record's
+    path.
+
+    Raises:
+        WorkspaceFileError: ``seed-listing`` when the file is missing, is not a regular file
+            with one link, or holds anything but the listing the record names.
+    """
+    where = Path(directory) / SEED_LISTINGS_DIRNAME
+    name = f"{record['sha256']}.json"
+    try:
+        dir_fd = os.open(where, _DIR_FLAGS)
+    except OSError as exc:
+        raise WorkspaceFileError(
+            "seed-listing",
+            f"the run's seed listings {str(where)!r} cannot be opened: {exc.strerror}",
+        ) from None
+    try:
+        data = _read_listing(dir_fd, name, where)
+    finally:
+        os.close(dir_fd)
+    if hashlib.sha256(data).hexdigest() != record["sha256"]:
+        raise WorkspaceFileError(
+            "seed-listing",
+            f"the seed listing {str(where / name)!r} does not match the digest its plan "
+            "entry recorded",
+        )
+    try:
+        listing = json.loads(data)
+    except ValueError:
+        listing = None
+    if not valid_seed_listing(listing) or listing["path"] != record["path"]:
+        raise WorkspaceFileError(
+            "seed-listing",
+            f"the seed listing {str(where / name)!r} is not a listing of the seed "
+            f"{record['path']!r}",
+        )
+    return listing
 
 
 def copy_seed(listing: Mapping[str, Any], workspace: Path) -> None:

@@ -1188,6 +1188,7 @@ def register_run_notify_outcome_scope(
     registry: TerminalCallbackRegistry = DEFAULT_TERMINAL_CALLBACKS,
     project_dir: str | None = None,
     notice_context: TerminalNoticeContext | None = None,
+    on_resolved: Callable[[ResolvedNotifyHandler], None] | None = None,
 ) -> str | None:
     """Bind a settings notifier to one terminal entity and record the outcome on *run*.
 
@@ -1197,7 +1198,9 @@ def register_run_notify_outcome_scope(
     ``unregister_run_notify_outcome_scope`` in a ``finally`` block), or
     ``None`` if disabled or filtered out (never raises); a notifier this run
     asked for and could not have is recorded onto the run before returning --
-    see docs/internals/runtime.md for the silence-vs-rejection contract."""
+    see docs/internals/runtime.md for the silence-vs-rejection contract. *on_resolved*, if
+    given, is called with the resolved spec once the notifier is registered, so the run can
+    send its other notices through the same adapter."""
     resolution = resolve_notify_config(project_dir=project_dir)
     if resolution.reason is not None:
         record_notify_rejection_to_run(run, resolution.reason)
@@ -1230,6 +1233,8 @@ def register_run_notify_outcome_scope(
         return None
     name = f"notify.settings.on_terminal.{entity_kind}.{entity_id}"
     registry.register(name, handler, kinds=[entity_kind], ids=[entity_id], override=True)
+    if on_resolved is not None:
+        on_resolved(resolved)
     return name
 
 

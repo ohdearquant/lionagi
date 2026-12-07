@@ -624,8 +624,199 @@ def test_a_flow_node_expansion_with_a_broken_seed_listing_is_not_resumed(tmp_pat
     )
     expansion = dict(zip(source.plan()[1], source.node_entries(), strict=True))["F"]
     broken = {**expansion, "controller": {**expansion["controller"], "seed": {"path": "x"}}}
+    # A plan entry carrying the whole listing, as one written before the run directory kept
+    # it, is not resumed either.
+    listing = workspace_files.list_seed(str(tmp_path / "seed"))
+    inline = {**expansion, "controller": {**expansion["controller"], "seed": listing}}
 
-    assert (flow_module._valid_expansion(expansion), flow_module._valid_expansion(broken)) == (
+    assert [flow_module._valid_expansion(each) for each in (expansion, broken, inline)] == [
         True,
         False,
+        False,
+    ]
+
+
+def _seeded_graph(tmp_path, seeds):
+    child = _file(tmp_path, "child.json", [_node("w")], output="w")
+    return seeds(
+        _graph(tmp_path, {"id": "F", "needs": [], "flow": child, "seed": str(_seed(tmp_path))})
     )
+
+
+def _kept_listing(env, source) -> Path:
+    record = workspace_files.seed_listing_record(source.seeds["F"])
+    return env.run.state_root / workspace_files.SEED_LISTINGS_DIRNAME / f"{record['sha256']}.json"
+
+
+@pytest.mark.asyncio
+async def test_a_seed_listing_is_kept_in_the_run_directory_and_the_checkpoint_names_it(
+    tmp_path, monkeypatch, runtime, seeds
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch)
+    source = _seeded_graph(tmp_path, seeds)
+
+    await _run(env, source)
+
+    kept = _kept_listing(env, source)
+    assert (
+        workspace_files.read_seed_listing(
+            env.run.state_root, workspace_files.seed_listing_record(source.seeds["F"])
+        )
+        == source.seeds["F"]
+    )
+    assert stat.S_IMODE(os.lstat(kept).st_mode) == 0o600
+    text = env.run.checkpoint_path.read_text()
+    assert kept.stem in text
+    assert "data/in.txt" not in text, "the checkpoint carries the seed's listing"
+
+
+@pytest.mark.asyncio
+async def test_a_resume_reads_the_seed_listing_back_from_the_run_directory(
+    tmp_path, monkeypatch, runtime, seeds
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch, fail="F/_/w")
+    source = _seeded_graph(tmp_path, seeds)
+    await _run(env, source)
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    resumed, _, _ = _env(tmp_path, monkeypatch, workspace=env.command_workspace)
+    resumed.run.checkpoint_path = tmp_path / "resumed.json"
+    resumed.scope_workspaces = dict(checkpoint["config"]["scope_workspaces"])
+    seen = _workers(resumed, monkeypatch)
+    read: list[dict] = []
+    real = flow_module.read_seed_listing
+
+    def reading(directory, record):
+        read.append(record)
+        return real(directory, record)
+
+    monkeypatch.setattr(flow_module, "read_seed_listing", reading)
+
+    await _run(resumed, source, resume_checkpoint=checkpoint, retry_failed=True)
+
+    assert read == [workspace_files.seed_listing_record(source.seeds["F"])]
+    assert seen["F/_/w"] == b"seeded"
+    assert set(_statuses(_checkpoint(resumed.run.checkpoint_path)).values()) == {"completed"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["missing", "tampered", "another seed"])
+async def test_a_resume_whose_seed_listing_is_not_the_one_recorded_is_refused(
+    tmp_path, monkeypatch, runtime, seeds, change
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch, fail="F/_/w")
+    source = _seeded_graph(tmp_path, seeds)
+    await _run(env, source)
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    kept = _kept_listing(env, source)
+    if change == "missing":
+        kept.unlink()
+    elif change == "tampered":
+        kept.write_bytes(kept.read_bytes().replace(b"in.txt", b"IN.txt"))
+    else:
+        expansions = [entry.get("expansion") or {} for entry in checkpoint["plan"]]
+        records = [
+            expansion["controller"]["seed"]
+            for expansion in expansions
+            if "seed" in expansion.get("controller", {})
+        ]
+        assert len(records) == 1
+        records[0]["path"] = str(tmp_path / "another")
+    resumed, _, _ = _env(tmp_path, monkeypatch, workspace=env.command_workspace)
+    resumed.run.checkpoint_path = tmp_path / "resumed.json"
+    seen = _workers(resumed, monkeypatch)
+
+    with pytest.raises(flow_module.FlowResumeError, match="Cannot resume this written-graph run"):
+        await _run(resumed, source, resume_checkpoint=checkpoint, retry_failed=True)
+
+    assert seen == {}
+
+
+@pytest.mark.asyncio
+async def test_each_run_keeps_the_seed_listing_so_a_resume_of_a_resume_reads_it(
+    tmp_path, monkeypatch, runtime, seeds
+):
+    """Run 1 fails, run 2 resumes it and fails again, run 3 resumes run 2 and completes;
+    each run has its own run directory, as the flow command gives a resume."""
+    source = _seeded_graph(tmp_path, seeds)
+    record = workspace_files.seed_listing_record(source.seeds["F"])
+    runs: list = []
+    checkpoint: dict | None = None
+    workspaces: dict = {}
+    for number, fail in enumerate(("F/_/w", "F/_/w", None), start=1):
+        where = tmp_path / f"run-{number}"
+        where.mkdir()
+        with monkeypatch.context() as patch:
+            first = runs[0].command_workspace if runs else None
+            env, _, _ = _env(where, patch, fail=fail, workspace=first)
+            if checkpoint is None:
+                await _run(env, source)
+                workspaces = dict(
+                    _checkpoint(env.run.checkpoint_path)["config"]["scope_workspaces"]
+                )
+            else:
+                # The flow command hands each resume the item workspaces the run made.
+                env.scope_workspaces = dict(workspaces)
+                await _run(
+                    env,
+                    source,
+                    resume_checkpoint=checkpoint,
+                    retry_failed=True,
+                    resume_source_run=runs[-1].run,
+                )
+        runs.append(env)
+        checkpoint = _checkpoint(env.run.checkpoint_path)
+
+    roots = [env.run.state_root for env in runs]
+    assert len(set(roots)) == 3, roots
+    for root in roots:
+        assert workspace_files.read_seed_listing(root, record) == source.seeds["F"]
+    assert [_statuses(_checkpoint(env.run.checkpoint_path))["F"] for env in runs] == [
+        "failed",
+        "failed",
+        "completed",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_resume_that_cannot_keep_the_seed_listing_is_refused(
+    tmp_path, monkeypatch, runtime, seeds
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    _workers(env, monkeypatch, fail="F/_/w")
+    source = _seeded_graph(tmp_path, seeds)
+    await _run(env, source)
+    checkpoint = _checkpoint(env.run.checkpoint_path)
+    resumed, _, _ = _env(tmp_path, monkeypatch, workspace=env.command_workspace)
+    resumed.run.checkpoint_path = tmp_path / "resumed.json"
+    seen = _workers(resumed, monkeypatch)
+
+    def full(directory, listing):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(flow_module, "write_seed_listing", full)
+
+    with pytest.raises(flow_module.FlowResumeError, match="cannot be kept in the run directory"):
+        await _run(resumed, source, resume_checkpoint=checkpoint, retry_failed=True)
+
+    assert seen == {}
+
+
+@pytest.mark.asyncio
+async def test_a_run_whose_seed_listing_cannot_be_kept_never_starts(
+    tmp_path, monkeypatch, runtime, seeds
+):
+    env, _, _ = _env(tmp_path, monkeypatch)
+    seen = _workers(env, monkeypatch)
+    source = _seeded_graph(tmp_path, seeds)
+    kept = _kept_listing(env, source)
+    kept.parent.mkdir()
+    kept.write_bytes(b"{}")
+
+    with pytest.raises(FlowPlanError, match="cannot be kept in the run directory"):
+        await _run(env, source)
+
+    assert seen == {}
+    assert kept.read_bytes() == b"{}"
