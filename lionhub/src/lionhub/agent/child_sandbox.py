@@ -1083,9 +1083,11 @@ def warn_project_child_sandbox(project_dir: str | Path | None = None) -> None:
     The block is ignored by design: a child can write files in its own worktree, so a project
     file must not be able to relax the policy. The file is located the way the settings loader
     locates it, from ``project_dir`` (the current directory by default). Each file is reported
-    once per process. A project file that cannot be read is left to the settings loader to
+    once per process. A project file that cannot be read, or that a run the MCP server started
+    refuses because its ``.lionagi`` directory is not trusted, is left to the settings loader to
     report; this check never raises.
     """
+    from lionagi._lionagi_dir_trust import UntrustedLionagiDirError
     from lionagi._settings import find_project_settings_file, load_project_settings_layer
 
     try:
@@ -1093,7 +1095,7 @@ def warn_project_child_sandbox(project_dir: str | Path | None = None) -> None:
         if path is None or str(path) in _warned_project_files:
             return
         layer = load_project_settings_layer(project_dir)
-    except (OSError, ValueError, yaml.YAMLError):
+    except (OSError, ValueError, yaml.YAMLError, UntrustedLionagiDirError):
         return
     if isinstance(layer, dict) and "child_sandbox" in layer:
         _warned_project_files.add(str(path))
