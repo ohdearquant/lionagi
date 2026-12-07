@@ -63,6 +63,12 @@ from lionhub.orchestration.completion_marker import (
     continuation_prompt,
     resolve_completion_marker,
 )
+from lionhub.orchestration.completion_status import (
+    INCOMPLETE,
+    RunEndedIncompleteError,
+    read_completion_status,
+    with_completion_status_instruction,
+)
 from lionhub.orchestration.console import hint, log_error
 from lionhub.orchestration.job import (
     EXIT_CODE_BY_STATUS,
@@ -2640,6 +2646,8 @@ async def _run_agent(
             profile_name=agent_name if profile is not None else None,
         )
         _marker_record: dict[str, Any] | None = None
+        # Off unless the profile opts in, so no other run sees a different system prompt.
+        _completion_status = bool(getattr(profile, "completion_status", False))
 
         # lionagi's run loop reads a timeout of zero or below as no timeout, so the run
         # sets no deadline for one either. Such a timeout still outranks the profile's,
@@ -3095,6 +3103,8 @@ async def _run_agent(
                 # Use profile.raw_body, not profile.system_prompt, to avoid
                 # duplicating LION_SYSTEM_MESSAGE (see docs/internals/cli.md).
                 profile_extra = (getattr(profile, "raw_body", None) or "") if profile else ""
+                if _completion_status:
+                    profile_extra = with_completion_status_instruction(profile_extra)
                 if api_launch is not None:
                     command_names = None
                     if api_launch["tools"] in _API_CONFINED_TOOL_SETS:
@@ -3558,8 +3568,11 @@ async def _run_agent(
             composed_via_create_agent = bool(branch.metadata.get(CREATE_AGENT_BRANCH_ORIGIN_KEY))
         else:
             composed_via_create_agent = took_create_agent_path
-        if profile and profile.system_prompt and not composed_via_create_agent:
-            branch.msgs.add_message(system=profile.system_prompt)
+        _profile_system = (getattr(profile, "system_prompt", None) or "") if profile else ""
+        if _completion_status:
+            _profile_system = with_completion_status_instruction(_profile_system)
+        if _profile_system and not composed_via_create_agent:
+            branch.msgs.add_message(system=_profile_system)
 
         # The one deadline the caller or the profile set bounds the whole run. With an
         # automatic continuation armed, this leg ends early enough to leave the
@@ -4463,6 +4476,17 @@ async def _run_agent(
                         _marker, _marker_state, len(_marker_record["continuations"])
                     )
                 _save_marker_record()
+            if _completion_status and _terminal_status == "completed":
+                # Only the final message speaks for the run, and a message without the line
+                # reads as done. Handed to teardown as the run's exception, so the reason it
+                # resolves is ended_incomplete rather than a generic failure.
+                _final_text = res if isinstance(res, str) else None
+                if _final_text is None and branch.msgs.last_response is not None:
+                    _last_text = branch.msgs.last_response.response
+                    _final_text = _last_text if isinstance(_last_text, str) else None
+                if read_completion_status(_final_text) == INCOMPLETE:
+                    _terminal_status = "failed"
+                    _terminal_exc = RunEndedIncompleteError()
         except (TimeoutError, LionTimeoutError) as exc:
             _terminal_status = "timed_out"
             _terminal_exc = exc
@@ -4757,6 +4781,11 @@ async def _run_agent(
                 f"{RunReasons.COMPLETED_EMPTY_MARKER_PRESENT} "
                 f"(final_state {_terminal_exc.final_state}): {_terminal_exc}"
             )
+        elif _terminal_status == "failed" and isinstance(_terminal_exc, RunEndedIncompleteError):
+            # The exit code is the one every failed run gets, so name this end.
+            from lionhub.state.reasons import RunReasons
+
+            log_error(f"{RunReasons.FAILED_ENDED_INCOMPLETE}: {_terminal_exc}")
 
         # Bookkeeping, and the terminal notice below has not gone out yet. This call
         # reports its own failures rather than raising for exactly that reason: a

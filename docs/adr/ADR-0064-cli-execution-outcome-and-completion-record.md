@@ -272,6 +272,7 @@ is:
 | `cancelled` after external SIGTERM | `run.cancelled.sigterm` |
 | other `cancelled` | `run.cancelled.system` |
 | exception or generic `failed` | `run.failed.exception` |
+| `failed` when the run's profile sets `completion_status: true` and the last line of its final message reads `Completion: incomplete`; a final message without that line, and a profile without the key, end as above | `run.failed.ended_incomplete` |
 | required artifact missing after apparent completion | `run.failed.missing_artifact` |
 | undeclared-artifact escalation after apparent completion | `run.failed.escalated` |
 

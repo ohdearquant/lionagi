@@ -916,6 +916,10 @@ def resolve_run_reason(
             None,
         )
     if exception is not None:
+        from lionhub.orchestration.completion_status import RunEndedIncompleteError
+
+        if isinstance(exception, RunEndedIncompleteError):
+            return RunReasons.FAILED_ENDED_INCOMPLETE, str(exception), None
         # Its message is lionagi's own sentence, never the hook's output (see HookRefusedError).
         refusal = _find_cause(exception, HookRefusedError)
         if refusal is not None:
