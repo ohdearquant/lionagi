@@ -698,9 +698,9 @@ async def test_a_cancel_as_the_spawn_finishes_ends_the_child_before_the_slot_fre
         await first[0]
     await _join_owned_cli_tasks(_cli_subprocess)
     [pid] = pids
-    # The unwinding caller ended the child, once, while the capacity was still held; the
-    # late cleanup only settled the slot.
-    assert ended == [(pid, 1, True)]
+    # The unwinding caller ended the child while the capacity was still held; the late
+    # cleanup then ended what was left of its group, also before the slot was freed.
+    assert ended == [(pid, 1, True), (pid, 1, False)]
     assert _held()["held"] == 0
     assert _await_death(pid)
     await stream.aclose()
@@ -748,6 +748,70 @@ async def test_a_cancel_as_the_spawn_task_returns_ends_the_child_before_the_slot
     assert ended == [(pid, 1, False)]
     assert _held()["held"] == 0
     assert _await_death(pid)
+    await stream.aclose()
+
+
+# Starts a member of its own group, writes the member's pid to the file named by argv[1], and
+# then blocks until killed.
+_STARTS_A_MEMBER = (
+    "import os, subprocess, sys, time\n"
+    "member = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+    "with open(sys.argv[1] + '.tmp', 'w') as f:\n"
+    "    f.write(str(member.pid))\n"
+    "os.replace(sys.argv[1] + '.tmp', sys.argv[1])\n"
+    "time.sleep(60)\n"
+)
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_during_the_spawn_ends_the_member_the_cli_already_started(
+    capped, monkeypatch
+):
+    """The CLI has started a member of its group when its caller is cancelled, after create
+    returned the CLI and while the spawn task still waits. The caller signals the CLI alone,
+    having read no identity for its group; the member goes with the rest of the group once the
+    spawn has read that identity, and the slot is released."""
+    from lionagi.ln import _proc
+    from lionhub.providers import _cli_subprocess
+
+    real_exec_error = _proc.GroupLaunch.exec_error
+    real_end = _cli_subprocess._end_group_with_evidence
+    pid_file = capped / "member.pid"
+    first: list[asyncio.Future] = []
+    ended = []
+
+    async def _cancel_once_the_member_runs(self):
+        error = await real_exec_error(self)
+        deadline = time.monotonic() + 10.0
+        while not pid_file.exists() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        first[0].cancel()
+        # The caller unwinds during this wait, over a spawn that has not finished.
+        await asyncio.sleep(0.2)
+        return error
+
+    def _record_end(proc, *args, **kwargs):
+        ended.append(asyncio.current_task() is first[0])
+        return real_end(proc, *args, **kwargs)
+
+    monkeypatch.setattr(_proc.GroupLaunch, "exec_error", _cancel_once_the_member_runs)
+    monkeypatch.setattr(_cli_subprocess, "_end_group_with_evidence", _record_end)
+    stream = ndjson_from_cli(
+        [sys.executable, "-c", _STARTS_A_MEMBER, str(pid_file)], engine="codex"
+    )
+    first.append(asyncio.ensure_future(stream.__anext__()))
+    with pytest.raises(asyncio.CancelledError):
+        await first[0]
+    member = int(pid_file.read_text())
+    try:
+        await _join_owned_cli_tasks(_cli_subprocess)
+        # The first signal was the unwinding caller's own, to the CLI alone.
+        assert ended[:1] == [True]
+        assert _await_death(member), "the member the CLI started outlived the cancel"
+        assert _held()["held"] == 0
+    finally:
+        with contextlib.suppress(OSError):
+            os.kill(member, signal.SIGKILL)
     await stream.aclose()
 
 
@@ -869,8 +933,8 @@ async def test_an_abandoned_child_whose_group_end_raises_keeps_its_slot(
     [pid] = pids
     [lease] = leases
     try:
-        # The one attempt is the unwinding caller's; the late cleanup does not signal again.
-        assert ends == [True]
+        # The unwinding caller's attempt raises, and so does the late cleanup's after it.
+        assert ends == [True, False]
         _exit_the_holder(lease)
         assert _is_alive(pid)
         assert _held()["held"] == 1

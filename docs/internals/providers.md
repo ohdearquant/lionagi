@@ -591,7 +591,15 @@ to leave before it reads the group, so the group is judged as it was
 without one.
 
 The retained spawn task keeps ownership across caller cancellation while
-creation and registration finish. An attempted spawn that returns no process
+creation and registration finish. A caller that unwinds after the create call
+has returned the child, while that task still waits, does not leave the end to
+a callback the event loop may never run (the loop can be closed, or the process
+can leave through `os._exit`): it ends the child in its own frame. It reads the
+group's identity there the way the spawn task does and, when that read holds,
+ends the whole group by it, so a member the CLI has already started goes too;
+when it does not, only the child is signalled. Whatever identity the spawn task
+reads afterwards, the late cleanup ends the rest of the group by it before the
+slot is released, as for any abandoned spawn. An attempted spawn that returns no process
 handle is an unconfirmed launch, even when it raises. The spawn path preserves
 the original exception or cancellation and adds a safe `launch outcome unconfirmed`
 diagnostic naming the admission pools still held. Their locks remain with the

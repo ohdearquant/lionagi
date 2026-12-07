@@ -626,24 +626,39 @@ class _PublishedChild:
     A caller that unwinds in that wait ends the child itself, in its own frame, through
     :func:`_end_published_child`: a callback on the spawn task would wait for an event loop
     that may never run again, as when the loop is closed or the process leaves with
-    ``os._exit``. ``ended`` then tells the spawn task's failure path and the late-spawn
-    cleanup that the child was signalled, so neither signals it again; they close its
-    lifeline and settle its slot by what they read of its group.
+    ``os._exit``. The caller reads the group's identity there, as the spawn task would, and
+    ends the whole group by it, so a member the child has already started goes too; where
+    the identity cannot be read, only the child is signalled. Whatever the spawn task reads
+    of the group afterwards, the late-spawn cleanup and the failure path end what is left of
+    it by that, as for any abandoned spawn. ``ended`` tells the failure path that the child
+    itself was signalled already.
     """
 
+    marker: str
     proc: Any = None
     ended: bool = False
 
 
 def _end_published_child(published: _PublishedChild) -> None:
-    """Signal a published child once, synchronously. No identity has been read for it yet,
-    so there is no group authority: only the child is signalled, and its sentinel ends with
-    the lifeline. The launch is left open, since the spawn task may still be reading its
-    exec status; whoever settles the child closes it."""
+    """End a published child once, synchronously, with what can be read of its group now.
+
+    The spawn task has not read the group's identity yet, so it is read here the same way
+    (:func:`observe_spawned`, then the start-time witnesses). With it the whole group is
+    ended, a member the child already started included; without it only the child is
+    signalled, and its sentinel ends with the lifeline. The launch is left open, since the
+    spawn task may still be reading its exec status; whoever settles the child closes it.
+    """
     if published.ended or published.proc is None:
         return
     published.ended = True
-    _end_group_with_evidence(published.proc, ())
+    proc = published.proc
+    try:
+        witnesses = _witnesses_for_spawn(
+            proc, observe_spawned(proc.pid, expected_marker=published.marker)
+        )
+    except Exception:
+        witnesses = ()
+    _end_group_with_evidence(proc, witnesses)
 
 
 async def _settle_published_child(proc: Any, spawned: SpawnedProcess | None) -> _ChildGroupCleanup:
@@ -701,18 +716,15 @@ async def _cleanup_abandoned_spawn(
     *,
     start_gate: asyncio.Event,
     entered: asyncio.Event,
-    signalled: bool = False,
 ) -> None:
     try:
         await start_gate.wait()
         entered.set()
-        if signalled:
-            # The caller's unwind already signalled the child (_end_published_child).
-            proc, spawned = task.result()
-            outcome = await _settle_published_child(proc, spawned)
-        else:
-            outcome = _kill_abandoned_spawn(task)
-        if not signalled and not task.cancelled() and task.exception() is None:
+        # Group-wide by the spawn's identity, also when the caller's unwind has signalled the
+        # child alone already (_end_published_child): a member the child started before that
+        # signal is still in the group.
+        outcome = _kill_abandoned_spawn(task)
+        if not task.cancelled() and task.exception() is None:
             proc, spawned = task.result()
             if outcome is not _ChildGroupCleanup.CONFIRMED_EMPTY:
                 # The immediate witnessed kill above is the existing late-child
@@ -1694,7 +1706,7 @@ async def ndjson_from_cli(
         lease.release()
         raise
     spawn_permitted = asyncio.Event()
-    published = _PublishedChild()
+    published = _PublishedChild(marker=spawn_marker)
 
     async def _spawn_and_register() -> tuple[asyncio.subprocess.Process, SpawnedProcess]:
         nonlocal redaction_env, opaque_env, bounded_env
@@ -1788,8 +1800,15 @@ async def ndjson_from_cli(
                 # Without positive provenance it proves no group absence.
                 _finish_child_lease(lease, _ChildGroupCleanup.UNCONFIRMED, launch_outcome=True)
             elif published.ended:
-                # The caller's unwind already signalled the child; this path signals nothing.
+                # The caller's unwind signalled the child alone. When the group's identity was
+                # read before the failure, the rest of the group goes by it before the slot is
+                # settled; without one there is nothing more this path can signal.
                 try:
+                    witnesses = (
+                        _witnesses_for_spawn(child, observed) if observed is not None else ()
+                    )
+                    if witnesses:
+                        _end_group_with_evidence(child, witnesses)
                     outcome = await _settle_published_child(child, observed)
                 finally:
                     _finish_child_lease(lease, outcome)
@@ -1837,20 +1856,13 @@ async def ndjson_from_cli(
                 return
             start_gate = asyncio.Event()
             entered = asyncio.Event()
-            signalled = published.ended
 
             def settle_without_body() -> None:
                 # Construction failure or cancellation before the first step
                 # still owns the returned child and its unreleased capacity.
                 outcome = _ChildGroupCleanup.UNCONFIRMED
                 try:
-                    if signalled:
-                        # Signalled by the caller's unwind; only its lifeline is left.
-                        proc, spawned = task.result()
-                        _close_group_launch(proc)
-                        outcome = _group_cleanup_outcome(proc, spawned)
-                    else:
-                        outcome = _kill_abandoned_spawn(task)
+                    outcome = _kill_abandoned_spawn(task)
                 except BaseException:
                     log.warning("synchronous abandoned-child cleanup remains unconfirmed")
                 try:
@@ -1872,12 +1884,7 @@ async def ndjson_from_cli(
                     log.warning("could not finalize abandoned CLI cleanup ownership")
 
             cleanup_coro = _cleanup_abandoned_spawn(
-                task,
-                lease,
-                admission,
-                start_gate=start_gate,
-                entered=entered,
-                signalled=signalled,
+                task, lease, admission, start_gate=start_gate, entered=entered
             )
             cleanup = None
             try:
