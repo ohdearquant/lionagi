@@ -2912,12 +2912,12 @@ def _reconstruct_spawned_nodes(
     # orchestrator's class, and not with the class of the worker that asked for it,
     # or, for an escalation retry, of the node it retries.
     reclassed = [
-        f"{e['node_id']} ({e['emitter_workload']})"
+        f"{e['node_id']} ({e.get('emitter_confinement') or e['emitter_workload']})"
         for e in checkpoint_spawned
         if retry_failed
         and e.get("status") == "failed"
         and not e.get("assignee")
-        and e.get("emitter_workload") is not None
+        and (e.get("emitter_workload") is not None or e.get("emitter_confinement") is not None)
     ]
     if reclassed:
         raise FlowResumeError(
@@ -3890,6 +3890,9 @@ async def _execute_dag(
                         else getattr(params, "context", None)
                     )
                     spawn_fields["emitter_workload"] = spawned_node.metadata.get("emitter_workload")
+                    spawn_fields["emitter_confinement"] = spawned_node.metadata.get(
+                        "emitter_confinement"
+                    )
                     spawn_fields["emitter_contains_user_settings"] = bool(
                         spawned_node.metadata.get("emitter_contains_user_settings")
                     )
@@ -3906,9 +3909,10 @@ async def _execute_dag(
             if escalation_retry is not None:
                 # Outside the suppression above: a missing branch entry is a record that
                 # would misstate the class this retry ran at, not a lookup to skip.
-                retry_workload = _escalation_retry_workload(executor, escalation_retry)
-                if retry_workload is not _NO_RECORDED_BRANCH_MODEL:
-                    spawn_fields["emitter_workload"] = retry_workload
+                for key in ("workload", "confinement"):
+                    retry_class = _escalation_retry_workload(executor, escalation_retry, key=key)
+                    if retry_class is not _NO_RECORDED_BRANCH_MODEL:
+                        spawn_fields[f"emitter_{key}"] = retry_class
                 # Read off the same branch: a retry of a contained node ran contained.
                 retry_branch = executor.operation_branches.get(escalation_retry.id)
                 if _claude_worker_contained(getattr(retry_branch, "chat_model", None)):
@@ -4285,9 +4289,11 @@ async def _execute_dag(
         # _spawn_branch_setup. A request naming no assignee can be cloned from the
         # orchestrator's branch (an independent one always is), so for it the class
         # of that worker is recorded too. A heavy worker carries no key, and nothing
-        # is recorded for its spawn. Both are read before the node is built, so a
-        # refused request leaves no expected worker.
+        # is recorded for its spawn. The worker's confinement, when it differs from its
+        # workload, is recorded beside it: the clone is confined as the worker was. Both
+        # are read before the node is built, so a refused request leaves no expected worker.
         workload = None
+        confinement = None
         contained = False
         executor = _executor_ref.get("executor")
         emitter_model = None
@@ -4302,8 +4308,11 @@ async def _execute_dag(
             # branch reads them unless that role is contained too.
             contained = _claude_worker_contained(emitter_model)
             if not req.assignee:
-                workload = emitter_model.endpoint.config.kwargs.get("workload")
-                if workload is not None:
+                emitter_kwargs = emitter_model.endpoint.config.kwargs
+                workload = emitter_kwargs.get("workload")
+                confinement = emitter_kwargs.get("confinement")
+                held = confinement or workload
+                if held is not None:
                     # An independent one runs on the orchestrator's engine, and a class
                     # confines each engine differently, an API model's not at all: on
                     # another engine it would not be held as the worker that asked is. A
@@ -4324,8 +4333,8 @@ async def _execute_dag(
                     if getattr(req, "independent", False) and runs_on != asked_on:
                         raise CLIInputRefusedError(
                             f"spawn refused: an independent agent naming no assignee runs on "
-                            f"the orchestrator's engine ({runs_on}), and the {workload} "
-                            f"worker that asked for it runs on {asked_on}, where {workload} "
+                            f"the orchestrator's engine ({runs_on}), and the {held} "
+                            f"worker that asked for it runs on {asked_on}, where {held} "
                             "confines an agent differently. Name an assignee from the roster, "
                             "or ask for a dependent agent, which runs on the asking worker's "
                             "engine."
@@ -4367,6 +4376,8 @@ async def _execute_dag(
         node = _role_spawn_node(req, emitter)
         if workload is not None:
             node.metadata["emitter_workload"] = workload
+        if confinement is not None:
+            node.metadata["emitter_confinement"] = confinement
         if contained:
             node.metadata["emitter_contains_user_settings"] = True
         if profile_mcp_disabled:
@@ -4481,13 +4492,16 @@ async def _execute_dag(
         # asked for it, recorded by _build_spawn_node, so a light worker cannot
         # obtain a heavy agent. The orchestrator's own class confines only its own
         # process: with no worker behind the request, the spawn runs as a bare
-        # worker does, heavy, the class an absent key means.
+        # worker does, heavy, the class an absent key means. The worker's
+        # confinement is carried the same way, so the clone's sandbox is the one
+        # the worker's profile declared and not its admission class.
         if orchestrator_clone:
-            emitter_workload = operation.metadata.get("emitter_workload")
-            if emitter_workload is None:
-                kwargs.pop("workload", None)
-            else:
-                kwargs["workload"] = emitter_workload
+            for key in ("workload", "confinement"):
+                emitter_class = operation.metadata.get(f"emitter_{key}")
+                if emitter_class is None:
+                    kwargs.pop(key, None)
+                else:
+                    kwargs[key] = emitter_class
         kwargs["repo"] = artifact_dir
         project_root = str(Path(env.cwd).resolve()) if env.cwd else str(Path.cwd().resolve())
         add_dir = kwargs.setdefault("add_dir", [])
@@ -6540,8 +6554,11 @@ async def _resume_flow(
 _NO_RECORDED_BRANCH_MODEL = object()
 
 
-def _escalation_retry_workload(executor: Any, node: Any) -> Any:
+def _escalation_retry_workload(executor: Any, node: Any, *, key: str = "workload") -> Any:
     """The workload class *node* ran at, read off the branch it ran on.
+
+    *key* ``"confinement"`` reads the sandbox class instead, which a branch carries
+    only where it differs from its workload.
 
     An escalation retry is built with no class of its own and runs on a clone of the
     branch of the node it retries. A missing branch entry would record no class and let
@@ -6558,4 +6575,4 @@ def _escalation_retry_workload(executor: Any, node: Any) -> Any:
     run_model = getattr(run_branch, "chat_model", None)
     if run_model is None:
         return _NO_RECORDED_BRANCH_MODEL
-    return run_model.endpoint.config.kwargs.get("workload")
+    return run_model.endpoint.config.kwargs.get(key)

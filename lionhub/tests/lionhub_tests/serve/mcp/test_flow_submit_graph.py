@@ -104,9 +104,9 @@ _REFUSED = {
     ),
     "unknown-top-key": ({"nodes": [_node("a")], "x": 1}, "a graph does not take: x"),
     "repeated-name": ('{"nodes": [], "nodes": []}', "repeats a name inside an object"),
-    "workload-widens": (
-        {"version": 2, "nodes": [{**_node("a", agent="light"), "workload": "heavy"}]},
-        "node 'a' sets workload 'heavy', and agent 'light' names a profile whose workload is light",
+    "confinement": (
+        {"version": 2, "nodes": [{**_node("a", agent="light"), "confinement": "heavy"}]},
+        "node 'a' sets 'confinement', which a node does not take",
     ),
 }
 
@@ -191,7 +191,7 @@ def test_an_accepted_graph_reaches_the_run_through_its_copy(world):
 
 
 @pytest.mark.parametrize(
-    "case", ["repeated-name", "cycle", "unknown-agent", "unsafe-id", "workload-widens"]
+    "case", ["repeated-name", "cycle", "unknown-agent", "unsafe-id", "confinement"]
 )
 def test_one_file_gets_the_same_answer_from_the_command_line(world, monkeypatch, case):
     """The refusal text of ``li o flow --graph`` is the submit's, a repeated name included."""

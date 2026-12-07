@@ -333,6 +333,15 @@ class ClaudeCodeRequest(BaseModel):
             "the configured tools and also counts against the heavy cap."
         ),
     )
+    confinement: SubagentWorkload | None = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "The tool class when it is set apart from the admission class: 'light' removes "
+            "the file-writing tools as that workload would, and `workload` then sets only the "
+            "caps the agent counts against. None (the default) follows `workload`."
+        ),
+    )
     child_sandbox: dict[str, Any] | None = Field(
         default=None,
         exclude=True,
@@ -614,7 +623,7 @@ class ClaudeCodeRequest(BaseModel):
         args.extend(["--output-format", self.output_format])
 
         updates: dict[str, Any] = {}
-        if self.workload == "light":
+        if (self.confinement or self.workload) == "light":
             # Read once and rendered as one list: the declarative renderer emits the flag a
             # single time, and a second --disallowedTools would depend on how the CLI merges.
             denied = list(self.disallowed_tools or [])

@@ -167,6 +167,34 @@ def test_a_heavy_leg_adds_nothing_to_the_request():
     assert "workload" not in _kwargs(build_imodel_from_spec("codex/m", workload="heavy"))
 
 
+@pytest.mark.parametrize(
+    ("workload", "confinement", "sent"),
+    [
+        (None, None, None),
+        ("light", None, None),
+        ("light", "light", None),
+        ("heavy", "heavy", None),
+        (None, "heavy", None),
+        ("light", "heavy", "heavy"),
+        ("heavy", "light", "light"),
+        (None, "light", "light"),
+    ],
+)
+@pytest.mark.parametrize("provider", ["codex", "claude_code", "gemini-cli", "pi"])
+def test_a_confinement_is_sent_only_where_it_differs_from_the_workload(
+    provider, workload, confinement, sent
+):
+    # No workload is the default class, heavy.
+    asked = {"workload": workload} if workload else {}
+    model = build_imodel_from_spec(f"{provider}/m", confinement=confinement, **asked)
+    assert _kwargs(model).get("confinement") == sent
+
+
+def test_an_api_model_takes_no_confinement():
+    model = build_imodel_from_spec("openai/gpt-4.1-mini", workload="heavy", confinement="light")
+    assert "confinement" not in _kwargs(model)
+
+
 def test_an_api_model_takes_no_workload():
     model = build_imodel_from_spec("openai/gpt-4.1-mini", workload="light")
     assert "workload" not in _kwargs(model)

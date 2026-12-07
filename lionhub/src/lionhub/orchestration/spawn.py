@@ -323,6 +323,13 @@ def _add_workload_kwarg(extra: dict, endpoint: Any, workload: str) -> None:
         extra["workload"] = workload
 
 
+def _add_confinement_kwarg(extra: dict, endpoint: Any, workload: str, confinement: str) -> None:
+    # Left out where it equals the workload, which a request without it follows, so a worker
+    # whose two classes agree sends the request it sent before they were separated.
+    if confinement != workload and endpoint.is_cli:
+        extra["confinement"] = confinement
+
+
 # The tool-set fields a profile may declare for a Claude Code agent.
 _PROFILE_TOOL_FIELDS = ("tools", "allowed_tools", "disallowed_tools")
 _HYPHENATED_TOOL_FIELDS = {"allowed-tools": "allowed_tools", "disallowed-tools": "disallowed_tools"}
@@ -409,7 +416,7 @@ def _is_light_codex(imodel: iModel) -> bool:
     config = imodel.endpoint.config
     return (
         EndpointRegistry.canonical_provider(config.provider) == "codex"
-        and config.kwargs.get("workload") == "light"
+        and (config.kwargs.get("confinement") or config.kwargs.get("workload")) == "light"
     )
 
 
@@ -432,6 +439,7 @@ def build_imodel_from_spec(
     contain_account_integrations: bool = False,
     containment_profile: str | None = None,
     workload: str = DEFAULT_WORKLOAD,
+    confinement: str | None = None,
     ignore_user_config: bool = False,
     tool_settings: dict[str, Any] | None = None,
     env: Mapping[str, str] | None = None,
@@ -440,6 +448,11 @@ def build_imodel_from_spec(
     _prepared_spec: tuple[ModelSpec, str | None] | None = None,
 ) -> iModel:
     """Parse spec, build iModel. Effort in spec unless overridden.
+
+    ``workload`` is the admission class a CLI agent counts against; ``confinement`` is the
+    class its sandbox is built for, and None makes it the workload's. A flow sets the two
+    apart: a node's workload moves only the admission class, and the sandbox stays the one
+    the agent's profile declares.
 
     ``require_hooks`` is a profile's key (ADR-0048 Amendment 2): on a codex request it sets the
     request's own ``require_hooks``, whose check refuses the launch; other providers are refused
@@ -554,6 +567,9 @@ def build_imodel_from_spec(
     if workload != DEFAULT_WORKLOAD:
         endpoint = model_instance.endpoint
         _add_workload_kwarg(endpoint.config.kwargs, endpoint, workload)
+    if confinement is not None:
+        endpoint = model_instance.endpoint
+        _add_confinement_kwarg(endpoint.config.kwargs, endpoint, workload, confinement)
     return model_instance
 
 
