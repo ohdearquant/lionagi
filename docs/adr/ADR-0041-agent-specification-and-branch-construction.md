@@ -785,10 +785,13 @@ Required checks:
 
 Limits:
 
-- Measured on codex 0.162.1 with the network on, a unix socket under a denied path accepted a
-  connection. A `heavy` codex run therefore holds file reads under an entry but not a connection
-  to a socket there. Which profiled codex launches may run on such a binary is decided in an
-  ADR-0133 amendment, which measures the socket check once per network state.
+- Measured on codex 0.162.1 and 0.173.0 with the network on and without codex's network proxy, a
+  unix socket under a denied path accepted a connection. A network-on profiled codex launch
+  therefore runs under that proxy, which refuses every unix-socket connect its table does not
+  list, and the table lists none (ADR-0133, "a network-on codex child runs under codex's network
+  proxy" and "the network-on socket rule under the proxy"). What the proxy does is measured on
+  codex 0.162.1 and 0.173.0 only: a binary that ignores the feature fails the network-on socket
+  arm, one that rejects it fails the network-on run, and both are refused.
 - An engine stage is refused rather than given a role's entries, as the table says. Carrying the
   entries to a stage's model is a later change with its own row here.
 - A macOS sandbox deny rule was measured, on a case-insensitive volume, to refuse a read by a
@@ -1165,7 +1168,11 @@ Limits:
   command. The Studio daemon's reconnect socket is not one of them, since its directory is on the
   list. That holds for the write set and the gemini-cli policy. A Claude Code child gets the same
   directory on its deny list, but its sandbox has its own unix-socket rule, which this amendment
-  does not change or measure. A Codex child is not denied it. The list names the socket's
+  does not change or measure. A Codex child's permission profile denies the directory as well,
+  since it takes every `deny_read` entry of the policy; whether a connect there is refused is what
+  ADR-0133's socket arms measure for each network state, and with the network on codex's network
+  proxy refuses every unix-socket connect (ADR-0133, "a network-on codex child runs under codex's
+  network proxy" and "the network-on socket rule under the proxy"). The list names the socket's
   directory as the launching process resolves it: beside that process's own store file, or in its
   LionAGI home when its store is not a file. A daemon started with another store path or home
   keeps its socket outside the list of a leg launched by a process configured differently.
