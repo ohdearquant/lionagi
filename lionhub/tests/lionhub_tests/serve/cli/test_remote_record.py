@@ -323,7 +323,7 @@ def test_closing_a_row_writes_the_outputs_and_error_it_is_given_to_the_run_json(
     assert manifest["outputs"] == outputs and manifest["error"] == "exit 3"
 
 
-def test_a_row_another_path_closed_still_has_its_run_json_closed_with_the_outputs(
+def test_a_row_another_path_closed_has_its_run_json_closed_with_the_rows_status(
     home: Path,
 ) -> None:
     rec = record.start_run({"remote": "otherbox", "remote_invocation_id": INV})
@@ -343,8 +343,53 @@ def test_a_row_another_path_closed_still_has_its_run_json_closed_with_the_output
     assert asyncio.run(_close(row, "completed", outputs=outputs, error="exit 3")) is False
     assert _row("aaaa0001aaaa0001")["status"] == "cancelled"
     manifest = _manifest(home, rec.run_id)
-    assert manifest["status"] == "completed"
+    # The status the row holds, never the one this later close read from the remote.
+    assert manifest["status"] == "cancelled"
     assert manifest["outputs"] == outputs and manifest["error"] == "exit 3"
+
+
+class _UnmovedDB:
+    """A store whose status update moves nothing, as when a transition is refused, and whose
+    row reads *reads* when that is given; every other call goes to the real store."""
+
+    def __init__(self, db: Any, reads: str | None = None) -> None:
+        self._db = db
+        self._reads = reads
+
+    async def update_status(self, *args: Any, **kwargs: Any) -> bool:
+        return False
+
+    async def get_invocation(self, row_id: str) -> dict[str, Any]:
+        found = await self._db.get_invocation(row_id)
+        return found if self._reads is None else {**found, "status": self._reads}
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._db, name)
+
+
+# None reads the real row, which runs; "pending" stands for any other status that is not terminal.
+@pytest.mark.parametrize("reads", [None, "pending"])
+@pytest.mark.parametrize("given", [{"outputs": [{"path": "a.md"}]}, {}])
+def test_a_row_that_did_not_move_and_is_not_terminal_leaves_its_run_json_running(
+    home: Path, caplog: pytest.LogCaptureFixture, given: dict[str, Any], reads: str | None
+) -> None:
+    rec = record.start_run({"remote": "legbox", "remote_invocation_id": INV})
+    _remote_row("aaaa0001aaaa0001", INV, caller=current_pid_markers())
+    row = _row("aaaa0001aaaa0001")
+    row["node_metadata"] = {**_metadata(row), "run_id": rec.run_id}
+
+    async def _close() -> bool:
+        async with StateDB() as db:
+            return await record.close_row(
+                _UnmovedDB(db, reads), row, "completed", actor="test", **given
+            )
+
+    assert asyncio.run(_close()) is False
+    assert _row("aaaa0001aaaa0001")["status"] == "running"
+    manifest = _manifest(home, rec.run_id)
+    assert (manifest["status"], manifest["ended_at"]) == ("running", None)
+    named = f"run {rec.run_id}: run.json was not closed" in caplog.text
+    assert named is bool(given)
 
 
 @pytest.mark.parametrize(
