@@ -26,6 +26,7 @@ import lionhub.orchestration.flow.checkpoint as checkpoint_mod
 from lionagi.session.branch import Branch
 from lionhub.orchestration.engines import EngineRun
 from lionhub.orchestration.flow.checkpoint import (
+    RESPONSE_SHA256_KEY,
     CheckpointWriter,
     FlowResumeError,
     RunLeaseHeldError,
@@ -122,14 +123,17 @@ async def test_each_start_is_written_before_the_node_runs_and_each_end_before_it
     b_started = _first(events, _written("b", ("started", 1)))
     b_ran = events.index(("run", "b"))
     assert a_started < a_ran < a_ended < b_started < b_ran
-    # Each transition is one write: a node's end is written by the end hook alone.
+    # Each transition is one write: a node's end is written by the end hook alone. The
+    # run's last write adds the digests of the response files it wrote and moves no node.
     assert [state for kind, state in events if kind == "write" and state] == [
         {"a": ("started", 1)},
         {"a": ("completed", 1)},
         {"a": ("completed", 1), "b": ("started", 1)},
         {"a": ("completed", 1), "b": ("completed", 1)},
+        {"a": ("completed", 1), "b": ("completed", 1)},
     ]
     checkpoint = json.loads(env.run.checkpoint_path.read_text())
+    assert all(op[RESPONSE_SHA256_KEY] for op in checkpoint["ops"].values())
     assert checkpoint["version"] == GRAPH_V2_CHECKPOINT_VERSION == 5
     assert {key: (op["status"], op["execution"]) for key, op in checkpoint["ops"].items()} == {
         "a": ("completed", 1),

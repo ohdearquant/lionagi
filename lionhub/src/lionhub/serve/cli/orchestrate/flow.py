@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio as _asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import math
@@ -37,9 +38,11 @@ from lionhub.orchestration import _profile_mcp, normalize_dep_indices, plan, rol
 from lionhub.orchestration.console import progress
 from lionhub.orchestration.console import warn as _warn
 from lionhub.orchestration.flow.checkpoint import (
+    FILES_SHA256_KEY,
     ITEM_EVENTS_KEY,
     ITEMS_KEY,
     MANIFEST_REVISION_KEY,
+    RESPONSE_SHA256_KEY,
     SCOPE_WORKSPACES_KEY,
     CheckpointWriter,
     FlowResumeError,
@@ -73,8 +76,10 @@ from lionhub.orchestration.flow.graph import (
 from lionhub.orchestration.flow.workspace_files import (
     Collection,
     WorkspaceFileError,
+    artifact_dir_digest,
     collect_artifacts,
     copy_seed,
+    file_digest,
     read_seed_listing,
     replace_file,
     replace_file_in,
@@ -628,6 +633,80 @@ def _upstream_note(
             " artifact directory."
         )
     return note
+
+
+def _refuse_changed_upstream_dirs(
+    agent_ids: list[str],
+    dep_indices: list[list[int]],
+    prior_artifact_dirs: dict[str, Path],
+    checkpoint_ops: dict[str, Any],
+    *,
+    without_dir: frozenset[str] | set[str] = frozenset(),
+    commands: list[Any] | None = None,
+) -> list[str]:
+    """Refuse a resume whose earlier-run directory changed since its operation completed.
+
+    An op's artifact directory is digested when the op completes in the run that runs it,
+    and the response file the run writes there once the graph ends is digested on its own.
+    For each upstream op an earlier run completed whose files a worker that will run reads,
+    both are taken again here, before any worker starts. A difference refuses the resume
+    with the operation and the directory named: a file there was changed, added or removed
+    since. A response file found where the run recorded writing none is refused too, since
+    nothing the run wrote put it there. A command node's directory holds no response file of
+    the run's, so all of it is in its one digest. A directory that is gone is left to
+    :func:`_upstream_note`, which refuses it, and an op in *without_dir* keeps no files.
+
+    Returns, sorted, the ops whose entry holds no digest (a checkpoint written before ops
+    recorded one); their directories are not checked. The digests stop an accident, and a
+    worker that changes only artifact directories. A worker that can also rewrite the run's
+    checkpoint can rewrite the digests with it.
+    """
+    commands = commands or [None] * len(agent_ids)
+    read: dict[str, int] = {}
+    for i, deps in enumerate(dep_indices):
+        if agent_ids[i] in prior_artifact_dirs:
+            continue
+        for j in deps:
+            dep_id = agent_ids[j]
+            if dep_id in prior_artifact_dirs and dep_id not in without_dir:
+                read.setdefault(dep_id, j)
+    unchecked: list[str] = []
+    for dep_id in sorted(read):
+        directory = prior_artifact_dirs[dep_id]
+        if not directory.is_dir():
+            continue
+        entry = checkpoint_ops.get(dep_id)
+        entry = entry if isinstance(entry, dict) else {}
+        if FILES_SHA256_KEY not in entry:
+            unchecked.append(dep_id)
+            continue
+        response = None if commands[read[dep_id]] is not None else _response_file(dep_id)
+        if artifact_dir_digest(directory, skip=response) != entry[FILES_SHA256_KEY]:
+            raise FlowResumeError(
+                f"Resume refused: operation {dep_id} completed in an earlier run, but its "
+                f"artifact directory {directory} no longer holds what it held when the "
+                "operation completed: a file there was changed, added or removed since. "
+                "Restore that directory or start a fresh run."
+            )
+        if response is None:
+            continue
+        found = file_digest(directory, response)
+        recorded = entry.get(RESPONSE_SHA256_KEY)
+        if recorded is None and found is not None:
+            raise FlowResumeError(
+                f"Resume refused: operation {dep_id} completed in an earlier run, and its "
+                f"artifact directory {directory} holds a response file {response} that the "
+                "run did not record writing. Remove that file, restore the directory or "
+                "start a fresh run."
+            )
+        if recorded is not None and found != recorded:
+            raise FlowResumeError(
+                f"Resume refused: operation {dep_id} completed in an earlier run, but the "
+                f"response file {response} the run wrote in its artifact directory "
+                f"{directory} was changed or removed since. Restore that directory or start "
+                "a fresh run."
+            )
+    return unchecked
 
 
 # ── Control poller (ADR-0069 D1–D3: session-control transport) ──────────────
@@ -2326,13 +2405,15 @@ async def _build_dag(
     max_spawn: int,
     checkpoint_plan: list[dict] | None = None,
     prior_artifact_dirs: dict[str, Path] | None = None,
+    checkpoint_ops: dict[str, Any] | None = None,
 ) -> _DagState:
     """Wire worker branches into the operation graph builder and snapshot to Studio.
 
     *prior_artifact_dirs* names, for each op a resumed checkpoint completed, the
     directory an earlier run wrote its files to. A worker that will run is pointed
     there for such an upstream op, and the resume is refused before any worker
-    starts when that directory is gone.
+    starts when that directory is gone, or when it no longer holds what the op's
+    entry in *checkpoint_ops* recorded (:func:`_refuse_changed_upstream_dirs`).
     """
     prior_artifact_dirs = prior_artifact_dirs or {}
     assignments = plan_result.assignments
@@ -2377,6 +2458,24 @@ async def _build_dag(
         for agent_id, entry in zip(agent_ids, entries, strict=True)
         if entry is not None and _WORKERLESS_KEYS & entry.keys()
     }
+    if prior_artifact_dirs:
+        # Hashed off the event loop: no size limit applies, so a directory can be large.
+        unchecked = await _asyncio.to_thread(
+            _refuse_changed_upstream_dirs,
+            agent_ids,
+            dep_indices,
+            prior_artifact_dirs,
+            checkpoint_ops or {},
+            without_dir=workerless,
+            commands=commands,
+        )
+        if unchecked:
+            _warn(
+                f"the checkpoint records no digest of the files of operation(s) "
+                f"{', '.join(unchecked)}, written before it recorded one, so their "
+                "earlier-run directories were not checked for changes before the workers "
+                "that read them start."
+            )
     for agent_id, command in zip(agent_ids, commands, strict=True):
         if command is None and agent_id not in workerless:
             env.expect_worker(agent_id)
@@ -3693,6 +3792,30 @@ async def _execute_dag(
                     break
         _persist_segments()
 
+    async def _record_planned(agent_id: str, *, status: str, **fields: Any) -> None:
+        """Write one planned op's end to the checkpoint. An op that completed in this run
+        has its artifact directory digested first, its response file left out when the run
+        writes one there; an op an earlier run completed keeps the digest it recorded."""
+        artifact_dir = dag_state.prior_artifact_dirs.get(agent_id) or env.run.agent_artifact_dir(
+            agent_id
+        )
+        files_sha256 = None
+        if status == "completed" and agent_id not in dag_state.prior_artifact_dirs:
+            own = agent_id in _command_agents or agent_id in _controller_agents
+            files_sha256 = await _asyncio.to_thread(
+                artifact_dir_digest,
+                artifact_dir,
+                skip=None if own else _response_file(agent_id),
+            )
+        await _checkpoint_writer.record(
+            agent_id,
+            status=status,
+            # A pre-completed op's files stay in the run that wrote them.
+            artifact_dir=str(artifact_dir),
+            files_sha256=files_sha256,
+            **fields,
+        )
+
     def _checkpoint_record(sig, status: str) -> None:
         """Fire-and-forget the checkpoint write for one op's outcome. sig.op_id
         (not sig.name, which a spawned clone can share with a planned node)
@@ -3729,16 +3852,8 @@ async def _execute_dag(
         if sig.op_id in known_node_strs:
             _checkpoint_tasks.append(
                 _asyncio.ensure_future(
-                    _checkpoint_writer.record(
-                        sig.name,
-                        status=status,
-                        response=response,
-                        flow_context=flow_ctx,
-                        # A pre-completed op's files stay in the run that wrote them.
-                        artifact_dir=str(
-                            dag_state.prior_artifact_dirs.get(sig.name)
-                            or env.run.agent_artifact_dir(sig.name)
-                        ),
+                    _record_planned(
+                        sig.name, status=status, response=response, flow_context=flow_ctx
                     )
                 )
             )
@@ -3883,14 +3998,11 @@ async def _execute_dag(
                 outcome = "timed_out"
         # What a version 2 node left goes on its entry, so a resume counts it (H6).
         collected = env.node_artifacts.get(agent_id)
-        await _checkpoint_writer.record(
+        await _record_planned(
             agent_id,
             status=outcome,
             response=executor.results.get(operation.id),
             flow_context=dict(executor.context.content),
-            artifact_dir=str(
-                dag_state.prior_artifact_dirs.get(agent_id) or env.run.agent_artifact_dir(agent_id)
-            ),
             **(
                 {
                     "artifacts": collected["artifacts"],
@@ -4638,6 +4750,9 @@ async def _execute_dag(
         env._gate_rejected_evidence = [*prior_gate_evidence, *gate_rejected_evidence]
 
     agent_results: list[dict] = []
+    # The sha256 of each response file the run writes for an op that completed in this run,
+    # by agent id, written on the ops' checkpoint entries once every file is written.
+    response_digests: dict[str, str] = {}
 
     def _record_result(result: dict) -> None:
         agent_results.append(result)
@@ -4657,6 +4772,12 @@ async def _execute_dag(
                 replace_file_in(agent_fd, _response_file(result["id"]), response)
             finally:
                 os.close(agent_fd)
+            if (
+                not result["spawned"]
+                and result["status"] == "completed"
+                and result["agent_id"] not in dag_state.prior_artifact_dirs
+            ):
+                response_digests[result["agent_id"]] = hashlib.sha256(response).hexdigest()
         except (OSError, ValueError):
             # ValueError: the run's own check found the directory resolving outside the
             # artifact root, before any directory is opened.
@@ -4766,6 +4887,14 @@ async def _execute_dag(
         if assignee:
             role_defaults = _artifact_defaults_for_assignee(assignee)
             spawned_contract_entries.extend(_leg_artifact_entries(sid, role_defaults))
+
+    if _checkpoint_writer is not None and response_digests:
+        try:
+            await _checkpoint_writer.record_response_digests(response_digests)
+        except Exception:
+            # The entries then hold no response digest, and a resume refuses a response
+            # file it finds in their directories.
+            logger.warning("the response file digests were not recorded", exc_info=True)
 
     ctx_lp = getattr(env, "_live_persist", None)
     if spawned_contract_entries and ctx_lp is not None:
@@ -6142,6 +6271,9 @@ async def _run_flow_inner(
             if resume_checkpoint is not None
             else None
         ),
+        checkpoint_ops=(resume_checkpoint.get("ops") or {})
+        if resume_checkpoint is not None
+        else None,
     )
 
     if resume_checkpoint is not None:

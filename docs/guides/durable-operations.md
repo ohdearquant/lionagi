@@ -115,6 +115,22 @@ whatever side effects their first attempt already had, which is why it is an
 opt-in. Reactive children recorded under a re-running operation are dropped, so
 the new attempt derives its own rather than inheriting the superseded run's.
 
+A resume also checks the artifact directories that later operations read. When
+an operation completes, the checkpoint records a digest of its artifact
+directory: every file's name, size and content, and every link's target. The
+response file the run writes there gets a digest of its own. Before any worker
+starts, a resume compares each completed operation's directory with what the
+checkpoint recorded and refuses, naming the operation and the directory, when a
+file there was changed, added or removed, when the response file was changed or
+removed, or when a response file is there that the run did not record writing.
+An operation recorded before checkpoints carried digests is not checked, and the
+resume says once which operations those are.
+
+The digest stops accidental edits and a worker that only touches artifact
+directories. It is not a boundary against a worker that rewrites the checkpoint:
+a worker that can write the artifact directories can usually write
+`checkpoint.json` too, since by default both live in the run's own directory.
+
 ## Diagnose a stuck or failed run
 
 1. Run `li o ctl status ID` to read the recorded lifecycle and reason.
