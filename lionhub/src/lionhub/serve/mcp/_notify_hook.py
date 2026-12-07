@@ -253,7 +253,16 @@ def _classify_quietly(text: str) -> str:
 # with '-', hold spaces or quotes, or read as an option to whatever the notifier
 # hands its arguments to, so neither is put into a notifier's argv. Both reach it
 # as fields of the JSON on stdin.
-_FREE_TEXT_PLACEHOLDER = re.compile(r"\{(label|reason_detail)\}")
+_FREE_TEXT_PLACEHOLDERS = ("label", "reason_detail")
+_FREE_TEXT_PLACEHOLDER = re.compile(r"\{(" + "|".join(_FREE_TEXT_PLACEHOLDERS) + r")\}")
+
+# The placeholders that are substituted into a delivery command's argv, each in the list that
+# says why its value may stand there. A placeholder is substituted only if it is named here.
+# Values the server chooses itself:
+_SERVER_CHOSEN_PLACEHOLDERS = ("run_id", "status", "reason_code")
+# Values from the caller or the server's environment, each checked before delivery
+# (jobs._notify_argument_refusal); one that fails the check stops the delivery:
+_CHECKED_PLACEHOLDERS = ("target", "sender")
 
 
 def _free_text_refusal(argv: Sequence[str]) -> str | None:
@@ -322,7 +331,9 @@ def _resolve_command(
     return list(resolved.argv), None
 
 
-_PLACEHOLDER = re.compile(r"\{(run_id|status|target|sender|reason_code)\}")
+_PLACEHOLDER = re.compile(
+    r"\{(" + "|".join(_SERVER_CHOSEN_PLACEHOLDERS + _CHECKED_PLACEHOLDERS) + r")\}"
+)
 
 
 def _substitute(argv: list[str], fields: dict[str, str]) -> list[str]:
@@ -697,6 +708,17 @@ def deliver_terminal_notice(
             # A blank sender would still get signed and sent, silently
             # misattributing the notice, so it's treated as unusable.
             blocking.append("delivery_command_needs_a_sender_and_none_was_given")
+        # Checked here and not only at submit: the environment fallbacks were never submitted,
+        # and a record written before the submit check existed was never checked.
+        values = {"target": target, "sender": sender}
+        for name in _CHECKED_PLACEHOLDERS:
+            value = values[name]
+            if (
+                value
+                and any(f"{{{name}}}" in tok for tok in template)
+                and jobs._notify_argument_refusal(value) is not None
+            ):
+                blocking.append(f"{name}_is_not_one_plain_argument")
     if blocking:
         template, unusable = None, ", ".join(blocking)
 

@@ -258,3 +258,128 @@ def test_an_empty_notify_seat_means_no_target(monkeypatch, tmp_path):
 def test_a_notify_seat_that_is_not_a_string_is_refused():
     with pytest.raises(jobs.SubmitInputError, match="notify_seat must be a string"):
         jobs._refuse_unsafe_notify_target(3)
+
+
+def test_a_notify_seat_longer_than_the_bound_is_refused_at_submit(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "JOBS_DIR", tmp_path / "jobs")
+    monkeypatch.setattr(jobs, "refuse_nested_agent", _stop_after_the_check)
+    longest = jobs._NOTIFY_ARGUMENT_MAX_CHARS
+
+    with pytest.raises(jobs.SubmitInputError) as refused:
+        jobs.submit("agent", ["m"], prompt="x", notify_target="a" * (longest + 1))
+    assert f"{longest + 1} characters long" in str(refused.value)
+    assert "a" * (longest + 1) not in str(refused.value)  # the value is not echoed whole
+    assert not (tmp_path / "jobs").exists()
+
+    # The control: a value at the bound goes on to the next step.
+    with pytest.raises(_Reached):
+        jobs.submit("agent", ["m"], prompt="x", notify_target="a" * longest)
+
+
+# Every value that fills {target} or {sender} passes the same check at delivery, whatever its
+# source: a run's own value, or the server environment's fallback, which no submit checked.
+
+_ARGUMENT_TEMPLATE = ["notify", "--to", "{target}", "--from", "{sender}"]
+_NOT_ONE_ARGUMENT = ["-flag", "two words", "a" * (jobs._NOTIFY_ARGUMENT_MAX_CHARS + 1)]
+
+
+def _not_delivered(error: str) -> dict:
+    return {
+        "attempted": False,
+        "ok": False,
+        "exit_code": None,
+        "error": error,
+        "command": "notify",
+    }
+
+
+@pytest.mark.parametrize("value", _NOT_ONE_ARGUMENT, ids=["dash", "space", "too-long"])
+@pytest.mark.parametrize(
+    ("variable", "name"),
+    [("LIONAGI_MCP_NOTIFY_TARGET", "target"), ("LIONAGI_MCP_NOTIFY_SENDER", "sender")],
+    ids=["target", "sender"],
+)
+def test_an_environment_value_that_is_not_one_plain_argument_runs_nothing(
+    job, monkeypatch, variable, name, value
+):
+    spawned: list = []
+    monkeypatch.setattr(_notify_hook.subprocess, "Popen", lambda *a, **k: spawned.append(a))
+    monkeypatch.setenv(variable, value)
+    own = {"target": "recipient-b", "sender": "sender-a"}
+    del own[name]  # the run names the other value itself, so this one comes from the environment
+
+    outcome = _notify_hook.deliver_terminal_notice(
+        job, jobs._read_job(job), "completed", command=json.dumps(_ARGUMENT_TEMPLATE), **own
+    )
+
+    assert spawned == []
+    assert outcome == _not_delivered(f"{name}_is_not_one_plain_argument")
+
+
+@pytest.mark.parametrize("name", _notify_hook._CHECKED_PLACEHOLDERS)
+def test_a_run_s_own_value_that_is_not_one_plain_argument_runs_nothing(job, monkeypatch, name):
+    """A record written before the submit check existed was never checked."""
+    spawned: list = []
+    monkeypatch.setattr(_notify_hook.subprocess, "Popen", lambda *a, **k: spawned.append(a))
+    values = {"target": "recipient-b", "sender": "sender-a", name: "-flag"}
+
+    outcome = _notify_hook.deliver_terminal_notice(
+        job, jobs._read_job(job), "completed", command=json.dumps(_ARGUMENT_TEMPLATE), **values
+    )
+
+    assert spawned == []
+    assert outcome == _not_delivered(f"{name}_is_not_one_plain_argument")
+
+
+def test_both_values_are_named_when_both_fail(job, monkeypatch):
+    monkeypatch.setattr(_notify_hook.subprocess, "Popen", lambda *a, **k: _Delivery())
+
+    outcome = _notify_hook.deliver_terminal_notice(
+        job,
+        jobs._read_job(job),
+        "completed",
+        target="-to",
+        sender="two words",
+        command=json.dumps(_ARGUMENT_TEMPLATE),
+    )
+
+    assert outcome == _not_delivered(
+        "target_is_not_one_plain_argument, sender_is_not_one_plain_argument"
+    )
+
+
+def test_a_value_the_command_does_not_name_is_not_checked(job, monkeypatch):
+    """The control: the check covers what reaches the argv, so a notifier that takes the
+    target from the JSON on stdin is still delivered to."""
+    seen: dict = {}
+
+    def fake_popen(argv, **kw):
+        seen["argv"] = argv
+        return _Delivery()
+
+    monkeypatch.setattr(_notify_hook.subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("LIONAGI_MCP_NOTIFY_TARGET", "two words")
+
+    outcome = _notify_hook.deliver_terminal_notice(
+        job, jobs._read_job(job), "completed", command=json.dumps(["notify", "{run_id}"])
+    )
+
+    assert outcome["ok"] is True
+    assert seen["argv"] == ["notify", job]
+
+
+def test_every_substituted_placeholder_is_named_with_why_its_value_may_stand_there():
+    """A placeholder added to the substitution and to neither list would put an unchecked
+    value in a notifier's argv."""
+    fields = {"run_id", "status", "label", "target", "sender", "reason_code", "reason_detail"}
+    substituted = {
+        name for name in fields if _notify_hook._substitute([f"{{{name}}}"], {name: "v"}) == ["v"]
+    }
+    server_chosen = set(_notify_hook._SERVER_CHOSEN_PLACEHOLDERS)
+    checked = set(_notify_hook._CHECKED_PLACEHOLDERS)
+    free_text = set(_notify_hook._FREE_TEXT_PLACEHOLDERS)
+
+    assert substituted == server_chosen | checked
+    assert not server_chosen & checked
+    assert not substituted & free_text
+    assert substituted | free_text == fields
