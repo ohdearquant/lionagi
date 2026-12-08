@@ -98,6 +98,8 @@ ROWS: tuple[Row, ...] = (
         "lionhub.providers.exa.contents:ExaContentsEndpoint", False),
     Row("exa", (), "findSimilar", ("similar", "find_similar"),
         "lionhub.providers.exa.find_similar:ExaFindSimilarEndpoint", False),
+    Row("context_dev", (), "web/search", ("search",),
+        "lionhub.providers.context_dev.search:ContextSearchEndpoint", True),
     Row("firecrawl", (), "v1/scrape", ("scrape",),
         "lionhub.providers.firecrawl.scrape:FirecrawlScrapeEndpoint", True),
     Row("firecrawl", (), "v1/map", ("map",),

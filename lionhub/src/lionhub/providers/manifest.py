@@ -289,6 +289,18 @@ _DECLARATIONS: tuple[_Provider, ...] = (
         ),
     ),
     _Provider(
+        key="context_dev",
+        configs="ContextDevConfigs",
+        endpoints=(
+            _Endpoint(
+                member="SEARCH",
+                key="web/search",
+                aliases=("search",),
+                target="context_dev.search:ContextSearchEndpoint",
+            ),
+        ),
+    ),
+    _Provider(
         key="firecrawl",
         configs="FirecrawlConfigs",
         endpoints=(

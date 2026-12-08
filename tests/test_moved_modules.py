@@ -1841,6 +1841,7 @@ PROVIDER_KEYS = (
     "claude-code",
     "claude_code",
     "codex",
+    "context_dev",
     "deepseek",
     "exa",
     "firecrawl",
