@@ -131,6 +131,7 @@ These providers integrate as callable tools via `branch.connect()` — not as ch
 |----------|---------|-------------------|------------|-----------|
 | Exa | Neural search | `"exa"` | `EXA_API_KEY` | `search`, `contents` (alias: `get_contents`), `findSimilar` (aliases: `similar`, `find_similar`) |
 | Firecrawl | Web scraping | `"firecrawl"` | `FIRECRAWL_API_KEY` | `v1/scrape` (alias: `scrape`), `v1/map` (alias: `map`), `v1/crawl` (alias: `crawl`) |
+| Context.dev | Web search with Highlights | `"context_dev"` | `CONTEXT_DEV_API_KEY` | `web/search` (alias: `search`) |
 | Tavily | Research search | `"tavily"` | `TAVILY_API_KEY` | `search`, `extract` |
 
 ```python
@@ -140,6 +141,15 @@ results = await branch.operate(
     actions=True,
     tools=["search"],
 )
+```
+
+Context search returns the native response, including each result's Highlights status.
+Highlights are enabled by default; set `highlights_options={"enabled": False}` to disable
+them. Set `CONTEXT_DEV_API_KEY` before connecting the tool; requests use your Context
+account's API credits.
+
+```python
+branch.connect(provider="context_dev", endpoint="search", name="context_search")
 ```
 
 ## AG2 (multi-agent)
@@ -230,6 +240,9 @@ lionhub/src/lionhub/providers/
 │   ├── search.py
 │   ├── contents.py
 │   └── find_similar.py
+├── context_dev/
+│   ├── _config.py
+│   └── search.py
 ├── firecrawl/
 │   ├── _config.py
 │   ├── scrape.py

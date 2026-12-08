@@ -793,6 +793,33 @@
       },
       {
         "aliases": [],
+        "configuration": "lionhub/src/lionhub/providers/context_dev/_config.py::ContextDevConfigs",
+        "context_windows": null,
+        "context_windows_source": null,
+        "default_endpoint": "web/search",
+        "endpoints": [
+          {
+            "aliases": [
+              "search"
+            ],
+            "endpoint": "web/search",
+            "implementation": "lionhub.providers.context_dev.search:ContextSearchEndpoint",
+            "kind": "api",
+            "member": "SEARCH",
+            "request_options": "lionhub.providers.context_dev.search:ContextSearchRequest",
+            "requirements": [],
+            "settings": {
+              "api_key_env": "CONTEXT_DEV_API_KEY",
+              "auth_type": "bearer",
+              "base_url": "https://api.context.dev/v1",
+              "content_type": "application/json"
+            }
+          }
+        ],
+        "provider": "context_dev"
+      },
+      {
+        "aliases": [],
         "configuration": "lionhub/src/lionhub/providers/firecrawl/_config.py::FirecrawlConfigs",
         "context_windows": null,
         "context_windows_source": null,
