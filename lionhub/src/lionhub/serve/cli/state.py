@@ -1757,10 +1757,11 @@ async def _settle_run_manifests(
     A run.json is settled, to ``cancelled`` with ``ended_at``, only when it was last written more
     than *stale_hours* ago (by its ``started_at`` and by the file's modification time), the store
     records at least one session for the run, every one of them has ended, and every process those
-    sessions recorded is gone (`_recorded_process_state`). Any other run is left as it is and
-    listed with the reason. The age threshold is what covers an invocation that joined the run id
-    (``LIONAGI_RUN_ID``) and has not written its session yet: joining rewrites the run.json with a
-    new ``started_at``. *ending* names sessions a dry-run sweep would end, so the preview counts
+    sessions recorded, and any process the run.json itself records, is gone
+    (`_recorded_process_state`). Any other run is left as it is and listed with the reason. The
+    age threshold is what covers an invocation that joined the run id (``LIONAGI_RUN_ID``) and
+    has recorded no process yet, in the store or on the run.json: joining rewrites the run.json
+    with a new ``started_at``. *ending* names sessions a dry-run sweep would end, so the preview counts
     them as ended. Returns ``settled`` (would settle, in a dry run), ``recent`` and ``kept``, a
     list of ``(run_id, reason)``.
     """
@@ -1801,6 +1802,12 @@ async def _settle_run_manifests(
                 recent += 1
                 continue
             reason = _why_run_stays_running(await db.get_sessions_for_run(run_id), ending)
+            if reason is None and manifest.get("pid") is not None:
+                # An invocation whose persistence setup failed records its own process on the
+                # run.json it shares, and no session: that process has to be gone too.
+                state, why = _recorded_process_state(manifest)
+                if state != "gone":
+                    reason = f"its run.json: {why}"
             if reason is None and not dry_run and not _settle_dead_run_manifest(path, manifest):
                 reason = "its run.json changed, or could not be locked, read or written"
             if reason is None:
@@ -2284,7 +2291,8 @@ def add_state_subparser(subparsers: argparse._SubParsersAction) -> None:
             "It then settles run.json files left at 'running': one written more than "
             "--stale-hours ago is marked 'cancelled' when the store records at least one "
             "session for its run, every one of them has ended, and every process those "
-            "sessions recorded (its pid and start time) is gone. A run with a session still "
+            "sessions recorded, and any the run.json itself records (its pid and start time), "
+            "is gone. A run with a session still "
             "open, a recorded process that is alive or cannot be checked, or no session in the "
             "store is left as it is, and printed with the reason. The age threshold is what "
             "covers an invocation that joined the run id and has not written its session yet, "

@@ -187,6 +187,29 @@ def test_a_recorded_process_that_cannot_be_checked_keeps_the_run_json(
     assert reason in capsys.readouterr().out
 
 
+def test_a_live_process_the_run_json_records_keeps_it(runs_root, capsys):
+    """An invocation that joined the run id and whose persistence setup failed records its own
+    process on the run.json and writes no session; the store's sessions are all over."""
+    old = time.time() - 48 * HOUR
+    run = _run(runs_root, started_at=old)
+    manifest = {
+        **_manifest(run),
+        **current_pid_markers(),
+        "persistence_degraded_reason": "database unavailable",
+    }
+    (run / "run.json").write_text(json.dumps(manifest))
+    os.utime(run / "run.json", (old, old))
+    _seed(run.name, _ended(old, _ended_process_markers()))
+    before = (run / "run.json").read_bytes()
+
+    assert main(["state", "doctor"]) == 0
+
+    assert (run / "run.json").read_bytes() == before
+    assert f"run {run.name} left running: its run.json: pid {os.getpid()} is still running" in (
+        capsys.readouterr().out
+    )
+
+
 def test_a_run_with_no_session_in_the_store_is_left_to_its_own_record(runs_root, capsys):
     old = time.time() - 48 * HOUR
     run = _run(runs_root, started_at=old)
