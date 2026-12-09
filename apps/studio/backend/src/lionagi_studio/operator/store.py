@@ -400,6 +400,30 @@ class OperatorStore:
         capped["truncation"]["storedBytes"] = cls._byte_len(cls._json(capped))
         return capped
 
+    @classmethod
+    def _cap_terminal_error(cls, error: dict[str, Any]) -> dict[str, Any]:
+        """Cap a turn's terminal ``error`` payload like any frame, keeping the error itself.
+
+        When the error's structure alone is over the limit, the frame keeps a complete error
+        (its code, its shortened message, and whether it can be retried) in place of only the
+        ``truncation`` note, so it still says which error ended the turn.
+        """
+        capped = cls._cap_frame_payload("error", {"error": error})
+        if "error" in capped:
+            return capped
+        kept = ("code", "message", "retryable", "retryAfterMs")
+        dropped = sorted(str(key) for key in error if key not in kept)
+        capped["error"] = {
+            key: cls._truncate_strings(error[key], MAX_FRAME_PAYLOAD_BYTES // 16)
+            for key in kept
+            if key in error
+        }
+        note = capped["truncation"]
+        note["elidedFieldCount"] = len(dropped)
+        note["elidedFields"] = [f"error.{field}"[:64] for field in dropped[:32]]
+        note["storedBytes"] = cls._byte_len(cls._json(capped))
+        return capped
+
     @staticmethod
     def canonical_hash(value: Any) -> str:
         return compute_hash(OperatorStore._json(value), max_bytes=None)
@@ -1915,6 +1939,7 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
                 )
                 sequence += 1
             if terminal_error is not None:
+                error_payload = self._cap_terminal_error(terminal_error)
                 await db.execute(
                     "INSERT INTO studio_operator_frames "
                     "(conversation_id, sequence, request_id, frame_type, payload_json, created_at) "
@@ -1923,7 +1948,7 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
                         conversation_id,
                         sequence,
                         request_id,
-                        self._json({"error": terminal_error}),
+                        self._json(error_payload),
                         now,
                     ),
                 )
@@ -1934,7 +1959,7 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
                         "requestId": request_id,
                         "sequence": sequence,
                         "type": "error",
-                        "payload": {"error": terminal_error},
+                        "payload": error_payload,
                         "createdAt": now,
                     }
                 )
