@@ -121,6 +121,41 @@ async def test_board_keeps_unreadable_play_visible_without_a_gate_status(readers
     assert board["discharged"] == []
 
 
+@pytest.mark.parametrize(
+    ("play_state", "counted"),
+    [
+        ({"live_state": "unavailable", "status": None}, 0),
+        ({"live_state": "ok", "status": "gate_failed"}, 1),
+    ],
+    ids=["still-unreadable", "readable-gate-again"],
+)
+async def test_board_scopes_an_unreadable_acknowledgement_to_that_state(
+    readers, play_state, counted
+):
+    play = _play(1)
+    readers["gated_plays"].return_value = [{**play, **play_state}]
+    readers["dispositions"].return_value = {
+        play["id"]: {
+            "item_id": play["id"],
+            "state": "acknowledged",
+            "source_status": "unavailable",
+            "revision": 1,
+            "expires_at": None,
+        }
+    }
+    async with _client() as client:
+        board = await _board(client)
+    assert board["unacknowledged_count"] == counted
+    if counted:
+        [row] = board["active"]
+        assert (row["id"], row["reason"], "disposition" in row) == (play["id"], "gated", False)
+        assert board["discharged"] == []
+    else:
+        [row] = board["discharged"]
+        assert (row["id"], row["reason"]) == (play["id"], "unavailable")
+        assert board["active"] == []
+
+
 async def test_board_reads_a_present_store_through_the_real_readers(tmp_path, monkeypatch):
     db_path = tmp_path / "state.db"
     _configure(monkeypatch, default=db_path, url=None)

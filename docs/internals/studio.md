@@ -1211,8 +1211,12 @@ truncated.
 
 A gated-play source row marked `live_state="unavailable"` keeps its ID and
 gate priority, but projects `reason="unavailable"` and `status=null`. It counts
-when it has no disposition and discharges only on a prior acknowledgement.
-Studio links the play name to Fleet and shows no action controls on that row.
+until it is acknowledged, and only an acknowledgement discharges it. Studio links
+the play name to Fleet and gives the row the one control a gate has,
+Acknowledge, which writes the same disposition record with
+`source_status="unavailable"`. That acknowledgement covers the unreadable state
+only: once the play reads as a gate again, the projection ignores it, so the gate
+counts and offers Acknowledge until it is acknowledged as a gate.
 
 If an older daemon returns 404 for this route, the browser uses its existing
 queue projection and reads. A missing required source on a daemon that serves

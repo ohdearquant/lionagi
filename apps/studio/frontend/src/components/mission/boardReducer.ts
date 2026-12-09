@@ -322,7 +322,13 @@ function buildAttentionItems(
   const active: AttentionItem[] = [];
   const discharged: AttentionItem[] = [];
   for (const item of deduped) {
-    const disposition = dispositions[item.id];
+    // An acknowledgement recorded while a play was unreadable covers that state
+    // only. Once the play reads as a gate again, the gate needs its own.
+    const recorded = dispositions[item.id];
+    const disposition =
+      recorded && item.reason === "gated" && recorded.source_status === "unavailable"
+        ? undefined
+        : recorded;
     const joined = disposition ? { ...item, disposition } : item;
     // "A gated item only ever discharges via acknowledged" (see the comment
     // above) — this is that arm. Without it, acknowledged isn't in
