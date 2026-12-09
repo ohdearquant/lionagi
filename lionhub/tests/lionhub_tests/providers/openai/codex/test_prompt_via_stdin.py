@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import resource
+import stat
 import sys
 
 import pytest
@@ -201,8 +202,34 @@ SHORT_OVER_ONE_PIPE = 72_000
 INSIDE_ONE_PIPE = 5_000
 
 
-def _open_fds() -> int:
-    return len(os.listdir("/dev/fd"))
+def _open_pipes() -> set[tuple[int, int]]:
+    """Identify every pipe this process holds open, so a leaked one shows as a new member."""
+    pipes = set()
+    for name in os.listdir("/dev/fd"):
+        try:
+            st = os.fstat(int(name))
+        except OSError:
+            continue
+        if stat.S_ISFIFO(st.st_mode):
+            pipes.add((st.st_dev, st.st_ino))
+    return pipes
+
+
+def _pipe_capacity() -> int:
+    """Count the bytes a fresh pipe accepts before a write would block."""
+    read_fd, write_fd = os.pipe()
+    try:
+        os.set_blocking(write_fd, False)
+        written = 0
+        chunk = b"x" * 1024
+        while True:
+            try:
+                written += os.write(write_fd, chunk)
+            except BlockingIOError:
+                return written
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
 
 
 class TestAPromptTheCliStoppedReading:
@@ -237,6 +264,8 @@ class TestAPromptTheCliStoppedReading:
 
     @pytest.mark.asyncio
     async def test_a_tail_left_in_the_pipe_names_its_size(self, tmp_path):
+        if _pipe_capacity() < INSIDE_ONE_PIPE:
+            pytest.skip("this system's pipe buffer cannot hold the whole prompt")
         script = tmp_path / "short_read_child.py"
         script.write_text(SHORT_READ_CHILD)
         incomplete: list[str] = []
@@ -261,7 +290,7 @@ class TestAPromptTheCliStoppedReading:
     async def test_the_kept_input_pipe_is_closed_when_the_run_ends(self, tmp_path, script_text):
         script = tmp_path / "child.py"
         script.write_text(script_text)
-        before = _open_fds()
+        before = _open_pipes()
 
         async def run() -> list[dict]:
             return [
@@ -275,13 +304,13 @@ class TestAPromptTheCliStoppedReading:
 
         await asyncio.wait_for(run(), timeout=60)
 
-        assert _open_fds() == before
+        assert _open_pipes() == before
 
     @pytest.mark.asyncio
     async def test_the_kept_input_pipe_is_closed_when_the_spawn_callback_fails(self, tmp_path):
         script = tmp_path / "echo_child.py"
         script.write_text(ECHO_CHILD)
-        before = _open_fds()
+        before = _open_pipes()
 
         def refuse(_spawned) -> None:
             raise RuntimeError("spawn callback refused")
@@ -300,7 +329,7 @@ class TestAPromptTheCliStoppedReading:
         with pytest.raises(RuntimeError, match="spawn callback refused"):
             await asyncio.wait_for(run(), timeout=60)
 
-        assert _open_fds() == before
+        assert _open_pipes() == before
 
     @pytest.mark.asyncio
     async def test_a_write_still_waiting_after_the_cli_exits_is_reported(self, tmp_path):
