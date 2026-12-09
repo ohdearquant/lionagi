@@ -215,6 +215,22 @@ def _open_pipes() -> set[tuple[int, int]]:
     return pipes
 
 
+async def _settled_pipes(expected: set[tuple[int, int]]) -> set[tuple[int, int]]:
+    """The open pipes once the loop has run the closes a transport schedules for its next pass.
+
+    A closed transport releases its pipe on a later pass of the loop, so a run that ends by
+    raising can reach the caller first. Waits up to a second for *expected*; a pipe that was
+    never closed is still open then.
+    """
+    pipes = _open_pipes()
+    for _ in range(100):
+        if pipes == expected:
+            break
+        await asyncio.sleep(0.01)
+        pipes = _open_pipes()
+    return pipes
+
+
 def _pipe_capacity() -> int:
     """Count the bytes a fresh pipe accepts before a write would block."""
     read_fd, write_fd = os.pipe()
@@ -304,7 +320,7 @@ class TestAPromptTheCliStoppedReading:
 
         await asyncio.wait_for(run(), timeout=60)
 
-        assert _open_pipes() == before
+        assert await _settled_pipes(before) == before
 
     @pytest.mark.asyncio
     async def test_the_kept_input_pipe_is_closed_when_the_spawn_callback_fails(self, tmp_path):
@@ -329,7 +345,7 @@ class TestAPromptTheCliStoppedReading:
         with pytest.raises(RuntimeError, match="spawn callback refused"):
             await asyncio.wait_for(run(), timeout=60)
 
-        assert _open_pipes() == before
+        assert await _settled_pipes(before) == before
 
     @pytest.mark.asyncio
     async def test_a_write_still_waiting_after_the_cli_exits_is_reported(self, tmp_path):
