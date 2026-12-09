@@ -9,6 +9,7 @@ import asyncio
 import json
 import sqlite3
 import subprocess
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -706,8 +707,15 @@ async def test_marker_write_parked_in_the_driver_busy_wait_holds_the_lock_to_bus
     is inside the driver, and cancelling the task does not interrupt it, so the
     store's write lock is held until that call returns at the busy timeout
     (here 1.5 seconds). This test pins both halves: the helper returns at its
-    budget, and the lock stays held until the busy timeout, then frees within
-    it plus the grace period, measured from the helper call.
+    budget, and the lock stays held until the parked call returns, then frees
+    within the grace period of it, measured from the helper call.
+
+    SQLite counts a busy timeout in the sleeps its busy handler asks for, not
+    in elapsed time, and a host can stretch each short sleep several times
+    over, so a 1.5 second busy wait can take well over 3 seconds. When the
+    parked call returns is therefore measured, by a plain connection making
+    the same busy wait against the same holder from the same moment, and the
+    lock is held to that.
     """
     # A busy timeout well above the budget, so a helper that is bounded returns
     # long before the parked call ends and the two are far apart in time rather
@@ -742,18 +750,42 @@ async def test_marker_write_parked_in_the_driver_busy_wait_holds_the_lock_to_bus
     warnings: list[str] = []
     monkeypatch.setattr(flow, "_warn", warnings.append)
     env = _make_env(db_path, live_persist={"db": db, "session_id": sid})
+    control_ended: list[tuple[float, BaseException | None]] = []
 
+    def control_busy_wait() -> None:
+        # The busy wait the parked write makes, on a plain connection with the same busy
+        # timeout: it ends when SQLite gives up, which is when the parked call returns.
+        conn = sqlite3.connect(str(db_path), isolation_level=None, timeout=busy_timeout_ms / 1000)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            control_ended.append((time.monotonic(), exc))
+        else:
+            control_ended.append((time.monotonic(), None))
+            conn.execute("ROLLBACK")
+        finally:
+            conn.close()
+
+    control = threading.Thread(target=control_busy_wait)
     try:
         t0 = time.monotonic()
+        control.start()
         await flow._persist_control_poller_state_bounded(env, "stopped")
         returned_after = time.monotonic() - t0
         held_still = await _write_lock_wait(db, window=0.0)
-        freed_after = await _write_lock_wait(db, window=busy_timeout_ms / 1000 + 3.0)
+        freed_after = await _write_lock_wait(db, window=8 * busy_timeout_ms / 1000)
         freed_at = time.monotonic() - t0
     finally:
+        control.join()
         holder.execute("ROLLBACK")
         holder.close()
         await db.close()
+
+    [(control_end, control_error)] = control_ended
+    assert control_error is not None, (
+        "the plain connection took the write lock the holder keeps, so it measured no busy wait"
+    )
+    busy_wait = control_end - t0
 
     assert returned_after < 2 * grace + 0.25, (
         f"the helper returned after {returned_after:.2f}s, not at its budget "
@@ -771,9 +803,10 @@ async def test_marker_write_parked_in_the_driver_busy_wait_holds_the_lock_to_bus
         f"the lock freed {freed_at:.2f}s after the helper was called, well before "
         f"the busy timeout ({busy_timeout_ms}ms); the write was not parked in the driver"
     )
-    assert freed_at <= busy_timeout_ms / 1000 + 2 * grace + 0.5, (
-        f"the lock freed {freed_at:.2f}s after the helper was called, past "
-        f"the busy timeout ({busy_timeout_ms}ms) plus grace ({grace}s)"
+    assert freed_at <= busy_wait + 2 * grace + 0.5, (
+        f"the lock freed {freed_at:.2f}s after the helper was called, past the end of "
+        f"the same busy wait on a plain connection ({busy_wait:.2f}s, busy timeout "
+        f"{busy_timeout_ms}ms) plus grace ({grace}s)"
     )
     assert any("abandoned" in w for w in warnings), (
         f"a parked driver call must be reported as abandoned: {warnings}"
