@@ -54,6 +54,7 @@ from lionhub.providers._subagent_admission import (
     SubagentWorkload,
     refuse_heavy_confinement_at_light,
 )
+from lionhub.providers.model_availability import ModelAvailability
 
 # CONTEXT_WINDOWS is defined in ._config and re-exported here.
 from ._agy_models import resolve_agy_model
@@ -677,23 +678,54 @@ def _listed_model_availability(output: bytes, model: str) -> str:
     return "available" if model in names else "unavailable"
 
 
-async def _probe_agy_model(model: str, profile: dict[str, Any]) -> str:
-    """Check the selected run's model using its own CLI, account and child policy."""
+def _agy_models_args(native: bool, profile: Mapping[str, Any]) -> list[str]:
+    """The arguments the model-listing check hands agy for *profile*: JSON output and the
+    ``models`` command, with agy's own ``--sandbox`` where agy runs without the macOS sandbox
+    (*native*) and the profile is confined ``light``, as a run of it would be."""
+    confinement = profile.get("confinement") or profile.get("workload", DEFAULT_WORKLOAD)
+    return [
+        "--output-format=json",
+        *(["--sandbox"] if native and confinement == "light" else []),
+        "models",
+    ]
+
+
+class _ListingRefusedError(Exception):
+    """A model listing the check does not read; the message says why."""
+
+
+async def _probe_agy_model(model: str, profile: dict[str, Any]) -> ModelAvailability:
+    """Check the selected run's model using its own CLI, account and child policy.
+
+    An ``unknown`` answer says why: the CLI is not installed, the listing did not finish in
+    ``_MODEL_LIST_TIMEOUT`` seconds, it printed more than ``_MODEL_LIST_MAX_BYTES``, it wrote to
+    its standard error or that could not be read whole, the CLI failed, or what it printed is
+    not a complete, recognized model list. A configuration refusal is raised.
+    """
     from lionhub.agent.child_sandbox import resolve_child_sandbox, with_profile_deny_read
     from lionhub.agent.subscription_accounts import resolve_leg_account
 
+    def unknown(reason: str) -> ModelAvailability:
+        return ModelAvailability(model, "unknown", reason)
+
     if not AGY_CLI:
-        return "unknown"
+        return unknown("the Antigravity CLI 'agy' was not found")
     output = bytearray()
 
     def receive(chunk: bytes) -> None:
         if len(output) + len(chunk) > _MODEL_LIST_MAX_BYTES:
-            raise ValueError("Model list exceeded the output limit")
+            raise _ListingRefusedError(
+                f"the model listing printed more than {_MODEL_LIST_MAX_BYTES // 1024} KiB"
+            )
         output.extend(chunk)
 
     def clean_exit(stderr: str, incomplete: str | None) -> None:
-        if stderr or incomplete:
-            raise ValueError("Model listing reported a diagnostic or incomplete output")
+        if stderr:
+            raise _ListingRefusedError("the CLI wrote to its standard error while listing models")
+        if incomplete:
+            raise _ListingRefusedError(
+                f"the CLI's standard error could not be read whole ({incomplete})"
+            )
 
     refuse_heavy_confinement_at_light(
         profile.get("workload", DEFAULT_WORKLOAD), profile.get("confinement")
@@ -708,18 +740,13 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> str:
                 with_profile_deny_read(resolve_child_sandbox(None), reads)
             workspace = Path.cwd()
             workload = profile.get("workload", DEFAULT_WORKLOAD)
-            confinement = profile.get("confinement") or workload
             command = _confined_agy_argv(
                 AGY_CLI,
                 workspace=workspace,
                 profile_deny_read=tuple(reads),
                 yolo=bool(profile.get("yolo") or profile.get("bypass")),
                 read_only=bool(profile.get("read_only")),
-                argv=lambda native: [
-                    "--output-format=json",
-                    *(["--sandbox"] if native and confinement == "light" else []),
-                    "models",
-                ],
+                argv=lambda native: _agy_models_args(native, profile),
             )
             async with contextlib.aclosing(
                 ndjson_from_cli(
@@ -736,13 +763,32 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> str:
             ) as stream:
                 async for _ in stream:
                     pass
-            return _listed_model_availability(bytes(output), model)
     except ConfigurationError:
         # Profile inspection reports a configuration refusal to the caller.
         raise
-    except Exception:
-        # A timeout, child failure or unreadable listing leaves model availability unknown.
-        return "unknown"
+    except TimeoutError:
+        return unknown(f"the model listing did not finish within {_MODEL_LIST_TIMEOUT:g} seconds")
+    except _ListingRefusedError as exc:
+        return unknown(str(exc))
+    except Exception as exc:
+        # A CLI that fails or cannot be started leaves model availability unknown; its first
+        # line of output says why.
+        said = next(iter(str(exc).strip().splitlines()), "")[:200]
+        return unknown(
+            f"the model listing failed ({type(exc).__name__}{': ' + said if said else ''})"
+        )
+    try:
+        answer = _listed_model_availability(bytes(output), model)
+    except (ValueError, RecursionError):
+        # Not JSON, or a field given twice.
+        answer = "unknown"
+    if answer == "available":
+        return ModelAvailability(model, "available", "the account's model list names it")
+    if answer == "unavailable":
+        return ModelAvailability(
+            model, "unavailable", "the account's model list, read now, does not name it"
+        )
+    return unknown("what the CLI printed is not a complete, recognized model list")
 
 
 async def _ndjson_from_cli(request: GeminiCodeRequest):

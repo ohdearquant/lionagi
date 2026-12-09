@@ -657,8 +657,34 @@ def test_show_gemini_profile_exposes_cli_model_and_account_availability(
     assert result["cli_model"] == {
         "name": expected,
         "availability": "not_checked",
-        "check_command": ["agy", "models"],
+        "check_command": ["agy", "--output-format=json", "models"],
     }
+
+
+@pytest.mark.parametrize(
+    ("workload", "macos_sandbox", "flags"),
+    [
+        ("light", False, ["--output-format=json", "--sandbox", "models"]),
+        ("light", True, ["--output-format=json", "models"]),
+        ("heavy", False, ["--output-format=json", "models"]),
+    ],
+    ids=["light-agy-sandbox", "light-macos-sandbox", "heavy"],
+)
+def test_the_shown_check_command_is_the_one_the_check_runs(
+    roots, monkeypatch, workload, macos_sandbox, flags
+):
+    from lionhub.providers.google import gemini_code
+    from lionhub.tools import _seatbelt
+
+    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: macos_sandbox)
+    write_profile(
+        roots.proj,
+        "reviewer",
+        f"---\nmodel: gemini-code/gemini-4-hydrogen\nworkload: {workload}\n---\nbody\n",
+    )
+    result = op("profile.show", {"name": "reviewer"})["result"]
+    assert result["cli_model"]["check_command"] == ["agy", *flags]
+    assert flags == gemini_code._agy_models_args(not macos_sandbox, result["resolved"])
 
 
 def test_slashless_model_outside_backend_shorthands_has_no_provider_report(roots):

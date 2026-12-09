@@ -319,18 +319,17 @@ def test_an_api_model_has_no_account_list_to_ask():
     assert asyncio.run(check_model_availability("openai", "gpt-5.5")) is None
 
 
-@pytest.mark.parametrize(
-    ("probe", "expected"),
-    [("available", "available"), ("unavailable", "unavailable"), ("unknown", "unknown")],
-)
-def test_the_antigravity_probe_answers_through_the_same_three(monkeypatch, probe, expected):
+@pytest.mark.parametrize("expected", ["available", "unavailable", "unknown"])
+def test_the_antigravity_probe_answer_and_its_reason_are_passed_on(monkeypatch, expected):
     import lionhub.providers.google.gemini_code as gemini_code
+    from lionhub.providers.model_availability import ModelAvailability
 
     seen = {}
+    probed = ModelAvailability("Gemini 4 Neon (High)", expected, f"the probe's {expected} reason")
 
     async def fake_probe(model, profile):
         seen.update(model=model, profile=profile)
-        return probe
+        return probed
 
     monkeypatch.setattr(gemini_code, "_probe_agy_model", fake_probe)
     answer = asyncio.run(
@@ -338,7 +337,7 @@ def test_the_antigravity_probe_answers_through_the_same_three(monkeypatch, probe
             "gemini_code", "Gemini 4 Neon (High)", profile={"account": "alpha", "workload": "light"}
         )
     )
-    assert answer.availability == expected
+    assert answer == probed
     assert seen == {
         "model": "Gemini 4 Neon (High)",
         "profile": {"account": "alpha", "workload": "light"},
