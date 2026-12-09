@@ -208,8 +208,11 @@ window is 10% of the deadline, at least 60 seconds and never more than half of
 it: a 3600 s deadline splits 3240 s + 360 s, a 300 s deadline 240 s + 60 s, a
 100 s deadline 50 s + 50 s. Without it the first attempt has the whole deadline.
 The run's `deadline` record in `run.json` lists the two shares as `legs`. A
-timed-out run returns within 1 second of its deadline; stopping the provider's
-process after the cancel is not counted in that second.
+timed-out turn ends within 1 second of its deadline. That second does not cover
+what follows the turn: stopping the provider's process after the cancel, writing
+the run's final records, and with `--resume-on-timeout` the handoff to the
+continuation. The handoff is spent from the continuation's window, so the
+continuation's turn still ends by the run's deadline.
 
 A completion marker keeps a run going until its task is done. Each time a turn
 ends normally, `li agent` reads the first 1 MiB of `--completion-file`, a relative

@@ -522,3 +522,116 @@ async def test_runs_running_at_once_each_collect_only_the_profiles_they_wrote(tm
         {}, {"tools": {"env": {"SETTING": "c"}}}, {"CODEX_HOME": str(home)}
     )
     assert len(first) == len(second) == 1
+
+
+# ---- a move that does not happen leaves nothing behind -----------------------------------
+
+
+class _Model:
+    def __init__(self) -> None:
+        self.closed = 0
+        self.endpoint = SimpleNamespace(_runtime_state={})
+
+    async def close(self) -> None:
+        self.closed += 1
+
+
+def _stub_move(monkeypatch, home: Path, *, refuse_at: str, error: BaseException):
+    """Stand-ins for the steps of a move: the build writes a generated profile into *home* and
+    returns a model, and the step named *refuse_at* raises *error*. Returns the model the build
+    makes and the run's spawn shape."""
+    import lionhub.serve.cli.agent as agent_mod
+    from lionhub.agent import factory
+
+    model = _Model()
+
+    async def build(launch, leg):
+        factory._write_codex_mcp_secret_profile(
+            {}, {"tools": {"env": {"TOOL_SETTING": "on"}}}, {"CODEX_HOME": str(home)}
+        )
+        if refuse_at == "build":
+            raise error
+        return SimpleNamespace(chat_model=model)
+
+    def step(name: str):
+        def run(*args, **kwargs):
+            if refuse_at == name:
+                raise error
+
+        return run
+
+    monkeypatch.setattr(agent_mod, "_build_launch_model", build)
+    monkeypatch.setattr(
+        agent_mod, "Branch", lambda chat_model, **kwargs: SimpleNamespace(chat_model=chat_model)
+    )
+    monkeypatch.setattr(agent_mod, "_hold_profile_reads", step("holds"))
+    monkeypatch.setattr(agent_mod, "_bind_run_scratch", step("scratch"))
+    return model, step("shape")
+
+
+async def _move(branch, shape, run_profiles: set[Path]):
+    from lionhub.serve.cli.agent import _move_codex_run
+
+    return await _move_codex_run(
+        branch,
+        SimpleNamespace(),
+        launch=None,
+        shape=shape,
+        profile=None,
+        agent_name=None,
+        cwd=None,
+        scratch=None,
+        run_profiles=run_profiles,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refuse_at", ["shape", "holds", "scratch"])
+async def test_a_step_that_refuses_the_next_accounts_model_closes_it_and_removes_its_profile(
+    monkeypatch, tmp_path, refuse_at
+):
+    from lionagi._errors import ConfigurationError
+
+    home = tmp_path / "codex-two"
+    home.mkdir()
+    model, shape = _stub_move(
+        monkeypatch, home, refuse_at=refuse_at, error=ConfigurationError("refused here")
+    )
+    old = _Model()
+    branch = SimpleNamespace(chat_model=old, parse_model=None)
+    run_profiles: set[Path] = set()
+
+    reason, launched = await _move(branch, shape, run_profiles)
+
+    assert (reason, launched) == (
+        "its model could not be built on that account: refused here",
+        None,
+    )
+    assert model.closed == 1
+    assert _generated(home) == []
+    assert branch.chat_model is old and old.closed == 0
+    assert run_profiles == set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refuse_at", ["build", "shape", "holds", "scratch"])
+async def test_a_move_that_fails_another_way_raises_and_leaves_nothing_on_the_next_account(
+    monkeypatch, tmp_path, refuse_at
+):
+    home = tmp_path / "codex-two"
+    home.mkdir()
+    model, shape = _stub_move(
+        monkeypatch, home, refuse_at=refuse_at, error=RuntimeError("the step broke")
+    )
+    old = _Model()
+    branch = SimpleNamespace(chat_model=old, parse_model=None)
+    run_profiles: set[Path] = set()
+
+    with pytest.raises(RuntimeError, match="the step broke"):
+        await _move(branch, shape, run_profiles)
+
+    # A build that raised made no model to close.
+    assert model.closed == (0 if refuse_at == "build" else 1)
+    assert _generated(home) == []
+    assert branch.chat_model is old and old.closed == 0
+    assert run_profiles == set()
