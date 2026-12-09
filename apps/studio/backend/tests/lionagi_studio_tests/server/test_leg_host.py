@@ -642,18 +642,59 @@ def test_directory_hold_lock_refuses_with_errno(
     )
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["agent", "flow"])
-async def test_resume_route_checks_the_same_exclusive_hold_lock(
-    kind: str,
-    hold_lock: Path,
-    hold_lock_client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("value", ["relative.lock", "  "])
+def test_a_hold_lock_setting_made_invalid_after_startup_refuses_each_launch(
+    hold_lock_client: TestClient, monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    from lionhub.serve.daemon.services import launches, run_resume
-    from lionhub.state.db import StateDB
+    from lionhub.serve.daemon.services import launches
+
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    monkeypatch.setenv(HOLD_LOCK_ENV, value)
+    response = hold_lock_client.post("/api/launches/", json=_request(), headers=headers)
+
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"] == (
+        f"Cannot check leg-host hold lock: {HOLD_LOCK_ENV} must name an absolute path"
+    )
+    assert launches._launch_semaphore is None
+    launches._spawn_detached.assert_not_called()
+    caps = hold_lock_client.get("/api/launches/capabilities", headers=headers)
+    assert caps.status_code == 200, caps.text
+    assert caps.json()["hold_lock"] is True
+
+
+@pytest.mark.asyncio
+async def test_an_attached_application_launch_names_a_held_window(
+    hold_lock: Path, hold_lock_client: TestClient
+) -> None:
+    import lionagi_studio.app as app_mod
+    from lionhub.serve.daemon.app import create_daemon_app
+    from lionhub.serve.daemon.services import launches
 
     fcntl = pytest.importorskip("fcntl")
+    handed = []
+
+    def attach(application, services):
+        handed.append(services)
+        return app_mod.attach_studio(application, services)
+
+    attach.__module__ = app_mod.__name__  # read Studio's own compatibility manifest
+    create_daemon_app(attach)
+    with hold_lock.open("wb") as file:
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX)
+        with pytest.raises(leg_host.HoldLockError) as refused:
+            await handed[0].launch(_request())
+
+    assert str(refused.value) == f"A bench window is held at {hold_lock}"
+    assert launches._launch_semaphore is None
+    launches._spawn_detached.assert_not_called()
+
+
+async def _completed_run(kind: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A completed run of *kind* whose resume reaches the launch admission check."""
+    from lionhub.serve.daemon.services import run_resume
+    from lionhub.state.db import StateDB
+
     run_id = "12345678"
     progression_id = "87654321"
     async with StateDB() as db:
@@ -681,6 +722,21 @@ async def test_resume_route_checks_the_same_exclusive_hold_lock(
             "_resolve_flow_checkpoint",
             AsyncMock(return_value=(SimpleNamespace(run_id=run_id), {})),
         )
+    return run_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["agent", "flow"])
+async def test_resume_route_checks_the_same_exclusive_hold_lock(
+    kind: str,
+    hold_lock: Path,
+    hold_lock_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lionhub.serve.daemon.services import launches, run_resume
+
+    fcntl = pytest.importorskip("fcntl")
+    run_id = await _completed_run(kind, monkeypatch)
     body = run_resume.RunResumeRequest(instruction="Continue" if kind == "agent" else None)
 
     # Leg-host middleware refuses remote resumes. Exercise the route and both real
@@ -692,6 +748,31 @@ async def test_resume_route_checks_the_same_exclusive_hold_lock(
 
     assert refused.value.status_code == 503
     assert refused.value.detail == f"A bench window is held at {hold_lock}"
+    assert launches._launch_semaphore is None
+    launches._spawn_detached.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["agent", "flow"])
+async def test_an_operator_resume_reports_a_held_window_as_unavailable(
+    kind: str,
+    hold_lock: Path,
+    hold_lock_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lionagi_studio.operator.resume_run import execute_resume_command
+    from lionhub.serve.daemon.services import launches
+
+    fcntl = pytest.importorskip("fcntl")
+    command = {"run_id": await _completed_run(kind, monkeypatch)}
+    if kind == "agent":
+        command["instruction"] = "Continue"
+    with hold_lock.open("wb") as file:
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX)
+        result = await execute_resume_command(command)
+
+    assert result["error"] == "unavailable", result
+    assert result["message"].startswith("A bench window is held at "), result
     assert launches._launch_semaphore is None
     launches._spawn_detached.assert_not_called()
 

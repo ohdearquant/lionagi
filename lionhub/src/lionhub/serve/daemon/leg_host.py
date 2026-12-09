@@ -36,6 +36,7 @@ from lionhub.serve.daemon import leg_files
 
 __all__ = (
     "LEG_HOST_ENV",
+    "HoldLockError",
     "LegLaunch",
     "LegSetupError",
     "LegRepo",
@@ -131,8 +132,13 @@ class LegSetupError(RuntimeError):
     """A leg could not be given its worktree; the launch fails with this message."""
 
 
-class _HoldLockError(RuntimeError):
-    """The configured bench lock refuses a launch admission."""
+class HoldLockError(RuntimeError):
+    """A launch was refused because a bench window is held or the hold lock cannot be checked.
+
+    Every launch the daemon admits, through its routes or through the ``launch`` service an
+    attached application is handed, raises this before taking a launch slot. The daemon's
+    routes answer it with HTTP 503.
+    """
 
 
 def enabled() -> bool:
@@ -189,7 +195,7 @@ def _probe_hold_lock(path: Path) -> None:
             fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except OSError as exc:
             if exc.errno == errno.EWOULDBLOCK:
-                raise _HoldLockError(f"A bench window is held at {path}") from exc
+                raise HoldLockError(f"A bench window is held at {path}") from exc
             raise
     finally:
         # Closing the descriptor releases the probe before a launch can take a slot.
@@ -197,12 +203,20 @@ def _probe_hold_lock(path: Path) -> None:
 
 
 def _check_hold_lock() -> None:
-    if not enabled() or (path := _hold_lock_path()) is None:
+    if not enabled():
+        return
+    try:
+        path = _hold_lock_path()
+    except ValueError as exc:
+        # Startup refuses this value; one changed afterwards is the host's fault, not the
+        # caller's, so it is refused like any other lock that cannot be checked.
+        raise HoldLockError(f"Cannot check leg-host hold lock: {exc}") from exc
+    if path is None:
         return
     try:
         _probe_hold_lock(path)
     except OSError as exc:
-        raise _HoldLockError(f"Cannot check leg-host hold lock {path}: errno {exc.errno}") from exc
+        raise HoldLockError(f"Cannot check leg-host hold lock {path}: errno {exc.errno}") from exc
 
 
 def capabilities() -> dict[str, Any]:
@@ -213,7 +227,8 @@ def capabilities() -> dict[str, Any]:
         "pinned_head": is_leg_host,
         "named_account": is_leg_host,
         "max_concurrent": max_launches(),
-        "hold_lock": is_leg_host and _hold_lock_path() is not None,
+        # Configured, whether or not the value is valid: an invalid one refuses each launch.
+        "hold_lock": is_leg_host and _HOLD_LOCK_ENV in os.environ,
         "inputs": is_leg_host,
         "max_inputs": leg_files.MAX_INPUTS if is_leg_host else None,
         "max_blob_bytes": leg_files.max_blob_bytes() if is_leg_host else None,
