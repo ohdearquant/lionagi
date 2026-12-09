@@ -2676,13 +2676,13 @@
           },
           "dry_run": {
             "type": "boolean",
-            "description": "Print what WOULD be swept, but don't update rows.",
+            "description": "Print what WOULD be swept and settled, but write nothing.",
             "default": false,
             "x-flag": "--dry-run"
           }
         },
         "additionalProperties": false,
-        "description": "A SIGKILL or unclean exit between session-open and teardown leaves the session row at status='running' forever. This command resets such rows (older than `stale_hours`, default 24) to `new_status` (default 'aborted'). Conservative: a session is swept only if its started_at is older than the threshold AND its recorded process is not running, so an actively-running CLI process is left alone even when the session it resumed started long ago. Use `dry_run` first."
+        "description": "A SIGKILL or unclean exit between session-open and teardown leaves the session row at status='running' forever. This command resets such rows (older than `stale_hours`, default 24) to `new_status` (default 'aborted'). Conservative: a session is swept only if its started_at is older than the threshold AND its recorded process is not running, so an actively-running CLI process is left alone even when the session it resumed started long ago. It then settles run.json files left at 'running': one written more than `stale_hours` ago is marked 'cancelled' when the store records at least one session for its run, every one of them has ended, and every process those sessions recorded, and any the run.json itself records (its pid and start time), is gone. A run with a session still open, a recorded process that is alive or cannot be checked, or no session in the store is left as it is, and printed with the reason. The age threshold is what covers an invocation that joined the run id and has not written its session yet, since joining rewrites the run.json. Use `dry_run` first."
       }
     },
     "state import": {
@@ -2819,7 +2819,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Remove the directory of the run with exactly this id. Refused, with nothing removed, when the id is not a real directory under the runs directory, when the run has not finished (every session the store records for it must have ended, and a status its run.json records must be an end too; with no session there, its run.json must record an end; with neither, it is refused as unknown), or when its execution lease is held. Store rows stay.\n\nOnly flow runs and resumes take the execution lease, so for any other run the recorded status is the only guard. A run whose process died leaves its run.json at a live status, and no command settles that today, so such a run is refused.",
+        "description": "Remove the directory of the run with exactly this id. Refused, with nothing removed, when the id is not a real directory under the runs directory, when the run has not finished (every session the store records for it must have ended, and a status its run.json records must be an end too; with no session there, its run.json must record an end; with neither, it is refused as unknown), or when its execution lease is held. Store rows stay.\n\nOnly flow runs and resumes take the execution lease, so for any other run the recorded status is the only guard. A run whose process died leaves its run.json at a live status, and such a run is refused until `li state doctor` settles it.",
         "required": [
           "run_id"
         ],

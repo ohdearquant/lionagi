@@ -43,9 +43,10 @@ _DAY_SECONDS = 86_400.0
 _SETTLE_VERB = "li state doctor"
 # What a run.json left at a live status by a process that died has to settle it.
 _UNSETTLED_MANIFEST = (
-    "A run whose process died leaves its run.json at that status, and no command settles "
-    f"it: `{_SETTLE_VERB}` settles the store's sessions only, and `li kill` settles a "
-    "run.json only for a run that recorded its persistence as degraded."
+    "A run whose process died leaves its run.json at that status. "
+    f"`{_SETTLE_VERB}` settles it once every session the store records for the run has "
+    "ended and every process those sessions recorded is gone; with no session in the store, "
+    "`li kill` settles it, and only for a run that recorded its persistence as degraded."
 )
 
 
