@@ -43,6 +43,20 @@ async def _stored(store: OperatorStore, request_id: str) -> tuple[int, int]:
     return int(row["rows_stored"]), int(row["bytes_stored"])
 
 
+async def _stored_frame_bytes(store: OperatorStore, request_id: str, frame_type: str) -> int:
+    """Return the payload bytes SQLite holds for the one frame of a type in a turn."""
+    async with open_db(str(store.path())) as db:
+        rows = await (
+            await db.execute(
+                "SELECT LENGTH(CAST(payload_json AS BLOB)) AS bytes_stored "
+                "FROM studio_operator_frames WHERE request_id=? AND frame_type=?",
+                (request_id, frame_type),
+            )
+        ).fetchall()
+    assert len(rows) == 1
+    return int(rows[0]["bytes_stored"])
+
+
 @pytest.mark.asyncio
 async def test_frame_count_cap_bounds_rows_and_records_what_it_elided(tmp_path, monkeypatch):
     frame_limit = 12
@@ -137,6 +151,103 @@ async def test_oversized_payload_is_stored_truncated_and_reports_the_original_si
     # The truncated payload is what a reader gets back, not the original.
     frames = await store.list_frames(conversation_id, limit=10_000)
     assert frames[-1]["payload"]["truncation"]["originalBytes"] == note["originalBytes"]
+
+
+@pytest.mark.asyncio
+async def test_oversized_terminal_error_is_stored_truncated_and_keeps_its_code(
+    tmp_path, monkeypatch
+):
+    store = OperatorStore(tmp_path / "state.db")
+    conversation_id, request_id = await _start_turn(store)
+    # A turn's end writes its terminal frames outside the turn limits, even when none is left.
+    monkeypatch.setattr(store_mod, "MAX_FRAMES_PER_TURN", 1)
+    monkeypatch.setattr(store_mod, "MAX_TURN_PAYLOAD_BYTES", 1)
+    error = {"code": "service_failure", "message": "m" * (256 * 1024), "retryable": True}
+
+    inserted = await store.finish_turn(request_id, outcome="failed", error=error)
+
+    assert [frame["type"] for frame in inserted] == ["error", "done"]
+    frames = await store.list_frames(conversation_id, limit=10_000)
+    assert [frame["type"] for frame in frames] == ["text", "error", "done"]
+    stored = frames[1]["payload"]
+    assert stored == inserted[0]["payload"]
+    assert stored["error"]["code"] == "service_failure"
+    assert stored["error"]["retryable"] is True
+    assert "bytes elided" in stored["error"]["message"]
+    note = stored["truncation"]
+    assert note["reason"] == "frame_payload_bytes"
+    assert note["limitBytes"] == store_mod.MAX_FRAME_PAYLOAD_BYTES
+    assert note["originalBytes"] > store_mod.MAX_FRAME_PAYLOAD_BYTES
+    assert note["storedBytes"] <= store_mod.MAX_FRAME_PAYLOAD_BYTES
+    stored_bytes = await _stored_frame_bytes(store, request_id, "error")
+    assert stored_bytes <= store_mod.MAX_FRAME_PAYLOAD_BYTES
+    turn = await store.get_turn(request_id)
+    assert turn["status"] == "failed"
+    assert turn["errorCode"] == "service_failure"
+
+
+@pytest.mark.asyncio
+async def test_terminal_error_over_the_limit_in_its_structure_keeps_a_complete_error(tmp_path):
+    store = OperatorStore(tmp_path / "state.db")
+    conversation_id, request_id = await _start_turn(store)
+    # Each string is cut to half the frame limit, and five such strings still exceed it.
+    details = {f"field{index}": "d" * (40 * 1024) for index in range(4)}
+    error = {
+        "code": "service_failure",
+        "message": "m" * (40 * 1024),
+        "retryable": False,
+        "retryAfterMs": 1500,
+        "details": details,
+    }
+
+    inserted = await store.finish_turn(request_id, outcome="failed", error=error)
+
+    frames = await store.list_frames(conversation_id, limit=10_000)
+    assert [frame["type"] for frame in frames] == ["text", "error", "done"]
+    stored = frames[1]["payload"]
+    assert stored == inserted[0]["payload"]
+    assert set(stored["error"]) == {"code", "message", "retryable", "retryAfterMs"}
+    assert stored["error"]["code"] == "service_failure"
+    assert stored["error"]["retryable"] is False
+    assert stored["error"]["retryAfterMs"] == 1500
+    assert stored["error"]["message"].startswith("m" * 1024)
+    assert "bytes elided" in stored["error"]["message"]
+    note = stored["truncation"]
+    assert note["reason"] == "frame_payload_bytes"
+    assert note["elidedFieldCount"] == 1
+    assert note["elidedFields"] == ["error.details"]
+    assert note["storedBytes"] <= store_mod.MAX_FRAME_PAYLOAD_BYTES
+    stored_bytes = await _stored_frame_bytes(store, request_id, "error")
+    assert stored_bytes <= store_mod.MAX_FRAME_PAYLOAD_BYTES
+
+
+@pytest.mark.asyncio
+async def test_terminal_error_drops_a_container_or_long_number_under_a_kept_name(tmp_path):
+    store = OperatorStore(tmp_path / "state.db")
+    conversation_id, request_id = await _start_turn(store)
+    error = {
+        "code": "service_failure",
+        "message": ["m" * 1024] * 200,
+        "retryable": {"attempts": ["r" * 1024] * 200},
+        "retryAfterMs": 10**40,
+        "details": {"trace": "d" * 1024},
+    }
+
+    await store.finish_turn(request_id, outcome="failed", error=error)
+
+    frames = await store.list_frames(conversation_id, limit=10_000)
+    stored = frames[1]["payload"]
+    assert stored["error"] == {"code": "service_failure"}
+    note = stored["truncation"]
+    assert note["elidedFieldCount"] == 4
+    assert note["elidedFields"] == [
+        "error.details",
+        "error.message",
+        "error.retryAfterMs",
+        "error.retryable",
+    ]
+    stored_bytes = await _stored_frame_bytes(store, request_id, "error")
+    assert stored_bytes <= store_mod.MAX_FRAME_PAYLOAD_BYTES
 
 
 @pytest.mark.asyncio

@@ -577,7 +577,11 @@ Exact frame semantics:
   naming the limit and the original size. Its long strings are cut; when its structure alone
   is over the limit, the stored payload holds only `truncation`, and `elidedFields` names up
   to 32 of the dropped fields. Such a payload lacks its frame type's required fields, so a
-  client reads it by `truncation` alone and shows the frame's content as shortened.
+  client reads it by `truncation` alone and shows the frame's content as shortened. The
+  terminal `error` payload a turn's end writes is the exception: it keeps `error` with the
+  error's `code`, `message` (cut to 1 KiB), `retryable` and `retryAfterMs` where each holds a
+  string, a boolean, null or a short number, and `elidedFields` names the error fields it
+  dropped, such as `error.details`.
 - A `proposal` frame is never shortened. A proposal whose payload is over the per-frame
   limit is refused, and D7's rule for a refused `proposal` frame applies, so a user is never
   asked to confirm a proposal whose full content no client can show.
@@ -995,8 +999,8 @@ This section records what the tree holds against each decision. It changes no de
 - **D7**: built: the 64-frame and 128-KiB context budget by whole turns, the recorded range
   and hash, the error list, the per-turn retention limits, the terminal `error`, `done`, and
   `tool_result` frames a turn's end writes outside the limits, and the `after_sequence`
-  cursor. Not built: the retention limits are constants with no setting that overrides them;
-  the terminal `error` payload is not held to the 64 KiB per-frame limit; an `error` frame
+  cursor, and the 64 KiB per-frame limit on the terminal `error` payload. Not built: the
+  retention limits are constants with no setting that overrides them; an `error` frame
   written during a turn, such as the one a denial writes, is checked against the limits and
   can be refused; `ui_command` frames and their effect rows are written without the
   retention check.
