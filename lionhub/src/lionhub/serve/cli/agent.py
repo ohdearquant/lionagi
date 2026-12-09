@@ -2469,6 +2469,266 @@ async def _refuse_unavailable_model(
     return availability
 
 
+@dataclasses.dataclass(frozen=True)
+class _LaunchModelRequest:
+    """The options a new run's model is built from, read once at launch.
+
+    A model built again for the same run is built from this same record, so it takes the
+    options the first one took.
+    """
+
+    provider: str
+    model: str
+    canonical: str
+    yolo: bool
+    verbose: bool
+    theme: str | None
+    effort: str | None
+    effort_origin: str
+    fast: bool
+    bypass: bool
+    mcp_resolution: Any
+    account_connectors: Any
+    contain_account_integrations: Any
+    containment_profile: str | None
+    workload: Any
+    tool_settings: Any
+    profile: Any
+    agent_name: str | None
+    requested_account: Mapping[str, str] | None
+
+
+@dataclasses.dataclass(frozen=True)
+class _LaunchModel:
+    """A new run's model and what building it decided.
+
+    ``effort`` is the effort the run records. ``model_availability`` is the account's answer
+    for a CLI model, as ``run.json`` records it, or None. ``require_hooks_refusal`` is the
+    profile's ``require_hooks`` refusal, which the launch raises unless the run carries hooks
+    of its own.
+    """
+
+    chat_model: Any
+    effort: str | None
+    model_availability: dict[str, str] | None
+    require_hooks_refusal: RequireHooksRefusedError | None
+
+
+async def _build_launch_model(request: _LaunchModelRequest, leg_account: Any) -> _LaunchModel:
+    """Build a new run's model on ``leg_account`` and refuse what it cannot run.
+
+    ``leg_account`` is the resolved account the model runs on, or None for this machine's own
+    sign-in. In order: the model is built from the launch's options with the account's
+    environment; a model that did not take the account is refused; the effort the run records
+    is resolved; a CLI model the account's own model list does not name is refused; the
+    profile's ``require_hooks`` is decided; an API model's request takes the effort. Nothing
+    here allocates a run.
+
+    Raises:
+        ConfigurationError: the model did not take the account, or the account does not list
+            the model.
+    """
+    provider, model, profile = request.provider, request.model, request.profile
+    yolo, verbose, theme = request.yolo, request.verbose, request.theme
+    effort, effort_origin, canonical = request.effort, request.effort_origin, request.canonical
+    fast, bypass, workload = request.fast, request.bypass, request.workload
+    mcp_resolution, tool_settings = request.mcp_resolution, request.tool_settings
+    account_connectors = request.account_connectors
+    contain_account_integrations = request.contain_account_integrations
+    containment_profile = request.containment_profile
+    requested_account, agent_name = request.requested_account, request.agent_name
+    _model_availability: dict[str, str] | None = None
+    _require_hooks_refusal: RequireHooksRefusedError | None = None
+    chat_model = build_chat_model(
+        provider,
+        model,
+        yolo,
+        verbose,
+        theme,
+        effort,
+        fast,
+        bypass,
+        mcp_servers=mcp_resolution.servers,
+        mcp_exclusive=mcp_resolution.exclusive,
+        account_connectors=account_connectors,
+        contain_account_integrations=contain_account_integrations,
+        containment_profile=containment_profile,
+        workload=workload,
+        tool_settings=tool_settings,
+        env=leg_account.env if leg_account is not None else None,
+        secret_fill_skip=leg_account.secret_fill_skip if leg_account is not None else None,
+        require_hooks=bool(getattr(profile, "require_hooks", False)),
+    )
+    if leg_account is not None:
+        from lionhub.agent.subscription_accounts import leg_account_reached
+
+        if isinstance(chat_model, str) or not leg_account_reached(
+            leg_account, getattr(chat_model.endpoint, "_runtime_state", None)
+        ):
+            raise ConfigurationError(
+                f"the {provider!r} model was built without the account's environment "
+                "or its secret-lookup skip set, so the leg would not run on the "
+                "account alone."
+            )
+    requested_effort = effort
+    effort = resolve_persisted_effort(provider, chat_model, effort)
+    if not isinstance(chat_model, str) and not chat_model.is_cli:
+        # build_chat_model's options are CLI options, and the model it builds
+        # for them carries a placeholder key; an API model is its spec alone.
+        chat_model = f"{provider}/{model}"
+    # A bare spec string is what the branch would turn into a model anyway; it is
+    # turned here so the provider's kind is known before the spawn shape is chosen.
+    if isinstance(chat_model, str):
+        from lionagi.service.imodel import iModel
+
+        chat_model = iModel(model=chat_model)
+    if chat_model.is_cli:
+        # Refused before any run is allocated, like an account whose credential
+        # cannot be read: the account's own model list, read now, decides.
+        _model_availability = await _refuse_unavailable_model(
+            provider,
+            chat_model.model_name,
+            leg_account=leg_account,
+            requested_account=requested_account,
+            profile=profile,
+            workload=workload,
+            yolo=yolo,
+            bypass=bypass,
+            request_settings=chat_model.endpoint.config.kwargs,
+        )
+    # A codex request carries the key and refuses at its own launch; the rest is
+    # decided here, once the model's kind is known (ADR-0048 Amendment 2).
+    from lionhub.orchestration.spawn import refuse_require_hooks
+
+    try:
+        refuse_require_hooks(agent_name, profile, chat_model)
+    except RequireHooksRefusedError as exc:
+        _require_hooks_refusal = exc
+    if not chat_model.is_cli:
+        from lionhub.agent.factory import _apply_agent_api_effort
+
+        effort = _apply_agent_api_effort(
+            chat_model.endpoint.config.kwargs,
+            canonical,
+            model,
+            effort if effort is not None else requested_effort,
+            origin=effort_origin,
+        )
+    return _LaunchModel(
+        chat_model=chat_model,
+        effort=effort,
+        model_availability=_model_availability,
+        require_hooks_refusal=_require_hooks_refusal,
+    )
+
+
+def _hold_profile_reads(
+    branch: Any,
+    profile: Any,
+    agent_name: str | None,
+    *,
+    api_launch: Mapping[str, Any] | None,
+    cwd: str | None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Hand the profile's deny_read, read_roots and read_only to the models ``branch`` runs.
+
+    Each is refused on a route with nothing to hold it. Returns the read_roots admission and
+    the read_only roots, as ``run.json`` records them, each None when the profile declares
+    none.
+
+    Raises:
+        ConfigurationError: the profile declares one that this run's models cannot hold.
+    """
+    from lionhub.agent.factory import _canonical_provider
+
+    profile_reads = tuple(getattr(profile, "deny_read", ()) or ())
+    if profile_reads:
+        from lionhub.agent.child_sandbox import (
+            profile_deny_read_refusal,
+            resolve_child_sandbox,
+            with_profile_deny_read,
+        )
+
+        # Raises while the child sandbox is switched off: nothing would hold the entries.
+        with_profile_deny_read(resolve_child_sandbox(None), profile_reads, profile=agent_name)
+        _reads_reason = profile_deny_read_refusal(
+            _canonical_provider(branch.chat_model.endpoint.config.provider),
+            is_cli=branch.chat_model.is_cli,
+            api_tools=api_launch["tools"] if api_launch is not None else None,
+        )
+        if _reads_reason is not None:
+            raise ConfigurationError(
+                f"agent profile {agent_name!r} declares deny_read, which this run cannot "
+                f"hold: {_reads_reason}. Run the profile where its entries hold, or remove "
+                "deny_read from it."
+            )
+        for _model in (branch.chat_model, branch.parse_model):
+            if _model is not None and _model.is_cli:
+                _model.endpoint.config.kwargs["profile_deny_read"] = list(profile_reads)
+    # The profile's read_roots: held by an API model's write tool set, whose spec the launch
+    # built with them (ADR-0041 Amendment 14), and by a Claude Code CLI model admitted on
+    # the user's declaration and its binary's read record (Amendment 16), which then writes
+    # the admission into run.json. Refused before the run exists on every other route.
+    profile_roots = getattr(profile, "read_roots", None)
+    _read_roots_record = None
+    if profile_roots is not None:
+        from lionhub.agent.child_sandbox import (
+            admit_claude_read_roots,
+            refuse_unheld_read_roots,
+            resolve_child_sandbox,
+        )
+
+        _roots_provider = _canonical_provider(branch.chat_model.endpoint.config.provider)
+        if _roots_provider == "claude_code" and branch.chat_model.is_cli and api_launch is None:
+            from lionhub.providers.anthropic import claude_code as _claude_code
+
+            _read_roots_record = {
+                "roots": list(profile_roots),
+                **admit_claude_read_roots(
+                    agent_name,
+                    resolve_child_sandbox(agent_name),
+                    binary=_claude_code.resolve_claude_cli(),
+                    workspace=cwd or os.getcwd(),
+                ),
+            }
+            for _model in (branch.chat_model, branch.parse_model):
+                if _model is None or not _model.is_cli:
+                    continue
+                # A CLI parse model on another route runs its tools with nothing holding
+                # the roots, so it is refused for that route's own reason.
+                _model_provider = _canonical_provider(_model.endpoint.config.provider)
+                if _model_provider != "claude_code":
+                    refuse_unheld_read_roots(agent_name, _model_provider, is_cli=True)
+                _model.endpoint.config.kwargs["profile_read_roots"] = list(profile_roots)
+        else:
+            refuse_unheld_read_roots(
+                agent_name,
+                _roots_provider,
+                is_cli=branch.chat_model.is_cli,
+                api_tools=api_launch["tools"] if api_launch is not None else None,
+            )
+    # The profile's read_only: held only by the Antigravity CLI's macOS sandbox policy and
+    # refused before the run exists on every other route (ADR-0041 Amendment 15). An API
+    # parse model runs no tools, so only a CLI one is checked. The roots the run may read
+    # and write go into run.json, computed the way the launch computes them.
+    _read_only_record = None
+    if getattr(profile, "read_only", False):
+        from lionhub.agent.child_sandbox import refuse_unheld_read_only
+        from lionhub.providers.google.gemini_code import _agy_read_only_record
+
+        for _model in (branch.chat_model, branch.parse_model):
+            if _model is None or (_model is not branch.chat_model and not _model.is_cli):
+                continue
+            refuse_unheld_read_only(
+                agent_name,
+                _canonical_provider(_model.endpoint.config.provider),
+                is_cli=bool(_model.is_cli),
+            )
+            _model.endpoint.config.kwargs["profile_read_only"] = True
+        _read_only_record = _agy_read_only_record(branch.chat_model.endpoint, cwd)
+    return _read_roots_record, _read_only_record
+
+
 def _timed_out_after(timeout: float | None) -> str:
     """Name the deadline a run hit, in whole seconds where it is whole.
 
@@ -2984,81 +3244,35 @@ async def _run_agent(
                 leg_account = resolve_leg_account(provider, **requested_account)
                 if account is None and getattr(profile, "account_fallback", ()):
                     fallback_accounts = _check_account_fallback(agent_name, profile, provider)
-            chat_model = build_chat_model(
-                provider,
-                model,
-                yolo,
-                verbose,
-                theme,
-                effort,
-                fast,
-                bypass,
-                mcp_servers=mcp_resolution.servers,
-                mcp_exclusive=mcp_resolution.exclusive,
-                account_connectors=account_connectors,
-                contain_account_integrations=contain_account_integrations,
-                containment_profile=containment_profile,
-                workload=workload,
-                tool_settings=tool_settings,
-                env=leg_account.env if leg_account is not None else None,
-                secret_fill_skip=leg_account.secret_fill_skip if leg_account is not None else None,
-                require_hooks=bool(getattr(profile, "require_hooks", False)),
-            )
-            if leg_account is not None:
-                from lionhub.agent.subscription_accounts import leg_account_reached
-
-                if isinstance(chat_model, str) or not leg_account_reached(
-                    leg_account, getattr(chat_model.endpoint, "_runtime_state", None)
-                ):
-                    raise ConfigurationError(
-                        f"the {provider!r} model was built without the account's environment "
-                        "or its secret-lookup skip set, so the leg would not run on the "
-                        "account alone."
-                    )
             requested_effort = effort
-            effort = resolve_persisted_effort(provider, chat_model, effort)
-            if not isinstance(chat_model, str) and not chat_model.is_cli:
-                # build_chat_model's options are CLI options, and the model it builds
-                # for them carries a placeholder key; an API model is its spec alone.
-                chat_model = f"{provider}/{model}"
-            # A bare spec string is what the branch would turn into a model anyway; it is
-            # turned here so the provider's kind is known before the spawn shape is chosen.
-            if isinstance(chat_model, str):
-                from lionagi.service.imodel import iModel
-
-                chat_model = iModel(model=chat_model)
-            if chat_model.is_cli:
-                # Refused before any run is allocated, like an account whose credential
-                # cannot be read: the account's own model list, read now, decides.
-                _model_availability = await _refuse_unavailable_model(
-                    provider,
-                    chat_model.model_name,
-                    leg_account=leg_account,
-                    requested_account=requested_account,
-                    profile=profile,
-                    workload=workload,
+            launched = await _build_launch_model(
+                _LaunchModelRequest(
+                    provider=provider,
+                    model=model,
+                    canonical=canonical,
                     yolo=yolo,
+                    verbose=verbose,
+                    theme=theme,
+                    effort=effort,
+                    effort_origin=effort_origin,
+                    fast=fast,
                     bypass=bypass,
-                    request_settings=chat_model.endpoint.config.kwargs,
-                )
-            # A codex request carries the key and refuses at its own launch; the rest is
-            # decided here, once the model's kind is known (ADR-0048 Amendment 2).
-            from lionhub.orchestration.spawn import refuse_require_hooks
-
-            try:
-                refuse_require_hooks(agent_name, profile, chat_model)
-            except RequireHooksRefusedError as exc:
-                _require_hooks_refusal = exc
-            if not chat_model.is_cli:
-                from lionhub.agent.factory import _apply_agent_api_effort
-
-                effort = _apply_agent_api_effort(
-                    chat_model.endpoint.config.kwargs,
-                    canonical,
-                    model,
-                    effort if effort is not None else requested_effort,
-                    origin=effort_origin,
-                )
+                    mcp_resolution=mcp_resolution,
+                    account_connectors=account_connectors,
+                    contain_account_integrations=contain_account_integrations,
+                    containment_profile=containment_profile,
+                    workload=workload,
+                    tool_settings=tool_settings,
+                    profile=profile,
+                    agent_name=agent_name,
+                    requested_account=requested_account,
+                ),
+                leg_account,
+            )
+            chat_model = launched.chat_model
+            effort = launched.effort
+            _model_availability = launched.model_availability
+            _require_hooks_refusal = launched.require_hooks_refusal
             # An API model runs lionagi's own tool loop, only for a profile that declares it.
             api_launch = None if chat_model.is_cli else _profile_api_launch(profile)
             if api_launch is not None and preset == "coding":
@@ -3607,91 +3821,9 @@ async def _run_agent(
                 )
         # The same for the profile's deny_read: refused before the run exists on a route with
         # nothing to hold it (ADR-0041 Amendment 7), and handed to every CLI model otherwise.
-        profile_reads = tuple(getattr(profile, "deny_read", ()) or ())
-        if profile_reads:
-            from lionhub.agent.child_sandbox import (
-                profile_deny_read_refusal,
-                resolve_child_sandbox,
-                with_profile_deny_read,
-            )
-
-            # Raises while the child sandbox is switched off: nothing would hold the entries.
-            with_profile_deny_read(resolve_child_sandbox(None), profile_reads, profile=agent_name)
-            _reads_reason = profile_deny_read_refusal(
-                _canonical_provider(branch.chat_model.endpoint.config.provider),
-                is_cli=branch.chat_model.is_cli,
-                api_tools=api_launch["tools"] if api_launch is not None else None,
-            )
-            if _reads_reason is not None:
-                raise ConfigurationError(
-                    f"agent profile {agent_name!r} declares deny_read, which this run cannot "
-                    f"hold: {_reads_reason}. Run the profile where its entries hold, or remove "
-                    "deny_read from it."
-                )
-            for _model in (branch.chat_model, branch.parse_model):
-                if _model is not None and _model.is_cli:
-                    _model.endpoint.config.kwargs["profile_deny_read"] = list(profile_reads)
-        # The profile's read_roots: held by an API model's write tool set, whose spec was built
-        # with them above (ADR-0041 Amendment 14), and by a Claude Code CLI model admitted on
-        # the user's declaration and its binary's read record (Amendment 16), which then writes
-        # the admission into run.json. Refused before the run exists on every other route.
-        profile_roots = getattr(profile, "read_roots", None)
-        _read_roots_record = None
-        if profile_roots is not None:
-            from lionhub.agent.child_sandbox import (
-                admit_claude_read_roots,
-                refuse_unheld_read_roots,
-                resolve_child_sandbox,
-            )
-
-            _roots_provider = _canonical_provider(branch.chat_model.endpoint.config.provider)
-            if _roots_provider == "claude_code" and branch.chat_model.is_cli and api_launch is None:
-                from lionhub.providers.anthropic import claude_code as _claude_code
-
-                _read_roots_record = {
-                    "roots": list(profile_roots),
-                    **admit_claude_read_roots(
-                        agent_name,
-                        resolve_child_sandbox(agent_name),
-                        binary=_claude_code.resolve_claude_cli(),
-                        workspace=cwd or os.getcwd(),
-                    ),
-                }
-                for _model in (branch.chat_model, branch.parse_model):
-                    if _model is None or not _model.is_cli:
-                        continue
-                    # A CLI parse model on another route runs its tools with nothing holding
-                    # the roots, so it is refused for that route's own reason.
-                    _model_provider = _canonical_provider(_model.endpoint.config.provider)
-                    if _model_provider != "claude_code":
-                        refuse_unheld_read_roots(agent_name, _model_provider, is_cli=True)
-                    _model.endpoint.config.kwargs["profile_read_roots"] = list(profile_roots)
-            else:
-                refuse_unheld_read_roots(
-                    agent_name,
-                    _roots_provider,
-                    is_cli=branch.chat_model.is_cli,
-                    api_tools=api_launch["tools"] if api_launch is not None else None,
-                )
-        # The profile's read_only: held only by the Antigravity CLI's macOS sandbox policy and
-        # refused before the run exists on every other route (ADR-0041 Amendment 15). An API
-        # parse model runs no tools, so only a CLI one is checked. The roots the run may read
-        # and write go into run.json, computed the way the launch computes them.
-        _read_only_record = None
-        if getattr(profile, "read_only", False):
-            from lionhub.agent.child_sandbox import refuse_unheld_read_only
-            from lionhub.providers.google.gemini_code import _agy_read_only_record
-
-            for _model in (branch.chat_model, branch.parse_model):
-                if _model is None or (_model is not branch.chat_model and not _model.is_cli):
-                    continue
-                refuse_unheld_read_only(
-                    agent_name,
-                    _canonical_provider(_model.endpoint.config.provider),
-                    is_cli=bool(_model.is_cli),
-                )
-                _model.endpoint.config.kwargs["profile_read_only"] = True
-            _read_only_record = _agy_read_only_record(branch.chat_model.endpoint, cwd)
+        _read_roots_record, _read_only_record = _hold_profile_reads(
+            branch, profile, agent_name, api_launch=api_launch, cwd=cwd
+        )
 
         # A hooks file named at submit: checked against its recorded digest and applied before
         # the run exists. A resumed branch checks the copy it started with again.

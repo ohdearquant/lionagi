@@ -719,45 +719,13 @@ async def create_agent(
         branch_kwargs["log_config"] = log_config
 
     branch = Branch(**branch_kwargs)
-    if (
-        spec.effort
-        and (supplied_model or not spec.model)
-        and not (supplied_model and spec._effort_in_supplied_model)
-    ):
-        original = branch.chat_model
-        origin = spec._effort_origin
-        resolved = _apply_resolved_model_effort(
-            original,
-            spec.effort,
-            origin=origin,
-            copy_model=supplied_model and original is chat_model,
-        )
-        if branch.parse_model is not original:
-            # Serialized model inputs construct independent chat and parse models.
-            _apply_resolved_model_effort(branch.parse_model, spec.effort, origin=origin)
-        elif resolved is not original:
-            branch.parse_model = resolved
-        if resolved is not original:
-            branch.chat_model = resolved
-    from lionhub.providers.anthropic.claude_code import ClaudeCodeCLIEndpoint
-
-    # Bind the sandbox after model deserialization and any effort copy, so the
-    # endpoints the branch runs keep the policy in their clone and restore config.
-    models = [branch.chat_model]
-    if branch.parse_model is not branch.chat_model:
-        models.append(branch.parse_model)
-    claude_endpoints = [
-        model.endpoint for model in models if isinstance(model.endpoint, ClaudeCodeCLIEndpoint)
-    ]
-    if claude_endpoints:
-        from .child_sandbox import resolve_child_sandbox
-
-        policy = resolve_child_sandbox(sandbox_profile)
-        for endpoint in claude_endpoints:
-            endpoint.config.kwargs["child_sandbox"] = policy.to_dict()
-    _hold_profile_deny_read(models, spec, sandbox_profile)
-    _hold_profile_read_roots(models, spec, sandbox_profile)
-    _hold_profile_read_only(models, sandbox_profile)
+    _prepare_agent_models(
+        branch,
+        spec,
+        chat_model=chat_model,
+        supplied_model=supplied_model,
+        sandbox_profile=sandbox_profile,
+    )
     branch.metadata[CREATE_AGENT_BRANCH_ORIGIN_KEY] = True
 
     system_message = spec.build_system_message()
@@ -861,6 +829,66 @@ async def create_agent(
         assert command_names is not None
         _command_env_names_out(command_names)
     return branch
+
+
+def _prepare_agent_models(
+    branch: Branch,
+    spec: AgentSpec,
+    *,
+    chat_model: Any,
+    supplied_model: bool,
+    sandbox_profile: str | None,
+) -> None:
+    """Apply the spec's effort and the agent profile's sandbox to the models ``branch`` runs.
+
+    ``chat_model`` is the caller's model when ``supplied_model`` is true. A declared
+    ``spec.effort`` is applied to a supplied model (on a copy, so the caller's stays as it was)
+    or to the branch's default one; a model this factory built took it when it was built. Then
+    every Claude Code endpoint takes the child sandbox policy resolved for ``sandbox_profile``,
+    and every model is held to the profile's deny_read, read_roots and read_only.
+
+    Raises:
+        ConfigurationError: a model here cannot hold what the profile declares.
+    """
+    if (
+        spec.effort
+        and (supplied_model or not spec.model)
+        and not (supplied_model and spec._effort_in_supplied_model)
+    ):
+        original = branch.chat_model
+        origin = spec._effort_origin
+        resolved = _apply_resolved_model_effort(
+            original,
+            spec.effort,
+            origin=origin,
+            copy_model=supplied_model and original is chat_model,
+        )
+        if branch.parse_model is not original:
+            # Serialized model inputs construct independent chat and parse models.
+            _apply_resolved_model_effort(branch.parse_model, spec.effort, origin=origin)
+        elif resolved is not original:
+            branch.parse_model = resolved
+        if resolved is not original:
+            branch.chat_model = resolved
+    from lionhub.providers.anthropic.claude_code import ClaudeCodeCLIEndpoint
+
+    # Bind the sandbox after model deserialization and any effort copy, so the
+    # endpoints the branch runs keep the policy in their clone and restore config.
+    models = [branch.chat_model]
+    if branch.parse_model is not branch.chat_model:
+        models.append(branch.parse_model)
+    claude_endpoints = [
+        model.endpoint for model in models if isinstance(model.endpoint, ClaudeCodeCLIEndpoint)
+    ]
+    if claude_endpoints:
+        from .child_sandbox import resolve_child_sandbox
+
+        policy = resolve_child_sandbox(sandbox_profile)
+        for endpoint in claude_endpoints:
+            endpoint.config.kwargs["child_sandbox"] = policy.to_dict()
+    _hold_profile_deny_read(models, spec, sandbox_profile)
+    _hold_profile_read_roots(models, spec, sandbox_profile)
+    _hold_profile_read_only(models, sandbox_profile)
 
 
 def _wire_external_hooks(branch: Branch, spec: AgentSpec) -> None:
