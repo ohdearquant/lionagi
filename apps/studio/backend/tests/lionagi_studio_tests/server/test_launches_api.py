@@ -1069,8 +1069,12 @@ class TestEngineScheduleAssembly:
             asyncio.run(svc.launch(request))
         return captured["schedule"]
 
-    def test_def_fields_flow_into_schedule(self, monkeypatch):
+    def test_def_fields_flow_into_schedule(self, monkeypatch, tmp_path):
         """Definition kind, model, limits, and options reach build_argv."""
+        import lionhub.orchestration.engine_definitions as engine_definitions
+
+        root = tmp_path / "exports"
+        monkeypatch.setattr(engine_definitions, "ENGINE_EXPORT_ROOT", root)
         defn = {
             "id": "def123def123",
             "name": "deep-coder",
@@ -1095,10 +1099,46 @@ class TestEngineScheduleAssembly:
         assert schedule["action_prompt"] == "build a web crawler"
         assert schedule["action_engine_options"] == {
             "test_cmd": "uv run pytest",
-            "export_dir": "out",
+            "export_dir": str((root / "out").resolve()),
             "max_depth": 2,
             "max_agents": 4,
         }
+
+    def test_export_dir_accepted_on_save_launches_inside_the_root(self, monkeypatch, tmp_path):
+        """A value the save check accepts reaches the engine as the same directory under the root."""
+        import lionhub.orchestration.engine_definitions as engine_definitions
+        from lionagi_studio.services import engine_defs
+        from lionhub.orchestration.scheduler.subprocess import build_argv
+
+        root = tmp_path / "exports"
+        root.mkdir()
+        monkeypatch.setattr(engine_definitions, "ENGINE_EXPORT_ROOT", root)
+        monkeypatch.setattr(engine_defs, "_ENGINE_EXPORT_ROOT", root)
+        options = {"test_cmd": "uv run pytest", "export_dir": "reports/daily"}
+        engine_defs._validate_preset_options("coding", options)
+        defn = {
+            "id": "sav123sav123",
+            "name": "saved-coder",
+            "kind": "coding",
+            "model": None,
+            "max_depth": None,
+            "max_agents": None,
+            "options": options,
+        }
+        schedule = self._launch_and_capture(
+            monkeypatch,
+            defn,
+            {
+                "action_kind": "engine",
+                "action_engine_def": "saved-coder",
+                "action_prompt": "build a parser",
+            },
+        )
+        argv, _ = build_argv(schedule, {})
+        exported = argv[argv.index("--export-dir") + 1]
+        assert exported == engine_defs._resolve_engine_export_dir("reports/daily")
+        assert Path(exported).parent.parent == root.resolve()
+        assert options == {"test_cmd": "uv run pytest", "export_dir": "reports/daily"}
 
     def test_request_model_overrides_def_model(self, monkeypatch):
         """An explicit action_model in the request wins over the saved default."""
@@ -1239,6 +1279,23 @@ class TestBuildArgvEngineKind:
         with pytest.raises(ValueError):
             build_argv(schedule, {})
 
+    @pytest.mark.parametrize("key", ["test_cmd", "export_dir"])
+    def test_option_ending_in_a_newline_rejected(self, key):
+        """The launch check refuses a trailing newline, as the save check does."""
+        from lionhub.orchestration.scheduler.subprocess import build_argv
+
+        opts = {"test_cmd": "pytest"}
+        opts[key] = "pytest\n"
+        schedule = {
+            "action_kind": "engine",
+            "action_model": "",
+            "action_prompt": "do the thing",
+            "action_agent": "coding",
+            "action_engine_options": opts,
+        }
+        with pytest.raises(ValueError, match=key):
+            build_argv(schedule, {})
+
     def test_extra_args_suppressed_for_engine(self):
         """action_extra_args must not be appended to engine argv."""
         from lionhub.orchestration.scheduler.subprocess import build_argv
@@ -1342,6 +1399,68 @@ class TestCodingKindRequiresTestCmd:
         assert resp.status_code == 422, resp.text
         assert "test_cmd" in resp.json()["detail"]
         mock_db.create_invocation.assert_not_called()
+
+
+class TestStoredEngineOptionsAtLaunch:
+    """A saved preset written before the save checks existed launches only with values
+    those checks accept, and no invocation row is written for one they refuse."""
+
+    def _post(self, tmp_path, monkeypatch, options):
+        mock_db = _stub_db_and_spawn(monkeypatch)
+        _stub_engine_def(
+            monkeypatch,
+            {
+                "id": "old123old123",
+                "name": "old-coder",
+                "kind": "coding",
+                "model": None,
+                "max_depth": None,
+                "max_agents": None,
+                "options": options,
+            },
+        )
+        client = _make_client(monkeypatch, fake_db=tmp_path / "state.db")
+        resp = client.post(
+            "/api/launches",
+            json={
+                "action_kind": "engine",
+                "action_engine_def": "old-coder",
+                "action_prompt": "build a parser",
+            },
+        )
+        return resp, mock_db
+
+    def test_stored_test_cmd_ending_in_a_newline_is_refused(self, tmp_path, monkeypatch):
+        resp, mock_db = self._post(tmp_path, monkeypatch, {"test_cmd": "pytest\n"})
+        assert resp.status_code == 422, resp.text
+        assert "test_cmd" in resp.json()["detail"]
+        mock_db.create_invocation.assert_not_called()
+
+    @pytest.mark.parametrize("invalid", ["absolute", "parent", "symlink"])
+    def test_stored_export_dir_outside_the_root_is_refused(self, tmp_path, monkeypatch, invalid):
+        import lionhub.orchestration.engine_definitions as engine_definitions
+
+        root = tmp_path / "exports"
+        root.mkdir()
+        monkeypatch.setattr(engine_definitions, "ENGINE_EXPORT_ROOT", root)
+        out = tmp_path / "other"
+        out.mkdir()
+        if invalid == "symlink":
+            try:
+                (root / "redirect").symlink_to(out, target_is_directory=True)
+            except OSError:
+                pytest.skip("directory symlinks are unavailable")
+            export = "redirect/report"
+        else:
+            export = str(out) if invalid == "absolute" else "../other"
+
+        resp, mock_db = self._post(
+            tmp_path, monkeypatch, {"test_cmd": "pytest", "export_dir": export}
+        )
+        assert resp.status_code == 422, resp.text
+        assert "export_dir" in resp.json()["detail"]
+        mock_db.create_invocation.assert_not_called()
+        assert list(out.iterdir()) == []
 
 
 # cancel_launch — POST /api/invocations/{id}/cancel

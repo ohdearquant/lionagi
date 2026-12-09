@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from starlette.responses import StreamingResponse
 
 from lionagi.ln import short_id
+from lionhub.orchestration.engine_definitions import resolve_engine_export_dir
 from lionhub.orchestration.schedule.execution_root import _is_usable_execution_root
 from lionhub.orchestration.scheduler import settings as config
 from lionhub.orchestration.scheduler.subprocess import (
@@ -188,6 +189,11 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
         for k in ("max_depth", "max_agents"):
             if defn.get(k) is not None:
                 opts[k] = defn[k]
+        if isinstance(export_dir := opts.get("export_dir"), str) and export_dir:
+            # Saving a preset and compiling a workflow resolve export_dir inside the
+            # export root; a launch writes to that same directory and refuses a stored
+            # value that would leave it.
+            opts["export_dir"] = resolve_engine_export_dir(export_dir)
         schedule_dict["action_engine_options"] = opts
     if data["action_kind"] == "command":
         # Allow-listed command actions execute their own binary directly.

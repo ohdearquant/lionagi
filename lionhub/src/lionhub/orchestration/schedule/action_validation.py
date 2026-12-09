@@ -78,7 +78,11 @@ def _validate_engine_options(opts: object) -> None:
         val = opts.get(key)
         if val is None:
             continue
-        if not isinstance(val, str) or val.startswith("-") or not _ENGINE_OPT_VALUE_RE.match(val):
+        if (
+            not isinstance(val, str)
+            or val.startswith("-")
+            or not _ENGINE_OPT_VALUE_RE.fullmatch(val)
+        ):
             raise ValueError(
                 f"action_engine_options.{key} must be a plain token that does not "
                 "start with '-' and contains no shell metacharacters"
