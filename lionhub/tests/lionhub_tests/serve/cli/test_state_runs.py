@@ -201,7 +201,7 @@ def test_a_run_between_two_sessions_is_refused(runs_root, monkeypatch, capsys):
     assert _tree(runs_root) == before
     err = capsys.readouterr().err
     assert "'completed'" in err and "'running'" in err
-    assert "no command settles it" in err
+    assert "`li state doctor` settles it once every session" in err
 
 
 @pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
