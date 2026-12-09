@@ -557,7 +557,7 @@ async def test_a_budget_expiring_inside_a_read_keeps_the_private_memory_store(mo
             held.append(True)
             async with db._read() as conn:
                 raw = await conn.get_raw_connection()
-                await raw.driver_connection.create_function("hold", 0, lambda: time.sleep(1.0))
+                await raw.driver_connection.create_function("hold", 0, lambda: time.sleep(0.4))
                 await conn.exec_driver_sql("SELECT hold()")
         return await real_read(db, consumer, transition_id)
 
