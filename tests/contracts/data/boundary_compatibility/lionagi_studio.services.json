@@ -8,9 +8,6 @@
       "os.getenv:_MAX_TTL_ENV",
       "os.getenv:name"
     ],
-    "apps/studio/backend/src/lionagi_studio/services/engine_defs.py": [
-      "os.environ.get:\"LIONAGI_STUDIO_ENGINE_EXPORT_ROOT\""
-    ],
     "apps/studio/backend/src/lionagi_studio/services/leo.py": [
       "os.environ.get:\"LIONAGI_STUDIO_LEO_MODEL\"",
       "os.environ.get:\"LIONAGI_STUDIO_LEO_PROVIDER\""

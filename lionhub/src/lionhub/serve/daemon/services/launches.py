@@ -18,6 +18,11 @@ from pydantic import BaseModel
 from starlette.responses import StreamingResponse
 
 from lionagi.ln import short_id
+from lionhub.orchestration.engine_definitions import resolve_engine_export_dir
+from lionhub.orchestration.schedule.action_validation import (
+    _ENGINE_OPT_VALUE_RE,
+    _validate_engine_options,
+)
 from lionhub.orchestration.schedule.execution_root import _is_usable_execution_root
 from lionhub.orchestration.scheduler import settings as config
 from lionhub.orchestration.scheduler.subprocess import (
@@ -188,6 +193,21 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
         for k in ("max_depth", "max_agents"):
             if defn.get(k) is not None:
                 opts[k] = defn[k]
+        if isinstance(export_dir := opts.get("export_dir"), str) and export_dir:
+            # Saving a preset and compiling a workflow resolve export_dir inside the
+            # export root; a launch writes to that same directory and refuses a stored
+            # value that would leave it. A bad stored value is named as the option first.
+            _validate_engine_options({"export_dir": export_dir})
+            resolved = resolve_engine_export_dir(export_dir)
+            # The engine receives the absolute path, so the root's own path has to pass the
+            # option rule too; when it does not, the root is the cause, not the preset.
+            if not _ENGINE_OPT_VALUE_RE.fullmatch(resolved):
+                raise ValueError(
+                    "The Studio engine export root has characters an engine option cannot "
+                    "carry; set LIONAGI_STUDIO_ENGINE_EXPORT_ROOT to a directory whose path "
+                    "uses only letters, digits, spaces and _ . / : @ - + ="
+                )
+            opts["export_dir"] = resolved
         schedule_dict["action_engine_options"] = opts
     if data["action_kind"] == "command":
         # Allow-listed command actions execute their own binary directly.
