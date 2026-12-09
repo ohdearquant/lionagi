@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from lionhub.agent.casts.pack import Pack
 from lionhub.agent.casts.profile import Profile
@@ -20,6 +20,19 @@ if TYPE_CHECKING:
 __all__ = ("AgentSpec", "HooksMixin")
 
 _CODING_EFFORT_DEFAULT = object()
+
+# Where a spec's model or effort came from: the caller, a role profile, or a preset's own
+# default. create_agent refuses a setting the provider cannot take only when it is explicit.
+SettingOrigin = Literal["explicit", "profile", "default"]
+_SETTING_ORIGINS: tuple[str, ...] = get_args(SettingOrigin)
+
+
+def _check_origin(setting: str, origin: object) -> None:
+    """Refuse an origin the trusted YAML loader would refuse, where it is written."""
+    if not isinstance(origin, str) or origin not in _SETTING_ORIGINS:
+        raise ValueError(
+            f"the {setting} origin must be explicit, profile, or default, got {origin!r}"
+        )
 
 
 class HooksMixin:
@@ -109,16 +122,35 @@ class AgentSpec(HooksMixin):
 
     # dataclasses.replace reconstructs the spec with all init fields. Retain
     # the corresponding values so a changed setting gets its own origin.
-    _model_origin: str = field(default="explicit", kw_only=True, repr=False, compare=False)
-    _effort_origin: str = field(default="explicit", kw_only=True, repr=False, compare=False)
+    _model_origin: SettingOrigin = field(
+        default="explicit", kw_only=True, repr=False, compare=False
+    )
+    _effort_origin: SettingOrigin = field(
+        default="explicit", kw_only=True, repr=False, compare=False
+    )
     _effort_in_supplied_model: bool = field(default=False, kw_only=True, repr=False, compare=False)
     _origin_values: tuple[str | None, str | None] | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
 
     def _set_origins(
-        self, *, model: str | None = None, effort: str | None = None, supplied_model: bool = False
+        self,
+        *,
+        model: SettingOrigin | None = None,
+        effort: SettingOrigin | None = None,
+        supplied_model: bool = False,
     ) -> None:
+        # Checked before anything is written, so a refused call leaves the spec as it was.
+        if model is not None:
+            _check_origin("model", model)
+        if effort is not None:
+            _check_origin("effort", effort)
+        if not isinstance(supplied_model, bool):
+            raise TypeError("supplied_model must be a boolean")
+        if supplied_model and effort is None:
+            # The flag says the effort came with a supplied model, so it is set with the
+            # effort's origin; set alone it would mark an effort whose origin is unchanged.
+            raise ValueError("supplied_model is set together with the effort origin")
         if model is not None:
             self._model_origin = model
         if effort is not None:
@@ -133,6 +165,9 @@ class AgentSpec(HooksMixin):
             self._set_origins(**{name: "explicit"})
 
     def __post_init__(self) -> None:
+        # A copy made with dataclasses.replace passes its origins through the constructor.
+        _check_origin("model", self._model_origin)
+        _check_origin("effort", self._effort_origin)
         previous = self._origin_values
         self._set_origins(
             model="explicit" if previous is not None and self.model != previous[0] else None,
@@ -228,7 +263,14 @@ class AgentSpec(HooksMixin):
 
     @classmethod
     def from_yaml(cls, path: str | Path, *, trust_origins: bool = False) -> AgentSpec:
-        """Load model and effort as profile settings, or restore origins from trusted YAML."""
+        """Load a spec from YAML, with its model and effort as profile settings.
+
+        With ``trust_origins=True`` their origins are restored from the file's
+        ``setting_origins`` instead. Pass it only for a file this application wrote with
+        :meth:`to_yaml`: an origin decides whether create_agent refuses a model or effort the
+        provider cannot take or leaves it out, and a file from anywhere else could claim
+        either.
+        """
         import yaml
 
         p = Path(path)
@@ -241,9 +283,7 @@ class AgentSpec(HooksMixin):
             if (
                 not isinstance(origins, dict)
                 or origins.keys() != {"model", "effort"}
-                or any(
-                    value not in ("explicit", "profile", "default") for value in origins.values()
-                )
+                or any(value not in _SETTING_ORIGINS for value in origins.values())
             ):
                 raise ValueError(
                     "setting_origins requires model and effort, each explicit, profile, or default"

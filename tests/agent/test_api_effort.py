@@ -498,3 +498,51 @@ def test_a_fine_tuned_non_reasoning_model_drops_reasoning_effort():
     )
     assert payload.reasoning_effort is None
     assert payload.temperature == 0.2
+
+
+def _origins(spec: AgentSpec) -> tuple:
+    return (spec._model_origin, spec._effort_origin, spec._effort_in_supplied_model)
+
+
+@pytest.mark.parametrize("setting", ["model", "effort"])
+@pytest.mark.parametrize("origin", ["stored", "Explicit", "", 1, ["profile"]])
+def test_an_origin_the_trusted_loader_refuses_is_refused_where_it_is_written(setting, origin):
+    """The trusted loader takes explicit, profile or default. A spec refuses any other
+    origin when it is set or copied in, rather than writing a file its own loader refuses."""
+    spec = AgentSpec.compose("implementer", model="openai/gpt-4.1", effort="high")
+    spec._set_origins(model="profile", effort="default")
+    before = _origins(spec)
+    with pytest.raises(ValueError, match=f"the {setting} origin"):
+        spec._set_origins(**{setting: origin})
+    assert _origins(spec) == before
+    with pytest.raises(ValueError, match=f"the {setting} origin"):
+        replace(spec, **{f"_{setting}_origin": origin})
+
+
+@pytest.mark.parametrize("origin", ["explicit", "profile", "default"])
+def test_every_origin_a_spec_takes_reloads_from_its_own_yaml(tmp_path, origin):
+    spec = AgentSpec.compose("implementer", model="openai/gpt-4.1", effort="high")
+    spec._set_origins(model=origin, effort=origin)
+    path = tmp_path / "agent.yaml"
+    spec.to_yaml(path)
+    restored = AgentSpec.from_yaml(path, trust_origins=True)
+    assert (restored._model_origin, restored._effort_origin) == (origin, origin)
+
+
+def test_the_supplied_model_flag_is_set_only_with_the_effort_origin():
+    """The flag says the spec's effort came with a supplied model, so it is written with the
+    effort's origin. Every caller passes both; a call with the flag alone is refused rather
+    than leaving the flag as it was."""
+    spec = AgentSpec.compose("implementer", model="openai/gpt-4.1", effort="high")
+    before = _origins(spec)
+    for call in ({"supplied_model": True}, {"model": "profile", "supplied_model": True}):
+        with pytest.raises(ValueError, match="supplied_model"):
+            spec._set_origins(**call)
+        assert _origins(spec) == before
+    with pytest.raises(TypeError, match="supplied_model"):
+        spec._set_origins(effort="profile", supplied_model=1)
+    assert _origins(spec) == before
+    spec._set_origins(effort="profile", supplied_model=True)
+    assert _origins(spec) == ("explicit", "profile", True)
+    spec._set_origins(effort="explicit")
+    assert _origins(spec) == ("explicit", "explicit", False)
