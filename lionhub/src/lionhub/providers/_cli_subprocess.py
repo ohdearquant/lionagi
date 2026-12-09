@@ -1343,6 +1343,18 @@ async def _observe_running_child(
     return observed
 
 
+class CLIExitError(RuntimeError):
+    """A CLI that exited with a nonzero status: the message is its redacted standard error.
+
+    ``returncode`` is the status, negative for a signal, so a caller can report the failure
+    without the message, which can name the account the CLI is signed in to.
+    """
+
+    def __init__(self, message: str, returncode: int | None = None) -> None:
+        super().__init__(message)
+        self.returncode = returncode
+
+
 def _no_stderr_reason(
     rc: int,
     unavailable: str | None,
@@ -2253,7 +2265,7 @@ async def ndjson_from_cli(
             if drain_truncated:
                 err += " [stderr drain timed out]"
             stderr_already_surfaced = True
-            raise RuntimeError(err)
+            raise CLIExitError(err, rc)
         if on_input_incomplete is not None and stdin_task is not None:
             kept = getattr(proc, "_lionagi_kept_input", None)
             # Counted before the read end closes: what the CLI left in the pipe when it exited.

@@ -27,14 +27,13 @@ const POLL_INTERVAL_MS = 3_000;
 const STALE_THRESHOLD_MS = 5_000;
 const STABLE_RESUMPTION_COUNT = 2;
 
-async function readBoard(): Promise<BoardAction> {
-  try {
-    return { type: "DATA_SAMPLE", sample: await readAttentionBoard() };
-  } catch (error) {
-    // Keep the browser projection until the supported daemons all expose this route.
-    if (!(error instanceof ApiError) || error.status !== 404) throw error;
-  }
+// A daemon older than the board route answers it with 404. A mounted board remembers that answer
+// and asks the route again only after this long, so such a daemon is not sent a failing request on
+// every poll and a daemon upgraded in place is still picked up.
+const BOARD_ROUTE_RECHECK_MS = 60_000;
 
+// The reads a daemon without the board route serves; the browser projects the queue from them.
+async function readOlderEndpoints(): Promise<BoardAction> {
   const nowSec = Math.floor(Date.now() / 1000);
   // Schedules, dispositions, and gated plays each feed one part of the
   // board only — a failed fetch must not take down the whole board, so
@@ -77,6 +76,26 @@ export function useLiveBoard(): BoardState {
     // already stale keeps a settled board committing forever; the reducer
     // absorbs it, but React still re-renders on each dispatch.
     let staleDispatched = false;
+
+    let boardRouteMissingAt: number | null = null;
+
+    async function readBoard(): Promise<BoardAction> {
+      if (
+        boardRouteMissingAt === null ||
+        Date.now() - boardRouteMissingAt >= BOARD_ROUTE_RECHECK_MS
+      ) {
+        try {
+          const sample = await readAttentionBoard();
+          boardRouteMissingAt = null;
+          return { type: "DATA_SAMPLE", sample };
+        } catch (error) {
+          // Keep the browser projection until the supported daemons all expose this route.
+          if (!(error instanceof ApiError) || error.status !== 404) throw error;
+          boardRouteMissingAt = Date.now();
+        }
+      }
+      return readOlderEndpoints();
+    }
     const watchdog = setInterval(() => {
       if (!active) return;
       if (staleDispatched) return;

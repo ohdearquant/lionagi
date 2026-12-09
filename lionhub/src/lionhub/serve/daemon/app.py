@@ -693,6 +693,9 @@ class DaemonServices:
     daemon's modules; the application is handed functions, never those modules. This bounds what
     is handed, not what in-process code can reach: the application runs in the daemon's process,
     so a daemon module it imports, or a handed function's globals, still reach that material.
+
+    ``launch`` refuses a launch on a leg host whose bench window is held, or whose hold lock
+    cannot be checked, with :class:`~lionhub.serve.daemon.leg_host.HoldLockError`.
     """
 
     launch: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]

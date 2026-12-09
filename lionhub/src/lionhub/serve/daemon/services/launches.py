@@ -656,7 +656,7 @@ async def launch_run(body: LaunchRequest) -> dict[str, Any]:
         return await launch(body.model_dump(exclude_none=True))
     except TooManyLaunchesError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
-    except (LiExecutableUnavailableError, leg_host._HoldLockError) as exc:
+    except (LiExecutableUnavailableError, leg_host.HoldLockError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

@@ -383,6 +383,7 @@
       "uses_developer_messages"
     ],
     "lionhub/src/lionhub/providers/_cli_subprocess.py": [
+      "CLIExitError",
       "Redacted",
       "SpawnedProcess",
       "build_declarative_cli_args",

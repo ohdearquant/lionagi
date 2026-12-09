@@ -53,13 +53,23 @@ worker.
 | `li doctor` | Check installation, dependencies, Studio reachability, writable state, and the codex sandbox probe record ([details](#codex-sandbox-probe-record)) |
 | `li doctor --probe-anthropic-account NAME` | Send one billed request on a named account blocked for low credit or its spend limit and clear its block only on a 2xx response; runs only from an interactive terminal |
 
-For a Gemini CLI profile, ordinary inspection reports `cli_model.name` and
-`cli_model.availability` (`not_checked`). Add `--check-availability` to run
+For a Gemini CLI profile, ordinary inspection reports `cli_model.name`,
+`cli_model.availability` (`not_checked`) and `cli_model.check_command`, the agy arguments
+the check would pass for this profile on this host (on macOS the check runs that command
+inside the sandbox a run of the profile gets). Add `--check-availability` to run
 `agy models` using the workspace and login a run would use. The result is `available` when
 the model is listed, `unavailable` when the CLI returns a complete recognized list that
 omits it, and `unknown` when the CLI is missing, refuses the probe, times out, or produces
-an inconclusive response. Inspection sends no prompt. The model list and account credentials
-are absent from the result.
+an inconclusive response; `cli_model.reason` says which: the CLI was not found, the listing
+did not finish within 10 seconds, printed more than 64 KiB or wrote to its standard error,
+the CLI failed (with the first line it gave), or the output is not a complete, recognized
+model list. Inspection sends no prompt. The model list and account credentials are absent
+from the result.
+
+For a Claude Code profile, `--check-availability` reports `unknown` with the reason `li agent`
+gives: the CLI has no command that lists an account's models. For a profile whose model runs
+on no CLI account (an API model), it reports `availability` `not_applicable` and a `reason`,
+with `name` null, so a check that does not apply never reads as one that failed.
 
 For a codex profile, `--check-availability` makes the check `li agent` makes before a new codex
 run that is handed no MCP servers: `codex debug models` in the codex home the profile's
