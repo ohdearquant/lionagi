@@ -25,6 +25,8 @@ _CODING_EFFORT_DEFAULT = object()
 # default. create_agent refuses a setting the provider cannot take only when it is explicit.
 SettingOrigin = Literal["explicit", "profile", "default"]
 _SETTING_ORIGINS: tuple[str, ...] = get_args(SettingOrigin)
+# The keys of the setting_origins mapping to_yaml writes.
+_ORIGIN_KEYS = frozenset({"model", "effort", "effort_in_model"})
 
 
 def _check_origin(setting: str, origin: object) -> None:
@@ -133,43 +135,56 @@ class AgentSpec(HooksMixin):
         default=None, kw_only=True, repr=False, compare=False
     )
 
-    def _set_origins(
+    def set_origins(
         self,
         *,
         model: SettingOrigin | None = None,
         effort: SettingOrigin | None = None,
-        supplied_model: bool = False,
+        effort_in_model: bool = False,
     ) -> None:
+        """Record where the spec's model and effort came from.
+
+        ``explicit`` is the caller's own setting, ``profile`` a role profile's and ``default`` a
+        preset's. create_agent refuses a model or effort the provider cannot take only when it
+        is explicit, and leaves out one that came from a profile or a default. A setting passed
+        as None keeps its origin. Assigning ``model`` or ``effort`` on the spec marks that
+        setting explicit again.
+
+        ``effort_in_model`` says the effort is already in the model the caller hands
+        create_agent, which then does not apply it to that model again. It is recorded with the
+        effort's origin, so it is ignored when ``effort`` is None, and setting the effort's
+        origin without it clears it.
+
+        Raises:
+            ValueError: an origin other than those three.
+            TypeError: ``effort_in_model`` is not a boolean.
+        """
         # Checked before anything is written, so a refused call leaves the spec as it was.
         if model is not None:
             _check_origin("model", model)
         if effort is not None:
             _check_origin("effort", effort)
-        if not isinstance(supplied_model, bool):
-            raise TypeError("supplied_model must be a boolean")
-        if supplied_model and effort is None:
-            # The flag says the effort came with a supplied model, so it is set with the
-            # effort's origin; set alone it would mark an effort whose origin is unchanged.
-            raise ValueError("supplied_model is set together with the effort origin")
+        if not isinstance(effort_in_model, bool):
+            raise TypeError("effort_in_model must be a boolean")
         if model is not None:
             self._model_origin = model
         if effort is not None:
             self._effort_origin = effort
-            self._effort_in_supplied_model = supplied_model
+            self._effort_in_supplied_model = effort_in_model
         self._origin_values = (self.model, self.effort)
 
     def __setattr__(self, name: str, value: Any) -> None:
         reassigned = name in ("model", "effort") and name in vars(self)
         super().__setattr__(name, value)
         if reassigned:
-            self._set_origins(**{name: "explicit"})
+            self.set_origins(**{name: "explicit"})
 
     def __post_init__(self) -> None:
         # A copy made with dataclasses.replace passes its origins through the constructor.
         _check_origin("model", self._model_origin)
         _check_origin("effort", self._effort_origin)
         previous = self._origin_values
-        self._set_origins(
+        self.set_origins(
             model="explicit" if previous is not None and self.model != previous[0] else None,
             effort="explicit" if previous is not None and self.effort != previous[1] else None,
         )
@@ -255,7 +270,7 @@ class AgentSpec(HooksMixin):
             **kwargs,
         )
         if default_effort:
-            spec._set_origins(effort="default")
+            spec.set_origins(effort="default")
         spec.context_management = context_management
         if secure:
             _wire_secure_guards(spec, cwd)
@@ -277,17 +292,21 @@ class AgentSpec(HooksMixin):
         data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
         if not isinstance(trust_origins, bool):
             raise TypeError("trust_origins must be a boolean")
-        origins = {"model": "profile", "effort": "profile"}
+        origins: dict[str, Any] = {"model": "profile", "effort": "profile"}
         if trust_origins and "setting_origins" in data:
             origins = data["setting_origins"]
             if (
                 not isinstance(origins, dict)
-                or origins.keys() != {"model", "effort"}
-                or any(value not in _SETTING_ORIGINS for value in origins.values())
+                or not {"model", "effort"} <= set(origins) <= _ORIGIN_KEYS
+                or any(origins[key] not in _SETTING_ORIGINS for key in ("model", "effort"))
             ):
                 raise ValueError(
                     "setting_origins requires model and effort, each explicit, profile, or default"
                 )
+            # to_yaml writes effort_in_model only when it is true, so a file without it,
+            # older ones included, reads as false.
+            if not isinstance(origins.get("effort_in_model", False), bool):
+                raise ValueError("setting_origins.effort_in_model must be true or false")
         flags = {}
         for key in ("contain_account_integrations", "prompt_caching"):
             value = data.get(key, False)
@@ -321,7 +340,11 @@ class AgentSpec(HooksMixin):
             spec.context_management = bool(data["context_management"])
         if "khive_injection" in data:
             spec.khive_injection = data["khive_injection"]
-        spec._set_origins(**origins)
+        spec.set_origins(
+            model=origins["model"],
+            effort=origins["effort"],
+            effort_in_model=origins.get("effort_in_model", False),
+        )
         return spec
 
     def build_system_message(self) -> str:
@@ -347,12 +370,16 @@ class AgentSpec(HooksMixin):
         """Save spec to YAML (without hook callables — those are code-only)."""
         from lionhub.tools.command_env import normalize_command_env_allowlist
 
+        origins: dict[str, Any] = {"model": self._model_origin, "effort": self._effort_origin}
+        if self._effort_in_supplied_model:
+            # Written only when true, so a spec without it saves as it did before the key.
+            origins["effort_in_model"] = True
         data = {
             "role": self.profile.role.name,
             "modes": [m.name for m in self.profile.modes],
             "model": self.model,
             "effort": self.effort,
-            "setting_origins": {"model": self._model_origin, "effort": self._effort_origin},
+            "setting_origins": origins,
             "tools": list(self.tools),
             "pack": self.pack if isinstance(self.pack, str) else None,
             "system_prompt": self.extra_prompt,

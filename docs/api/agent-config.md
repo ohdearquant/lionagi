@@ -156,6 +156,29 @@ files without this mapping load with profile precedence. Only the Python caller
 can enable this option. Hook callables and the state of a prepared model live
 in the running process.
 
+`setting_origins` also holds `effort_in_model: true` when the spec's effort is
+already in the model the caller passes to `create_agent`, which then sends that
+model without applying the effort again. `to_yaml` writes the key only when it
+is true, and a trusted load reads a missing key as false and refuses a value
+that is not `true` or `false`. A normal load ignores it.
+
+Code that builds a spec records the same origins with `set_origins`:
+
+```python
+def set_origins(
+    self,
+    *,
+    model: Literal["explicit", "profile", "default"] | None = None,
+    effort: Literal["explicit", "profile", "default"] | None = None,
+    effort_in_model: bool = False,
+) -> None
+```
+
+A setting passed as `None` keeps its origin, and any other value outside the
+three raises `ValueError`. `effort_in_model` is recorded with the effort's
+origin: it is ignored when `effort` is `None`, and setting the effort's origin
+without it clears it.
+
 Copies preserve the original settings precedence. Changing a setting with
 `dataclasses.replace` makes that setting explicit. Direct assignment also
 marks a setting explicit when you assign its existing value.
