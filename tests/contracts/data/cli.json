@@ -5189,6 +5189,17 @@
                   "default": false,
                   "choices": null,
                   "help": "Emit one JSON object instead of lines."
+                },
+                {
+                  "option_strings": [
+                    "--usage-ledger"
+                  ],
+                  "dest": "usage_ledger",
+                  "required": false,
+                  "nargs": null,
+                  "default": null,
+                  "choices": null,
+                  "help": "The usage ledger directory: one <account>.json per Claude Code account, holding the newest usage report its writer saw. Default: the directory LIONAGI_USAGE_LEDGER_DIR names; with neither, no ledger is read."
                 }
               ],
               "subparsers": {}

@@ -180,7 +180,9 @@ _META_ACTIONS = (argparse._HelpAction, argparse._VersionAction)
 # ``hooks_from_snapshot``, ``graph_submit_snapshot`` and ``graph_submit_resolved`` are set by
 # the server itself when it launches a command; ``probe_anthropic_account`` sends a billed
 # request and can lift an account block, which ADR-0126 Amendment 15 keeps to the operator's
-# own command line.
+# own command line. ``usage_ledger`` names a directory `li stats accounts` reads files from;
+# over MCP the server's own ``LIONAGI_USAGE_LEDGER_DIR`` names it, so a caller cannot point
+# the view at another directory.
 _CLI_ONLY_DESTS = frozenset(
     {
         "hooks_from_snapshot",
@@ -188,6 +190,7 @@ _CLI_ONLY_DESTS = frozenset(
         "graph_submit_snapshot",
         "graph_submit_resolved",
         "probe_anthropic_account",
+        "usage_ledger",
     }
 )
 

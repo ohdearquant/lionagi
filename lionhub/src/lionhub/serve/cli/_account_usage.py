@@ -14,6 +14,10 @@ Each account's figure is the newest report the provider already wrote down.
   account records in its ``run.json`` as ``rate_limit``. The window names are the
   stream's own and form an open set. The scale of ``utilization`` has not been
   established (no non-zero sample has been read), so every window says so.
+- Claude Code, from a usage ledger: when the operator names a ledger directory, the
+  account's ``<account>.json`` there, written by whatever saw the provider's report.
+  It covers sessions no lionagi run started. When the ledger and a run record both
+  hold a report, the one observed later is shown, and its source is named.
 
 Each account's figure travels in the availability wrapper of the machine-result
 contract: no report found, a report that cannot be read and a report in a shape
@@ -25,8 +29,9 @@ from __future__ import annotations
 
 import json
 import os
+import unicodedata
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -34,11 +39,13 @@ __all__ = (
     "CODEX_ROLLOUT_LIMIT",
     "CODEX_TAIL_BYTES",
     "RUN_SCAN_LIMIT",
+    "USAGE_LEDGER_ENV",
     "UTILIZATION_SCALE_UNKNOWN",
     "account_usage",
     "claude_reports",
     "claude_usage",
     "codex_usage",
+    "ledger_usage",
 )
 
 #: Newest rollout files read per Codex home, by modification time.
@@ -49,6 +56,8 @@ CODEX_TAIL_BYTES = 1 << 20
 RUN_SCAN_LIMIT = 500
 #: What a Claude Code window says about the scale of its ``utilization``.
 UTILIZATION_SCALE_UNKNOWN = "unknown"
+#: The environment variable naming the usage ledger directory, when no option does.
+USAGE_LEDGER_ENV = "LIONAGI_USAGE_LEDGER_DIR"
 
 _CODEX_WINDOW_SLOTS = ("primary", "secondary")
 
@@ -302,13 +311,195 @@ def claude_usage(found: dict[str, Any] | None, runs_scanned: int) -> dict[str, A
     )
 
 
-def account_usage(*, runs_root: Path | None = None) -> dict[str, Any]:
-    """Every declared account with its provider's newest usage report."""
+def _zoned_instant(value: Any) -> datetime | None:
+    """An ISO 8601 time that names its zone; None for anything else."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+# A report dated further ahead of this clock than this is a wrong clock, not a newer
+# report: read as newest, it would hide every later run record until real time caught up.
+_LEDGER_CLOCK_SKEW = timedelta(minutes=5)
+
+# A ledger file holds one small report; anything larger is not one, and is not read whole.
+_LEDGER_MAX_BYTES = 1 << 20
+
+# Control, format and line or paragraph separator characters: a terminal acts on them
+# rather than showing them, so a name carrying one could rewrite the printed report.
+_UNPRINTED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+
+def _is_label(value: Any) -> bool:
+    """A non-empty string that prints as itself: no control or format characters."""
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and not any(unicodedata.category(ch) in _UNPRINTED_CATEGORIES for ch in value)
+    )
+
+
+def _ledger_report(document: Any, now: datetime) -> tuple[dict[str, Any] | None, str | None]:
+    """The report a ledger file holds, or what is wrong with it."""
+    if not isinstance(document, dict):
+        return None, "the file is not a JSON object"
+    observed = _zoned_instant(document.get("observed_at"))
+    if observed is None:
+        return None, "observed_at is not an ISO 8601 time with a zone"
+    if observed - now > _LEDGER_CLOCK_SKEW:
+        return None, "observed_at is more than 5 minutes ahead of this clock"
+    writer = document.get("writer")
+    if not _is_label(writer):
+        return None, "writer is not a non-empty string of printable characters"
+    entries = document.get("windows")
+    if not isinstance(entries, list):
+        return None, "windows is not a list"
+    windows = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            return None, f"window {index} is not a JSON object"
+        name = entry.get("name")
+        if not _is_label(name):
+            return None, f"window {index}: name is not a non-empty string of printable characters"
+        share = entry.get("used_share")
+        # Compared, never converted: a JSON integer too large for a float stays an int
+        # here, and NaN and the infinities fail the range.
+        if not _is_number(share) or not 0 <= share <= 1:
+            return None, f"window {name!r}: used_share is not a number from 0 to 1"
+        resets = entry.get("resets_at")
+        resets_at = None if resets is None else _zoned_instant(resets)
+        if resets is not None and resets_at is None:
+            return None, f"window {name!r}: resets_at is not an ISO 8601 time with a zone"
+        windows.append(
+            {
+                "name": name,
+                "used_share": share,
+                "resets_at": None if resets_at is None else resets_at.astimezone(UTC).isoformat(),
+            }
+        )
+    return {
+        "source": "usage_ledger",
+        "writer": writer,
+        "observed_at": observed.astimezone(UTC).isoformat(),
+        "age_seconds": round((now - observed).total_seconds(), 3),
+        "windows": windows,
+    }, None
+
+
+def ledger_usage(
+    directory: str | os.PathLike[str], name: str, *, now: datetime | None = None
+) -> dict[str, Any]:
+    """One account's report from the usage ledger *directory*, in the availability wrapper.
+
+    The report is ``<name>.json`` in the directory. It must resolve inside the directory.
+    A missing file, a file that cannot be read and a file in the wrong shape are three
+    different answers, and none of them is zero use. A report whose ``observed_at`` is
+    more than five minutes ahead of *now*, and a file larger than 1 MiB, are in the wrong
+    shape.
+    """
+    from .machine import (
+        REASON_MALFORMED,
+        REASON_NOT_FOUND,
+        REASON_UNREADABLE,
+        available,
+        unavailable,
+    )
+
+    # A detail never carries the path, so it names the error, not the exception's text.
+    def why(exc: Exception) -> str:
+        return getattr(exc, "strerror", None) or "it cannot be resolved"
+
+    try:
+        root = Path(directory).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        return unavailable(REASON_UNREADABLE, f"the usage ledger directory: {why(exc)}")
+    try:
+        path = (root / f"{name}.json").resolve(strict=True)
+    except FileNotFoundError:
+        return unavailable(REASON_NOT_FOUND, "the usage ledger has no file for this account")
+    except (OSError, RuntimeError) as exc:
+        # RuntimeError: a symbolic link loop, on the Python versions that raise it.
+        return unavailable(REASON_UNREADABLE, f"the account's usage ledger file: {why(exc)}")
+    if not path.is_relative_to(root):
+        return unavailable(
+            REASON_UNREADABLE,
+            "the account's usage ledger file resolves outside the ledger directory",
+        )
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(_LEDGER_MAX_BYTES + 1)
+    except OSError as exc:
+        return unavailable(REASON_UNREADABLE, f"the account's usage ledger file: {why(exc)}")
+    if len(raw) > _LEDGER_MAX_BYTES:
+        return unavailable(REASON_MALFORMED, "the account's usage ledger file is larger than 1 MiB")
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return unavailable(REASON_MALFORMED, "the account's usage ledger file is not JSON")
+    report, problem = _ledger_report(document, now or datetime.now(UTC))
+    if report is None:
+        return unavailable(REASON_MALFORMED, f"the account's usage ledger file: {problem}")
+    return available(report)
+
+
+def _newest_of(
+    run_usage: dict[str, Any], ledger: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """The figure an account row shows, and the ledger's answer when it must stay visible.
+
+    With both available, the later ``observed_at`` wins, and a tie shows the ledger report,
+    whose windows state their share of the limit.
+    With one available, that one is shown, and a ledger file that could not be read or
+    is in the wrong shape is returned beside it so the row still says so. With neither,
+    a ledger or run-record problem is the row's reason ahead of a plain absence.
+    """
+    from .machine import REASON_MALFORMED, REASON_NOT_FOUND, REASON_UNREADABLE, unavailable
+
+    problems = (REASON_UNREADABLE, REASON_MALFORMED)
+    if run_usage["available"] and ledger["available"]:
+        run_at = _zoned_instant(run_usage["value"]["observed_at"])
+        ledger_at = _zoned_instant(ledger["value"]["observed_at"])
+        if run_at is None or (ledger_at is not None and ledger_at >= run_at):
+            return ledger, None
+        return run_usage, None
+    if ledger["available"]:
+        return ledger, None
+    beside = ledger if ledger["reason_code"] in problems else None
+    if run_usage["available"]:
+        return run_usage, beside
+    if beside is not None:
+        return ledger, None
+    if run_usage["reason_code"] in problems:
+        return run_usage, None
+    return unavailable(REASON_NOT_FOUND, f"{run_usage['detail']}; {ledger['detail']}"), None
+
+
+def account_usage(
+    *,
+    runs_root: Path | None = None,
+    usage_ledger: str | os.PathLike[str] | None = None,
+) -> dict[str, Any]:
+    """Every declared account with its provider's newest usage report.
+
+    *usage_ledger* names the usage ledger directory; when it is None, the directory is
+    the one ``LIONAGI_USAGE_LEDGER_DIR`` names, and with neither no ledger is read.
+    """
     from lionhub.agent.subscription_accounts import SubscriptionAccountError, list_accounts
 
     from .machine import REASON_UNREADABLE, available, unavailable
 
-    read_at = datetime.now(UTC).isoformat()
+    now = datetime.now(UTC)
+    read_at = now.isoformat()
+    if usage_ledger is not None and os.fspath(usage_ledger):
+        ledger_dir, ledger_from = usage_ledger, "option"
+    elif os.environ.get(USAGE_LEDGER_ENV):
+        ledger_dir, ledger_from = os.environ[USAGE_LEDGER_ENV], "environment"
+    else:
+        ledger_dir, ledger_from = None, None
     try:
         accounts, unresolved = list_accounts()
     except SubscriptionAccountError as exc:
@@ -318,6 +509,7 @@ def account_usage(*, runs_root: Path | None = None) -> dict[str, Any]:
             "unresolved": [],
             "runs_scanned": 0,
             "run_scan_limit": RUN_SCAN_LIMIT,
+            "usage_ledger_from": ledger_from,
         }
     runs_failure: OSError | None = None
     try:
@@ -338,11 +530,19 @@ def account_usage(*, runs_root: Path | None = None) -> dict[str, Any]:
             )
         else:
             usage = claude_usage(reports.get(account.name), runs_scanned)
-        rows.append({"name": account.name, "provider": account.provider, "usage": usage})
+        row = {"name": account.name, "provider": account.provider, "usage": usage}
+        if account.provider == "claude_code" and ledger_dir is not None:
+            row["usage"], beside = _newest_of(
+                usage, ledger_usage(ledger_dir, account.name, now=now)
+            )
+            if beside is not None:
+                row["ledger"] = beside
+        rows.append(row)
     return {
         "read_at": read_at,
         "accounts": available(rows),
         "unresolved": [{"provider": p, "name": n} for p, n in unresolved],
         "runs_scanned": runs_scanned,
         "run_scan_limit": RUN_SCAN_LIMIT,
+        "usage_ledger_from": ledger_from,
     }
