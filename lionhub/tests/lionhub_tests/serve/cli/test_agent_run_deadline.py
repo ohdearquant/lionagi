@@ -206,10 +206,17 @@ def _two_second_run_with_a_continuation() -> AgentProfile:
     )
 
 
+def _four_second_run_with_a_continuation() -> AgentProfile:
+    """Two seconds a leg, so what a slowed step leaves of one still covers a loaded runner."""
+    return AgentProfile(
+        name="builder", model="claude_code/sonnet", timeout=4, resume_on_timeout=True
+    )
+
+
 @pytest.mark.asyncio
 async def test_the_first_legs_setup_is_spent_from_its_share(monkeypatch, tmp_path):
     turn_timeouts, _records = _wire_slow_turns(
-        monkeypatch, tmp_path, _two_second_run_with_a_continuation()
+        monkeypatch, tmp_path, _four_second_run_with_a_continuation()
     )
     # Called while the first leg is set up, before its turn starts.
     _slow_once(monkeypatch, "build_deadline_preamble", 0.4)
@@ -218,14 +225,14 @@ async def test_the_first_legs_setup_is_spent_from_its_share(monkeypatch, tmp_pat
 
     assert status == "timed_out"
     assert len(turn_timeouts) == 2, turn_timeouts
-    assert turn_timeouts[0] <= 1.0 - 0.4, turn_timeouts
-    assert wall <= 2 + _TOLERANCE_SECONDS, wall
+    assert turn_timeouts[0] <= 2.0 - 0.4, turn_timeouts
+    assert wall <= 4 + _TOLERANCE_SECONDS, wall
 
 
 @pytest.mark.asyncio
 async def test_the_handoff_to_the_continuation_is_spent_from_its_window(monkeypatch, tmp_path):
     turn_timeouts, _records = _wire_slow_turns(
-        monkeypatch, tmp_path, _two_second_run_with_a_continuation()
+        monkeypatch, tmp_path, _four_second_run_with_a_continuation()
     )
     # Called after the first leg times out and before the continuation starts.
     _slow_once(monkeypatch, "save_last_branch_pointer", 0.6)
@@ -234,8 +241,8 @@ async def test_the_handoff_to_the_continuation_is_spent_from_its_window(monkeypa
 
     assert status == "timed_out"
     assert len(turn_timeouts) == 2, turn_timeouts
-    assert turn_timeouts[1] <= 1.0 - 0.6, turn_timeouts
-    assert wall <= 2 + _TOLERANCE_SECONDS, wall
+    assert turn_timeouts[1] <= 2.0 - 0.6, turn_timeouts
+    assert wall <= 4 + _TOLERANCE_SECONDS, wall
 
 
 @pytest.mark.asyncio
