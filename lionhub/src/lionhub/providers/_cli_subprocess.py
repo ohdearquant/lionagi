@@ -609,8 +609,80 @@ def redact_runtime_fields_in_place(data) -> None:
         ) from None
 
 
+class _KeptInput:
+    """A child's input pipe whose read end this process keeps open after the spawn.
+
+    A prompt that fits in the pipe is written in full whether or not the child reads it, so
+    the write cannot show that the child stopped reading. While this process holds the read
+    end, the bytes the child never read are still in the pipe when it exits, and
+    :meth:`unread` counts them.
+    """
+
+    def __init__(self, read_fd: int, write_fd: int) -> None:
+        self._read_fd: int | None = read_fd
+        self._write_fd: int | None = write_fd
+        self._transport: asyncio.WriteTransport | None = None
+
+    async def open_writer(self) -> asyncio.StreamWriter:
+        """A stream writer on the write end, which it then owns."""
+        fd, self._write_fd = self._write_fd, None
+        if fd is None:
+            raise RuntimeError("the input pipe's write end is already open or closed")
+        loop = asyncio.get_running_loop()
+        try:
+            pipe = os.fdopen(fd, "wb", buffering=0)
+        except BaseException:
+            os.close(fd)
+            raise
+        try:
+            transport, protocol = await loop.connect_write_pipe(
+                lambda: asyncio.streams.FlowControlMixin(loop=loop), pipe
+            )
+        except BaseException:
+            pipe.close()
+            raise
+        self._transport = transport
+        return asyncio.StreamWriter(transport, protocol, None, loop)
+
+    def unread(self) -> int | None:
+        """Bytes still in the pipe, or None when the count cannot be read."""
+        if self._read_fd is None:
+            return None
+        try:
+            import fcntl
+            import struct
+            import termios
+
+            raw = fcntl.ioctl(self._read_fd, termios.FIONREAD, bytes(4))
+        except (ImportError, OSError):
+            return None
+        return struct.unpack("i", raw)[0]
+
+    def close_read_end(self) -> None:
+        """Close the read end: with no reader left, a write waiting on a full pipe fails at once."""
+        fd, self._read_fd = self._read_fd, None
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+    def close(self) -> None:
+        self.close_read_end()
+        fd, self._write_fd = self._write_fd, None
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        if self._transport is not None:
+            self._transport.close()
+
+
 def _close_group_launch(proc: Any) -> bool:
-    """Close the lifeline of *proc*'s group sentinel; whether *proc* was started with one."""
+    """Close the lifeline of *proc*'s group sentinel; whether *proc* was started with one.
+
+    The input pipe ends this process kept for *proc* (:class:`_KeptInput`) close here too.
+    """
+    kept = getattr(proc, "_lionagi_kept_input", None)
+    if isinstance(kept, _KeptInput):
+        kept.close()
     launch = getattr(proc, "_lionagi_group_launch", None)
     if not isinstance(launch, GroupLaunch):
         return False
@@ -1612,8 +1684,10 @@ async def ndjson_from_cli(
     read to its end); waiting for the stderr reader takes at most two seconds.
     ``on_input_incomplete``, when given, is called after such an exit and before
     ``on_clean_exit``, with a sentence saying the child closed its input before ``stdin_data``
-    was all written. The write waits until every byte is in the child's pipe, so a child that
-    stops reading is seen whenever what it left unread does not fit in the pipe. See
+    was all written, or with one saying how many bytes of it were still in the pipe when the
+    child exited. The write waits until every byte is in the child's pipe, and with this
+    callback the pipe's read end stays open here until the child has exited, so a child that
+    stops reading is seen whether or not what it left unread fits in the pipe. See
     docs/internals/providers.md#cli-subprocess-lifecycle. An internal plain-text consumer can
     accept stdout chunks directly and requires EOF, including after the child exits.
     """
@@ -1692,6 +1766,8 @@ async def ndjson_from_cli(
         stdin_payload = stdin_data.encode() if isinstance(stdin_data, str) else stdin_data
     elif stdin is not _INHERIT_STDIN:
         kwargs["stdin"] = stdin
+    # Only a caller told of an incomplete input needs what the child left unread counted.
+    keep_input = stdin_payload is not None and on_input_incomplete is not None
 
     # Admission is synchronous after capacity is acquired, before a task can
     # attempt an OS spawn. A waiter waking after owner close starts no child.
@@ -1747,17 +1823,30 @@ async def ndjson_from_cli(
             # Started through the group launcher, so the group keeps a member teardown can
             # read after the CLI itself has exited (GroupLaunch). The pid is the CLI's.
             launch = GroupLaunch(cmd)
+            spawn_kwargs = kwargs
+            input_pipe: tuple[int, int] | None = None
+            if keep_input:
+                # A pipe of this process's own, so its read end can stay open here (_KeptInput).
+                input_pipe = os.pipe()
+                spawn_kwargs = {**kwargs, "stdin": input_pipe[0]}
             try:
                 child = await asyncio.create_subprocess_exec(
-                    *launch.argv, pass_fds=launch.pass_fds, **kwargs
+                    *launch.argv, pass_fds=launch.pass_fds, **spawn_kwargs
                 )
             except BaseException:
                 launch.close()
+                for fd in input_pipe or ():
+                    with contextlib.suppress(OSError):
+                        os.close(fd)
                 raise
             launch.started()
             # Held with the handle until the group has been ended (_close_group_launch).
             child._lionagi_group_launch = launch
+            if input_pipe is not None:
+                child._lionagi_kept_input = _KeptInput(*input_pipe)
             published.proc = child
+            if input_pipe is not None:
+                child.stdin = await child._lionagi_kept_input.open_writer()
             exec_error = await launch.exec_error()
             if exec_error is not None:
                 raise exec_error
@@ -2166,7 +2255,13 @@ async def ndjson_from_cli(
             stderr_already_surfaced = True
             raise RuntimeError(err)
         if on_input_incomplete is not None and stdin_task is not None:
-            # The child has exited, so its end of the pipe is closed and the write ends at once.
+            kept = getattr(proc, "_lionagi_kept_input", None)
+            # Counted before the read end closes: what the CLI left in the pipe when it exited.
+            left = kept.unread() if isinstance(kept, _KeptInput) else None
+            if isinstance(kept, _KeptInput):
+                kept.close_read_end()
+            # The CLI has exited and this process no longer holds the read end, so the write
+            # ends at once.
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(shield_quietly(stdin_task), timeout=2.0)
             if stdin_unwritten is None and not stdin_task.done():
@@ -2178,6 +2273,14 @@ async def ndjson_from_cli(
                     f"The CLI closed its input before the whole {len(stdin_payload):,}-byte "
                     f"prompt was written to it ({stdin_unwritten}), so it did not receive the "
                     "whole prompt."
+                )
+            elif left:
+                # The whole prompt fit in the pipe, so the write finished although the CLI
+                # stopped reading.
+                on_input_incomplete(
+                    f"The CLI exited before it read the whole {len(stdin_payload):,}-byte "
+                    f"prompt ({left:,} bytes were still in its input), so it did not receive "
+                    "the whole prompt."
                 )
         if on_clean_exit is not None:
             unread: str | None = None
