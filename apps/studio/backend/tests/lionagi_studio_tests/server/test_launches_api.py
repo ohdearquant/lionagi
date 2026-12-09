@@ -1462,6 +1462,31 @@ class TestStoredEngineOptionsAtLaunch:
         mock_db.create_invocation.assert_not_called()
         assert list(out.iterdir()) == []
 
+    @pytest.mark.parametrize(
+        ("export", "named", "not_named"),
+        [
+            ("report", "LIONAGI_STUDIO_ENGINE_EXPORT_ROOT", "action_engine_options"),
+            ("report\n", "action_engine_options.export_dir", "EXPORT_ROOT"),
+        ],
+        ids=["root-named", "stored-value-named-first"],
+    )
+    def test_export_root_with_characters_outside_the_option_rule_is_named(
+        self, tmp_path, monkeypatch, export, named, not_named
+    ):
+        import lionhub.orchestration.engine_definitions as engine_definitions
+
+        root = tmp_path / "data (copy)" / "exports"
+        root.mkdir(parents=True)
+        monkeypatch.setattr(engine_definitions, "ENGINE_EXPORT_ROOT", root)
+
+        resp, mock_db = self._post(
+            tmp_path, monkeypatch, {"test_cmd": "pytest", "export_dir": export}
+        )
+        assert resp.status_code == 422, resp.text
+        detail = resp.json()["detail"]
+        assert named in detail and not_named not in detail
+        mock_db.create_invocation.assert_not_called()
+
 
 # cancel_launch — POST /api/invocations/{id}/cancel
 
