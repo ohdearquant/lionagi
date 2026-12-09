@@ -17,7 +17,7 @@ import tempfile
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -40,6 +40,7 @@ from lionhub.providers._agentic_handlers import AgenticHandlersMixin
 from lionhub.providers._cli_runtime_fields import ChildEnvironment
 from lionhub.providers._cli_subprocess import (
     GEMINI_AUTH_ENV,
+    CLIExitError,
     _resolve_cli_path,
     discover_cli,
     message_entries,
@@ -54,12 +55,14 @@ from lionhub.providers._subagent_admission import (
     SubagentWorkload,
     refuse_heavy_confinement_at_light,
 )
-from lionhub.providers.model_availability import ModelAvailability
 
 # CONTEXT_WINDOWS is defined in ._config and re-exported here.
 from ._agy_models import resolve_agy_model
 from ._config import GEMINI_CODE_CONTEXT_WINDOWS as CONTEXT_WINDOWS  # noqa: F401
 from ._config import GeminiCodeConfigs
+
+if TYPE_CHECKING:
+    from lionhub.providers.model_availability import ModelAvailability
 
 
 def _resolve_agy_binary() -> str | None:
@@ -704,6 +707,7 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> ModelAvailabi
     """
     from lionhub.agent.child_sandbox import resolve_child_sandbox, with_profile_deny_read
     from lionhub.agent.subscription_accounts import resolve_leg_account
+    from lionhub.providers.model_availability import ModelAvailability
 
     def unknown(reason: str) -> ModelAvailability:
         return ModelAvailability(model, "unknown", reason)
@@ -770,13 +774,13 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> ModelAvailabi
         return unknown(f"the model listing did not finish within {_MODEL_LIST_TIMEOUT:g} seconds")
     except _ListingRefusedError as exc:
         return unknown(str(exc))
+    except CLIExitError as exc:
+        # The CLI's standard error can name the signed-in account, so only the status is given.
+        return unknown(f"the model listing failed (the CLI exited with status {exc.returncode})")
     except Exception as exc:
-        # A CLI that fails or cannot be started leaves model availability unknown; its first
-        # line of output says why.
-        said = next(iter(str(exc).strip().splitlines()), "")[:200]
-        return unknown(
-            f"the model listing failed ({type(exc).__name__}{': ' + said if said else ''})"
-        )
+        # A CLI that cannot be started or read leaves model availability unknown. Only the
+        # exception's type is given: its text can carry the CLI's output or a path.
+        return unknown(f"the model listing failed ({type(exc).__name__})")
     try:
         answer = _listed_model_availability(bytes(output), model)
     except (ValueError, RecursionError):

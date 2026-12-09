@@ -60,6 +60,7 @@ def agy(profile, monkeypatch):
         "  wait) exec sleep 30 ;;\n"
         '  orphan) sleep 30 & echo $! > helper; cat "$HOME/list"; exit 0 ;;\n'
         '  fail) cat "$HOME/list"; exit 1 ;;\n'
+        '  fail-noisy) echo "signed in as account-marker-7f3a" >&2; cat "$HOME/list"; exit 2 ;;\n'
         '  warning) echo "synthetic diagnostic" >&2 ;;\n'
         # A process of the CLI's group that outlives it and holds none of its pipes.
         "  helper) sleep 30 </dev/null >/dev/null 2>&1 & echo $! > helper ;;\n"
@@ -110,7 +111,12 @@ _UNREAD = "what the CLI printed is not a complete, recognized model list"
         ("normal", listing(_OTHER) + "trailing notice", "unknown", _UNREAD),
         ("normal", "", "unknown", _UNREAD),
         ("normal", "The account needs to log in\n", "unknown", _UNREAD),
-        ("fail", listing(_MATCH), "unknown", "the model listing failed (RuntimeError"),
+        (
+            "fail",
+            listing(_MATCH),
+            "unknown",
+            "the model listing failed (the CLI exited with status 1)",
+        ),
         ("warning", listing(_OTHER), "unknown", "wrote to its standard error"),
         ("normal", listing(_MATCH, {"id": "x" * 65537}), "unknown", "more than 64 KiB"),
     ],
@@ -141,6 +147,15 @@ def test_checked_model_uses_only_complete_account_output(
     assert checked["availability"] == availability
     assert reason in checked["reason"]
     assert (agy / "launched").exists()
+
+
+def test_a_failed_listing_reports_its_status_and_none_of_what_the_cli_wrote(profile, agy, capfd):
+    (profile / "list").write_text(listing(_MATCH))
+    (agy / "mode").write_text("fail-noisy")
+    checked = checked_profile(capfd)
+    assert checked["availability"] == "unknown"
+    # The CLI's standard error can name the signed-in account, so none of it is passed on.
+    assert checked["reason"] == "the model listing failed (the CLI exited with status 2)"
 
 
 @pytest.mark.parametrize(
