@@ -175,6 +175,15 @@ def _window_length(minutes: float) -> str:
     return f"{minutes:g}-minute window"
 
 
+def _age(seconds: float) -> str:
+    if seconds < 0:
+        return "observed in the future by this machine's clock"
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if seconds >= size:
+            return f"{seconds / size:.1f}{unit} ago"
+    return f"{seconds:.0f}s ago"
+
+
 def _format_usage_report(provider: str, report: dict[str, Any]) -> list[str]:
     lines = [f"  observed {report['observed_at'] or '(no time recorded)'}"]
     if provider == "codex":
@@ -186,6 +195,14 @@ def _format_usage_report(provider: str, report: dict[str, Any]) -> list[str]:
             lines.append(
                 f"  {_window_length(window['window_minutes'])}: "
                 f"{window['used_percent']:g}% used, resets {window['resets_at'] or 'at no stated time'}"
+            )
+    elif report["source"] == "usage_ledger":
+        lines[0] += f" ({_age(report['age_seconds'])})"
+        lines.append(f"  from the usage ledger, written by {report['writer']}")
+        for window in report["windows"]:
+            lines.append(
+                f"  {window['name']}: {window['used_share'] * 100:g}% used, resets "
+                f"{window['resets_at'] or 'at no stated time'}"
             )
     else:
         lines.append(f"  from run {report['run_id']}, status {report['status'] or 'not reported'}")
@@ -222,6 +239,8 @@ def _format_account_usage(view: dict[str, Any]) -> str:
             lines.extend(_format_usage_report(row["provider"], usage["value"]))
         else:
             lines.append(f"  {_describe(usage, str)}")
+        if "ledger" in row:
+            lines.append(f"  usage ledger {_describe(row['ledger'], str)}")
     if view["unresolved"]:
         lines.append("")
         lines.append(
@@ -298,14 +317,26 @@ def add_stats_subparser(subparsers: argparse._SubParsersAction) -> None:
             "For each declared subscription account, the usage windows its provider "
             "last reported: for Codex, the newest token_count record in the rollouts "
             "under the account's home; for Claude Code, the rate-limit report an agent "
-            "run on the account recorded. Read-only: no provider is asked and no "
-            "other process is started."
+            "run on the account recorded or, when a usage ledger directory is named, "
+            "the account's file there, whichever was observed later (on a tie, the "
+            "ledger's). Read-only: no "
+            "provider is asked and no other process is started."
         ),
     )
     accounts.add_argument(
         "--json",
         action="store_true",
         help="Emit one JSON object instead of lines.",
+    )
+    accounts.add_argument(
+        "--usage-ledger",
+        default=None,
+        metavar="DIR",
+        help=(
+            "The usage ledger directory: one <account>.json per Claude Code account, "
+            "holding the newest usage report its writer saw. Default: the directory "
+            "LIONAGI_USAGE_LEDGER_DIR names; with neither, no ledger is read."
+        ),
     )
 
 
@@ -325,7 +356,7 @@ def run_stats(args: argparse.Namespace) -> int:
     if args.stats_command == "accounts":
         from ._account_usage import account_usage
 
-        view = account_usage()
+        view = account_usage(usage_ledger=getattr(args, "usage_ledger", None))
         print(json.dumps(view) if args.json else _format_account_usage(view))
         # The declared accounts could not be read: there is no answer, only its reason.
         return 0 if view["accounts"]["available"] else 1

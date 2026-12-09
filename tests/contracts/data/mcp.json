@@ -2900,7 +2900,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "For each declared subscription account, the usage windows its provider last reported: for Codex, the newest token_count record in the rollouts under the account's home; for Claude Code, the rate-limit report an agent run on the account recorded. Read-only: no provider is asked and no other process is started."
+        "description": "For each declared subscription account, the usage windows its provider last reported: for Codex, the newest token_count record in the rollouts under the account's home; for Claude Code, the rate-limit report an agent run on the account recorded or, when a usage ledger directory is named, the account's file there, whichever was observed later (on a tie, the ledger's). Read-only: no provider is asked and no other process is started."
       }
     },
     "stats host": {
