@@ -18,8 +18,8 @@ VECTORS = json.loads(
 ITEMS = TypeAdapter(list[AttentionItem])
 
 
-# Server summaries also admit missing/null statuses. The browser's RunSummary and
-# InvocationSummary contract requires a string. Both paths use the shared rows verbatim.
+# The server-only rows carry runs and invocations without a status. The browser's reducer
+# runs them too and shows such a status as an empty string; both paths use the shared rows.
 @pytest.mark.parametrize(
     "case", [*VECTORS["shared"], *VECTORS["server_only"]], ids=lambda c: c["id"]
 )

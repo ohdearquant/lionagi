@@ -828,7 +828,7 @@ Set `spec_json.version` to `2` to opt in. Version 1 continues to pass run inputs
 }
 ```
 
-- Inputs and outputs accept `string`, `integer`, `number`, `boolean`, `object` and `array`. Booleans, numbers and strings retain their JSON types. A `default` fills an omitted optional input and must satisfy its type and bounds when the definition is saved. A required input cannot declare a default. A supplied JSON null fails type validation for both required and optional inputs. Numeric fields accept inclusive `minimum` and `maximum`. Strings accept `max_length`, counted in characters. Objects and arrays accept `max_items`, counted in properties or elements. The maximum per value is 4,096 JSON values, 32 levels and 262,144 rendered characters. A declaration's `max_depth` can lower its depth limit. Only finite numbers are accepted.
+- Inputs and outputs accept `string`, `integer`, `number`, `boolean`, `object` and `array`. Booleans, numbers and strings retain their JSON types. A `default` fills an omitted optional input and must satisfy its type and bounds when the definition is saved. A required input cannot declare a default. A supplied JSON null fails type validation for both required and optional inputs. Numeric fields accept inclusive `minimum` and `maximum`. Strings accept `max_length`, counted in characters. Objects and arrays accept `max_items`, counted in properties or elements. An input value may hold at most 4,096 JSON values, 32 levels and 262,144 rendered characters. An input value or `input_from` result whose strings, object keys and integers alone pass the character limit is refused before it is encoded; one that passes it only once quotes, separators, nulls, booleans and other numbers are added is refused after encoding. A declaration's `max_depth` can lower its depth limit. A declared output is checked for its type, finite numbers, the 4,096-bit integer limit and 32 levels, and is returned in full with no value-count or character limit. A predecessor result passed through `input_from` has no value-count limit and is held to 32 levels and 262,144 rendered characters. Only finite numbers are accepted.
 - A chat's `config.prompt` or an engine's `config.input` can contain identifiers in braces. Each placeholder must name a required input or an optional input with a default. Replacement happens once. Objects and arrays use the canonical revision encoding, including sorted object keys and integral-valued numbers written as integers. The resulting prompt can contain up to 262,144 characters. Other braces stay literal.
 - An engine must declare exactly one of `config.input` and `config.input_from`. A save checks that `input_from` names an executable predecessor with an edge into the engine. The engine receives strings verbatim and other JSON values in the canonical revision encoding. A missing or null predecessor result fails the run and names both nodes. The empty string, zero and false remain values.
 - Supply runtime values in the run request's `inputs` object. Undeclared fields, missing required or referenced fields, and type or size errors cause a 422 before a session opens. The error names the binding and its authored node. A workflow-level field with no referring node has `node_id: null`. Saving a declaration marked `sensitive: true` fails until a reference resolver is available. The persisted early graph records the templates and declared binding names. Runtime inputs never modify the saved definition.
@@ -1211,14 +1211,26 @@ truncated.
 
 A gated-play source row marked `live_state="unavailable"` keeps its ID and
 gate priority, but projects `reason="unavailable"` and `status=null`. It counts
-when it has no disposition and discharges only on a prior acknowledgement.
-Studio links the play name to Fleet and shows no action controls on that row.
+until it is acknowledged, and only an acknowledgement discharges it. Studio links
+the play name to Fleet and gives the row the one control a gate has,
+Acknowledge, which writes the same disposition record with
+`source_status="unavailable"`. That acknowledgement covers the unreadable state
+only: once the play reads as a gate again, the projection ignores it, so the gate
+counts and offers Acknowledge until it is acknowledged as a gate.
 
 If an older daemon returns 404 for this route, the browser uses its existing
-queue projection and reads. A missing required source on a daemon that serves
-the route returns 424 and stays a board error. The fallback stays until support
-ends for daemons that lack the route. It recognizes the same explicit unreadable
-marker. A daemon already serving a projected gated item retains its reported meaning.
+queue projection and reads. The route first shipped in release 1.2.0, so the
+daemons that answer 404 are 1.1.0 and older. A mounted board remembers the 404
+and asks for the route again a minute later, so such a daemon is not sent a
+failing board request on every poll and a daemon upgraded in place is picked up
+within a minute. A missing required source on a daemon that serves the route
+returns 424 and stays a board error. The fallback stays until support ends for
+daemons that lack the route. It recognizes the same explicit unreadable marker,
+and the browser test runs every projection vector the server runs, the
+server-only ones included: a run or invocation without a status, which an older
+daemon's lists can also carry, projects as the server projects it and shows an
+empty status. A daemon already serving a projected gated item retains its
+reported meaning.
 
 ## apps/studio/backend/src/lionagi_studio/services/leo.py
 
