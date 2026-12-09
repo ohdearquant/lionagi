@@ -7,7 +7,9 @@ import json
 import logging
 import os
 import unicodedata
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -2202,9 +2204,25 @@ def _remove_written_codex_profile(path: Path) -> bool:
     return True
 
 
-def _codex_mcp_profiles_written() -> frozenset[Path]:
-    """The generated profile files this process wrote and has not removed."""
-    return frozenset(_WRITTEN_CODEX_PROFILES)
+#: The set that collects the generated profile files written in the current context, or None.
+_COLLECTED_CODEX_PROFILES: ContextVar[set[Path] | None] = ContextVar(
+    "_COLLECTED_CODEX_PROFILES", default=None
+)
+
+
+@contextmanager
+def _collect_codex_profiles(into: set[Path]) -> Iterator[set[Path]]:
+    """Add to *into* each generated profile file written inside this block by this task.
+
+    A run collects the files its own builds write, so that it can remove those and no other:
+    another run writing into the same codex home, in this process or another one, collects
+    into a set of its own, since each asyncio task reads its own copy of the context.
+    """
+    token = _COLLECTED_CODEX_PROFILES.set(into)
+    try:
+        yield into
+    finally:
+        _COLLECTED_CODEX_PROFILES.reset(token)
 
 
 def _reap_stale_codex_mcp_profiles(codex_home: Path) -> None:
@@ -2290,5 +2308,8 @@ def _write_codex_mcp_secret_profile(
         fh.write(toml.dumps(profile_doc))
     _WRITTEN_CODEX_PROFILES.add(profile_path)
     atexit.register(_remove_written_codex_profile, profile_path)
+    collecting = _COLLECTED_CODEX_PROFILES.get()
+    if collecting is not None:
+        collecting.add(profile_path)
 
     kwargs["profile"] = profile_name

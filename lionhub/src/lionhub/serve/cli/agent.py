@@ -2100,6 +2100,7 @@ async def _move_codex_run(
     agent_name: str | None,
     cwd: str | None,
     scratch: Any,
+    run_profiles: set[Path],
 ) -> tuple[str | None, _LaunchModel | None]:
     """Build a new Codex run's model again on *leg*'s account and put it on *branch*.
 
@@ -2111,9 +2112,10 @@ async def _move_codex_run(
     profile's read holds and the run's scratch directory. A hooks file's deny rules never reach
     a Codex model: the launch refuses them for any leg not on Claude Code. Only then does it
     replace the branch's chat model, and the parse model when that is the same
-    model. The refused model is closed, and the generated profiles this process wrote in the
-    refused account's home are removed by the ownership test the exit hook uses, so another
-    run's profiles in that home stay.
+    model. The refused model is closed, and of the generated profiles in the refused account's
+    home only those this run's builds wrote (*run_profiles*, which takes the new build's in
+    their place) are removed, through the ownership test the exit hook uses: another run's
+    profiles in that home stay, whether that run is in this process or another.
 
     The new model holds no Codex session, and none is needed: no Codex thread is resumed, and
     each turn renders the branch's messages into its prompt, so the first turn on the next
@@ -2124,7 +2126,7 @@ async def _move_codex_run(
     """
     from lionhub.agent.factory import (
         _codex_home,
-        _codex_mcp_profiles_written,
+        _collect_codex_profiles,
         _remove_written_codex_profile,
     )
     from lionhub.agent.subscription_accounts import account_provider
@@ -2139,20 +2141,21 @@ async def _move_codex_run(
     ):
         return "the branch's parse model runs Codex apart from its chat model", None
     old_env = getattr(old.endpoint, "_runtime_state", {}).get("env")
-    written_before = _codex_mcp_profiles_written()
+    built: set[Path] = set()
     try:
-        launched = await _build_launch_model(launch, leg)
-        candidate = Branch(
-            chat_model=launched.chat_model,
-            log_config=DataLoggerConfig(auto_save_on_exit=False),
-        )
-        shape(candidate)
+        with _collect_codex_profiles(built):
+            launched = await _build_launch_model(launch, leg)
+            candidate = Branch(
+                chat_model=launched.chat_model,
+                log_config=DataLoggerConfig(auto_save_on_exit=False),
+            )
+            shape(candidate)
         _hold_profile_reads(candidate, profile, agent_name, api_launch=None, cwd=cwd)
         new = candidate.chat_model
         _bind_run_scratch(new, scratch)
     except ConfigurationError as exc:
         # Whatever this build wrote into the next account's home goes with it.
-        for path in _codex_mcp_profiles_written() - written_before:
+        for path in built:
             _remove_written_codex_profile(path)
         return f"its model could not be built on that account: {exc}", None
     branch.chat_model = new
@@ -2160,9 +2163,10 @@ async def _move_codex_run(
         branch.parse_model = new
     await old.close()
     refused_home = _codex_home(old_env)
-    for path in written_before:
-        if path.parent == refused_home:
-            _remove_written_codex_profile(path)
+    for path in [p for p in run_profiles if p.parent == refused_home]:
+        run_profiles.discard(path)
+        _remove_written_codex_profile(path)
+    run_profiles.update(built)
     return None, launched
 
 
@@ -3026,6 +3030,9 @@ async def _run_agent(
         # run moving to the next account has its model built again the way the launch built it.
         launch_request: _LaunchModelRequest | None = None
         launch_shape: Callable[[Any], None] | None = None
+        # The generated Codex MCP profile files this run's own builds wrote, the only ones a
+        # move to another account removes from the home it leaves.
+        run_codex_profiles: set[Path] = set()
 
         profile_disables_mcp = getattr(profile, "mcp", None) == _profile_mcp.MCP_NONE
         if mcp_config is not None and mcp_submit_snapshot is not None:
@@ -3361,7 +3368,10 @@ async def _run_agent(
                 agent_name=agent_name,
                 requested_account=requested_account,
             )
-            launched = await _build_launch_model(launch_request, leg_account)
+            from lionhub.agent.factory import _collect_codex_profiles
+
+            with _collect_codex_profiles(run_codex_profiles):
+                launched = await _build_launch_model(launch_request, leg_account)
             chat_model = launched.chat_model
             effort = launched.effort
             _model_availability = launched.model_availability
@@ -3461,20 +3471,23 @@ async def _run_agent(
                     if api_launch is not None or mcp_resolution.declared_empty
                     else mcp_resolution.servers
                 )
-                branch = await create_agent(
-                    spec,
-                    chat_model=chat_model,
-                    log_config=DataLoggerConfig(auto_save_on_exit=False),
-                    load_settings=False,
-                    resolved_mcp_servers=handed_mcp_servers,
-                    resolved_mcp_explicit=mcp_resolution.explicit,
-                    # The child sandbox exemption is keyed on the agent profile file
-                    # named by -a, not on the role the spec casts the leg as.
-                    sandbox_profile=agent_name or None,
-                    # The pre-turn khive client is given the actor the khive
-                    # servers handed to the child above are given.
-                    khive_actor=run_khive_actor(agent_name),
-                )
+                from lionhub.agent.factory import _collect_codex_profiles
+
+                with _collect_codex_profiles(run_codex_profiles):
+                    branch = await create_agent(
+                        spec,
+                        chat_model=chat_model,
+                        log_config=DataLoggerConfig(auto_save_on_exit=False),
+                        load_settings=False,
+                        resolved_mcp_servers=handed_mcp_servers,
+                        resolved_mcp_explicit=mcp_resolution.explicit,
+                        # The child sandbox exemption is keyed on the agent profile file
+                        # named by -a, not on the role the spec casts the leg as.
+                        sandbox_profile=agent_name or None,
+                        # The pre-turn khive client is given the actor the khive
+                        # servers handed to the child above are given.
+                        khive_actor=run_khive_actor(agent_name),
+                    )
                 from lionhub.agent.factory import _prepare_supplied_agent_model
 
                 launch_shape = functools.partial(
@@ -4686,6 +4699,7 @@ async def _run_agent(
                             agent_name=agent_name,
                             cwd=cwd,
                             scratch=_run_scratch,
+                            run_profiles=run_codex_profiles,
                         )
                         if moved is None:
                             return held

@@ -252,11 +252,18 @@ async def test_the_generated_mcp_profile_is_written_in_the_next_home_and_leaves_
     monkeypatch, tmp_path, homes, agents_dir, mcp_config
 ):
     """The refused account's profile goes at the move, and only the one this run wrote: the
-    profile of another run on that account stays."""
+    profile of another run on that account stays, whether that run is in another process or
+    in this one."""
+    from lionhub.agent import factory
     from lionhub.serve.cli.agent import _run_agent
 
-    other_run = homes["one"] / ("lionagi-mcp-" + "0" * 32 + ".config.toml")
-    other_run.write_text("# another run's servers\n")
+    other_process = homes["one"] / ("lionagi-mcp-" + "0" * 32 + ".config.toml")
+    other_process.write_text("# another process's servers\n")
+    this_process: dict = {}
+    factory._write_codex_mcp_secret_profile(
+        this_process, {"tools": {"env": {"OTHER": "on"}}}, {"CODEX_HOME": str(homes["one"])}
+    )
+    other_runs = sorted([other_process.name, f"{this_process['profile']}.config.toml"])
     _write_role(agents_dir)
     seen = _stub_run(monkeypatch, tmp_path)
 
@@ -265,7 +272,7 @@ async def test_the_generated_mcp_profile_is_written_in_the_next_home_and_leaves_
     first, second = seen["requests"]
     assert "TOOL_SETTING" in first["profile_text"] and "TOOL_SETTING" in second["profile_text"]
     assert first["profile"] != second["profile"]
-    assert _generated(homes["one"]) == [other_run.name]
+    assert _generated(homes["one"]) == other_runs
     assert f"{second['profile']}.config.toml" in _generated(homes["two"])
 
 
@@ -437,6 +444,7 @@ async def test_a_turn_answered_on_the_refused_account_reaches_the_first_turn_on_
             agent_name=None,
             cwd=None,
             scratch=None,
+            run_profiles=set(),
         )
         return held
 
@@ -466,12 +474,12 @@ def test_a_generated_profile_is_removed_only_by_the_process_that_wrote_it(tmp_pa
 
     home = tmp_path / "codex"
     home.mkdir()
-    before = factory._codex_mcp_profiles_written()
     kwargs: dict = {}
-    factory._write_codex_mcp_secret_profile(
-        kwargs, {"tools": {"env": {"TOOL_SETTING": "on"}}}, {"CODEX_HOME": str(home)}
-    )
-    (written,) = factory._codex_mcp_profiles_written() - before
+    with factory._collect_codex_profiles(set()) as collected:
+        factory._write_codex_mcp_secret_profile(
+            kwargs, {"tools": {"env": {"TOOL_SETTING": "on"}}}, {"CODEX_HOME": str(home)}
+        )
+    (written,) = collected
     assert written.name == f"{kwargs['profile']}.config.toml" and written.is_file()
     other_process = home / ("lionagi-mcp-" + "f" * 32 + ".config.toml")
     other_process.write_text("")
@@ -482,3 +490,35 @@ def test_a_generated_profile_is_removed_only_by_the_process_that_wrote_it(tmp_pa
     assert not written.exists()
     # Removed once: the exit hook, which removes through the same test, finds nothing to do.
     assert factory._remove_written_codex_profile(written) is False
+
+
+@pytest.mark.asyncio
+async def test_runs_running_at_once_each_collect_only_the_profiles_they_wrote(tmp_path):
+    """Two runs in one process writing into one home at the same moment: each run's set
+    holds its own files, so neither run's move can remove the other's."""
+    import asyncio
+
+    from lionhub.agent import factory
+
+    home = tmp_path / "codex"
+    home.mkdir()
+    both_writing = asyncio.Barrier(2)
+
+    async def run(setting: str) -> tuple[set, str]:
+        kwargs: dict = {}
+        with factory._collect_codex_profiles(set()) as collected:
+            await both_writing.wait()
+            factory._write_codex_mcp_secret_profile(
+                kwargs, {"tools": {"env": {"SETTING": setting}}}, {"CODEX_HOME": str(home)}
+            )
+            await both_writing.wait()
+        return collected, kwargs["profile"]
+
+    (first, first_profile), (second, second_profile) = await asyncio.gather(run("a"), run("b"))
+    assert [p.name for p in first] == [f"{first_profile}.config.toml"]
+    assert [p.name for p in second] == [f"{second_profile}.config.toml"]
+    # Outside any run nothing collects.
+    factory._write_codex_mcp_secret_profile(
+        {}, {"tools": {"env": {"SETTING": "c"}}}, {"CODEX_HOME": str(home)}
+    )
+    assert len(first) == len(second) == 1
