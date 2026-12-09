@@ -20,6 +20,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -312,22 +313,24 @@ def _run_cli_env(
     }
 
 
-_DIFFERENTIAL_FAKE_HOME = "/tmp/lionagi-differential-fake-home"
-_DIFFERENTIAL_FAKE_TMPDIR = "/tmp/lionagi-differential-fake-tmp"
 _DIFFERENTIAL_FAKE_USER = "lionagi-differential-fake-user"
 
 
-def _environment_and_cwd_runs(argv: Sequence[str], timeout: float) -> list[dict[str, Any]]:
-    fake_cwd = Path(_DIFFERENTIAL_FAKE_TMPDIR)
-    fake_cwd.mkdir(parents=True, exist_ok=True)
+def _environment_and_cwd_runs(
+    argv: Sequence[str], timeout: float, scratch: Path
+) -> list[dict[str, Any]]:
+    """Run *argv* once as it is and once with ``HOME``, ``TMPDIR``, the user names and the
+    working directory changed, the changed directories placed under *scratch*."""
+    fake_cwd = scratch / "tmp"
+    fake_cwd.mkdir(exist_ok=True)
     args = list(argv)
     return [
         _run_cli_env(args, timeout=timeout),
         _run_cli_env(
             args,
             env_overrides={
-                "HOME": _DIFFERENTIAL_FAKE_HOME,
-                "TMPDIR": _DIFFERENTIAL_FAKE_TMPDIR,
+                "HOME": str(scratch / "home"),
+                "TMPDIR": str(fake_cwd),
                 "USER": _DIFFERENTIAL_FAKE_USER,
                 "LOGNAME": _DIFFERENTIAL_FAKE_USER,
                 "USERNAME": _DIFFERENTIAL_FAKE_USER,
@@ -356,7 +359,12 @@ def differential_capture_many(
     if len(keys) != len(set(keys)):
         raise ValueError("differential capture argv values must be unique")
 
-    runs = {argv: _environment_and_cwd_runs(argv, timeout) for argv in keys}
+    # Each call gets its own directory, so concurrent runs never share one and a sandbox
+    # that refuses a fixed path outside its temporary directory can still run the check.
+    # The runs are compared with each other, never with a fixed path, so the directory's
+    # name reaches no expected output.
+    with tempfile.TemporaryDirectory(prefix="lionagi-differential-") as scratch:
+        runs = {argv: _environment_and_cwd_runs(argv, timeout, Path(scratch)) for argv in keys}
     _wait_for_next_wall_clock_second()
     for argv in keys:
         runs[argv].append(_run_cli_env(list(argv), timeout=timeout))
