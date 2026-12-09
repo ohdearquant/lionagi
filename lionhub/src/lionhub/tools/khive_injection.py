@@ -11,7 +11,7 @@ import logging
 import os
 import re
 import shutil
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -596,23 +596,23 @@ class KhiveInjectionProvider:
 
         query = self._build_query(branch, instruction)
 
-        try:
-            blocks = [
-                b
-                for b in (
-                    await self._recall(query),
-                    await self._graph_block(),
-                    await self._maybe_compose(query),
-                )
-                if b
-            ]
-        except Exception as exc:
-            self._degradation_reason.set(f"transport_failure:{type(exc).__name__}")
-            logger.warning(
-                "KhiveInjectionProvider transport failure; degrading to no injection this turn",
-                exc_info=True,
-            )
-            return None
+        from lionagi.ln.concurrency import gather
+
+        # The reads are independent, so a turn waits for the slowest one, not for the sum.
+        # Each runs in a task whose context is a copy of this one, so a reason a read sets
+        # stays in that copy: each read returns its own, and they are applied here in read
+        # order, so the reason reported does not depend on which read finished last.
+        reads = await gather(
+            self._contained("recall", lambda: self._recall(query)),
+            self._contained("graph", self._graph_block),
+            self._contained("compose", lambda: self._maybe_compose(query)),
+        )
+        blocks = []
+        for block, reason in reads:
+            if reason is not None:
+                self._degradation_reason.set(reason)
+            if block:
+                blocks.append(block)
 
         if not blocks:
             return None
@@ -687,6 +687,25 @@ class KhiveInjectionProvider:
                 return records_written
             records_written += 1
         return records_written
+
+    async def _contained(
+        self, label: str, read: Callable[[], Awaitable[str | None]]
+    ) -> tuple[str | None, str | None]:
+        """Run one read and return its block with the degradation reason it set.
+
+        A transport failure costs only this read's block: the block is left out and the
+        reason is ``transport_failure:<error type>``, while the other reads keep theirs."""
+        try:
+            block = await read()
+        except Exception as exc:
+            logger.warning(
+                "KhiveInjectionProvider %s read failed; leaving its block out this turn",
+                label,
+                exc_info=True,
+            )
+            self._degradation_reason.set(f"transport_failure:{type(exc).__name__}")
+            block = None
+        return block, self._degradation_reason.get()
 
     def _should_fire(self, branch: Branch) -> bool:
         if self.policy.cadence == "every_turn":
