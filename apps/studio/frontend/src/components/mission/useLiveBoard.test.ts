@@ -770,6 +770,7 @@ describe("useLiveBoard — attention endpoint rollout", () => {
     act(() => root.unmount());
     container.remove();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
     // Older-server cases elsewhere in the suite start from a proven 404.
     vi.mocked(readAttentionBoard)
       .mockReset()
@@ -895,5 +896,62 @@ describe("useLiveBoard — attention endpoint rollout", () => {
     for (const read of legacyReads) expect(read).not.toHaveBeenCalled();
     expect(latest?.dataState).toBe("error");
     expect(latest?.errorMessage).toBe(error.message);
+  });
+
+  function serveOlderEndpoints() {
+    vi.mocked(listRuns).mockResolvedValue({ runs: [] } as never);
+    vi.mocked(listInvocations).mockResolvedValue({ invocations: [] } as never);
+    vi.mocked(listSchedules).mockResolvedValue({ schedules: [] } as never);
+  }
+
+  async function advance(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  it("after a 404 polls only the older endpoints instead of asking for the board every poll", async () => {
+    vi.useFakeTimers();
+    serveOlderEndpoints();
+
+    await mount();
+    await advance(3 * 3_000);
+
+    expect(readAttentionBoard).toHaveBeenCalledOnce();
+    expect(listRuns).toHaveBeenCalledTimes(4);
+    expect(latest?.dataState).toBe("live");
+  });
+
+  it("asks for the board again a minute after its 404 and uses it once the daemon serves it", async () => {
+    vi.useFakeTimers();
+    serveOlderEndpoints();
+
+    await mount();
+    vi.mocked(readAttentionBoard).mockResolvedValue(attentionBoardSample());
+    await advance(57_000);
+    expect(readAttentionBoard).toHaveBeenCalledOnce();
+
+    await advance(3_000);
+    expect(readAttentionBoard).toHaveBeenCalledTimes(2);
+    const olderPolls = vi.mocked(listRuns).mock.calls.length;
+
+    await advance(3_000);
+    expect(readAttentionBoard).toHaveBeenCalledTimes(3);
+    expect(listRuns).toHaveBeenCalledTimes(olderPolls);
+    expect(latest?.dataState).toBe("live");
+  });
+
+  it("asks again after the minute even when the board route is still missing", async () => {
+    vi.useFakeTimers();
+    serveOlderEndpoints();
+
+    await mount();
+    await advance(60_000);
+    expect(readAttentionBoard).toHaveBeenCalledTimes(2);
+
+    await advance(57_000);
+    expect(readAttentionBoard).toHaveBeenCalledTimes(2);
+    await advance(3_000);
+    expect(readAttentionBoard).toHaveBeenCalledTimes(3);
   });
 });

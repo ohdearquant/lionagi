@@ -220,40 +220,56 @@ function projectionRow({
 
 describe("boardReducer — shared attention projection", () => {
   // Read only in Vitest. The production Docker build copies frontend/ alone.
+  type ProjectionVector = {
+    id: string;
+    input: {
+      runs?: RunSummary[];
+      invocations?: InvocationSummary[];
+      schedules?: ScheduleSummary[];
+      dispositions?: Record<string, AttentionDisposition>;
+      gated_plays?: GatedPlaySummary[];
+    };
+    active: unknown[];
+    discharged: unknown[];
+  };
   const vectors: {
     now_sec: number;
-    shared: {
-      id: string;
-      input: {
-        runs?: RunSummary[];
-        invocations?: InvocationSummary[];
-        schedules?: ScheduleSummary[];
-        dispositions?: Record<string, AttentionDisposition>;
-        gated_plays?: GatedPlaySummary[];
-      };
-      active: unknown[];
-      discharged: unknown[];
-    }[];
+    shared: ProjectionVector[];
+    server_only: ProjectionVector[];
   } = JSON.parse(
     readFileSync(
       resolve(__dirname, "../../../../tests/fixtures/attention_projection.json"),
       "utf8",
     ),
   );
-  it.each(vectors.shared)("$id", ({ input: sample, active, discharged }) => {
-    // Pass sparse wire records through untouched, including historical string play timestamps.
-    const state = dispatchOk(
-      initialBoardState(),
-      sample.runs ?? [],
-      sample.invocations ?? [],
-      vectors.now_sec,
-      sample.schedules ?? [],
-      sample.dispositions ?? {},
-      sample.gated_plays ?? [],
-    );
-    expect(state.attentionItems.map(projectionRow)).toStrictEqual(active);
-    expect(state.dischargedAttentionItems.map(projectionRow)).toStrictEqual(discharged);
-  });
+  it.each([...vectors.shared, ...vectors.server_only])(
+    "$id",
+    ({ input: sample, active, discharged }) => {
+      // Pass sparse wire records through untouched, including historical string play timestamps.
+      const state = dispatchOk(
+        initialBoardState(),
+        sample.runs ?? [],
+        sample.invocations ?? [],
+        vectors.now_sec,
+        sample.schedules ?? [],
+        sample.dispositions ?? {},
+        sample.gated_plays ?? [],
+      );
+      expect(state.attentionItems.map(projectionRow)).toStrictEqual(shown(active));
+      expect(state.dischargedAttentionItems.map(projectionRow)).toStrictEqual(shown(discharged));
+    },
+  );
+
+  // The server-only rows carry runs and invocations without a status, which an older daemon's
+  // lists can send too. The browser shows such a status as an empty one, as it does a board row's.
+  function shown(rows: unknown[]) {
+    return rows.map((row) => {
+      const projected = row as { reason: string; status: string | null };
+      return projected.reason !== "unavailable" && projected.status === null
+        ? { ...projected, status: "" }
+        : projected;
+    });
+  }
 });
 
 describe("boardReducer — attention queue derivation", () => {
