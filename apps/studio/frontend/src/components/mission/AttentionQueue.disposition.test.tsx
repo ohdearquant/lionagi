@@ -118,3 +118,23 @@ it("a row with a status sends that status, not its reason", async () => {
     expect.objectContaining({ state: "acknowledged", sourceStatus: "gate_failed" }),
   );
 });
+
+it("an unreadable play records its reason as the seen status", async () => {
+  await acknowledge("unreadable-play-discharge", "t / review");
+
+  expect(putAttentionDisposition).toHaveBeenCalledTimes(1);
+  expect(putAttentionDisposition).toHaveBeenCalledWith(
+    "play:t:review",
+    expect.objectContaining({ state: "acknowledged", sourceStatus: "unavailable" }),
+  );
+});
+
+it("a play readable again offers Acknowledge as a gate", async () => {
+  await acknowledge("unreadable-acknowledgement-not-carried-to-gate", "t / back");
+
+  expect(putAttentionDisposition).toHaveBeenCalledTimes(1);
+  expect(putAttentionDisposition).toHaveBeenCalledWith(
+    "play:t:back",
+    expect.objectContaining({ state: "acknowledged", sourceStatus: "gate_failed" }),
+  );
+});

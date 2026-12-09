@@ -247,6 +247,28 @@
       ]
     },
     {
+      "id": "unreadable-acknowledgement-not-carried-to-gate",
+      "input": {
+        "gated_plays": [
+          {"id": "play:t:back", "topic": "t", "play_name": "back", "live_state": "ok", "status": "gate_failed"},
+          {"id": "play:t:gone", "topic": "t", "play_name": "gone", "live_state": "unavailable"},
+          {"id": "play:t:seen", "topic": "t", "play_name": "seen", "live_state": "ok", "status": "gate_failed"}
+        ],
+        "dispositions": {
+          "play:t:back": {"state": "acknowledged", "source_status": "unavailable", "revision": 1},
+          "play:t:gone": {"state": "acknowledged", "source_status": "unavailable", "revision": 1},
+          "play:t:seen": {"state": "acknowledged", "source_status": "gate_failed", "revision": 2}
+        }
+      },
+      "active": [
+        {"id": "play:t:back", "kind": "play", "name": "t / back", "reason": "gated", "started_at": null, "href": "/fleet", "status": "gate_failed"}
+      ],
+      "discharged": [
+        {"id": "play:t:gone", "kind": "play", "name": "t / gone", "reason": "unavailable", "started_at": null, "href": "/fleet", "status": null, "disposition": {"state": "acknowledged", "source_status": "unavailable", "revision": 1}},
+        {"id": "play:t:seen", "kind": "play", "name": "t / seen", "reason": "gated", "started_at": null, "href": "/fleet", "status": "gate_failed", "disposition": {"state": "acknowledged", "source_status": "gate_failed", "revision": 2}}
+      ]
+    },
+    {
       "id": "play-iso-then-epoch",
       "input": {"gated_plays": [{"id": "play:t:iso", "topic": "t", "play_name": "p", "started_at": "2024-01-01T00:00:00Z"}, {"id": "play:t:epoch", "topic": "t", "play_name": "p", "started_at": 1900000000}]},
       "active": [
