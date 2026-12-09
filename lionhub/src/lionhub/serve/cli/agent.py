@@ -2142,21 +2142,35 @@ async def _move_codex_run(
         return "the branch's parse model runs Codex apart from its chat model", None
     old_env = getattr(old.endpoint, "_runtime_state", {}).get("env")
     built: set[Path] = set()
+    # Every model this attempt makes on the next account, so one a later step refuses is closed.
+    made: list[Any] = []
     try:
         with _collect_codex_profiles(built):
             launched = await _build_launch_model(launch, leg)
+            made.append(launched.chat_model)
             candidate = Branch(
                 chat_model=launched.chat_model,
                 log_config=DataLoggerConfig(auto_save_on_exit=False),
             )
             shape(candidate)
+        made.append(candidate.chat_model)
         _hold_profile_reads(candidate, profile, agent_name, api_launch=None, cwd=cwd)
         new = candidate.chat_model
         _bind_run_scratch(new, scratch)
-    except ConfigurationError as exc:
-        # Whatever this build wrote into the next account's home goes with it.
+    except BaseException as exc:
+        # Whatever this attempt wrote into the next account's home goes with it, and a model it
+        # made there is closed, whichever step refused and however it failed. A refusal the
+        # launch would also have met ends the move with its reason; anything else propagates.
         for path in built:
             _remove_written_codex_profile(path)
+        with CancelScope(shield=True):
+            for model in {id(m): m for m in made}.values():
+                try:
+                    await model.close()
+                except Exception as close_exc:  # noqa: BLE001 — the refusal is the outcome
+                    log_error(f"could not close the model built on the next account: {close_exc!r}")
+        if not isinstance(exc, ConfigurationError):
+            raise
         return f"its model could not be built on that account: {exc}", None
     branch.chat_model = new
     if parse_follows:
@@ -2836,6 +2850,78 @@ def _timed_out_after(timeout: float | None) -> str:
     return f"timed out after {timeout:g}s"
 
 
+@dataclasses.dataclass(frozen=True)
+class _RunDeadline:
+    """A run's one deadline and the part of it one attempt is held to, built once per attempt.
+
+    ``record`` is what ``run.json`` carries as ``deadline``: the seconds, where they came from
+    (the caller's timeout or the profile's), and each attempt's share as ``legs`` when an
+    automatic continuation is armed. ``run_ends_at`` is the ``time.monotonic()`` instant the
+    whole run ends. ``attempt_seconds`` is this attempt's share, the number a reader that bounds
+    or names this attempt reads. ``continuation_window`` is the share left for the automatic
+    continuation, None when none is armed. ``attempt_ends_at`` is the instant this attempt's
+    share ends.
+
+    An attempt's share is counted from when the attempt was entered, so its setup, and for a
+    continuation the handoff before it, are spent from the share rather than added to the run.
+    """
+
+    record: Mapping[str, Any]
+    run_ends_at: float
+    attempt_seconds: float
+    continuation_window: float | None
+    attempt_ends_at: float
+
+    @classmethod
+    def first_attempt(
+        cls, *, entered_at: float, seconds: float, origin: str | None, arm_continuation: bool
+    ) -> _RunDeadline:
+        """The deadline of a run's first attempt, entered at *entered_at*.
+
+        With a continuation armed, the attempt ends where the continuation's window begins
+        (``split_run_deadline``); without one it has the whole deadline.
+        """
+        record: dict[str, Any] = {"seconds": seconds, "origin": origin}
+        attempt: float = seconds
+        window: float | None = None
+        if arm_continuation:
+            attempt, window = split_run_deadline(seconds)
+            record["legs"] = [attempt, window]
+        return cls(
+            record=record,
+            run_ends_at=entered_at + seconds,
+            attempt_seconds=attempt,
+            continuation_window=window,
+            attempt_ends_at=entered_at + attempt,
+        )
+
+    def continuation(self, *, entered_at: float) -> _RunDeadline:
+        """The deadline of the continuation this attempt armed, entered at *entered_at*.
+
+        It keeps the run's record and end, runs on the window, and never past the run's end.
+        """
+        window = self.continuation_window
+        if window is None:
+            raise ValueError("this deadline armed no continuation")
+        return dataclasses.replace(
+            self,
+            attempt_seconds=window,
+            continuation_window=None,
+            attempt_ends_at=min(entered_at + window, self.run_ends_at),
+        )
+
+    def time_left(self) -> float:
+        """Seconds left of this attempt's share, read as a turn starts.
+
+        A share already spent raises TimeoutError here: lionagi's run loop treats a timeout of
+        zero or below as no timeout at all, so it must never reach it.
+        """
+        left = self.attempt_ends_at - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the run's deadline passed before this leg's turn started")
+        return left
+
+
 async def _run_agent(
     model_str: str | None,
     prompt: str,
@@ -2876,8 +2962,7 @@ async def _run_agent(
     _lost_write_out: dict[str, Any] | None = None,
     _worker_spawn_continuation: object | None = None,
     _job_result_run: RunDir | None = None,
-    _deadline_record: dict[str, Any] | None = None,
-    _run_ends_at: float | None = None,
+    _run_deadline: _RunDeadline | None = None,
 ) -> tuple[str, str, str, str, str | None]:
     """Execute one agent turn; returns (result, provider, branch_id, terminal_status, session_id).
 
@@ -2886,7 +2971,7 @@ async def _run_agent(
     it *_parent_marker*, which records a signal persistence skip window on that run.json too, and
     *_lost_write_out*, where the leg leaves a terminal write its store refused. *_job_result_run*
     names the original MCP run directory where the last leg publishes its final reply, and
-    *_run_ends_at* the ``time.monotonic()`` instant the run's deadline ends. *completion_marker*
+    *_run_deadline* the deadline of the attempt that armed this continuation. *completion_marker*
     maps ``file``, ``text`` and ``max_continuations`` to the values the caller gave, None for
     one not given; each given value wins over the profile's (ADR-0108 Amendment 3).
     """
@@ -3912,18 +3997,25 @@ async def _run_agent(
             branch.msgs.add_message(system=_profile_system)
 
         # The one deadline the caller or the profile set bounds the whole run. With an
-        # automatic continuation armed, this leg ends early enough to leave the
-        # continuation its share of that deadline. A continuation arrives with the
-        # first leg's record, its own share as *timeout* and the instant the run ends.
-        _resume_window: float | None = None
-        if timeout is not None and _deadline_record is None:
-            _deadline_record = {"seconds": timeout, "origin": timeout_origin}
-            _run_ends_at = _entered_at + timeout
-            if resume_on_timeout and not _auto_resumed:
-                timeout, _resume_window = split_run_deadline(timeout)
-                _deadline_record["legs"] = [timeout, _resume_window]
-        if timeout is not None:
-            preamble = build_deadline_preamble(timeout)
+        # automatic continuation armed, this attempt ends early enough to leave the
+        # continuation its window; a continuation arrives with the deadline of the attempt
+        # that armed it and runs on that window. From here on `attempt_timeout` is this
+        # attempt's share of the deadline, and `timeout` is not read again.
+        run_deadline: _RunDeadline | None
+        if _run_deadline is not None:
+            run_deadline = _run_deadline.continuation(entered_at=_entered_at)
+        elif timeout is not None:
+            run_deadline = _RunDeadline.first_attempt(
+                entered_at=_entered_at,
+                seconds=timeout,
+                origin=timeout_origin,
+                arm_continuation=bool(resume_on_timeout) and not _auto_resumed,
+            )
+        else:
+            run_deadline = None
+        attempt_timeout = run_deadline.attempt_seconds if run_deadline is not None else None
+        if attempt_timeout is not None:
+            preamble = build_deadline_preamble(attempt_timeout)
             prompt = preamble + prompt
 
         # Refused here, before the run exists, so a scratch request this run cannot honour leaves
@@ -4060,11 +4152,11 @@ async def _run_agent(
             run_manifest["api_usage"] = _api_usage.snapshot()
         if context_from:
             run_manifest["context_from"] = list(context_from)
-        if _deadline_record is not None:
+        if run_deadline is not None:
             # The deadline the run is held to, whether the caller's timeout or the
             # profile's set it, and each leg's share when a continuation is armed, so a
             # reader of the run need not re-derive the precedence or the split.
-            run_manifest["deadline"] = dict(_deadline_record)
+            run_manifest["deadline"] = dict(run_deadline.record)
         # A run whose own endpoint sends through the account router does not use the launcher's
         # account name: the router picks the account for each request and ignores the variable.
         # Its api_usage record names the account that paid.
@@ -4335,31 +4427,9 @@ async def _run_agent(
         except RuntimeError:
             _heartbeat_task = None
 
-        # A leg ends its share after it began, and never after the instant its part of the
-        # run's one clock ends: the first leg where the continuation's window begins, the
-        # continuation where the run ends. The time a leg spends before its turn starts,
-        # setup and the handoff between legs included, is spent from its share rather than
-        # added to the run, and a first leg that stopped early leaves the continuation no
-        # more than its window.
-        if timeout is None:
-            _leg_deadline = None
-        elif _run_ends_at is None:
-            _leg_deadline = _entered_at + timeout
-        else:
-            _leg_deadline = min(_entered_at + timeout, _run_ends_at - (_resume_window or 0.0))
-
         def _leg_time_left() -> float | None:
-            """Seconds left of this leg's share, read as a turn starts.
-
-            A share already spent raises TimeoutError here: lionagi's run loop treats
-            a timeout of zero or below as no timeout at all, so it must never reach it.
-            """
-            if _leg_deadline is None:
-                return None
-            left = _leg_deadline - time.monotonic()
-            if left <= 0:
-                raise TimeoutError("the run's deadline passed before this leg's turn started")
-            return left
+            """Seconds left of this attempt's share, read as a turn starts; None with no deadline."""
+            return None if run_deadline is None else run_deadline.time_left()
 
         _api_turn = None
         _api_fold = None
@@ -4741,7 +4811,7 @@ async def _run_agent(
                 "stream_persist": True,
                 "persist_dir": str(run.stream_dir),
                 "snapshot_dir": str(run.branches_dir),
-                "timeout": timeout,
+                "timeout": attempt_timeout,
                 **_idle,
                 **({"repo": cwd} if cwd else {}),
             }
@@ -4751,7 +4821,7 @@ async def _run_agent(
                     live,
                     branch,
                     operate_kwargs=_steer_operate_kwargs,
-                    deadline=_leg_deadline,
+                    deadline=run_deadline.attempt_ends_at if run_deadline is not None else None,
                     # The run id, because it is what identifies THIS leg. The branch is
                     # shared with every leg that resumes it, so a branch-keyed claim
                     # could not tell two legs apart, which is the whole point of naming
@@ -4830,7 +4900,7 @@ async def _run_agent(
             write_terminal_cause(exc)
             from lionhub.orchestration.console import warn
 
-            warn(f"agent {_timed_out_after(timeout)}")
+            warn(f"agent {_timed_out_after(attempt_timeout)}")
             last = branch.msgs.last_response
             res = (last.response if last else "") or None
         except BaseException as exc:
@@ -5137,11 +5207,11 @@ async def _run_agent(
             # status rather than an interim one.
             warn(
                 f"[auto-resume] session {session_id or branch_id} "
-                f"{_timed_out_after(timeout)}; resuming once with "
+                f"{_timed_out_after(attempt_timeout)}; resuming once with "
                 "'continue and conclude the task'"
                 + (
-                    f" for the last {_resume_window:g}s of the run's deadline"
-                    if _resume_window is not None
+                    f" for the last {run_deadline.continuation_window:g}s of the run's deadline"
+                    if run_deadline is not None and run_deadline.continuation_window is not None
                     else ""
                 )
             )
@@ -5172,8 +5242,8 @@ async def _run_agent(
                     agent_name=agent_name,
                     cwd=cwd,
                     # The continuation's share of the run's one deadline, never a
-                    # fresh copy of it.
-                    timeout=_resume_window if _resume_window is not None else timeout,
+                    # fresh copy of it; `_run_deadline` holds it to that window.
+                    timeout=run_deadline.continuation_window if run_deadline is not None else None,
                     fast=fast,
                     invocation_id=invocation_id,
                     project=project,
@@ -5212,8 +5282,7 @@ async def _run_agent(
                     ),
                     _lost_write_out=_resumed_lost,
                     _job_result_run=_job_result_run,
-                    _deadline_record=_deadline_record,
-                    _run_ends_at=_run_ends_at,
+                    _run_deadline=run_deadline,
                 )
             finally:
                 # The marker's own write runs on a daemon thread that can fail or not finish, and this
