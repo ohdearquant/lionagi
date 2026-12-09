@@ -263,8 +263,14 @@ Studio workflow engines write exports under `engine-exports` in the LionAGI data
 Set `LIONAGI_STUDIO_ENGINE_EXPORT_ROOT` to an absolute directory in the Studio daemon's
 environment before startup to use another root. In coding and hypothesis presets or workflow
 options, `export_dir` is a directory relative to that root. Studio validates the selected option
-when saving a preset and when compiling a run. Older preset options remain visible so you can edit
-them. The `li engine --export-dir` option keeps using the path supplied on the command line.
+when saving a preset, when compiling a run and when launching a saved preset, and each of these
+writes to the same directory under the root. A launch refuses a preset saved before these checks
+existed whose `export_dir` falls outside the root. The engine receives the full path, so the
+root's own path may hold only letters, digits, spaces and `_ . / : @ - + =`; if the data directory
+holds another character (a non-ASCII user name, a parenthesis, a backslash), set
+`LIONAGI_STUDIO_ENGINE_EXPORT_ROOT` to such a path, or a launch that sets `export_dir` is refused
+with a message naming the root. Older preset options remain visible so you can
+edit them. The `li engine --export-dir` option keeps using the path supplied on the command line.
 
 ## Send your first Operator instruction
 

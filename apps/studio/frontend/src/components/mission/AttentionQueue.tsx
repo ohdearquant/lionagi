@@ -329,7 +329,9 @@ function DispositionControls({ item }: { item: Extract<AttentionItem, { status: 
     try {
       await putAttentionDisposition(item.id, {
         state,
-        sourceStatus: item.status,
+        // A recorded status can be empty, which the server refuses as the seen status; the
+        // row's reason then names what was seen.
+        sourceStatus: item.status || item.reason,
         note: extra?.note,
         expiresAt: extra?.expiresAt,
         revision: item.disposition?.revision,
