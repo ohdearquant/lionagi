@@ -19,7 +19,6 @@ __all__ = (
     "parse_external_hooks",
 )
 
-from lionagi._settings import _deep_merge as _deep_merge
 from lionagi._settings import load_settings
 
 from .spec import AgentSpec
