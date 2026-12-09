@@ -204,6 +204,28 @@ _MALFORMED = [
         "window 'w': resets_at is not an ISO 8601 time with a zone",
         id="resets-without-zone",
     ),
+    pytest.param(
+        '{"observed_at": "2026-12-06T09:00:00Z", "writer": "p", '
+        '"windows": [{"name": "w", "used_share": 1' + "0" * 400 + "}]}",
+        "window 'w': used_share is not a number from 0 to 1",
+        id="share-too-large-for-a-float",
+    ),
+    pytest.param(
+        '{"observed_at": "2026-12-06T09:00:00Z", "writer": "p", '
+        '"windows": [{"name": "w", "used_share": Infinity}]}',
+        "window 'w': used_share is not a number from 0 to 1",
+        id="infinite-share",
+    ),
+    pytest.param(
+        _ledger_doc("2026-12-06T09:00:00Z", writer="poller\x1b[2J"),
+        "writer is not a non-empty string of printable characters",
+        id="writer-with-an-escape",
+    ),
+    pytest.param(
+        _ledger_doc("2026-12-06T09:00:00Z", windows=[{"name": "five\nhour", "used_share": 0.1}]),
+        "window 0: name is not a non-empty string of printable characters",
+        id="name-with-a-newline",
+    ),
     pytest.param("{not json", "is not JSON", id="not-json"),
     pytest.param(b"\xff\xfe", "is not JSON", id="not-utf8"),
 ]
@@ -251,6 +273,14 @@ def test_a_missing_ledger_file_beside_a_run_record_adds_nothing(env):
     row = _row()
     assert row["usage"]["value"]["source"] == "run_record"
     assert "ledger" not in row
+
+
+def test_a_ledger_file_over_1_mib_reads_malformed_without_being_parsed(env):
+    # Valid JSON with trailing space: only the size bound refuses it.
+    _write(env, json.dumps(_ledger_doc("2026-12-06T09:00:00Z")) + " " * (1 << 20))
+    usage = _row()["usage"]
+    assert (usage["available"], usage["reason_code"]) == (False, REASON_MALFORMED)
+    assert "larger than 1 MiB" in usage["detail"]
 
 
 def test_a_ledger_file_that_cannot_be_read_reads_unreadable(env):

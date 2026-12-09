@@ -28,8 +28,8 @@ A row names the account and its provider, never where its credential or home is.
 from __future__ import annotations
 
 import json
-import math
 import os
+import unicodedata
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -326,6 +326,22 @@ def _zoned_instant(value: Any) -> datetime | None:
 # report: read as newest, it would hide every later run record until real time caught up.
 _LEDGER_CLOCK_SKEW = timedelta(minutes=5)
 
+# A ledger file holds one small report; anything larger is not one, and is not read whole.
+_LEDGER_MAX_BYTES = 1 << 20
+
+# Control, format and line or paragraph separator characters: a terminal acts on them
+# rather than showing them, so a name carrying one could rewrite the printed report.
+_UNPRINTED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+
+def _is_label(value: Any) -> bool:
+    """A non-empty string that prints as itself: no control or format characters."""
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and not any(unicodedata.category(ch) in _UNPRINTED_CATEGORIES for ch in value)
+    )
+
 
 def _ledger_report(document: Any, now: datetime) -> tuple[dict[str, Any] | None, str | None]:
     """The report a ledger file holds, or what is wrong with it."""
@@ -337,8 +353,8 @@ def _ledger_report(document: Any, now: datetime) -> tuple[dict[str, Any] | None,
     if observed - now > _LEDGER_CLOCK_SKEW:
         return None, "observed_at is more than 5 minutes ahead of this clock"
     writer = document.get("writer")
-    if not isinstance(writer, str) or not writer.strip():
-        return None, "writer is not a non-empty string"
+    if not _is_label(writer):
+        return None, "writer is not a non-empty string of printable characters"
     entries = document.get("windows")
     if not isinstance(entries, list):
         return None, "windows is not a list"
@@ -347,10 +363,12 @@ def _ledger_report(document: Any, now: datetime) -> tuple[dict[str, Any] | None,
         if not isinstance(entry, dict):
             return None, f"window {index} is not a JSON object"
         name = entry.get("name")
-        if not isinstance(name, str) or not name.strip():
-            return None, f"window {index}: name is not a non-empty string"
+        if not _is_label(name):
+            return None, f"window {index}: name is not a non-empty string of printable characters"
         share = entry.get("used_share")
-        if not _is_number(share) or not math.isfinite(share) or not 0 <= share <= 1:
+        # Compared, never converted: a JSON integer too large for a float stays an int
+        # here, and NaN and the infinities fail the range.
+        if not _is_number(share) or not 0 <= share <= 1:
             return None, f"window {name!r}: used_share is not a number from 0 to 1"
         resets = entry.get("resets_at")
         resets_at = None if resets is None else _zoned_instant(resets)
@@ -380,7 +398,8 @@ def ledger_usage(
     The report is ``<name>.json`` in the directory. It must resolve inside the directory.
     A missing file, a file that cannot be read and a file in the wrong shape are three
     different answers, and none of them is zero use. A report whose ``observed_at`` is
-    more than five minutes ahead of *now* is in the wrong shape.
+    more than five minutes ahead of *now*, and a file larger than 1 MiB, are in the wrong
+    shape.
     """
     from .machine import (
         REASON_MALFORMED,
@@ -411,9 +430,12 @@ def ledger_usage(
             "the account's usage ledger file resolves outside the ledger directory",
         )
     try:
-        raw = path.read_bytes()
+        with path.open("rb") as handle:
+            raw = handle.read(_LEDGER_MAX_BYTES + 1)
     except OSError as exc:
         return unavailable(REASON_UNREADABLE, f"the account's usage ledger file: {why(exc)}")
+    if len(raw) > _LEDGER_MAX_BYTES:
+        return unavailable(REASON_MALFORMED, "the account's usage ledger file is larger than 1 MiB")
     try:
         document = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
@@ -422,9 +444,6 @@ def ledger_usage(
     if report is None:
         return unavailable(REASON_MALFORMED, f"the account's usage ledger file: {problem}")
     return available(report)
-
-
-_PROBLEM_REASONS = frozenset({"unreadable", "malformed"})
 
 
 def _newest_of(
@@ -438,8 +457,9 @@ def _newest_of(
     is in the wrong shape is returned beside it so the row still says so. With neither,
     a ledger or run-record problem is the row's reason ahead of a plain absence.
     """
-    from .machine import REASON_NOT_FOUND, unavailable
+    from .machine import REASON_MALFORMED, REASON_NOT_FOUND, REASON_UNREADABLE, unavailable
 
+    problems = (REASON_UNREADABLE, REASON_MALFORMED)
     if run_usage["available"] and ledger["available"]:
         run_at = _zoned_instant(run_usage["value"]["observed_at"])
         ledger_at = _zoned_instant(ledger["value"]["observed_at"])
@@ -448,12 +468,12 @@ def _newest_of(
         return run_usage, None
     if ledger["available"]:
         return ledger, None
-    beside = ledger if ledger["reason_code"] in _PROBLEM_REASONS else None
+    beside = ledger if ledger["reason_code"] in problems else None
     if run_usage["available"]:
         return run_usage, beside
     if beside is not None:
         return ledger, None
-    if run_usage["reason_code"] in _PROBLEM_REASONS:
+    if run_usage["reason_code"] in problems:
         return run_usage, None
     return unavailable(REASON_NOT_FOUND, f"{run_usage['detail']}; {ledger['detail']}"), None
 
