@@ -579,8 +579,9 @@ Exact frame semantics:
   to 32 of the dropped fields. Such a payload lacks its frame type's required fields, so a
   client reads it by `truncation` alone and shows the frame's content as shortened. The
   terminal `error` payload a turn's end writes is the exception: it keeps `error` with the
-  error's `code`, `message` (cut to 4 KiB), `retryable` and `retryAfterMs`, and
-  `elidedFields` names the error fields it dropped, such as `error.details`.
+  error's `code`, `message` (cut to 1 KiB), `retryable` and `retryAfterMs` where each holds a
+  string, a boolean, null or a short number, and `elidedFields` names the error fields it
+  dropped, such as `error.details`.
 - A `proposal` frame is never shortened. A proposal whose payload is over the per-frame
   limit is refused, and D7's rule for a refused `proposal` frame applies, so a user is never
   asked to confirm a proposal whose full content no client can show.

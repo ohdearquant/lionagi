@@ -222,6 +222,35 @@ async def test_terminal_error_over_the_limit_in_its_structure_keeps_a_complete_e
 
 
 @pytest.mark.asyncio
+async def test_terminal_error_drops_a_container_or_long_number_under_a_kept_name(tmp_path):
+    store = OperatorStore(tmp_path / "state.db")
+    conversation_id, request_id = await _start_turn(store)
+    error = {
+        "code": "service_failure",
+        "message": ["m" * 1024] * 200,
+        "retryable": {"attempts": ["r" * 1024] * 200},
+        "retryAfterMs": 10**40,
+        "details": {"trace": "d" * 1024},
+    }
+
+    await store.finish_turn(request_id, outcome="failed", error=error)
+
+    frames = await store.list_frames(conversation_id, limit=10_000)
+    stored = frames[1]["payload"]
+    assert stored["error"] == {"code": "service_failure"}
+    note = stored["truncation"]
+    assert note["elidedFieldCount"] == 4
+    assert note["elidedFields"] == [
+        "error.details",
+        "error.message",
+        "error.retryAfterMs",
+        "error.retryable",
+    ]
+    stored_bytes = await _stored_frame_bytes(store, request_id, "error")
+    assert stored_bytes <= store_mod.MAX_FRAME_PAYLOAD_BYTES
+
+
+@pytest.mark.asyncio
 async def test_normal_short_turn_is_stored_complete_and_unmodified(tmp_path):
     """Control: the cap must not pass by truncating an ordinary turn."""
     store = OperatorStore(tmp_path / "state.db")

@@ -20,6 +20,7 @@ always be closed.
 from __future__ import annotations
 
 import asyncio
+import heapq
 import json
 import time
 import uuid
@@ -188,6 +189,14 @@ CREATE INDEX IF NOT EXISTS idx_operator_attachments_unclaimed
 MAX_FRAME_PAYLOAD_BYTES = 64 * 1024
 MAX_FRAMES_PER_TURN = 2000
 MAX_TURN_PAYLOAD_BYTES = 8 * 1024 * 1024
+# The fields a turn's terminal error keeps when its structure alone is over the frame limit.
+_TERMINAL_ERROR_KEPT_FIELDS = ("code", "message", "retryable", "retryAfterMs")
+# Each kept string is cut to this many bytes. Two such strings, each at most six times larger
+# once JSON escapes them, beside the note's 32 field names of at most 64 characters, keep the
+# payload far below the frame limit.
+_TERMINAL_ERROR_STRING_BYTES = 1024
+# A kept number whose JSON text is longer than this is dropped like a container.
+_TERMINAL_ERROR_NUMBER_CHARS = 32
 # Reporting pages retained per conversation. Each page load is its own reporter,
 # so this bounds what a long-lived conversation accumulates.
 MAX_REPORTING_VIEWS_PER_CONVERSATION = 8
@@ -406,21 +415,32 @@ class OperatorStore:
 
         When the error's structure alone is over the limit, the frame keeps a complete error
         (its code, its shortened message, and whether it can be retried) in place of only the
-        ``truncation`` note, so it still says which error ended the turn.
+        ``truncation`` note, so it still says which error ended the turn. A kept field holds a
+        string, a boolean, null or a short number; any other value under one of those names is
+        dropped and named with the other dropped fields, so the payload stays bounded whatever
+        the error holds.
         """
         capped = cls._cap_frame_payload("error", {"error": error})
         if "error" in capped:
             return capped
-        kept = ("code", "message", "retryable", "retryAfterMs")
-        dropped = sorted(str(key) for key in error if key not in kept)
-        capped["error"] = {
-            key: cls._truncate_strings(error[key], MAX_FRAME_PAYLOAD_BYTES // 16)
-            for key in kept
-            if key in error
-        }
+        kept: dict[str, Any] = {}
+        for key in _TERMINAL_ERROR_KEPT_FIELDS:
+            if key not in error:
+                continue
+            value = error[key]
+            if isinstance(value, str):
+                kept[key] = cls._truncate_strings(value, _TERMINAL_ERROR_STRING_BYTES)
+            elif value is None or isinstance(value, bool):
+                kept[key] = value
+            elif isinstance(value, (int, float)) and (
+                len(cls._json(value)) <= _TERMINAL_ERROR_NUMBER_CHARS
+            ):
+                kept[key] = value
+        dropped = [str(key) for key in error if key not in kept]
+        capped["error"] = kept
         note = capped["truncation"]
         note["elidedFieldCount"] = len(dropped)
-        note["elidedFields"] = [f"error.{field}"[:64] for field in dropped[:32]]
+        note["elidedFields"] = [f"error.{field}"[:64] for field in heapq.nsmallest(32, dropped)]
         note["storedBytes"] = cls._byte_len(cls._json(capped))
         return capped
 
