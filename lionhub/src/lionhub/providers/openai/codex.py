@@ -1320,6 +1320,14 @@ def _override_key_path(key: str, what: str) -> list[str]:
     return path
 
 
+def _may_spell_a_quoted_key(root: str) -> bool:
+    """Whether an override root TOML cannot read holds a quote or a backslash, the characters
+    a quoted or escaped key such as `"mcp_servers"` is written with. How the Codex CLI reads a
+    key it cannot parse is not this module's to know, so a run that grants no MCP server
+    refuses such a root rather than reading it as the literal text it is."""
+    return any(mark in root for mark in "\"'\\")
+
+
 def _toml_key(key: str) -> str:
     return key if _TOML_BARE_KEY_RE.fullmatch(key) else _toml_scalar(key)
 
@@ -3531,9 +3539,13 @@ def _final_argv_keeps_mcp_empty(
                 return False
             # Codex also accepts non-TOML dotted paths. Read the first component alone
             # so an unrelated path stays unrelated even if later components are opaque.
+            # A first component that does not parse either is read as its literal text,
+            # unless it holds a quote or a backslash and so could spell `mcp_servers`.
             try:
                 parts = _override_key_path(raw_root, "a rendered override root")
             except ValueError:
+                if _may_spell_a_quoted_key(raw_root):
+                    return False
                 parts = [raw_root]
         if not ignore_user_config and parts[0] == "profile":
             return False
@@ -3577,10 +3589,23 @@ def _exclusive_cmd_args(
         selected = set(plain.exclusive_mcp_names)
         for key, value in plain.overrides:
             raw_path = key.strip(_TRIMMED).split(".")
+            unreadable_root = False
             try:
                 decoded_path = _override_key_path(key, "config override")
             except ValueError:
                 decoded_path = []
+                if not selected:
+                    # Read as the check on the final command reads it: the root alone, and a
+                    # root that does not parse either is refused when it could spell a quoted key.
+                    try:
+                        decoded_path = _override_key_path(raw_path[0], "config override root")
+                    except ValueError:
+                        unreadable_root = _may_spell_a_quoted_key(raw_path[0])
+            if unreadable_root:
+                raise _ExclusiveMcpSelectionError(
+                    "Cannot enforce an exclusive Codex MCP selection: an override key cannot be "
+                    "read as TOML, and its root holds a quote or a backslash."
+                )
             for path in (raw_path, decoded_path):
                 if not path or path[0] != "mcp_servers":
                     continue
