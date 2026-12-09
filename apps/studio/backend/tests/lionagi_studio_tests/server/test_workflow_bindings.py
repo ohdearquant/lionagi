@@ -204,6 +204,53 @@ def test_large_integers_are_refused_before_encoding(source, monkeypatch):
     encode.assert_not_called()
 
 
+@pytest.mark.parametrize("source", ["input", "input_from"])
+def test_integers_one_digit_over_the_limit_are_refused_before_encoding(source, monkeypatch):
+    from lionagi_studio.services import _workflow_bindings as bindings
+    from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
+
+    encode = Mock(side_effect=AssertionError("encoded before the character check"))
+    monkeypatch.setattr(bindings, "canonical_workflow_json", encode)
+    # 213 elements of 1,233 digits are 262,629 digits, past the limit, while 212 fit.
+    value = [2**4095] * 213
+    assert 212 * 1233 <= MAX_SPEC_PROMPT_CHARS < 213 * 1233
+    with pytest.raises(ValueError, match=f"exceeds {MAX_SPEC_PROMPT_CHARS} characters"):
+        if source == "input":
+            bindings._encoded(value, "array", "numbers")
+        else:
+            bindings._encode_result(value)
+    encode.assert_not_called()
+
+
+def test_a_result_of_zeros_longer_than_the_limit_is_refused_before_encoding(monkeypatch):
+    from lionagi_studio.services import _workflow_bindings as bindings
+    from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
+
+    encode = Mock(side_effect=AssertionError("encoded before the character check"))
+    monkeypatch.setattr(bindings, "canonical_workflow_json", encode)
+    with pytest.raises(ValueError, match=f"exceeds {MAX_SPEC_PROMPT_CHARS} characters"):
+        bindings._encode_result([0] * (MAX_SPEC_PROMPT_CHARS + 1))
+    encode.assert_not_called()
+
+
+def test_each_integer_counts_exactly_the_digits_it_is_written_with():
+    from lionagi_studio.services._workflow_bindings import _check_json
+
+    values = {0, 2**4096 - 1}
+    for bits in range(1, 4097):
+        values.update((2 ** (bits - 1), 2**bits - 1))
+    for exponent in range(1, 1234):
+        values.update((10**exponent - 1, 10**exponent))
+    for magnitude in values:
+        if magnitude.bit_length() > 4096:
+            continue
+        for value in (magnitude, -magnitude):
+            written = len(str(value))
+            _check_json(value, None, "n", max_chars=written)
+            with pytest.raises(ValueError, match=f"exceeds {written - 1} characters"):
+                _check_json(value, None, "n", max_chars=written - 1)
+
+
 def test_large_integers_whose_encoding_fits_are_accepted():
     from lionagi_studio.services._workflow_bindings import _encoded
     from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
