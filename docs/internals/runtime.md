@@ -1784,6 +1784,10 @@ the `operate()` Middle (not `provide()`), and it is NOT the nudge plane. Both
 `provide()` also publishes a per-task `degradation_reason`; the registry copies it into the
 turn's `ProviderReport.degraded` list and increments the durable `degraded_turns` aggregate.
 Thus a transport failure remains distinct from a successful recall that found no context.
+`provide()` runs its recall, graph and compose reads concurrently, so a turn waits for the
+slowest read rather than for their sum. A transport failure of the recall or compose read leaves
+that block out and keeps the others; when no read yields a block, nothing is injected. When more
+than one read degrades, the reason reported is the last in read order: recall, graph, compose.
 
 With `graph.enabled`, `provide()` also reads the khive graph. `GraphPolicy.anchors` names
 entities by id or by name, and the block lists the notes that annotate them and that no other
