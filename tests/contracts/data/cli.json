@@ -3764,7 +3764,7 @@
                   "nargs": 0,
                   "default": false,
                   "choices": null,
-                  "help": "Print what WOULD be swept, but don't update rows."
+                  "help": "Print what WOULD be swept and settled, but write nothing."
                 }
               ],
               "subparsers": {}
